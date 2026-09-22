@@ -1,0 +1,92 @@
+# Personal Assistant
+
+A private, at-hand personal assistant: voice and text capture, a sparring conversation, and a memory the user owns.
+
+## Language
+
+### The model of the user
+
+Seven parts, split by lifetime. Durable: Backstory, Preferences, Relations, Patterns. Ephemeral: Threads, Priorities, Commitments.
+
+**Fact**:
+One thing the assistant holds about the user, carrying its Provenance and the interval over which it is true.
+
+**Provenance**:
+Who said so: `asserted` by the user, `inferred` by the assistant, or `confirmed` by the user agreeing with an inference. A confidence score is not a substitute — confidence answers "how sure", provenance answers "who said so".
+_Avoid_: Source, confidence, certainty
+
+**Inference**:
+Something the assistant worked out rather than was told. It may shape what the assistant says; it may not be asserted about the user, and it may not leave the conversation.
+_Avoid_: Assumption, guess, deduction
+
+**Thread**:
+An ephemeral strand of the user's life that the assistant tracks, and the scope in which vocabulary binds — a term resolves differently inside a Thread than outside it.
+_Avoid_: Topic, project, conversation
+
+**Intent**:
+What a session was _for_, as distinct from what was said in it. Only knowable at session close.
+
+**Calibration**:
+Exposing an inference so the user can correct it. _Passive_ annotates the reasoning inline and requests nothing; _active_ asks outright, and is reserved for irreversible acts. Silence is never confirmation — it leaves a Fact `inferred`.
+_Avoid_: Confirmation, validation, checking in
+
+**Consolidation**:
+A background pass over completed sessions that forms inferences, as opposed to inferring inline during a conversation.
+_Avoid_: Distillation, summarisation, background processing
+
+### Privacy and custody
+
+**Sovereign**:
+The property that the user's data exists in readable form only under their own custody: nothing leaves their control in a form a third party can read.
+_Avoid_: Local-only, self-hosted, offline
+
+**Personal Data**:
+Every artefact the system holds about the user, derived artefacts included: captured audio, transcripts, facts, embeddings, assembled prompts, replies, and logs. There is no lower tier.
+_Avoid_: User content, PII, sensitive data
+
+**Claim**:
+A statement about the assistant's privacy that the system can be held to today. A property that does not yet hold is not a weaker claim; it is _not yet claimed_.
+
+**Custody Boundary**:
+The edge of what the assistant can claim: everything its own code touches, on the user's own devices. The operating system's dictation layer sits outside it.
+_Avoid_: Trust boundary, perimeter
+
+### Memory operations
+
+**Supersede**:
+Replacing what is currently true about the user while retaining the history of what was true before.
+_Avoid_: Update, overwrite, correct
+
+**Erase**:
+Destroying a memory and everything derived from it, so that the user is right to believe it is gone.
+_Avoid_: Delete, remove, forget
+
+**Suppress**:
+Marking a memory so it never enters a conversation again, while keeping it stored and exportable. The user's protection against untimely recall that does not cost them the memory.
+_Avoid_: Hide, mute, archive
+
+### Capture and exposure
+
+**Utterance**:
+One unit of input from the user. Always text: speech is transcribed by the operating system before it reaches the assistant, which cannot tell dictated input from typed.
+_Avoid_: Message, voice note, recording
+
+**Audit Export**:
+The complete, provenance-bearing record of everything the assistant could recall about the user. Its job is proof, so its shape is fixed.
+_Avoid_: Data dump, backup, memory export
+
+**Topic Digest**:
+A selective read of what the assistant holds on one topic or project, shaped by the user's stated preferences. A product surface; it discharges no claim.
+_Avoid_: Summary, report, export
+
+**Capture Buffer**:
+The queue of utterances held on the client between capture and a durable write on the backend. It is a waypoint, never a second copy.
+_Avoid_: Local store, cache, offline history
+
+**Privacy Status**:
+The runtime counterpart of the threat model: what the system reports about its own current state, rather than what it asserts in prose.
+_Avoid_: Security settings, privacy dashboard
+
+**Diagnostic Session**:
+A time-boxed, user-initiated, visible window in which content-bearing traces may be recorded. The traces are Personal Data and are subject to Erase.
+_Avoid_: Debug mode, verbose logging
