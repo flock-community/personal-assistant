@@ -4,6 +4,20 @@ A private, at-hand personal assistant: voice and text capture, a sparring conver
 
 ## Language
 
+### Sparring and sessions
+
+**Sparring**:
+The assistant's primary mode: questioning, pushing back, and holding a thread while the user thinks something through. Its value is the user reaching a better conclusion, not the assistant supplying one.
+_Avoid_: Chat, brainstorming, consultation
+
+**Session**:
+One continuous stretch of sparring. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
+_Avoid_: Conversation, chat, thread
+
+**Context Assembly**:
+Choosing what the assistant knows at a given turn, and how it is worded. The same Fact included or omitted, attributed or stated plainly, changes what the assistant does with it.
+_Avoid_: Prompt building, context window management, RAG
+
 ### The model of the user
 
 Seven parts, split by lifetime. Durable: Backstory, Preferences, Relations, Patterns. Ephemeral: Threads, Priorities, Commitments.
@@ -18,6 +32,14 @@ _Avoid_: Source, confidence, certainty
 **Inference**:
 Something the assistant worked out rather than was told. It may shape what the assistant says; it may not be asserted about the user, and it may not leave the conversation.
 _Avoid_: Assumption, guess, deduction
+
+**Attuned**:
+Letting an Inference shape a reply while exposing the evidence it rests on, so the user can argue with the reasoning.
+_Avoid_: Personalised, smart, contextual
+
+**Presumptuous**:
+Stating an Inference as a fact about the user, or acting outward on one. The failure Attuned is defined against.
+_Avoid_: Overstepping, intrusive
 
 **Thread**:
 An ephemeral strand of the user's life that the assistant tracks, and the scope in which vocabulary binds — a term resolves differently inside a Thread than outside it.
@@ -50,6 +72,10 @@ A statement about the assistant's privacy that the system can be held to today. 
 **Custody Boundary**:
 The edge of what the assistant can claim: everything its own code touches, on the user's own devices. The operating system's dictation layer sits outside it.
 _Avoid_: Trust boundary, perimeter
+
+**Delegated Capability**:
+Sending a bounded sub-task to a model outside the Custody Boundary, carrying only what that sub-task needs. Named so the architecture can leave room for it; the rule governing what may cross is not yet decided.
+_Avoid_: Cloud fallback, remote inference, hybrid mode
 
 ### Memory operations
 

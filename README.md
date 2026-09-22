@@ -1,0 +1,42 @@
+# Personal Assistant
+
+A personal assistant you can spar with — one that remembers what you concluded last time, and that you can trust with the things worth sparring about.
+
+**There is no implementation yet.** This repository currently holds the thinking: a glossary, a threat model, and the decisions made so far. It is in the wayfinding phase, where the open questions are being answered one at a time before anything is built.
+
+## What it is
+
+You say something — into a phone, on a walk, at a desk. The assistant takes it in, argues with you about it, and keeps what you landed on. Weeks later, when the subject comes back, the conversation opens already grounded in where you left it.
+
+Two properties are load-bearing, and everything else bends around them:
+
+**Sovereign.** Your data exists in readable form only under your own custody. The model runs on your hardware. This is not a privacy posture but a claim the system is held to — see [the threat model](docs/threat-model.md) for what is claimed today and, just as importantly, what is *not yet claimed*.
+
+**At-hand.** Thought to captured, in seconds, from wherever you are. An assistant you have to sit down and open is one you will not use for the things worth capturing.
+
+Sovereignty is what licenses the depth of input that makes the assistant worth having. You will only tell it the things that let it know you *because* it is yours.
+
+## Where the thinking lives
+
+| | |
+| --- | --- |
+| [`CONTEXT.md`](CONTEXT.md) | The glossary. The project's vocabulary, and the words it deliberately avoids. |
+| [`docs/adr/`](docs/adr/) | Architecture decisions — the context, the options weighed, and what each choice costs. Append-only. |
+| [`docs/threat-model.md`](docs/threat-model.md) | What "private" actually claims, and against whom. |
+| Linear — team `Personal Assistant` | The live map of open questions, and the reasoning behind every decision already made. |
+
+The glossary is the place to start. The terms in it are opinionated on purpose: where several words exist for the same thing, one is chosen and the others are listed as ones to avoid. Drifting to a synonym usually means drifting to a different concept.
+
+## How this is being built
+
+**Decide before building.** Questions are worked one at a time on a wayfinding map in Linear, each resolved with its reasoning recorded. Decisions that are hard to reverse become ADRs.
+
+**Tracer bullets.** The first version is the thinnest slice that pierces every layer — capture through memory through conversation — rather than one layer built well. Feedback early beats completeness.
+
+**Hexagonal.** The domain stays free of adapters. Notably, context assembly is domain logic: choosing what the assistant knows at a given turn, and how it is worded, is not something a framework gets to decide for us.
+
+**Built for someone else, eventually.** Every shortcut taken for the first version is labelled at the time as throwaway or foundation. Nobody remembers afterwards.
+
+## Status
+
+No code. The map is being worked; the glossary, threat model and ADRs grow as questions close.
