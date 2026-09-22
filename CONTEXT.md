@@ -23,14 +23,22 @@ _Avoid_: Prompt building, context window management, RAG
 Seven parts, split by lifetime. Durable: Backstory, Preferences, Relations, Patterns. Ephemeral: Threads, Priorities, Commitments.
 
 **Fact**:
-One thing the assistant holds about the user, carrying its Provenance and the interval over which it is true.
+One thing the assistant holds, carrying its Subject, its Provenance and the interval over which it is true.
+
+**Subject**:
+Who a Fact is about. The user, by default — or a Relation, when the Fact is about someone else in their life.
+_Avoid_: Third party, entity, person
+
+**Relation**:
+A person in the user's life, held as one of the durable parts and addressable in their own right, so that facts about them can be gathered, suppressed or erased together.
+_Avoid_: Contact, third party, acquaintance
 
 **Provenance**:
 Who said so: `asserted` by the user, `inferred` by the assistant, or `confirmed` by the user agreeing with an inference. A confidence score is not a substitute — confidence answers "how sure", provenance answers "who said so".
 _Avoid_: Source, confidence, certainty
 
 **Inference**:
-Something the assistant worked out rather than was told. It may shape what the assistant says; it may not be asserted about the user, and it may not leave the conversation.
+Something the assistant worked out rather than was told. It may shape what the assistant says; it may not be asserted about the user, and it may not leave the conversation. An Inference is only ever about the user: a Subject who is never present could never correct one, so none is formed about a Relation.
 _Avoid_: Assumption, guess, deduction
 
 **Attuned**:
@@ -63,7 +71,7 @@ The property that the user's data exists in readable form only under their own c
 _Avoid_: Local-only, self-hosted, offline
 
 **Personal Data**:
-Every artefact the system holds about the user, derived artefacts included: captured audio, transcripts, facts, embeddings, assembled prompts, replies, and logs. There is no lower tier.
+Every artefact the system holds about the user or about anyone in their life, derived artefacts included: captured audio, transcripts, facts, embeddings, assembled prompts, replies, and logs. There is no lower tier, and a Fact is not a lesser artefact for having a Subject other than the user.
 _Avoid_: User content, PII, sensitive data
 
 **Claim**:
@@ -84,11 +92,11 @@ Replacing what is currently true about the user while retaining the history of w
 _Avoid_: Update, overwrite, correct
 
 **Erase**:
-Destroying a memory and everything derived from it, so that the user is right to believe it is gone.
+Destroying a memory and everything derived from it, so that the user is right to believe it is gone. Applied to a Relation it destroys what is held about that person, but never the user's own memories that merely mention them.
 _Avoid_: Delete, remove, forget
 
 **Suppress**:
-Marking a memory so it never enters a conversation again, while keeping it stored and exportable. The user's protection against untimely recall that does not cost them the memory.
+Marking a memory so it never enters a conversation again, while keeping it stored and exportable. The user's protection against untimely recall that does not cost them the memory. Applied to a Relation it reaches further than Erase does — every mention, not only what that person is the Subject of — because it destroys nothing.
 _Avoid_: Hide, mute, archive
 
 ### Capture and exposure
@@ -98,7 +106,7 @@ One unit of input from the user. Always text: speech is transcribed by the opera
 _Avoid_: Message, voice note, recording
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall about the user. Its job is proof, so its shape is fixed.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject. Its job is proof, so its shape is fixed.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:

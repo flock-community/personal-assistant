@@ -14,6 +14,8 @@ That is **custody**, not mere locality — the distinction matters because it is
 
 Every artefact the system holds about the user is **Personal Data**, derived artefacts included: utterances, facts, embeddings, assembled prompts, replies, consolidation summaries and logs. There is no lower tier.
 
+That includes what the assistant holds about **other people in the user's life**. A fact about a colleague is not a lesser artefact because its subject is not the user — it is Personal Data under the same single tier, and every protection below applies to it unchanged.
+
 An embedding of an intimate fact is the intimate fact, and a debug log of context assembly is the most intimate document in the system. Tiering is where claims like this leak, and the only thing uniformity costs is casual logging — which is forbidden below anyway.
 
 The system holds **no audio**: speech is transcribed by the OS before it reaches the assistant (ADR-0003).
@@ -57,6 +59,7 @@ Each line below is backed by a requirement in the next section.
 4. You can stop the assistant raising a subject without having to destroy the memory of it.
 5. You can read everything the assistant could recall about you, and where each piece of it came from.
 6. The system tells you the state of its own protections rather than asserting they hold.
+7. You can take a person out of the assistant's recall entirely, without destroying your own memories of them.
 
 ## What we do not yet claim
 
@@ -64,6 +67,8 @@ Each line below is backed by a requirement in the next section.
 - **Anything about a remote model provider.** There is no provider today, so today's claim is the stronger one. Preconditions for a delegation claim: the boundary rule (out of scope per PER-9) and per-delegation disclosure.
 - **Custody of transcription.** See the custody boundary above. On iOS with Dutch or English on A12+ hardware this is believed to hold; on Android with Dutch it is believed not to. Neither can be verified from inside the app.
 - **Erasure of copies you made.** Audit Exports and backups you have taken are outside the system's reach.
+- **Erasing every trace of a person.** `Erase Subject` destroys the facts whose subject they are; it does not destroy facts about *you* that mention them. Those are your own memories, and destroying them is a decision you make one at a time. They are listed for you, not swept.
+- **Anything owed to people who are not the user.** See [Subjects who are not the user](#subjects-who-are-not-the-user). Preconditions for a claim here: any provider-side processing existing at all — sync, a hosted model, telemetry — which is what flips the household exemption and makes the provider a processor; a route by which a subject could learn what is held, which is unreachable without provider-side identity; and telling the user plainly that under that exemption the obligations are *theirs*.
 - **Mid-conversation erasure.** Erase takes effect at the next turn's context assembly, not within the turn in flight.
 - Defence against the three non-goal adversaries above.
 
@@ -87,21 +92,36 @@ Each line below is backed by a requirement in the next section.
 8. **Suppress** is a state consulted at context assembly: retained, exportable, never re-entering a conversation. Without it, the only protection against untimely recall is destruction, which would make the system punish the user for having been honest with it.
 9. Erase and Suppress are invoked **out of band** — a maintenance command, not the sparring conversation. This keeps PER-9's "no conversational memory mutation in v0" intact, and suits an act that should feel weighty.
 
+**Subjects who are not the user**
+
+10. Every fact carries a **Subject** — who it is about — defaulting to the user, and a Relation is an addressable entity with a stable identity. Automatic entity resolution is deliberately not built: two spellings of one person stay two subjects in v0, an accepted defect labelled throwaway (ADR-0007).
+11. A fact whose provenance is `inferred` and whose subject is not the user is **refused at the write path**. Consolidation forms inferences about the user only. This does not constrain the conversation — the assistant may still reason about a person and let that shape a reply; the reasoning simply never persists. What the user *asserts* about someone is unrestricted, whatever it contains: it is their memory of their own life, and a system that vetted it by content would be censoring its owner.
+12. **Erase Subject** destroys every fact whose subject is that person and the Relation row itself, synchronously and under requirement 7, leaving **no dangling subject reference**. Facts about the user that merely mention them are listed, never swept.
+13. **Suppress Subject** reaches further than Erase Subject — every fact whose subject they are *and* every fact mentioning them — precisely because it is reversible and destroys nothing.
+
 **Exposure**
 
-10. The **Audit Export** contains live facts with provenance, validity interval and source thread; supersession history; suppressed items; **inferences**; and contentless erasure tombstones. Inferences are the non-obvious inclusion: PER-10 permits an inference to shape output while forbidding it from being asserted about the user, and a user cannot audit what they are never shown. Raw transcripts are excluded — they drown the signal.
-11. The **Topic Digest** is a separate artefact with the opposite design goal, selection rather than completeness. It discharges no claim, and as an LLM-written consolidation artefact it inherits requirement 7.
+14. The **Audit Export** contains live facts with provenance, validity interval and source thread; supersession history; suppressed items; **inferences**; and contentless erasure tombstones. Inferences are the non-obvious inclusion: PER-10 permits an inference to shape output while forbidding it from being asserted about the user, and a user cannot audit what they are never shown. Raw transcripts are excluded — they drown the signal. The export is **groupable by subject**, which costs nothing once every fact carries one and is the whole of the third-party export story — no second artefact.
+15. The **Topic Digest** is a separate artefact with the opposite design goal, selection rather than completeness. It discharges no claim, and as an LLM-written consolidation artefact it inherits requirement 7.
 
 **Egress and state**
 
-12. All model traffic passes through a single egress chokepoint, the local adapter included (ADR-0002).
-13. A readable **Privacy Status** reports disk encryption, whether reachability is genuinely Tailscale-only, where the chokepoint currently points, and whether a Diagnostic Session is live. This is what turns "prove it" from a conversation into a screen.
+16. All model traffic passes through a single egress chokepoint, the local adapter included (ADR-0002).
+17. A readable **Privacy Status** reports disk encryption, whether reachability is genuinely Tailscale-only, where the chokepoint currently points, and whether a Diagnostic Session is live. This is what turns "prove it" from a conversation into a screen.
 
-## Open: people who are not the user
+## Subjects who are not the user
 
-Every adversary above is someone the user is protected *from*. Relations hold facts about colleagues, family and clinicians who never consented and cannot erase, export or suppress anything — a third party is a *subject* of the memory, not a party to it. PER-10 routed this here and it is not yet answered: whether third parties are a subject class with their own rules, what a Relation may hold about one, and whether Erase and the Audit Export extend to them.
+Every adversary above is someone the user is protected *from*. The people held in Relations — colleagues, family, friends, clinicians — are neither: they are **Subjects** of the memory and not parties to it. They never consented, and they cannot invoke anything in this document.
 
-Nothing in this document should be read as a claim about them.
+**This section makes them no promises, and none should be read into it.** The project is in no position to make any: it cannot notify them, authenticate them, or serve them. What requirements 10–13 buy is not a right but a *foundation* — structure adopted now because it cannot be retrofitted, so that the user is able to act decently toward the people in their life and so that a claim becomes possible later.
+
+Two things follow from that, and they are the reason this is not simply deferred.
+
+**The line is provenance, not content.** The tempting rule — that a Relation may hold a name and a tie but not health, opinions or conflicts — is unbuildable and wrong. Unbuildable because enforcing it means a classifier standing between the user and their own memory, wrong in both directions, refusing to record that their mother has an appointment on Thursday. Wrong because under custody the system does not get to censor its owner. The distinction that survives is not *what* is held about someone but *who worked it out*, and that falls out of a field PER-10 already made first-class.
+
+**An inference about someone who is never in the room cannot be calibrated.** PER-10 permits an inference to shape output, forbids it from being asserted, and relies on Calibration to keep it honest — a rule written for a subject who is present to object, where *silence is not confirmation* presumes a chance to speak. A third party never gets that chance, in any session, ever. An inference about them could never move from `inferred` to `confirmed` by the only route the system has, so it would sit in the store shaping the assistant's view of a real person permanently and uncorrectably. That is a difference in kind, not degree, and it is why requirement 11 is a refusal rather than a caveat.
+
+**When this stops being enough.** Under the GDPR's household exemption the user's own note-keeping is exempt, but Recital 18 is explicit that the Regulation still applies to whoever "provides the means" — the provider is never exempt, settled since WP29 Opinion 5/2009. Today there is arguably no provider-side processing at all, which is the cleanest position available and the one this architecture already occupies. It ends the moment anything leaves the machine, which is the *same* trigger as custody and egress: it fires when ADR-0002's chokepoint starts pointing off-machine. The preconditions are listed under [What we do not yet claim](#what-we-do-not-yet-claim).
 
 ## Amendments this document makes to PER-9
 
