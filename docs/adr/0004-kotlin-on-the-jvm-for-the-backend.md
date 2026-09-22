@@ -1,6 +1,6 @@
 # The backend is Kotlin on the JVM
 
-PER-21 kept Kotlin, TypeScript and Rust open, to be settled on ecosystem constraints. Owning the memory store (PER-12) and pre-injecting retrieval (PER-27) mean we switch a framework's memory features off rather than buy them. That left agentic buildability, where koog leads: it is past 1.0 and has a stability policy. The TypeScript options break more often: AI SDK ships a major every five to six months, the OpenAI Agents SDK allows breaking changes in every 0.x minor and has shipped seven since June, and Mastra publishes hundreds of versions a quarter. Expertise decided only because those axes came out level.
+PER-21 kept Kotlin, TypeScript and Rust open, to be settled on ecosystem constraints. Owning the memory store (PER-12) and pre-injecting retrieval (PER-27) mean we switch a framework's memory features off rather than buy them. That left agentic buildability, where Kotlin and TypeScript came out broadly level. koog has a slight edge: it is past 1.0 and has a stability policy, while AI SDK ships a major every five to six months. With the two that close, the team's Kotlin experience decided.
 
 ## Considered options
 
