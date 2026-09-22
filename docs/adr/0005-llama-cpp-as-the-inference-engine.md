@@ -1,11 +1,11 @@
-# llama.cpp is the inference engine, with MLX on Apple Silicon
+# llama.cpp is the inference engine, with oMLX on Apple Silicon
 
-Models are served by llama.cpp over HTTP, and by MLX where the host is a Mac, both reached only through the egress chokepoint of ADR 0002 — which named local Ollama as its only adapter and is superseded on that detail. llama.cpp enforces structured output properly rather than nominally: its OpenAI-compatible endpoint accepts `response_format` carrying a schema and converts it into a grammar constraint applied at the sampler. That answers the concern PER-16 raised about local servers which accept a `json_schema` request and then do not constrain output to it.
+Models are served by llama.cpp, and by oMLX on a Mac. Both sit behind the chokepoint of ADR 0002, replacing its Ollama adapter. llama.cpp is the best-in-class local engine. It also exposes the settings that matter for mixture-of-experts models: where expert tensors are placed across CPU and GPU, KV-cache quantisation, and batch and thread sizes. That lets us fit a model to the specific hardware instead of accepting a wrapper's defaults. It also enforces schemas in the sampler, which the write path needs because one malformed output becomes a corrupt fact.
 
 ## Considered options
 
-Ollama was the map's assumption in PER-13 and remains workable, but llama.cpp is what it wraps, so addressing it directly removes a layer without giving anything up. LM Studio is the tidiest way to put both engines behind one API and is rejected as a proprietary application in the serving path.
+Ollama hides exactly those settings. It has also moved newer models onto its own engine, so schema enforcement varies by model. LM Studio was rejected because it would put a proprietary application in the serving path.
 
 ## Consequences
 
-The two engines are not interchangeable. `mlx_lm.server` has no `response_format`, no JSON schema and no grammar-constrained decoding; constrained decoding on MLX exists only outside the first-party server. The memory write path depends on enforced schemas, and v0 runs on Apple Silicon, so the leg that actually executes in v0 is the unproven one while the sound engine is the one we will not routinely exercise. Choosing the way out — keeping writes on llama.cpp, adopting an MLX engine library for constrained decoding, or deferring MLX entirely — needs a measurement on the actual laptop, and is folded into PER-24. Tool-calling support is not a criterion either way: PER-27 put memory behind pre-injected retrieval, so the write path needs schemas, not tools.
+oMLX enforces schemas only when installed with its `grammar` extra. Otherwise it silently falls back to a prompt instruction, which a `Warning` header reveals. We install the extra and the adapter treats that header as an error. PER-24 compares the two engines on this laptop, measuring tokens per second and schema conformance.
