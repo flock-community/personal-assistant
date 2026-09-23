@@ -14,6 +14,8 @@ Two properties are load-bearing, and everything else bends around them:
 
 **At-hand.** Thought to captured, in seconds, from wherever you are. An assistant you have to sit down and open is one you will not use for the things worth capturing.
 
+The first version runs its backend on a laptop, which sleeps. Captures survive that and are answered when it wakes ([ADR-0011](docs/adr/0011-captures-are-answered-when-the-backend-wakes.md)), but anyone who wants the assistant to be at-hand as described should run the backend on hardware that stays awake. That is a recommendation, not a requirement.
+
 Sovereignty is what licenses the depth of input that makes the assistant worth having. You will only tell it the things that let it know you *because* it is yours.
 
 ## Architecture (v0)
