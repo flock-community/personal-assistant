@@ -66,7 +66,7 @@ Each line below is backed by a requirement in the next section.
 - **Encryption at rest.** FileVault is reported, not required, and there is no application-level encryption. The day this runs anywhere but the owner's own laptop, custody needs app-held keys; the `MemoryPort` seam (PER-12) is where that swap happens.
 - **Anything about a remote model provider.** There is no provider today, so today's claim is the stronger one. Preconditions for a delegation claim: the boundary rule (out of scope per PER-9) and per-delegation disclosure.
 - **Custody of transcription.** See the custody boundary above. On iOS with Dutch or English on A12+ hardware this is believed to hold; on Android with Dutch it is believed not to. Neither can be verified from inside the app.
-- **Erasure of copies you made.** Audit Exports and backups you have taken are outside the system's reach.
+- **Erasure of copies you made.** Audit Exports, rendered Notebook folders and backups you have taken are outside the system's reach. The Notebook itself is computed on read and holds no copy, but a folder the user has asked for on disk is a copy like any other.
 - **Erasing every trace of a person.** `Erase Subject` destroys the facts whose subject they are; it does not destroy facts about *you* that mention them. Those are your own memories, and destroying them is a decision you make one at a time. They are listed for you, not swept.
 - **Anything owed to people who are not the user.** See [Subjects who are not the user](#subjects-who-are-not-the-user). Preconditions for a claim here: any provider-side processing existing at all — sync, a hosted model, telemetry — which is what flips the household exemption and makes the provider a processor; a route by which a subject could learn what is held, which is unreachable without provider-side identity; and telling the user plainly that under that exemption the obligations are *theirs*.
 - **Mid-conversation erasure.** Erase takes effect at the next turn's context assembly, not within the turn in flight.
@@ -102,12 +102,13 @@ Each line below is backed by a requirement in the next section.
 **Exposure**
 
 14. The **Audit Export** contains live facts with provenance, validity interval and source thread; supersession history; suppressed items; **inferences**; and contentless erasure tombstones. Inferences are the non-obvious inclusion: PER-10 permits an inference to shape output while forbidding it from being asserted about the user, and a user cannot audit what they are never shown. Raw transcripts are excluded — they drown the signal. The export is **groupable by subject**, which costs nothing once every fact carries one and is the whole of the third-party export story — no second artefact.
-15. The **Topic Digest** is a separate artefact with the opposite design goal, selection rather than completeness. It discharges no claim, and as an LLM-written consolidation artefact it inherits requirement 7.
+15. The **Notebook** is computed over facts on read, never materialised, so there is no derived copy for Erase to chase (ADR-0008). It renders **facts only, through templates** — no model-written prose — and only those whose provenance is `asserted` or `confirmed`. Inferred facts and suppressed facts do not render, and no page signals that either exists; the Audit Export remains the only surface that hides nothing. A **Topic Digest** is a Notebook page scoped to one topic, and inherits all of this.
+16. Every fact carries a **Statement** — its canonical sentence, written once at extraction. This is the only point at which a model may rephrase the user, and it is bounded: grammar, disfluencies and deixis, with nothing added, characterised or merged. The Audit Export pairs every Statement with its verbatim utterance, which is what makes the rewriting auditable at all.
 
 **Egress and state**
 
-16. All model traffic passes through a single egress chokepoint, the local adapter included (ADR-0002).
-17. A readable **Privacy Status** reports disk encryption, whether reachability is genuinely Tailscale-only, where the chokepoint currently points, and whether a Diagnostic Session is live. This is what turns "prove it" from a conversation into a screen.
+17. All model traffic passes through a single egress chokepoint, the local adapter included (ADR-0002).
+18. A readable **Privacy Status** reports disk encryption, whether reachability is genuinely Tailscale-only, where the chokepoint currently points, and whether a Diagnostic Session is live. This is what turns "prove it" from a conversation into a screen.
 
 ## Subjects who are not the user
 
