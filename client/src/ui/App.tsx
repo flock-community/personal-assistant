@@ -3,10 +3,14 @@ import { CaptureBuffer, persistenceState, type PersistenceState } from "../captu
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { Unreachable, type SessionId } from "../capture/port";
+import { BougainvilleaOverhang } from "./BougainvilleaOverhang";
+import { Cat } from "./Cat";
 import { Composer } from "./Composer";
 import { DevControls } from "./DevControls";
-import { Heron, type Posture } from "./Heron";
-import { StatusStrip, type BackendStatus } from "./StatusStrip";
+import { Header, type BackendStatus } from "./Header";
+import { PersistedNotice } from "./PersistedNotice";
+import { Plate } from "./Plate";
+import { derivePosture } from "./posture";
 import { mergeServerTurns, toLocalTurn, type LocalTurn } from "./turns";
 
 const POLL_INTERVAL_MS = 3000;
@@ -20,7 +24,7 @@ export function App() {
   const pollHandle = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const [turns, setTurns] = useState<LocalTurn[]>([]);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [composerFocused, setComposerFocused] = useState(false);
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
   const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
 
@@ -29,7 +33,6 @@ export function App() {
     CaptureBuffer.open().then((buffer) => {
       if (cancelled) return;
       bufferRef.current = buffer;
-      buffer.pending().then((pending) => setPendingCount(pending.length));
     });
     return () => {
       cancelled = true;
@@ -58,7 +61,6 @@ export function App() {
         startPolling();
       }
       const stillPending = new Set((await buffer.pending()).map((c) => c.messageId));
-      setPendingCount(stillPending.size);
       setTurns((current) =>
         current.map((turn) =>
           turn.status === "pending" && turn.author === "user" && !stillPending.has(turn.messageId)
@@ -104,14 +106,14 @@ export function App() {
     function onVisibilityChange() {
       if (document.visibilityState === "hidden") {
         void runDrain();
-      } else if (pendingCount > 0) {
+      } else if (turns.some((turn) => turn.status === "pending")) {
         void runDrain();
       }
     }
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingCount]);
+  }, [turns]);
 
   async function onCapture(text: string) {
     const buffer = bufferRef.current;
@@ -134,11 +136,13 @@ export function App() {
       clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
     });
 
+    // The honesty condition on Send (DESIGN.md, Copy): PENDING appears on
+    // the utterance the instant Send is pressed, set here before the drain
+    // below ever resolves, and it is never suppressed or delayed.
     setTurns((current) => [
       ...current,
       toLocalTurn({ messageId: capture.messageId, authoredAt: capture.authoredAt, text, author: "user" }, "pending"),
     ]);
-    setPendingCount((count) => count + 1);
 
     void runDrain();
   }
@@ -166,73 +170,82 @@ export function App() {
     setTurns((current) => [...current, ...seeded]);
   }
 
-  // Heron size is driven by sessionHasUtterances alone (build-decisions.md
-  // §8). Cold open is also a focused composer, so folding composerFocused
-  // into this condition made the signature moment render at 56px — the
-  // small size was winning the moment it mattered most.
-  const isColdOpen = turns.length === 0;
-  const posture: Posture = pendingCount > 0 ? "ATTENDING" : "WAITING";
-
-  // r3-fused.png (the brief's compositional reference) shows both at once:
-  // the utterance at full size in the thread, labelled pending, *and* an
-  // empty timestamped cell in the tray below indexing the queue. The tray
-  // cell is never a substitute for the words — hiding the utterance while
-  // it is pending is what "the queue holds the only copy for hours"
-  // undercuts: a blank cell reads as evidence against the custody claim.
-  const pendingTurns = turns.filter((turn) => turn.status === "pending");
+  // Scale and posture are both pure functions of layout booleans
+  // (DESIGN.md, "The entity — the cat"): sessionHasUtterances drives scale
+  // (large only at the true cold open), and derivePosture folds it together
+  // with composerFocused for WAITING/ATTENDING. Neither is driven by what
+  // was typed, by reply latency, or by pendingCount.
+  const sessionHasUtterances = turns.length > 0;
+  const isColdOpen = !sessionHasUtterances;
+  const posture = derivePosture(sessionHasUtterances, composerFocused);
 
   return (
-    <div className="app">
-      <StatusStrip
-        utteranceCount={turns.filter((turn) => turn.author === "user").length}
-        backend={backend}
-        persistence={persistence}
-        showHeron={!isColdOpen}
-        posture={posture}
-      />
-      <div className="stage">
+    <div className="app relative flex flex-col bg-ground">
+      {isColdOpen && <BougainvilleaOverhang />}
+      <Header showCat={!isColdOpen} posture={posture} backend={backend} />
+      {persistence !== "granted" && <PersistedNotice />}
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {isColdOpen ? (
-          <div className="cold-open">
-            <Heron posture={posture} size="large" />
+          <div className="flex h-full flex-col items-center justify-center gap-6 p-4 text-center">
+            <div className="flex items-end gap-4">
+              <Cat posture={posture} size="large" />
+              {/* Posture also names itself on a plate (DESIGN.md, "The
+                  entity — the cat" corollary): the cat's geometry is never
+                  the only signal for its state. */}
+              <Plate>{posture}</Plate>
+            </div>
+            <p className="text-lg text-ink">Say the thing.</p>
           </div>
         ) : (
-          <div className="turns">
+          <div className="mx-auto flex w-full max-w-[70ch] flex-col gap-4 p-4">
             {turns.map((turn) => (
-              <div key={turn.messageId} className={turn.author === "assistant" ? "turn turn--assistant" : "turn"}>
-                <div className="turn__label mono">
-                  <span>{turn.author === "assistant" ? "ASSISTANT" : "YOU"}</span>
-                  {turn.author === "user" && <span>{turn.status.toUpperCase()}</span>}
-                </div>
-                <p className="turn__text">{turn.text}</p>
-              </div>
+              <Turn key={turn.messageId} turn={turn} />
             ))}
           </div>
         )}
       </div>
-      {pendingTurns.length > 0 && (
-        <div className="pending-tray" role="status" aria-label={`${pendingTurns.length} pending`}>
-          <span className="pending-tray__label mono">IN THE AIR</span>
-          <div className="pending-tray__cells">
-            {pendingTurns.map((turn) => (
-              <div key={turn.messageId} className="pending-cell">
-                <svg className="pending-cell__outline" viewBox="0 0 100 56" preserveAspectRatio="none" aria-hidden="true">
-                  <polygon
-                    points="18,2 98,2 82,54 2,54"
-                    fill="none"
-                    stroke="#1a1a18"
-                    strokeWidth="2"
-                    strokeDasharray="4 3"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </svg>
-                <span className="pending-cell__time mono">{formatClock(new Date(turn.authoredAt))}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-      <Composer onCapture={onCapture} autoFocus={isColdOpen} />
+      <div className="h-2 flex-none bg-pavement" aria-hidden="true" />
+      <Composer onCapture={onCapture} autoFocus={isColdOpen} onFocusChange={setComposerFocused} />
       {import.meta.env.DEV && <DevControls onSeedLongSession={seedLongSession} />}
+    </div>
+  );
+}
+
+function Turn({ turn }: { turn: LocalTurn }) {
+  if (turn.author === "assistant") {
+    return (
+      <div className="flex justify-start">
+        <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-chrome bg-speech-assistant px-4 py-3 text-ink">
+          <span className="sr-only">Assistant: </span>
+          <p className="m-0 text-base leading-relaxed" data-turn-text>
+            {turn.text}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const pending = turn.status === "pending";
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div
+        className={
+          pending
+            ? "max-w-[85%] rounded-2xl rounded-br-sm border-2 border-dashed border-chrome bg-ground px-4 py-3 text-ink"
+            : "max-w-[85%] rounded-2xl rounded-br-sm bg-speech-user px-4 py-3 text-white"
+        }
+      >
+        <span className="sr-only">You: </span>
+        <p className="m-0 text-base leading-relaxed" data-turn-text>
+          {turn.text}
+        </p>
+      </div>
+      {pending ? (
+        <Plate>Pending</Plate>
+      ) : (
+        <span className="text-xs text-ink/70">Stored · {formatClock(new Date(turn.authoredAt))}</span>
+      )}
     </div>
   );
 }

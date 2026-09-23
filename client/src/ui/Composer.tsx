@@ -1,6 +1,14 @@
 import { useRef, useState } from "react";
 
-export function Composer({ onCapture, autoFocus }: { onCapture: (text: string) => void; autoFocus: boolean }) {
+export function Composer({
+  onCapture,
+  autoFocus,
+  onFocusChange,
+}: {
+  onCapture: (text: string) => void;
+  autoFocus: boolean;
+  onFocusChange: (focused: boolean) => void;
+}) {
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
 
@@ -14,21 +22,23 @@ export function Composer({ onCapture, autoFocus }: { onCapture: (text: string) =
 
   return (
     <form
-      className="composer"
+      className="flex flex-none items-center gap-2 p-3"
       onSubmit={(event) => {
         event.preventDefault();
         capture();
       }}
     >
-      <div className="composer__field-wrap">
+      <div className="min-w-0 flex-1 rounded-full border-2 border-chrome bg-ground transition-[border-width,box-shadow] focus-within:border-[3.5px] focus-within:ring-4 focus-within:ring-chrome/30">
         <textarea
           ref={fieldRef}
-          className="composer__field"
+          className="max-h-32 w-full resize-none bg-transparent px-5 py-3 text-base text-ink outline-none placeholder:text-ink/70"
           placeholder="Say the thing"
           rows={1}
           autoFocus={autoFocus}
           value={text}
           onChange={(event) => setText(event.target.value)}
+          onFocus={() => onFocusChange(true)}
+          onBlur={() => onFocusChange(false)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
@@ -37,10 +47,19 @@ export function Composer({ onCapture, autoFocus }: { onCapture: (text: string) =
           }}
         />
       </div>
-      {/* Always the gold foil, the only saturated element on screen — never
-          dimmed for an empty field. capture() itself is the no-op guard. */}
-      <button type="submit" className="composer__send">
-        CAPTURE
+      {/*
+        Bougainvillea, worded, per cyc-session-v2.png and DESIGN.md ("The
+        Send control is labelled `Send`"). Its honesty condition: PENDING
+        appears on the utterance the instant this is pressed (App.tsx sets
+        the turn's status synchronously, before the drain that follows), and
+        is never suppressed. Always full bougainvillea — never dimmed for an
+        empty field; capture() itself is the no-op guard.
+      */}
+      <button
+        type="submit"
+        className="flex-none rounded-full bg-commit px-6 py-3 text-base font-medium text-white"
+      >
+        Send
       </button>
     </form>
   );

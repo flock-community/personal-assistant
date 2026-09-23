@@ -7,16 +7,16 @@ import { useState } from "react";
  * (for the ::selection theme). Compiled out of the production build — App
  * only renders this behind import.meta.env.DEV.
  *
- * position: fixed and collapsed by default: it must never be able to push
- * the composer off the true bottom of the visual viewport (build-decisions
- * §8 pins the composer there), and a real product capture should be able to
+ * Fixed and collapsed by default: it must never be able to push the
+ * composer off the true bottom of the visual viewport (build-decisions §8
+ * pins the composer there), and a real product capture should be able to
  * ignore it at a glance without it being removed from the page.
  */
 export function DevControls({ onSeedLongSession }: { onSeedLongSession: () => void }) {
   const [open, setOpen] = useState(false);
 
   function selectSampleText() {
-    const el = document.querySelector(".turn__text");
+    const el = document.querySelector("[data-turn-text]");
     if (!el) return;
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -25,23 +25,29 @@ export function DevControls({ onSeedLongSession }: { onSeedLongSession: () => vo
     selection?.addRange(range);
   }
 
+  const buttonClass = "border border-chrome/40 bg-ground px-2 py-1 font-mono text-[0.65rem] text-ink/70";
+
   return (
-    <div className="dev-controls mono">
-      <button type="button" className="dev-controls__toggle" onClick={() => setOpen((value) => !value)}>
+    <div className="fixed top-1/2 right-2 z-20 flex -translate-y-1/2 flex-col items-end gap-1">
+      <button type="button" className={buttonClass} onClick={() => setOpen((value) => !value)}>
         DEV
       </button>
       {open && (
-        <div className="dev-controls__panel">
-          <button type="button" onClick={() => void fetch("/__dev/backend/asleep", { method: "POST" })}>
+        <div className="flex flex-col items-end gap-1">
+          <button type="button" className={buttonClass} onClick={() => void fetch("/__dev/backend/asleep", { method: "POST" })}>
             BACKEND: ASLEEP
           </button>
-          <button type="button" onClick={() => void fetch("/__dev/backend/reachable", { method: "POST" })}>
+          <button
+            type="button"
+            className={buttonClass}
+            onClick={() => void fetch("/__dev/backend/reachable", { method: "POST" })}
+          >
             BACKEND: REACHABLE
           </button>
-          <button type="button" onClick={onSeedLongSession}>
+          <button type="button" className={buttonClass} onClick={onSeedLongSession}>
             SEED LONG SESSION
           </button>
-          <button type="button" onClick={selectSampleText}>
+          <button type="button" className={buttonClass} onClick={selectSampleText}>
             SELECT SAMPLE TEXT
           </button>
         </div>
