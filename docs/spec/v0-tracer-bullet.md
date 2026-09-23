@@ -1,52 +1,94 @@
 # v0 tracer bullet
 
+This spec defines the first two builds of the assistant, and what comes after them.
 
-Angelo's comment and the ticket body describe two different slices. The comment's slice proves plumbing but teaches nothing about the top risk (recall). The body's slice needs that plumbing to exist first. Proposal: build both, in order, and only call the second one the v0 tracer bullet.
+- **Slice 0** connects all parts of the system. It stores nothing.
+- **Slice 1** is the v0 tracer bullet. The assistant uses what the user said in an earlier Session.
 
-### Bullet 0 — walking skeleton (Angelo's slice)
+Each part of a slice is labelled:
 
-**Slice.** On the dev laptop, the user dictates into a local web frontend using OS dictation; the text goes to the backend, which sends it through the egress chokepoint (ADR-0002) to llama.cpp (ADR-0005) and returns the reply; the frontend shows it.
+- **Foundation**: we keep it in the product.
+- **Throwaway**: we replace it in a later slice.
 
-**Real:** install scripts for backend and frontend, Kotlin backend (ADR-0004), llama.cpp, egress chokepoint, Tailscale reachability, logs with no content.
-**Faked:** the client (desktop web page, **throwaway** — does not decide PER-19), no storage, no context assembly beyond the current utterance.
+## Slice 0: end-to-end connection
 
-**Acceptance.** A clean laptop reaches a working round trip by running the install scripts only. `grep` over all logs after a session finds no utterance or reply text.
+### What the user does
 
-### Bullet 1 — v0 tracer bullet: recall-grounded sparring
+The user runs the install scripts on the dev laptop. The user opens the web page and speaks with the dictation of the operating system. The web page sends the text to the backend. The backend sends the text to the local model and returns the reply. The web page shows the reply.
 
-**Slice.** The user spars in session A and ends it with an explicit command. A week later, in session B on the same Thread, the assistant's first relevant turn uses what was established in A — rendered as neutral dated records, not "you concluded X" — and the user can see it did.
+### What is in the slice
 
-**Real (foundation):**
-- SQLite store: Utterances and Facts. Each Fact has Statement, Subject, Provenance, validity interval (PER-10, PER-17, PER-30).
-- Write trigger: Fact extraction from every user Utterance. Assistant replies are not stored.
-- Recall: FTS5 only, no vectors (PER-12 stage 1).
-- Context assembly as a pure domain function (ADR-0009): pre-injected, current resolved intent restated every turn (PER-27).
-- Session boundary: explicit end command. No inferred session end.
-- Erase: a frontend control, outside the sparring conversation (PER-11, ADR 0010). The user selects a Fact on the Notebook page and confirms. The assistant never erases in response to an Utterance. The backend endpoint is **foundation**; the bullet 0 web page that calls it is **throwaway**.
-- Supersede: an Utterance that contradicts a Fact closes the old Fact's validity.
+- **Install scripts** for the backend, the model and the web page. Foundation.
+- **Backend** in Kotlin (ADR 0004). Foundation.
+- **Model** on llama.cpp (ADR 0005). Foundation.
+- **Egress point**: all model traffic goes through one component (ADR 0002). Foundation.
+- **Network**: the client reaches the backend over Tailscale. Foundation.
+- **Web page** on the laptop. Throwaway. It does not decide the v0 client.
 
-**Faked / seam only:**
-- Consolidation: interface only, no pass (PER-10).
-- Notebook: one page, the dated Session log, rendered from Facts through a template.
-- Audit Export, Topic Digest, Suppress: out of bullet 1.
-- Client: still the bullet 0 web page.
+### What is not in the slice
 
-**"Minimally", as numbers.** One recall method (FTS5), one Notebook page, one destructive verb (Erase), one session-end trigger (explicit).
+- The backend stores nothing.
+- The model gets only the current text. It gets no earlier turns.
 
-**Acceptance criteria.**
-1. Recall: a Fact established in session A appears in the assembled context of session B, 7 or more days later, when B's Utterance is on the same Thread.
-2. Staleness: a Fact superseded in session A is not served in session B; only the current Fact is.
-3. Faithfulness: for 20 extracted Facts from a realistic rambling NL/EN transcript (PER-14 WER range, not a clean one), a human check finds zero Statements that add a detail not in the Utterance.
-4. Erase: after Erase of a Fact from the frontend, it is absent from recall, the Notebook, and the SQLite file (verified by string search on the file).
-5. Privacy: no memory content in any log.
+### Acceptance
 
-### Feedback loop
+1. On a clean laptop, the install scripts alone give a working round trip.
+2. After a Session, a search of all logs finds no text that the user said and no reply text.
 
-The builders use bullet 1 for their own sparring for 2 weeks. The question it answers: **does recall entering a session make the sparring noticeably better, or is the model's variance larger than the effect?** Each builder notes, per session, whether the recalled context was used, ignored, or wrong. That decides whether bullet 3 (consolidation) or better retrieval (vectors) comes next.
+## Slice 1: the assistant uses an earlier Session
 
-### Next slices
+### What the user does
 
-- **Bullet 2:** native client with on-device STT and an offline capture queue (PER-19, PER-20). Replaces the throwaway web page.
-- **Bullet 3:** Consolidation pass and mechanical contradiction surfacing; vectors if FTS5 recall fails acceptance 1 in practice.
+The user talks with the assistant in Session A on a Thread (a strand of the user's life, for example a house move). The user ends Session A with an end command. A week later, the user starts Session B on the same Thread. The assistant uses what the user said in Session A. The user can see which earlier Facts the assistant used.
 
-Bullet 1 does not box these in as long as the client talks to the backend through a port, and Consolidation has its seam from day one.
+### What is in the slice
+
+All parts below are foundation, except where stated.
+
+- **Store**: one SQLite file. It holds each Utterance and each Fact. A Fact has a Statement, a Subject, a Provenance and the time interval in which it is true.
+- **Write**: the backend extracts Facts from each Utterance of the user. It does not store the replies of the assistant.
+- **Search**: SQLite full-text search (FTS5). No vector search.
+- **Context**: before each turn, the backend selects Facts and adds them to the model input (ADR 0009). It shows each Fact as a dated record, for example "2026-09-16: the move is planned for March". It does not write "you concluded X". Each turn, it restates what the user wants now.
+- **Session end**: the user ends a Session with a command. The backend does not guess when a Session ends.
+- **Supersede**: when a new Utterance contradicts a Fact, the backend closes the time interval of the old Fact. The old Fact stays in history.
+- **Erase**: the user selects a Fact on the Notebook page and confirms. The backend deletes the Fact and all data made from it (ADR 0001, ADR 0010). The assistant never erases because of something the user said. The erase endpoint is foundation. The web page that calls it is throwaway.
+- **Notebook**: one page, a dated log of Sessions. A template makes it from Facts. No model writes it.
+
+### What is not in the slice
+
+- **Consolidation**: no background pass over past Sessions. The backend has the interface for it, with no implementation.
+- **Exports**: no Audit Export and no Topic Digest.
+- **Suppress**: not available.
+- **Client**: the web page from slice 0 stays.
+
+### Limits
+
+- One search method: full-text search.
+- One Notebook page: the Session log.
+- One way to destroy data: Erase.
+- One way to end a Session: the end command.
+
+### Acceptance
+
+1. **Recall**: a Fact from Session A is in the model input of Session B, 7 or more days later, when Session B is on the same Thread.
+2. **Old Facts**: when Session A superseded a Fact, Session B gets only the new Fact.
+3. **Correct Statements**: take 20 Facts extracted from a real, unedited recording of mixed Dutch and English speech. A person checks each Statement against its Utterance. No Statement adds a detail that the Utterance does not contain.
+4. **Erase**: after the user erases a Fact, the Fact is not in search results, not on the Notebook page, and not in the SQLite file. A text search of the file confirms this.
+5. **Logs**: no log contains text from the store.
+
+### Feedback
+
+The builders use slice 1 for their own Sessions for 2 weeks. After each Session, each builder writes down if the earlier Facts were used, ignored, or wrong.
+
+The feedback answers one question: do earlier Facts make the Sessions better, or does the model vary more than the change that the Facts cause? The answer decides which of the next slices comes first: Consolidation or vector search.
+
+## Next slices
+
+- **Slice 2**: a native phone app. It turns speech into text on the phone. It keeps what the user says while the laptop is off, and sends it later. It replaces the web page.
+- **Slice 3**: Consolidation, and a check that shows the user when a new Utterance contradicts a stored Fact. Vector search, if full-text search fails acceptance item 1 in use.
+
+Slice 1 does not block these slices if the client talks to the backend through one interface, and the Consolidation interface exists from the start.
+
+## Sources
+
+Linear: PER-9 (map), PER-10, PER-11, PER-12, PER-14, PER-17, PER-19, PER-20, PER-22, PER-27, PER-30.
