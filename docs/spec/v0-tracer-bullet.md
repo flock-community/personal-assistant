@@ -14,16 +14,16 @@ Each part of a slice is labelled:
 
 ### What the user does
 
-The user runs the install scripts on the dev laptop. The user opens the web page and speaks with the dictation of the operating system. The web page sends the text to the backend. The backend sends the text to the local model and returns the reply. The web page shows the reply.
+The user runs the install scripts on the dev laptop. The user opens the client in a desktop browser and speaks with the dictation of the operating system. The client sends the text to the backend. The backend sends the text to the local model and returns the reply. The client shows the reply.
 
 ### What is in the slice
 
-- **Install scripts** for the backend, the model and the web page. Foundation.
+- **Install scripts** for the backend, the model and the client. Foundation.
 - **Backend** in Kotlin (ADR 0004). Foundation.
 - **Model** on llama.cpp (ADR 0005). Foundation.
 - **Egress point**: all model traffic goes through one component (ADR 0002). Foundation.
 - **Network**: the client reaches the backend over Tailscale. Foundation.
-- **Web page** on the laptop. Throwaway. It does not decide the v0 client.
+- **Client**: the v0 Progressive Web App (ADR 0009), in a desktop browser only. Throwaway: we expect to replace it after v0.
 
 ### What is not in the slice
 
@@ -39,7 +39,7 @@ The user runs the install scripts on the dev laptop. The user opens the web page
 
 ### What the user does
 
-The user talks with the assistant in Session A on a Thread (a strand of the user's life, for example a house move). The user ends Session A with an end command. A week later, the user starts Session B on the same Thread. The assistant uses what the user said in Session A. The user can see which earlier Facts the assistant used.
+The user talks with the assistant in Session A on a Thread (a strand of the user's life, for example a house move). The user closes Session A. A week later, the user starts Session B on the same Thread. The assistant uses what the user said in Session A. The user can see which earlier Facts the assistant used.
 
 ### What is in the slice
 
@@ -48,8 +48,8 @@ All parts below are foundation, except where stated.
 - **Store**: one SQLite file. It holds each Utterance and each Fact. A Fact has a Statement, a Subject, a Provenance and the time interval in which it is true.
 - **Write**: the backend extracts Facts from each Utterance of the user. It does not store the replies of the assistant.
 - **Search**: SQLite full-text search (FTS5). No vector search.
-- **Context**: before each turn, the backend selects Facts and adds them to the model input (ADR 0009). It shows each Fact as a dated record, for example "2026-09-16: the move is planned for March". It does not write "you concluded X". Each turn, it restates what the user wants now.
-- **Session end**: the user ends a Session with a command. The backend does not guess when a Session ends.
+- **Context**: before each turn, the backend selects Facts and adds them to the model input (context assembly ADR, PR #27). It shows each Fact as a dated record, for example "2026-09-16: the move is planned for March". It does not write "you concluded X". Each turn, it restates what the user wants now.
+- **Session end**: the user closes a Session in the client (ADR 0011). The backend does not guess when a Session ends.
 - **Supersede**: when a new Utterance contradicts a Fact, the backend closes the time interval of the old Fact. The old Fact stays in history.
 - **Notebook**: one page, a dated log of Sessions. A template makes it from Facts. No model writes it.
 
@@ -58,13 +58,14 @@ All parts below are foundation, except where stated.
 - **Consolidation**: no background pass over past Sessions. The backend has the interface for it, with no implementation.
 - **Exports**: no Audit Export and no Topic Digest.
 - **Erase and Suppress**: not available. Slice 1 makes no claim that the user can destroy data.
-- **Client**: the web page from slice 0 stays.
+- **Privacy Status**: not available. Slice 1 makes privacy claims 1 and 2 of the threat model only.
+- **Client**: the desktop browser from slice 0 stays. No capture on the phone.
 
 ### Limits
 
 - One search method: full-text search.
 - One Notebook page: the Session log.
-- One way to end a Session: the end command.
+- One way to end a Session: the user closes it.
 
 ### Acceptance
 
@@ -81,9 +82,9 @@ The feedback answers one question: do earlier Facts make the Sessions better, or
 
 ## Next slices
 
-- **Slice 2**: a native phone app. It turns speech into text on the phone. It keeps what the user says while the laptop is off, and sends it later. It replaces the web page.
+- **Slice 2**: capture on the phone. The client keeps what the user says while the laptop is off, and sends it when the backend is reachable (ADR 0010). The backend replies when it receives it (ADR 0011).
 - **Slice 3**: Consolidation, and a check that shows the user when a new Utterance contradicts a stored Fact. Vector search, if full-text search fails acceptance item 1 in use.
-- **Erase**: the user can destroy a Fact and all data made from it (ADR 0001). The user asks in a Session or selects Facts on the Notebook, and confirms in the client (ADR 0010).
+- **Erase**: the user can destroy a Fact and all data made from it (ADR 0001). The user asks in a Session or selects Facts on the Notebook, and confirms in the client (ADR 0012).
 
 Slice 1 does not block these slices if the client talks to the backend through one interface, and the Consolidation interface exists from the start.
 
