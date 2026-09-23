@@ -1,5 +1,12 @@
 # The fact store is bitemporal, with a physical erasure path
 
+## Context
+
+- The assistant keeps facts about the user, and each fact has a validity interval. Old facts stay, so the assistant can see how the user changed.
+- The product promises that the user owns their data. When the user erases something, it must be gone.
+- One fact exists in more than one place: the fact row, the full-text index, the embedding, the source utterance, and summaries that consolidation writes.
+- An LLM writes the summaries. We cannot reliably edit one fact out of such text.
+
 ## Decision
 
 The fact store keeps history, and the user can also erase data. We use two operations:

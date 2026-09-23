@@ -1,4 +1,11 @@
-# All model traffic passes through a single egress chokepoint
+# All model traffic goes through one outbound port
+
+## Context
+
+- In v0, all models run on the user's machine.
+- The product promises that nothing leaves the machine in a form a third party can read.
+- Later, we may send small sub-tasks to an external model (Delegated Capability). The rule for what may leave is not decided.
+- In v0 there is one model adapter. More adapters will come.
 
 ## Decision
 

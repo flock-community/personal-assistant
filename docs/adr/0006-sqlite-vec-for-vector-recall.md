@@ -1,4 +1,12 @@
-# Vector recall lives in SQLite through sqlite-vec
+# Embeddings are stored in the SQLite fact file with sqlite-vec
+
+## Context
+
+- Facts live in one SQLite file.
+- Recall needs vector search on the embedding of each fact.
+- ADR 0001 requires that erase also deletes the embedding.
+- The backend runs on the JVM (ADR 0004) and uses the xerial SQLite JDBC driver.
+- The app runs on the user's machine. We ship native binaries with it.
 
 ## Decision
 

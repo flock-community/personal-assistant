@@ -1,5 +1,13 @@
 # The backend is Kotlin on the JVM
 
+## Context
+
+- We looked at the languages that other personal assistants use. The shortlist was TypeScript, Python, Kotlin and Rust.
+- The team has most experience with Kotlin.
+- The model runs in a separate local process (see ADR 0005). The backend talks to it over HTTP.
+- We own the memory store and the retrieval step. Local models do not call tools reliably.
+- The write path needs output that matches a JSON schema.
+
 ## Decision
 
 We write the backend in Kotlin on the JVM. We talk to the model through a small OpenAI-compatible HTTP client of our own. We do not use an agent framework in v0.
@@ -14,6 +22,7 @@ We write the backend in Kotlin on the JVM. We talk to the model through a small 
 ## Considered options
 
 - **Rust.** Rejected. Each turn waits for I/O: read SQLite, build a prompt, then wait seconds for the model. Faster backend code does not change what the user sees.
+- **Python.** Rejected. It has the largest LLM ecosystem, but we use little of it: no framework memory, retrieval or tools. The team has less experience with Python. A Python runtime is also harder to ship inside a local app.
 - **TypeScript.** Equal on the technical points. Its in-process llama.cpp binding saves only one local network call. No TypeScript agent framework was better than koog:
   - **LlamaIndex.TS**: deprecated and archived.
   - **VoltAgent**: a layer over AI SDK, one major version behind it.
