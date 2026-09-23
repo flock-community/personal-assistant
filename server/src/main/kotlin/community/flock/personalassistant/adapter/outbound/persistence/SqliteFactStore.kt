@@ -11,10 +11,18 @@ import java.sql.DriverManager
 import java.sql.ResultSet
 import java.time.Instant
 import java.util.UUID
+import org.sqlite.SQLiteConfig
 
-class SqliteFactStore(path: String) : FactStore, AutoCloseable {
+class SqliteFactStore(path: String, vecExtensionPath: String) : FactStore, AutoCloseable {
 
-    private val connection: Connection = DriverManager.getConnection("jdbc:sqlite:$path").apply {
+    private val connection: Connection = DriverManager.getConnection(
+        "jdbc:sqlite:$path",
+        SQLiteConfig().apply { enableLoadExtension(true) }.toProperties(),
+    ).apply {
+        prepareStatement("SELECT load_extension(?)").use { statement ->
+            statement.setString(1, vecExtensionPath)
+            statement.execute()
+        }
         createStatement().use { statement ->
             statement.execute(
                 """
@@ -97,6 +105,20 @@ class SqliteFactStore(path: String) : FactStore, AutoCloseable {
             }
         }
     }
+
+    @Synchronized
+    override fun nearest(embedding: FloatArray, limit: Int): List<Fact> =
+        connection.prepareStatement(
+            "SELECT * FROM facts ORDER BY vec_distance_cosine(embedding, ?) LIMIT ?",
+        ).use { statement ->
+            statement.setBytes(1, encodeEmbedding(embedding))
+            statement.setInt(2, limit)
+            statement.executeQuery().use { rows ->
+                val results = mutableListOf<Fact>()
+                while (rows.next()) results += rows.toFact()
+                results
+            }
+        }
 
     @Synchronized
     override fun erase(id: UUID) {

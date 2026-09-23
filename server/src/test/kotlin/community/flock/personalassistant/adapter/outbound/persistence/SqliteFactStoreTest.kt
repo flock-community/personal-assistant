@@ -3,30 +3,42 @@ package community.flock.personalassistant.adapter.outbound.persistence
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.Subject
-import java.nio.file.Path
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.IsolationMode
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.datatest.withData
+import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import java.io.File
 import java.sql.DriverManager
 import java.sql.SQLException
 import java.time.Instant
 import java.util.UUID
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import org.junit.jupiter.api.io.TempDir
 
-class SqliteFactStoreTest {
+private val vecExtensionPath: String by lazy {
+    val path = System.getProperty("sqliteVec.path").orEmpty()
+    check(path.isNotBlank() && File(path).exists()) {
+        "sqlite-vec extension not found at '$path' -- run 'make vec' from the repo root first."
+    }
+    path
+}
 
-    @TempDir
-    lateinit var tempDir: Path
+class SqliteFactStoreTest : FunSpec({
 
-    private fun newStore(): SqliteFactStore = SqliteFactStore(tempDir.resolve("facts.sqlite").toString())
+    isolationMode = IsolationMode.InstancePerTest
 
-    private fun fact(
+    val tempDir = tempdir()
+    val dbPath = File(tempDir, "facts.sqlite").absolutePath
+
+    fun newStore(): SqliteFactStore = SqliteFactStore(dbPath, vecExtensionPath)
+
+    fun fact(
         statement: String = "The user prefers dark mode",
         subject: Subject = Subject.User,
         validTo: Instant? = null,
+        embedding: FloatArray = floatArrayOf(0.1f, -0.2f, 0.3f),
     ) = Fact(
         id = UUID.randomUUID(),
         statement = statement,
@@ -34,22 +46,53 @@ class SqliteFactStoreTest {
         provenance = Provenance.ASSERTED,
         validFrom = Instant.parse("2026-01-01T00:00:00Z"),
         validTo = validTo,
-        embedding = floatArrayOf(0.1f, -0.2f, 0.3f),
+        embedding = embedding,
     )
 
-    @Test
-    fun `save and read a fact back by id including its embedding`() {
+    fun ftsRowCount(id: UUID): Int =
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { connection ->
+            connection.prepareStatement("SELECT COUNT(*) FROM facts_fts WHERE id = ?").use { statement ->
+                statement.setString(1, id.toString())
+                statement.executeQuery().use { rows -> rows.next(); rows.getInt(1) }
+            }
+        }
+
+    fun ftsIndexContains(token: String): Boolean {
+        val needle = token.toByteArray()
+        fun contains(haystack: ByteArray): Boolean {
+            if (needle.size > haystack.size) return false
+            outer@ for (start in 0..haystack.size - needle.size) {
+                for (i in needle.indices) {
+                    if (haystack[start + i] != needle[i]) continue@outer
+                }
+                return true
+            }
+            return false
+        }
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { connection ->
+            connection.prepareStatement("SELECT block FROM facts_fts_data").use { statement ->
+                statement.executeQuery().use { rows ->
+                    while (rows.next()) {
+                        val block = rows.getBytes("block") ?: continue
+                        if (contains(block)) return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    test("save and read a fact back by id including its embedding") {
         newStore().use { store ->
             val saved = fact()
 
             store.save(saved)
 
-            assertEquals(saved, store.findById(saved.id))
+            store.findById(saved.id) shouldBe saved
         }
     }
 
-    @Test
-    fun `round-trips a Relation subject with a closed validity interval`() {
+    test("round-trips a Relation subject with a closed validity interval") {
         newStore().use { store ->
             val saved = fact(
                 subject = Subject.Relation(UUID.randomUUID()),
@@ -58,60 +101,61 @@ class SqliteFactStoreTest {
 
             store.save(saved)
 
-            assertEquals(saved, store.findById(saved.id))
+            store.findById(saved.id) shouldBe saved
         }
     }
 
-    @Test
-    fun `keyword search finds a saved fact`() {
+    test("keyword search finds a saved fact") {
         newStore().use { store ->
             val saved = fact(statement = "The user prefers dark mode")
 
             store.save(saved)
 
-            assertEquals(listOf(saved), store.searchByKeyword("dark"))
+            store.searchByKeyword("dark") shouldBe listOf(saved)
         }
     }
 
-    @Test
-    fun `keyword search handles punctuation, reserved words and blank input without throwing`() {
+    context("keyword search handles punctuation and reserved words without throwing") {
+        withData(
+            "secret-code",
+            "x:y",
+            "user's",
+            "\"quoted",
+            "AND",
+            "NOT",
+        ) { token ->
+            newStore().use { store ->
+                val saved = fact(statement = "A fact mentioning $token in its statement")
+                store.save(saved)
+
+                store.searchByKeyword(token) shouldBe listOf(saved)
+            }
+        }
+    }
+
+    test("keyword search returns nothing for blank input") {
         newStore().use { store ->
-            val trickyTokens = listOf(
-                "secret-code",
-                "x:y",
-                "user's",
-                "\"quoted",
-                "AND",
-                "NOT",
-            )
-            val saved = trickyTokens.map { token ->
-                fact(statement = "A fact mentioning $token in its statement").also(store::save)
-            }
+            store.save(fact())
 
-            trickyTokens.forEachIndexed { index, token ->
-                assertEquals(listOf(saved[index]), store.searchByKeyword(token))
-            }
-            assertTrue(store.searchByKeyword("").isEmpty())
-            assertTrue(store.searchByKeyword("   ").isEmpty())
+            store.searchByKeyword("").shouldBeEmpty()
+            store.searchByKeyword("   ").shouldBeEmpty()
         }
     }
 
-    @Test
-    fun `erase removes the fact, its fts entry, and it no longer appears in search`() {
+    test("erase removes the fact, its fts entry, and it no longer appears in search") {
         newStore().use { store ->
             val saved = fact(statement = "The user prefers dark mode")
             store.save(saved)
 
             store.erase(saved.id)
 
-            assertNull(store.findById(saved.id))
-            assertTrue(store.searchByKeyword("dark").isEmpty())
-            assertFalse(ftsRowExists(saved.id))
+            store.findById(saved.id).shouldBeNull()
+            store.searchByKeyword("dark").shouldBeEmpty()
+            ftsRowCount(saved.id) shouldBe 0
         }
     }
 
-    @Test
-    fun `erase purges the fts index, leaving no trace of the statement's tokens`() {
+    test("erase purges the fts index, leaving no trace of the statement's tokens") {
         newStore().use { store ->
             val distinctiveToken = "zzzflibbertigibbet"
             val erased = fact(statement = "A fact mentioning $distinctiveToken in its statement")
@@ -120,12 +164,11 @@ class SqliteFactStoreTest {
 
             store.erase(erased.id)
 
-            assertFalse(ftsIndexContains(distinctiveToken))
+            ftsIndexContains(distinctiveToken) shouldBe false
         }
     }
 
-    @Test
-    fun `erasing one fact leaves another intact`() {
+    test("erasing one fact leaves another intact") {
         newStore().use { store ->
             val kept = fact(statement = "The user prefers dark mode")
             val erased = fact(statement = "The user prefers tea")
@@ -134,70 +177,47 @@ class SqliteFactStoreTest {
 
             store.erase(erased.id)
 
-            assertEquals(kept, store.findById(kept.id))
-            assertNull(store.findById(erased.id))
+            store.findById(kept.id) shouldBe kept
+            store.findById(erased.id).shouldBeNull()
         }
     }
 
-    @Test
-    fun `erasing an unknown id is a no-op`() {
+    test("erasing an unknown id is a no-op") {
         newStore().use { store ->
             val kept = fact(statement = "The user prefers dark mode")
             store.save(kept)
 
             store.erase(UUID.randomUUID())
 
-            assertEquals(kept, store.findById(kept.id))
+            store.findById(kept.id) shouldBe kept
         }
     }
 
-    @Test
-    fun `saving a duplicate id throws and leaves exactly one fts row`() {
+    test("saving a duplicate id throws and leaves exactly one fts row") {
         newStore().use { store ->
             val saved = fact(statement = "The user prefers dark mode")
             store.save(saved)
 
-            assertFailsWith<SQLException> {
+            shouldThrow<SQLException> {
                 store.save(saved.copy(statement = "A different statement"))
             }
 
-            assertEquals(1, ftsRowCount(saved.id))
+            ftsRowCount(saved.id) shouldBe 1
         }
     }
 
-    private fun ftsRowExists(id: UUID): Boolean = ftsRowCount(id) == 1
+    test("nearest orders facts by cosine distance to the query vector") {
+        newStore().use { store ->
+            val close = fact(statement = "Close fact", embedding = floatArrayOf(1f, 0f, 0f))
+            val medium = fact(statement = "Medium fact", embedding = floatArrayOf(0f, 1f, 0f))
+            val far = fact(statement = "Far fact", embedding = floatArrayOf(-1f, 0f, 0f))
+            store.save(medium)
+            store.save(far)
+            store.save(close)
 
-    private fun ftsRowCount(id: UUID): Int =
-        DriverManager.getConnection("jdbc:sqlite:${tempDir.resolve("facts.sqlite")}").use { connection ->
-            connection.prepareStatement("SELECT COUNT(*) FROM facts_fts WHERE id = ?").use { statement ->
-                statement.setString(1, id.toString())
-                statement.executeQuery().use { rows -> rows.next(); rows.getInt(1) }
-            }
-        }
+            val results = store.nearest(floatArrayOf(0.9f, 0.1f, 0f), limit = 3)
 
-    private fun ftsIndexContains(token: String): Boolean {
-        val needle = token.toByteArray()
-        DriverManager.getConnection("jdbc:sqlite:${tempDir.resolve("facts.sqlite")}").use { connection ->
-            connection.prepareStatement("SELECT block FROM facts_fts_data").use { statement ->
-                statement.executeQuery().use { rows ->
-                    while (rows.next()) {
-                        val block = rows.getBytes("block") ?: continue
-                        if (contains(block, needle)) return true
-                    }
-                }
-            }
+            results.map { it.id } shouldBe listOf(close.id, medium.id, far.id)
         }
-        return false
     }
-
-    private fun contains(haystack: ByteArray, needle: ByteArray): Boolean {
-        if (needle.isEmpty() || needle.size > haystack.size) return false
-        outer@ for (start in 0..haystack.size - needle.size) {
-            for (i in needle.indices) {
-                if (haystack[start + i] != needle[i]) continue@outer
-            }
-            return true
-        }
-        return false
-    }
-}
+})
