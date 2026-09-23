@@ -1,14 +1,6 @@
 import { useRef, useState } from "react";
 
-export function Composer({
-  onCapture,
-  onFocusChange,
-  autoFocus,
-}: {
-  onCapture: (text: string) => void;
-  onFocusChange: (focused: boolean) => void;
-  autoFocus: boolean;
-}) {
+export function Composer({ onCapture, autoFocus }: { onCapture: (text: string) => void; autoFocus: boolean }) {
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
 
@@ -28,24 +20,26 @@ export function Composer({
         capture();
       }}
     >
-      <textarea
-        ref={fieldRef}
-        className="composer__field"
-        placeholder="Say the thing"
-        rows={1}
-        autoFocus={autoFocus}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        onFocus={() => onFocusChange(true)}
-        onBlur={() => onFocusChange(false)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey) {
-            event.preventDefault();
-            capture();
-          }
-        }}
-      />
-      <button type="submit" className="composer__send" disabled={!text.trim()}>
+      <div className="composer__field-wrap">
+        <textarea
+          ref={fieldRef}
+          className="composer__field"
+          placeholder="Say the thing"
+          rows={1}
+          autoFocus={autoFocus}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              capture();
+            }
+          }}
+        />
+      </div>
+      {/* Always the gold foil, the only saturated element on screen — never
+          dimmed for an empty field. capture() itself is the no-op guard. */}
+      <button type="submit" className="composer__send">
         CAPTURE
       </button>
     </form>

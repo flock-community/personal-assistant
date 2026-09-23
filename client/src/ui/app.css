@@ -34,6 +34,7 @@ body {
   background: var(--sheet);
   color: var(--ink);
   font-family: "Archivo", system-ui, sans-serif;
+  overflow-x: hidden;
 }
 
 .mono {
@@ -47,6 +48,8 @@ body {
 
 .app {
   height: var(--vvh, 100dvh);
+  max-width: 100vw;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   background-image: repeating-linear-gradient(
@@ -90,6 +93,15 @@ body {
   flex: 0 0 auto;
   width: 56px;
   height: 56px;
+  overflow: hidden;
+}
+
+/* The Heron has no CSS width/height of its own — the slot decides its box,
+   and the SVG must fill it exactly or its legs run into whatever is next. */
+.status-strip__heron-slot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .storage-warning {
@@ -98,6 +110,7 @@ body {
   border-bottom: 1px solid var(--rule);
   font-size: 0.65rem;
   text-transform: uppercase;
+  overflow-wrap: anywhere;
 }
 
 .stage {
@@ -119,7 +132,10 @@ body {
 }
 
 .cold-open__heron {
+  display: block;
   height: clamp(120px, 30dvh, 280px);
+  width: auto;
+  max-width: 100%;
 }
 
 .cold-open__instruction {
@@ -161,16 +177,42 @@ body {
 .composer {
   flex: 0 0 auto;
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 0.75rem;
   padding: 0.75rem;
   border-top: 1px solid var(--rule);
 }
 
-.composer__field {
+/* The chamfered outline is two stacked copies of the same cut-corner shape
+   (a 1.5px ink hairline behind, the sheet-coloured field inset on top) —
+   not a CSS border, which cannot follow a clip-path's diagonal edges. */
+.composer__field-wrap {
+  position: relative;
   flex: 1 1 auto;
+  min-width: 0;
+  height: 3.5rem;
+}
+
+.composer__field-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
-  border: 1px solid var(--ink);
+  background: var(--ink);
+}
+
+/* Focus is a crease-language cue, not the platform's outline: the hairline
+   itself turns valley blue instead of gaining a generic ring on top. */
+.composer__field-wrap:focus-within::before {
+  background: var(--valley);
+}
+
+.composer__field {
+  position: absolute;
+  inset: 1.5px;
+  clip-path: polygon(12.5px 0, 100% 0, 100% calc(100% - 12.5px), calc(100% - 12.5px) 100%, 0 100%, 0 12.5px);
+  border: none;
+  outline: none;
   background: var(--sheet);
   padding: 0.9rem 1rem;
   font: inherit;
@@ -179,14 +221,10 @@ body {
   color: var(--ink);
 }
 
-.composer__field:focus {
-  outline: 2px solid var(--valley);
-  outline-offset: -2px;
-}
-
 .composer__send {
   flex: 0 0 auto;
   width: 7.5rem;
+  height: 3.5rem;
   clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%);
   background: var(--gold);
   color: var(--ink);
@@ -197,14 +235,8 @@ body {
   cursor: pointer;
 }
 
-.composer__send:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  .composer__field,
-  .composer__send {
-    transition: outline-color 0.1s linear;
+  .composer__field-wrap::before {
+    transition: background-color 0.1s linear;
   }
 }

@@ -31,7 +31,6 @@ export function App() {
   const [pendingCount, setPendingCount] = useState(0);
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
   const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
-  const [composerFocused, setComposerFocused] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -152,8 +151,11 @@ export function App() {
     void runDrain();
   }
 
-  const sessionHasUtterances = turns.length > 0;
-  const isColdOpen = !sessionHasUtterances && !composerFocused;
+  // Heron size is driven by sessionHasUtterances alone (build-decisions.md
+  // §8). Cold open is also a focused composer, so folding composerFocused
+  // into this condition made the signature moment render at 56px — the
+  // small size was winning the moment it mattered most.
+  const isColdOpen = turns.length === 0;
   const posture: Posture = pendingCount > 0 ? "ATTENDING" : "WAITING";
 
   return (
@@ -185,7 +187,7 @@ export function App() {
           </div>
         )}
       </div>
-      <Composer onCapture={onCapture} onFocusChange={setComposerFocused} autoFocus={isColdOpen} />
+      <Composer onCapture={onCapture} autoFocus={isColdOpen} />
     </div>
   );
 }
