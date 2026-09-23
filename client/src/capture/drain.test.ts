@@ -1,0 +1,136 @@
+import { describe, expect, it, vi } from "vitest";
+import { CaptureBuffer } from "./buffer";
+import { drain } from "./drain";
+import { Unreachable, type Batch, type Receipt, type Transport } from "./port";
+
+let counter = 0;
+function dbName(): string {
+  counter += 1;
+  return `drain-test-${counter}`;
+}
+
+function fixedClock(iso: string) {
+  return () => iso;
+}
+
+describe("drain", () => {
+  it("groups pending captures by sessionId/clientGroupRef, one batch per group", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    await buffer.capture("a1", { now: fixedClock("2026-09-23T08:00:00Z"), clientGroupRef: "group-a" });
+    await buffer.capture("a2", { now: fixedClock("2026-09-23T08:01:00Z"), clientGroupRef: "group-a" });
+    await buffer.capture("b1", { now: fixedClock("2026-09-23T08:02:00Z"), sessionId: "session-b" });
+
+    const seen: Batch[] = [];
+    const transport: Transport = {
+      postMessages: vi.fn(async (batch: Batch): Promise<Receipt> => {
+        seen.push(batch);
+        return { sessionId: batch.sessionId ?? "minted-session", accepted: batch.messages.map((m) => m.messageId) };
+      }),
+      getSession: vi.fn(),
+    };
+
+    await drain(buffer, transport);
+
+    expect(transport.postMessages).toHaveBeenCalledTimes(2);
+    const groupA = seen.find((b) => b.clientGroupRef === "group-a");
+    expect(groupA?.messages.map((m) => m.text)).toEqual(["a1", "a2"]);
+    const groupB = seen.find((b) => b.sessionId === "session-b");
+    expect(groupB?.messages.map((m) => m.text)).toEqual(["b1"]);
+  });
+
+  it("on receipt, acks the group and rewrites its remaining entries with the returned sessionId", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    const first = await buffer.capture("keep captures cheap", {
+      now: fixedClock("2026-09-23T08:00:00Z"),
+      clientGroupRef: "group-a",
+    });
+    const second = await buffer.capture("second thought", {
+      now: fixedClock("2026-09-23T08:01:00Z"),
+      clientGroupRef: "group-a",
+    });
+
+    const transport: Transport = {
+      postMessages: async (batch: Batch): Promise<Receipt> => ({
+        sessionId: "minted-session",
+        accepted: [batch.messages[0]!.messageId],
+      }),
+      getSession: vi.fn(),
+    };
+
+    await drain(buffer, transport);
+
+    const pending = await buffer.pending();
+    expect(pending.map((c) => c.messageId)).toEqual([second.messageId]);
+    expect(pending[0]?.sessionId).toBe("minted-session");
+    expect(pending[0]?.clientGroupRef).toBeUndefined();
+    expect(first.messageId).not.toBe(second.messageId); // sanity: two distinct captures were made
+  });
+
+  it("on Unreachable, leaves the buffer completely untouched", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    await buffer.capture("stranded", { now: fixedClock("2026-09-23T08:00:00Z"), clientGroupRef: "group-a" });
+    const before = await buffer.pending();
+
+    const transport: Transport = {
+      postMessages: async () => {
+        throw new Unreachable();
+      },
+      getSession: vi.fn(),
+    };
+
+    await drain(buffer, transport);
+
+    const after = await buffer.pending();
+    expect(after).toEqual(before);
+  });
+
+  it("single-flight: a second drain while one is running does not double-send", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    await buffer.capture("only once", { now: fixedClock("2026-09-23T08:00:00Z"), clientGroupRef: "group-a" });
+
+    let resolvePost!: (receipt: Receipt) => void;
+    const postMessages = vi.fn(
+      () =>
+        new Promise<Receipt>((resolve) => {
+          resolvePost = resolve;
+        }),
+    );
+    const transport: Transport = { postMessages, getSession: vi.fn() };
+
+    const firstCall = drain(buffer, transport);
+    const secondCall = drain(buffer, transport);
+
+    await vi.waitFor(() => expect(postMessages).toHaveBeenCalledTimes(1));
+    resolvePost({ sessionId: "session-1", accepted: [] });
+    await Promise.all([firstCall, secondCall]);
+
+    expect(postMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it("a retry reuses the same messageId, never a fresh one", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    const capture = await buffer.capture("retry me", {
+      now: fixedClock("2026-09-23T08:00:00Z"),
+      clientGroupRef: "group-a",
+    });
+
+    const attempts: string[][] = [];
+    let fail = true;
+    const transport: Transport = {
+      postMessages: async (batch: Batch): Promise<Receipt> => {
+        attempts.push(batch.messages.map((m) => m.messageId));
+        if (fail) {
+          fail = false;
+          throw new Unreachable();
+        }
+        return { sessionId: "session-1", accepted: batch.messages.map((m) => m.messageId) };
+      },
+      getSession: vi.fn(),
+    };
+
+    await drain(buffer, transport);
+    await drain(buffer, transport);
+
+    expect(attempts).toEqual([[capture.messageId], [capture.messageId]]);
+  });
+});
