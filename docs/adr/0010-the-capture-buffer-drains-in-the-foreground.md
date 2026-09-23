@@ -14,7 +14,7 @@
 
 ## Decision
 
-The client writes each utterance to IndexedDB before it sends anything. The queue drains while the app is open, plus one best-effort flush when the page becomes hidden. Delivery is at-least-once. The client mints a capture id when it writes the entry, and the backend uses that id as the idempotency key. The client removes an entry when the backend acknowledges a durable write.
+The client writes each capture to IndexedDB before it sends anything. The queue drains while the app is open, plus one best-effort flush when the page becomes hidden. Delivery is at-least-once. The client mints a capture id when it writes the entry, and the backend uses that id as the idempotency key. The client removes an entry when the backend acknowledges a durable write.
 
 The client always accepts input. Queued entries render as pending.
 
@@ -36,6 +36,6 @@ The client always accepts input. Queued entries render as pending.
 - The app calls `persist()` on the first capture and reads `persisted()`. Where the result is false, the app says so and keeps accepting captures.
 - A capture leaves the device at the next app open at the earliest. What the backend does with it then is a separate decision.
 - Web Push tells the user that there is something to come back for. Nothing depends on it: it needs an installed web app on iOS, and it is absent in a plain browser tab.
-- The buffer holds the only copy of an utterance until the backend acknowledges. Against a laptop that sleeps overnight that period is hours. The phone is therefore a device inside the custody boundary. Erase reaches the queue at the next app open, and Privacy Status reports the number of pending captures.
+- The buffer holds the only copy of a capture until the backend acknowledges. Against a laptop that sleeps overnight that period is hours. The phone is therefore a device inside the custody boundary. Erase reaches the queue at the next app open, and Privacy Status reports the number of pending captures.
 - The buffer holds plain text in IndexedDB behind the device lock. There is no application-level encryption. The threat model reports a thief and does not defend against one.
 - We open this decision again if the backend moves to hardware that stays awake, because background delivery then has a reachable target.
