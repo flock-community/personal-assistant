@@ -17,54 +17,79 @@
 
 export type Posture = "WAITING" | "ATTENDING";
 
-const POSTURES: Record<Posture, { neck: string; head: { x: number; y: number; rot: number } }> = {
+// The neck is two connected ribbon segments (folded planes), not a bare
+// polyline: r4-entity-coldopen.png reads at a glance because the neck, the
+// wing and the leg are all planes, none of them a single stroked line.
+const NECK_SEGMENTS: Record<Posture, { top: string; bottom: string; crease: string; head: { x: number; y: number; rot: number } }> = {
   WAITING: {
-    neck: "M60,78 L50,55 L58,35 L54,22",
-    head: { x: 54, y: 22, rot: -8 },
+    top: "M104,36 L112,33 L92,62 L84,64 Z",
+    bottom: "M92,62 L100,60 L100,90 L90,92 Z",
+    crease: "M84,64 L100,60",
+    head: { x: 104, y: 36, rot: -10 },
   },
   ATTENDING: {
-    neck: "M60,78 L66,50 L58,30 L56,18",
-    head: { x: 56, y: 18, rot: 12 },
+    top: "M100,20 L108,18 L94,52 L86,54 Z",
+    bottom: "M94,52 L102,50 L100,90 L90,92 Z",
+    crease: "M86,54 L102,50",
+    head: { x: 100, y: 20, rot: 14 },
   },
 };
 
+const INK = "#1a1a18";
+const VALLEY = "#6aa7ff";
+
 /** The bird alone, no label. Sized by its container (width/height: 100%). */
 export function HeronGlyph({ posture, className }: { posture: Posture; className?: string }) {
-  const { neck, head } = POSTURES[posture];
+  const { top, bottom, crease, head } = NECK_SEGMENTS[posture];
 
   return (
-    <svg viewBox="0 0 120 200" className={className} aria-hidden="true">
-      <g stroke="#1a1a18" strokeWidth="0.75" fill="none" opacity="0.3">
-        <path d="M14,150 L104,26" />
-        <path d="M6,70 L66,150" />
-        <path d="M92,166 L34,196" />
+    <svg viewBox="0 0 160 200" className={className} aria-hidden="true">
+      <g stroke={INK} strokeWidth="0.75" fill="none" opacity="0.3">
+        <path d="M30,140 L150,40" />
+        <path d="M18,78 L92,172" />
+        <path d="M122,175 L48,196" />
       </g>
 
-      <g transform={`translate(${head.x - 54} ${head.y - 22}) rotate(${head.rot} 54 22)`}>
-        <path d="M54,22 L84,13 L54,31 Z" stroke="#1a1a18" strokeWidth="2" fill="none" strokeLinejoin="round" />
-        <circle cx="62" cy="20" r="2.2" fill="#1a1a18" />
+      <g transform={`translate(${head.x - 104} ${head.y - 36}) rotate(${head.rot} 104 36)`}>
+        <path d="M104,36 L146,26 L104,46 Z" stroke={INK} strokeWidth="2" fill="none" strokeLinejoin="round" />
+        <circle cx="118" cy="32" r="2.4" fill={INK} />
       </g>
 
-      <path d={neck} stroke="#1a1a18" strokeWidth="2" fill="none" strokeLinejoin="round" strokeLinecap="round" />
+      {/* Neck: two folded ribbon planes meeting at a mountain fold, with the
+          fold itself drawn as a valley crease across the ribbon's width. */}
+      <path d={top} stroke={INK} strokeWidth="1.75" fill="none" strokeLinejoin="round" />
+      <path d={bottom} stroke={INK} strokeWidth="1.75" fill="none" strokeLinejoin="round" />
+      <path d={crease} stroke={VALLEY} strokeWidth="1.25" strokeDasharray="3 2" fill="none" />
 
-      {/* Body: two facets sharing the crease from shoulder to tail. */}
-      <path d="M48,120 L40,92 L60,78 Z" stroke="#1a1a18" strokeWidth="2" fill="none" strokeLinejoin="round" />
-      <path d="M60,78 L82,90 L78,115 L48,120 Z" stroke="#1a1a18" strokeWidth="2" fill="none" strokeLinejoin="round" />
-      <path d="M60,78 L48,120" stroke="#6aa7ff" strokeWidth="1.25" strokeDasharray="4 3" fill="none" />
+      {/* Body + wing: one outer silhouette (mountain), two internal valley
+          creases dividing it into three facets — chest, wing, underbody. */}
+      <path
+        d="M92,88 L110,100 L140,118 L108,158 L100,130 L70,128 L66,100 Z"
+        stroke={INK}
+        strokeWidth="1.75"
+        fill="none"
+        strokeLinejoin="round"
+      />
+      <path d="M92,88 L100,130" stroke={VALLEY} strokeWidth="1.25" strokeDasharray="4 3" fill="none" />
+      <path d="M110,100 L100,130" stroke={VALLEY} strokeWidth="1.25" strokeDasharray="4 3" fill="none" />
 
-      <text x="46" y="108" fontSize="7" fill="#1a1a18" opacity="0.55" aria-hidden="true">
+      <text x="84" y="103" fontSize="7" fill={INK} opacity="0.55" aria-hidden="true">
         B01
       </text>
-      <text x="63" y="102" fontSize="7" fill="#1a1a18" opacity="0.55" aria-hidden="true">
+      <text x="113" y="128" fontSize="7" fill={INK} opacity="0.55" aria-hidden="true">
         B02
       </text>
+      <text x="76" y="118" fontSize="7" fill={INK} opacity="0.55" aria-hidden="true">
+        B03
+      </text>
 
-      {/* Leg: a narrow plane, not a bare line, with its own valley crease. */}
-      <path d="M44,120 L52,120 L46,190 L40,190 Z" stroke="#1a1a18" strokeWidth="2" fill="none" strokeLinejoin="round" />
-      <path d="M48,120 L43,190" stroke="#6aa7ff" strokeWidth="1.25" strokeDasharray="3 3" fill="none" />
-      <path d="M38,190 L48,190" stroke="#1a1a18" strokeWidth="2" fill="none" strokeLinecap="round" />
+      {/* Leg: a narrow plane, not a bare line, with its own valley crease,
+          standing on a drawn ground line rather than floating. */}
+      <path d="M76,128 L86,128 L80,184 L70,184 Z" stroke={INK} strokeWidth="1.75" fill="none" strokeLinejoin="round" />
+      <path d="M81,128 L75,184" stroke={VALLEY} strokeWidth="1.25" strokeDasharray="3 3" fill="none" />
+      <path d="M60,188 L96,188" stroke={INK} strokeWidth="1.25" fill="none" strokeLinecap="round" />
 
-      <text x="30" y="158" fontSize="7" fill="#1a1a18" opacity="0.55" aria-hidden="true">
+      <text x="58" y="155" fontSize="7" fill={INK} opacity="0.55" aria-hidden="true">
         L01
       </text>
     </svg>

@@ -100,15 +100,25 @@ body {
     );
 }
 
+/* Two thin rows, not one crowded one: utterances + heron share a row, the
+   backend line gets its own full-width row so "REACHABLE · HH:MM" has room
+   to sit on one line instead of wrapping after the em dash. */
 .status-strip {
   flex: 0 0 auto;
   display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.6rem 1rem;
   border-bottom: 1px solid var(--rule);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   text-transform: uppercase;
+}
+
+.status-strip__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
 }
 
 .status-strip__utterances {
@@ -116,9 +126,8 @@ body {
 }
 
 .status-strip__backend {
-  flex: 1 1 auto;
-  min-width: 9rem;
-  text-align: right;
+  font-size: 0.62rem;
+  color: var(--muted);
 }
 
 .status-strip__backend-value {
@@ -219,12 +228,12 @@ body {
   padding-bottom: 1rem;
 }
 
-/* Indent plus a plain ink hairline, not a coloured side border: blue on this
-   sheet means an inferred crease, and an assistant reply is neither. */
+/* Indent, not a coloured side border: blue on this sheet means an inferred
+   crease, and an assistant reply is neither. No border of its own — every
+   turn already carries a bottom hairline, so adding a second rule at the
+   top of the assistant turn doubled it against the preceding turn's. */
 .turn--assistant {
   margin-left: 1.5rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--ink);
 }
 
 .turn__label {
@@ -291,22 +300,40 @@ body {
   font-size: 0.6rem;
 }
 
+/* Fixed and out of the flex flow on purpose: it must never be able to push
+   the composer off the true bottom of the visual viewport (build-decisions
+   §8 pins it there — the regression this replaced put it in normal flow
+   after the composer, which moved the composer up on every capture).
+   Collapsed by default and parked on the vertical centre of the right
+   edge, clear of the status strip, the composer and centred turn text. */
 .dev-controls {
-  flex: 0 0 auto;
+  position: fixed;
+  top: 50%;
+  right: 0.4rem;
+  transform: translateY(-50%);
+  z-index: 20;
   display: flex;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.5rem 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3rem;
 }
 
-.dev-controls button {
+.dev-controls__toggle,
+.dev-controls__panel button {
   font-family: "Spline Sans Mono", ui-monospace, monospace;
-  font-size: 0.6rem;
+  font-size: 0.55rem;
   background: var(--sheet);
-  color: var(--ink);
-  border: 1px solid var(--ink);
-  padding: 0.3rem 0.5rem;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  padding: 0.25rem 0.4rem;
   cursor: pointer;
+}
+
+.dev-controls__panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3rem;
 }
 
 .composer {

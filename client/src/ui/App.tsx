@@ -143,6 +143,29 @@ export function App() {
     void runDrain();
   }
 
+  // Dev-only: produces a long enough session for the stage to overflow and
+  // show a scrollbar — a state fix 8's scrollbar theming needs to be
+  // capturable in, without typing dozens of real captures by hand.
+  function seedLongSession() {
+    const now = Date.now();
+    const seeded: LocalTurn[] = Array.from({ length: 18 }, (_, i) => {
+      const isReply = i % 6 === 5;
+      return toLocalTurn(
+        {
+          messageId: crypto.randomUUID(),
+          authoredAt: new Date(now - (18 - i) * 60_000).toISOString(),
+          text: isReply
+            ? "Stored."
+            : `Dev seed turn ${i + 1} — long enough on a long enough session for the stage to scroll.`,
+          author: isReply ? "assistant" : "user",
+          answers: isReply ? [] : undefined,
+        },
+        isReply ? "answered" : "stored",
+      );
+    });
+    setTurns((current) => [...current, ...seeded]);
+  }
+
   // Heron size is driven by sessionHasUtterances alone (build-decisions.md
   // §8). Cold open is also a focused composer, so folding composerFocused
   // into this condition made the signature moment render at 56px — the
@@ -150,12 +173,13 @@ export function App() {
   const isColdOpen = turns.length === 0;
   const posture: Posture = pendingCount > 0 ? "ATTENDING" : "WAITING";
 
-  // Pending is a thing in the air, not a turn in the conversation (brief:
-  // "position is state, not a badge about state") — it never carries the
-  // word PENDING. It becomes a turn, labelled stored/answered, once the
-  // buffer drains it.
+  // r3-fused.png (the brief's compositional reference) shows both at once:
+  // the utterance at full size in the thread, labelled pending, *and* an
+  // empty timestamped cell in the tray below indexing the queue. The tray
+  // cell is never a substitute for the words — hiding the utterance while
+  // it is pending is what "the queue holds the only copy for hours"
+  // undercuts: a blank cell reads as evidence against the custody claim.
   const pendingTurns = turns.filter((turn) => turn.status === "pending");
-  const settledTurns = turns.filter((turn) => turn.status !== "pending");
 
   return (
     <div className="app">
@@ -173,7 +197,7 @@ export function App() {
           </div>
         ) : (
           <div className="turns">
-            {settledTurns.map((turn) => (
+            {turns.map((turn) => (
               <div key={turn.messageId} className={turn.author === "assistant" ? "turn turn--assistant" : "turn"}>
                 <div className="turn__label mono">
                   <span>{turn.author === "assistant" ? "ASSISTANT" : "YOU"}</span>
@@ -208,7 +232,7 @@ export function App() {
         </div>
       )}
       <Composer onCapture={onCapture} autoFocus={isColdOpen} />
-      {import.meta.env.DEV && <DevControls />}
+      {import.meta.env.DEV && <DevControls onSeedLongSession={seedLongSession} />}
     </div>
   );
 }

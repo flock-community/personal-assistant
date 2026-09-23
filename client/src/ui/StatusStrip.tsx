@@ -38,16 +38,18 @@ export function StatusStrip({
   return (
     <>
       <div className="status-strip mono">
-        <span className="status-strip__utterances">UTTERANCES {utteranceCount}</span>
+        <div className="status-strip__row">
+          <span className="status-strip__utterances">UTTERANCES {utteranceCount}</span>
+          {showHeron && (
+            <span className="status-strip__heron-slot">
+              <Heron posture={posture} size="small" />
+            </span>
+          )}
+        </div>
         {backend.kind !== "unknown" && (
-          <span className="status-strip__backend">
+          <div className="status-strip__backend">
             <BackendLabel status={backend} />
-          </span>
-        )}
-        {showHeron && (
-          <span className="status-strip__heron-slot">
-            <Heron posture={posture} size="small" />
-          </span>
+          </div>
         )}
       </div>
       {persistence !== "granted" && (
