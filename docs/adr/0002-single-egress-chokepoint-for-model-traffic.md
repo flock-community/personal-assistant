@@ -1,5 +1,19 @@
-# All model traffic passes through a single egress chokepoint
+# All model traffic goes through one outbound port
 
-PER-9 requires the architecture to leave a seam for Delegated Capability while the boundary rule itself stays out of scope. We make that seam an enforceable chokepoint rather than merely an interface: every call to a model, the local one included, passes through one outbound port, so "which bytes left this machine" is answerable by construction instead of by code review.
+## Context
 
-In v0 the only adapter behind it is local Ollama, so the cost is near zero, while retrofitting a chokepoint after adapters have multiplied is the version that never happens. It gives the future boundary rule exactly one place to be enforced, and it is what upgrades "nothing leaves your machine" from a belief about the current code into a checkable property.
+- In v0, all models run on the user's machine.
+- The product promises that nothing leaves the machine in a form a third party can read.
+- Later, we may send small sub-tasks to an external model (Delegated Capability). The rule for what may leave is not decided.
+- In v0 there is one model adapter. More adapters will come.
+
+## Decision
+
+Each call to a model goes through one outbound port. This includes calls to the local model.
+
+## Why
+
+- With one port, we can check which data leaves the machine. We do not have to read all the code to know.
+- The claim "nothing leaves your machine" becomes a property we can test.
+- A future rule for Delegated Capability needs one place to be enforced. This port is that place.
+- In v0 only one adapter is behind the port, so the cost is small. If we add the port later, after many adapters exist, the work is much larger.

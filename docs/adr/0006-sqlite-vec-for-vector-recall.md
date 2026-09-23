@@ -1,13 +1,31 @@
-# Vector recall lives in SQLite through sqlite-vec
+# Embeddings are stored in the SQLite fact file with sqlite-vec
 
-Embeddings live in the same SQLite file as their facts, through sqlite-vec. This reverses PER-12, which chose Lucene because it recorded JDBC extension loading as unresolved. The blocker does not hold: xerial's SQLite is built with extension loading enabled.
+## Context
 
-The deciding reason is erasure. ADR 0001 requires that erasing a fact also destroys its embedding. A separate Lucene index would be a second store with its own deletion semantics. A missed delete there repeats the Graphiti failure PER-12 rejected: the fact is gone, but something derived from it is still returned. One file gives one delete path.
+- Facts live in one SQLite file.
+- Recall needs vector search on the embedding of each fact.
+- ADR 0001 requires that erase also deletes the embedding.
+- The backend runs on the JVM (ADR 0004) and uses the xerial SQLite JDBC driver.
+- The app runs on the user's machine. We ship native binaries with it.
+
+## Decision
+
+We keep embeddings in the same SQLite file as their facts, with the sqlite-vec extension. This replaces the earlier choice of Lucene.
+
+## Why
+
+- ADR 0001 requires that erase also deletes the embedding. With one file, there is one delete path.
+- A separate index is a second store with its own delete rules. If one delete fails there, the fact is gone but data from it stays. That is the failure that made us reject Graphiti.
+- The earlier reason for Lucene was that the JDBC driver maybe could not load extensions. It can: the xerial SQLite driver has extension loading enabled.
 
 ## Considered options
 
-Lucene and separate vector databases were rejected because each splits erasure across two stores.
+- **Lucene, or a separate vector database.** Rejected. Each one puts erasure in two stores.
 
 ## Consequences
 
-sqlite-vec has no JVM binding. We ship binaries for each platform, clear the macOS quarantine attribute and load the extension on every connection, all inside one adapter.
+sqlite-vec has no JVM binding. One adapter does this work:
+
+- Ship the binary for each platform.
+- Remove the macOS quarantine attribute.
+- Load the extension on each connection.

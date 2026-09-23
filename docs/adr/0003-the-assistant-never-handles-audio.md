@@ -1,11 +1,29 @@
 # The assistant never handles audio
 
-Speech reaches the assistant as text, transcribed by the operating system's dictation layer before it ever arrives. The app receives an Utterance in a text field and cannot distinguish dictated input from typed input, so there is no audio port, no speech-to-text adapter and no audio in the capture buffer — anywhere, at any layer.
+## Context
+
+- The user speaks and types to the assistant.
+- macOS and iOS have a dictation feature. It changes speech to text in each text field.
+- Raw audio is sensitive personal data. It contains the voice of the user and everything they say.
+- We have no need now for in-app speech recognition.
+
+## Decision
+
+The assistant receives only text. The dictation feature of the operating system changes speech to text before the text gets to the app. The app cannot tell dictated text from typed text.
+
+There is no audio port, no speech-to-text adapter and no audio in the capture buffer.
+
+## Why
+
+- The app cannot leak audio that it never receives. No code path, store or backup of the app holds audio.
+- We have no need for in-app speech-to-text now. We do not build ports for needs we do not have.
 
 ## Considered options
 
-Keeping a nominal STT seam for a future in-app engine was rejected twice over. It is a speculative abstraction for a capability with no implementation and no decided need, which is exactly what this project's tracer-bullet discipline exists to prevent; and an audio port is a liability that would then have to be defended, where not having one is the strongest available form of the privacy claim.
+- **Keep a speech-to-text port for a possible future engine.** Rejected. It adds code for a feature that does not exist, and it adds an asset that we must protect.
 
 ## Consequences
 
-Raw audio is absent from the protected-asset list, from the erasure closure in ADR-0001, and from the client capture buffer. Re-introducing an in-app engine later means re-acquiring all three. It also amends the PER-9 premise "voice in, text out" to "text in, text out — voice is the operating system's business", and moves transcription quality, including Dutch/English code-switching, out of the privacy discussion and into product quality.
+- Raw audio is not in the list of protected assets, not in the erasure scope of ADR 0001, and not in the capture buffer. If we add an in-app engine later, we must add audio to all three.
+- The app accepts text and returns text. The operating system handles voice input.
+- Transcription quality, for example for mixed Dutch and English, is a product-quality topic. It has no effect on privacy, because the app never receives the audio.

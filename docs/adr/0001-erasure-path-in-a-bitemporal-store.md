@@ -1,11 +1,32 @@
 # The fact store is bitemporal, with a physical erasure path
 
-PER-12 settled on a bitemporal fact store whose point is that history is never destroyed, but the privacy claim requires that a user can erase something and be right that it is gone. We keep both by making them two different verbs: **supersede** closes a fact's validity interval and retains the history, and **erase** physically destroys the row, its full-text index entry, its embedding and its source utterance. Any consolidation summary derived from an erased fact is erased and re-derived rather than patched, because an LLM-written summary cannot be surgically edited — the leak that disqualified Graphiti.
+## Context
+
+- The assistant keeps facts about the user, and each fact has a validity interval. Old facts stay, so the assistant can see how the user changed.
+- The product promises that the user owns their data. When the user erases something, it must be gone.
+- One fact exists in more than one place: the fact row, the full-text index, the embedding, the source utterance, and summaries that consolidation writes.
+- An LLM writes the summaries. We cannot reliably edit one fact out of such text.
+
+## Decision
+
+The fact store keeps history, and the user can also erase data. We use two operations:
+
+- **Supersede** closes the validity interval of a fact. The history stays.
+- **Erase** deletes the row, its full-text index entry, its embedding and its source utterance.
+
+When we erase a fact, we also erase each consolidation summary made from that fact. Then we make the summary again from the facts that remain. We do not edit the summary, because we cannot reliably remove one fact from text that an LLM wrote.
+
+## Why
+
+The privacy claim is "when you erase something, it is gone". A bitemporal store alone does not keep that claim, because it never deletes history.
 
 ## Considered options
 
-Invalidation-only was rejected because "the assistant will not recall it" is not the claim being made. Crypto-shredding was rejected on mechanics: full-text and vector search cannot run over ciphertext, which would gut PER-12's staged retrieval plan.
+- **Invalidation only.** Rejected. It hides a fact from recall but does not delete it. The claim is deletion.
+- **Crypto-shredding.** Rejected. Full-text search and vector search cannot run on encrypted data.
 
 ## Consequences
 
-Erasure is out of reach for exports and backups the user has already taken, and takes effect at the next turn's context assembly rather than mid-conversation. Both limits are stated in the threat model rather than papered over.
+- Erase has no effect on exports or backups that the user already made.
+- Erase takes effect at the next turn, not during the current turn.
+- The threat model states both limits.
