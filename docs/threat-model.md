@@ -37,7 +37,7 @@ The three non-goals are stated so that nobody assumes otherwise. A single-user a
 
 ### The custody boundary
 
-The assistant claims custody over everything its own code touches, on the user's own devices. There are two such devices: the laptop that runs the backend, and the phone that holds the capture buffer. Against a laptop that sleeps overnight, the phone holds the only copy of an utterance for hours (ADR 0010).
+The assistant claims custody over everything its own code touches, on the user's own devices. There are two such devices: the laptop that runs the backend, and the phone that holds the capture buffer. Against a laptop that sleeps overnight, the phone holds the only copy of a capture for hours (ADR 0010).
 
 Transcription is outside the boundary. The operating system dictation layer handles speech. The assistant cannot observe it, control it, or make any claim about it.
 
@@ -45,7 +45,7 @@ The operating system is part of the trusted computing base, as it is for the key
 
 What the vendors document, as of September 2026:
 
-- **iOS.** Apple states that where on-device dictation does not apply, "the things you dictate are sent to and processed on the server." Dutch is an on-device dictation locale, and on-device dictation needs A12 hardware or later. Dutch or English dictation on a recent iPhone is therefore local. Two limits remain: on-device status is a configuration fact with no per-utterance signal to the user or the app, and Apple documents nothing about mixed Dutch and English speech.
+- **iOS.** Apple states that where on-device dictation does not apply, "the things you dictate are sent to and processed on the server." Dutch is an on-device dictation locale, and on-device dictation needs A12 hardware or later. Dutch or English dictation on a recent iPhone is therefore local. Two limits remain: on-device status is a configuration fact with no per-dictation signal to the user or the app, and Apple documents nothing about mixed Dutch and English speech.
 - **Android.** Google's on-device voice typing covers Pixel 6 and later, in six languages. Dutch is not one of them. Other offline recognition needs a language pack that the user installed. Manufacturers may replace the recogniser. Google publishes no retention statement for audio that Gboard sends to its servers, and the absence of a policy is not a guarantee. Gboard's "Fix it" and detailed-edit features upload the full text of the input field, which sends conversation content off the device by a route that has nothing to do with transcription.
 - **Both.** Neither vendor reports the recognition path, to the user or to the app, for a given request. Human review of dictation-class audio happened at both: Apple ran a programme named "Improve Siri and Dictation", and the 2019 Google reviewer leak was Dutch-language Assistant audio, stopped after an urgency procedure by the Hamburg data protection authority. The current controls are policy commitments. No independent traffic analysis of keyboard dictation exists to check them against.
 
@@ -70,7 +70,7 @@ Each line has a requirement below that backs it.
 - **Erasing every trace of a person.** Erase Subject destroys the facts whose subject they are. It does not destroy facts about you that mention them. Those are your own memories, and you delete them one at a time. The system lists them for you.
 - **Anything owed to people who are not the user.** See [Subjects who are not the user](#subjects-who-are-not-the-user). A claim here needs three things first: provider-side processing of any kind, which is what ends the household exemption; a route by which a subject could learn what is held, which needs provider-side identity; and telling the user plainly that under that exemption the obligations are theirs.
 - **Mid-conversation erasure.** Erase takes effect at the next turn's context assembly, not within the turn in flight.
-- **That a capture leaves the device while the app is closed.** The capture buffer drains only in the foreground (ADR 0010). An erase of a queued utterance waits for the next app open, as the utterance itself does. We claim that the capture survives. We do not claim when it departs.
+- **That a capture leaves the device while the app is closed.** The capture buffer drains only in the foreground (ADR 0010). An erase of a queued capture waits for the next app open, as the capture itself does. We claim that the capture survives. We do not claim when it departs.
 - Defence against the three non-goals above.
 
 ## v0 requirements
@@ -84,7 +84,7 @@ Each line has a requirement below that backs it.
 
 3. The client holds a capture buffer. It holds text only, it is bounded, and an entry is removed when the backend acknowledges a durable write. Until then it holds the only copy, which against a sleeping laptop is hours (ADR 0010).
 4. The buffer is excluded from iCloud and from system backup. Inclusion by default would break custody.
-5. Erase reaches the buffer. A queued utterance is destroyed at the next app open, which is the earliest moment the client is reachable. The buffer holds plain text in IndexedDB behind the device lock, with no application-level encryption.
+5. Erase reaches the buffer. A queued capture is destroyed at the next app open, which is the earliest moment the client is reachable. The buffer holds plain text in IndexedDB behind the device lock, with no application-level encryption.
 6. Android input fields set `IME_FLAG_NO_PERSONALIZED_LEARNING`. The flag is advisory and does not stop server-side transcription. It is the correct signal to send and costs one attribute. iOS has no equivalent. We do not detect dictation with a custom `UITextInput` conformer: the code is fragile and the flag it produces still cannot reveal the recognition path.
 
 **Memory**
