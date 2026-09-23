@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createStore, postMessages } from "./fake-backend";
+import { describe, expect, it, vi } from "vitest";
+import { REPLY_DELAY_MS, createStore, getSession, postMessages, scheduleReply } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite (build-decisions.md §6): the
@@ -22,5 +22,49 @@ describe("postMessages idempotency", () => {
 
     const session = store.sessions.get(sessionId!);
     expect(session?.messages).toHaveLength(1);
+  });
+});
+
+/**
+ * Both messages it answers use a client-chosen authoredAt format without
+ * milliseconds; the reply's authoredAt carries them. A naive string
+ * comparison between the two formats does not order correctly at every
+ * boundary — this pins the epoch comparison instead (ADR 0011: the reply is
+ * a dated record against authoredAt, not arrival time; §2: messages is
+ * ordered by authoredAt).
+ */
+describe("authoredAt ordering", () => {
+  it("dates an assistant reply after every message it answers, and lists a session in ascending authoredAt order", () => {
+    vi.useFakeTimers();
+    try {
+      const store = createStore();
+      const messages = [
+        { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "a" },
+        { role: "USER" as const, messageId: "m2", authoredAt: "2026-09-23T10:00:01Z", text: "b" },
+      ];
+
+      const posted = postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages });
+      expect(posted.status).toBe(200);
+      const sessionId = posted.status === 200 ? posted.body.sessionId : "";
+
+      scheduleReply(store, sessionId, ["m1", "m2"]);
+      vi.advanceTimersByTime(REPLY_DELAY_MS);
+
+      const result = getSession(store, sessionId);
+      expect(result.status).toBe(200);
+      const session = result.status === 200 ? result.body : undefined;
+
+      const epochs = session!.messages.map((m) => new Date(m.authoredAt).getTime());
+      expect(epochs).toEqual([...epochs].sort((a, b) => a - b));
+
+      const reply = session!.messages.find((m) => m.role === "ASSISTANT")!;
+      for (const answered of session!.messages.filter((m) => m.role === "USER")) {
+        expect(new Date(reply.authoredAt).getTime()).toBeGreaterThan(new Date(answered.authoredAt).getTime());
+      }
+
+      expect(new Date(session!.openedAt).getTime()).toBeLessThan(new Date(messages[0]!.authoredAt).getTime());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

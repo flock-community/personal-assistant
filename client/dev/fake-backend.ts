@@ -49,12 +49,18 @@ function problem(code: string): Problem {
   return { code, description: undefined };
 }
 
+// Epoch comparison, not string comparison: the client controls the exact
+// formatting of authoredAt (fractional-second precision, offset form), and
+// two RFC 3339 instants that differ only in that formatting do not compare
+// correctly as strings.
 function byAuthoredAt(a: Message, b: Message): number {
-  return a.authoredAt < b.authoredAt ? -1 : a.authoredAt > b.authoredAt ? 1 : 0;
+  return new Date(a.authoredAt).getTime() - new Date(b.authoredAt).getTime();
 }
 
 function earliestAuthoredAt(messages: UserMessage[]): string {
-  return messages.map((m) => m.authoredAt).reduce((earliest, at) => (at < earliest ? at : earliest));
+  return messages
+    .map((m) => m.authoredAt)
+    .reduce((earliest, at) => (new Date(at).getTime() < new Date(earliest).getTime() ? at : earliest));
 }
 
 function beforeBatch(messages: UserMessage[]): string {
