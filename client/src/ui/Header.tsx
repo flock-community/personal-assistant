@@ -11,9 +11,15 @@ function BackendPlate({ status }: { status: BackendStatus }) {
     case "unreachable":
       // The client knows a request failed, never why (Unreachable carries no
       // reason). Claiming ASLEEP would be a false claim under the threat model.
-      return <Plate>Backend — Unreachable</Plate>;
+      // Capped and wrapped to two lines at 390px so the plate can't crowd the
+      // title into a heavy truncation — the plate is the one allowed to wrap.
+      return <Plate className="max-w-28 shrink-0 leading-tight">Backend — Unreachable</Plate>;
     case "reachable":
-      return <Plate>Reachable {status.at}</Plate>;
+      return (
+        <Plate className="max-w-28 shrink-0 leading-tight">
+          Reachable {status.at}
+        </Plate>
+      );
   }
 }
 

@@ -3,20 +3,27 @@ import { useRef, useState } from "react";
 export function Composer({
   onCapture,
   autoFocus,
-  onFocusChange,
+  onHasTextChange,
 }: {
   onCapture: (text: string) => void;
   autoFocus: boolean;
-  onFocusChange: (focused: boolean) => void;
+  /** Emptiness, not content (DESIGN.md rule 3, amended) — the cat's posture
+   * reads whether the field is blank, never what is in it. */
+  onHasTextChange: (hasText: boolean) => void;
 }) {
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+
+  function setTextAndReportEmptiness(value: string) {
+    setText(value);
+    onHasTextChange(value.length > 0);
+  }
 
   function capture() {
     const trimmed = text.trim();
     if (!trimmed) return;
     onCapture(trimmed);
-    setText("");
+    setTextAndReportEmptiness("");
     fieldRef.current?.focus();
   }
 
@@ -36,9 +43,7 @@ export function Composer({
           rows={1}
           autoFocus={autoFocus}
           value={text}
-          onChange={(event) => setText(event.target.value)}
-          onFocus={() => onFocusChange(true)}
-          onBlur={() => onFocusChange(false)}
+          onChange={(event) => setTextAndReportEmptiness(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();

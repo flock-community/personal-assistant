@@ -24,7 +24,7 @@ export function App() {
   const pollHandle = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const [turns, setTurns] = useState<LocalTurn[]>([]);
-  const [composerFocused, setComposerFocused] = useState(false);
+  const [composerHasText, setComposerHasText] = useState(false);
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
   const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
 
@@ -173,11 +173,12 @@ export function App() {
   // Scale and posture are both pure functions of layout booleans
   // (DESIGN.md, "The entity — the cat"): sessionHasUtterances drives scale
   // (large only at the true cold open), and derivePosture folds it together
-  // with composerFocused for WAITING/ATTENDING. Neither is driven by what
-  // was typed, by reply latency, or by pendingCount.
+  // with composerHasText for WAITING/ATTENDING. Neither is driven by what
+  // was typed, by reply latency, or by pendingCount — composerHasText is
+  // emptiness, not content.
   const sessionHasUtterances = turns.length > 0;
   const isColdOpen = !sessionHasUtterances;
-  const posture = derivePosture(sessionHasUtterances, composerFocused);
+  const posture = derivePosture(sessionHasUtterances, composerHasText);
 
   return (
     <div className="app relative flex flex-col bg-ground">
@@ -205,7 +206,7 @@ export function App() {
         )}
       </div>
       <div className="h-2 flex-none bg-pavement" aria-hidden="true" />
-      <Composer onCapture={onCapture} autoFocus={isColdOpen} onFocusChange={setComposerFocused} />
+      <Composer onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
       {import.meta.env.DEV && <DevControls onSeedLongSession={seedLongSession} />}
     </div>
   );
