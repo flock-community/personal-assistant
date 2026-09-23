@@ -66,12 +66,12 @@ Confirmed for the client:
 - One PWA serves iOS, Android and the desktop browser (ADR-0009). Safari and Chrome supported. Installing to the home screen is optional and never required.
 - No Siri, Shortcuts, Action Button, widget or share-sheet entry point. **The user opens the app to capture.** This is the accepted cost of ADR-0009 and the thing v0 is testing.
 - The client always accepts input, online or not. Each utterance is written to IndexedDB before anything is sent; the queue drains while the app is open plus one best-effort flush on hide. Queued entries render as **pending**.
-- Delivery is at-least-once, keyed on a client-minted `messageId`. Contract fields: `messageId`, `sentAt`, optional `clientGroupRef`. A first batch carries no `sessionId`; the server mints one. The server maps one `clientGroupRef` to one `sessionId` and returns it.
+- Delivery is at-least-once, keyed on a client-minted `messageId`. Contract fields: `messageId`, `authoredAt`, optional `clientGroupRef`. A first batch carries no `sessionId`; the server mints one. The server maps one `clientGroupRef` to one `sessionId` and returns it.
 - The app calls `persist()` on the first capture and reads `persisted()`. Where the result is false, **the app says so** and keeps accepting captures.
 - **Several sessions can be open at once.** The user opens and closes a session; nothing times out. The client has a list of sessions.
 - A capture arriving without a session joins a session the server mints for it. The server never picks an existing session for a capture.
 - One reply per batch per session per drain: five captures from one walk are stored and shown as five utterances, in order, unchanged, with one reply.
-- The assistant writes the reply against `sentAt`, not arrival time — a dated record.
+- The assistant writes the reply against `authoredAt`, not arrival time — a dated record.
 - **Privacy Status** is a runtime surface: whether FileVault is on, the number of pending captures, whether storage is persisted. It reports state rather than asserting prose.
 - Web Push carries "the assistant has replied". Nothing depends on it — it needs an installed web app on iOS and is absent in a plain browser tab.
 - The Notebook renders Facts only, through templates — never model-written prose. Only `asserted` and `confirmed` Facts render; `inferred` ones appear solely in the Audit Export.
