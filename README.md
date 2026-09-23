@@ -33,11 +33,11 @@ The glossary is the place to start. The terms in it are opinionated on purpose: 
 Apple Silicon only, for now. Sovereignty means the model runs on your hardware, so the first step is having one serving locally.
 
 ```
-make setup    # llama.cpp, sqlite-vec, and the embedding model
-make serve    # asks which chat model to use, downloads it, serves it on :8080
+make setup    # oMLX and sqlite-vec
+make serve    # asks which model to use, downloads it, serves it on :8000
 ```
 
-`make serve` asks once and remembers the answer in `.model` — `make model` forgets it, and `MODEL=gemma make serve` overrides it. Weights already on disk are never re-downloaded. `make help` lists the rest.
+Weights live in `~/models`, shared across projects rather than per-repo — override with `MODEL_DIR`. `make serve` lists what is already there alongside what can be downloaded, asks once, and remembers the answer in `.model`; `make model` forgets it. `make models` shows the same list without serving, and `make help` lists the rest.
 
 ## How this is being built
 
