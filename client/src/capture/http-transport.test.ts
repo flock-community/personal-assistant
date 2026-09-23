@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Unreachable } from "./port";
-import { BackendRejected, httpTransport } from "./http-transport";
+import { BackendRejected, Unreachable } from "./port";
+import { httpTransport } from "./http-transport";
 
 const batch = {
   messages: [{ messageId: "a", authoredAt: "2026-09-23T10:00:00Z", text: "hi" }],

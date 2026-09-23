@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CaptureBuffer } from "./buffer";
 import { drain } from "./drain";
-import { Unreachable, type Batch, type Receipt, type Transport } from "./port";
+import { BackendRejected, Unreachable, type Batch, type Receipt, type Transport } from "./port";
 
 let counter = 0;
 function dbName(): string {
@@ -80,9 +80,32 @@ describe("drain", () => {
 
     const result = await drain(buffer, transport);
 
-    expect(result).toEqual({ receipts: [], unreachable: true });
+    expect(result).toEqual({ receipts: [], unreachable: true, rejected: false });
     const after = await buffer.pending();
     expect(after).toEqual(before);
+  });
+
+  it("on BackendRejected, keeps that group's captures, still sends the other groups, and reports it", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    const rejected = await buffer.capture("to a lost session", {
+      now: fixedClock("2026-09-23T08:00:00Z"),
+      sessionId: "lost-session",
+    });
+    await buffer.capture("to a live session", { now: fixedClock("2026-09-23T08:01:00Z"), sessionId: "session-1" });
+
+    const transport: Transport = {
+      postMessages: async (batch: Batch): Promise<Receipt> => {
+        if (batch.sessionId === "lost-session") throw new BackendRejected("unknown-session");
+        return { sessionId: "session-1", accepted: batch.messages.map((m) => m.messageId) };
+      },
+      getSession: vi.fn(),
+    };
+
+    const result = await drain(buffer, transport);
+
+    expect(result.rejected).toBe(true);
+    expect(result.receipts.map((r) => r.sessionId)).toEqual(["session-1"]);
+    expect((await buffer.pending()).map((c) => c.messageId)).toEqual([rejected.messageId]);
   });
 
   it("single-flight: a second drain while one is running does not double-send", async () => {

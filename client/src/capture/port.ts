@@ -53,6 +53,20 @@ export interface SessionView {
  */
 export class Unreachable extends Error {}
 
+/**
+ * The backend answered, but rejected the request (400/404 with a Problem
+ * body). Distinct from Unreachable: the backend was there and had something
+ * to say.
+ */
+export class BackendRejected extends Error {
+  constructor(
+    readonly code: string,
+    description?: string,
+  ) {
+    super(description ?? code);
+  }
+}
+
 export interface Transport {
   postMessages(batch: Batch): Promise<Receipt>;
   getSession(id: SessionId): Promise<SessionView>;

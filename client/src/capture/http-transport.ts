@@ -14,6 +14,7 @@ import type {
   UserMessage,
 } from "../generated/model/index";
 import {
+  BackendRejected,
   Unreachable,
   type Batch,
   type Receipt,
@@ -22,20 +23,6 @@ import {
   type Message,
   type Transport,
 } from "./port";
-
-/**
- * The backend answered, but rejected the request (400/404 with a Problem
- * body). Distinct from Unreachable: the backend was there and had something
- * to say.
- */
-export class BackendRejected extends Error {
-  constructor(
-    readonly code: string,
-    description?: string,
-  ) {
-    super(description ?? code);
-  }
-}
 
 const serialization: Wirespec.Serialization = {
   // The generated client reuses this for both the request body (an object,
