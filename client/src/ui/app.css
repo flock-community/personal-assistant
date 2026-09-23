@@ -82,8 +82,8 @@ body {
 
 .status-strip__backend {
   flex: 1 1 auto;
+  min-width: 0;
   text-align: right;
-  white-space: nowrap;
 }
 
 .status-strip__heron-slot {

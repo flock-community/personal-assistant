@@ -2,22 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
-import { Unreachable, type MessageId, type SessionId, type Turn } from "../capture/port";
+import { Unreachable, type SessionId } from "../capture/port";
 import { Composer } from "./Composer";
 import { Heron, type Posture } from "./Heron";
 import { StatusStrip, type BackendStatus } from "./StatusStrip";
-
-type Status = "pending" | "stored" | "answered";
-
-interface LocalTurn extends Turn {
-  status: Status;
-}
+import { mergeServerTurns, toLocalTurn, type LocalTurn } from "./turns";
 
 const POLL_INTERVAL_MS = 3000;
-
-function toLocalTurn(turn: Turn, status: Status): LocalTurn {
-  return { ...turn, status };
-}
 
 export function App() {
   const bufferRef = useRef<CaptureBuffer | null>(null);
@@ -91,7 +82,7 @@ export function App() {
       try {
         const view = await transportRef.current.getSession(sessionId);
         setBackend({ kind: "reachable", at: formatTime(new Date()) });
-        mergeServerTurns(view.turns, setTurns);
+        setTurns((current) => mergeServerTurns(current, view.turns));
       } catch (error) {
         if (error instanceof Unreachable) {
           setBackend({ kind: "unreachable" });
@@ -193,21 +184,4 @@ export function App() {
 
 function formatTime(date: Date): string {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function mergeServerTurns(serverTurns: Turn[], setTurns: (updater: (current: LocalTurn[]) => LocalTurn[]) => void) {
-  setTurns((current) => {
-    const answeredIds = new Set<MessageId>(
-      serverTurns.flatMap((turn) => (turn.author === "assistant" ? (turn.answers ?? []) : [])),
-    );
-    const merged = serverTurns.map((turn) => {
-      const status: Status =
-        turn.author === "assistant" ? "answered" : answeredIds.has(turn.messageId) ? "answered" : "stored";
-      return toLocalTurn(turn, status);
-    });
-    // Keep local turns the server has not received yet (still pending in the buffer).
-    const serverIds = new Set(merged.map((turn) => turn.messageId));
-    const stillLocalOnly = current.filter((turn) => turn.status === "pending" && !serverIds.has(turn.messageId));
-    return [...merged, ...stillLocalOnly].sort((a, b) => a.authoredAt.localeCompare(b.authoredAt));
-  });
 }
