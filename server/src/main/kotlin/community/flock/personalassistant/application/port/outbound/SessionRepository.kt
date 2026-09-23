@@ -1,21 +1,15 @@
 package community.flock.personalassistant.application.port.outbound
 
-import community.flock.personalassistant.domain.model.ClientGroupRef
 import community.flock.personalassistant.domain.model.Message
-import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 
 interface SessionRepository {
     fun find(id: SessionId): Session?
 
-    fun exists(id: SessionId): Boolean
+    /** Stores the session, unless a session with the same clientGroupRef exists. Returns the id of the stored session. */
+    fun open(session: Session): SessionId
 
-    fun findId(clientGroupRef: ClientGroupRef): SessionId?
-
-    fun open(session: Session)
-
-    fun knownMessageIds(ids: List<MessageId>): Set<MessageId>
-
-    fun append(sessionId: SessionId, messages: List<Message>)
+    /** Appends the messages whose id is not stored yet. Returns the appended messages. */
+    fun <M : Message> append(sessionId: SessionId, messages: List<M>): List<M>
 }
