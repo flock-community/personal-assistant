@@ -38,6 +38,7 @@ dependencies {
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
     implementation("tools.jackson.module:jackson-module-kotlin")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.xerial:sqlite-jdbc:3.53.4.0")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -77,11 +78,33 @@ val sqliteVecFile = sqliteVecPlatform?.let { (platform, ext) ->
     file("../vendor/sqlite-vec/$platform/vec0.$ext")
 }
 
+fun requireSqliteVec() {
+    check(sqliteVecFile?.isFile == true) {
+        "sqlite-vec not found at ${sqliteVecFile?.absolutePath} -- run 'make vec' from the repo root"
+    }
+}
+
 tasks.withType<Test> {
     useJUnitPlatform()
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    systemProperty("sqliteVec.path", sqliteVecFile?.absolutePath ?: "")
-    // Declared as an input so a missing or changed library invalidates the UP-TO-DATE
-    // cache instead of letting a stale green result hide it.
-    sqliteVecFile?.let { inputs.file(it).withPathSensitivity(PathSensitivity.RELATIVE) }
+    // Only declared when present, so a missing library fails with requireSqliteVec()'s message.
+    if (sqliteVecFile?.isFile == true) {
+        inputs.file(sqliteVecFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+
+    val testDbFile = layout.buildDirectory.file("test-db/personal-assistant.sqlite").get().asFile
+    systemProperty("personal-assistant.sqlite-vec-path", sqliteVecFile?.absolutePath ?: "")
+    systemProperty("personal-assistant.db-path", testDbFile.absolutePath)
+    doFirst {
+        requireSqliteVec()
+        listOf("", "-journal", "-wal", "-shm").forEach { suffix -> File(testDbFile.path + suffix).delete() }
+        testDbFile.parentFile.mkdirs()
+    }
+}
+
+tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    systemProperty("personal-assistant.sqlite-vec-path", sqliteVecFile?.absolutePath ?: "")
+    systemProperty("personal-assistant.db-path", layout.buildDirectory.file("personal-assistant.sqlite").get().asFile.absolutePath)
+    doFirst { requireSqliteVec() }
 }
