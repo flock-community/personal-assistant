@@ -5,7 +5,7 @@
  */
 
 import type { CaptureBuffer } from "./buffer";
-import { Unreachable, type Batch, type Capture, type ClientGroupRef, type Receipt, type Transport } from "./port";
+import { Unreachable, type Batch, type Capture, type ClientGroupRef, type MessageId, type Receipt, type Transport } from "./port";
 
 export interface DrainResult {
   receipts: Receipt[];
@@ -15,25 +15,51 @@ export interface DrainResult {
   unreachable: boolean;
 }
 
-const inFlight = new WeakMap<CaptureBuffer, Promise<DrainResult>>();
+interface Run {
+  result: Promise<DrainResult>;
+  /** A drain() call joined this run, so a capture may have arrived after its read. */
+  joined: boolean;
+}
+
+const inFlight = new WeakMap<CaptureBuffer, Run>();
 
 /**
  * Single-flight per buffer: a call made while one is already running joins
- * it instead of sending a second copy of the same pending captures. Returns
- * the receipts of the groups actually sent, so a caller can learn a
- * server-minted sessionId without a second round trip.
+ * it instead of sending a second copy of the same pending captures. A joined
+ * run makes one more pass over captures it has not yet tried, so a capture
+ * made mid-drain leaves in the same call. Returns the receipts of the groups
+ * actually sent, so a caller can learn a server-minted sessionId without a
+ * second round trip.
  */
 export async function drain(buffer: CaptureBuffer, transport: Transport): Promise<DrainResult> {
   const running = inFlight.get(buffer);
-  if (running) return running;
+  if (running) {
+    running.joined = true;
+    return running.result;
+  }
 
-  const run = runDrain(buffer, transport).finally(() => inFlight.delete(buffer));
+  const run = { joined: false } as Run;
+  run.result = drainUntilSettled(buffer, transport, run).finally(() => inFlight.delete(buffer));
   inFlight.set(buffer, run);
-  return run;
+  return run.result;
 }
 
-async function runDrain(buffer: CaptureBuffer, transport: Transport): Promise<DrainResult> {
-  const groups = groupBySessionOrRef(await buffer.pending());
+async function drainUntilSettled(buffer: CaptureBuffer, transport: Transport, run: Run): Promise<DrainResult> {
+  const tried = new Set<MessageId>();
+  const total: DrainResult = { receipts: [], unreachable: false };
+  do {
+    run.joined = false;
+    const fresh = (await buffer.pending()).filter((capture) => !tried.has(capture.messageId));
+    fresh.forEach((capture) => tried.add(capture.messageId));
+    const result = await sendGroups(buffer, transport, fresh);
+    total.receipts.push(...result.receipts);
+    total.unreachable ||= result.unreachable;
+  } while (run.joined);
+  return total;
+}
+
+async function sendGroups(buffer: CaptureBuffer, transport: Transport, captures: Capture[]): Promise<DrainResult> {
+  const groups = groupBySessionOrRef(captures);
   const receipts: Receipt[] = [];
   let unreachable = false;
 

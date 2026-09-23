@@ -108,6 +108,32 @@ describe("drain", () => {
     expect(postMessages).toHaveBeenCalledTimes(1);
   });
 
+  it("sends a capture made while a drain is running before that drain settles", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    await buffer.capture("first", { now: fixedClock("2026-09-23T08:00:00Z"), sessionId: "session-1" });
+
+    const sent: string[] = [];
+    let resolveFirstPost!: () => void;
+    const transport: Transport = {
+      postMessages: vi.fn(async (batch: Batch): Promise<Receipt> => {
+        if (sent.length === 0) await new Promise<void>((resolve) => (resolveFirstPost = resolve));
+        sent.push(...batch.messages.map((m) => m.text));
+        return { sessionId: "session-1", accepted: batch.messages.map((m) => m.messageId) };
+      }),
+      getSession: vi.fn(),
+    };
+
+    const firstCall = drain(buffer, transport);
+    await vi.waitFor(() => expect(transport.postMessages).toHaveBeenCalledTimes(1));
+    await buffer.capture("second", { now: fixedClock("2026-09-23T08:01:00Z"), sessionId: "session-1" });
+    const secondCall = drain(buffer, transport);
+    resolveFirstPost();
+    await Promise.all([firstCall, secondCall]);
+
+    expect(sent).toEqual(["first", "second"]);
+    expect(await buffer.pending()).toEqual([]);
+  });
+
   it("a retry reuses the same messageId, never a fresh one", async () => {
     const buffer = await CaptureBuffer.open(dbName());
     const capture = await buffer.capture("retry me", {
