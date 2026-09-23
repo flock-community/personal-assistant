@@ -79,6 +79,10 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
     // them are Unreachable.
     throw new Unreachable();
   }
+  // A 5xx says the request failed, not what the backend thinks of it: a
+  // proxy in front of a sleeping laptop answers 502. The contract declares
+  // no 5xx, so the generated client would throw a plain Error on one.
+  if (response.status >= 500) throw new Unreachable();
   const body = await response.text();
   return { status: response.status, headers: {}, body };
 }

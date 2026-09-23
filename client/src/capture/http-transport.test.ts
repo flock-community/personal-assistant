@@ -29,6 +29,13 @@ describe("httpTransport", () => {
     await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
   });
 
+  it("throws Unreachable on a 5xx, e.g. a proxy in front of a sleeping backend", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Bad Gateway", { status: 502 })));
+
+    await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
+    await expect(httpTransport().getSession("s1")).rejects.toBeInstanceOf(Unreachable);
+  });
+
   it("throws BackendRejected, not Unreachable, on a 400 from a backend that answered", async () => {
     vi.stubGlobal(
       "fetch",
