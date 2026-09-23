@@ -2,7 +2,7 @@
 
 A personal assistant you can spar with — one that remembers what you concluded last time, and that you can trust with the things worth sparring about.
 
-**There is no implementation yet.** This repository currently holds the thinking: a glossary, a threat model, and the decisions made so far. It is in the wayfinding phase, where the open questions are being answered one at a time before anything is built.
+**There is no application code yet.** This repository holds the thinking — a glossary, a threat model, and the decisions made so far — plus the scripted setup for running a model locally. It is in the wayfinding phase, where the open questions are being answered one at a time before anything is built.
 
 ## What it is
 
@@ -24,8 +24,20 @@ Sovereignty is what licenses the depth of input that makes the assistant worth h
 | [`docs/adr/`](docs/adr/) | Architecture decisions — the context, the options weighed, and what each choice costs. Append-only. |
 | [`docs/threat-model.md`](docs/threat-model.md) | What "private" actually claims, and against whom. |
 | Linear — team `Personal Assistant` | The live map of open questions, and the reasoning behind every decision already made. |
+| [`Makefile`](Makefile) | The one piece of machinery so far: getting a model serving on your own hardware. |
 
 The glossary is the place to start. The terms in it are opinionated on purpose: where several words exist for the same thing, one is chosen and the others are listed as ones to avoid. Drifting to a synonym usually means drifting to a different concept.
+
+## Getting the machine ready
+
+Apple Silicon only, for now. Sovereignty means the model runs on your hardware, so the first step is having one serving locally.
+
+```
+make setup    # llama.cpp, sqlite-vec, and the embedding model
+make serve    # asks which chat model to use, downloads it, serves it on :8080
+```
+
+`make serve` asks once and remembers the answer in `.model` — `make model` forgets it, and `MODEL=gemma make serve` overrides it. Weights already on disk are never re-downloaded. `make help` lists the rest.
 
 ## How this is being built
 
@@ -39,4 +51,4 @@ The glossary is the place to start. The terms in it are opinionated on purpose: 
 
 ## Status
 
-No code. The map is being worked; the glossary, threat model and ADRs grow as questions close.
+No application code. Local inference is scripted; the map is being worked, and the glossary, threat model and ADRs grow as questions close.
