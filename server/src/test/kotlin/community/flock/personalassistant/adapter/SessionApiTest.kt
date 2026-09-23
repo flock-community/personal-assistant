@@ -1,7 +1,12 @@
 package community.flock.personalassistant.adapter
 
 import com.sun.net.httpserver.HttpServer
-import org.junit.jupiter.api.AfterAll
+import io.kotest.assertions.nondeterministic.eventually
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -15,92 +20,90 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.seconds
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class SessionApiTest(
-    @Value("\${local.server.port}") private val port: Int,
-) {
+class SessionApiTest : FunSpec() {
+    @Value("\${local.server.port}")
+    private var port: Int = 0
+
     private val http = HttpClient.newHttpClient()
     private val json = JsonMapper.builder().build()
 
-    @Test
-    fun `a batch without session opens one and is answered by the model`() {
-        val first = UUID.randomUUID().toString()
-        val second = UUID.randomUUID().toString()
+    init {
+        extensions(SpringExtension())
+        afterSpec { omlx.stop(0) }
 
-        val receipt = post(sendMessages(null, null, message(first, "2026-09-23T06:00:00Z", "one"), message(second, "2026-09-23T06:01:00Z", "two")))
+        test("a batch without session opens one and is answered by the model") {
+            val first = UUID.randomUUID().toString()
+            val second = UUID.randomUUID().toString()
 
-        assertEquals(200, receipt.statusCode())
-        val body = json.readTree(receipt.body())
-        assertEquals(listOf(first, second), body["accepted"].strings())
+            val receipt = post(sendMessages(null, null, message(first, "2026-09-23T06:00:00Z", "one"), message(second, "2026-09-23T06:01:00Z", "two")))
 
-        val session = awaitMessages(body["sessionId"].asString(), 3)
-        assertEquals("2026-09-23T06:00:00Z", session["openedAt"].asString())
-        assertEquals(listOf("one", "two", STUB_REPLY), session["messages"].values().map { it["text"].asString() })
-        assertEquals(listOf(first, second), session["messages"][2]["answers"].strings())
-        assertEquals(listOf("user" to "one", "user" to "two"), omlxRequests.last()["messages"].values().map { it["role"].asString() to it["content"].asString() })
-        assertEquals("test-model", omlxRequests.last()["model"].asString())
-    }
+            receipt.statusCode() shouldBe 200
+            val body = json.readTree(receipt.body())
+            body["accepted"].strings() shouldContainExactly listOf(first, second)
 
-    @Test
-    fun `a clientGroupRef maps to one session`() {
-        val ref = "\"group-${UUID.randomUUID()}\""
+            val session = awaitMessages(body["sessionId"].asString(), 3)
+            session["openedAt"].asString() shouldBe "2026-09-23T06:00:00Z"
+            session["messages"].values().map { it["text"].asString() } shouldContainExactly listOf("one", "two", STUB_REPLY)
+            session["messages"][2]["answers"].strings() shouldContainExactly listOf(first, second)
+            omlxRequests.last()["messages"].values().map { it["role"].asString() to it["content"].asString() } shouldContainExactly
+                listOf("user" to "one", "user" to "two")
+            omlxRequests.last()["model"].asString() shouldBe "test-model"
+        }
 
-        val first = json.readTree(post(sendMessages(null, ref, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "a"))).body())
-        val second = json.readTree(post(sendMessages(null, ref, message(UUID.randomUUID().toString(), "2026-09-23T06:02:00Z", "b"))).body())
+        test("a clientGroupRef maps to one session") {
+            val ref = "\"group-${UUID.randomUUID()}\""
 
-        assertEquals(first["sessionId"], second["sessionId"])
-    }
+            val first = json.readTree(post(sendMessages(null, ref, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "a"))).body())
+            val second = json.readTree(post(sendMessages(null, ref, message(UUID.randomUUID().toString(), "2026-09-23T06:02:00Z", "b"))).body())
 
-    @Test
-    fun `a resent message is accepted but stored and answered once`() {
-        val id = UUID.randomUUID().toString()
-        val sessionId = json.readTree(post(sendMessages(null, null, message(id, "2026-09-23T06:00:00Z", "once"))).body())["sessionId"].asString()
-        awaitMessages(sessionId, 2)
+            second["sessionId"] shouldBe first["sessionId"]
+        }
 
-        val resent = post(sendMessages("\"$sessionId\"", null, message(id, "2026-09-23T06:00:00Z", "once")))
+        test("a resent message is accepted but stored and answered once") {
+            val id = UUID.randomUUID().toString()
+            val sessionId = json.readTree(post(sendMessages(null, null, message(id, "2026-09-23T06:00:00Z", "once"))).body())["sessionId"].asString()
+            awaitMessages(sessionId, 2)
 
-        assertEquals(listOf(id), json.readTree(resent.body())["accepted"].strings())
-        assertEquals(2, getSession(sessionId).second!!["messages"].size())
-    }
+            val resent = post(sendMessages("\"$sessionId\"", null, message(id, "2026-09-23T06:00:00Z", "once")))
 
-    @Test
-    fun `a message repeated within one batch is stored and answered once`() {
-        val id = UUID.randomUUID().toString()
-        val twice = message(id, "2026-09-23T06:00:00Z", "twice")
+            json.readTree(resent.body())["accepted"].strings() shouldContainExactly listOf(id)
+            getSession(sessionId).second.shouldNotBeNull()["messages"].size() shouldBe 2
+        }
 
-        val sessionId = json.readTree(post(sendMessages(null, null, twice, twice)).body())["sessionId"].asString()
+        test("a message repeated within one batch is stored and answered once") {
+            val id = UUID.randomUUID().toString()
+            val twice = message(id, "2026-09-23T06:00:00Z", "twice")
 
-        val session = awaitMessages(sessionId, 2)
-        assertEquals(listOf("twice", STUB_REPLY), session["messages"].values().map { it["text"].asString() })
-        assertEquals(listOf(id), session["messages"][1]["answers"].strings())
-    }
+            val sessionId = json.readTree(post(sendMessages(null, null, twice, twice)).body())["sessionId"].asString()
 
-    @Test
-    fun `an unknown session is a bad request`() {
-        val response = post(sendMessages("\"no-such-session\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "x")))
+            val session = awaitMessages(sessionId, 2)
+            session["messages"].values().map { it["text"].asString() } shouldContainExactly listOf("twice", STUB_REPLY)
+            session["messages"][1]["answers"].strings() shouldContainExactly listOf(id)
+        }
 
-        assertEquals(400, response.statusCode())
-        assertEquals("unknown-session", json.readTree(response.body())["code"].asString())
-    }
+        test("an unknown session is a bad request") {
+            val response = post(sendMessages("\"no-such-session\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "x")))
 
-    @Test
-    fun `a messageId that is not a lowercase uuid is a bad request`() {
-        val response = post(sendMessages(null, null, message("not-a-uuid", "2026-09-23T06:00:00Z", "x")))
+            response.statusCode() shouldBe 400
+            json.readTree(response.body())["code"].asString() shouldBe "unknown-session"
+        }
 
-        assertEquals(400, response.statusCode())
-        assertEquals("invalid-fields", json.readTree(response.body())["code"].asString())
-    }
+        test("a messageId that is not a lowercase uuid is a bad request") {
+            val response = post(sendMessages(null, null, message("not-a-uuid", "2026-09-23T06:00:00Z", "x")))
 
-    @Test
-    fun `an unknown session is not found`() {
-        val (status, body) = getSession("no-such-session")
+            response.statusCode() shouldBe 400
+            json.readTree(response.body())["code"].asString() shouldBe "invalid-fields"
+        }
 
-        assertEquals(404, status)
-        assertEquals("session-not-found", body!!["code"].asString())
+        test("an unknown session is not found") {
+            val (status, body) = getSession("no-such-session")
+
+            status shouldBe 404
+            body.shouldNotBeNull()["code"].asString() shouldBe "session-not-found"
+        }
     }
 
     private fun JsonNode.strings(): List<String> = values().map { it.asString() }
@@ -126,14 +129,10 @@ class SessionApiTest(
         return response.statusCode() to response.body().takeIf { it.isNotEmpty() }?.let(json::readTree)
     }
 
-    private fun awaitMessages(sessionId: String, count: Int): JsonNode {
-        repeat(50) {
-            val session = getSession(sessionId).second!!
-            if (session["messages"].size() >= count) return session
-            Thread.sleep(100)
+    private suspend fun awaitMessages(sessionId: String, count: Int): JsonNode =
+        eventually(5.seconds) {
+            getSession(sessionId).second.shouldNotBeNull().also { it["messages"].size() shouldBe count }
         }
-        error("session $sessionId did not reach $count messages")
-    }
 
     companion object {
         const val STUB_REPLY = "stub reply"
@@ -156,9 +155,5 @@ class SessionApiTest(
             registry.add("omlx.base-url") { "http://127.0.0.1:${omlx.address.port}" }
             registry.add("omlx.model") { "test-model" }
         }
-
-        @JvmStatic
-        @AfterAll
-        fun stopOmlx() = omlx.stop(0)
     }
 }
