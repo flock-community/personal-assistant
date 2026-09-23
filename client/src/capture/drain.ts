@@ -7,7 +7,15 @@
 import type { CaptureBuffer } from "./buffer";
 import { Unreachable, type Batch, type Capture, type ClientGroupRef, type Receipt, type Transport } from "./port";
 
-const inFlight = new WeakMap<CaptureBuffer, Promise<Receipt[]>>();
+export interface DrainResult {
+  receipts: Receipt[];
+  /** At least one group's postMessages hit Unreachable. Never rethrown — the
+   * caller turns this into a status, per build-decisions.md §6 ("rethrows
+   * nothing to the UI beyond a state"). */
+  unreachable: boolean;
+}
+
+const inFlight = new WeakMap<CaptureBuffer, Promise<DrainResult>>();
 
 /**
  * Single-flight per buffer: a call made while one is already running joins
@@ -15,7 +23,7 @@ const inFlight = new WeakMap<CaptureBuffer, Promise<Receipt[]>>();
  * the receipts of the groups actually sent, so a caller can learn a
  * server-minted sessionId without a second round trip.
  */
-export async function drain(buffer: CaptureBuffer, transport: Transport): Promise<Receipt[]> {
+export async function drain(buffer: CaptureBuffer, transport: Transport): Promise<DrainResult> {
   const running = inFlight.get(buffer);
   if (running) return running;
 
@@ -24,9 +32,10 @@ export async function drain(buffer: CaptureBuffer, transport: Transport): Promis
   return run;
 }
 
-async function runDrain(buffer: CaptureBuffer, transport: Transport): Promise<Receipt[]> {
+async function runDrain(buffer: CaptureBuffer, transport: Transport): Promise<DrainResult> {
   const groups = groupBySessionOrRef(await buffer.pending());
   const receipts: Receipt[] = [];
+  let unreachable = false;
 
   for (const group of groups) {
     try {
@@ -37,12 +46,15 @@ async function runDrain(buffer: CaptureBuffer, transport: Transport): Promise<Re
       }
       receipts.push(receipt);
     } catch (error) {
-      if (error instanceof Unreachable) continue;
+      if (error instanceof Unreachable) {
+        unreachable = true;
+        continue;
+      }
       throw error;
     }
   }
 
-  return receipts;
+  return { receipts, unreachable };
 }
 
 interface Group {

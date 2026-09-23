@@ -3,16 +3,22 @@ import { Heron, type Posture } from "./Heron";
 
 export type BackendStatus = { kind: "unknown" } | { kind: "unreachable" } | { kind: "reachable"; at: string };
 
-function backendLabel(status: BackendStatus): string | undefined {
+function BackendLabel({ status }: { status: BackendStatus }) {
   switch (status.kind) {
     case "unknown":
-      return undefined;
+      return null;
     case "unreachable":
       // The client knows a request failed, never why (Unreachable carries no
       // reason). Claiming ASLEEP would be a false claim under the threat model.
-      return "BACKEND — UNREACHABLE";
+      return <span className="status-strip__backend-value">BACKEND — UNREACHABLE</span>;
     case "reachable":
-      return `BACKEND — REACHABLE · ${status.at}`;
+      // "REACHABLE · HH:MM" is one nowrap unit so a shrinking row wraps
+      // before "BACKEND —", never between the dot and the clock.
+      return (
+        <>
+          BACKEND — <span className="status-strip__backend-value">REACHABLE · {status.at}</span>
+        </>
+      );
   }
 }
 
@@ -29,16 +35,18 @@ export function StatusStrip({
   showHeron: boolean;
   posture: Posture;
 }) {
-  const label = backendLabel(backend);
-
   return (
     <>
       <div className="status-strip mono">
         <span className="status-strip__utterances">UTTERANCES {utteranceCount}</span>
-        {label && <span className="status-strip__backend">{label}</span>}
+        {backend.kind !== "unknown" && (
+          <span className="status-strip__backend">
+            <BackendLabel status={backend} />
+          </span>
+        )}
         {showHeron && (
           <span className="status-strip__heron-slot">
-            <Heron posture={posture} />
+            <Heron posture={posture} size="small" />
           </span>
         )}
       </div>

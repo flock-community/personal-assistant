@@ -22,11 +22,46 @@
   --gold: #c8a94e;
   --coral: #ff6b6b;
   --rule: rgba(26, 26, 24, 0.18);
+  /* #6aa7ff on #f2f2ef is 2.18:1 — under the 3:1 floor for a non-text focus
+     indicator. This is the same hue darkened until it clears 3:1 (it clears
+     7:1), used only where focus needs to be seen in daylight. */
+  --focus: #0b4fa3;
+  --muted: #5b5b57;
   --vvh: 100dvh;
 }
 
 * {
   box-sizing: border-box;
+}
+
+html {
+  caret-color: var(--ink);
+}
+
+::selection {
+  background: var(--valley);
+  color: var(--sheet);
+}
+
+/* Firefox */
+* {
+  scrollbar-color: var(--ink) var(--sheet);
+  scrollbar-width: thin;
+}
+
+/* WebKit/Blink */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--sheet);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--ink);
+  border: 2px solid var(--sheet);
 }
 
 body {
@@ -82,23 +117,65 @@ body {
 
 .status-strip__backend {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 9rem;
   text-align: right;
+}
+
+.status-strip__backend-value {
+  white-space: nowrap;
 }
 
 .status-strip__heron-slot {
   flex: 0 0 auto;
-  width: 56px;
-  height: 56px;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
 }
 
-/* The Heron has no CSS width/height of its own — the slot decides its box,
-   and the SVG must fill it exactly or its legs run into whatever is next. */
-.status-strip__heron-slot svg {
+.heron {
+  display: inline-flex;
+  align-items: center;
+}
+
+.heron--small {
+  flex-direction: row-reverse;
+  gap: 0.35rem;
+}
+
+.heron--small .heron__glyph {
   display: block;
-  width: 100%;
-  height: 100%;
+  height: 56px;
+  width: auto;
+}
+
+.heron--large {
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.heron--large .heron__glyph {
+  display: block;
+  height: clamp(120px, 30dvh, 280px);
+  width: auto;
+  max-width: 100%;
+}
+
+.heron__label {
+  font-size: 0.55rem;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.heron__leader {
+  display: inline-block;
+  width: 12px;
+  height: 1px;
+  background: var(--ink);
+}
+
+.heron--large .heron__leader {
+  width: 20px;
 }
 
 .storage-warning {
@@ -126,15 +203,11 @@ body {
   padding: 1rem;
 }
 
-.cold-open__heron {
-  display: block;
-  height: clamp(120px, 30dvh, 280px);
-  width: auto;
-  max-width: 100%;
-}
-
 .turns {
   flex: 1 1 auto;
+  width: 100%;
+  max-width: 68ch;
+  margin: 0 auto;
   padding: 1rem;
   display: flex;
   flex-direction: column;
@@ -146,15 +219,18 @@ body {
   padding-bottom: 1rem;
 }
 
+/* Indent plus a plain ink hairline, not a coloured side border: blue on this
+   sheet means an inferred crease, and an assistant reply is neither. */
 .turn--assistant {
-  padding-left: 1rem;
-  border-left: 2px solid var(--valley);
+  margin-left: 1.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--ink);
 }
 
 .turn__label {
   font-size: 0.65rem;
   display: flex;
-  gap: 0.6rem;
+  justify-content: space-between;
   margin-bottom: 0.4rem;
 }
 
@@ -162,6 +238,75 @@ body {
   font-size: 1.15rem;
   line-height: 1.4;
   margin: 0;
+  max-width: 68ch;
+}
+
+/* Pending is a thing in the air: a scored, unfolded cell positioned above
+   the composer, never a turn carrying the word PENDING (brief: "position
+   is state, not a badge about state"). */
+.pending-tray {
+  flex: 0 0 auto;
+  padding: 0.5rem 1rem 0;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  overflow-x: auto;
+}
+
+.pending-tray__label {
+  flex: 0 0 auto;
+  font-size: 0.6rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.pending-tray__cells {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 0.6rem;
+}
+
+.pending-cell {
+  position: relative;
+  flex: 0 0 auto;
+  width: 3.5rem;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* A CSS border can't follow a parallelogram's slanted edges (it only ever
+   draws along the box's original rectangle), so the outline is drawn, not
+   clipped: a real stroked polygon. */
+.pending-cell__outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.pending-cell__time {
+  position: relative;
+  font-size: 0.6rem;
+}
+
+.dev-controls {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.5rem 0;
+}
+
+.dev-controls button {
+  font-family: "Spline Sans Mono", ui-monospace, monospace;
+  font-size: 0.6rem;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  padding: 0.3rem 0.5rem;
+  cursor: pointer;
 }
 
 .composer {
@@ -174,33 +319,53 @@ body {
 }
 
 /* The chamfered outline is two stacked copies of the same cut-corner shape
-   (a 1.5px ink hairline behind, the sheet-coloured field inset on top) —
-   not a CSS border, which cannot follow a clip-path's diagonal edges. */
+   (an ink hairline behind, the sheet-coloured field inset on top) — not a
+   CSS border, which cannot follow a clip-path's diagonal edges. Focus
+   thickens the hairline and swaps it to --focus: at 2.18:1, --valley alone
+   fails the 3:1 floor for a non-text indicator, and outline is none, so this
+   would otherwise be the only focus cue and a fainter one than idle ink. */
 .composer__field-wrap {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
   height: 3.5rem;
+  --field-border: 1.5px;
+}
+
+.composer__field-wrap:focus-within {
+  --field-border: 3.5px;
 }
 
 .composer__field-wrap::before {
   content: "";
   position: absolute;
   inset: 0;
-  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  clip-path: polygon(
+    14px 0,
+    100% 0,
+    100% calc(100% - 14px),
+    calc(100% - 14px) 100%,
+    0 100%,
+    0 14px
+  );
   background: var(--ink);
 }
 
-/* Focus is a crease-language cue, not the platform's outline: the hairline
-   itself turns valley blue instead of gaining a generic ring on top. */
 .composer__field-wrap:focus-within::before {
-  background: var(--valley);
+  background: var(--focus);
 }
 
 .composer__field {
   position: absolute;
-  inset: 1.5px;
-  clip-path: polygon(12.5px 0, 100% 0, 100% calc(100% - 12.5px), calc(100% - 12.5px) 100%, 0 100%, 0 12.5px);
+  inset: var(--field-border);
+  clip-path: polygon(
+    calc(14px - var(--field-border)) 0,
+    100% 0,
+    100% calc(100% - (14px - var(--field-border))),
+    calc(100% - (14px - var(--field-border))) 100%,
+    0 100%,
+    0 calc(14px - var(--field-border))
+  );
   border: none;
   outline: none;
   background: var(--sheet);
@@ -209,6 +374,14 @@ body {
   font-size: 1rem;
   resize: none;
   color: var(--ink);
+  caret-color: var(--ink);
+}
+
+.composer__field::placeholder {
+  color: var(--muted);
+  font-family: "Spline Sans Mono", ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .composer__send {

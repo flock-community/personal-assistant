@@ -66,7 +66,7 @@ describe("drain", () => {
     expect(first.messageId).not.toBe(second.messageId); // sanity: two distinct captures were made
   });
 
-  it("on Unreachable, leaves the buffer completely untouched", async () => {
+  it("on Unreachable, leaves the buffer completely untouched and reports it in the result", async () => {
     const buffer = await CaptureBuffer.open(dbName());
     await buffer.capture("stranded", { now: fixedClock("2026-09-23T08:00:00Z"), clientGroupRef: "group-a" });
     const before = await buffer.pending();
@@ -78,8 +78,9 @@ describe("drain", () => {
       getSession: vi.fn(),
     };
 
-    await drain(buffer, transport);
+    const result = await drain(buffer, transport);
 
+    expect(result).toEqual({ receipts: [], unreachable: true });
     const after = await buffer.pending();
     expect(after).toEqual(before);
   });

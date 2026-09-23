@@ -4,6 +4,7 @@ import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { Unreachable, type SessionId } from "../capture/port";
 import { Composer } from "./Composer";
+import { DevControls } from "./DevControls";
 import { Heron, type Posture } from "./Heron";
 import { StatusStrip, type BackendStatus } from "./StatusStrip";
 import { mergeServerTurns, toLocalTurn, type LocalTurn } from "./turns";
@@ -49,8 +50,8 @@ export function App() {
     const buffer = bufferRef.current;
     if (!buffer) return;
     try {
-      const receipts = await drain(buffer, transportRef.current);
-      setBackend({ kind: "reachable", at: formatTime(new Date()) });
+      const { receipts, unreachable } = await drain(buffer, transportRef.current);
+      setBackend(unreachable ? { kind: "unreachable" } : { kind: "reachable", at: formatClock(new Date()) });
       const lastReceipt = receipts.at(-1);
       if (lastReceipt) {
         sessionIdRef.current = lastReceipt.sessionId;
@@ -81,7 +82,7 @@ export function App() {
       if (!sessionId || document.visibilityState !== "visible") return;
       try {
         const view = await transportRef.current.getSession(sessionId);
-        setBackend({ kind: "reachable", at: formatTime(new Date()) });
+        setBackend({ kind: "reachable", at: formatClock(new Date()) });
         setTurns((current) => mergeServerTurns(current, view.turns));
       } catch (error) {
         if (error instanceof Unreachable) {
@@ -149,6 +150,13 @@ export function App() {
   const isColdOpen = turns.length === 0;
   const posture: Posture = pendingCount > 0 ? "ATTENDING" : "WAITING";
 
+  // Pending is a thing in the air, not a turn in the conversation (brief:
+  // "position is state, not a badge about state") — it never carries the
+  // word PENDING. It becomes a turn, labelled stored/answered, once the
+  // buffer drains it.
+  const pendingTurns = turns.filter((turn) => turn.status === "pending");
+  const settledTurns = turns.filter((turn) => turn.status !== "pending");
+
   return (
     <div className="app">
       <StatusStrip
@@ -161,15 +169,15 @@ export function App() {
       <div className="stage">
         {isColdOpen ? (
           <div className="cold-open">
-            <Heron posture={posture} className="cold-open__heron" />
+            <Heron posture={posture} size="large" />
           </div>
         ) : (
           <div className="turns">
-            {turns.map((turn) => (
+            {settledTurns.map((turn) => (
               <div key={turn.messageId} className={turn.author === "assistant" ? "turn turn--assistant" : "turn"}>
                 <div className="turn__label mono">
                   <span>{turn.author === "assistant" ? "ASSISTANT" : "YOU"}</span>
-                  <span>{turn.status.toUpperCase()}</span>
+                  {turn.author === "user" && <span>{turn.status.toUpperCase()}</span>}
                 </div>
                 <p className="turn__text">{turn.text}</p>
               </div>
@@ -177,11 +185,35 @@ export function App() {
           </div>
         )}
       </div>
+      {pendingTurns.length > 0 && (
+        <div className="pending-tray" role="status" aria-label={`${pendingTurns.length} pending`}>
+          <span className="pending-tray__label mono">IN THE AIR</span>
+          <div className="pending-tray__cells">
+            {pendingTurns.map((turn) => (
+              <div key={turn.messageId} className="pending-cell">
+                <svg className="pending-cell__outline" viewBox="0 0 100 56" preserveAspectRatio="none" aria-hidden="true">
+                  <polygon
+                    points="18,2 98,2 82,54 2,54"
+                    fill="none"
+                    stroke="#1a1a18"
+                    strokeWidth="2"
+                    strokeDasharray="4 3"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+                <span className="pending-cell__time mono">{formatClock(new Date(turn.authoredAt))}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <Composer onCapture={onCapture} autoFocus={isColdOpen} />
+      {import.meta.env.DEV && <DevControls />}
     </div>
   );
 }
 
-function formatTime(date: Date): string {
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function formatClock(date: Date): string {
+  // Dutch and English readers both read 24-hour time unambiguously.
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
