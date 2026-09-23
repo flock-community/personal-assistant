@@ -1,3 +1,27 @@
+@import "tailwindcss";
+
+/*
+ * The Whitewash — token layer. DESIGN.md's colour table, one hue per job,
+ * plus the two self-hosted type families and the viewport-height fix the
+ * composer needs. Every colour role below is a Tailwind theme variable:
+ * nothing on this list may appear as a literal hex anywhere else in the
+ * client. `--color-focus` is the one addition DESIGN.md doesn't name — see
+ * its comment.
+ */
+@theme {
+  --color-ground: #fcfbf7; /* Limewash plaster. The page. */
+  --color-ink: #1b1d21; /* Text on the ground and on sand. */
+  --color-speech-user: #1f5fa6; /* Aegean blue. The user's own utterance card. Nothing else. */
+  --color-speech-assistant: #f6efe4; /* Sun-washed sand. The assistant's reply card. Nothing else. */
+  --color-chrome: #0f6b66; /* Joinery teal. All control chrome: composer frame, card borders, focus rings, rules. */
+  --color-signage: #123c7a; /* Enamel navy. Status plates only. Signage, never speech. */
+  --color-commit: #d81b60; /* Bougainvillea. The Send control, and the cold-open overhang. */
+  --color-pavement: #bfb8ac; /* Flagstone. The band above the composer. */
+
+  --font-sans: "Archivo", system-ui, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, monospace;
+}
+
 @font-face {
   font-family: "Archivo";
   src: url("/fonts/archivo-variable.woff2") format("woff2");
@@ -14,419 +38,61 @@
   font-display: swap;
 }
 
-:root {
-  color-scheme: light;
-  --sheet: #f2f2ef;
-  --ink: #1a1a18;
-  --valley: #6aa7ff;
-  --gold: #c8a94e;
-  --coral: #ff6b6b;
-  --rule: rgba(26, 26, 24, 0.18);
-  /* #6aa7ff on #f2f2ef is 2.18:1 — under the 3:1 floor for a non-text focus
-     indicator. This is the same hue darkened until it clears 3:1 (it clears
-     7:1), used only where focus needs to be seen in daylight. */
-  --focus: #0b4fa3;
-  --muted: #5b5b57;
-  --vvh: 100dvh;
-}
+@layer base {
+  html {
+    color-scheme: light;
+    caret-color: var(--color-ink);
+  }
 
-* {
-  box-sizing: border-box;
-}
+  body {
+    margin: 0;
+    background: var(--color-ground);
+    color: var(--color-ink);
+  }
 
-html {
-  caret-color: var(--ink);
-}
+  ::selection {
+    background: var(--color-chrome);
+    color: var(--color-ground);
+  }
 
-::selection {
-  background: var(--valley);
-  color: var(--sheet);
-}
+  /* Firefox */
+  * {
+    scrollbar-color: var(--color-chrome) var(--color-ground);
+    scrollbar-width: thin;
+  }
 
-/* Firefox */
-* {
-  scrollbar-color: var(--ink) var(--sheet);
-  scrollbar-width: thin;
-}
+  /* WebKit/Blink */
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
 
-/* WebKit/Blink */
-*::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
+  *::-webkit-scrollbar-track {
+    background: var(--color-ground);
+  }
 
-*::-webkit-scrollbar-track {
-  background: var(--sheet);
-}
-
-*::-webkit-scrollbar-thumb {
-  background: var(--ink);
-  border: 2px solid var(--sheet);
-}
-
-body {
-  margin: 0;
-  background: var(--sheet);
-  color: var(--ink);
-  font-family: "Archivo", system-ui, sans-serif;
-}
-
-.mono {
-  font-family: "Spline Sans Mono", ui-monospace, monospace;
-  letter-spacing: 0.02em;
+  *::-webkit-scrollbar-thumb {
+    background: var(--color-chrome);
+    border: 2px solid var(--color-ground);
+  }
 }
 
 #root {
   height: 100dvh;
 }
 
+/*
+ * The composer is fixed to the *visual* viewport, not the layout one, so a
+ * mobile keyboard cannot push it off screen or leave it floating above the
+ * keyboard. --vvh is written from visualViewport by App.tsx.
+ */
 .app {
   height: var(--vvh, 100dvh);
-  display: flex;
-  flex-direction: column;
-  background-image: repeating-linear-gradient(
-      135deg,
-      rgba(26, 26, 24, 0.035) 0,
-      rgba(26, 26, 24, 0.035) 1px,
-      transparent 1px,
-      transparent 28px
-    ),
-    repeating-linear-gradient(
-      45deg,
-      rgba(26, 26, 24, 0.035) 0,
-      rgba(26, 26, 24, 0.035) 1px,
-      transparent 1px,
-      transparent 28px
-    );
 }
 
-/* Two thin rows, not one crowded one: utterances + heron share a row, the
-   backend line gets its own full-width row so "REACHABLE · HH:MM" has room
-   to sit on one line instead of wrapping after the em dash. */
-.status-strip {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  padding: 0.6rem 1rem;
-  border-bottom: 1px solid var(--rule);
-  font-size: 0.68rem;
-  text-transform: uppercase;
-}
-
-.status-strip__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.status-strip__utterances {
-  white-space: nowrap;
-}
-
-.status-strip__backend {
-  font-size: 0.62rem;
-  color: var(--muted);
-}
-
-.status-strip__backend-value {
-  white-space: nowrap;
-}
-
-.status-strip__heron-slot {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-}
-
-.heron {
-  display: inline-flex;
-  align-items: center;
-}
-
-.heron--small {
-  flex-direction: row-reverse;
-  gap: 0.35rem;
-}
-
-.heron--small .heron__glyph {
-  display: block;
-  height: 56px;
-  width: auto;
-}
-
-.heron--large {
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.heron--large .heron__glyph {
-  display: block;
-  height: clamp(120px, 30dvh, 280px);
-  width: auto;
-  max-width: 100%;
-}
-
-.heron__label {
-  font-size: 0.55rem;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-
-.heron__leader {
-  display: inline-block;
-  width: 12px;
-  height: 1px;
-  background: var(--ink);
-}
-
-.heron--large .heron__leader {
-  width: 20px;
-}
-
-.storage-warning {
-  flex: 0 0 auto;
-  padding: 0.4rem 1rem;
-  border-bottom: 1px solid var(--rule);
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  overflow-wrap: anywhere;
-}
-
-.stage {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-}
-
-.cold-open {
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-}
-
-.turns {
-  flex: 1 1 auto;
-  width: 100%;
-  max-width: 68ch;
-  margin: 0 auto;
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-}
-
-.turn {
-  border-bottom: 1px solid var(--rule);
-  padding-bottom: 1rem;
-}
-
-/* Indent, not a coloured side border: blue on this sheet means an inferred
-   crease, and an assistant reply is neither. No border of its own — every
-   turn already carries a bottom hairline, so adding a second rule at the
-   top of the assistant turn doubled it against the preceding turn's. */
-.turn--assistant {
-  margin-left: 1.5rem;
-}
-
-.turn__label {
-  font-size: 0.65rem;
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 0.4rem;
-}
-
-.turn__text {
-  font-size: 1.15rem;
-  line-height: 1.4;
-  margin: 0;
-  max-width: 68ch;
-}
-
-/* Pending is a thing in the air: a scored, unfolded cell positioned above
-   the composer, never a turn carrying the word PENDING (brief: "position
-   is state, not a badge about state"). */
-.pending-tray {
-  flex: 0 0 auto;
-  padding: 0.5rem 1rem 0;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  overflow-x: auto;
-}
-
-.pending-tray__label {
-  flex: 0 0 auto;
-  font-size: 0.6rem;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.pending-tray__cells {
-  flex: 1 1 auto;
-  display: flex;
-  gap: 0.6rem;
-}
-
-.pending-cell {
-  position: relative;
-  flex: 0 0 auto;
-  width: 3.5rem;
-  height: 2rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* A CSS border can't follow a parallelogram's slanted edges (it only ever
-   draws along the box's original rectangle), so the outline is drawn, not
-   clipped: a real stroked polygon. */
-.pending-cell__outline {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.pending-cell__time {
-  position: relative;
-  font-size: 0.6rem;
-}
-
-/* Fixed and out of the flex flow on purpose: it must never be able to push
-   the composer off the true bottom of the visual viewport (build-decisions
-   §8 pins it there — the regression this replaced put it in normal flow
-   after the composer, which moved the composer up on every capture).
-   Collapsed by default and parked on the vertical centre of the right
-   edge, clear of the status strip, the composer and centred turn text. */
-.dev-controls {
-  position: fixed;
-  top: 50%;
-  right: 0.4rem;
-  transform: translateY(-50%);
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.3rem;
-}
-
-.dev-controls__toggle,
-.dev-controls__panel button {
-  font-family: "Spline Sans Mono", ui-monospace, monospace;
-  font-size: 0.55rem;
-  background: var(--sheet);
-  color: var(--muted);
-  border: 1px solid var(--rule);
-  padding: 0.25rem 0.4rem;
-  cursor: pointer;
-}
-
-.dev-controls__panel {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.3rem;
-}
-
-.composer {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  border-top: 1px solid var(--rule);
-}
-
-/* The chamfered outline is two stacked copies of the same cut-corner shape
-   (an ink hairline behind, the sheet-coloured field inset on top) — not a
-   CSS border, which cannot follow a clip-path's diagonal edges. Focus
-   thickens the hairline and swaps it to --focus: at 2.18:1, --valley alone
-   fails the 3:1 floor for a non-text indicator, and outline is none, so this
-   would otherwise be the only focus cue and a fainter one than idle ink. */
-.composer__field-wrap {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 3.5rem;
-  --field-border: 1.5px;
-}
-
-.composer__field-wrap:focus-within {
-  --field-border: 3.5px;
-}
-
-.composer__field-wrap::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  clip-path: polygon(
-    14px 0,
-    100% 0,
-    100% calc(100% - 14px),
-    calc(100% - 14px) 100%,
-    0 100%,
-    0 14px
-  );
-  background: var(--ink);
-}
-
-.composer__field-wrap:focus-within::before {
-  background: var(--focus);
-}
-
-.composer__field {
-  position: absolute;
-  inset: var(--field-border);
-  clip-path: polygon(
-    calc(14px - var(--field-border)) 0,
-    100% 0,
-    100% calc(100% - (14px - var(--field-border))),
-    calc(100% - (14px - var(--field-border))) 100%,
-    0 100%,
-    0 calc(14px - var(--field-border))
-  );
-  border: none;
-  outline: none;
-  background: var(--sheet);
-  padding: 0.9rem 1rem;
-  font: inherit;
-  font-size: 1rem;
-  resize: none;
-  color: var(--ink);
-  caret-color: var(--ink);
-}
-
-.composer__field::placeholder {
-  color: var(--muted);
-  font-family: "Spline Sans Mono", ui-monospace, monospace;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.composer__send {
-  flex: 0 0 auto;
-  width: 7.5rem;
-  height: 3.5rem;
-  clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%);
-  background: var(--gold);
-  color: var(--ink);
-  border: none;
-  font-family: "Spline Sans Mono", ui-monospace, monospace;
-  font-size: 0.8rem;
-  letter-spacing: 0.08em;
-  cursor: pointer;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .composer__field-wrap::before {
-    transition: background-color 0.1s linear;
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
   }
 }
