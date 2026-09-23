@@ -1,6 +1,7 @@
 import community.flock.wirespec.integration.spring.extension.SpringMappingAnnotationsExtension
 import community.flock.wirespec.plugin.Language
 import community.flock.wirespec.plugin.gradle.CompileWirespecTask
+import org.gradle.api.tasks.PathSensitivity
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
@@ -42,8 +43,8 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("io.kotest:kotest-runner-junit5:6.2.5")
+    testImplementation("io.kotest:kotest-assertions-core:6.2.5")
     testImplementation("io.kotest:kotest-extensions-spring:6.2.5")
-    testImplementation(kotlin("test-junit5"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -63,6 +64,24 @@ sourceSets {
     }
 }
 
+val osName = System.getProperty("os.name").lowercase()
+val osArch = System.getProperty("os.arch").lowercase()
+
+val sqliteVecPlatform = when {
+    osName.contains("mac") && (osArch.contains("aarch64") || osArch.contains("arm")) -> "darwin-arm64" to "dylib"
+    osName.contains("linux") && (osArch.contains("amd64") || osArch.contains("x86_64")) -> "linux-x86_64" to "so"
+    else -> null
+}
+
+val sqliteVecFile = sqliteVecPlatform?.let { (platform, ext) ->
+    file("../vendor/sqlite-vec/$platform/vec0.$ext")
+}
+
 tasks.withType<Test> {
     useJUnitPlatform()
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    systemProperty("sqliteVec.path", sqliteVecFile?.absolutePath ?: "")
+    // Declared as an input so a missing or changed library invalidates the UP-TO-DATE
+    // cache instead of letting a stale green result hide it.
+    sqliteVecFile?.let { inputs.file(it).withPathSensitivity(PathSensitivity.RELATIVE) }
 }
