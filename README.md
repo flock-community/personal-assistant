@@ -16,6 +16,10 @@ Two properties are load-bearing, and everything else bends around them:
 
 Sovereignty is what licenses the depth of input that makes the assistant worth having. You will only tell it the things that let it know you *because* it is yours.
 
+## Architecture (v0)
+
+![v0 architecture: mobile client over Tailscale to the web adapter, Kotlin hexagon core, egress chokepoint to a local model, bitemporal fact store](docs/architecture-v0.webp)
+
 ## Where the thinking lives
 
 | | |
