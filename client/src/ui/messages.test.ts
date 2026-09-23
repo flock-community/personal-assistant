@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../capture/port";
-import { mergeServerMessages, toLocalMessage } from "./messages";
+import { awaitingReply, mergeServerMessages, toLocalMessage } from "./messages";
 
 describe("mergeServerMessages", () => {
   it("renders an assistant reply the poll just fetched", () => {
@@ -55,5 +55,28 @@ describe("mergeServerMessages", () => {
     const merged = mergeServerMessages([], [later, earlier]);
 
     expect(merged.map((message) => message.messageId)).toEqual(["u1", "a1"]);
+  });
+});
+
+describe("awaitingReply", () => {
+  const user: Message = { messageId: "u1", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user" };
+  const reply: Message = {
+    messageId: "a1",
+    authoredAt: "2026-09-23T09:00:05Z",
+    text: "hello",
+    role: "assistant",
+    answers: ["u1"],
+  };
+
+  it("is true while a stored user message has no reply", () => {
+    expect(awaitingReply([toLocalMessage(user, "stored")])).toBe(true);
+  });
+
+  it("is false once every user message is answered", () => {
+    expect(awaitingReply([toLocalMessage(user, "answered"), toLocalMessage(reply, "answered")])).toBe(false);
+  });
+
+  it("is false for an empty session", () => {
+    expect(awaitingReply([])).toBe(false);
   });
 });

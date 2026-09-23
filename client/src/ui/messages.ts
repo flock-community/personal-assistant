@@ -36,3 +36,8 @@ export function mergeServerMessages(current: LocalMessage[], serverMessages: Mes
 
   return [...merged, ...stillLocalOnly].sort((a, b) => a.authoredAt.localeCompare(b.authoredAt));
 }
+
+/** True while a user message has no reply yet. Polling for replies runs only while this holds. */
+export function awaitingReply(messages: LocalMessage[]): boolean {
+  return messages.some((message) => message.role === "user" && message.status !== "answered");
+}
