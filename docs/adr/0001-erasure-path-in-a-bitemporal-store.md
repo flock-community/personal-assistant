@@ -4,7 +4,7 @@
 
 - The assistant keeps facts about the user, and each fact has a validity interval. Old facts stay, so the assistant can see how the user changed.
 - The product promises that the user owns their data. When the user erases something, it must be gone.
-- One fact exists in more than one place: the fact row, the full-text index, the embedding, the source utterance, and summaries that consolidation writes.
+- One fact exists in more than one place: the fact row, the full-text index, the embedding, the source Message, and summaries that consolidation writes.
 - An LLM writes the summaries. We cannot reliably edit one fact out of such text.
 
 ## Decision
@@ -12,7 +12,7 @@
 The fact store keeps history, and the user can also erase data. We use two operations:
 
 - **Supersede** closes the validity interval of a fact. The history stays.
-- **Erase** deletes the row, its full-text index entry, its embedding and its source utterance.
+- **Erase** deletes the row, its full-text index entry, its embedding and its source Message.
 
 When we erase a fact, we also erase each consolidation summary made from that fact. Then we make the summary again from the facts that remain. We do not edit the summary, because we cannot reliably remove one fact from text that an LLM wrote.
 
