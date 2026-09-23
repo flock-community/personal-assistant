@@ -1,13 +1,31 @@
 # The backend is Kotlin on the JVM
 
-PER-21 kept Kotlin, TypeScript and Rust open, to be settled on ecosystem constraints. Owning the memory store (PER-12) and pre-injecting retrieval (PER-27) mean we switch a framework's memory features off rather than buy them. That left agentic buildability, where Kotlin and TypeScript came out broadly level. koog has a slight edge: it is past 1.0 and has a stability policy, while AI SDK ships a major every five to six months. With the two that close, the team's Kotlin experience decided.
+## Decision
+
+We write the backend in Kotlin on the JVM. We talk to the model through a small OpenAI-compatible HTTP client of our own. We do not use an agent framework in v0.
+
+## Why
+
+- We own the memory store and we add retrieval results to the prompt ourselves. So we do not use the memory features of a framework.
+- Local models do not call tools reliably. So tool calling from a framework gives us little.
+- What remains is: send a message list, stream the reply, and send a JSON schema for the write path. Each language can do this with a small HTTP client.
+- So the framework no longer decides the language. Kotlin and TypeScript were equal for this work. The team knows Kotlin better.
 
 ## Considered options
 
-Rust was rejected because the agent loop uses almost none of its strengths. Each turn is I/O: read SQLite, build a prompt, then wait seconds while llama.cpp, already native code, generates tokens. Speeding up milliseconds of backend work changes nothing a user notices. TypeScript's in-process node-llama-cpp is the same llama.cpp, so its advantage is one loopback hop.
-
-PER-26 completed the TypeScript survey and found nothing that beats koog. LlamaIndex.TS is deprecated and archived. VoltAgent is a layer over AI SDK that lags it by a major. The OpenAI Agents SDK churns hardest and exports traces to OpenAI by default. Mastra is open-core, with production-restricted code shipped inside `@mastra/core`.
+- **Rust.** Rejected. Each turn waits for I/O: read SQLite, build a prompt, then wait seconds for the model. Faster backend code does not change what the user sees.
+- **TypeScript.** Equal on the technical points. Its in-process llama.cpp binding saves only one local network call. No TypeScript agent framework was better than koog:
+  - **LlamaIndex.TS**: deprecated and archived.
+  - **VoltAgent**: a layer over AI SDK, one major version behind it.
+  - **OpenAI Agents SDK**: changes the most, and sends traces to OpenAI by default.
+  - **Mastra**: open-core, with restricted code inside `@mastra/core`.
 
 ## Consequences
 
-koog is integrated by inversion: our store backs its history, and its memory types stay out of the domain. koog has no llama.cpp or MLX client, so it reaches both engines of ADR 0005 through its OpenAI client with a custom base URL. Its native Ollama path no longer counts in its favour; every candidate language would take the same route. llama-server enforces `json_schema` in the sampler, but PER-24 must confirm that koog's client actually sends the schema rather than falling back to a prompt instruction. This ADR is reopened if it does not and cannot be made to, or if a spike shows Gradle's edit-and-test loop is too slow.
+- The LLM client is an adapter behind the inference port. It is not part of the stack decision.
+- The client sends `response_format` with `json_schema` to both engines of ADR 0005.
+- koog is an option for later, for example for its strategy graph, tool calling or tracing. If we use koog:
+  - Our store keeps its history. koog types stay out of the domain.
+  - First, make sure that koog sends the schema and does not replace it with a prompt instruction.
+  - koog has no llama.cpp or MLX client. It must use its OpenAI client with a custom base URL.
+- We open this decision again if the Gradle edit-and-test loop is too slow.
