@@ -1,3 +1,212 @@
+import { useEffect, useRef, useState } from "react";
+import { CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
+import { drain } from "../capture/drain";
+import { httpTransport } from "../capture/http-transport";
+import { Unreachable, type MessageId, type SessionId, type Turn } from "../capture/port";
+import { Composer } from "./Composer";
+import { Heron, type Posture } from "./Heron";
+import { StatusStrip, type BackendStatus } from "./StatusStrip";
+
+type Status = "pending" | "stored" | "answered";
+
+interface LocalTurn extends Turn {
+  status: Status;
+}
+
+const POLL_INTERVAL_MS = 3000;
+
+function toLocalTurn(turn: Turn, status: Status): LocalTurn {
+  return { ...turn, status };
+}
+
 export function App() {
-  return <main>Personal Assistant</main>;
+  const bufferRef = useRef<CaptureBuffer | null>(null);
+  const transportRef = useRef(httpTransport());
+  const clientGroupRef = useRef(crypto.randomUUID());
+  const sessionIdRef = useRef<SessionId | undefined>(undefined);
+  const askedToPersist = useRef(false);
+  const pollHandle = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+
+  const [turns, setTurns] = useState<LocalTurn[]>([]);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
+  const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
+  const [composerFocused, setComposerFocused] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    CaptureBuffer.open().then((buffer) => {
+      if (cancelled) return;
+      bufferRef.current = buffer;
+      buffer.pending().then((pending) => setPendingCount(pending.length));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--vvh", "100dvh");
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => document.documentElement.style.setProperty("--vvh", `${viewport.height}px`);
+    update();
+    viewport.addEventListener("resize", update);
+    return () => viewport.removeEventListener("resize", update);
+  }, []);
+
+  async function runDrain() {
+    const buffer = bufferRef.current;
+    if (!buffer) return;
+    try {
+      const receipts = await drain(buffer, transportRef.current);
+      setBackend({ kind: "reachable", at: formatTime(new Date()) });
+      const lastReceipt = receipts.at(-1);
+      if (lastReceipt) {
+        sessionIdRef.current = lastReceipt.sessionId;
+        startPolling();
+      }
+      const stillPending = new Set((await buffer.pending()).map((c) => c.messageId));
+      setPendingCount(stillPending.size);
+      setTurns((current) =>
+        current.map((turn) =>
+          turn.status === "pending" && turn.author === "user" && !stillPending.has(turn.messageId)
+            ? { ...turn, status: "stored" }
+            : turn,
+        ),
+      );
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return;
+      }
+      throw error;
+    }
+  }
+
+  function startPolling() {
+    if (pollHandle.current) return;
+    pollHandle.current = setInterval(async () => {
+      const sessionId = sessionIdRef.current;
+      if (!sessionId || document.visibilityState !== "visible") return;
+      try {
+        const view = await transportRef.current.getSession(sessionId);
+        setBackend({ kind: "reachable", at: formatTime(new Date()) });
+        mergeServerTurns(view.turns, setTurns);
+      } catch (error) {
+        if (error instanceof Unreachable) {
+          setBackend({ kind: "unreachable" });
+          return;
+        }
+        throw error;
+      }
+    }, POLL_INTERVAL_MS);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (pollHandle.current) clearInterval(pollHandle.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") {
+        void runDrain();
+      } else if (pendingCount > 0) {
+        void runDrain();
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingCount]);
+
+  async function onCapture(text: string) {
+    const buffer = bufferRef.current;
+    if (!buffer) return;
+
+    if (!askedToPersist.current) {
+      askedToPersist.current = true;
+      const navigatorStorage = navigator.storage;
+      persistenceState(
+        navigatorStorage && {
+          persist: () => navigatorStorage.persist(),
+          persisted: () => navigatorStorage.persisted(),
+        },
+      ).then(setPersistence);
+    }
+
+    const capture = await buffer.capture(text, {
+      now: () => new Date().toISOString(),
+      sessionId: sessionIdRef.current,
+      clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
+    });
+
+    setTurns((current) => [
+      ...current,
+      toLocalTurn({ messageId: capture.messageId, authoredAt: capture.authoredAt, text, author: "user" }, "pending"),
+    ]);
+    setPendingCount((count) => count + 1);
+
+    void runDrain();
+  }
+
+  const sessionHasUtterances = turns.length > 0;
+  const isColdOpen = !sessionHasUtterances && !composerFocused;
+  const posture: Posture = pendingCount > 0 ? "ATTENDING" : "WAITING";
+
+  return (
+    <div className="app">
+      <StatusStrip
+        utteranceCount={turns.filter((turn) => turn.author === "user").length}
+        backend={backend}
+        persistence={persistence}
+        showHeron={!isColdOpen}
+        posture={posture}
+      />
+      <div className="stage">
+        {isColdOpen ? (
+          <div className="cold-open">
+            <Heron posture={posture} className="cold-open__heron" />
+            <p className="cold-open__instruction mono">SAY THE THING. IT IS SAFE THE MOMENT YOU DO.</p>
+          </div>
+        ) : (
+          <div className="turns">
+            {turns.map((turn) => (
+              <div key={turn.messageId} className={turn.author === "assistant" ? "turn turn--assistant" : "turn"}>
+                <div className="turn__label mono">
+                  <span>{turn.author === "assistant" ? "ASSISTANT" : "YOU"}</span>
+                  <span>{turn.status.toUpperCase()}</span>
+                </div>
+                <p className="turn__text">{turn.text}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <Composer onCapture={onCapture} onFocusChange={setComposerFocused} autoFocus={isColdOpen} />
+    </div>
+  );
+}
+
+function formatTime(date: Date): string {
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function mergeServerTurns(serverTurns: Turn[], setTurns: (updater: (current: LocalTurn[]) => LocalTurn[]) => void) {
+  setTurns((current) => {
+    const answeredIds = new Set<MessageId>(
+      serverTurns.flatMap((turn) => (turn.author === "assistant" ? (turn.answers ?? []) : [])),
+    );
+    const merged = serverTurns.map((turn) => {
+      const status: Status =
+        turn.author === "assistant" ? "answered" : answeredIds.has(turn.messageId) ? "answered" : "stored";
+      return toLocalTurn(turn, status);
+    });
+    // Keep local turns the server has not received yet (still pending in the buffer).
+    const serverIds = new Set(merged.map((turn) => turn.messageId));
+    const stillLocalOnly = current.filter((turn) => turn.status === "pending" && !serverIds.has(turn.messageId));
+    return [...merged, ...stillLocalOnly].sort((a, b) => a.authoredAt.localeCompare(b.authoredAt));
+  });
 }

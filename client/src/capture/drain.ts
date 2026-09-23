@@ -5,15 +5,17 @@
  */
 
 import type { CaptureBuffer } from "./buffer";
-import { Unreachable, type Batch, type Capture, type ClientGroupRef, type Transport } from "./port";
+import { Unreachable, type Batch, type Capture, type ClientGroupRef, type Receipt, type Transport } from "./port";
 
-const inFlight = new WeakMap<CaptureBuffer, Promise<void>>();
+const inFlight = new WeakMap<CaptureBuffer, Promise<Receipt[]>>();
 
 /**
  * Single-flight per buffer: a call made while one is already running joins
- * it instead of sending a second copy of the same pending captures.
+ * it instead of sending a second copy of the same pending captures. Returns
+ * the receipts of the groups actually sent, so a caller can learn a
+ * server-minted sessionId without a second round trip.
  */
-export async function drain(buffer: CaptureBuffer, transport: Transport): Promise<void> {
+export async function drain(buffer: CaptureBuffer, transport: Transport): Promise<Receipt[]> {
   const running = inFlight.get(buffer);
   if (running) return running;
 
@@ -22,8 +24,9 @@ export async function drain(buffer: CaptureBuffer, transport: Transport): Promis
   return run;
 }
 
-async function runDrain(buffer: CaptureBuffer, transport: Transport): Promise<void> {
+async function runDrain(buffer: CaptureBuffer, transport: Transport): Promise<Receipt[]> {
   const groups = groupBySessionOrRef(await buffer.pending());
+  const receipts: Receipt[] = [];
 
   for (const group of groups) {
     try {
@@ -32,11 +35,14 @@ async function runDrain(buffer: CaptureBuffer, transport: Transport): Promise<vo
       if (group.clientGroupRef) {
         await buffer.assignSession(group.clientGroupRef, receipt.sessionId);
       }
+      receipts.push(receipt);
     } catch (error) {
       if (error instanceof Unreachable) continue;
       throw error;
     }
   }
+
+  return receipts;
 }
 
 interface Group {

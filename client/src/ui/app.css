@@ -1,2 +1,210 @@
-:root { color-scheme: light; }
-body { margin: 0; }
+@font-face {
+  font-family: "Archivo";
+  src: url("/fonts/archivo-variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Spline Sans Mono";
+  src: url("/fonts/spline-sans-mono-variable.woff2") format("woff2");
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --sheet: #f2f2ef;
+  --ink: #1a1a18;
+  --valley: #6aa7ff;
+  --gold: #c8a94e;
+  --coral: #ff6b6b;
+  --rule: rgba(26, 26, 24, 0.18);
+  --vvh: 100dvh;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: "Archivo", system-ui, sans-serif;
+}
+
+.mono {
+  font-family: "Spline Sans Mono", ui-monospace, monospace;
+  letter-spacing: 0.02em;
+}
+
+#root {
+  height: 100dvh;
+}
+
+.app {
+  height: var(--vvh, 100dvh);
+  display: flex;
+  flex-direction: column;
+  background-image: repeating-linear-gradient(
+      135deg,
+      rgba(26, 26, 24, 0.035) 0,
+      rgba(26, 26, 24, 0.035) 1px,
+      transparent 1px,
+      transparent 28px
+    ),
+    repeating-linear-gradient(
+      45deg,
+      rgba(26, 26, 24, 0.035) 0,
+      rgba(26, 26, 24, 0.035) 1px,
+      transparent 1px,
+      transparent 28px
+    );
+}
+
+.status-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+}
+
+.status-strip__utterances {
+  white-space: nowrap;
+}
+
+.status-strip__backend {
+  flex: 1 1 auto;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.status-strip__heron-slot {
+  flex: 0 0 auto;
+  width: 56px;
+  height: 56px;
+}
+
+.storage-warning {
+  flex: 0 0 auto;
+  padding: 0.4rem 1rem;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.65rem;
+  text-transform: uppercase;
+}
+
+.stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.cold-open {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+  padding: 1rem;
+}
+
+.cold-open__heron {
+  height: clamp(120px, 30dvh, 280px);
+}
+
+.cold-open__instruction {
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.turns {
+  flex: 1 1 auto;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.turn {
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 1rem;
+}
+
+.turn--assistant {
+  padding-left: 1rem;
+  border-left: 2px solid var(--valley);
+}
+
+.turn__label {
+  font-size: 0.65rem;
+  display: flex;
+  gap: 0.6rem;
+  margin-bottom: 0.4rem;
+}
+
+.turn__text {
+  font-size: 1.15rem;
+  line-height: 1.4;
+  margin: 0;
+}
+
+.composer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border-top: 1px solid var(--rule);
+}
+
+.composer__field {
+  flex: 1 1 auto;
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  border: 1px solid var(--ink);
+  background: var(--sheet);
+  padding: 0.9rem 1rem;
+  font: inherit;
+  font-size: 1rem;
+  resize: none;
+  color: var(--ink);
+}
+
+.composer__field:focus {
+  outline: 2px solid var(--valley);
+  outline-offset: -2px;
+}
+
+.composer__send {
+  flex: 0 0 auto;
+  width: 7.5rem;
+  clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%);
+  background: var(--gold);
+  color: var(--ink);
+  border: none;
+  font-family: "Spline Sans Mono", ui-monospace, monospace;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.composer__send:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer__field,
+  .composer__send {
+    transition: outline-color 0.1s linear;
+  }
+}
