@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, createStore, getSession, postMessages, scheduleReply } from "./fake-backend";
+import { REPLY_DELAY_MS, createStore, getSession, postMessages } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite (build-decisions.md §6): the
@@ -25,6 +25,27 @@ describe("postMessages idempotency", () => {
   });
 });
 
+describe("replies", () => {
+  it("answers a message once, even when a lost ack makes the client post it again", () => {
+    vi.useFakeTimers();
+    try {
+      const store = createStore();
+      const message = { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi" };
+
+      const first = postMessages(store, { sessionId: undefined, clientGroupRef: "g", messages: [message] });
+      postMessages(store, { sessionId: undefined, clientGroupRef: "g", messages: [message] });
+      vi.advanceTimersByTime(REPLY_DELAY_MS);
+
+      const sessionId = first.status === 200 ? first.body.sessionId : "";
+      const session = getSession(store, sessionId);
+      const replies = session.status === 200 ? session.body.messages.filter((m) => m.role === "ASSISTANT") : [];
+      expect(replies).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 /**
  * Both messages it answers use a client-chosen authoredAt format without
  * milliseconds; the reply's authoredAt carries them. A naive string
@@ -47,7 +68,6 @@ describe("authoredAt ordering", () => {
       expect(posted.status).toBe(200);
       const sessionId = posted.status === 200 ? posted.body.sessionId : "";
 
-      scheduleReply(store, sessionId, ["m1", "m2"]);
       vi.advanceTimersByTime(REPLY_DELAY_MS);
 
       const result = getSession(store, sessionId);

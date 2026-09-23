@@ -40,7 +40,7 @@ export function createStore(): Store {
 }
 
 type PostMessagesResult =
-  | { status: 200; body: SendMessagesReceipt; sessionId: string }
+  | { status: 200; body: SendMessagesReceipt }
   | { status: 400; body: Problem };
 
 type GetSessionResult = { status: 200; body: Session } | { status: 404; body: Problem };
@@ -90,24 +90,23 @@ function resolveSession(store: Store, body: SendMessages): StoredSession | undef
 
 /**
  * Stores each new message once and acknowledges every message in the batch,
- * repeats included: messageId is the idempotency key (ADR 0010).
+ * repeats included: messageId is the idempotency key (ADR 0010). Schedules a
+ * reply to the newly stored messages only, so a retry gets no second reply.
  */
 export function postMessages(store: Store, body: SendMessages): PostMessagesResult {
   if (body.sessionId !== undefined && body.clientGroupRef !== undefined) {
     return { status: 400, body: problem("conflicting-session-reference") };
   }
-  if (body.sessionId !== undefined && !store.sessions.has(body.sessionId)) {
-    return { status: 400, body: problem("unknown-session") };
-  }
-
   const session = resolveSession(store, body);
   if (!session) {
     return { status: 400, body: problem("unknown-session") };
   }
 
+  const newlyStored: string[] = [];
   for (const message of body.messages) {
     if (store.storedMessageIds.has(message.messageId)) continue;
     store.storedMessageIds.add(message.messageId);
+    newlyStored.push(message.messageId);
     const stored: UserMessage = {
       role: "USER",
       messageId: message.messageId,
@@ -118,8 +117,10 @@ export function postMessages(store: Store, body: SendMessages): PostMessagesResu
   }
   session.messages.sort(byAuthoredAt);
 
+  if (newlyStored.length > 0) scheduleReply(store, session.sessionId, newlyStored);
+
   const accepted = body.messages.map((m) => m.messageId);
-  return { status: 200, body: { sessionId: session.sessionId, accepted }, sessionId: session.sessionId };
+  return { status: 200, body: { sessionId: session.sessionId, accepted } };
 }
 
 export function getSession(store: Store, sessionId: string): GetSessionResult {
@@ -134,7 +135,7 @@ export function getSession(store: Store, sessionId: string): GetSessionResult {
 }
 
 /** One AssistantMessage per session per batch, answering every message just accepted. */
-export function scheduleReply(store: Store, sessionId: string, answers: string[]): void {
+function scheduleReply(store: Store, sessionId: string, answers: string[]): void {
   setTimeout(() => {
     const session = store.sessions.get(sessionId);
     if (!session) return;
@@ -183,9 +184,6 @@ export function fakeBackend(): Plugin {
 
     const result = postMessages(store, body);
     sendJson(res, result.status, result.body);
-    if (result.status === 200) {
-      scheduleReply(store, result.sessionId, messageIds);
-    }
     log({
       method: "POST",
       path: "/messages",
