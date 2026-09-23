@@ -51,21 +51,19 @@ All parts below are foundation, except where stated.
 - **Context**: before each turn, the backend selects Facts and adds them to the model input (ADR 0009). It shows each Fact as a dated record, for example "2026-09-16: the move is planned for March". It does not write "you concluded X". Each turn, it restates what the user wants now.
 - **Session end**: the user ends a Session with a command. The backend does not guess when a Session ends.
 - **Supersede**: when a new Utterance contradicts a Fact, the backend closes the time interval of the old Fact. The old Fact stays in history.
-- **Erase**: the user selects a Fact on the Notebook page and confirms. The backend deletes the Fact and all data made from it (ADR 0001, ADR 0010). The assistant never erases because of something the user said. The erase endpoint is foundation. The web page that calls it is throwaway.
 - **Notebook**: one page, a dated log of Sessions. A template makes it from Facts. No model writes it.
 
 ### What is not in the slice
 
 - **Consolidation**: no background pass over past Sessions. The backend has the interface for it, with no implementation.
 - **Exports**: no Audit Export and no Topic Digest.
-- **Suppress**: not available.
+- **Erase and Suppress**: not available. Slice 1 makes no claim that the user can destroy data.
 - **Client**: the web page from slice 0 stays.
 
 ### Limits
 
 - One search method: full-text search.
 - One Notebook page: the Session log.
-- One way to destroy data: Erase.
 - One way to end a Session: the end command.
 
 ### Acceptance
@@ -73,8 +71,7 @@ All parts below are foundation, except where stated.
 1. **Recall**: a Fact from Session A is in the model input of Session B, 7 or more days later, when Session B is on the same Thread.
 2. **Old Facts**: when Session A superseded a Fact, Session B gets only the new Fact.
 3. **Correct Statements**: take 20 Facts extracted from a real, unedited recording of mixed Dutch and English speech. A person checks each Statement against its Utterance. No Statement adds a detail that the Utterance does not contain.
-4. **Erase**: after the user erases a Fact, the Fact is not in search results, not on the Notebook page, and not in the SQLite file. A text search of the file confirms this.
-5. **Logs**: no log contains text from the store.
+4. **Logs**: no log contains text from the store.
 
 ### Feedback
 
@@ -86,6 +83,7 @@ The feedback answers one question: do earlier Facts make the Sessions better, or
 
 - **Slice 2**: a native phone app. It turns speech into text on the phone. It keeps what the user says while the laptop is off, and sends it later. It replaces the web page.
 - **Slice 3**: Consolidation, and a check that shows the user when a new Utterance contradicts a stored Fact. Vector search, if full-text search fails acceptance item 1 in use.
+- **Erase**: the user can destroy a Fact and all data made from it (ADR 0001). The user asks in a Session or selects Facts on the Notebook, and confirms in the client (ADR 0010).
 
 Slice 1 does not block these slices if the client talks to the backend through one interface, and the Consolidation interface exists from the start.
 
