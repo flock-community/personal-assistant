@@ -138,7 +138,7 @@ A Notebook page scoped to one topic or project: a selective read shaped by the u
 _Avoid_: Summary, report, export
 
 **Capture Buffer**:
-The queue of utterances held on the client between capture and a durable write on the backend. It is a waypoint, never a second copy.
+The queue of utterances held on the client between capture and a durable write on the backend. It holds the only copy of an utterance until that write is acknowledged, and never a copy after it — a drained entry is destroyed, not retained.
 _Avoid_: Local store, cache, offline history
 
 **Privacy Status**:
