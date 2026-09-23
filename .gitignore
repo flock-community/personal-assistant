@@ -3,3 +3,4 @@ docs/plans
 .idea
 vendor/
 .model
+node_modules/
