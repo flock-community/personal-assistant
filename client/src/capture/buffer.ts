@@ -23,6 +23,12 @@ const PENDING_STORE = "pending";
 const META_STORE = "meta";
 const CURRENT_SESSION_KEY = "currentSession";
 
+/** Threat model requirement 3: the buffer is bounded. */
+export const BUFFER_LIMIT = 1000;
+
+/** Thrown instead of writing a capture past BUFFER_LIMIT. Nothing held is dropped. */
+export class BufferFull extends Error {}
+
 export interface CaptureOptions {
   /** Injected so authoredAt is testable without a real clock. */
   now: () => string;
@@ -58,7 +64,12 @@ export class CaptureBuffer {
       sessionId: options.sessionId,
       clientGroupRef: options.clientGroupRef,
     };
-    await this.db.put(PENDING_STORE, capture);
+    const tx = this.db.transaction(PENDING_STORE, "readwrite");
+    if ((await tx.store.count()) >= BUFFER_LIMIT) {
+      throw new BufferFull();
+    }
+    await tx.store.put(capture);
+    await tx.done;
     return capture;
   }
 

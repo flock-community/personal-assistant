@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CaptureBuffer, persistenceState } from "./buffer";
+import { BUFFER_LIMIT, BufferFull, CaptureBuffer, persistenceState } from "./buffer";
 
 let counter = 0;
 function dbName(): string {
@@ -25,6 +25,21 @@ describe("CaptureBuffer.capture", () => {
     const pending = await reopened.pending();
     expect(pending).toHaveLength(1);
     expect(pending[0]?.messageId).toBe(capture.messageId);
+  });
+
+  it("refuses a capture once the buffer holds its limit, and keeps what it holds", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    for (let i = 0; i < BUFFER_LIMIT; i++) {
+      await buffer.capture(`capture ${i}`, { now: () => "2026-09-23T08:00:00Z", clientGroupRef: "g" });
+    }
+
+    await expect(
+      buffer.capture("one too many", { now: () => "2026-09-23T09:00:00Z", clientGroupRef: "g" }),
+    ).rejects.toBeInstanceOf(BufferFull);
+
+    const pending = await buffer.pending();
+    expect(pending).toHaveLength(1000);
+    expect(pending.some((c) => c.text === "one too many")).toBe(false);
   });
 });
 
