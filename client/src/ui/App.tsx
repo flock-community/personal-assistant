@@ -10,6 +10,7 @@ import { DevControls } from "./DevControls";
 import { Header, type BackendStatus } from "./Header";
 import { PersistedNotice } from "./PersistedNotice";
 import { Plate } from "./Plate";
+import { PottedPlant } from "./PottedPlant";
 import { derivePosture } from "./posture";
 import { mergeServerTurns, toLocalTurn, type LocalTurn } from "./turns";
 
@@ -187,7 +188,7 @@ export function App() {
       {persistence !== "granted" && <PersistedNotice />}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {isColdOpen ? (
-          <div className="flex h-full flex-col items-center justify-center gap-6 p-4 text-center">
+          <div className="relative flex h-full flex-col items-center justify-center gap-6 p-4 text-center">
             <div className="flex items-end gap-4">
               <Cat posture={posture} size="large" />
               {/* Posture also names itself on a plate (DESIGN.md, "The
@@ -196,6 +197,18 @@ export function App() {
               <Plate>{posture}</Plate>
             </div>
             <p className="text-lg text-ink">Say the thing.</p>
+            {/*
+              Potted olive plants flanking the wall, per cyc-coldopen.png.
+              Anchored to the panel's own corners rather than placed inline
+              beside the cat: the cat's height (and so its width, since it's
+              drawn square) tracks the visual viewport and can otherwise grow
+              enough to push an inline row past 390px. Anchoring here keeps
+              the pots' width fixed and independent of that.
+            */}
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between">
+              <PottedPlant className="h-14 w-auto" />
+              <PottedPlant mirrored className="h-12 w-auto" />
+            </div>
           </div>
         ) : (
           <div className="mx-auto flex w-full max-w-[70ch] flex-col gap-4 p-4">
