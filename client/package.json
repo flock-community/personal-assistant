@@ -10,13 +10,15 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "generate": "wirespec compile -i ../server/src/main/wirespec -o src/generated -l TypeScript --shared && node scripts/patch-generated.mjs",
-    "check": "tsc --noEmit && vitest run --passWithNoTests && vite build"
+    "check": "tsc --noEmit && vitest run --passWithNoTests && vite build",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^26.6.2",
     "@types/react": "^19.3.0",

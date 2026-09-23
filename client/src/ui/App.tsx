@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
+import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
-import { Unreachable, type SessionId } from "../capture/port";
+import { BackendRejected, Unreachable, type SessionId } from "../capture/port";
 import { BougainvilleaOverhang } from "./BougainvilleaOverhang";
 import { Cat } from "./Cat";
 import { Composer } from "./Composer";
@@ -12,13 +12,15 @@ import { PersistedNotice } from "./PersistedNotice";
 import { Plate } from "./Plate";
 import { PottedPlant } from "./PottedPlant";
 import { derivePosture } from "./posture";
-import { mergeServerMessages, toLocalMessage, type LocalMessage } from "./messages";
+import { awaitingReply, mergeServerMessages, toLocalMessage, type LocalMessage } from "./messages";
 
 const POLL_INTERVAL_MS = 3000;
 
+/** Replaceable (ADR 0009): the surface over the capture buffer. */
 export function App() {
-  const bufferRef = useRef<CaptureBuffer | null>(null);
+  const [bufferReady] = useState(() => CaptureBuffer.open());
   const transportRef = useRef(httpTransport());
+  // Throwaway: a new session per cold open, and no session list.
   const clientGroupRef = useRef(crypto.randomUUID());
   const sessionIdRef = useRef<SessionId | undefined>(undefined);
   const askedToPersist = useRef(false);
@@ -28,20 +30,25 @@ export function App() {
   const [composerHasText, setComposerHasText] = useState(false);
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
   const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
+  const [bufferFull, setBufferFull] = useState(false);
 
+  // ADR 0010: the queue drains while the app is open, and queued entries
+  // render as pending. Captures left by an earlier visit show and leave now.
   useEffect(() => {
     let cancelled = false;
-    CaptureBuffer.open().then((buffer) => {
+    void bufferReady.then(async (buffer) => {
+      const leftover = await buffer.pending();
       if (cancelled) return;
-      bufferRef.current = buffer;
+      setMessages(leftover.map((capture) => toLocalMessage({ ...capture, role: "user" }, "pending")));
+      void runDrain();
     });
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    document.documentElement.style.setProperty("--vvh", "100dvh");
     const viewport = window.visualViewport;
     if (!viewport) return;
     const update = () => document.documentElement.style.setProperty("--vvh", `${viewport.height}px`);
@@ -51,33 +58,27 @@ export function App() {
   }, []);
 
   async function runDrain() {
-    const buffer = bufferRef.current;
-    if (!buffer) return;
-    try {
-      const { receipts, unreachable } = await drain(buffer, transportRef.current);
-      setBackend(unreachable ? { kind: "unreachable" } : { kind: "reachable", at: formatClock(new Date()) });
-      const lastReceipt = receipts.at(-1);
-      if (lastReceipt) {
-        sessionIdRef.current = lastReceipt.sessionId;
-        startPolling();
-      }
-      const stillPending = new Set((await buffer.pending()).map((c) => c.messageId));
-      setMessages((current) =>
-        current.map((message) =>
-          message.status === "pending" && message.role === "user" && !stillPending.has(message.messageId)
-            ? { ...message, status: "stored" }
-            : message,
-        ),
-      );
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return;
-      }
-      throw error;
+    const buffer = await bufferReady;
+    const { receipts, unreachable } = await drain(buffer, transportRef.current);
+    // Reachable only on evidence: a drain with nothing to send proves nothing.
+    if (unreachable) setBackend({ kind: "unreachable" });
+    else if (receipts.length > 0) setBackend({ kind: "reachable", at: formatClock(new Date()) });
+    const lastReceipt = receipts.at(-1);
+    if (lastReceipt) {
+      sessionIdRef.current = lastReceipt.sessionId;
+      startPolling();
     }
+    const stillPending = new Set((await buffer.pending()).map((c) => c.messageId));
+    setMessages((current) =>
+      current.map((message) =>
+        message.status === "pending" && message.role === "user" && !stillPending.has(message.messageId)
+          ? { ...message, status: "stored" }
+          : message,
+      ),
+    );
   }
 
+  // Throwaway: polling stands in for a push channel until the real backend lands.
   function startPolling() {
     if (pollHandle.current) return;
     pollHandle.current = setInterval(async () => {
@@ -88,64 +89,62 @@ export function App() {
         setBackend({ kind: "reachable", at: formatClock(new Date()) });
         setMessages((current) => mergeServerMessages(current, view.messages));
       } catch (error) {
-        if (error instanceof Unreachable) {
-          setBackend({ kind: "unreachable" });
-          return;
-        }
-        throw error;
+        if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+        else if (error instanceof BackendRejected) stopPolling();
+        else throw error;
       }
     }, POLL_INTERVAL_MS);
   }
 
-  useEffect(() => {
-    return () => {
-      if (pollHandle.current) clearInterval(pollHandle.current);
-    };
-  }, []);
+  function stopPolling() {
+    clearInterval(pollHandle.current);
+    pollHandle.current = undefined;
+  }
 
   useEffect(() => {
-    function onVisibilityChange() {
-      if (document.visibilityState === "hidden") {
-        void runDrain();
-      } else if (messages.some((message) => message.status === "pending")) {
-        void runDrain();
-      }
-    }
+    if (!awaitingReply(messages)) stopPolling();
+  }, [messages]);
+
+  useEffect(() => stopPolling, []);
+
+  useEffect(() => {
+    const onVisibilityChange = () => void runDrain();
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages]);
+  }, []);
 
-  async function onCapture(text: string) {
-    const buffer = bufferRef.current;
-    if (!buffer) return;
-
+  /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
+  async function onCapture(text: string): Promise<boolean> {
     if (!askedToPersist.current) {
       askedToPersist.current = true;
-      const navigatorStorage = navigator.storage;
-      persistenceState(
-        navigatorStorage && {
-          persist: () => navigatorStorage.persist(),
-          persisted: () => navigatorStorage.persisted(),
-        },
-      ).then(setPersistence);
+      void persistenceState(navigator.storage).then(setPersistence);
     }
 
-    const capture = await buffer.capture(text, {
-      now: () => new Date().toISOString(),
-      sessionId: sessionIdRef.current,
-      clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
-    });
+    let capture;
+    try {
+      const buffer = await bufferReady;
+      capture = await buffer.capture(text, {
+        now: () => new Date().toISOString(),
+        sessionId: sessionIdRef.current,
+        clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
+      });
+    } catch (error) {
+      if (error instanceof BufferFull) setBufferFull(true);
+      return false;
+    }
+    setBufferFull(false);
 
-    // The honesty condition on Send (DESIGN.md, Copy): PENDING appears on
-    // the utterance the instant Send is pressed, set here before the drain
-    // below ever resolves, and it is never suppressed or delayed.
+    // The honesty condition on Send: PENDING appears on the utterance as
+    // soon as it is written, set here before the drain below resolves, and
+    // it is never suppressed or delayed.
     setMessages((current) => [
       ...current,
       toLocalMessage({ messageId: capture.messageId, authoredAt: capture.authoredAt, text, role: "user" }, "pending"),
     ]);
 
     void runDrain();
+    return true;
   }
 
   // Dev-only: produces a long enough session for the stage to overflow and
@@ -219,6 +218,11 @@ export function App() {
         )}
       </div>
       <div className="h-2 flex-none bg-pavement" aria-hidden="true" />
+      {bufferFull && (
+        <div role="alert" className="mx-4 mb-1 flex-none rounded-md border border-chrome/30 border-l border-l-chrome bg-ground px-3 py-2 text-sm text-ink">
+          Buffer full — nothing new is captured until the backend takes the pending captures.
+        </div>
+      )}
       <Composer onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
       {import.meta.env.DEV && <DevControls onSeedLongSession={seedLongSession} />}
     </div>

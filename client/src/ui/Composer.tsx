@@ -5,7 +5,8 @@ export function Composer({
   autoFocus,
   onHasTextChange,
 }: {
-  onCapture: (text: string) => void;
+  /** Resolves true once the text is captured; the field clears only then. */
+  onCapture: (text: string) => Promise<boolean>;
   autoFocus: boolean;
   /** Emptiness, not content (DESIGN.md rule 3, amended) — the cat's posture
    * reads whether the field is blank, never what is in it. */
@@ -19,11 +20,10 @@ export function Composer({
     onHasTextChange(value.length > 0);
   }
 
-  function capture() {
+  async function capture() {
     const trimmed = text.trim();
     if (!trimmed) return;
-    onCapture(trimmed);
-    setTextAndReportEmptiness("");
+    if (await onCapture(trimmed)) setTextAndReportEmptiness("");
     fieldRef.current?.focus();
   }
 
@@ -32,7 +32,7 @@ export function Composer({
       className="flex flex-none items-center gap-2 p-3"
       onSubmit={(event) => {
         event.preventDefault();
-        capture();
+        void capture();
       }}
     >
       <div className="min-w-0 flex-1 rounded-full border-2 border-chrome bg-ground transition-[border-width,box-shadow] focus-within:border-[3.5px] focus-within:ring-4 focus-within:ring-chrome/30">
@@ -47,7 +47,7 @@ export function Composer({
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
-              capture();
+              void capture();
             }
           }}
         />
