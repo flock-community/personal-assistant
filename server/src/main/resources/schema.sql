@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS facts (
     valid_from INTEGER NOT NULL,
     valid_to INTEGER,
     embedding BLOB NOT NULL,
-    CHECK ((subject_type = 'USER') = (subject_id IS NULL))
+    CHECK ((subject_type = 'USER') = (subject_id IS NULL)),
+    -- Threat model requirement 12: no inferred fact about anyone but the user.
+    CHECK (provenance <> 'INFERRED' OR subject_type = 'USER')
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(id UNINDEXED, statement);

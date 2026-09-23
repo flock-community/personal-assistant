@@ -2,7 +2,9 @@ package community.flock.personalassistant.adapter.outbound.persistence
 
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.domain.model.Fact
+import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.RelationId
 import community.flock.personalassistant.domain.model.Subject
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
@@ -24,7 +26,7 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             VALUES (:id, :statement, :subjectType, :subjectId, :provenance, :validFrom, :validTo, :embedding)
             """.trimIndent(),
         )
-            .param("id", fact.id.toString())
+            .param("id", fact.id.value.toString())
             .param("statement", fact.statement)
             .param("subjectType", subjectType(fact.subject))
             .param("subjectId", subjectId(fact.subject))
@@ -35,14 +37,14 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .update()
 
         jdbcClient.sql("INSERT INTO facts_fts (id, statement) VALUES (:id, :statement)")
-            .param("id", fact.id.toString())
+            .param("id", fact.id.value.toString())
             .param("statement", fact.statement)
             .update()
     }
 
-    override fun findById(id: UUID): Fact? =
+    override fun findById(id: FactId): Fact? =
         jdbcClient.sql("SELECT * FROM facts WHERE id = :id")
-            .param("id", id.toString())
+            .param("id", id.value.toString())
             .query { rs, _ -> rs.toFact() }
             .optional()
             .orElse(null)
@@ -61,7 +63,7 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .list()
     }
 
-    override fun nearest(embedding: FloatArray, limit: Int): List<Fact> =
+    override fun searchByEmbedding(embedding: FloatArray, limit: Int): List<Fact> =
         jdbcClient.sql("SELECT * FROM facts ORDER BY vec_distance_cosine(embedding, :embedding) LIMIT :limit")
             .param("embedding", encodeEmbedding(embedding))
             .param("limit", limit)
@@ -69,9 +71,9 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .list()
 
     @Transactional
-    override fun erase(id: UUID) {
-        jdbcClient.sql("DELETE FROM facts WHERE id = :id").param("id", id.toString()).update()
-        jdbcClient.sql("DELETE FROM facts_fts WHERE id = :id").param("id", id.toString()).update()
+    override fun erase(id: FactId) {
+        jdbcClient.sql("DELETE FROM facts WHERE id = :id").param("id", id.value.toString()).update()
+        jdbcClient.sql("DELETE FROM facts_fts WHERE id = :id").param("id", id.value.toString()).update()
     }
 
     private fun subjectType(subject: Subject): String = when (subject) {
@@ -81,12 +83,12 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
 
     private fun subjectId(subject: Subject): String? = when (subject) {
         is Subject.User -> null
-        is Subject.Relation -> subject.id.toString()
+        is Subject.Relation -> subject.id.value.toString()
     }
 
     private fun toSubject(type: String, id: String?): Subject = when (type) {
         "USER" -> Subject.User
-        "RELATION" -> Subject.Relation(UUID.fromString(id))
+        "RELATION" -> Subject.Relation(RelationId(UUID.fromString(id)))
         else -> error("Unknown subject type: $type")
     }
 
@@ -116,7 +118,7 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
     }
 
     private fun ResultSet.toFact(): Fact = Fact(
-        id = UUID.fromString(getString("id")),
+        id = FactId(UUID.fromString(getString("id"))),
         statement = getString("statement"),
         subject = toSubject(getString("subject_type"), getString("subject_id")),
         provenance = Provenance.valueOf(getString("provenance")),

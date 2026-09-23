@@ -3,15 +3,29 @@ package community.flock.personalassistant.domain.model
 import java.time.Instant
 import java.util.UUID
 
+@JvmInline
+value class FactId(val value: UUID) {
+    companion object {
+        fun mint() = FactId(UUID.randomUUID())
+    }
+}
+
+@JvmInline
+value class RelationId(val value: UUID) {
+    companion object {
+        fun mint() = RelationId(UUID.randomUUID())
+    }
+}
+
 sealed interface Subject {
     data object User : Subject
-    data class Relation(val id: UUID) : Subject
+    data class Relation(val id: RelationId) : Subject
 }
 
 enum class Provenance { ASSERTED, INFERRED, CONFIRMED }
 
 data class Fact(
-    val id: UUID,
+    val id: FactId,
     val statement: String,
     val subject: Subject,
     val provenance: Provenance,

@@ -1,7 +1,9 @@
 package community.flock.personalassistant.adapter.outbound.persistence
 
 import community.flock.personalassistant.domain.model.Fact
+import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.RelationId
 import community.flock.personalassistant.domain.model.Subject
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
@@ -14,8 +16,11 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.simple.JdbcClient
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
-import java.util.UUID
 
 @SpringBootTest(properties = ["omlx.model=test-model"])
 class SqliteFactStoreTest : FunSpec() {
@@ -43,7 +48,7 @@ class SqliteFactStoreTest : FunSpec() {
 
         test("round-trips a Relation subject with a closed validity interval") {
             val saved = fact(
-                subject = Subject.Relation(UUID.randomUUID()),
+                subject = Subject.Relation(RelationId.mint()),
                 validTo = Instant.parse("2026-06-01T00:00:00Z"),
             )
 
@@ -105,6 +110,20 @@ class SqliteFactStoreTest : FunSpec() {
             ftsIndexContains(distinctiveToken) shouldBe false
         }
 
+        test("erase leaves no trace of the statement or the embedding in the database file") {
+            val distinctiveToken = "zzzquockerwodger"
+            val distinctiveEmbedding = floatArrayOf(123.456f, -654.321f, 42.4242f)
+            val erased = fact(statement = "A fact mentioning $distinctiveToken in its statement", embedding = distinctiveEmbedding)
+            store.save(erased)
+            repeat(5) { store.save(fact(statement = "A filler fact number $it")) }
+
+            store.erase(erased.id)
+
+            val file = Files.readAllBytes(Path.of(System.getProperty("personal-assistant.db-path")))
+            contains(file, distinctiveToken.toByteArray()) shouldBe false
+            contains(file, littleEndian(distinctiveEmbedding)) shouldBe false
+        }
+
         test("erasing one fact leaves another intact") {
             val kept = fact(statement = "The user prefers dark mode")
             val erased = fact(statement = "The user prefers tea")
@@ -121,7 +140,7 @@ class SqliteFactStoreTest : FunSpec() {
             val kept = fact(statement = "The user prefers dark mode")
             store.save(kept)
 
-            store.erase(UUID.randomUUID())
+            store.erase(FactId.mint())
 
             store.findById(kept.id) shouldBe kept
         }
@@ -137,7 +156,27 @@ class SqliteFactStoreTest : FunSpec() {
             ftsRowCount(saved.id) shouldBe 1
         }
 
-        test("nearest orders facts by cosine distance to the query vector") {
+        test("save refuses an inferred fact about a Relation") {
+            val refused = fact(subject = Subject.Relation(RelationId.mint()), provenance = Provenance.INFERRED)
+
+            shouldThrow<DataAccessException> { store.save(refused) }
+
+            store.findById(refused.id).shouldBeNull()
+            ftsRowCount(refused.id) shouldBe 0
+        }
+
+        test("save accepts an inferred fact about the user and an asserted fact about a Relation") {
+            val aboutUser = fact(provenance = Provenance.INFERRED)
+            val aboutRelation = fact(subject = Subject.Relation(RelationId.mint()), provenance = Provenance.ASSERTED)
+
+            store.save(aboutUser)
+            store.save(aboutRelation)
+
+            store.findById(aboutUser.id) shouldBe aboutUser
+            store.findById(aboutRelation.id) shouldBe aboutRelation
+        }
+
+        test("searchByEmbedding orders facts by cosine distance to the query vector") {
             val close = fact(statement = "Close fact", embedding = floatArrayOf(1f, 0f, 0f))
             val medium = fact(statement = "Medium fact", embedding = floatArrayOf(0f, 1f, 0f))
             val far = fact(statement = "Far fact", embedding = floatArrayOf(-1f, 0f, 0f))
@@ -145,7 +184,7 @@ class SqliteFactStoreTest : FunSpec() {
             store.save(far)
             store.save(close)
 
-            val results = store.nearest(floatArrayOf(0.9f, 0.1f, 0f), limit = 3)
+            val results = store.searchByEmbedding(floatArrayOf(0.9f, 0.1f, 0f), limit = 3)
 
             results.map { it.id } shouldBe listOf(close.id, medium.id, far.id)
         }
@@ -154,21 +193,22 @@ class SqliteFactStoreTest : FunSpec() {
     private fun fact(
         statement: String = "The user prefers dark mode",
         subject: Subject = Subject.User,
+        provenance: Provenance = Provenance.ASSERTED,
         validTo: Instant? = null,
         embedding: FloatArray = floatArrayOf(0.1f, -0.2f, 0.3f),
     ) = Fact(
-        id = UUID.randomUUID(),
+        id = FactId.mint(),
         statement = statement,
         subject = subject,
-        provenance = Provenance.ASSERTED,
+        provenance = provenance,
         validFrom = Instant.parse("2026-01-01T00:00:00Z"),
         validTo = validTo,
         embedding = embedding,
     )
 
-    private fun ftsRowCount(id: UUID): Int =
+    private fun ftsRowCount(id: FactId): Int =
         jdbcClient.sql("SELECT COUNT(*) FROM facts_fts WHERE id = :id")
-            .param("id", id.toString())
+            .param("id", id.value.toString())
             .query { rs, _ -> rs.getInt(1) }
             .single()
 
@@ -178,6 +218,12 @@ class SqliteFactStoreTest : FunSpec() {
             .query { rs, _ -> rs.getBytes("block") }
             .list()
         return blocks.filterNotNull().any { contains(it, needle) }
+    }
+
+    private fun littleEndian(values: FloatArray): ByteArray {
+        val buffer = ByteBuffer.allocate(values.size * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        values.forEach(buffer::putFloat)
+        return buffer.array()
     }
 
     private fun contains(haystack: ByteArray, needle: ByteArray): Boolean {
