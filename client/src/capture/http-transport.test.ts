@@ -60,7 +60,7 @@ describe("httpTransport", () => {
     });
   });
 
-  it("splits a session's messages into user and assistant turns by role", async () => {
+  it("splits a session's messages into user and assistant messages by role", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -86,13 +86,13 @@ describe("httpTransport", () => {
 
     const session = await httpTransport().getSession("s1");
 
-    expect(session.turns).toEqual([
-      { messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi", author: "user" },
+    expect(session.messages).toEqual([
+      { messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user" },
       {
         messageId: "b",
         authoredAt: "2026-09-23T09:00:05Z",
         text: "hello",
-        author: "assistant",
+        role: "assistant",
         answers: ["a"],
       },
     ]);

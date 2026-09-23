@@ -10,7 +10,7 @@ import type { Wirespec } from "../generated/Wirespec";
 import { client as wirespecClient } from "../generated/client";
 import type {
   AssistantMessage,
-  Message,
+  Message as WireMessage,
   UserMessage,
 } from "../generated/model/index";
 import {
@@ -19,8 +19,8 @@ import {
   type Receipt,
   type SessionId,
   type SessionView,
+  type Message,
   type Transport,
-  type Turn,
 } from "./port";
 
 /**
@@ -46,24 +46,24 @@ const serialization: Wirespec.Serialization = {
   deserialize: (raw) => (raw === undefined ? undefined : JSON.parse(raw)) as never,
 };
 
-function isAssistantMessage(message: Message): message is AssistantMessage {
+function isAssistantMessage(message: WireMessage): message is AssistantMessage {
   return message.role === "ASSISTANT";
 }
 
-function toTurn(message: Message): Turn {
+function toMessage(message: WireMessage): Message {
   return isAssistantMessage(message)
     ? {
         messageId: message.messageId,
         authoredAt: message.authoredAt,
         text: message.text,
-        author: "assistant",
+        role: "assistant",
         answers: message.answers,
       }
     : {
         messageId: message.messageId,
         authoredAt: message.authoredAt,
         text: message.text,
-        author: "user",
+        role: "user",
       };
 }
 
@@ -120,7 +120,7 @@ export function httpTransport(): Transport {
         return {
           sessionId: response.body.sessionId,
           openedAt: response.body.openedAt,
-          turns: response.body.messages.map(toTurn),
+          messages: response.body.messages.map(toMessage),
         };
       }
       throw new BackendRejected(response.body.code, response.body.description);

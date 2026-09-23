@@ -31,19 +31,19 @@ export interface Receipt {
   accepted: MessageId[];
 }
 
-export interface Turn {
+export interface Message {
   messageId: MessageId;
   authoredAt: string;
   text: string;
-  author: "user" | "assistant";
-  /** Present on an assistant turn: the user messages it answers. */
+  role: "user" | "assistant";
+  /** Present on an assistant message: the user messages it answers. */
   answers?: MessageId[];
 }
 
 export interface SessionView {
   sessionId: SessionId;
   openedAt: string;
-  turns: Turn[];
+  messages: Message[];
 }
 
 /**

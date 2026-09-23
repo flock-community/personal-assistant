@@ -56,7 +56,7 @@ export function Composer({
         Bougainvillea, worded, per cyc-session-v2.png and DESIGN.md ("The
         Send control is labelled `Send`"). Its honesty condition: PENDING
         appears on the utterance the instant this is pressed (App.tsx sets
-        the turn's status synchronously, before the drain that follows), and
+        the message's status synchronously, before the drain that follows), and
         is never suppressed. Always full bougainvillea — never dimmed for an
         empty field; capture() itself is the no-op guard.
       */}

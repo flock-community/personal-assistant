@@ -3,7 +3,7 @@ import { useState } from "react";
 /**
  * Dev-only strip toggling the fake backend's asleep/reachable state
  * (build-decisions.md §5), plus two capture aids: seeding a long session so
- * the stage overflows (for the scrollbar theme) and selecting a turn's text
+ * the stage overflows (for the scrollbar theme) and selecting a message's text
  * (for the ::selection theme). Compiled out of the production build — App
  * only renders this behind import.meta.env.DEV.
  *
@@ -16,7 +16,7 @@ export function DevControls({ onSeedLongSession }: { onSeedLongSession: () => vo
   const [open, setOpen] = useState(false);
 
   function selectSampleText() {
-    const el = document.querySelector("[data-turn-text]");
+    const el = document.querySelector("[data-message-text]");
     if (!el) return;
     const range = document.createRange();
     range.selectNodeContents(el);

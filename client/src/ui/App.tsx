@@ -12,7 +12,7 @@ import { PersistedNotice } from "./PersistedNotice";
 import { Plate } from "./Plate";
 import { PottedPlant } from "./PottedPlant";
 import { derivePosture } from "./posture";
-import { mergeServerTurns, toLocalTurn, type LocalTurn } from "./turns";
+import { mergeServerMessages, toLocalMessage, type LocalMessage } from "./messages";
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -24,7 +24,7 @@ export function App() {
   const askedToPersist = useRef(false);
   const pollHandle = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
-  const [turns, setTurns] = useState<LocalTurn[]>([]);
+  const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [composerHasText, setComposerHasText] = useState(false);
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
   const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
@@ -62,11 +62,11 @@ export function App() {
         startPolling();
       }
       const stillPending = new Set((await buffer.pending()).map((c) => c.messageId));
-      setTurns((current) =>
-        current.map((turn) =>
-          turn.status === "pending" && turn.author === "user" && !stillPending.has(turn.messageId)
-            ? { ...turn, status: "stored" }
-            : turn,
+      setMessages((current) =>
+        current.map((message) =>
+          message.status === "pending" && message.role === "user" && !stillPending.has(message.messageId)
+            ? { ...message, status: "stored" }
+            : message,
         ),
       );
     } catch (error) {
@@ -86,7 +86,7 @@ export function App() {
       try {
         const view = await transportRef.current.getSession(sessionId);
         setBackend({ kind: "reachable", at: formatClock(new Date()) });
-        setTurns((current) => mergeServerTurns(current, view.turns));
+        setMessages((current) => mergeServerMessages(current, view.messages));
       } catch (error) {
         if (error instanceof Unreachable) {
           setBackend({ kind: "unreachable" });
@@ -107,14 +107,14 @@ export function App() {
     function onVisibilityChange() {
       if (document.visibilityState === "hidden") {
         void runDrain();
-      } else if (turns.some((turn) => turn.status === "pending")) {
+      } else if (messages.some((message) => message.status === "pending")) {
         void runDrain();
       }
     }
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turns]);
+  }, [messages]);
 
   async function onCapture(text: string) {
     const buffer = bufferRef.current;
@@ -140,9 +140,9 @@ export function App() {
     // The honesty condition on Send (DESIGN.md, Copy): PENDING appears on
     // the utterance the instant Send is pressed, set here before the drain
     // below ever resolves, and it is never suppressed or delayed.
-    setTurns((current) => [
+    setMessages((current) => [
       ...current,
-      toLocalTurn({ messageId: capture.messageId, authoredAt: capture.authoredAt, text, author: "user" }, "pending"),
+      toLocalMessage({ messageId: capture.messageId, authoredAt: capture.authoredAt, text, role: "user" }, "pending"),
     ]);
 
     void runDrain();
@@ -153,22 +153,22 @@ export function App() {
   // capturable in, without typing dozens of real captures by hand.
   function seedLongSession() {
     const now = Date.now();
-    const seeded: LocalTurn[] = Array.from({ length: 18 }, (_, i) => {
+    const seeded: LocalMessage[] = Array.from({ length: 18 }, (_, i) => {
       const isReply = i % 6 === 5;
-      return toLocalTurn(
+      return toLocalMessage(
         {
           messageId: crypto.randomUUID(),
           authoredAt: new Date(now - (18 - i) * 60_000).toISOString(),
           text: isReply
             ? "Stored."
-            : `Dev seed turn ${i + 1} — long enough on a long enough session for the stage to scroll.`,
-          author: isReply ? "assistant" : "user",
+            : `Dev seed message ${i + 1} — long enough on a long enough session for the stage to scroll.`,
+          role: isReply ? "assistant" : "user",
           answers: isReply ? [] : undefined,
         },
         isReply ? "answered" : "stored",
       );
     });
-    setTurns((current) => [...current, ...seeded]);
+    setMessages((current) => [...current, ...seeded]);
   }
 
   // Scale and posture are both pure functions of layout booleans
@@ -177,7 +177,7 @@ export function App() {
   // with composerHasText for WAITING/ATTENDING. Neither is driven by what
   // was typed, by reply latency, or by pendingCount — composerHasText is
   // emptiness, not content.
-  const sessionHasUtterances = turns.length > 0;
+  const sessionHasUtterances = messages.length > 0;
   const isColdOpen = !sessionHasUtterances;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
 
@@ -212,8 +212,8 @@ export function App() {
           </div>
         ) : (
           <div className="mx-auto flex w-full max-w-[70ch] flex-col gap-4 p-4">
-            {turns.map((turn) => (
-              <Turn key={turn.messageId} turn={turn} />
+            {messages.map((message) => (
+              <Message key={message.messageId} message={message} />
             ))}
           </div>
         )}
@@ -225,21 +225,21 @@ export function App() {
   );
 }
 
-function Turn({ turn }: { turn: LocalTurn }) {
-  if (turn.author === "assistant") {
+function Message({ message }: { message: LocalMessage }) {
+  if (message.role === "assistant") {
     return (
       <div className="flex justify-start">
         <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-chrome bg-speech-assistant px-4 py-3 text-ink">
           <span className="sr-only">Assistant: </span>
-          <p className="m-0 text-base leading-relaxed" data-turn-text>
-            {turn.text}
+          <p className="m-0 text-base leading-relaxed" data-message-text>
+            {message.text}
           </p>
         </div>
       </div>
     );
   }
 
-  const pending = turn.status === "pending";
+  const pending = message.status === "pending";
 
   return (
     <div className="flex flex-col items-end gap-1">
@@ -251,14 +251,14 @@ function Turn({ turn }: { turn: LocalTurn }) {
         }
       >
         <span className="sr-only">You: </span>
-        <p className="m-0 text-base leading-relaxed" data-turn-text>
-          {turn.text}
+        <p className="m-0 text-base leading-relaxed" data-message-text>
+          {message.text}
         </p>
       </div>
       {pending ? (
         <Plate>Pending</Plate>
       ) : (
-        <span className="text-xs text-ink/70">Stored · {formatClock(new Date(turn.authoredAt))}</span>
+        <span className="text-xs text-ink/70">Stored · {formatClock(new Date(message.authoredAt))}</span>
       )}
     </div>
   );
