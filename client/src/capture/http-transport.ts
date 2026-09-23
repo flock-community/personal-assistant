@@ -38,7 +38,11 @@ export class BackendRejected extends Error {
 }
 
 const serialization: Wirespec.Serialization = {
-  serialize: (value) => JSON.stringify(value),
+  // The generated client reuses this for both the request body (an object,
+  // wants JSON.stringify) and path parameters (a bare SessionId string).
+  // JSON.stringify on a string adds quotes, so GET /sessions/{id} was
+  // requesting /sessions/%22s-1%22 and 404ing against every real session.
+  serialize: (value) => (typeof value === "string" ? value : JSON.stringify(value)),
   deserialize: (raw) => (raw === undefined ? undefined : JSON.parse(raw)) as never,
 };
 

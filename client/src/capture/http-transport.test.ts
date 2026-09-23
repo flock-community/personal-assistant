@@ -98,6 +98,21 @@ describe("httpTransport", () => {
     ]);
   });
 
+  it("requests the session by its bare id, not a JSON-quoted one", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ sessionId: "s1", openedAt: "2026-09-23T09:00:00Z", messages: [] }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await httpTransport().getSession("s1");
+
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toBe("/sessions/s1");
+  });
+
   it("throws BackendRejected on a 404 session lookup", async () => {
     vi.stubGlobal(
       "fetch",
