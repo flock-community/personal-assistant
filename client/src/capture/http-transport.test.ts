@@ -1,0 +1,111 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Unreachable } from "./port";
+import { BackendRejected, httpTransport } from "./http-transport";
+
+const batch = {
+  messages: [{ messageId: "a", authoredAt: "2026-09-23T10:00:00Z", text: "hi" }],
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("httpTransport", () => {
+  it("throws Unreachable when fetch rejects with a network error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+    );
+
+    await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
+  });
+
+  it("throws Unreachable when fetch aborts, e.g. a timeout", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new DOMException("The operation was aborted.", "AbortError")),
+    );
+
+    await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
+  });
+
+  it("throws BackendRejected, not Unreachable, on a 400 from a backend that answered", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: "unknown-session" }), { status: 400 }),
+      ),
+    );
+
+    const failure = httpTransport().postMessages(batch);
+
+    await expect(failure).rejects.toBeInstanceOf(BackendRejected);
+    await expect(failure).rejects.not.toBeInstanceOf(Unreachable);
+  });
+
+  it("maps a 200 receipt to the port's Receipt shape", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ sessionId: "s1", accepted: ["a"] }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    await expect(httpTransport().postMessages(batch)).resolves.toEqual({
+      sessionId: "s1",
+      accepted: ["a"],
+    });
+  });
+
+  it("splits a session's messages into user and assistant turns by role", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            sessionId: "s1",
+            openedAt: "2026-09-23T09:00:00Z",
+            messages: [
+              { role: "USER", messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi" },
+              {
+                role: "ASSISTANT",
+                messageId: "b",
+                authoredAt: "2026-09-23T09:00:05Z",
+                text: "hello",
+                answers: ["a"],
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const session = await httpTransport().getSession("s1");
+
+    expect(session.turns).toEqual([
+      { messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi", author: "user" },
+      {
+        messageId: "b",
+        authoredAt: "2026-09-23T09:00:05Z",
+        text: "hello",
+        author: "assistant",
+        answers: ["a"],
+      },
+    ]);
+  });
+
+  it("throws BackendRejected on a 404 session lookup", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: "not-found" }), { status: 404 }),
+      ),
+    );
+
+    await expect(httpTransport().getSession("missing")).rejects.toBeInstanceOf(BackendRejected);
+  });
+});
