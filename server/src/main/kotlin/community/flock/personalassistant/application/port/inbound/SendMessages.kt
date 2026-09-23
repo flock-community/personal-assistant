@@ -5,10 +5,6 @@ import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.UserMessage
 
-interface SendMessagesUseCase {
-    fun send(command: SendMessagesCommand): SendMessagesResult
-}
-
 data class SendMessagesCommand(
     val sessionId: SessionId?,
     val clientGroupRef: ClientGroupRef?,

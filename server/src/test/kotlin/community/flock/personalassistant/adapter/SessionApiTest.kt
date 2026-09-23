@@ -64,8 +64,19 @@ class SessionApiTest(
         val resent = post(sendMessages("\"$sessionId\"", null, message(id, "2026-09-23T06:00:00Z", "once")))
 
         assertEquals(listOf(id), json.readTree(resent.body())["accepted"].strings())
-        Thread.sleep(500)
         assertEquals(2, getSession(sessionId).second!!["messages"].size())
+    }
+
+    @Test
+    fun `a message repeated within one batch is stored and answered once`() {
+        val id = UUID.randomUUID().toString()
+        val twice = message(id, "2026-09-23T06:00:00Z", "twice")
+
+        val sessionId = json.readTree(post(sendMessages(null, null, twice, twice)).body())["sessionId"].asString()
+
+        val session = awaitMessages(sessionId, 2)
+        assertEquals(listOf("twice", STUB_REPLY), session["messages"].values().map { it["text"].asString() })
+        assertEquals(listOf(id), session["messages"][1]["answers"].strings())
     }
 
     @Test

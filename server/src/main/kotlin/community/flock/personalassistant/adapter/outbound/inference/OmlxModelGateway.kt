@@ -26,6 +26,6 @@ class OmlxModelGateway(
         // ADR 0005: a Warning header means oMLX fell back from schema enforcement to a prompt instruction.
         response.headers.getFirst(HttpHeaders.WARNING)?.let { error("oMLX replied with a Warning header: $it") }
 
-        return checkNotNull(response.body).choices.first().message.content
+        return checkNotNull(response.body).choices.firstOrNull()?.message?.content ?: error("oMLX replied without choices")
     }
 }
