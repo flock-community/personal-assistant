@@ -34,7 +34,6 @@ body {
   background: var(--sheet);
   color: var(--ink);
   font-family: "Archivo", system-ui, sans-serif;
-  overflow-x: hidden;
 }
 
 .mono {
@@ -48,8 +47,6 @@ body {
 
 .app {
   height: var(--vvh, 100dvh);
-  max-width: 100vw;
-  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   background-image: repeating-linear-gradient(
@@ -124,10 +121,8 @@ body {
 .cold-open {
   flex: 1 1 auto;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1.5rem;
   padding: 1rem;
 }
 
@@ -136,11 +131,6 @@ body {
   height: clamp(120px, 30dvh, 280px);
   width: auto;
   max-width: 100%;
-}
-
-.cold-open__instruction {
-  font-size: 0.75rem;
-  text-align: center;
 }
 
 .turns {

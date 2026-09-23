@@ -171,7 +171,6 @@ export function App() {
         {isColdOpen ? (
           <div className="cold-open">
             <Heron posture={posture} className="cold-open__heron" />
-            <p className="cold-open__instruction mono">SAY THE THING. IT IS SAFE THE MOMENT YOU DO.</p>
           </div>
         ) : (
           <div className="turns">
