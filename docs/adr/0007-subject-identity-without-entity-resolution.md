@@ -1,0 +1,15 @@
+# Every fact carries a subject, but the assistant does not resolve who people are
+
+Memory holds facts about people who are not the user, and PER-30 needed "everything about this person" to be answerable — for erasure, for suppression, and for the Audit Export. So every fact carries a **Subject**, defaulting to the user, and a Relation is an addressable entity with a stable identity. But the assistant does **not** decide that "Al", "Alice" and "my sister" are the same person: a Relation is created only where the user names someone plainly, and two spellings stay two subjects.
+
+Taking identity is close to free and cannot be retrofitted — subject identity is unrecoverable from prose after the fact without running an LLM over the whole store and trusting the result, which is the operation ADR-0001 already refused for summaries. Refusing resolution is the trade-off, and it is not free.
+
+## Considered options
+
+Facts as prose with no subject was rejected: per-person erasure degrades to substring search, and the Audit Export can never be organised by person. Identity *with* automatic resolution was rejected as v0 scope, not as a bad idea — it is a ranking-and-merge problem that wants evaluation data the project does not yet have, and getting it wrong silently merges two real people's records, which is worse than leaving them apart.
+
+## Consequences
+
+Duplicate subjects accumulate, and the debt grows with the store: the longer v0 runs, the more there is to merge when resolution does land, and merging is itself an inference over existing data. Recall about a person is incomplete whenever the user's own naming drifts. Both are **throwaway** under PER-9's labelling rule.
+
+`Erase Subject` must leave no dangling subject reference. This is where the closest comparables fail — mem0's `delete()` orphans graph nodes, and Graphiti invalidates edges rather than deleting them — so it is a test, not a note.

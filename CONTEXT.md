@@ -1,6 +1,6 @@
 # Personal Assistant
 
-A private, at-hand personal assistant: voice and text capture, a sparring conversation, and a memory the user owns.
+A private, at-hand personal assistant: voice and text capture, a sparring conversation, and two surfaces onto one store — the Recall the assistant draws on, and the Notebook the user reads.
 
 ## Language
 
@@ -18,19 +18,43 @@ _Avoid_: Conversation, chat, thread
 Choosing what the assistant knows at a given turn, and how it is worded. The same Fact included or omitted, attributed or stated plainly, changes what the assistant does with it.
 _Avoid_: Prompt building, context window management, RAG
 
+### Recall and the Notebook
+
+Two surfaces onto one store. Neither of them is called "memory".
+
+**Recall**:
+What the assistant can bring into a turn: Utterances, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only by extraction from an Utterance, never by the user filing one directly. The user's verbs over it are Supersede, Erase and Suppress.
+_Avoid_: Memory, the memory store, long-term memory
+
+**Notebook**:
+What the user opens and reads: a projection computed over the same Facts, never a second store. It therefore cannot contradict Recall, and can hold nothing Recall cannot represent. Its pages are the model of the user — one per Thread, one per Relation, a Lexicon page per Thread, and a dated Session log — rather than an imported note-taking method.
+_Avoid_: Knowledge base, wiki, vault, second brain, notes
+
+**Statement**:
+A Fact's canonical sentence: the Utterance said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Utterance. It is written once, when the Fact is extracted, and is what both the user and the model are shown. It follows the language of its Utterance and never translates a Term.
+_Avoid_: Summary, paraphrase, rendering, description
+
 ### The model of the user
 
-Seven parts, split by lifetime. Durable: Backstory, Preferences, Relations, Patterns. Ephemeral: Threads, Priorities, Commitments.
+Eight parts, split by lifetime. Durable: Backstory, Preferences, Relations, Patterns, Lexicon. Ephemeral: Threads, Priorities, Commitments.
 
 **Fact**:
-One thing the assistant holds about the user, carrying its Provenance and the interval over which it is true.
+One thing the assistant holds, carrying its Statement, its Subject, its Provenance and the interval over which it is true.
+
+**Subject**:
+Who a Fact is about. The user, by default — or a Relation, when the Fact is about someone else in their life.
+_Avoid_: Third party, entity, person
+
+**Relation**:
+A person in the user's life, held as one of the durable parts and addressable in their own right, so that facts about them can be gathered, suppressed or erased together.
+_Avoid_: Contact, third party, acquaintance
 
 **Provenance**:
 Who said so: `asserted` by the user, `inferred` by the assistant, or `confirmed` by the user agreeing with an inference. A confidence score is not a substitute — confidence answers "how sure", provenance answers "who said so".
 _Avoid_: Source, confidence, certainty
 
 **Inference**:
-Something the assistant worked out rather than was told. It may shape what the assistant says; it may not be asserted about the user, and it may not leave the conversation.
+Something the assistant worked out rather than was told. It may shape what the assistant says; it may not be asserted about the user, and it may not leave the conversation. An Inference is only ever about the user: a Subject who is never present could never correct one, so none is formed about a Relation.
 _Avoid_: Assumption, guess, deduction
 
 **Attuned**:
@@ -44,6 +68,14 @@ _Avoid_: Overstepping, intrusive
 **Thread**:
 An ephemeral strand of the user's life that the assistant tracks, and the scope in which vocabulary binds — a term resolves differently inside a Thread than outside it.
 _Avoid_: Topic, project, conversation
+
+**Lexicon**:
+The durable vocabulary bound to a Thread: the terminology of a workplace or a practice, accreting over months. The only part of the model that is durable and Thread-scoped at once, which is why it is named rather than folded into Backstory.
+_Avoid_: Glossary (this repo's `CONTEXT.md` is the glossary), dictionary, jargon list
+
+**Term**:
+One entry in a Lexicon. It is a Fact like any other, so a term whose meaning shifts is Superseded rather than overwritten, and its history is a record of how the user's world changed.
+_Avoid_: Definition, keyword, tag
 
 **Intent**:
 What a session was _for_, as distinct from what was said in it. Only knowable at session close.
@@ -63,7 +95,7 @@ The property that the user's data exists in readable form only under their own c
 _Avoid_: Local-only, self-hosted, offline
 
 **Personal Data**:
-Every artefact the system holds about the user, derived artefacts included: captured audio, transcripts, facts, embeddings, assembled prompts, replies, and logs. There is no lower tier.
+Every artefact the system holds about the user or about anyone in their life, derived artefacts included: captured audio, transcripts, facts, embeddings, assembled prompts, replies, and logs. There is no lower tier, and a Fact is not a lesser artefact for having a Subject other than the user.
 _Avoid_: User content, PII, sensitive data
 
 **Claim**:
@@ -84,11 +116,11 @@ Replacing what is currently true about the user while retaining the history of w
 _Avoid_: Update, overwrite, correct
 
 **Erase**:
-Destroying a memory and everything derived from it, so that the user is right to believe it is gone.
+Destroying a memory and everything derived from it, so that the user is right to believe it is gone. Applied to a Relation it destroys what is held about that person, but never the user's own memories that merely mention them.
 _Avoid_: Delete, remove, forget
 
 **Suppress**:
-Marking a memory so it never enters a conversation again, while keeping it stored and exportable. The user's protection against untimely recall that does not cost them the memory.
+Marking a memory so it never enters a conversation again and never renders in the Notebook, while keeping it stored and present in the Audit Export. The user's protection against untimely recall that does not cost them the memory. Applied to a Relation it reaches further than Erase does — every mention, not only what that person is the Subject of — because it destroys nothing. The Notebook gives no sign that a suppressed memory exists — a counter would be the same reminder wearing metadata.
 _Avoid_: Hide, mute, archive
 
 ### Capture and exposure
@@ -98,11 +130,11 @@ One unit of input from the user. Always text: speech is transcribed by the opera
 _Avoid_: Message, voice note, recording
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall about the user. Its job is proof, so its shape is fixed.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Utterance it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:
-A selective read of what the assistant holds on one topic or project, shaped by the user's stated preferences. A product surface; it discharges no claim.
+A Notebook page scoped to one topic or project: a selective read shaped by the user's stated preferences. A product surface; it discharges no claim.
 _Avoid_: Summary, report, export
 
 **Capture Buffer**:
