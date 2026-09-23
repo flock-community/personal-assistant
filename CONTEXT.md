@@ -11,7 +11,7 @@ The assistant's primary mode: questioning, pushing back, and holding a thread wh
 _Avoid_: Chat, brainstorming, consultation
 
 **Session**:
-One continuous stretch of sparring. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
+One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
 _Avoid_: Conversation, chat, thread
 
 **Context Assembly**:
