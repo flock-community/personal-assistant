@@ -5,13 +5,12 @@
  */
 
 import type { CaptureBuffer } from "./buffer";
-import { BackendRejected, Unreachable, type Batch, type Capture, type ClientGroupRef, type MessageId, type Receipt, type Transport } from "./port";
+import { BackendRejected, Unreachable, type Batch, type Capture, type MessageId, type Receipt, type Transport } from "./port";
 
 export interface DrainResult {
   receipts: Receipt[];
   /** At least one group's postMessages hit Unreachable. Never rethrown — the
-   * caller turns this into a status, per build-decisions.md §6 ("rethrows
-   * nothing to the UI beyond a state"). */
+   * caller turns this into a status. */
   unreachable: boolean;
   /** At least one group's postMessages hit BackendRejected. Its captures stay
    * in the buffer: nothing leaves without an ack. */
@@ -63,17 +62,16 @@ async function drainUntilSettled(buffer: CaptureBuffer, transport: Transport, ru
 }
 
 async function sendGroups(buffer: CaptureBuffer, transport: Transport, captures: Capture[]): Promise<DrainResult> {
-  const groups = groupBySessionOrRef(captures);
   const receipts: Receipt[] = [];
   let unreachable = false;
   let rejected = false;
 
-  for (const group of groups) {
+  for (const batch of groupBySessionOrRef(captures)) {
     try {
-      const receipt = await transport.postMessages(group.batch);
+      const receipt = await transport.postMessages(batch);
       await buffer.ack(receipt.accepted);
-      if (group.clientGroupRef) {
-        await buffer.assignSession(group.clientGroupRef, receipt.sessionId);
+      if (batch.clientGroupRef) {
+        await buffer.assignSession(batch.clientGroupRef, receipt.sessionId);
       }
       receipts.push(receipt);
     } catch (error) {
@@ -93,24 +91,16 @@ async function sendGroups(buffer: CaptureBuffer, transport: Transport, captures:
   return { receipts, unreachable, rejected };
 }
 
-interface Group {
-  batch: Batch;
-  clientGroupRef: ClientGroupRef | undefined;
-}
-
-function groupBySessionOrRef(captures: Capture[]): Group[] {
-  const byKey = new Map<string, Group>();
+function groupBySessionOrRef(captures: Capture[]): Batch[] {
+  const byKey = new Map<string, Batch>();
   for (const capture of captures) {
     const key = capture.sessionId ?? capture.clientGroupRef ?? capture.messageId;
-    let group = byKey.get(key);
-    if (!group) {
-      group = {
-        batch: { sessionId: capture.sessionId, clientGroupRef: capture.clientGroupRef, messages: [] },
-        clientGroupRef: capture.clientGroupRef,
-      };
-      byKey.set(key, group);
+    let batch = byKey.get(key);
+    if (!batch) {
+      batch = { sessionId: capture.sessionId, clientGroupRef: capture.clientGroupRef, messages: [] };
+      byKey.set(key, batch);
     }
-    group.batch.messages.push({ messageId: capture.messageId, authoredAt: capture.authoredAt, text: capture.text });
+    batch.messages.push({ messageId: capture.messageId, authoredAt: capture.authoredAt, text: capture.text });
   }
   return [...byKey.values()];
 }

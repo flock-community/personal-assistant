@@ -1,4 +1,6 @@
-// RFC 3339 with offset. A UserMessage.authoredAt is capture time on the device (ADR 0011's capturedAt), not arrival time; the assistant writes against it.
+// Foundation: the session contract between client and backend (ADR 0009, ADR 0011).
+
+// RFC 3339 with offset. A UserMessage.authoredAt is capture time on the device (ADR 0011), not arrival time; the assistant writes against it.
 type Instant = String
 
 type MessageId = String(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/g)

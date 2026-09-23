@@ -1,5 +1,5 @@
 /**
- * The assistant's entity (DESIGN.md, "The entity — the cat"). A Mykonos
+ * The assistant's entity. A Mykonos
  * street cat, tabby orange and white, flat colour with a keyline.
  *
  * Three rules are drawn into the markup, not left to intention:

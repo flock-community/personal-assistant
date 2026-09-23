@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { REPLY_DELAY_MS, createStore, getSession, postMessages } from "./fake-backend";
 
 /**
- * The seed of the real server's test suite (build-decisions.md §6): the
+ * The seed of the real server's test suite: the
  * same messageId posted twice stores once and returns the same sessionId.
  */
 describe("postMessages idempotency", () => {

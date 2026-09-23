@@ -10,10 +10,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "generate": "wirespec compile -i ../server/src/main/wirespec -o src/generated -l TypeScript --shared && node scripts/patch-generated.mjs",
-    "check": "tsc --noEmit && vitest run --passWithNoTests && vite build",
+    "check": "tsc --noEmit && vitest run && vite build",
     "e2e": "playwright test"
   },
   "dependencies": {
+    "idb": "^8.0.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
@@ -25,7 +26,6 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
     "fake-indexeddb": "^6.2.5",
-    "idb": "^8.0.3",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "vite": "^8.3.0",

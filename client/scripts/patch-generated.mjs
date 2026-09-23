@@ -14,7 +14,11 @@
 //   noUnusedParameters still fire on imports the emitter over-generates and
 //   on unused validator parameters). The generated output is not hand-
 //   edited, so each file is marked unchecked rather than chasing that.
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+//
+// Throwaway: remove once the emitter emits `import type` and output that
+// passes a strict tsconfig. Until then, add every new endpoint to
+// RUNTIME_VALUES.
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = new URL("../src/generated", import.meta.url).pathname;
@@ -39,15 +43,6 @@ function patch(path) {
   writeFileSync(path, source);
 }
 
-function walk(dir) {
-  for (const entry of readdirSync(dir)) {
-    const path = join(dir, entry);
-    if (statSync(path).isDirectory()) {
-      walk(path);
-    } else if (path.endsWith(".ts")) {
-      patch(path);
-    }
-  }
+for (const entry of readdirSync(root, { recursive: true })) {
+  if (entry.endsWith(".ts")) patch(join(root, entry));
 }
-
-walk(root);

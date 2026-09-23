@@ -148,8 +148,8 @@ export function App() {
   }
 
   // Dev-only: produces a long enough session for the stage to overflow and
-  // show a scrollbar — a state fix 8's scrollbar theming needs to be
-  // capturable in, without typing dozens of real captures by hand.
+  // show a scrollbar, so the scrollbar theme can be checked without typing
+  // dozens of real captures by hand.
   function seedLongSession() {
     const now = Date.now();
     const seeded: LocalMessage[] = Array.from({ length: 18 }, (_, i) => {
@@ -170,8 +170,8 @@ export function App() {
     setMessages((current) => [...current, ...seeded]);
   }
 
-  // Scale and posture are both pure functions of layout booleans
-  // (DESIGN.md, "The entity — the cat"): sessionHasUtterances drives scale
+  // Scale and posture are both pure functions of layout booleans:
+  // sessionHasUtterances drives scale
   // (large only at the true cold open), and derivePosture folds it together
   // with composerHasText for WAITING/ATTENDING. Neither is driven by what
   // was typed, by reply latency, or by pendingCount — composerHasText is
@@ -190,14 +190,13 @@ export function App() {
           <div className="relative flex h-full flex-col items-center justify-center gap-6 p-4 text-center">
             <div className="flex items-end gap-4">
               <Cat posture={posture} size="large" />
-              {/* Posture also names itself on a plate (DESIGN.md, "The
-                  entity — the cat" corollary): the cat's geometry is never
-                  the only signal for its state. */}
+              {/* Posture also names itself on a plate: the cat's geometry
+                  is never the only signal for its state. */}
               <Plate>{posture}</Plate>
             </div>
             <p className="text-lg text-ink">Say the thing.</p>
             {/*
-              Potted olive plants flanking the wall, per cyc-coldopen.png.
+              Potted olive plants flanking the wall.
               Anchored to the panel's own corners rather than placed inline
               beside the cat: the cat's height (and so its width, since it's
               drawn square) tracks the visual viewport and can otherwise grow

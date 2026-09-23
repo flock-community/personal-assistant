@@ -1,10 +1,8 @@
 /**
- * The persisted() disclosure (ADR 0010; DESIGN.md, Copy). Its own place on
- * the page, plainly stated, never a toast and never advice to install to the
- * home screen. A notice card per cyc-session-v2.png — not the previous
- * world's shouted caps strip.
+ * The persisted() disclosure (ADR 0010). Its own place on the page, plainly
+ * stated, never a toast and never advice to install to the home screen.
  *
- * No fill of its own: DESIGN.md's eight colour roles are each one job, and a
+ * No fill of its own: the eight colour roles in app.css are each one job, and a
  * ninth ad hoc tint (an early draft used `bg-ink/5`) is not one of them.
  * `--color-ground` is the page's own colour, so the card is distinguished
  * only by its 1px rule — `--color-chrome`'s job ("card borders ... rules").

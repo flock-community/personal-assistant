@@ -1,16 +1,16 @@
 import { useState } from "react";
 
 /**
- * Dev-only strip toggling the fake backend's asleep/reachable state
- * (build-decisions.md §5), plus two capture aids: seeding a long session so
- * the stage overflows (for the scrollbar theme) and selecting a message's text
- * (for the ::selection theme). Compiled out of the production build — App
- * only renders this behind import.meta.env.DEV.
+ * Dev-only strip toggling the fake backend's asleep/reachable state, plus
+ * two capture aids: seeding a long session so the stage overflows (for the
+ * scrollbar theme) and selecting a message's text (for the ::selection
+ * theme). Compiled out of the production build — App only renders this
+ * behind import.meta.env.DEV.
  *
  * Fixed and collapsed by default: it must never be able to push the
- * composer off the true bottom of the visual viewport (build-decisions §8
- * pins the composer there), and a real product capture should be able to
- * ignore it at a glance without it being removed from the page.
+ * composer off the true bottom of the visual viewport, and a real product
+ * capture should be able to ignore it at a glance without it being removed
+ * from the page.
  */
 export function DevControls({ onSeedLongSession }: { onSeedLongSession: () => void }) {
   const [open, setOpen] = useState(false);

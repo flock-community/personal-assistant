@@ -1,9 +1,9 @@
 /**
- * The enamel street plate (DESIGN.md, `--signage`). Carries every status
+ * The enamel street plate (`--signage`). Carries every status
  * label — REACHABLE, PENDING, WAITING, ATTENDING, BACKEND — UNREACHABLE.
  * Same exactness as a street sign, no alarm: navy fill, a white inset
  * border, small uppercase mono type. This is the one place `--signage`
- * appears (DESIGN.md: "Signage, never speech").
+ * appears: signage, never speech.
  */
 import type { ReactNode } from "react";
 

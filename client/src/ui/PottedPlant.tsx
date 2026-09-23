@@ -1,8 +1,8 @@
 /**
- * A potted olive plant flanking the cold open, per cyc-coldopen.png's row of
- * terracotta pots along the wall. Decorative and `aria-hidden`. Terracotta
+ * A potted olive plant flanking the cold open, one of a row of terracotta
+ * pots along the wall. Decorative and `aria-hidden`. Terracotta
  * and olive are illustration-only colours, not interface roles — they don't
- * belong in DESIGN.md's token table and aren't reused anywhere else in the
+ * belong in the token table in app.css and aren't reused anywhere else in the
  * UI, the same treatment the cat's fur colours get in Cat.tsx.
  */
 export function PottedPlant({ mirrored = false, className = "" }: { mirrored?: boolean; className?: string }) {

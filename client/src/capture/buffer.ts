@@ -13,15 +13,9 @@ interface Schema extends DBSchema {
     value: Capture;
     indexes: { authoredAt: string };
   };
-  meta: {
-    key: string;
-    value: unknown;
-  };
 }
 
 const PENDING_STORE = "pending";
-const META_STORE = "meta";
-const CURRENT_SESSION_KEY = "currentSession";
 
 /** Threat model requirement 3: the buffer is bounded. */
 export const BUFFER_LIMIT = 1000;
@@ -32,14 +26,9 @@ export class BufferFull extends Error {}
 export interface CaptureOptions {
   /** Injected so authoredAt is testable without a real clock. */
   now: () => string;
-  /** Injected so the minted id is testable; defaults to crypto.randomUUID. */
-  mintId?: () => MessageId;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
 }
-
-/** The `currentSession` pointer (build-decisions.md §11): the only other thing IndexedDB holds. */
-export type SessionPointer = { sessionId: SessionId } | { clientGroupRef: ClientGroupRef };
 
 export class CaptureBuffer {
   private constructor(private readonly db: IDBPDatabase<Schema>) {}
@@ -49,16 +38,14 @@ export class CaptureBuffer {
       upgrade(db) {
         const pending = db.createObjectStore(PENDING_STORE, { keyPath: "messageId" });
         pending.createIndex("authoredAt", "authoredAt");
-        db.createObjectStore(META_STORE);
       },
     });
     return new CaptureBuffer(db);
   }
 
   async capture(text: string, options: CaptureOptions): Promise<Capture> {
-    const mint = options.mintId ?? (() => crypto.randomUUID());
     const capture: Capture = {
-      messageId: mint(),
+      messageId: crypto.randomUUID(),
       authoredAt: options.now(),
       text,
       sessionId: options.sessionId,
@@ -95,14 +82,6 @@ export class CaptureBuffer {
         ),
     );
     await tx.done;
-  }
-
-  async getCurrentSession(): Promise<SessionPointer | undefined> {
-    return this.db.get(META_STORE, CURRENT_SESSION_KEY) as Promise<SessionPointer | undefined>;
-  }
-
-  async setCurrentSession(pointer: SessionPointer): Promise<void> {
-    await this.db.put(META_STORE, pointer, CURRENT_SESSION_KEY);
   }
 }
 

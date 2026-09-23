@@ -8,7 +8,7 @@ export function Composer({
   /** Resolves true once the text is captured; the field clears only then. */
   onCapture: (text: string) => Promise<boolean>;
   autoFocus: boolean;
-  /** Emptiness, not content (DESIGN.md rule 3, amended) — the cat's posture
+  /** Emptiness, not content: the cat's posture
    * reads whether the field is blank, never what is in it. */
   onHasTextChange: (hasText: boolean) => void;
 }) {
@@ -53,11 +53,9 @@ export function Composer({
         />
       </div>
       {/*
-        Bougainvillea, worded, per cyc-session-v2.png and DESIGN.md ("The
-        Send control is labelled `Send`"). Its honesty condition: PENDING
-        appears on the utterance the instant this is pressed (App.tsx sets
-        the message's status synchronously, before the drain that follows), and
-        is never suppressed. Always full bougainvillea — never dimmed for an
+        Bougainvillea, labelled `Send`. Its honesty condition: PENDING
+        appears on the utterance as soon as the capture is written (App.tsx
+        sets it before the drain that follows), and is never suppressed. Always full bougainvillea — never dimmed for an
         empty field; capture() itself is the no-op guard.
       */}
       <button

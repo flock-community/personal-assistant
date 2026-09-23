@@ -18,7 +18,7 @@ describe("derivePosture", () => {
     expect(derivePosture(true, true)).toBe("ATTENDING");
   });
 
-  it("takes exactly the two layout booleans DESIGN.md names — no third parameter for content or latency", () => {
+  it("takes exactly the two layout booleans — no third parameter for content or latency", () => {
     expect(derivePosture.length).toBe(2);
   });
 });

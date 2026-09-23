@@ -1,11 +1,11 @@
 @import "tailwindcss";
 
 /*
- * The Whitewash — token layer. DESIGN.md's colour table, one hue per job,
+ * The Whitewash — token layer. The colour table, one hue per job,
  * plus the two self-hosted type families and the viewport-height fix the
  * composer needs. Every colour role below is a Tailwind theme variable:
  * nothing on this list may appear as a literal hex anywhere else in the
- * client. `--color-focus` is the one addition DESIGN.md doesn't name — see
+ * client. `--color-focus` is the one addition to the colour table — see
  * its comment.
  */
 @theme {

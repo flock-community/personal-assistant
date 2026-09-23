@@ -1,10 +1,9 @@
 /**
- * The cold-open's one overhang (DESIGN.md, "Bougainvillea is fenced"): the
+ * The cold-open's one overhang: the
  * only other place `--color-commit` appears besides the Send control, and it
  * touches no text. Decorative, `aria-hidden`, cold open only.
  *
- * Drawn as leaf-and-bract clusters cascading from the corner, per
- * cyc-coldopen.png, rather than a scatter of plain dots: bougainvillea's
+ * Drawn as leaf-and-bract clusters cascading from the corner, rather than a scatter of plain dots: bougainvillea's
  * colour comes from papery bracts around a small true flower, so each
  * cluster is a handful of overlapping bract shapes with a dark fleck at
  * centre, over olive-green leaves.
