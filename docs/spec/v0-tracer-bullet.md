@@ -84,7 +84,7 @@ The feedback answers one question: do earlier Facts make the Sessions better, or
 
 - **Slice 2**: capture on the phone. The client keeps what the user says while the laptop is off, and sends it when the backend is reachable (ADR 0010). The backend replies when it receives it (ADR 0011).
 - **Slice 3**: Consolidation, and a check that shows the user when a new Utterance contradicts a stored Fact. Vector search, if full-text search fails acceptance item 1 in use.
-- **Erase**: the user can destroy a Fact and all data made from it (ADR 0001). The user asks in a Session or selects Facts on the Notebook, and confirms in the client (ADR 0012).
+- **Erase**: the user can destroy a Fact and all data made from it (ADR 0001). The user asks in a Session or selects Facts on the Notebook, and confirms in the client (ADR 0013).
 
 Slice 1 does not block these slices if the client talks to the backend through one interface, and the Consolidation interface exists from the start.
 

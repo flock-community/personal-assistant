@@ -94,7 +94,7 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 7. Two verbs, with different effects. Supersede closes a fact's validity interval and keeps the history, and that history is part of the product. Erase destroys (ADR 0001).
 8. Erase reaches the fact row, its full-text index entry, its embedding and its source Message, synchronously. Consolidation artefacts derived from an erased fact are erased and derived again. They are never edited in place, because a model wrote them and cannot edit them precisely.
 9. Suppress is a state that context assembly reads. A suppressed fact stays stored and stays in the Audit Export, and never enters a conversation again. Without it, the only protection against untimely recall is destruction, which would punish the user for having been honest with the assistant.
-10. The user can ask for Erase in a Session. The model only proposes the matching Facts. The user confirms in the client, in a control that the model cannot trigger (ADR 0012).
+10. The user can ask for Erase in a Session. The model only proposes the matching Facts. The user confirms in the client, in a control that the model cannot trigger (ADR 0013).
 
 **Subjects who are not the user**
 
@@ -132,5 +132,5 @@ A third party never uses the assistant. They never see what is held about them a
 
 ## Amendments this document makes to PER-9
 
-- "Memory exposure in v0 is a read-only export" becomes a read-only export and an erase that the user confirms outside the model (ADR 0012). The v0 tracer bullet ships without Erase and makes no erasure claim until Erase ships.
+- "Memory exposure in v0 is a read-only export" becomes a read-only export and an erase that the user confirms outside the model (ADR 0013). The v0 tracer bullet ships without Erase and makes no erasure claim until Erase ships.
 - "Sparring shape: voice in, text out" becomes text in, text out. Voice never enters the system (ADR 0003).
