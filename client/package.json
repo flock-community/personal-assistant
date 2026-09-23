@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "generate": "wirespec compile -i ../server/src/main/wirespec -o src/generated -l TypeScript --shared",
+    "generate": "wirespec compile -i ../server/src/main/wirespec -o src/generated -l TypeScript --shared && node scripts/patch-generated.mjs",
     "check": "tsc --noEmit && vitest run --passWithNoTests && vite build"
   },
   "dependencies": {

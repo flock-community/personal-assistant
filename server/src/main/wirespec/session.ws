@@ -1,0 +1,67 @@
+// RFC 3339 with offset. A UserMessage.authoredAt is capture time on the device (ADR 0011's capturedAt), not arrival time; the assistant writes against it.
+type Instant = String
+
+type MessageId = String(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/g)
+type SessionId = String
+type ClientGroupRef = String
+
+// The Wirespec TypeScript emitter does not discriminate the Message union (no shared tag; TS narrows only on the presence of answers), so role carries the split per §2's stated fallback. Not the forbidden role-of-the-user field: this discriminates the message type, not the user's assertion.
+enum Role {
+  USER,
+  ASSISTANT
+}
+
+// messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once.
+type UserMessage {
+  role: Role,
+  messageId: MessageId,
+  authoredAt: Instant,
+  text: String
+}
+
+// One AssistantMessage per session per batch; answers lists the user messages it answers, in order.
+type AssistantMessage {
+  role: Role,
+  messageId: MessageId,
+  authoredAt: Instant,
+  text: String,
+  answers: MessageId[]
+}
+
+// No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011).
+type Message = UserMessage | AssistantMessage
+
+// At most one of sessionId / clientGroupRef. Neither: the server mints a new session for the batch. clientGroupRef: every batch with that ref, in any request, maps to one session, minted on first sight with openedAt preceding the earliest authoredAt (ADR 0011). sessionId: must exist, else 400. The server never assigns a batch to an existing session on its own.
+type SendMessages {
+  sessionId: SessionId?,
+  clientGroupRef: ClientGroupRef?,
+  messages: UserMessage[]
+}
+
+type SendMessagesReceipt {
+  sessionId: SessionId,
+  accepted: MessageId[]
+}
+
+// messages is ordered by authoredAt.
+type Session {
+  sessionId: SessionId,
+  openedAt: Instant,
+  messages: Message[]
+}
+
+type Problem {
+  code: String,
+  description: String?
+}
+
+// The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011).
+endpoint PostMessages POST SendMessages /messages -> {
+  200 -> SendMessagesReceipt
+  400 -> Problem
+}
+
+endpoint GetSession GET /sessions/{id: SessionId} -> {
+  200 -> Session
+  404 -> Problem
+}
