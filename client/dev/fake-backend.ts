@@ -1,14 +1,253 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import type {
+  AssistantMessage,
+  Message,
+  Problem,
+  Session,
+  SendMessages,
+  SendMessagesReceipt,
+  UserMessage,
+} from "../src/generated/model/index";
 
 /**
  * Throwaway. Stands in for the Kotlin backend so the client slice has a
  * feedback loop. Replaced wholesale when the real backend lands.
  */
+
+export const REPLY_DELAY_MS = 1500;
+
+interface StoredSession {
+  sessionId: string;
+  openedAt: string;
+  messages: Message[];
+}
+
+export interface Store {
+  sessions: Map<string, StoredSession>;
+  sessionIdByGroupRef: Map<string, string>;
+  storedMessageIds: Set<string>;
+  nextSessionSeq: number;
+}
+
+export function createStore(): Store {
+  return {
+    sessions: new Map(),
+    sessionIdByGroupRef: new Map(),
+    storedMessageIds: new Set(),
+    nextSessionSeq: 1,
+  };
+}
+
+type PostMessagesResult =
+  | { status: 200; body: SendMessagesReceipt; sessionId: string }
+  | { status: 400; body: Problem };
+
+type GetSessionResult = { status: 200; body: Session } | { status: 404; body: Problem };
+
+function problem(code: string): Problem {
+  return { code, description: undefined };
+}
+
+function byAuthoredAt(a: Message, b: Message): number {
+  return a.authoredAt < b.authoredAt ? -1 : a.authoredAt > b.authoredAt ? 1 : 0;
+}
+
+function earliestAuthoredAt(messages: UserMessage[]): string {
+  return messages.map((m) => m.authoredAt).reduce((earliest, at) => (at < earliest ? at : earliest));
+}
+
+function beforeBatch(messages: UserMessage[]): string {
+  return new Date(new Date(earliestAuthoredAt(messages)).getTime() - 1000).toISOString();
+}
+
+function mintSession(store: Store, openedAt: string): StoredSession {
+  const session: StoredSession = { sessionId: `s-${store.nextSessionSeq++}`, openedAt, messages: [] };
+  store.sessions.set(session.sessionId, session);
+  return session;
+}
+
+function resolveSession(store: Store, body: SendMessages): StoredSession | undefined {
+  if (body.sessionId !== undefined) {
+    return store.sessions.get(body.sessionId);
+  }
+  if (body.clientGroupRef !== undefined) {
+    const existingId = store.sessionIdByGroupRef.get(body.clientGroupRef);
+    const existing = existingId !== undefined ? store.sessions.get(existingId) : undefined;
+    if (existing) return existing;
+    const session = mintSession(store, beforeBatch(body.messages));
+    store.sessionIdByGroupRef.set(body.clientGroupRef, session.sessionId);
+    return session;
+  }
+  return mintSession(store, beforeBatch(body.messages));
+}
+
+/**
+ * Stores each new message once and acknowledges every message in the batch,
+ * repeats included: messageId is the idempotency key (ADR 0010).
+ */
+export function postMessages(store: Store, body: SendMessages): PostMessagesResult {
+  if (body.sessionId !== undefined && body.clientGroupRef !== undefined) {
+    return { status: 400, body: problem("conflicting-session-reference") };
+  }
+  if (body.sessionId !== undefined && !store.sessions.has(body.sessionId)) {
+    return { status: 400, body: problem("unknown-session") };
+  }
+
+  const session = resolveSession(store, body);
+  if (!session) {
+    return { status: 400, body: problem("unknown-session") };
+  }
+
+  for (const message of body.messages) {
+    if (store.storedMessageIds.has(message.messageId)) continue;
+    store.storedMessageIds.add(message.messageId);
+    const stored: UserMessage = {
+      role: "USER",
+      messageId: message.messageId,
+      authoredAt: message.authoredAt,
+      text: message.text,
+    };
+    session.messages.push(stored);
+  }
+  session.messages.sort(byAuthoredAt);
+
+  const accepted = body.messages.map((m) => m.messageId);
+  return { status: 200, body: { sessionId: session.sessionId, accepted }, sessionId: session.sessionId };
+}
+
+export function getSession(store: Store, sessionId: string): GetSessionResult {
+  const session = store.sessions.get(sessionId);
+  if (!session) {
+    return { status: 404, body: problem("unknown-session") };
+  }
+  return {
+    status: 200,
+    body: { sessionId: session.sessionId, openedAt: session.openedAt, messages: session.messages },
+  };
+}
+
+/** One AssistantMessage per session per batch, answering every message just accepted. */
+export function scheduleReply(store: Store, sessionId: string, answers: string[]): void {
+  setTimeout(() => {
+    const session = store.sessions.get(sessionId);
+    if (!session) return;
+    const reply: AssistantMessage = {
+      role: "ASSISTANT",
+      messageId: crypto.randomUUID(),
+      authoredAt: new Date().toISOString(),
+      text: "Stored.",
+      answers,
+    };
+    session.messages.push(reply);
+    session.messages.sort(byAuthoredAt);
+    log({ event: "reply", sessionId, answers: answers.length });
+  }, REPLY_DELAY_MS);
+}
+
+function log(fields: Record<string, unknown>): void {
+  // Threat model requirement 1: method, path, messageId(s), counts and
+  // timings. Never text, not once, not behind a flag.
+  console.log(JSON.stringify({ at: new Date().toISOString(), ...fields }));
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status;
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify(body));
+}
+
 export function fakeBackend(): Plugin {
+  const store = createStore();
+  let asleep = false;
+
+  async function handlePostMessages(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const start = Date.now();
+    const body = JSON.parse(await readBody(req)) as SendMessages;
+    const messageIds = body.messages.map((m) => m.messageId);
+
+    const result = postMessages(store, body);
+    sendJson(res, result.status, result.body);
+    if (result.status === 200) {
+      scheduleReply(store, result.sessionId, messageIds);
+    }
+    log({
+      method: "POST",
+      path: "/messages",
+      status: result.status,
+      messageIds,
+      durationMs: Date.now() - start,
+    });
+  }
+
+  function handleGetSession(res: ServerResponse, sessionId: string): void {
+    const start = Date.now();
+    const result = getSession(store, sessionId);
+    sendJson(res, result.status, result.body);
+    log({
+      method: "GET",
+      path: `/sessions/${sessionId}`,
+      status: result.status,
+      count: result.status === 200 ? result.body.messages.length : 0,
+      durationMs: Date.now() - start,
+    });
+  }
+
   return {
     name: "fake-backend",
-    configureServer() {
-      // Builder A implements both endpoints and the asleep toggle here.
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const url = req.url ?? "";
+        const method = req.method ?? "GET";
+
+        if (method === "POST" && url === "/__dev/backend/asleep") {
+          asleep = true;
+          log({ method, path: url });
+          sendJson(res, 200, { asleep });
+          return;
+        }
+        if (method === "POST" && url === "/__dev/backend/reachable") {
+          asleep = false;
+          log({ method, path: url });
+          sendJson(res, 200, { asleep });
+          return;
+        }
+
+        const sessionMatch = /^\/sessions\/([^/]+)$/.exec(url);
+        const isMessagesRoute = url === "/messages";
+        if (!isMessagesRoute && !sessionMatch) {
+          next();
+          return;
+        }
+
+        if (asleep) {
+          // A sleeping laptop over Tailscale produces a dead socket, not a
+          // 503. Destroying the socket with no response reproduces that,
+          // rather than a failure the client was never built to expect.
+          req.socket.destroy();
+          return;
+        }
+
+        if (method === "POST" && isMessagesRoute) {
+          void handlePostMessages(req, res);
+          return;
+        }
+        const sessionId = sessionMatch?.[1];
+        if (method === "GET" && sessionId !== undefined) {
+          handleGetSession(res, decodeURIComponent(sessionId));
+          return;
+        }
+        next();
+      });
     },
   };
 }
