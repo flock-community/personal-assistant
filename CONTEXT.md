@@ -127,7 +127,10 @@ _Avoid_: Hide, mute, archive
 
 **Utterance**:
 One unit of input from the user. Always text: speech is transcribed by the operating system before it reaches the assistant, which cannot tell dictated input from typed.
-_Avoid_: Message, voice note, recording
+_Avoid_: Voice note, recording
+
+**Message**:
+One turn in a Session, in either direction. A Message from the user carries one Utterance; a Message from the assistant carries its reply. It is the unit the client sends and the unit a Session lists.
 
 **Audit Export**:
 The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Utterance it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else.
@@ -138,7 +141,7 @@ A Notebook page scoped to one topic or project: a selective read shaped by the u
 _Avoid_: Summary, report, export
 
 **Capture Buffer**:
-The queue of utterances held on the client between capture and a durable write on the backend. It holds the only copy of an utterance until that write is acknowledged, and never a copy after it — a drained entry is destroyed, not retained.
+The queue of utterances held on the client between capture and a durable write on the backend. It holds the only copy of an utterance until that write is acknowledged, and never a copy after it — a drained entry is destroyed, not retained. A capture is a Message from the user that the backend has not yet acknowledged. The word exists only in the client.
 _Avoid_: Local store, cache, offline history
 
 **Privacy Status**:

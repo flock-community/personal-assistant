@@ -34,9 +34,9 @@ A capture that arrives without a session joins a session that the server mints f
 
 ## Consequences
 
-- **Contract.** A capture carries `captureId`, minted by the client and already the idempotency key of ADR 0010; `capturedAt`, the capture time on the client; and `clientGroupRef`, an optional opaque client value that marks captures as one group. The server maps one `clientGroupRef` to one `sessionId` and returns it. The client then replaces its local group with that id. These fields are a requirement on the Wirespec contract in `server/src/main/wirespec/`. The contract itself is written with the first slice through the layers.
+- **Contract.** A capture carries `messageId`, minted by the client and already the idempotency key of ADR 0010; `sentAt`, the capture time on the client; and `clientGroupRef`, an optional opaque client value that marks captures as one group. A first batch carries no `sessionId`; the server mints one and returns it. The server maps one `clientGroupRef` to one `sessionId` and returns it. The client then replaces its local group with that id. These fields are a requirement on the Wirespec contract in `server/src/main/wirespec/`. The contract itself is written with the first slice through the layers.
 - **One reply for each batch.** Five captures from one walk are stored and shown as five utterances, in order, unchanged. The assistant replies once for each session for each drain, with all of them in view.
-- **Capture time, not arrival time.** The assistant sees `capturedAt` and writes the reply against it, as a dated record.
+- **Capture time, not arrival time.** The assistant sees `sentAt` and writes the reply against it, as a dated record.
 - **A capture that the user never spars over is still stored**, as an utterance with provenance `asserted`. Whether fact extraction runs over it is a separate decision.
 - **Web Push carries "the assistant has replied".** This changes what ADR 0010 states that it carries. Nothing depends on it.
 - The client gains a list of sessions, because several can be open. That list is part of the replaceable client (ADR 0009). The session id in the contract is foundation.
