@@ -34,10 +34,12 @@ Apple Silicon only, for now. Sovereignty means the model runs on your hardware, 
 
 ```
 make setup    # oMLX and sqlite-vec
-make serve    # asks which model to use, downloads it, serves it on :8000
+make serve    # asks which model to fetch, then serves :8000
 ```
 
-Weights live in `~/models`, shared across projects rather than per-repo — override with `MODEL_DIR`. `make serve` lists what is already there alongside what can be downloaded, asks once, and remembers the answer in `.model`; `make model` forgets it. `make models` shows the same list without serving, and `make help` lists the rest.
+Weights live in `~/models`, shared across projects rather than per-repo — override with `MODEL_DIR`, and the port with `OMLX_PORT`. Each model is its own directory directly under `MODEL_DIR`, holding that model's `config.json`; oMLX does not look any deeper, so a model nested inside a further folder will not be found.
+
+oMLX serves **every** model in that directory and the client names the one it wants per request. The question `make serve` asks is therefore about what to *download*: it lists what is already on disk alongside what can be fetched, asks once, and remembers the answer in `.model`. `make forget-model` clears it, `make models` shows the same list without serving, and `make help` lists the rest.
 
 ## How this is being built
 
