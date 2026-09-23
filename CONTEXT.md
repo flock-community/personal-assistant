@@ -23,7 +23,7 @@ _Avoid_: Prompt building, context window management, RAG
 Two surfaces onto one store. Neither of them is called "memory".
 
 **Recall**:
-What the assistant can bring into a turn: Utterances, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only by extraction from an Utterance, never by the user filing one directly. The user's verbs over it are Supersede, Erase and Suppress.
+What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only by extraction from a Message from the user, never by the user filing one directly. The user's verbs over it are Supersede, Erase and Suppress.
 _Avoid_: Memory, the memory store, long-term memory
 
 **Notebook**:
@@ -31,7 +31,7 @@ What the user opens and reads: a projection computed over the same Facts, never 
 _Avoid_: Knowledge base, wiki, vault, second brain, notes
 
 **Statement**:
-A Fact's canonical sentence: the Utterance said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Utterance. It is written once, when the Fact is extracted, and is what both the user and the model are shown. It follows the language of its Utterance and never translates a Term.
+A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written once, when the Fact is extracted, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term.
 _Avoid_: Summary, paraphrase, rendering, description
 
 ### The model of the user
@@ -126,14 +126,14 @@ _Avoid_: Hide, mute, archive
 ### Capture and exposure
 
 **Utterance**:
-One unit of input from the user. Always text: speech is transcribed by the operating system before it reaches the assistant, which cannot tell dictated input from typed.
+One unit of input from the user, as the client and the copy the user reads name it. Always text: speech is transcribed by the operating system before it reaches the assistant, which cannot tell dictated input from typed. The client sends an Utterance as a Message. The server holds Messages and has no Utterance.
 _Avoid_: Voice note, recording
 
 **Message**:
-One turn in a Session, in either direction. A Message from the user carries one Utterance; a Message from the assistant carries its reply. It is the unit the client sends and the unit a Session lists.
+One turn in a Session, in either direction. A Message from the user carries one Utterance; a Message from the assistant carries its reply. It is the unit the client sends, the unit a Session lists, and the unit the server stores. A Fact is extracted from a Message from the user, and the Audit Export pairs every Statement with the Message it was written from.
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Utterance it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:

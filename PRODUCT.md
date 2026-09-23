@@ -45,7 +45,7 @@ Two load-bearing properties, and everything else bends around them:
 
 Sovereignty is what licenses the depth of input that makes the assistant worth having.
 
-What a neighbouring product could not truthfully copy: one store with one delete path, where Erase reaches the fact, its index entry, its embedding, its source utterance and every summary derived from it (ADR-0001); and a read surface that is a projection over that same store rather than a second copy of it (ADR-0008).
+What a neighbouring product could not truthfully copy: one store with one delete path, where Erase reaches the fact, its index entry, its embedding, its source Message and every summary derived from it (ADR-0001); and a read surface that is a projection over that same store rather than a second copy of it (ADR-0008).
 
 ## Operating Context
 
@@ -54,12 +54,12 @@ What a neighbouring product could not truthfully copy: one store with one delete
 - **Inference:** llama.cpp, or MLX on Apple Silicon, behind a single outbound port (ADR-0002, ADR-0005).
 - **Store:** SQLite with sqlite-vec; embeddings live in the same file as their facts (ADR-0006).
 - **Dictation:** handled by the OS before text reaches the assistant, and explicitly outside the custody boundary (ADR-0003). iOS is the stronger platform for this; Android, and Dutch on Android in particular, is the weak case.
-- **Languages:** the user mixes Dutch and English. A Statement follows the language of its Utterance and never translates a Term.
+- **Languages:** the user mixes Dutch and English. A Statement follows the language of its source Message and never translates a Term.
 - **Method:** wayfinding — one question at a time on a Linear map, hard-to-reverse decisions become ADRs. Tracer bullets: the thinnest slice piercing capture → memory → conversation, before any layer is built well. Every v0 shortcut is labelled at the time as throwaway or foundation.
 
 ## Capabilities and Constraints
 
-Vocabulary is fixed in `CONTEXT.md` and is opinionated on purpose — the terms below are the ones to use, and drifting to a synonym usually means drifting to a different concept. Non-negotiable in any surface copy: **Recall** and **Notebook**, never "memory"; **Utterance**, never "message"; **Session**, **Thread**, **Fact**, **Statement**, **Relation**, **Provenance**, **Supersede**, **Erase**, **Suppress**. This is a surface-copy rule. **Message** is the glossary's name for one turn on the wire and in code; it does not appear in copy the user reads.
+Vocabulary is fixed in `CONTEXT.md` and is opinionated on purpose — the terms below are the ones to use, and drifting to a synonym usually means drifting to a different concept. Non-negotiable in any surface copy: **Recall** and **Notebook**, never "memory"; **Utterance**, never "message"; **Session**, **Thread**, **Fact**, **Statement**, **Relation**, **Provenance**, **Supersede**, **Erase**, **Suppress**. This is a surface-copy rule. **Message** is the glossary's name for one turn on the wire, in code and in the server; it does not appear in copy the user reads.
 
 Confirmed for the client:
 
@@ -70,7 +70,7 @@ Confirmed for the client:
 - The app calls `persist()` on the first capture and reads `persisted()`. Where the result is false, **the app says so** and keeps accepting captures.
 - **Several sessions can be open at once.** The user opens and closes a session; nothing times out. The client has a list of sessions.
 - A capture arriving without a session joins a session the server mints for it. The server never picks an existing session for a capture.
-- One reply per batch per session per drain: five captures from one walk are stored and shown as five utterances, in order, unchanged, with one reply.
+- One reply per batch per session per drain: five captures from one walk are stored as five Messages and shown as five utterances, in order, unchanged, with one reply.
 - The assistant writes the reply against `authoredAt`, not arrival time — a dated record.
 - **Privacy Status** is a runtime surface: whether FileVault is on, the number of pending captures, whether storage is persisted. It reports state rather than asserting prose.
 - Web Push carries "the assistant has replied". Nothing depends on it — it needs an installed web app on iOS and is absent in a plain browser tab.

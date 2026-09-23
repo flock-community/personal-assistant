@@ -23,7 +23,7 @@ The client always accepts input. Queued entries render as pending.
 - A thought that the user captured must survive, whatever the state of the network. The write to IndexedDB gives that.
 - The backend is a sleeping laptop. Background delivery needs the laptop awake and reaches it in few of the cases where the app is closed. Foreground delivery needs the laptop awake and the app open. The laptop is the limit in both cases.
 - One drain path has one set of failure modes. The two device families then behave the same way while we compare them.
-- Retries across app restarts send the same entry more than once. An idempotency key is the only way to keep the store clean, and duplicate utterances cannot be removed reliably afterwards.
+- Retries across app restarts send the same entry more than once. An idempotency key is the only way to keep the store clean, and duplicate Messages cannot be removed reliably afterwards.
 
 ## Considered options
 

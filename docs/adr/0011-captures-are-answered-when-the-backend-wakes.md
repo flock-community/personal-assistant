@@ -8,7 +8,7 @@
 - The glossary defined a session as one continuous stretch of sparring. A conversation that the user leaves and returns to does not match that definition.
 - The user wants several conversations with the assistant at the same time, and wants to see them in the client.
 - An inference that the user cannot correct stays wrong. ADR 0007 refuses automatic entity resolution for this reason.
-- A model may rewrite an utterance once, when it extracts a fact. The threat model states this.
+- A model may rewrite a Message from the user once, when it extracts a fact. The threat model states this.
 
 ## Decision
 
@@ -30,14 +30,14 @@ A capture that arrives without a session joins a session that the server mints f
 - **Record captures and reply only when the user next spars.** Rejected. The assistant is then unreachable in the case that the capture feature exists for. The risk that this avoids, a queue of stale replies, is removed by one reply for each batch.
 - **Close a session after a period of inactivity.** Rejected. See Why.
 - **Choose the session for a capture from its content or its time.** Rejected. See Why. Near-duplicate sessions are accepted debt and are labelled throwaway.
-- **Merge the captures of one batch into one text.** Rejected. A model may rewrite an utterance once, at fact extraction. A list is not a rewrite and costs nothing.
+- **Merge the captures of one batch into one text.** Rejected. A model may rewrite a Message from the user once, at fact extraction. A list is not a rewrite and costs nothing.
 
 ## Consequences
 
 - **Contract.** A capture carries `messageId`, minted by the client and already the idempotency key of ADR 0010; `authoredAt`, the capture time on the client; and `clientGroupRef`, an optional opaque client value that marks captures as one group. A first batch carries no `sessionId`; the server mints one and returns it. The server maps one `clientGroupRef` to one `sessionId` and returns it. The client then replaces its local group with that id. These fields are a requirement on the Wirespec contract in `server/src/main/wirespec/`. The contract itself is written with the first slice through the layers.
-- **One reply for each batch.** Five captures from one walk are stored and shown as five utterances, in order, unchanged. The assistant replies once for each session for each drain, with all of them in view.
+- **One reply for each batch.** Five captures from one walk are stored as five Messages and shown in order, unchanged. The assistant replies once for each session for each drain, with all of them in view.
 - **Capture time, not arrival time.** The assistant sees `authoredAt` and writes the reply against it, as a dated record.
-- **A capture that the user never spars over is still stored**, as an utterance with provenance `asserted`. Whether fact extraction runs over it is a separate decision.
+- **A capture that the user never spars over is still stored**, as a Message from the user with provenance `asserted`. Whether fact extraction runs over it is a separate decision.
 - **Web Push carries "the assistant has replied".** This changes what ADR 0010 states that it carries. Nothing depends on it.
 - The client gains a list of sessions, because several can be open. That list is part of the replaceable client (ADR 0009). The session id in the contract is foundation.
 - A session that the user never closes stays open. Only the intent of the session depends on the close.

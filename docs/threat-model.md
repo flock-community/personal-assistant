@@ -12,7 +12,7 @@ This is a claim about custody, not about location. Custody is what lets an encry
 
 ## The protected asset
 
-Every artefact the system holds about the user is Personal Data. That includes derived artefacts: utterances, facts, embeddings, assembled prompts, replies, consolidation summaries and logs. There is no lower tier.
+Every artefact the system holds about the user is Personal Data. That includes derived artefacts: the user's Messages, facts, embeddings, assembled prompts, replies, consolidation summaries and logs. There is no lower tier.
 
 It also includes what the assistant holds about other people in the user's life. A fact about a colleague gets the same protection as a fact about the user.
 
@@ -77,7 +77,7 @@ Each line has a requirement below that backs it.
 
 **Logging and diagnosis**
 
-1. No log line contains an utterance or memory content. Observability uses identifiers, counts and timings, from the first commit.
+1. No log line contains a Message or memory content. Observability uses identifiers, counts and timings, from the first commit.
 2. A Diagnostic Session is the only route to traces that carry content. The user starts it, it is time-boxed, it is visible while it runs, and it expires by itself. Its traces are Personal Data and Erase reaches them. Redacting log sinks are rejected: redaction of free-form personal speech fails on the unusual content that matters most.
 
 **Capture**
@@ -90,7 +90,7 @@ Each line has a requirement below that backs it.
 **Memory**
 
 7. Two verbs, with different effects. Supersede closes a fact's validity interval and keeps the history, and that history is part of the product. Erase destroys (ADR 0001).
-8. Erase reaches the fact row, its full-text index entry, its embedding and its source utterance, synchronously. Consolidation artefacts derived from an erased fact are erased and derived again. They are never edited in place, because a model wrote them and cannot edit them precisely.
+8. Erase reaches the fact row, its full-text index entry, its embedding and its source Message, synchronously. Consolidation artefacts derived from an erased fact are erased and derived again. They are never edited in place, because a model wrote them and cannot edit them precisely.
 9. Suppress is a state that context assembly reads. A suppressed fact stays stored and stays in the Audit Export, and never enters a conversation again. Without it, the only protection against untimely recall is destruction, which would punish the user for having been honest with the assistant.
 10. The user invokes Erase and Suppress out of band, as a maintenance command rather than inside a conversation. v0 does not mutate memory through the conversation, and an act this heavy should feel deliberate.
 
@@ -105,7 +105,7 @@ Each line has a requirement below that backs it.
 
 15. The Audit Export contains live facts with provenance, validity interval and source thread; supersession history; suppressed items; inferences; and erasure tombstones that carry no content. Inferences are included because the assistant may let an inference shape a reply, and the user cannot audit what they are never shown. Raw transcripts are excluded, because they bury the rest. The export can be grouped by subject, which costs nothing once every fact carries one and is the whole of the third-party export story.
 16. The Notebook is computed over facts on read and is never materialised, so Erase has no derived copy to chase (ADR 0008). It renders facts through templates, with no model-written prose, and only facts whose provenance is `asserted` or `confirmed`. Inferred facts and suppressed facts do not render, and no page signals that either exists. The Audit Export is the only surface that hides nothing. A Topic Digest is a Notebook page scoped to one topic and follows the same rules.
-17. Every fact carries a Statement, which is its canonical sentence, written once when the fact is extracted. This is the only point at which a model may rephrase the user, and its scope is fixed: grammar, disfluencies and deixis. Nothing is added, characterised or merged. The Audit Export pairs every Statement with its verbatim utterance, which is what makes the rewriting auditable.
+17. Every fact carries a Statement, which is its canonical sentence, written once when the fact is extracted. This is the only point at which a model may rephrase the user, and its scope is fixed: grammar, disfluencies and deixis. Nothing is added, characterised or merged. The Audit Export pairs every Statement with its verbatim Message, which is what makes the rewriting auditable.
 
 **Egress and state**
 
@@ -122,7 +122,7 @@ Two things follow, and they are why this is not simply deferred.
 
 **The line is provenance, not subject matter.** The tempting rule is that a Relation may hold a name and a tie but not health, opinions or conflicts. That rule cannot be built and would be wrong. It cannot be built because enforcing it needs a classifier between the user and their own memory, which would be wrong in both directions and would refuse to record that their mother has an appointment on Thursday. It would be wrong because under custody the system does not censor its owner. What separates the two cases is who worked the fact out, which is a field every fact already carries.
 
-**The user leads, and a third party cannot confirm anything.** The user talks about other people and about companies. The assistant takes the user at their word: what the user says about someone is stored with that person as its Subject and with provenance `asserted`, and the assistant does not weigh it, check it or soften it. If a later utterance contradicts an earlier one, the assistant can say so, and the user decides which stands.
+**The user leads, and a third party cannot confirm anything.** The user talks about other people and about companies. The assistant takes the user at their word: what the user says about someone is stored with that person as its Subject and with provenance `asserted`, and the assistant does not weigh it, check it or soften it. If a later Message contradicts an earlier one, the assistant can say so, and the user decides which stands.
 
 A third party never uses the assistant. They never see what is held about them and can never confirm or correct it. This is why requirement 12 refuses an `inferred` fact about them at the write path. Nobody could ever correct such a fact, so it would shape the assistant's view of a real person for as long as the store exists. The refusal covers what the assistant works out. It never covers what the user says.
 
