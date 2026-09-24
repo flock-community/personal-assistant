@@ -20,7 +20,7 @@ class ContextAssemblerTest : FunSpec({
     val chars = TokenCounter { it.length }
 
     // Caps and reply sum to 130; part 5 gets window - 130 - tokens(part 7).
-    fun budget(window: Int = 1_000, minTurns: Int = 2, dropBlock: Int = 4, part5Floor: Int = 10, chunk: Int = 50) =
+    fun budget(window: Int = 1_000, minTurns: Int = 2, dropBlock: Int = 4, part5Floor: Int = 10, chunk: Int = 10) =
         Budget(
             window = window,
             reply = 10,
@@ -55,6 +55,17 @@ class ContextAssemblerTest : FunSpec({
         sessionState: SessionState? = null,
         budget: Budget = budget(),
     ) = ContextAssembler.assemble(framing, preferences, thread, recalled, history, sessionState, current, budget, chars)
+
+    context("the budget") {
+        test("a chunk larger than part 7's limit is a configuration error") {
+            // Part 7 limit: 200 - 130 - 10 = 60.
+            shouldThrow<IllegalArgumentException> { budget(window = 200, chunk = 61) }
+        }
+
+        test("a window without room for part 7 is a configuration error") {
+            shouldThrow<IllegalArgumentException> { budget(window = 140, chunk = 1) }
+        }
+    }
 
     context("parts 1 to 4 form the system text") {
         test("the framing ends with today's date") {
@@ -148,14 +159,14 @@ class ContextAssemblerTest : FunSpec({
 
     context("part 6 goes before the current message") {
         test("the session state is a labelled block at the start of the first current message") {
-            val state = SessionState(intent = "plan", constraints = listOf("no cars"), decisions = emptyList(), openQuestions = listOf("when?"))
+            val state = SessionState(intent = "plan", language = "nl", constraints = listOf("no cars"), decisions = emptyList(), openQuestions = listOf("when?"))
             val first = user("hi")
             val second = user("there")
 
             val messages = assemble(current = listOf(first, second), sessionState = state, budget = budget().copy(sessionState = 100)).messages
 
             messages.map { it.text } shouldContainExactly
-                listOf("Session state:\nIntent: plan\nConstraints:\n- no cars\nOpen questions:\n- when?\n\nhi", "there")
+                listOf("Session state:\nIntent: plan\nLanguage: nl\nConstraints:\n- no cars\nOpen questions:\n- when?\n\nhi", "there")
             messages.map { it.id } shouldContainExactly listOf(first.id, second.id)
         }
     }

@@ -27,9 +27,20 @@ private fun cut(text: String, max: Int, tokens: TokenCounter): List<String> {
     val chunks = mutableListOf<String>()
     var rest = text
     while (rest.isNotEmpty()) {
-        val length = (rest.length downTo 1).first { tokens.count(rest.take(it)) <= max }
+        val length = longestFitting(rest, max, tokens)
         chunks += rest.take(length)
         rest = rest.drop(length)
     }
     return chunks
+}
+
+/** Binary search: a longer prefix never has fewer tokens. */
+private fun longestFitting(text: String, max: Int, tokens: TokenCounter): Int {
+    var fits = 1
+    var tooLong = text.length + 1
+    while (tooLong - fits > 1) {
+        val middle = (fits + tooLong) / 2
+        if (tokens.count(text.substring(0, middle)) <= max) fits = middle else tooLong = middle
+    }
+    return fits
 }

@@ -2,6 +2,8 @@ package community.flock.personalassistant.domain.context
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import kotlin.time.Duration.Companion.seconds
 
 class ChunkingTest : FunSpec({
     val chars = TokenCounter { it.length }
@@ -24,5 +26,9 @@ class ChunkingTest : FunSpec({
 
     test("a word over the limit is cut at the limit") {
         split("abcdefghij", 4, chars) shouldContainExactly listOf("abcd", "efgh", "ij")
+    }
+
+    test("long text without whitespace is cut in linear passes").config(timeout = 2.seconds) {
+        split("x".repeat(200_000), 2_000, chars) shouldHaveSize 100
     }
 })

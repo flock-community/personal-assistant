@@ -25,6 +25,11 @@ data class Budget(
     val part5Floor: Int,
     val chunk: Int,
 ) {
+    init {
+        require(part7Limit > 0) { "The context window leaves no room for the current Message" }
+        require(chunk <= part7Limit) { "A chunk of $chunk tokens does not fit part 7's limit of $part7Limit" }
+    }
+
     private val fixed get() = reply + framing + preferences + thread + recalled + sessionState
 
     val part7Limit get() = window - fixed - part5Floor
@@ -36,6 +41,7 @@ data class ActiveThread(val name: String, val lexicon: List<Fact>)
 
 data class SessionState(
     val intent: String?,
+    val language: String?,
     val constraints: List<String>,
     val decisions: List<String>,
     val openQuestions: List<String>,
@@ -113,7 +119,7 @@ object ContextAssembler {
         fun list(header: String, items: List<String>) = if (items.isEmpty()) emptyList() else listOf(header) + items.map { "- $it" }
 
         val lines =
-            listOfNotNull(state.intent?.let { "Intent: $it" }) +
+            listOfNotNull(state.intent?.let { "Intent: $it" }, state.language?.let { "Language: $it" }) +
                 list("Constraints:", state.constraints) +
                 list("Decisions:", state.decisions) +
                 list("Open questions:", state.openQuestions)

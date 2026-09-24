@@ -55,7 +55,7 @@ class ReplyService(
                 thread = thread?.let { ActiveThread(it.name, emptyList()) },
                 recalled = recalled,
                 history = history,
-                sessionState = session.intent?.let { SessionState(it, emptyList(), emptyList(), emptyList()) },
+                sessionState = session.intent?.let { SessionState(intent = it, language = null, constraints = emptyList(), decisions = emptyList(), openQuestions = emptyList()) },
                 current = batch,
                 budget = budget,
                 tokens = tokens,
