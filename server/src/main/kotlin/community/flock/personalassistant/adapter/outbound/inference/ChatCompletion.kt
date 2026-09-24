@@ -2,6 +2,7 @@ package community.flock.personalassistant.adapter.outbound.inference
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
@@ -11,6 +12,7 @@ import community.flock.personalassistant.domain.model.UserMessage
 import org.springframework.http.ResponseEntity
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.toEntity
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.kotlinModule
 import tools.jackson.module.kotlin.readValue
@@ -113,4 +115,9 @@ private fun RestClient.chatCompletion(request: ChatCompletionRequest): ResponseE
 fun ChatCompletionResponse?.firstContent(server: String) =
     checkNotNull(this).choices.firstOrNull()?.message?.content ?: error("$server replied without choices")
 
-fun parseExtraction(content: String): ExtractionReply = json.readValue(content)
+fun parseExtraction(content: String): ExtractionReply =
+    try {
+        json.readValue(content)
+    } catch (e: JacksonException) {
+        throw UnparseableExtraction(e)
+    }

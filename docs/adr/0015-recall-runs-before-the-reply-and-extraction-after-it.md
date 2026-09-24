@@ -46,7 +46,7 @@ For each batch of Messages from the user, the backend runs three steps in this o
 - **Search.** Recall scores by full-text match. Embedding similarity can replace the score later without a change to Context Assembly.
 - **Prompt cache.** Parts 3 and 4 can change on every batch. The engine then processes part 5 again for that turn. Measure the cost before the window grows.
 - **Order.** The steps of one Session run in order: Recall, reply and Extraction of one batch finish before the Recall of the next batch starts. A fast user reply can wait for the previous Extraction.
-- **Restart.** The backend records for each batch whether Extraction ran. At start, it runs each missing Extraction. It rebuilds the reply prompt from the stored Messages and the Facts that the reply recalled.
+- **Restart.** The backend records for each batch whether Extraction ran. At start, it runs each missing Extraction. It rebuilds the reply prompt from the stored Messages and the Facts that the reply recalled. An Extraction that the model did not answer, for example because the model server was not running, stays missing and runs at the next start.
 - **Output that does not parse.** The backend logs the failure, marks the Extraction as done, and writes nothing. A retry is a later decision.
 - **Long input.** Extraction runs once for each chunk of a long input, in order. Each run follows the reply and carries one chunk. This replaces the extraction before the reply in `docs/spec/context-assembly.md`, which now follows this ADR.
 - **Session state.** The session state that the next reply sees is the one the last Extraction wrote. It is one batch behind the current batch.

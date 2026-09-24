@@ -4,14 +4,15 @@ import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
+import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
 import community.flock.personalassistant.domain.context.ActiveThread
 import community.flock.personalassistant.domain.context.Budget
+import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.context.ContextAssembler
 import community.flock.personalassistant.domain.context.OnboardingLength
 import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.context.SystemFraming
 import community.flock.personalassistant.domain.context.TokenCounter
-import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionPrompts
 import community.flock.personalassistant.domain.extraction.plan
 import community.flock.personalassistant.domain.model.AssistantMessage
@@ -27,10 +28,13 @@ import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
 import org.slf4j.LoggerFactory
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.context.event.EventListener
 import org.springframework.core.env.Environment
 import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Service
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -46,6 +50,7 @@ class ReplyService(
     private val threads: ThreadStore,
     private val tokens: TokenCounter,
     private val clock: Clock,
+    private val transactions: TransactionTemplate,
     environment: Environment,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -56,24 +61,10 @@ class ReplyService(
     @Async
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
         val session = sessions.find(sessionId) ?: return
-        val thread = session.threadId?.let(threads::find)
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens)
         val recalled = recall(verbatimTurns, batch)
-
-        // Parts 2 and 3's Lexicon arrive with PER-47 and PER-48; session state beyond the intent with PER-50.
-        val context =
-            ContextAssembler.assemble(
-                framing = SystemFraming.forSession(session, clock.instant(), onboardingLength),
-                preferences = emptyList(),
-                thread = thread?.let { ActiveThread(it.name, emptyList()) },
-                recalled = recalled,
-                history = history,
-                sessionState = session.intent?.let { SessionState(intent = it, language = null, constraints = emptyList(), decisions = emptyList(), openQuestions = emptyList()) },
-                current = batch,
-                budget = budget,
-                tokens = tokens,
-            )
+        val context = assemble(session, history, batch, recalled, clock.instant())
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
             "contacting model session={} answers={} turns={} recalled={} systemTokens={}",
@@ -100,13 +91,66 @@ class ReplyService(
             tokens.count(text),
             Duration.between(started, reply.authoredAt).toMillis(),
         )
-        sessions.append(sessionId, listOf(reply))
+        sessions.appendReply(sessionId, reply)
+        extract(session, reply, context, verbatimTurns, recalled, batch)
+    }
 
+    /**
+     * ADR 0015, Restart: runs the Extraction of each reply that has none, in the order of the replies, on the
+     * conversation the reply had. Context Assembly is pure (ADR 0012), so the stored Messages and the Facts the reply
+     * recalled give the same prompt, apart from Facts erased or changed since.
+     */
+    @EventListener(ApplicationReadyEvent::class)
+    fun runPendingExtractions() {
+        val pending = sessions.pendingExtractions()
+        log.debug("pending extractions replyIds={}", pending.map { it.replyId.value })
+        for ((sessionId, replyId) in pending) {
+            val session = checkNotNull(sessions.find(sessionId)) { "no session ${sessionId.value} for pending reply ${replyId.value}" }
+            val index = session.messages.indexOfFirst { it.id == replyId }
+            val reply = session.messages[index] as AssistantMessage
+            val asOfReply = session.copy(messages = session.messages.take(index))
+            val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
+            val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
+            val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens)
+            val recalled = reply.recalled.mapNotNull(facts::findById)
+            val context = assemble(asOfReply, history, batch, recalled, reply.authoredAt)
+            extract(asOfReply, reply, context, verbatimTurns, recalled, batch)
+        }
+    }
+
+    // Parts 2 and 3's Lexicon arrive with PER-47 and PER-48; session state beyond the intent with PER-50.
+    private fun assemble(session: Session, history: List<Message>, batch: List<UserMessage>, recalled: List<Fact>, now: Instant) =
+        ContextAssembler.assemble(
+            framing = SystemFraming.forSession(session, now, onboardingLength),
+            preferences = emptyList(),
+            thread = session.threadId?.let(threads::find)?.let { ActiveThread(it.name, emptyList()) },
+            recalled = recalled,
+            history = history,
+            sessionState = session.intent?.let { SessionState(intent = it, language = null, constraints = emptyList(), decisions = emptyList(), openQuestions = emptyList()) },
+            current = batch,
+            budget = budget,
+            tokens = tokens,
+        )
+
+    /**
+     * The Extraction turn after the reply (ADR 0015): writes the Facts the batch states, supersedes and corrects
+     * the known Facts the prompt listed, and updates the Thread and intent of the Session. The writes and the end of
+     * the pending Extraction are one transaction, so a restart never runs an Extraction whose Facts are stored.
+     * Output that does not parse ends the pending Extraction and writes nothing; any other failure leaves it pending.
+     */
+    private fun extract(
+        session: Session,
+        reply: AssistantMessage,
+        context: Context,
+        verbatimTurns: List<Message>,
+        recalled: List<Fact>,
+        batch: List<UserMessage>,
+    ) {
         val knownFacts = (recalled + currentFactsOf(verbatimTurns)).distinctBy { it.id }
-        val prompt = ExtractionPrompts.build(context, text, batch, threads.all(), thread, knownFacts)
+        val prompt = ExtractionPrompts.build(context, reply.text, batch, threads.all(), session.threadId?.let(threads::find), knownFacts)
         log.debug(
             "extraction turn session={} replyId={} turns={} knownFacts={} recalled={} fromPart5={} instructionTokens={}",
-            sessionId.value,
+            session.id.value,
             reply.id.value,
             context.messages.size + 2,
             knownFacts.size,
@@ -114,23 +158,26 @@ class ReplyService(
             knownFacts.size - recalled.size,
             tokens.count(prompt.instruction),
         )
-        extract(session, prompt, batch)
-    }
-
-    /**
-     * The Extraction turn after the reply (ADR 0015): writes the Facts the batch states, supersedes and corrects
-     * the known Facts the prompt listed, and updates the Thread and intent of the Session.
-     */
-    private fun extract(session: Session, prompt: ExtractionPrompt, batch: List<UserMessage>) {
         val started = Instant.now()
         val answer =
             try {
                 model.extract(prompt)
-            } catch (e: RuntimeException) {
+            } catch (e: UnparseableExtraction) {
                 // Only the type: the message can carry model output, and logs hold no Personal Data.
                 log.warn(
-                    "Extraction failed for session {} batch {} after {} ms: {}",
+                    "Extraction output did not parse for session {} reply {} batch {}: {}; marked done, nothing written",
                     session.id.value,
+                    reply.id.value,
+                    batch.map { it.id.value },
+                    e.cause?.javaClass?.name,
+                )
+                sessions.extractionDone(reply.id)
+                return
+            } catch (e: RuntimeException) {
+                log.warn(
+                    "Extraction failed for session {} reply {} batch {} after {} ms: {}; it runs again at the next start",
+                    session.id.value,
+                    reply.id.value,
                     batch.map { it.id.value },
                     Duration.between(started, Instant.now()).toMillis(),
                     e.javaClass.name,
@@ -146,28 +193,34 @@ class ReplyService(
             answer.corrects.size,
         )
 
-        val active = session.threadId?.let(threads::find)
-        val thread = threadNamed(answer.thread, threads.all()) ?: active
         val plan = answer.plan(batch, prompt.knownFacts)
-        // One close time for the batch: the Supersede does not name the Message that caused it. Throwaway.
-        val closedAt = batch.maxOf { it.authoredAt }
-        plan.supersede.forEach { facts.supersede(it.id, closedAt) }
-        plan.correct.forEach { (fact, statement) -> facts.correct(fact.id, statement) }
-        val saved =
-            plan.save.map { (message, statement) ->
-                Fact(
-                    id = FactId.mint(),
-                    statement = statement,
-                    subject = Subject.User,
-                    provenance = Provenance.ASSERTED,
-                    validFrom = message.authoredAt,
-                    validTo = null,
-                    threadId = thread?.id,
-                    messageId = message.id,
-                    embedding = null,
-                ).also(facts::save)
-            }
-        sessions.update(session.id) { it.copy(threadId = thread?.id, intent = answer.intent.ifBlank { it.intent }) }
+        val (thread, saved) =
+            checkNotNull(
+                transactions.execute {
+                    val thread = threadNamed(answer.thread, threads.all()) ?: session.threadId?.let(threads::find)
+                    // One close time for the batch: the Supersede does not name the Message that caused it. Throwaway.
+                    val closedAt = batch.maxOf { it.authoredAt }
+                    plan.supersede.forEach { facts.supersede(it.id, closedAt) }
+                    plan.correct.forEach { (fact, statement) -> facts.correct(fact.id, statement) }
+                    val saved =
+                        plan.save.map { (message, statement) ->
+                            Fact(
+                                id = FactId.mint(),
+                                statement = statement,
+                                subject = Subject.User,
+                                provenance = Provenance.ASSERTED,
+                                validFrom = message.authoredAt,
+                                validTo = null,
+                                threadId = thread?.id,
+                                messageId = message.id,
+                                embedding = null,
+                            ).also(facts::save)
+                        }
+                    sessions.update(session.id) { it.copy(threadId = thread?.id, intent = answer.intent.ifBlank { it.intent }) }
+                    sessions.extractionDone(reply.id)
+                    thread to saved
+                },
+            )
         // Thread ids only: a Thread name is model-written text about the user's life.
         log.debug(
             "extracted session={} saved={} superseded={} corrected={} dropped={} thread={}->{} tookMs={}",
