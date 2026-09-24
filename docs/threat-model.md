@@ -6,7 +6,7 @@ What the assistant claims about privacy, and against whom. v0 may make a smaller
 
 > Your data lives on hardware you control. Nothing leaves it in a form anyone else can read.
 
-This is a claim about custody, not about location. Custody is what lets an encrypted backup, or a later delegation to a remote model, exist without making the sentence false. In v0 the behaviour is stricter than the claim: nothing leaves at all.
+This is a claim about custody, not about location. Custody is what lets an encrypted backup, or a later delegation to a remote model, exist without making the sentence false. In v0 the behaviour on the laptop is stricter than the claim: nothing leaves it at all.
 
 "No telemetry" is not a second promise. It follows from the claim above.
 
@@ -53,7 +53,7 @@ What the vendors document, as of September 2026:
 
 Each line has a requirement below that backs it.
 
-1. No third party receives your data, because nothing leaves the machine.
+1. No third party receives your data from the laptop, because nothing leaves it.
 2. Nothing you say to the assistant is written to a log.
 3. When you erase something, it is destroyed.
 4. You can stop the assistant raising a subject without destroying the memory of it.
@@ -73,6 +73,8 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 - **Anything owed to people who are not the user.** See [Subjects who are not the user](#subjects-who-are-not-the-user). A claim here needs three things first: provider-side processing of any kind, which is what ends the household exemption; a route by which a subject could learn what is held, which needs provider-side identity; and telling the user plainly that under that exemption the obligations are theirs.
 - **Mid-conversation erasure.** Erase takes effect at the next turn's context assembly, not within the turn in flight.
 - **That a capture leaves the device while the app is closed.** The capture buffer drains only in the foreground (ADR 0010). An erase of a queued capture waits for the next app open, as the capture itself does. We claim that the capture survives. We do not claim when it departs.
+- **That the capture buffer stays out of backups.** A web page cannot exclude its storage from iCloud backup or from Android backup. The browser and the operating system decide, and the page cannot read their decision. Until the backend acknowledges a capture, a copy may sit in the user's device backup, outside the custody boundary. If the backup service can read that backup, a third party holds the capture. This is why claim 1 names the laptop and not the phone. The claim returns with a native client or a native capture shim (ADR 0009), which can set the backup-exclusion attribute on the buffer's storage.
+- **That the Android keyboard does not learn from what you type.** A native Android input field can set `IME_FLAG_NO_PERSONALIZED_LEARNING`, which asks the keyboard not to learn from its content. A web page has no attribute that sets it, so the PWA cannot send the signal. The flag is advisory in any case and does not stop server-side transcription. A native client can set it. iOS has no equivalent.
 - Defence against the three non-goals above.
 
 ## v0 requirements
@@ -85,40 +87,38 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 **Capture**
 
 3. The client holds a capture buffer. It holds text only, it is bounded, and an entry is removed when the backend acknowledges a durable write. Until then it holds the only copy, which against a sleeping laptop is hours (ADR 0010).
-4. The buffer is excluded from iCloud and from system backup. Inclusion by default would break custody.
-5. Erase reaches the buffer. A queued capture is destroyed at the next app open, which is the earliest moment the client is reachable. The buffer holds plain text in IndexedDB behind the device lock, with no application-level encryption.
-6. Android input fields set `IME_FLAG_NO_PERSONALIZED_LEARNING`. The flag is advisory and does not stop server-side transcription. It is the correct signal to send and costs one attribute. iOS has no equivalent. We do not detect dictation with a custom `UITextInput` conformer: the code is fragile and the flag it produces still cannot reveal the recognition path.
+4. Erase reaches the buffer. A queued capture is destroyed at the next app open, which is the earliest moment the client is reachable. The buffer holds plain text in IndexedDB behind the device lock, with no application-level encryption.
 
 **Memory**
 
-7. Two verbs, with different effects. Supersede closes a fact's validity interval and keeps the history, and that history is part of the product. Erase destroys (ADR 0001).
-8. Erase reaches the fact row, its full-text index entry, its embedding and its source Message, synchronously. Consolidation artefacts derived from an erased fact are erased and derived again. They are never edited in place, because a model wrote them and cannot edit them precisely.
-9. Suppress is a state that context assembly reads. A suppressed fact stays stored and stays in the Audit Export, and never enters a conversation again. Without it, the only protection against untimely recall is destruction, which would punish the user for having been honest with the assistant.
-10. The user can ask for Erase in a Session. The model only proposes the matching Facts. The user confirms in the client, in a control that the model cannot trigger (ADR 0013).
+5. Two verbs, with different effects. Supersede closes a fact's validity interval and keeps the history, and that history is part of the product. Erase destroys (ADR 0001).
+6. Erase reaches the fact row, its full-text index entry, its embedding and its source Message, synchronously. Consolidation artefacts derived from an erased fact are erased and derived again. They are never edited in place, because a model wrote them and cannot edit them precisely.
+7. Suppress is a state that context assembly reads. A suppressed fact stays stored and stays in the Audit Export, and never enters a conversation again. Without it, the only protection against untimely recall is destruction, which would punish the user for having been honest with the assistant.
+8. The user can ask for Erase in a Session. The model only proposes the matching Facts. The user confirms in the client, in a control that the model cannot trigger (ADR 0013).
 
 **Subjects who are not the user**
 
-11. Every fact carries a Subject, which is who the fact is about. The Subject defaults to the user. A Relation is an addressable entity with a stable identity. The assistant does not resolve entities automatically: two spellings of one person stay two subjects in v0, which is an accepted defect labelled throwaway (ADR 0007).
-12. The write path refuses a fact whose provenance is `inferred` and whose subject is not the user. Consolidation forms inferences about the user only. This does not limit the conversation: the assistant may reason about a person and let that shape a reply, and the reasoning is not stored. What the user asserts about someone is unrestricted, whatever it contains.
-13. Erase Subject destroys every fact whose subject is that person, and the Relation row, synchronously and under requirement 8. It leaves no dangling subject reference. Facts about the user that mention them are listed, not destroyed.
-14. Suppress Subject reaches further than Erase Subject. It covers every fact whose subject they are and every fact that mentions them, because it destroys nothing and the user can undo it.
+9. Every fact carries a Subject, which is who the fact is about. The Subject defaults to the user. A Relation is an addressable entity with a stable identity. The assistant does not resolve entities automatically: two spellings of one person stay two subjects in v0, which is an accepted defect labelled throwaway (ADR 0007).
+10. The write path refuses a fact whose provenance is `inferred` and whose subject is not the user. Consolidation forms inferences about the user only. This does not limit the conversation: the assistant may reason about a person and let that shape a reply, and the reasoning is not stored. What the user asserts about someone is unrestricted, whatever it contains.
+11. Erase Subject destroys every fact whose subject is that person, and the Relation row, synchronously and under requirement 6. It leaves no dangling subject reference. Facts about the user that mention them are listed, not destroyed.
+12. Suppress Subject reaches further than Erase Subject. It covers every fact whose subject they are and every fact that mentions them, because it destroys nothing and the user can undo it.
 
 **Exposure**
 
-15. The Audit Export contains live facts with provenance, validity interval and source thread; supersession history; suppressed items; inferences; and erasure tombstones that carry no content. Inferences are included because the assistant may let an inference shape a reply, and the user cannot audit what they are never shown. Raw transcripts are excluded, because they bury the rest. The export can be grouped by subject, which costs nothing once every fact carries one and is the whole of the third-party export story.
-16. The Notebook is computed over facts on read and is never materialised, so Erase has no derived copy to chase (ADR 0008). It renders facts through templates, with no model-written prose, and only facts whose provenance is `asserted` or `confirmed`. Inferred facts and suppressed facts do not render, and no page signals that either exists. The Audit Export is the only surface that hides nothing. A Topic Digest is a Notebook page scoped to one topic and follows the same rules.
-17. Every fact carries a Statement, which is its canonical sentence, written when the fact is extracted. This is the only point at which a model may rephrase the user, and its scope is fixed: grammar, disfluencies and deixis. Nothing is added, characterised or merged. The one later rewrite is Correct, when the user says the Statement is wrong about what they said; it may take the corrected wording from the user's correcting Message and nothing else (ADR 0014). The Audit Export pairs every Statement with its verbatim Message, and a corrected Statement with both Messages, which is what makes the rewriting auditable.
+13. The Audit Export contains live facts with provenance, validity interval and source thread; supersession history; suppressed items; inferences; and erasure tombstones that carry no content. Inferences are included because the assistant may let an inference shape a reply, and the user cannot audit what they are never shown. Raw transcripts are excluded, because they bury the rest. The export can be grouped by subject, which costs nothing once every fact carries one and is the whole of the third-party export story.
+14. The Notebook is computed over facts on read and is never materialised, so Erase has no derived copy to chase (ADR 0008). It renders facts through templates, with no model-written prose, and only facts whose provenance is `asserted` or `confirmed`. Inferred facts and suppressed facts do not render, and no page signals that either exists. The Audit Export is the only surface that hides nothing. A Topic Digest is a Notebook page scoped to one topic and follows the same rules.
+15. Every fact carries a Statement, which is its canonical sentence, written when the fact is extracted. This is the only point at which a model may rephrase the user, and its scope is fixed: grammar, disfluencies and deixis. Nothing is added, characterised or merged. The one later rewrite is Correct, when the user says the Statement is wrong about what they said; it may take the corrected wording from the user's correcting Message and nothing else (ADR 0014). The Audit Export pairs every Statement with its verbatim Message, and a corrected Statement with both Messages, which is what makes the rewriting auditable.
 
 **Egress and state**
 
-18. All model traffic passes through a single egress chokepoint, including the local adapter (ADR 0002).
-19. Privacy Status reports disk encryption, whether reachability is Tailscale-only, where the chokepoint points, whether a Diagnostic Session is running, how many captures are pending on this device, and whether the browser granted persistent storage for them. It turns "prove it" from a conversation into a screen.
+16. All model traffic passes through a single egress chokepoint, including the local adapter (ADR 0002).
+17. Privacy Status reports disk encryption, whether reachability is Tailscale-only, where the chokepoint points, whether a Diagnostic Session is running, how many captures are pending on this device, and whether the browser granted persistent storage for them. It turns "prove it" from a conversation into a screen.
 
 ## Subjects who are not the user
 
 Every adversary above is someone the user is protected from. The people held in Relations are not adversaries. They are Subjects of the memory and not parties to it. They never consented, and they cannot invoke anything in this document.
 
-This section makes them no promises. The project cannot make any: it cannot notify them, authenticate them, or serve them. Requirements 11 to 14 buy a foundation rather than a right. We adopt the structure now because we cannot add it later, so that the user can act decently toward the people in their life and so that a claim becomes possible.
+This section makes them no promises. The project cannot make any: it cannot notify them, authenticate them, or serve them. Requirements 9 to 12 buy a foundation rather than a right. We adopt the structure now because we cannot add it later, so that the user can act decently toward the people in their life and so that a claim becomes possible.
 
 Two things follow, and they are why this is not simply deferred.
 
@@ -126,7 +126,7 @@ Two things follow, and they are why this is not simply deferred.
 
 **The user leads, and a third party cannot confirm anything.** The user talks about other people and about companies. The assistant takes the user at their word: what the user says about someone is stored with that person as its Subject and with provenance `asserted`, and the assistant does not weigh it, check it or soften it. If a later Message contradicts an earlier one, the assistant can say so, and the user decides which stands.
 
-A third party never uses the assistant. They never see what is held about them and can never confirm or correct it. This is why requirement 12 refuses an `inferred` fact about them at the write path. Nobody could ever correct such a fact, so it would shape the assistant's view of a real person for as long as the store exists. The refusal covers what the assistant works out. It never covers what the user says.
+A third party never uses the assistant. They never see what is held about them and can never confirm or correct it. This is why requirement 10 refuses an `inferred` fact about them at the write path. Nobody could ever correct such a fact, so it would shape the assistant's view of a real person for as long as the store exists. The refusal covers what the assistant works out. It never covers what the user says.
 
 **When this stops being enough.** Under the GDPR household exemption, the user's own note-keeping is exempt. Recital 18 states that the Regulation still applies to whoever provides the means, and WP29 Opinion 5/2009 settled that the provider is never exempt. Today there is no provider-side processing at all, which is the position this architecture already occupies. It ends the moment anything leaves the machine, which is the same trigger as custody and egress: it fires when the chokepoint of ADR 0002 points off-machine. The preconditions are listed under [What we do not yet claim](#what-we-do-not-yet-claim).
 

@@ -6,7 +6,7 @@
 - Supersede closes the validity interval of a Fact and keeps it in history (ADR 0001). History then says that the misheard version was true for a time. It was never true.
 - The Read-back in Onboarding shows the user many Statements at once. Corrections are frequent there. If each one is a Supersede, a new user starts with many closed Facts in the store.
 - The fact store has a validity interval. It has no second time axis for when a record was fixed.
-- A Statement is written once, at extraction, from one Message (threat model item 17).
+- A Statement is written once, at extraction, from one Message (threat model item 15).
 
 ## Decision
 
@@ -27,6 +27,6 @@ Correct applies only when the user says that a Statement is wrong about what the
 
 ## Consequences
 
-- The Statement rule changes: a Statement is written at extraction and may be rewritten by Correct. A Correct may use the correcting Message, but only to replace the wording the user said was wrong. Threat model item 17 states this.
+- The Statement rule changes: a Statement is written at extraction and may be rewritten by Correct. A Correct may use the correcting Message, but only to replace the wording the user said was wrong. Threat model item 15 states this.
 - The Audit Export pairs a Statement with one or more Messages.
 - The extraction pass must classify a change as Correct or Supersede. Add examples of both to the evaluation set of ADR 0012.

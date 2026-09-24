@@ -1,0 +1,179 @@
+import type { PersistenceState } from "../capture/buffer";
+import { Cat, CatGlyph } from "./Cat";
+import { Windmill } from "./Mykonos";
+import type { BackendStatus } from "./Header";
+import type { LocalMessage } from "./messages";
+import type { Posture } from "./posture";
+import type { ThemeFamily as Family } from "./theme";
+
+export function formatClock(date: Date | string): string {
+  // Dutch and English readers both read 24-hour time unambiguously.
+  return new Date(date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+
+export function Utterance({ family, message }: { family: Family; message: LocalMessage }) {
+  const pending = message.status === "pending";
+  const text = (
+    <p className="m-0 leading-relaxed break-words whitespace-pre-wrap" data-message-text>
+      <span className="sr-only">You: </span>
+      {message.text}
+    </p>
+  );
+
+  if (family === "terminal") {
+    return (
+      <div className="flex gap-2">
+        <span aria-hidden="true" className={pending ? "text-pending" : "text-accent"}>
+          {pending ? "◌" : "❯"}
+        </span>
+        <div className="min-w-0 flex-1 text-ink">{text}</div>
+        {pending ? (
+          <span className="flex-none text-sm text-pending">Pending</span>
+        ) : (
+          <span className="flex-none text-sm text-muted">Stored {formatClock(message.authoredAt)}</span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div
+        className={`max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-ink ${
+          pending ? "border-2 border-dashed border-accent bg-page" : "bg-user"
+        }`}
+      >
+        {text}
+      </div>
+      {pending ? (
+        <span className="text-xs font-semibold text-pending">Pending</span>
+      ) : (
+        <span className="text-xs text-muted">Stored · {formatClock(message.authoredAt)}</span>
+      )}
+    </div>
+  );
+}
+
+export function Reply({
+  family,
+  message,
+  answered,
+  posture,
+}: {
+  family: Family;
+  message: LocalMessage;
+  answered: LocalMessage[];
+  posture: Posture;
+}) {
+  const re = answered.map((utterance) => formatClock(utterance.authoredAt)).join(", ");
+  const text = (
+    <p className="m-0 leading-relaxed break-words whitespace-pre-wrap" data-message-text>
+      <span className="sr-only">Assistant: </span>
+      {message.text}
+    </p>
+  );
+
+  if (family === "terminal") {
+    return (
+      <div className="flex gap-3 rounded-sm border border-line bg-panel p-3">
+        <CatGlyph posture={posture} className="h-10 w-10 flex-none" />
+        <div className="min-w-0 flex-1">
+          <p className="m-0 mb-1 text-sm text-muted">
+            <span className="text-accent">assistant</span> {posture.toLowerCase()} {formatClock(message.authoredAt)}
+            {re && ` re ${re}`}
+          </p>
+          <div className="text-ink">{text}</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-start gap-3">
+      <Cat posture={posture} size="medallion" />
+      <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-1">
+        <div className="max-w-full rounded-2xl rounded-tl-md border border-line bg-panel px-4 py-2.5 text-ink">{text}</div>
+        {re && <p className="m-0 text-xs text-muted">Re {re}</p>}
+      </div>
+    </div>
+  );
+}
+
+export function ColdOpen({
+  family,
+  posture,
+  backend,
+  persistence,
+  pendingCount,
+}: {
+  family: Family;
+  posture: Posture;
+  backend: BackendStatus;
+  persistence: PersistenceState;
+  pendingCount: number;
+}) {
+  if (family === "terminal") {
+    const backendLine =
+      backend.kind === "unreachable" ? "unreachable" : backend.kind === "reachable" ? `reachable ${backend.at}` : "not contacted yet";
+    return (
+      <div className="flex flex-col gap-1 p-4 text-ink">
+        <div className="mb-3 flex items-end gap-3">
+          <CatGlyph posture={posture} className="h-20 w-20" />
+          <span className="text-sm text-muted">{posture.toLowerCase()}</span>
+        </div>
+        <p className="m-0">
+          <span className="text-muted">storage </span>
+          {persistence === "granted" ? "persisted" : "not persisted"}
+        </p>
+        <p className="m-0">
+          <span className="text-muted">backend </span>
+          {backendLine}
+        </p>
+        <p className="m-0">
+          <span className="text-muted">pending </span>
+          <span className={pendingCount > 0 ? "text-pending" : ""}>{pendingCount}</span>
+        </p>
+        <p className="m-0 mt-3">
+          <span className="text-accent">❯</span> say the thing
+          <span aria-hidden="true" className="cursor-blink ml-1 inline-block h-[1.1em] w-[0.6em] translate-y-[0.2em] bg-ink" />
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-4 p-4 text-center">
+      <div className="flex items-end gap-3">
+        <Cat posture={posture} size="large" />
+        {/* Posture also names itself: the cat's geometry is never the only signal for its state. */}
+        <span className="rounded-full bg-status px-3 py-1 text-sm font-medium text-accent">{posture.toLowerCase()}</span>
+      </div>
+      <p className="text-lg text-ink">Say the thing.</p>
+    </div>
+  );
+}
+
+/**
+ * Stays mounted so screen readers announce the text once when it appears.
+ * The indicator renders in the position the reply takes. Empty, it is absolute
+ * so the transcript's flex gap skips it.
+ */
+export function ReplyIndicator({ family, active }: { family: Family; active: boolean }) {
+  return (
+    <div role="status" className="flex items-center empty:absolute">
+      {active && (
+        <>
+          <span className="sr-only">Assistant is replying</span>
+          {family === "terminal" ? (
+            <p aria-hidden="true" className="m-0 text-sm text-muted">
+              <span className="text-accent">assistant</span> replying
+              <span className="cursor-blink ml-1 inline-block h-[1.1em] w-[0.6em] translate-y-[0.2em] bg-muted" />
+            </p>
+          ) : (
+            <Windmill className="h-20 w-20" />
+          )}
+        </>
+      )}
+    </div>
+  );
+}

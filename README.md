@@ -36,27 +36,36 @@ The glossary is the place to start. The terms in it are opinionated on purpose: 
 
 ## Getting the machine ready
 
-Apple Silicon only, for now. Sovereignty means the model runs on your hardware, so the first step is having one serving locally.
+Sovereignty means the model runs on your hardware, so the first step is having one serving locally. The `Makefile` supports two machines and picks the path from the platform:
+
+- **Apple Silicon Mac** (Darwin/arm64): oMLX serves MLX models.
+- **Linux desktop with an NVIDIA GPU** (Linux/x86_64, Arch-based such as CachyOS): llama.cpp's `llama-server` serves GGUF models with CUDA.
 
 ```
-make setup    # oMLX and sqlite-vec
-make serve    # asks which model to fetch, then serves :8000
+make setup    # the model server and sqlite-vec
+make serve    # asks which model to fetch, then serves 127.0.0.1:8000
 ```
 
-Weights live in `~/models`, shared across projects rather than per-repo — override with `MODEL_DIR`, and the port with `OMLX_PORT`. Each model is its own directory directly under `MODEL_DIR`, holding that model's `config.json`; oMLX does not look any deeper, so a model nested inside a further folder will not be found.
+Weights live in `~/models`, shared across projects rather than per-repo — override with `MODEL_DIR`, and the port with `MODEL_PORT`. Each model is its own directory directly under `MODEL_DIR`; the server does not look any deeper, so a model nested inside a further folder will not be found.
 
-oMLX serves **every** model in that directory and the client names the one it wants per request. The question `make serve` asks is therefore about what to *download*: it lists what is already on disk alongside what can be fetched, asks once, and remembers the answer in `.model`. `make forget-model` clears it, `make models` shows the same list without serving, and `make help` lists the rest.
+The question `make serve` asks is about what to *download*: it lists what is already on disk alongside what can be fetched, asks once, and remembers the answer in `.model`. `make forget-model` clears it, `make models` shows the same list without serving, and `make help` lists the rest.
+
+On the Mac, oMLX serves **every** model in that directory and the backend names the one in `.model` per request.
+
+On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pacman` and `pipx`. It then builds `llama-server` from a pinned llama.cpp release tag into `vendor/`. `llama-server` serves only the model in `.model`.
+
+The default Linux model is Gemma 4 26B-A4B, a mixture-of-experts model. Its attention and shared tensors go on the GPU. Its expert tensors go on the CPU, so it fits in 12 GB of VRAM. Tune the server with `LLAMA_N_CPU_MOE`, `LLAMA_CTX`, `LLAMA_KV_TYPE`, `LLAMA_THREADS` and `CUDA_ARCH`. The defaults suit an RTX 4070 and a Ryzen 7 7800X3D.
 
 ## Running the assistant
 
 Run each command in its own terminal, after `make serve`:
 
 ```
-cd server && ./gradlew bootRun    # backend on :8080, asks oMLX for the model in .model
+cd server && ./gradlew bootRun    # backend on :8080, talks to oMLX (Mac) or llama-server (Linux)
 cd client && npm run dev          # client on :5173, proxies /messages and /sessions to :8080
 ```
 
-`FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub oMLX.
+`FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub model server.
 
 ## How this is being built
 

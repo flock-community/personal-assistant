@@ -1,14 +1,15 @@
 import { defineConfig } from "@playwright/test";
 
-// Runs the whole stack: Vite proxying to the Kotlin backend, which calls a stub oMLX.
+// Runs the whole stack: Vite proxying to the Kotlin backend, which calls a stub model server.
+// The stub speaks the OpenAI chat API, so it stands in for oMLX and llama-server alike.
 export default defineConfig({
   testDir: "e2e-real",
   use: { baseURL: "http://localhost:5198" },
   webServer: [
-    { command: "node e2e-real/stub-omlx.mjs", port: 18000, reuseExistingServer: false },
+    { command: "node e2e-real/stub-model.mjs", port: 18000, reuseExistingServer: false },
     {
       command:
-        "rm -f build/e2e.sqlite* && ./gradlew bootRun --args='--server.port=18080 --omlx.base-url=http://127.0.0.1:18000 --omlx.model=stub --personal-assistant.db-path=build/e2e.sqlite'",
+        "rm -f build/e2e.sqlite* && ./gradlew bootRun --args='--server.port=18080 --omlx.base-url=http://127.0.0.1:18000 --omlx.model=stub --llama-cpp.base-url=http://127.0.0.1:18000 --personal-assistant.db-path=build/e2e.sqlite'",
       cwd: "../server",
       port: 18080,
       timeout: 180_000,

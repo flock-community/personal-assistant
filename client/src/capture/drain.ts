@@ -78,7 +78,7 @@ async function sendGroups(buffer: CaptureBuffer, transport: Transport, captures:
       if (error instanceof Unreachable) {
         unreachable = true;
       } else if (error instanceof BackendRejected) {
-        // ponytail: a rejected group retries on every drain. An
+        // A rejected group retries on every drain. An
         // unknown-session batch stays stuck until the session exists; re-home
         // it to a fresh clientGroupRef if the real backend can lose sessions.
         rejected = true;
