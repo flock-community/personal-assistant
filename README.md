@@ -2,7 +2,7 @@
 
 A personal assistant you can spar with — one that remembers what you concluded last time, and that you can trust with the things worth sparring about.
 
-**There is no application code yet.** This repository holds the thinking — a glossary, a threat model, and the decisions made so far — plus the scripted setup for running a model locally. It is in the wayfinding phase, where the open questions are being answered one at a time before anything is built.
+**Slice 0 of [the tracer bullet](docs/spec/v0-tracer-bullet.md) is built**: the client, the backend and a local model are connected end to end. Nothing is stored yet — Sessions live in memory, and no Fact is extracted from a Message. Alongside the code the repository holds the thinking — a glossary, a threat model, and the decisions made so far. It is still in the wayfinding phase, where open questions are answered one at a time before the code that rests on them is written.
 
 ## What it is
 
@@ -71,7 +71,7 @@ cd client && npm run dev          # client on :5173, proxies /messages and /sess
 
 **Decide before building.** Questions are worked one at a time on a wayfinding map in Linear, each resolved with its reasoning recorded. Decisions that are hard to reverse become ADRs.
 
-**Tracer bullets.** The first version is the thinnest slice that pierces every layer — capture through memory through conversation — rather than one layer built well. Feedback early beats completeness.
+**Tracer bullets.** The first version is the thinnest slice that pierces every layer — capture through Recall through conversation — rather than one layer built well. Feedback early beats completeness.
 
 **Hexagonal.** The domain stays free of adapters. Notably, context assembly is domain logic: choosing what the assistant knows at a given turn, and how it is worded, is not something a framework gets to decide for us.
 
@@ -79,4 +79,4 @@ cd client && npm run dev          # client on :5173, proxies /messages and /sess
 
 ## Status
 
-No application code. Local inference is scripted; the map is being worked, and the glossary, threat model and ADRs grow as questions close.
+Slice 0 is built: a capture, a local model and a reply, across the whole stack. Slice 1 is not — the SQLite Fact store and the schema exist, but nothing writes a Fact yet and Sessions do not survive a restart. Local inference is scripted; the map is being worked, and the glossary, threat model and ADRs grow as questions close.

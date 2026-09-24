@@ -48,12 +48,12 @@ The user talks with the assistant in Session A on a Thread (a strand of the user
 
 All parts below are foundation, except where stated.
 
-- **Store**: one SQLite file. It holds each Utterance and each Fact. A Fact has a Statement, a Subject, a Provenance and the time interval in which it is true.
-- **Write**: the backend extracts Facts from each Utterance of the user. It does not store the replies of the assistant.
+- **Store**: one SQLite file. It holds each Message and each Fact. A Fact has a Statement, a Subject, a Provenance and the time interval in which it is true.
+- **Write**: the backend extracts Facts from each Message from the user. It does not store the replies of the assistant.
 - **Search**: SQLite full-text search (FTS5). No vector search.
-- **Context**: before each turn, the backend selects Facts and adds them to the model input (context assembly ADR, PR #27). It shows each Fact as a dated record, for example "2026-09-16: the move is planned for March". It does not write "you concluded X". Each turn, it restates what the user wants now.
+- **Context**: before each turn, the backend selects Facts and adds them to the model input (ADR 0012). It shows each Fact as a dated record, for example "2026-09-16: the move is planned for March". It does not write "you concluded X". Each turn, it restates what the user wants now.
 - **Session end**: the user closes a Session in the client (ADR 0011). After 30 minutes without a Message from the user, the backend computes the close-time Facts of the Session, but the Session stays open (ADR 0012).
-- **Supersede**: when a new Utterance contradicts a Fact, the backend closes the time interval of the old Fact. The old Fact stays in history.
+- **Supersede**: when a new Message contradicts a Fact, the backend closes the time interval of the old Fact. The old Fact stays in history.
 - **Notebook**: one page, a dated log of Sessions. A template makes it from Facts. No model writes it.
 
 ### What is not in the slice
@@ -74,7 +74,7 @@ All parts below are foundation, except where stated.
 
 1. **Recall**: a Fact from Session A is in the model input of Session B, 7 or more days later, when Session B is on the same Thread.
 2. **Old Facts**: when Session A superseded a Fact, Session B gets only the new Fact.
-3. **Correct Statements**: take 20 Facts extracted from a real, unedited recording of mixed Dutch and English speech. A person checks each Statement against its Utterance. No Statement adds a detail that the Utterance does not contain.
+3. **Correct Statements**: take 20 Facts extracted from a real, unedited recording of mixed Dutch and English speech. A person checks each Statement against its Message. No Statement adds a detail that the Message does not contain.
 4. **Logs**: no log contains text from the store.
 
 ## Slice 1b: Onboarding
@@ -107,7 +107,7 @@ The feedback answers one question: do earlier Facts make the Sessions better, or
 ## Next slices
 
 - **Slice 2**: capture on the phone. The client keeps what the user says while the laptop is off, and sends it when the backend is reachable (ADR 0010). The backend replies when it receives it (ADR 0011).
-- **Slice 3**: Consolidation, and a check that shows the user when a new Utterance contradicts a stored Fact. Vector search, if full-text search fails acceptance item 1 in use.
+- **Slice 3**: Consolidation, and a check that shows the user when a new Message contradicts a stored Fact. Vector search, if full-text search fails acceptance item 1 in use.
 - **Erase**: the user can destroy a Fact and all data made from it (ADR 0001). The user asks in a Session or selects Facts on the Notebook, and confirms in the client (ADR 0013).
 
 Slice 1 does not block these slices if the client talks to the backend through one interface, and the Consolidation interface exists from the start.

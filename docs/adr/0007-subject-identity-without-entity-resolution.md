@@ -1,6 +1,6 @@
 # Every fact carries a subject, but the assistant does not resolve who people are
 
-Memory holds facts about people who are not the user, and PER-30 needed "everything about this person" to be answerable — for erasure, for suppression, and for the Audit Export. So every fact carries a **Subject**, defaulting to the user, and a Relation is an addressable entity with a stable identity. But the assistant does **not** decide that "Al", "Alice" and "my sister" are the same person: a Relation is created only where the user names someone plainly, and two spellings stay two subjects.
+Recall holds facts about people who are not the user, and PER-30 needed "everything about this person" to be answerable — for erasure, for suppression, and for the Audit Export. So every fact carries a **Subject**, defaulting to the user, and a Relation is an addressable entity with a stable identity. But the assistant does **not** decide that "Al", "Alice" and "my sister" are the same person: a Relation is created only where the user names someone plainly, and two spellings stay two subjects.
 
 Taking identity is close to free and cannot be retrofitted — subject identity is unrecoverable from prose after the fact without running an LLM over the whole store and trusting the result, which is the operation ADR-0001 already refused for summaries. Refusing resolution is the trade-off, and it is not free.
 

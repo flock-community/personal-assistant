@@ -4,7 +4,7 @@
 
 - Erase destroys a Fact and everything made from it (ADR 0001). It cannot be undone.
 - Users refer to what they want gone in their own words, for example "remove what I said about Mary". A list of Facts with a button does not support that.
-- The model reads Utterances. It can misread an Utterance, or act on text the user quoted rather than meant.
+- The model reads Messages. It can misread a Message, or act on text the user quoted rather than meant.
 
 ## Decision
 
@@ -13,7 +13,7 @@ The user can ask for an erase in a Session. The model then finds the Facts that 
 ## Why
 
 - The user can say what to erase in their own words.
-- The model finds the Facts, but the user decides. An irreversible act does not depend on how the model reads an Utterance.
+- The model finds the Facts, but the user decides. An irreversible act does not depend on how the model reads a Message.
 - The confirmation asks the user outright, which is active Calibration.
 
 ## Considered options

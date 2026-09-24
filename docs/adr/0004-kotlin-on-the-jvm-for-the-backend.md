@@ -5,7 +5,7 @@
 - We looked at the languages that other personal assistants use. The shortlist was TypeScript, Python, Kotlin and Rust.
 - The team has most experience with Kotlin.
 - The model runs in a separate local process (see ADR 0005). The backend talks to it over HTTP.
-- We own the memory store and the retrieval step. Local models do not call tools reliably.
+- We own Recall and the retrieval step. Local models do not call tools reliably.
 - The write path needs output that matches a JSON schema.
 
 ## Decision
@@ -14,7 +14,7 @@ We write the backend in Kotlin on the JVM. We talk to the model through a small 
 
 ## Why
 
-- We own the memory store and we add retrieval results to the prompt ourselves. So we do not use the memory features of a framework.
+- We own Recall and we add retrieval results to the prompt ourselves. So we do not use the memory features of a framework.
 - Local models do not call tools reliably. So tool calling from a framework gives us little.
 - What remains is: send a message list, stream the reply, and send a JSON schema for the write path. Each language can do this with a small HTTP client.
 - So the framework no longer decides the language. Kotlin and TypeScript were equal for this work. The team knows Kotlin better.
