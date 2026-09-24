@@ -46,6 +46,11 @@ REPO_Qwen3.8-27B-Q4_K_M := unsloth/Qwen3.8-27B-GGUF
 FILE_Qwen3.8-27B-Q4_K_M := Qwen3.8-27B-UD-Q4_K_M.gguf
 SIZE_Qwen3.8-27B-Q4_K_M := 16.5 GB
 
+# A catalog model already fetched with a plain `hf download` sits in the HF cache; use it from there.
+HF_HUB ?= $(or $(HF_HUB_CACHE),$(HF_HOME:%=%/hub),$(HOME)/.cache/huggingface/hub)
+cached_gguf = $(firstword $(wildcard $(HF_HUB)/models--$(subst /,--,$(REPO_$(1)))/snapshots/*/$(FILE_$(1))))
+CACHED_NAMES := $(foreach m,$(MODELS_ALL),$(if $(call cached_gguf,$(m)),$(m)))
+
 VEC_PLATFORM  := linux-x86_64
 VEC_LIB_NAME  := vec0.so
 VEC_ASSET     := sqlite-vec-$(VEC_VERSION)-loadable-linux-x86_64.tar.gz
@@ -72,8 +77,8 @@ VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VER
 
 # Models live in the *direct* subdirectories of MODEL_DIR. Searching deeper would report
 # models the server cannot load.
-PRESENT_NAMES = { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
-                | sed 's|/[^/]*$$||; s|.*/||' | sort -u
+PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
+                  | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d' | sort -u
 
 .PHONY: help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev
 
@@ -165,6 +170,8 @@ run:
 	@present=$$($(PRESENT_NAMES)); \
 	if [ -f "$(MODEL_PATH)/.download-complete" ]; then \
 	  echo "==> $(MODEL) is on disk"; \
+	elif [ -n "$(call cached_gguf,$(MODEL))" ]; then \
+	  echo "==> $(MODEL) is in the HF cache"; \
 	elif [ -z "$(REPO_$(MODEL))" ]; then \
 	  if printf '%s\n' $$present | grep -qx "$(MODEL)"; then \
 	    echo "==> $(MODEL) is on disk"; \
@@ -193,8 +200,9 @@ ifeq ($(ENGINE),omlx)
 		--host 127.0.0.1 --port $(MODEL_PORT)
 else
 	@echo "==> llama-server  model=$(MODEL)  port=$(MODEL_PORT)"
-	@gguf=$$(find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' | sort | head -1); \
-	[ -n "$$gguf" ] || { echo "no .gguf in $(MODEL_PATH) -- run 'make forget-model' to pick again."; exit 1; }; \
+	@gguf=$$({ find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
+	[ -n "$$gguf" ] || gguf="$(call cached_gguf,$(MODEL))"; \
+	[ -n "$$gguf" ] || { echo "no .gguf in $(MODEL_PATH) or the HF cache -- run 'make forget-model' to pick again."; exit 1; }; \
 	set -x; $(LLAMA_SERVER) \
 		-m "$$gguf" \
 		--host 127.0.0.1 --port $(MODEL_PORT) \
