@@ -28,8 +28,6 @@
  *                  the tail travels from the ground on the right, over the
  *                  back, to behind
  *   cat-turn-left.webp       the same with cells 2-5 mirrored (cell 1 not)
- *   cat-turn-around.webp     9 cells: cat-turn reversed, then cat-turn-left
- *                            without its repeated first cell
  *   rig layers     one image per CatRig part (tail, left arm, right arm,
  *                  body with haunches, head), each in the full cell frame
  *                  so they stack; pivots as documented in CatRig.tsx
@@ -340,11 +338,11 @@ const TURN_LEFT_FRAMES = [BACK_SEATED, ...[backRising(false), ...TURN.slice(2)].
 /** How long one frame of a turn shows. */
 const TURN_FRAME_MS = 80;
 
-function turnSheet(frames: string[], file: string, frameMs = TURN_FRAME_MS): SpriteSheet {
+function turnSheet(frames: string[], file: string): SpriteSheet {
   return {
     src: SPRITES_PRODUCED ? `/scene/${file}` : sheet(frames),
     frames: frames.length,
-    cycleMs: frames.length * frameMs,
+    cycleMs: frames.length * TURN_FRAME_MS,
   };
 }
 
@@ -352,12 +350,6 @@ function turnSheet(frames: string[], file: string, frameMs = TURN_FRAME_MS): Spr
 export const TURN_RIGHT = turnSheet(TURN, "cat-turn.webp");
 /** Back view to profile facing left; played backwards, the reverse. */
 export const TURN_LEFT = turnSheet(TURN_LEFT_FRAMES, "cat-turn-left.webp");
-/** Running right to running left without stopping to sit: round through the back view, quicker. */
-export const TURN_AROUND = turnSheet(
-  [...[...TURN].reverse().slice(0, -1), ...TURN_LEFT_FRAMES],
-  "cat-turn-around.webp",
-  60,
-);
 
 /**
  * A turn, stepping through its frames once and holding the last. `reverse`

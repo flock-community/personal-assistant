@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CatRig } from "./CatRig";
 import {
@@ -7,7 +7,6 @@ import {
   CELL,
   FUR_LIGHT,
   KEYLINE,
-  TURN_AROUND,
   TURN_LEFT,
   TURN_RIGHT,
   type SpriteSheet,
@@ -34,11 +33,9 @@ type Drawing = "rig" | "run" | Turn;
  * What the strip draws in each phase, in order. A phase with two drawings
  * hands over from the first to the second when the turn between them ends
  * (app.css, [data-slot]): the cat never changes view without the frames in
- * between. `from` is the phase before, for the one case it matters: a reply
- * so quick the cat turns back mid-run, round through its back view, without
- * sitting down first.
+ * between.
  */
-function drawings(phase: StagePhase, from: StagePhase | undefined): Drawing[] {
+function drawings(phase: StagePhase): Drawing[] {
   switch (phase) {
     case "leaving":
       return [];
@@ -47,7 +44,7 @@ function drawings(phase: StagePhase, from: StagePhase | undefined): Drawing[] {
     case "arriving":
       return ["run", { sheet: TURN_RIGHT, reverse: true }];
     case "running-back":
-      return [from === "running-out" ? { sheet: TURN_AROUND } : { sheet: TURN_LEFT }, "run"];
+      return [{ sheet: TURN_LEFT }, "run"];
     case "readying":
       return [{ sheet: TURN_LEFT, reverse: true }, "rig"];
     default:
@@ -137,11 +134,7 @@ function DropOverlay() {
  * only: the text equivalent is the status text in ReplyIndicator.
  */
 export function ReplyStage({ phase }: { phase: StagePhase }) {
-  // The phase before this one (adjusted during render, React's pattern for
-  // state derived from a changing prop).
-  const [track, setTrack] = useState<{ phase: StagePhase; from?: StagePhase }>({ phase });
-  if (track.phase !== phase) setTrack({ phase, from: track.phase });
-  const list = drawings(phase, track.phase !== phase ? track.phase : track.from);
+  const list = drawings(phase);
   const turn = list.find((drawing): drawing is Turn => typeof drawing === "object");
   const style = { ...DURATIONS, "--turn-ms": `${turn?.sheet.cycleMs ?? 0}ms` } as CSSProperties;
   return (
