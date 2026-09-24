@@ -14,6 +14,7 @@ import java.util.UUID
 import community.flock.personalassistant.api.model.AssistantMessage as AssistantMessageDto
 import community.flock.personalassistant.api.model.Instant as InstantDto
 import community.flock.personalassistant.api.model.Message as MessageDto
+import community.flock.personalassistant.api.model.Role
 import community.flock.personalassistant.api.model.MessageId as MessageIdDto
 import community.flock.personalassistant.api.model.SendMessages as SendMessagesDto
 import community.flock.personalassistant.api.model.SendMessagesReceipt as SendMessagesReceiptDto
@@ -54,9 +55,10 @@ fun Session.toDto() =
 
 fun Message.toDto(): MessageDto =
     when (this) {
-        is UserMessage -> UserMessageDto(messageId = id.toDto(), authoredAt = authoredAt.toDto(), text = text)
+        is UserMessage -> UserMessageDto(role = Role.USER, messageId = id.toDto(), authoredAt = authoredAt.toDto(), text = text)
         is AssistantMessage ->
             AssistantMessageDto(
+                role = Role.ASSISTANT,
                 messageId = id.toDto(),
                 authoredAt = authoredAt.toDto(),
                 text = text,
