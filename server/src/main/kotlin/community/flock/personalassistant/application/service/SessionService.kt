@@ -13,6 +13,7 @@ import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.notebook.SessionLog
 import org.springframework.stereotype.Service
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 @Service
 class SessionService(
@@ -41,7 +42,7 @@ class SessionService(
     }
 
     /** ADR 0011: only the user closes a Session. Closing twice keeps the first close time. */
-    fun close(id: SessionId): Session? = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now()) }
+    fun close(id: SessionId): Session? = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now().truncatedTo(ChronoUnit.MICROS)) }
 
     fun notebook(): String {
         val all = sessions.all()
