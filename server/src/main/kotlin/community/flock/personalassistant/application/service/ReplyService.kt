@@ -103,7 +103,18 @@ class ReplyService(
         sessions.append(sessionId, listOf(reply))
 
         val knownFacts = (recalled + currentFactsOf(verbatimTurns)).distinctBy { it.id }
-        extract(session, ExtractionPrompts.build(context, text, batch, threads.all(), thread, knownFacts), batch)
+        val prompt = ExtractionPrompts.build(context, text, batch, threads.all(), thread, knownFacts)
+        log.debug(
+            "extraction turn session={} replyId={} turns={} knownFacts={} recalled={} fromPart5={} instructionTokens={}",
+            sessionId.value,
+            reply.id.value,
+            context.messages.size + 2,
+            knownFacts.size,
+            recalled.size,
+            knownFacts.size - recalled.size,
+            tokens.count(prompt.instruction),
+        )
+        extract(session, prompt, batch)
     }
 
     /**
@@ -117,9 +128,23 @@ class ReplyService(
                 model.extract(prompt)
             } catch (e: RuntimeException) {
                 // Only the type: the message can carry model output, and logs hold no Personal Data.
-                log.warn("Extraction failed for session {} batch {}: {}", session.id.value, batch.map { it.id.value }, e.javaClass.name)
+                log.warn(
+                    "Extraction failed for session {} batch {} after {} ms: {}",
+                    session.id.value,
+                    batch.map { it.id.value },
+                    Duration.between(started, Instant.now()).toMillis(),
+                    e.javaClass.name,
+                )
                 return
             }
+        log.debug(
+            "extraction answered session={} tookMs={} statements={} supersedes={} corrects={}",
+            session.id.value,
+            Duration.between(started, Instant.now()).toMillis(),
+            answer.statements.size,
+            answer.supersedes.size,
+            answer.corrects.size,
+        )
 
         val active = session.threadId?.let(threads::find)
         val thread = threadNamed(answer.thread, threads.all()) ?: active
@@ -128,8 +153,8 @@ class ReplyService(
         val closedAt = batch.maxOf { it.authoredAt }
         plan.supersede.forEach { facts.supersede(it.id, closedAt) }
         plan.correct.forEach { (fact, statement) -> facts.correct(fact.id, statement) }
-        plan.save.forEach { (message, statement) ->
-            facts.save(
+        val saved =
+            plan.save.map { (message, statement) ->
                 Fact(
                     id = FactId.mint(),
                     statement = statement,
@@ -140,16 +165,19 @@ class ReplyService(
                     threadId = thread?.id,
                     messageId = message.id,
                     embedding = null,
-                ),
-            )
-        }
+                ).also(facts::save)
+            }
         sessions.update(session.id) { it.copy(threadId = thread?.id, intent = answer.intent.ifBlank { it.intent }) }
+        // Thread ids only: a Thread name is model-written text about the user's life.
         log.debug(
-            "extracted session={} saved={} superseded={} corrected={} tookMs={}",
+            "extracted session={} saved={} superseded={} corrected={} dropped={} thread={}->{} tookMs={}",
             session.id.value,
-            plan.save.size,
-            plan.supersede.size,
-            plan.correct.size,
+            saved.map { it.id.value },
+            plan.supersede.map { it.id.value },
+            plan.correct.map { it.first.id.value },
+            answer.statements.size + answer.supersedes.size + answer.corrects.size - plan.save.size - plan.supersede.size - plan.correct.size,
+            session.threadId?.value,
+            thread?.id?.value,
             Duration.between(started, Instant.now()).toMillis(),
         )
     }
