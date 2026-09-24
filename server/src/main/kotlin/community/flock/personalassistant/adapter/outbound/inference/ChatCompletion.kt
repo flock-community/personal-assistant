@@ -1,12 +1,14 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.UserMessage
 
 data class ChatCompletionRequest(
-    val model: String,
+    // llama-server serves one model and needs no name.
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) val model: String?,
     val messages: List<ChatMessage>,
     @param:JsonProperty("chat_template_kwargs") val chatTemplateKwargs: ChatTemplateKwargs,
 )

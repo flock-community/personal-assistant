@@ -1,14 +1,18 @@
 package community.flock.personalassistant.adapter
 
 import com.sun.net.httpserver.HttpServer
+import community.flock.personalassistant.adapter.outbound.inference.OmlxModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelGateway
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.ApplicationContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import tools.jackson.databind.JsonNode
@@ -27,12 +31,20 @@ class SessionApiTest : FunSpec() {
     @Value("\${local.server.port}")
     private var port: Int = 0
 
+    @Autowired
+    private lateinit var context: ApplicationContext
+
     private val http = HttpClient.newHttpClient()
     private val json = JsonMapper.builder().build()
 
     init {
         extensions(SpringExtension())
         afterSpec { omlx.stop(0) }
+
+        test("without inference.engine there is exactly one gateway, the oMLX one") {
+            context.getBeansOfType(ModelGateway::class.java).values.map { it::class } shouldContainExactly
+                listOf(OmlxModelGateway::class)
+        }
 
         test("a batch without session opens one and is answered by the model") {
             val first = UUID.randomUUID().toString()

@@ -4,7 +4,18 @@ SHELL       := /bin/bash
 
 MODEL_DIR   ?= $(HOME)/models
 CHOICE_FILE := .model
-OMLX_PORT   ?= 8000
+MODEL_PORT  ?= 8000
+
+VEC_VERSION := 0.1.9
+UNAME_S     := $(shell uname -s)
+UNAME_M     := $(shell uname -m)
+
+# ADR 0005: oMLX on Apple Silicon, llama.cpp (CUDA) on the Linux desktop.
+ifeq ($(UNAME_S)/$(UNAME_M),Darwin/arm64)
+ENGINE      := omlx
+SERVE_CHECK := check-grammar
+# oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
+MODEL_MARKER := config.json
 
 MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit
 
@@ -14,17 +25,27 @@ SIZE_Qwen3.8-27B-4bit := 16.1 GB
 REPO_gemma-4-26b-a4b-it-4bit := mlx-community/gemma-4-26b-a4b-it-4bit
 SIZE_gemma-4-26b-a4b-it-4bit := 15.4 GB
 
-VEC_VERSION := 0.1.9
-UNAME_S     := $(shell uname -s)
-UNAME_M     := $(shell uname -m)
-
-ifeq ($(UNAME_S)/$(UNAME_M),Darwin/arm64)
 VEC_PLATFORM  := darwin-arm64
 VEC_LIB_NAME  := vec0.dylib
 VEC_ASSET     := sqlite-vec-$(VEC_VERSION)-loadable-macos-aarch64.tar.gz
 VEC_SHA256    := 8282126333399ddfe98bbbcc7a1936e7252625aac49df056a98be602e46bfd29
 VEC_SHASUM    := shasum -a 256
 else ifeq ($(UNAME_S)/$(UNAME_M),Linux/x86_64)
+ENGINE      := llama-cpp
+SERVE_CHECK = $(LLAMA_SERVER)
+MODEL_MARKER := *.gguf
+
+# Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and does not fit.
+MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M
+
+REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
+FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
+SIZE_gemma-4-26b-a4b-it-Q4_K_M := 16.9 GB
+
+REPO_Qwen3.8-27B-Q4_K_M := unsloth/Qwen3.8-27B-GGUF
+FILE_Qwen3.8-27B-Q4_K_M := Qwen3.8-27B-UD-Q4_K_M.gguf
+SIZE_Qwen3.8-27B-Q4_K_M := 16.5 GB
+
 VEC_PLATFORM  := linux-x86_64
 VEC_LIB_NAME  := vec0.so
 VEC_ASSET     := sqlite-vec-$(VEC_VERSION)-loadable-linux-x86_64.tar.gz
@@ -32,41 +53,71 @@ VEC_SHA256    := b959baa1d8dc88861b1edb337b8587178cdcb12d60b4998f9d10b6a82052d5d
 VEC_SHASUM    := sha256sum
 endif
 
+LLAMA_CPP_TAG := v0.5.0
+LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
+LLAMA_SERVER  := $(LLAMA_CPP_DIR)/build/bin/llama-server
+# 89 is Ada, the RTX 4070.
+CUDA_ARCH     ?= 89
+
+# llama-server tuning for the desktop: RTX 4070 12 GB, Ryzen 7 7800X3D (8 cores), 32 GB RAM.
+# ponytail: every expert layer on the CPU is safe on 12 GB; lower LLAMA_N_CPU_MOE until VRAM is full for speed.
+LLAMA_N_CPU_MOE ?= 99
+LLAMA_CTX       ?= 32768
+LLAMA_KV_TYPE   ?= q8_0
+LLAMA_THREADS   ?= 8
+
 VEC_DIR     := vendor/sqlite-vec/$(VEC_PLATFORM)
 VEC_LIB     := $(VEC_DIR)/$(VEC_LIB_NAME)
 VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VERSION)/$(VEC_ASSET)
 
-# oMLX discovers models in the *direct* subdirectories of --model-dir, each holding
-# a config.json. Searching deeper would report models oMLX cannot load.
-PRESENT_NAMES = { find "$(MODEL_DIR)" -maxdepth 2 -name config.json 2>/dev/null || true; } \
-                | sed 's|/config.json$$||' | xargs -n1 basename 2>/dev/null | sort -u
+# Models live in the *direct* subdirectories of MODEL_DIR. Searching deeper would report
+# models the server cannot load.
+PRESENT_NAMES = { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
+                | xargs -n1 dirname 2>/dev/null | xargs -n1 basename 2>/dev/null | sort -u
 
-.PHONY: help setup deps check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev
+.PHONY: help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev
 
 help: ## Show this help
-	@echo "personal-assistant -- local inference setup (oMLX)"
+	@echo "personal-assistant -- local inference setup ($(ENGINE))"
 	@echo ""
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 	@echo ""
-	@echo "Variables:  MODEL_DIR=$(MODEL_DIR)  OMLX_PORT=$(OMLX_PORT)"
+	@echo "Variables:  MODEL_DIR=$(MODEL_DIR)  MODEL_PORT=$(MODEL_PORT)"
 
-setup: deps vec ## Install oMLX and sqlite-vec
+setup: deps vec ## Install the model server (oMLX or llama.cpp) and sqlite-vec
 	@echo ""
 	@echo "Setup complete. Next: make serve"
 
 check-platform:
-	@[ "$$(uname -s)" = "Darwin" ] && [ "$$(uname -m)" = "arm64" ] || { \
-	  echo "This setup is Apple Silicon only (found $$(uname -s)/$$(uname -m))."; \
+	@[ -n "$(ENGINE)" ] || { \
+	  echo "This setup supports Darwin/arm64 (oMLX) and Linux/x86_64 (llama.cpp), not $(UNAME_S)/$(UNAME_M)."; \
 	  exit 1; \
 	}
 
-deps: check-platform ## Install oMLX (with the grammar extra) and the HF CLI
+deps: check-platform ## Install the model server and the HF CLI
+	@$(MAKE) --no-print-directory deps-$(ENGINE)
+
+deps-omlx:
 	brew install hf
 	brew tap jundot/omlx https://github.com/jundot/omlx
 	brew install jundot/omlx/omlx
 	$$(brew --prefix omlx)/libexec/bin/pip install 'xgrammar==0.2.3' 'apache-tvm-ffi==0.1.11'
 	@$(MAKE) --no-print-directory check-grammar
+
+# Arch/CachyOS packages. nvcc lands in /opt/cuda/bin, which a fresh install has not put on PATH yet.
+deps-llama-cpp:
+	sudo pacman -S --needed base-devel cmake git cuda python-pipx
+	pipx install huggingface_hub
+	@$(MAKE) --no-print-directory $(LLAMA_SERVER)
+
+# Built from a pinned release tag: CUDA for this GPU only, llama-server only.
+$(LLAMA_SERVER):
+	@echo "==> llama.cpp $(LLAMA_CPP_TAG) with CUDA (arch $(CUDA_ARCH))"
+	@[ -d "$(LLAMA_CPP_DIR)" ] || git clone --depth 1 --branch $(LLAMA_CPP_TAG) https://github.com/ggml-org/llama.cpp $(LLAMA_CPP_DIR)
+	cmake -S $(LLAMA_CPP_DIR) -B $(LLAMA_CPP_DIR)/build -DCMAKE_BUILD_TYPE=Release \
+		-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH) -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc
+	cmake --build $(LLAMA_CPP_DIR)/build --target llama-server -j
 
 check-grammar: ## Check oMLX still has the grammar extra (ADR 0005)
 	@$$(brew --prefix omlx)/libexec/bin/python -c \
@@ -83,7 +134,7 @@ models: ## List models on disk and available to download
 	for n in $$present; do printf "  %-30s on disk\n" "$$n"; done; \
 	$(foreach m,$(MODELS_ALL),if ! printf '%s\n' $$present | grep -qx "$(m)"; then printf "  %-30s download %s\n" "$(m)" "$(SIZE_$(m))"; fi;)
 
-serve: choose check-grammar ## Serve MODEL_DIR on :8000 (asks what to fetch first time)
+serve: choose $(SERVE_CHECK) ## Serve the model on :8000 (asks what to fetch first time)
 	@$(MAKE) --no-print-directory run MODEL="$$(cat $(CHOICE_FILE))"
 
 choose:
@@ -119,25 +170,35 @@ run:
 	  else \
 	    echo "'$(MODEL)' is not in $(MODEL_DIR) and no download is known for it."; \
 	    echo "Known downloads: $(MODELS_ALL)"; \
-	    echo "oMLX loads each model from a direct subdirectory of $(MODEL_DIR)"; \
-	    echo "holding its config.json -- a model nested deeper will not be found."; \
+	    echo "The server loads each model from a direct subdirectory of $(MODEL_DIR)"; \
+	    echo "holding its $(MODEL_MARKER) -- a model nested deeper will not be found."; \
 	    echo "Run 'make forget-model' to pick again."; \
 	    exit 1; \
 	  fi; \
 	elif [ -d "$(MODEL_PATH)" ]; then \
 	  echo "==> resuming $(REPO_$(MODEL))"; \
-	  hf download "$(REPO_$(MODEL))" --local-dir "$(MODEL_PATH)"; \
+	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	else \
 	  echo "==> downloading $(REPO_$(MODEL))"; \
-	  hf download "$(REPO_$(MODEL))" --local-dir "$(MODEL_PATH)"; \
+	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	fi
-	@echo "==> omlx serve  model-dir=$(MODEL_DIR)  port=$(OMLX_PORT)"
+ifeq ($(ENGINE),omlx)
+	@echo "==> omlx serve  model-dir=$(MODEL_DIR)  port=$(MODEL_PORT)"
 	@echo "    every model in that directory is served; the client names one per request"
 	omlx serve \
 		--model-dir $(MODEL_DIR) \
-		--host 127.0.0.1 --port $(OMLX_PORT)
+		--host 127.0.0.1 --port $(MODEL_PORT)
+else
+	@echo "==> llama-server  model=$(MODEL)  port=$(MODEL_PORT)"
+	$(LLAMA_SERVER) \
+		-m "$$(find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' ! -name 'mmproj*' ! -name 'mtp*' | sort | head -1)" \
+		--host 127.0.0.1 --port $(MODEL_PORT) \
+		-ngl 99 --n-cpu-moe $(LLAMA_N_CPU_MOE) -fa on \
+		-ctk $(LLAMA_KV_TYPE) -ctv $(LLAMA_KV_TYPE) -c $(LLAMA_CTX) \
+		-t $(LLAMA_THREADS) --jinja
+endif
 
 else
 

@@ -2,12 +2,16 @@ package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.domain.context.Context
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.http.HttpHeaders
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.toEntity
 
 @Component
+@ConditionalOnProperty("inference.engine", havingValue = "omlx", matchIfMissing = true)
+@EnableConfigurationProperties(OmlxProperties::class)
 class OmlxModelGateway(
     private val properties: OmlxProperties,
     restClientBuilder: RestClient.Builder,

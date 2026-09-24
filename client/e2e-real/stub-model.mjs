@@ -1,4 +1,4 @@
-// Stands in for oMLX so the real-stack e2e runs without a model. Echoes the
+// Stands in for oMLX or llama-server so the real-stack e2e runs without a model. Echoes the
 // last user message, which shows the text crossed client, server and the
 // model port.
 import { createServer } from "node:http";
