@@ -12,4 +12,8 @@ Facts as prose with no subject was rejected: per-person erasure degrades to subs
 
 Duplicate subjects accumulate, and the debt grows with the store: the longer v0 runs, the more there is to merge when resolution does land, and merging is itself an inference over existing data. Recall about a person is incomplete whenever the user's own naming drifts. Both are **throwaway** under PER-9's labelling rule.
 
+## Amendment: the user may link two Relations (PER-8)
+
+What is refused is resolution the assistant performs. When the user asserts that two names are one person ("Al is my sister Alice"), the two Relations are linked. The link is an `asserted` Fact, so a wrong link is Superseded like any other. The assistant never proposes a link: asking "is Al the same person as Alice?" would be an Inference about a Relation, which the glossary does not allow. This leaves the duplicate-subject debt in place but gives the user a way to pay it down.
+
 `Erase Subject` must leave no dangling subject reference. This is where the closest comparables fail — mem0's `delete()` orphans graph nodes, and Graphiti invalidates edges rather than deleting them — so it is a test, not a note.

@@ -11,8 +11,16 @@ The assistant's primary mode: questioning, pushing back, and holding a thread wh
 _Avoid_: Chat, brainstorming, consultation
 
 **Session**:
-One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
+One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Only the user closes one; after a period without a Message from the user, the assistant processes it as if closed, and again after any later activity. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
 _Avoid_: Conversation, chat, thread
+
+**System Framing**:
+The standing instructions present in every turn of every Session: who the assistant is, how it spars, how it reads recalled records, and when it discloses the evidence behind an Inference.
+_Avoid_: System prompt, persona, instructions
+
+**Onboarding**:
+The user's first Session, in which the assistant says what it is, what it holds and what it cannot do, and invites the user to talk about themselves so Recall starts with a seed. It is an ordinary Session with added instructions, not an intake form: everything it learns enters as Facts extracted from the user's Messages.
+_Avoid_: Setup, intake, registration, profile
 
 **Context Assembly**:
 Choosing what the assistant knows at a given turn, and how it is worded. The same Fact included or omitted, attributed or stated plainly, changes what the assistant does with it.
@@ -23,7 +31,7 @@ _Avoid_: Prompt building, context window management, RAG
 Two surfaces onto one store. Neither of them is called "memory".
 
 **Recall**:
-What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only by extraction from a Message from the user, never by the user filing one directly. The user's verbs over it are Supersede, Erase and Suppress.
+What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only by extraction from a Message from the user, never by the user filing one directly. The user's verbs over it are Supersede, Correct, Erase and Suppress.
 _Avoid_: Memory, the memory store, long-term memory
 
 **Notebook**:
@@ -31,7 +39,7 @@ What the user opens and reads: a projection computed over the same Facts, never 
 _Avoid_: Knowledge base, wiki, vault, second brain, notes
 
 **Statement**:
-A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written once, when the Fact is extracted, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term.
+A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written when the Fact is extracted, rewritten only by Correct, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term.
 _Avoid_: Summary, paraphrase, rendering, description
 
 ### The model of the user
@@ -46,7 +54,7 @@ Who a Fact is about. The user, by default — or a Relation, when the Fact is ab
 _Avoid_: Third party, entity, person
 
 **Relation**:
-A person in the user's life, held as one of the durable parts and addressable in their own right, so that facts about them can be gathered, suppressed or erased together.
+A person in the user's life, held as one of the durable parts and addressable in their own right, so that facts about them can be gathered, suppressed or erased together. Two Relations are the same person only when the user says so; the assistant never proposes it.
 _Avoid_: Contact, third party, acquaintance
 
 **Provenance**:
@@ -78,11 +86,15 @@ One entry in a Lexicon. It is a Fact like any other, so a term whose meaning shi
 _Avoid_: Definition, keyword, tag
 
 **Intent**:
-What a session was _for_, as distinct from what was said in it. Only knowable at session close.
+What a session was _for_, as distinct from what was said in it. Computed when the session goes quiet and again when the user closes it; each computation replaces the last.
 
 **Calibration**:
 Exposing an inference so the user can correct it. _Passive_ annotates the reasoning inline and requests nothing; _active_ asks outright, and is reserved for irreversible acts. Silence is never confirmation — it leaves a Fact `inferred`.
 _Avoid_: Confirmation, validation, checking in
+
+**Read-back**:
+The assistant showing the user the Statements it extracted, so the user can correct misheard or garbled wording. It shows Statements, not a summary, and carries no Inference; agreement changes nothing.
+_Avoid_: Summary, recap, confirmation
 
 **Consolidation**:
 A background pass over completed sessions that forms inferences, as opposed to inferring inline during a conversation.
@@ -112,8 +124,12 @@ _Avoid_: Cloud fallback, remote inference, hybrid mode
 ### Memory operations
 
 **Supersede**:
-Replacing what is currently true about the user while retaining the history of what was true before.
-_Avoid_: Update, overwrite, correct
+Replacing what is currently true about the user while retaining the history of what was true before. For when the user's world changed; a record that was wrong from the start is Corrected instead.
+_Avoid_: Update, overwrite
+
+**Correct**:
+Rewriting a Statement that misrepresents the Message it came from, such as a misheard name, leaving its validity interval unchanged and keeping no copy of the wrong wording. Applies only when the user says the Statement is wrong about what they said; any other change is a Supersede.
+_Avoid_: Fix, edit, amend, rectify
 
 **Erase**:
 Destroying a memory and everything derived from it, so that the user is right to believe it is gone. Applied to a Relation it destroys what is held about that person, but never the user's own memories that merely mention them.

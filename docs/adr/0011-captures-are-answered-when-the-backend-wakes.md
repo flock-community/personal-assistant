@@ -42,3 +42,9 @@ A capture that arrives without a session joins a session that the server mints f
 - The client gains a list of sessions, because several can be open. That list is part of the replaceable client (ADR 0009). The session id in the contract is foundation.
 - A session that the user never closes stays open. Only the intent of the session depends on the close.
 - Hardware that stays awake is a recommendation for the user who wants the assistant to answer at once. It is not a requirement.
+
+## Amendment: close-time processing after 30 minutes of inactivity
+
+A session that the user leaves open never gets its intent and decisions computed, so nothing from it reaches recall. After 30 minutes without a Message from the user, the backend computes the close-time Facts of the session (ADR 0012). The session stays open, and the user can return to it. When the user sends another Message and the session is inactive again, or when the user closes it, the backend computes the close-time Facts again and they replace the earlier ones.
+
+This keeps the rejection of a timeout close in Considered options. The 30 minutes start processing; they do not end the session. A wrong result is replaced at the next computation, which removes most of the risk that the rejection names. The 30 minutes are a configuration value.
