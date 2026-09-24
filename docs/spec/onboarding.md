@@ -49,7 +49,7 @@ The asked items are the **must-haves**. While one is missing, it is an open ques
 4. **Read-back.** When the must-haves are covered, the assistant lists the Statements it extracted and asks the user to correct anything it got wrong.
 5. **Close.** The assistant suggests stopping. The user closes the Session (ADR 0011).
 
-**Length.** Soft target: about 8 user Messages or 15 minutes. After that the assistant opens no new topics, but it follows the user if the user continues. Both numbers are configuration values.
+**Length.** Soft target: about 8 user Messages or 15 minutes. After that the assistant opens no new topics, but it follows the user if the user continues. Both numbers are configuration values (`onboarding.user-messages`, `onboarding.minutes`), filled into the instructions with the Session's start time.
 
 ## Opening Message (draft)
 
@@ -83,7 +83,7 @@ Added to the System Framing for the Onboarding Session only.
 >
 > When the must-haves are covered, show the user the statements you recorded, as a list, and ask them to correct any that are wrong, such as a misheard name. Do not summarise and do not add anything that is not in the statements.
 >
-> Keep the session short. After about 8 user messages, open no new topics. Once the must-haves are covered and the user has seen the list, suggest stopping here and continuing next time.
+> This session started at {started}. Keep it short. After about {user messages} user messages or {minutes} minutes, open no new topics. Once the must-haves are covered and the user has seen the list, suggest stopping here and continuing next time.
 
 ## System Framing (draft)
 

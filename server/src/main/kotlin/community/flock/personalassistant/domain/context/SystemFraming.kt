@@ -5,6 +5,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+/** The soft length of an Onboarding Session (docs/spec/onboarding.md): after either, the assistant opens no new topics. */
+data class OnboardingLength(val userMessages: Int, val minutes: Int)
+
 /**
  * Part 1 of ADR 0012, loaded from repo resources. The caller passes it to [ContextAssembler]; the Onboarding
  * instructions are appended in the Onboarding Session (docs/spec/onboarding.md).
@@ -20,9 +23,15 @@ object SystemFraming {
     private val standing = resource("framing/system-framing.md").replace("{assistant name}", ASSISTANT_NAME).replace("{location}", LOCATION)
     private val onboardingInstructions = resource("framing/onboarding-instructions.md")
 
-    fun forSession(session: Session, now: Instant): String {
+    fun forSession(session: Session, now: Instant, length: OnboardingLength): String {
         val dated = standing.replace("{now}", clock.format(now.atZone(ZONE)))
-        return if (session.isOnboarding) dated + "\n" + onboardingInstructions else dated
+        if (!session.isOnboarding) return dated
+        val instructions =
+            onboardingInstructions
+                .replace("{started}", clock.format(session.openedAt.atZone(ZONE)))
+                .replace("{user messages}", length.userMessages.toString())
+                .replace("{minutes}", length.minutes.toString())
+        return dated + "\n" + instructions
     }
 
     private fun resource(path: String): String =

@@ -7,6 +7,7 @@ import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.domain.context.ActiveThread
 import community.flock.personalassistant.domain.context.Budget
 import community.flock.personalassistant.domain.context.ContextAssembler
+import community.flock.personalassistant.domain.context.OnboardingLength
 import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.context.SystemFraming
 import community.flock.personalassistant.domain.context.TokenCounter
@@ -43,6 +44,7 @@ class ReplyService(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val budget = Binder.get(environment).bind("context", Budget::class.java).get()
+    private val onboardingLength = Binder.get(environment).bind("onboarding", OnboardingLength::class.java).get()
 
     @Async
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
@@ -54,7 +56,7 @@ class ReplyService(
         // Parts 2 and 3's Lexicon arrive with PER-47 and PER-48; session state beyond the intent with PER-50.
         val context =
             ContextAssembler.assemble(
-                framing = SystemFraming.forSession(session, clock.instant()),
+                framing = SystemFraming.forSession(session, clock.instant(), onboardingLength),
                 preferences = emptyList(),
                 thread = thread?.let { ActiveThread(it.name, emptyList()) },
                 recalled = recalled,
