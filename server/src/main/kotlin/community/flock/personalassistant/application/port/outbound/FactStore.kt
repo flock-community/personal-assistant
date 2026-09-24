@@ -31,6 +31,12 @@ interface FactStore {
     /** Closes the interval of a current fact at [at]. The fact stays in history. Does nothing when the fact is already closed. */
     fun supersede(id: FactId, at: Instant)
 
+    /**
+     * Replaces the statement of the fact and its full-text entry; the old text is not kept (ADR 0014).
+     * Clears the embedding, which described the old text. Does nothing when the id is unknown.
+     */
+    fun correct(id: FactId, statement: String)
+
     /** Destroys the fact, its full-text index entry and its embedding. Does nothing when the id is unknown. */
     fun erase(id: FactId)
 }

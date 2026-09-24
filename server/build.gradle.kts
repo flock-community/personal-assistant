@@ -116,3 +116,29 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
         if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' or 'make dev' from the repo root")
     }
 }
+
+// The extraction evaluation (ADR 0012, ADR 0014): runs recorded conversations against the real model. Not part of 'check'.
+val eval: SourceSet by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations[eval.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
+configurations[eval.runtimeOnlyConfigurationName].extendsFrom(configurations.testRuntimeOnly.get())
+
+tasks.register<Test>("eval") {
+    description = "Runs the extraction evaluation against the model 'make serve' serves. -Peval.runs=N, -Peval.case=<name part>."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    val evalDbFile = layout.buildDirectory.file("eval-db/personal-assistant.sqlite").get().asFile
+    systemProperty("personal-assistant.db-path", evalDbFile.absolutePath)
+    systemProperty("eval.runs", providers.gradleProperty("eval.runs").getOrElse("5"))
+    systemProperty("eval.case", providers.gradleProperty("eval.case").getOrElse(""))
+    file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
+        evalDbFile.parentFile.mkdirs()
+    }
+}

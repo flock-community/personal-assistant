@@ -175,6 +175,17 @@ class SqliteFactStoreTest : FunSpec() {
             store.searchByKeyword("? - !", limit = 10).shouldBeEmpty()
         }
 
+        test("correct rewrites the statement and its full-text entry, and keeps the validity interval") {
+            val misheard = fact(statement = "I start at Akme", embedding = floatArrayOf(1f, 0f, 0f))
+            store.save(misheard)
+
+            store.correct(misheard.id, "I start at Acme")
+
+            store.findById(misheard.id) shouldBe misheard.copy(statement = "I start at Acme", embedding = null)
+            store.searchByKeyword("Acme", limit = 10).map { it.id } shouldBe listOf(misheard.id)
+            ftsIndexContains("akme") shouldBe false
+        }
+
         test("erase removes the fact, its fts entry, and it no longer appears in search") {
             val saved = fact(statement = "The user prefers dark mode")
             store.save(saved)

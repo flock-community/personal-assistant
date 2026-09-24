@@ -1,0 +1,121 @@
+package community.flock.personalassistant.eval
+
+import community.flock.personalassistant.application.port.outbound.FactStore
+import community.flock.personalassistant.application.port.outbound.SessionRepository
+import community.flock.personalassistant.application.service.ReplyService
+import community.flock.personalassistant.domain.model.Fact
+import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.Session
+import community.flock.personalassistant.domain.model.SessionId
+import community.flock.personalassistant.domain.model.UserMessage
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.extensions.spring.SpringExtension
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.test.util.AopTestUtils
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.kotlinModule
+import tools.jackson.module.kotlin.readValue
+import java.io.File
+import java.time.Instant
+
+/**
+ * A recorded conversation and what the store must hold after it. Each pattern is a case-insensitive regex over Statements.
+ * [current]: each matches a current Fact. [closed]: each matches a superseded Fact. [absent]: none matches any Fact.
+ * [apart]: no single Fact matches both patterns of a pair, so two things were not merged. [maxFacts]: at most this many Facts.
+ */
+data class EvalCase(
+    val name: String,
+    val turns: List<List<String>>,
+    val current: List<String> = emptyList(),
+    val closed: List<String> = emptyList(),
+    val absent: List<String> = emptyList(),
+    val apart: List<List<String>> = emptyList(),
+    val maxFacts: Int? = null,
+)
+
+private data class Check(val name: String, val passed: Boolean)
+
+private data class Run(val facts: List<Fact>, val checks: List<Check>)
+
+/**
+ * Runs each case of extraction-cases.json against the real model, on an empty store each time, and reports how often
+ * each check passed (ADR 0012, ADR 0014). It measures; it does not fail on a low score. Run with `./gradlew eval`.
+ */
+@SpringBootTest
+class ExtractionEvaluation : FunSpec() {
+    @Autowired
+    private lateinit var sessions: SessionRepository
+
+    @Autowired
+    private lateinit var facts: FactStore
+
+    @Autowired
+    private lateinit var replyService: ReplyService
+
+    @Autowired
+    private lateinit var jdbcClient: JdbcClient
+
+    init {
+        extensions(SpringExtension())
+
+        test("extraction evaluation") {
+            val runs = System.getProperty("eval.runs", "5").toInt()
+            val only = System.getProperty("eval.case")?.takeIf { it.isNotBlank() }
+            val cases =
+                JsonMapper.builder().addModule(kotlinModule()).build()
+                    .readValue<List<EvalCase>>(checkNotNull(javaClass.classLoader.getResourceAsStream("extraction-cases.json")))
+                    .filter { only == null || it.name.contains(only, ignoreCase = true) }
+            // The proxy runs replyTo asynchronously; the target runs Recall, reply and Extraction before it returns.
+            val service = AopTestUtils.getTargetObject<ReplyService>(replyService)
+
+            val report = render(cases.map { case -> case to List(runs) { run(case, service) } }, runs)
+            println(report)
+            File("build/reports/eval/extraction.md").apply { parentFile.mkdirs() }.writeText(report)
+        }
+    }
+
+    private fun run(case: EvalCase, service: ReplyService): Run {
+        clearStore()
+        val start = Instant.parse("2026-09-01T08:00:00Z")
+        val sessionId = sessions.open(Session(SessionId.mint(), start, null, emptyList()))
+        case.turns.forEachIndexed { turn, texts ->
+            val batch = texts.mapIndexed { index, text -> UserMessage(MessageId.mint(), start.plusSeconds(turn * 600L + index * 10L), text) }
+            service.replyTo(sessionId, sessions.append(sessionId, batch))
+        }
+        val stored = facts.findByMessages(checkNotNull(sessions.find(sessionId)).messages.map { it.id })
+        return Run(stored, checks(case, stored))
+    }
+
+    private fun checks(case: EvalCase, stored: List<Fact>): List<Check> {
+        fun matches(pattern: String, fact: Fact) = Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(fact.statement)
+        val current = stored.filter { it.validTo == null }
+        val closed = stored.filter { it.validTo != null }
+        return case.current.map { p -> Check("current /$p/", current.any { matches(p, it) }) } +
+            case.closed.map { p -> Check("closed /$p/", closed.any { matches(p, it) }) } +
+            case.absent.map { p -> Check("absent /$p/", stored.none { matches(p, it) }) } +
+            case.apart.map { (a, b) -> Check("apart /$a/ /$b/", stored.none { matches(a, it) && matches(b, it) }) } +
+            listOfNotNull(case.maxFacts?.let { Check("at most $it facts", stored.size <= it) }) +
+            Check("first person", stored.none { matches("""\bthe user\b|\bde gebruiker\b""", it) })
+    }
+
+    private fun render(results: List<Pair<EvalCase, List<Run>>>, runs: Int) =
+        buildString {
+            append("# Extraction evaluation\n\n$runs runs per case, each on an empty store.\n")
+            for ((case, caseRuns) in results) {
+                append("\n## ${case.name}\n\n| Check | Passed |\n|---|---|\n")
+                caseRuns.first().checks.indices.forEach { index ->
+                    append("| ${caseRuns.first().checks[index].name} | ${caseRuns.count { it.checks[index].passed }}/$runs |\n")
+                }
+                caseRuns.withIndex().filter { (_, run) -> run.checks.any { !it.passed } }.forEach { (index, run) ->
+                    append("\nRun ${index + 1} failed ${run.checks.filter { !it.passed }.joinToString { it.name }}. Facts:\n")
+                    run.facts.forEach { append("- ${it.statement}${if (it.validTo != null) " (closed)" else ""}\n") }
+                }
+            }
+        }
+
+    private fun clearStore() {
+        listOf("messages", "sessions", "facts", "facts_fts", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }
+    }
+}

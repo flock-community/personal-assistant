@@ -1,0 +1,53 @@
+[
+  {
+    "name": "correct, then supersede part of a Statement",
+    "turns": [
+      ["I started a new job at Akme in Utrecht last week, and I bike there every day."],
+      ["Small fix: the company is Acme, with a c, not a k."],
+      ["Update: since yesterday I take the train to work instead of the bike."]
+    ],
+    "current": ["Acme", "train"],
+    "closed": ["bike"],
+    "absent": ["Akme"],
+    "apart": [["started", "bike|train"]]
+  },
+  {
+    "name": "one Message that states three things",
+    "turns": [["My sister Anouk lives in Lisbon and she has two kids."]],
+    "current": ["sister", "Lisbon", "kids|children"],
+    "apart": [["Lisbon", "kids|children"], ["sister", "Lisbon"]]
+  },
+  {
+    "name": "a move is a Supersede",
+    "turns": [["I live in Amsterdam."], ["We moved to Utrecht last month."]],
+    "current": ["Utrecht"],
+    "closed": ["Amsterdam"]
+  },
+  {
+    "name": "a misheard name is a Correct",
+    "turns": [["My manager is Pieter Janssen."], ["No, Jansen with one s."]],
+    "current": ["Jansen"],
+    "absent": ["Janssen"]
+  },
+  {
+    "name": "a changed habit is a Supersede, not a Correct",
+    "turns": [["I run 5k every Saturday."], ["I switched to 10k runs this month."]],
+    "current": ["10k"],
+    "closed": ["5k"]
+  },
+  {
+    "name": "stopping a habit closes it",
+    "turns": [["I bike to work every day."], ["I stopped biking to work, my knee hurts."]],
+    "closed": ["every day"]
+  },
+  {
+    "name": "a question states nothing",
+    "turns": [["What should I cook tonight?"]],
+    "maxFacts": 0
+  },
+  {
+    "name": "Dutch stays Dutch",
+    "turns": [["Ik werk sinds maart bij de gemeente Utrecht."]],
+    "current": ["\\bik\\b.*gemeente Utrecht"]
+  }
+]
