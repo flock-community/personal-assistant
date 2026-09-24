@@ -1,5 +1,6 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.UserMessage
@@ -7,6 +8,11 @@ import community.flock.personalassistant.domain.model.UserMessage
 data class ChatCompletionRequest(
     val model: String,
     val messages: List<ChatMessage>,
+    @param:JsonProperty("chat_template_kwargs") val chatTemplateKwargs: ChatTemplateKwargs,
+)
+
+data class ChatTemplateKwargs(
+    @param:JsonProperty("enable_thinking") val enableThinking: Boolean,
 )
 
 data class ChatMessage(
