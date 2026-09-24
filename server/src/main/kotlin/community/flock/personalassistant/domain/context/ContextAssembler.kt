@@ -10,7 +10,7 @@ fun interface TokenCounter {
     fun count(text: String): Int
 }
 
-/** ADR 0012 budgets in tokens. Parts 1 to 4 and 6 have fixed caps; part 5 gets what the window has left. */
+/** Context Assembly budgets in tokens (docs/spec/context-assembly.md). Parts 1 to 4 and 6 have fixed caps; part 5 gets what the window has left. */
 data class Budget(
     val window: Int,
     val reply: Int,
