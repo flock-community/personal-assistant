@@ -4,7 +4,8 @@ import type { RecalledFact } from "../capture/port";
 import { CatGlyph, CatMedallion, ColdOpenScene } from "./Cat";
 import { Markdown } from "./Markdown";
 import { Plate } from "./Plate";
-import { Windmill } from "./Mykonos";
+import { ReplyStage } from "./ReplyStage";
+import type { Phase } from "./choreography";
 import type { BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
 import type { Posture } from "./posture";
@@ -63,11 +64,14 @@ export function Reply({
   message,
   answered,
   posture,
+  departed = false,
 }: {
   family: Family;
   message: LocalMessage;
   answered: LocalMessage[];
   posture: Posture;
+  /** The cat has left this reply's medallion for the strip (Mykonos only). */
+  departed?: boolean;
 }) {
   const re = answered.map((utterance) => formatClock(utterance.authoredAt)).join(", ");
   const text = (
@@ -107,7 +111,7 @@ export function Reply({
 
   return (
     <div className="flex items-start gap-3">
-      <CatMedallion posture={posture} />
+      <CatMedallion posture={posture} empty={departed} />
       <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-1">
         <div className="max-w-full rounded-[1.25rem] border-2 border-line bg-panel px-4 py-3 text-ink">{text}</div>
         {(re || facts.length > 0) && (
@@ -223,11 +227,17 @@ export function ColdOpen({
  * Stays mounted so screen readers announce the text once when it appears.
  * The indicator renders in the position the reply takes. Empty, it is absolute
  * so the transcript's flex gap skips it.
+ *
+ * Mykonos shows the reply choreography (ReplyStage) and keys on its phase
+ * rather than on `active`: the reply is held until the cat is home, so the
+ * assistant is still "replying" for the length of the return trip. The text
+ * never changes between phases, so the live region announces once.
  */
-export function ReplyIndicator({ family, active }: { family: Family; active: boolean }) {
+export function ReplyIndicator({ family, active, phase }: { family: Family; active: boolean; phase: Phase }) {
+  const shown = family === "terminal" ? active : phase !== "home";
   return (
     <div role="status" className="flex items-center empty:absolute">
-      {active && (
+      {shown && (
         <>
           <span className="sr-only">Assistant is replying</span>
           {family === "terminal" ? (
@@ -236,7 +246,7 @@ export function ReplyIndicator({ family, active }: { family: Family; active: boo
               <span className="cursor-blink ml-1 inline-block h-[1.1em] w-[0.6em] translate-y-[0.2em] bg-muted" />
             </p>
           ) : (
-            <Windmill className="h-20 w-20" />
+            phase !== "home" && <ReplyStage phase={phase} />
           )}
         </>
       )}

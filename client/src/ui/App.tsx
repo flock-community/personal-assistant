@@ -4,7 +4,6 @@ import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { BackendRejected, Unreachable, type SessionId } from "../capture/port";
 import { Composer } from "./Composer";
-import { DevControls } from "./DevControls";
 import { Header, type BackendStatus } from "./Header";
 import { Markdown } from "./Markdown";
 import { Vine } from "./Mykonos";
@@ -13,8 +12,55 @@ import { derivePosture } from "./posture";
 import { loadTheme, saveTheme, themeFamily, type Theme } from "./theme";
 import { ColdOpen, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
+import { useReplyChoreography } from "./useReplyChoreography";
+import { CELL } from "./CatSprites";
+import { LAND_OVERHANG, RING } from "./ReplyStage";
 
 const POLL_INTERVAL_MS = 3000;
+
+type CatSource = "reply" | "header";
+
+type DevWindow = Window & { __seedLongSession?: () => void };
+
+/**
+ * The medallion the reply choreography's cat jumps out of: the last reply's
+ * if at least its centre is inside the transcript's visible area, otherwise
+ * the header's.
+ */
+function departureMedallion(transcript: HTMLElement): { kind: CatSource; element: Element | null } {
+  const replies = transcript.querySelectorAll("[data-cat-medallion]");
+  const last = replies[replies.length - 1];
+  if (last) {
+    const box = transcript.getBoundingClientRect();
+    const icon = last.getBoundingClientRect();
+    const middle = icon.top + icon.height / 2;
+    if (middle > box.top && middle < box.bottom) return { kind: "reply", element: last };
+  }
+  return { kind: "header", element: document.querySelector("header [data-cat-medallion]") };
+}
+
+/** Where the cat falls from and lands, decided once per departure. */
+interface CatPlacement {
+  ring: { left: number; top: number };
+  cellLeft: number;
+  land: { x: number; y: number };
+}
+
+function placeCat(strip: DOMRect, medallion: DOMRect | undefined): CatPlacement {
+  // With no medallion to leave, the cat drops in from above the strip.
+  const ring = medallion ?? { left: strip.left, top: strip.top - 160 };
+  // The landing spot: straight below the ring (the cat drops, it is not
+  // thrown), on the strip's floor. The strip carries on from there.
+  const ringX = ring.left + RING / 2 - strip.left - CELL.width / 2;
+  const cellLeft = Math.min(Math.max(ringX, -LAND_OVERHANG), strip.width - CELL.width);
+  const landX = strip.left + cellLeft + CELL.width / 2;
+  const landY = strip.bottom - CELL.height / 2;
+  return {
+    ring: { left: ring.left, top: ring.top },
+    cellLeft,
+    land: { x: landX - (ring.left + RING / 2), y: landY - (ring.top + RING / 2) },
+  };
+}
 
 /** Replaceable (ADR 0009): the surface over the capture buffer. */
 export function App() {
@@ -46,10 +92,51 @@ export function App() {
     saveTheme(theme);
   }, [theme]);
 
+  const family = themeFamily(theme);
+  // The reply indicator is the cat leaving its medallion for the windmill
+  // (choreography.ts). Replies it has not carried home yet are not rendered.
+  const { phase, visible } = useReplyChoreography({
+    active: replyInProgress(messages, backend),
+    messages,
+    enabled: family === "mykonos",
+  });
+
+  // Re-pins on the stage's mount and collapse as well as on new items.
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
-  }, [messages, theme]);
+  }, [visible, phase, theme]);
+
+  // Which medallion the cat leaves: the last reply's, when it is on screen,
+  // otherwise the header's (a long reply has scrolled it away, or there is
+  // no reply yet). Decided once per departure, after the pin above so it
+  // sees the final scroll, and before paint so the fall starts in place.
+  // The open Notebook unmounts the strip: then the decision waits until the
+  // strip is back, and a strip remounted mid-trip gets the same placement.
+  const [catSource, setCatSource] = useState<CatSource>("reply");
+  const placement = useRef<CatPlacement | undefined>(undefined);
+  const notebookOpen = notebook !== undefined;
+  useLayoutEffect(() => {
+    if (phase === "home") {
+      placement.current = undefined;
+      return;
+    }
+    const stage = document.querySelector<HTMLElement>("[data-reply-stage]");
+    const drop = document.querySelector<HTMLElement>("[data-cat-drop]");
+    const transcript = transcriptRef.current;
+    if (!stage || !drop || !transcript) return;
+    if (!placement.current) {
+      const source = departureMedallion(transcript);
+      setCatSource(source.kind);
+      placement.current = placeCat(stage.getBoundingClientRect(), source.element?.getBoundingClientRect());
+    }
+    const { ring, cellLeft, land } = placement.current;
+    drop.style.left = `${ring.left}px`;
+    drop.style.top = `${ring.top}px`;
+    stage.style.setProperty("--x-land", `${cellLeft}px`);
+    drop.style.setProperty("--land-x", `${land.x}px`);
+    drop.style.setProperty("--land-y", `${land.y}px`);
+  }, [phase, notebookOpen]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;
@@ -199,6 +286,11 @@ export function App() {
     }
     setBufferFull(false);
 
+    // Sending brings the transcript back to the bottom, even from far up,
+    // so the new utterance and the reply choreography under it are in view.
+    // The pin itself is the layout effect on `visible`, which now follows.
+    followTranscript.current = true;
+
     // The honesty condition on Send: PENDING appears on the utterance as
     // soon as it is written, set here before the drain below resolves, and
     // it is never suppressed or delayed.
@@ -242,9 +334,9 @@ export function App() {
     }
   }
 
-  // Dev-only: produces a long enough session for the stage to overflow and
-  // show a scrollbar, so the scrollbar theme can be checked without typing
-  // dozens of real captures by hand.
+  // Dev-only, no UI: produces a long enough session for the stage to
+  // overflow, so e2e/ can check scrolling without typing dozens of real
+  // captures. Exposed as window.__seedLongSession in dev builds only.
   function seedLongSession() {
     const now = Date.now();
     const seeded: LocalMessage[] = Array.from({ length: 18 }, (_, i) => {
@@ -264,6 +356,7 @@ export function App() {
     });
     setMessages((current) => [...current, ...seeded]);
   }
+  if (import.meta.env.DEV) (window as DevWindow).__seedLongSession = seedLongSession;
 
   // Scale and posture are both pure functions of layout booleans:
   // sessionHasUtterances drives scale (large only at the true cold open),
@@ -273,13 +366,17 @@ export function App() {
   const sessionHasUtterances = messages.length > 0;
   const isColdOpen = !sessionHasUtterances;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
-  const family = themeFamily(theme);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
   const firstMessage = messages[0];
   const sessionTitle = firstMessage
     ? `${thread ?? "Session"} ${formatClock(firstMessage.authoredAt)}`
     : "New session";
   const byId = new Map(messages.map((message) => [message.messageId, message]));
+  // While the cat is out on the strip it is missing from the last reply's
+  // medallion, which is where it jumped out. It lands in the new reply's.
+  const lastReply = [...visible].reverse().find((message) => message.role === "assistant");
+  const catAway = phase !== "home";
+  const departedReplyId = catAway && catSource === "reply" ? lastReply?.messageId : undefined;
 
   const sessionsPanel = (className: string) => (
     <SessionsPanel
@@ -303,6 +400,7 @@ export function App() {
         title={sessionTitle}
         posture={posture}
         showCat={!isColdOpen && family === "mykonos"}
+        catAway={catAway && catSource === "header"}
         backend={backend}
         pendingCount={pendingCount}
         theme={theme}
@@ -361,7 +459,7 @@ export function App() {
                 family === "terminal" ? "gap-3" : "gap-5 pr-10 md:pr-4 md:pl-6"
               }`}
             >
-              {messages.map((message) =>
+              {visible.map((message) =>
                 message.role === "assistant" ? (
                   <Reply
                     key={message.messageId}
@@ -369,12 +467,13 @@ export function App() {
                     message={message}
                     posture={posture}
                     answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
+                    departed={message.messageId === departedReplyId}
                   />
                 ) : (
                   <Utterance key={message.messageId} family={family} message={message} />
                 ),
               )}
-              <ReplyIndicator family={family} active={replyInProgress(messages, backend)} />
+              <ReplyIndicator family={family} active={replyInProgress(messages, backend)} phase={phase} />
             </div>
           )}
         </main>
@@ -397,7 +496,6 @@ export function App() {
         )}
       </div>
       <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
-      {import.meta.env.DEV && <DevControls onSeedLongSession={seedLongSession} />}
     </div>
   );
 }

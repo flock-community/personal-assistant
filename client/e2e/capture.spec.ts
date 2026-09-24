@@ -18,8 +18,13 @@ async function hideAndShow(page: Page) {
   }
 }
 
+async function replyDelay(page: Page, ms: number) {
+  await page.request.post(`/__dev/backend/reply-delay/${ms}`);
+}
+
 test.afterEach(async ({ page }) => {
   await backend(page, "reachable");
+  await replyDelay(page, 1500);
 });
 
 test("a capture is stored and answered once", async ({ page }) => {
@@ -27,7 +32,8 @@ test("a capture is stored and answered once", async ({ page }) => {
   await send(page, "walk the dog");
 
   await expect(page.getByText("walk the dog")).toBeVisible();
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
   await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
 });
 
@@ -64,7 +70,8 @@ test("after a reload, shows a leftover capture as pending and sends it", async (
   await page.reload();
 
   await expect(page.getByText("left behind")).toBeVisible();
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
 });
 
 test("keeps the text in the field when the buffer is full", async ({ page }) => {
@@ -103,8 +110,65 @@ test("shows the assistant is replying until the reply renders", async ({ page })
 
   const indicator = page.getByRole("status").filter({ hasText: "Assistant is replying" });
   await expect(indicator).toBeVisible();
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  // A reply this quick may land before the cat sits, so no phase is asserted here.
+  await expect(page.locator("[data-reply-stage]")).toBeVisible();
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
   await expect(indicator).toHaveCount(0);
+  await expect(page.locator("[data-reply-stage]")).toHaveCount(0);
+});
+
+test("holds the reply until the cat is back in its medallion", async ({ page }) => {
+  await page.goto("/");
+  await replyDelay(page, 6000);
+  await send(page, "take your time");
+
+  const stage = page.locator("[data-reply-stage]");
+  await expect(stage).toHaveAttribute("data-phase", "watching", { timeout: 5000 });
+  await expect(page.getByText("Stored.")).toHaveCount(0);
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
+  await expect(stage).toHaveCount(0);
+});
+
+test("a cat that left while the Notebook was open is placed on the strip once the Notebook closes", async ({ page }) => {
+  await page.goto("/");
+  await replyDelay(page, 6000);
+  const notebook = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Notebook" });
+  await notebook.click();
+  await expect(page.getByRole("article", { name: "Notebook" })).toBeVisible();
+  const stored = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
+  await send(page, "while reading");
+  await stored;
+  await expect(page.getByText(/\d+ pending/)).toHaveCount(0);
+
+  await notebook.click();
+  const stage = page.locator("[data-reply-stage]");
+  await expect(stage).toHaveCount(1);
+  expect(await stage.evaluate((element) => element.style.getPropertyValue("--x-land"))).not.toBe("");
+  expect(await page.locator("[data-cat-drop]").evaluate((element) => element.style.getPropertyValue("--land-y"))).not.toBe("");
+});
+
+test("under reduced motion the cat is drawn already watching and holds nothing", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await send(page, "keep still");
+
+  const stage = page.locator("[data-reply-stage]");
+  await expect(stage).toHaveAttribute("data-phase", "watching");
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
+  await expect(stage).toHaveCount(0);
+});
+
+test("Terminal keeps its caret and draws no stage", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("theme", "terminal-mocha"));
+  await page.goto("/");
+  await send(page, "plain text please");
+
+  await expect(page.getByRole("status").locator("p", { hasText: "replying" })).toBeVisible();
+  await expect(page.locator("[data-reply-stage]")).toHaveCount(0);
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
 });
 
 test("the reply shows the facts it recalled behind an info dot", async ({ page }) => {
@@ -117,7 +181,7 @@ test("the reply shows the facts it recalled behind an info dot", async ({ page }
   });
   await page.goto("/");
   await send(page, "e-bike?");
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
 
   const dot = page.getByRole("button", { name: "Used 1 earlier fact" });
   await expect(page.getByText("The user works at Akme.")).toBeHidden();
@@ -126,4 +190,21 @@ test("the reply shows the facts it recalled behind an info dot", async ({ page }
   await expect(page.getByRole("list", { name: "Earlier facts used" }).getByText("2026-09-18 · The user works at Akme.")).toBeVisible();
   await dot.click();
   await expect(page.getByText("The user works at Akme.")).toBeHidden();
+});
+
+test("sending from far up the transcript scrolls down to the new message and the cat", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto("/");
+  // The seed goes in after the Session is open, whose messages would replace it.
+  await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+  await page.waitForFunction(() => "__seedLongSession" in window);
+  await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
+  await page.getByRole("main").evaluate((main) => main.scrollTo(0, 0));
+  await expect(page.getByText("Dev seed message 1,")).toBeInViewport();
+
+  await replyDelay(page, 6000);
+  await send(page, "back down here");
+
+  await expect(page.getByText("back down here")).toBeInViewport();
+  await expect(page.locator("[data-reply-stage]")).toBeInViewport();
 });

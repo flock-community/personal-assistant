@@ -31,6 +31,8 @@ export interface Store {
   sessionIdByGroupRef: Map<string, string>;
   storedMessageIds: Set<string>;
   nextSessionSeq: number;
+  /** Adjustable over POST /__dev/backend/reply-delay/<ms>, so the reply choreography can be watched at length. */
+  replyDelayMs: number;
 }
 
 export function createStore(): Store {
@@ -39,6 +41,7 @@ export function createStore(): Store {
     sessionIdByGroupRef: new Map(),
     storedMessageIds: new Set(),
     nextSessionSeq: 1,
+    replyDelayMs: REPLY_DELAY_MS,
   };
 }
 
@@ -190,7 +193,7 @@ function scheduleReply(store: Store, sessionId: string, answers: string[]): void
     session.messages.push(reply);
     session.messages.sort(byAuthoredAt);
     log({ event: "reply", sessionId, answers: answers.length });
-  }, REPLY_DELAY_MS);
+  }, store.replyDelayMs);
 }
 
 function log(fields: Record<string, unknown>): void {
@@ -272,6 +275,13 @@ export function fakeBackend(): Plugin {
           asleep = false;
           log({ method, path: url });
           sendJson(res, 200, { asleep });
+          return;
+        }
+        const delayMatch = /^\/__dev\/backend\/reply-delay\/(\d+)$/.exec(url);
+        if (method === "POST" && delayMatch?.[1] !== undefined) {
+          store.replyDelayMs = Number(delayMatch[1]);
+          log({ method, path: url, replyDelayMs: store.replyDelayMs });
+          sendJson(res, 200, { replyDelayMs: store.replyDelayMs });
           return;
         }
 
