@@ -102,6 +102,20 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
     }
 
     @Transactional
+    override fun correct(id: FactId, statement: String) {
+        val updated =
+            jdbcClient.sql("UPDATE facts SET statement = :statement, embedding = NULL WHERE id = :id")
+                .param("id", id.value.toString())
+                .param("statement", statement)
+                .update()
+        if (updated == 0) return
+        jdbcClient.sql("UPDATE facts_fts SET statement = :statement WHERE id = :id")
+            .param("id", id.value.toString())
+            .param("statement", statement)
+            .update()
+    }
+
+    @Transactional
     override fun erase(id: FactId) {
         jdbcClient.sql("DELETE FROM facts WHERE id = :id").param("id", id.value.toString()).update()
         jdbcClient.sql("DELETE FROM facts_fts WHERE id = :id").param("id", id.value.toString()).update()

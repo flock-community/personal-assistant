@@ -11,7 +11,9 @@ import community.flock.personalassistant.domain.context.OnboardingLength
 import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.context.SystemFraming
 import community.flock.personalassistant.domain.context.TokenCounter
+import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionPrompts
+import community.flock.personalassistant.domain.extraction.plan
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
@@ -53,10 +55,11 @@ class ReplyService(
 
     @Async
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
-        val session = extract(sessions.find(sessionId) ?: return, batch)
+        val session = sessions.find(sessionId) ?: return
         val thread = session.threadId?.let(threads::find)
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
-        val recalled = recall(ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens), batch)
+        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens)
+        val recalled = recall(verbatimTurns, batch)
 
         // Parts 2 and 3's Lexicon arrive with PER-47 and PER-48; session state beyond the intent with PER-50.
         val context =
@@ -98,47 +101,62 @@ class ReplyService(
             Duration.between(started, reply.authoredAt).toMillis(),
         )
         sessions.append(sessionId, listOf(reply))
+
+        val knownFacts = (recalled + currentFactsOf(verbatimTurns)).distinctBy { it.id }
+        extract(session, ExtractionPrompts.build(context, text, batch, threads.all(), thread, knownFacts), batch)
     }
 
-    /** Writes Facts from each Message, supersedes the Facts they contradict, and updates the Thread and intent. */
-    private fun extract(session: Session, batch: List<UserMessage>): Session {
-        var threadId = session.threadId
-        var intent = session.intent
-        for (message in batch) {
-            val known = threads.all()
-            val active = known.find { it.id == threadId }
-            val current = active?.let { facts.findCurrentByThread(it.id, THREAD_FACT_LIMIT) }.orEmpty()
-            val reply =
-                try {
-                    model.extract(ExtractionPrompts.build(message, known, active, current))
-                } catch (e: RuntimeException) {
-                    // Only the type: the message can carry model output, and logs hold no Personal Data.
-                    log.warn("Extraction failed for message {}: {}", message.id.value, e.javaClass.name)
-                    continue
-                }
-
-            val thread = threadNamed(reply.thread, known) ?: active
-            threadId = thread?.id
-            intent = reply.intent.ifBlank { intent }
-            reply.supersedes.mapNotNull(current::getOrNull).forEach { facts.supersede(it.id, message.authoredAt) }
-            reply.statements.filter { it.isNotBlank() }.forEach { statement ->
-                facts.save(
-                    Fact(
-                        id = FactId.mint(),
-                        statement = statement.trim(),
-                        subject = Subject.User,
-                        provenance = Provenance.ASSERTED,
-                        validFrom = message.authoredAt,
-                        validTo = null,
-                        threadId = threadId,
-                        messageId = message.id,
-                        embedding = null,
-                    ),
-                )
+    /**
+     * The Extraction turn after the reply (ADR 0015): writes the Facts the batch states, supersedes and corrects
+     * the known Facts the prompt listed, and updates the Thread and intent of the Session.
+     */
+    private fun extract(session: Session, prompt: ExtractionPrompt, batch: List<UserMessage>) {
+        val started = Instant.now()
+        val answer =
+            try {
+                model.extract(prompt)
+            } catch (e: RuntimeException) {
+                // Only the type: the message can carry model output, and logs hold no Personal Data.
+                log.warn("Extraction failed for session {} batch {}: {}", session.id.value, batch.map { it.id.value }, e.javaClass.name)
+                return
             }
+
+        val active = session.threadId?.let(threads::find)
+        val thread = threadNamed(answer.thread, threads.all()) ?: active
+        val plan = answer.plan(batch, prompt.knownFacts)
+        // One close time for the batch: the Supersede does not name the Message that caused it. Throwaway.
+        val closedAt = batch.maxOf { it.authoredAt }
+        plan.supersede.forEach { facts.supersede(it.id, closedAt) }
+        plan.correct.forEach { (fact, statement) -> facts.correct(fact.id, statement) }
+        plan.save.forEach { (message, statement) ->
+            facts.save(
+                Fact(
+                    id = FactId.mint(),
+                    statement = statement,
+                    subject = Subject.User,
+                    provenance = Provenance.ASSERTED,
+                    validFrom = message.authoredAt,
+                    validTo = null,
+                    threadId = thread?.id,
+                    messageId = message.id,
+                    embedding = null,
+                ),
+            )
         }
-        return sessions.update(session.id) { it.copy(threadId = threadId, intent = intent) } ?: session
+        sessions.update(session.id) { it.copy(threadId = thread?.id, intent = answer.intent.ifBlank { it.intent }) }
+        log.debug(
+            "extracted session={} saved={} superseded={} corrected={} tookMs={}",
+            session.id.value,
+            plan.save.size,
+            plan.supersede.size,
+            plan.correct.size,
+            Duration.between(started, Instant.now()).toMillis(),
+        )
     }
+
+    /** The current Facts from the user's Messages in part 5. Recall leaves them out, but Extraction may supersede or correct them. */
+    private fun currentFactsOf(verbatimTurns: List<Message>): List<Fact> =
+        facts.findByMessages(verbatimTurns.filterIsInstance<UserMessage>().map { it.id }).filter { it.validTo == null }
 
     private fun threadNamed(name: String, known: List<Thread>): Thread? {
         val trimmed = name.trim().ifEmpty { return null }
@@ -159,9 +177,5 @@ class ReplyService(
         val query = (earlierUserTurns + batch).joinToString("\n") { it.text }
         return facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore)
             .filter { it.messageId !in batchIds }
-    }
-
-    companion object {
-        const val THREAD_FACT_LIMIT = 100
     }
 }

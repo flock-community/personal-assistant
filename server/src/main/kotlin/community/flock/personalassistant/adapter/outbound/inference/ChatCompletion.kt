@@ -44,7 +44,18 @@ data class ChatCompletionResponse(
     data class Choice(val message: ChatMessage)
 }
 
-private val stringList = mapOf("type" to "array", "items" to mapOf("type" to "string"))
+private fun objectOf(vararg properties: Pair<String, Any>) =
+    mapOf(
+        "type" to "object",
+        "properties" to properties.toMap(),
+        "required" to properties.map { it.first },
+        "additionalProperties" to false,
+    )
+
+private fun arrayOf(items: Any) = mapOf("type" to "array", "items" to items)
+
+private val string = mapOf("type" to "string")
+private val integer = mapOf("type" to "integer")
 
 val EXTRACTION_FORMAT =
     ResponseFormat(
@@ -54,17 +65,12 @@ val EXTRACTION_FORMAT =
                 name = "extraction",
                 strict = true,
                 schema =
-                    mapOf(
-                        "type" to "object",
-                        "properties" to
-                            mapOf(
-                                "thread" to mapOf("type" to "string"),
-                                "intent" to mapOf("type" to "string"),
-                                "statements" to stringList,
-                                "supersedes" to mapOf("type" to "array", "items" to mapOf("type" to "integer")),
-                            ),
-                        "required" to listOf("thread", "intent", "statements", "supersedes"),
-                        "additionalProperties" to false,
+                    objectOf(
+                        "thread" to string,
+                        "intent" to string,
+                        "statements" to arrayOf(objectOf("message" to integer, "text" to string)),
+                        "supersedes" to arrayOf(integer),
+                        "corrects" to arrayOf(objectOf("fact" to integer, "statement" to string)),
                     ),
             ),
     )
@@ -81,14 +87,16 @@ fun Message.toDto() =
         content = text,
     )
 
+private fun Context.toDtos() = listOf(ChatMessage("system", system)) + messages.map { it.toDto() }
+
 fun RestClient.chatCompletion(model: String?, context: Context, enableThinking: Boolean) =
-    chatCompletion(ChatCompletionRequest(model, listOf(ChatMessage("system", context.system)) + context.messages.map { it.toDto() }, ChatTemplateKwargs(enableThinking)))
+    chatCompletion(ChatCompletionRequest(model, context.toDtos(), ChatTemplateKwargs(enableThinking)))
 
 fun RestClient.extraction(model: String?, prompt: ExtractionPrompt) =
     chatCompletion(
         ChatCompletionRequest(
             model,
-            listOf(ChatMessage("system", prompt.system), ChatMessage("user", prompt.user)),
+            prompt.conversation.toDtos() + ChatMessage("assistant", prompt.reply) + ChatMessage("user", prompt.instruction),
             // Extraction is a copy task; thinking adds latency to every turn and no accuracy we measured.
             ChatTemplateKwargs(false),
             EXTRACTION_FORMAT,
