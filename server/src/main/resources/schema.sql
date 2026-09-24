@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS threads (
     id TEXT PRIMARY KEY,
-    name TEXT NOT NULL
+    -- Unique so that two batches that name the same new Thread at once share it.
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
 );
 
 CREATE TABLE IF NOT EXISTS facts (

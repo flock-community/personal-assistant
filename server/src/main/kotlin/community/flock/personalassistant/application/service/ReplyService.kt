@@ -35,7 +35,7 @@ class ReplyService(
     @Async
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
         val session = extract(sessions.find(sessionId) ?: return, batch)
-        val thread = session.threadId?.let { id -> threads.all().find { it.id == id } }
+        val thread = session.threadId?.let(threads::find)
         val recalled = recall(thread, batch)
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
 
@@ -58,7 +58,8 @@ class ReplyService(
         for (message in batch) {
             val known = threads.all()
             val active = known.find { it.id == threadId }
-            val current = active?.let { facts.findCurrentByThread(it.id, RECALL_LIMIT) }.orEmpty()
+            // ponytail: the first message of a Session has no active Thread yet, so it supersedes nothing.
+            val current = active?.let { facts.findCurrentByThread(it.id, THREAD_FACT_LIMIT) }.orEmpty()
             val reply =
                 try {
                     model.extract(ExtractionPrompts.build(message, known, active, current))
@@ -94,7 +95,10 @@ class ReplyService(
     private fun threadNamed(name: String, known: List<Thread>): Thread? {
         val trimmed = name.trim().ifEmpty { return null }
         return known.find { it.name.equals(trimmed, ignoreCase = true) }
-            ?: Thread(ThreadId.mint(), trimmed).also(threads::save)
+            ?: Thread(ThreadId.mint(), trimmed).let { new ->
+                threads.save(new)
+                threads.all().first { it.name.equals(trimmed, ignoreCase = true) }
+            }
     }
 
     /**
@@ -104,12 +108,14 @@ class ReplyService(
      */
     private fun recall(thread: Thread?, batch: List<UserMessage>): List<Fact> {
         val batchIds = batch.map { it.id }.toSet()
-        return thread?.let { facts.findCurrentByThread(it.id, RECALL_LIMIT) }.orEmpty()
+        return thread?.let { facts.findCurrentByThread(it.id, THREAD_FACT_LIMIT) }.orEmpty()
             .filter { it.messageId !in batchIds }
             .sortedBy { it.validFrom }
     }
 
     companion object {
-        const val RECALL_LIMIT = 30
+        // ponytail: one cap for extraction and recall, so every recalled Fact can be superseded.
+        // A Thread past this many current Facts needs ranked recall (ADR 0012 budgets).
+        const val THREAD_FACT_LIMIT = 100
     }
 }

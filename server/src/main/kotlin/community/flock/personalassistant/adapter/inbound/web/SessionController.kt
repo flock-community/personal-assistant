@@ -54,5 +54,5 @@ class SessionController(
     override suspend fun getNotebook(request: GetNotebook.Request): GetNotebook.Response<*> =
         GetNotebook.Response200(Notebook(sessions.notebook()))
 
-    private fun threadName(session: Session) = session.threadId?.let { id -> threads.all().find { it.id == id }?.name }
+    private fun threadName(session: Session) = session.threadId?.let(threads::find)?.name
 }

@@ -46,7 +46,7 @@ object ExtractionPrompts {
         """
         You read one message from the user and return JSON.
         - thread: the strand of the user's life that the message is about, for example "house move". Reuse the name of an existing thread when it fits. Keep the active thread unless the message is clearly about something else. Otherwise give a short new name.
-        - intent: one sentence that states what the user wants now in this conversation.
+        - intent: one sentence that states what the user wants now in this Session.
         - statements: each thing the user states about their life, as one sentence that stands alone. Fix grammar and resolve words like "it" and "there". Add nothing that the message does not say. Do not merge two things into one sentence. Keep the language of the message. Leave out questions and small talk. Return an empty list when the message states nothing.
         - supersedes: the numbers of the current facts that the message contradicts or replaces. Return an empty list when there are none.
         """.trimIndent()
