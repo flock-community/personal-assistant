@@ -154,17 +154,18 @@ export function ColdOpen({
 
 /**
  * Stays mounted so screen readers announce the text once when it appears.
- * The dots sit where the reply will land.
+ * The dots render in the position the reply takes. Empty, it is absolute so
+ * the transcript's flex gap skips it.
  */
 export function ReplyIndicator({ active }: { active: boolean }) {
   return (
-    <div role="status" className="flex items-center">
+    <div role="status" className="flex items-center empty:absolute">
       {active && (
         <>
           <span className="sr-only">Assistant is replying</span>
-          <svg viewBox="0 0 36 12" className="reply-dots h-3 w-9 text-muted" aria-hidden="true">
+          <svg viewBox="0 0 36 12" overflow="visible" className="reply-dots h-3 w-9 text-muted" aria-hidden="true">
             {[6, 18, 30].map((cx) => (
-              <circle key={cx} cx={cx} cy={6} r={4} fill="currentColor" />
+              <circle key={cx} cx={cx} cy={6} r={4} fill="currentColor" stroke="var(--color-ink)" strokeWidth={1.5} />
             ))}
           </svg>
         </>

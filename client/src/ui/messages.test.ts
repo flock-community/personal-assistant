@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../capture/port";
+import type { BackendStatus } from "./Header";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage } from "./messages";
 
 describe("mergeServerMessages", () => {
@@ -58,16 +59,16 @@ describe("mergeServerMessages", () => {
   });
 });
 
-describe("awaitingReply", () => {
-  const user: Message = { messageId: "u1", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user" };
-  const reply: Message = {
-    messageId: "a1",
-    authoredAt: "2026-09-23T09:00:05Z",
-    text: "hello",
-    role: "assistant",
-    answers: ["u1"],
-  };
+const user: Message = { messageId: "u1", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user" };
+const reply: Message = {
+  messageId: "a1",
+  authoredAt: "2026-09-23T09:00:05Z",
+  text: "hello",
+  role: "assistant",
+  answers: ["u1"],
+};
 
+describe("awaitingReply", () => {
   it("is true while a stored user message has no reply", () => {
     expect(awaitingReply([toLocalMessage(user, "stored")])).toBe(true);
   });
@@ -82,28 +83,22 @@ describe("awaitingReply", () => {
 });
 
 describe("replyInProgress", () => {
-  const user: Message = { messageId: "u1", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user" };
-  const reply: Message = {
-    messageId: "a1",
-    authoredAt: "2026-09-23T09:00:05Z",
-    text: "hello",
-    role: "assistant",
-    answers: ["u1"],
-  };
+  const reachable: BackendStatus = { kind: "reachable", at: "09:00" };
+  const unreachable: BackendStatus = { kind: "unreachable" };
 
   it("is true while a stored user message has no reply", () => {
-    expect(replyInProgress([toLocalMessage(user, "stored")], false)).toBe(true);
+    expect(replyInProgress([toLocalMessage(user, "stored")], reachable)).toBe(true);
   });
 
   it("is false for a pending message the server has not received", () => {
-    expect(replyInProgress([toLocalMessage(user, "pending")], false)).toBe(false);
+    expect(replyInProgress([toLocalMessage(user, "pending")], reachable)).toBe(false);
   });
 
   it("is false once the reply arrives", () => {
-    expect(replyInProgress([toLocalMessage(user, "answered"), toLocalMessage(reply, "answered")], false)).toBe(false);
+    expect(replyInProgress([toLocalMessage(user, "answered"), toLocalMessage(reply, "answered")], reachable)).toBe(false);
   });
 
   it("is false while the backend is unreachable", () => {
-    expect(replyInProgress([toLocalMessage(user, "stored")], true)).toBe(false);
+    expect(replyInProgress([toLocalMessage(user, "stored")], unreachable)).toBe(false);
   });
 });

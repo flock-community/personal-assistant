@@ -5,6 +5,7 @@
  */
 
 import type { MessageId, Message } from "../capture/port";
+import type { BackendStatus } from "./Header";
 
 export type Status = "pending" | "stored" | "answered";
 
@@ -46,6 +47,6 @@ export function awaitingReply(messages: LocalMessage[]): boolean {
  * True while the server holds a user message it has not answered. False while
  * the backend is unreachable: the client cannot observe progress then.
  */
-export function replyInProgress(messages: LocalMessage[], backendUnreachable: boolean): boolean {
-  return !backendUnreachable && messages.some((message) => message.role === "user" && message.status === "stored");
+export function replyInProgress(messages: LocalMessage[], backend: BackendStatus): boolean {
+  return backend.kind !== "unreachable" && messages.some((message) => message.role === "user" && message.status === "stored");
 }
