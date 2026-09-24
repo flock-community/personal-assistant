@@ -259,7 +259,7 @@ export function App() {
               // near-white out would take the shadow with it.
               className="pointer-events-none absolute top-0 right-0 z-10 h-auto w-[40%] max-w-60 mix-blend-multiply"
               width={597}
-              height={660}
+              height={622}
             />
           ) : (
             <>
