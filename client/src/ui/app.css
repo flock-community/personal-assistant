@@ -248,16 +248,35 @@ body {
  * custom properties ReplyStage sets on the strip, so the timers that end
  * a phase and the keyframes that draw it agree.
  *
- * The cat is never mirrored (Cat.tsx rule 1), so it runs right the whole
- * way: the return trip leaves the strip on the right and re-enters on the
- * left. Under reduced motion the hook never enters the moving phases, so
- * the blanket rule at the bottom has nothing left to stop.
+ * The cat runs mostly in place and the world moves past it: the windmill
+ * comes in from the right, settles left of centre beside the cat, and goes
+ * back out to the right when the cat turns and runs home. That return trip
+ * is the one leg drawn mirrored (CatSprites.tsx). Under reduced motion the
+ * hook never enters the moving phases, so the blanket rule at the bottom
+ * has nothing left to stop.
  */
 .reply-stage {
   container-type: inline-size;
-  --x-out: 45cqw;
-  --x-stop: 50cqw;
-  --x-back: 75cqw;
+  /* Clipped at the sides and the floor, open above: the cat falls in from
+     the medallion it left, which sits higher up the transcript. */
+  clip-path: inset(-100vh 0 0 0);
+  /* Where that medallion is, relative to the strip's own ring; ReplyStage
+     measures it at mount. With no earlier reply the cat drops in from above. */
+  --dx-from: 0px;
+  --dy-from: -160px;
+  /* Where the cat lands, drifts to while running, and sits (world px; the
+     world is at --far-scale by the time it sits, so it sits left of centre). */
+  --x-land: 60px;
+  --x-out: 18cqw;
+  --x-stop: 40cqw;
+  /* The windmill stands to the right of the seated cat, a little further
+     back and higher, its wheel's bottom at the cat's ear tips. */
+  --x-mill: calc(var(--x-stop) + 36px);
+  --y-mill: 23px;
+  /* The camera pull-back: the world at rest, and the extra size the
+     windmill has when it first looms into view. */
+  --far-scale: 0.5;
+  --mill-near-scale: 1.5;
   --ring-scale: 0.42;
   /* The ring's centre (18,18) relative to the cat's cell, which stands on the strip's 6rem floor. */
   --x-ring: calc(18px - var(--cell-w) / 2);
@@ -285,26 +304,42 @@ body {
   transform-origin: 50% 50%;
   translate: var(--x-ring) var(--y-ring);
   scale: var(--ring-scale);
+  rotate: 0deg;
 }
 
+/*
+ * Out of the medallion head first: the cat climbs out downwards, dives, and
+ * turns just above the strip to land on its feet.
+ */
 @keyframes cat-leave {
   from {
-    translate: var(--x-ring) var(--y-ring);
+    translate: calc(var(--x-ring) + var(--dx-from)) calc(var(--y-ring) + var(--dy-from));
     scale: var(--ring-scale);
+    rotate: 90deg;
+    animation-timing-function: ease-out;
   }
-  40% {
-    translate: 24px -60px;
-    scale: 0.9;
+  35% {
+    translate: calc(var(--x-ring) + var(--dx-from) + 6px) calc(var(--y-ring) + var(--dy-from) + 34px);
+    scale: 0.7;
+    rotate: 90deg;
+    animation-timing-function: ease-in;
+  }
+  82% {
+    translate: calc(var(--x-land) - 8px) -26px;
+    scale: 1;
+    rotate: 80deg;
+    animation-timing-function: ease-out;
   }
   to {
-    translate: 60px 0;
+    translate: var(--x-land) 0;
     scale: 1;
+    rotate: 0deg;
   }
 }
 
 @keyframes cat-run-out {
   from {
-    translate: 60px 0;
+    translate: var(--x-land) 0;
     scale: 1;
   }
   to {
@@ -324,54 +359,50 @@ body {
   }
 }
 
+/* Back left to the foot of the ring, growing as the camera comes back in. */
 @keyframes cat-run-back {
   from {
     translate: var(--x-stop) 0;
     scale: 1;
   }
   to {
-    translate: var(--x-back) 0;
-    scale: 1;
-  }
-}
-
-/* Off the right edge, then on again from the left, still facing right. */
-@keyframes cat-wrap {
-  from {
-    translate: var(--x-back) 0;
-    scale: 1;
-  }
-  45% {
-    translate: calc(100cqw + 64px) 0;
-    scale: 1;
-  }
-  45.01% {
-    translate: -64px 0;
-    scale: 1;
-  }
-  to {
     translate: 8px 0;
     scale: 1;
   }
 }
 
+/* Up into the ring, nose first (the sprite is mirrored on this leg). */
 @keyframes cat-enter {
   from {
     translate: 8px 0;
     scale: 1;
+    rotate: 0deg;
   }
   50% {
     translate: 4px -56px;
     scale: 0.8;
+    rotate: 30deg;
   }
   to {
     translate: var(--x-ring) var(--y-ring);
     scale: var(--ring-scale);
+    rotate: 0deg;
   }
 }
 
 [data-phase="leaving"] .cat {
-  animation: cat-leave var(--leave-ms) ease-out both;
+  animation: cat-leave var(--leave-ms) both;
+}
+
+/* The new reply's ring appears for the trip home, so the cat has somewhere to land. */
+.reply-stage .ring {
+  opacity: 0;
+  transition: opacity var(--run-back-ms) ease-in;
+}
+
+[data-phase="running-back"] .ring,
+[data-phase="entering"] .ring {
+  opacity: 1;
 }
 
 [data-phase="running-out"] .cat {
@@ -380,12 +411,6 @@ body {
 
 [data-phase="arriving"] .cat {
   animation: cat-arrive var(--arrive-ms) ease-out both;
-}
-
-/* One long final stride as the cat slows to a stop. */
-[data-phase="arriving"] .cat-run {
-  animation-duration: var(--arrive-ms);
-  animation-iteration-count: 1;
 }
 
 [data-phase="watching"] .cat {
@@ -397,12 +422,14 @@ body {
   animation: cat-run-back var(--run-back-ms) linear both;
 }
 
-[data-phase="wrapping"] .cat {
-  animation: cat-wrap var(--wrap-ms) linear both;
-}
-
 [data-phase="entering"] .cat {
   animation: cat-enter var(--enter-ms) ease-in both;
+}
+
+/* The trip home faces left: the same frames, mirrored. */
+[data-phase="running-back"] .cat-sprite,
+[data-phase="entering"] .cat-sprite {
+  scale: -1 1;
 }
 
 /* The camera pulls back: the world shrinks about the ground line. */
@@ -413,41 +440,59 @@ body {
 
 [data-phase="arriving"] .world,
 [data-phase="watching"] .world {
-  scale: 0.8;
+  scale: var(--far-scale);
 }
 
 [data-phase="running-back"] .world {
   transition-duration: var(--run-back-ms);
 }
 
-/* The windmill slides in from the right edge and out again. */
+/*
+ * The windmill comes in from the right edge, stands still while the cat
+ * watches, and goes back out to the right as the cat runs home. It stays
+ * out of sight for the leap into the ring.
+ */
 .windmill-slot {
-  translate: 120% 0;
-  transition: translate var(--arrive-ms) ease-out;
+  bottom: var(--y-mill);
+  transform-origin: bottom center;
+  translate: 110cqw 0;
+  scale: var(--mill-near-scale);
+  transition:
+    translate var(--arrive-ms) ease-out,
+    scale var(--arrive-ms) ease-out;
 }
 
 [data-phase="arriving"] .windmill-slot,
 [data-phase="watching"] .windmill-slot {
-  translate: 0 0;
+  translate: var(--x-mill) 0;
+  scale: 1;
 }
 
 [data-phase="running-back"] .windmill-slot {
+  translate: 110cqw 0;
+  scale: 1;
   transition-duration: var(--run-back-ms);
   transition-timing-function: ease-in;
 }
 
+[data-phase="entering"] .windmill-slot {
+  translate: 110cqw 0;
+  transition: none;
+}
+
+/* Seen from behind, the tail sweeps across the ground. */
 @keyframes wag {
   0%,
   100% {
-    rotate: -5deg;
+    rotate: -16deg;
   }
   50% {
-    rotate: 6deg;
+    rotate: 14deg;
   }
 }
 
 .cat-tail {
-  animation: wag 2.4s ease-in-out infinite;
+  animation: wag 1.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

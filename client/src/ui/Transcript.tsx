@@ -62,11 +62,14 @@ export function Reply({
   message,
   answered,
   posture,
+  departed = false,
 }: {
   family: Family;
   message: LocalMessage;
   answered: LocalMessage[];
   posture: Posture;
+  /** The cat has left this reply's medallion for the strip (Mykonos only). */
+  departed?: boolean;
 }) {
   const re = answered.map((utterance) => formatClock(utterance.authoredAt)).join(", ");
   const text = (
@@ -96,7 +99,7 @@ export function Reply({
 
   return (
     <div className="flex items-start gap-3">
-      <CatMedallion posture={posture} />
+      <CatMedallion posture={posture} empty={departed} />
       <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-1">
         <div className="max-w-full rounded-[1.25rem] border-2 border-line bg-panel px-4 py-3 text-ink">{text}</div>
         {re && <p className="m-0 text-xs text-muted">Re {re}</p>}

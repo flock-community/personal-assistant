@@ -14,8 +14,10 @@
  *    (./posture.ts) returns; nothing here can be fed a third value or a
  *    free-form string. The reply indicator draws the same cat in motion
  *    (CatSprites.tsx, ReplyStage.tsx); those are sprites of the indicator,
- *    not postures, and rules 1 and 2 bind every frame of them, which is
- *    why the cat wraps round the strip on its way back rather than turning.
+ *    not postures. They keep to rules 1 and 2 with two noted exceptions:
+ *    the trip back to the ring mirrors the running cat to face left, and
+ *    the seated cat watches the windmill from behind. Neither faces the
+ *    user or shows a face.
  */
 
 import type { Posture } from "./posture";
@@ -108,14 +110,23 @@ export function CatGlyph({ posture, className }: { posture: Posture; className?:
 /** Where the wall top stays empty, as a share of the objects' own width. */
 const PLATE_LEFT = 64;
 
-/** The header and reply medallion: the same cat's head, in profile. */
-export function CatMedallion({ posture }: { posture: Posture }) {
+/**
+ * The header and reply medallion: the same cat's head, in profile. `empty`
+ * leaves the ring without its cat while the reply choreography has the cat
+ * out on the strip (ReplyStage.tsx reads the ring's position from the
+ * data attributes to start the cat's fall from it).
+ */
+export function CatMedallion({ posture, empty = false }: { posture: Posture; empty?: boolean }) {
   return (
-    <span className="inline-flex h-9 w-9 shrink-0 overflow-hidden rounded-full border-2 border-accent bg-page">
+    <span
+      data-cat-medallion
+      data-departed={empty || undefined}
+      className="inline-flex h-9 w-9 shrink-0 overflow-hidden rounded-full border-2 border-accent bg-page"
+    >
       <img
         src="/scene/medallion.png"
         alt={`Assistant, ${posture.toLowerCase()}`}
-        className="h-full w-full object-cover"
+        className={`h-full w-full object-cover ${empty ? "invisible" : ""}`}
         width={260}
         height={260}
       />
