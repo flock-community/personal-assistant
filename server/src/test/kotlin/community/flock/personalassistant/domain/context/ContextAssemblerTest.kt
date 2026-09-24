@@ -1,0 +1,183 @@
+package community.flock.personalassistant.domain.context
+
+import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.Fact
+import community.flock.personalassistant.domain.model.FactId
+import community.flock.personalassistant.domain.model.Message
+import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.Subject
+import community.flock.personalassistant.domain.model.UserMessage
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldEndWith
+import java.time.Instant
+
+class ContextAssemblerTest : FunSpec({
+    // One character is one token, so budgets can be read off the test data.
+    val chars = TokenCounter { it.length }
+
+    // Caps and reply sum to 130; part 5 gets window - 130 - tokens(part 7).
+    fun budget(window: Int = 1_000, minTurns: Int = 2, dropBlock: Int = 4, part5Floor: Int = 10, chunk: Int = 50) =
+        Budget(
+            window = window,
+            reply = 10,
+            framing = 20,
+            preferences = 20,
+            thread = 20,
+            recalled = 30,
+            sessionState = 30,
+            minTurns = minTurns,
+            dropBlock = dropBlock,
+            part5Floor = part5Floor,
+            chunk = chunk,
+        )
+
+    val at = Instant.parse("2026-09-24T10:00:00Z")
+
+    fun user(text: String) = UserMessage(MessageId.mint(), at, text)
+
+    fun fact(statement: String, day: String = "2026-08-14", provenance: Provenance = Provenance.ASSERTED) =
+        Fact(FactId.mint(), statement, Subject.User, provenance, Instant.parse("${day}T09:00:00Z"), null, null, MessageId.mint(), null)
+
+    // Ten characters each: "m0        ", "m1        ", ...
+    fun turns(count: Int): List<Message> = (0 until count).map { user("m$it".padEnd(10)) }
+
+    fun assemble(
+        history: List<Message> = emptyList(),
+        current: List<UserMessage> = listOf(user("now")),
+        framing: String = "Be direct.",
+        preferences: List<Fact> = emptyList(),
+        thread: ActiveThread? = null,
+        recalled: List<Fact> = emptyList(),
+        sessionState: SessionState? = null,
+        budget: Budget = budget(),
+    ) = ContextAssembler.assemble(framing, preferences, thread, recalled, history, sessionState, current, budget, chars)
+
+    context("parts 1 to 4 form the system text") {
+        test("the framing ends with today's date") {
+            ContextAssembler.framing(Instant.parse("2026-09-23T08:00:00Z")) shouldEndWith "\n\nToday is 2026-09-23."
+        }
+
+        test("with only framing, the system text is the framing") {
+            assemble(framing = "Be direct.").system shouldBe "Be direct."
+        }
+
+        test("framing over its cap is a configuration error") {
+            shouldThrow<IllegalArgumentException> { assemble(framing = "x".repeat(21)) }
+        }
+
+        test("parts 1 to 4 appear in ADR order, facts as dated records with provenance") {
+            val system =
+                assemble(
+                    framing = "F",
+                    preferences = listOf(fact("Tea", "2026-08-14")),
+                    thread = ActiveThread("Move", listOf(fact("Spot", "2026-07-01"))),
+                    recalled = listOf(fact("Moving", "2026-06-02", Provenance.INFERRED)),
+                    budget = budget().copy(preferences = 100, thread = 100, recalled = 200),
+                ).system
+
+            system shouldBe
+                """
+                F
+
+                Preferences:
+                2026-08-14 · asserted · Tea
+
+                Active thread: Move
+                2026-07-01 · asserted · Spot
+
+                Facts the user stated earlier, one per line (date · provenance · statement):
+                2026-06-02 · inferred · Moving
+                """.trimIndent()
+        }
+
+        test("a list part keeps records in order until its cap is reached") {
+            // "Preferences:" is 12, each record line is 1 + 26 = 27; cap 40 holds the header and one record.
+            val system =
+                assemble(
+                    framing = "F",
+                    preferences = listOf(fact("aa"), fact("bb")),
+                    budget = budget().copy(preferences = 40),
+                ).system
+
+            system shouldBe "F\n\nPreferences:\n2026-08-14 · asserted · aa"
+        }
+    }
+
+    context("part 5 holds the verbatim turns") {
+        test("all history fits: every turn is kept in order, then the current message") {
+            val history = turns(3)
+            val now = user("now")
+
+            assemble(history = history, current = listOf(now)).messages shouldContainExactly history + now
+        }
+
+        test("over budget, the oldest turns leave at a multiple of dropBlock") {
+            // Part 5 budget: 198 - 130 - 3 = 65. Ten turns (100) do not fit; from index 4 (60) they do.
+            val history = turns(10)
+
+            assemble(history = history, budget = budget(window = 198)).messages.dropLast(1) shouldContainExactly history.drop(4)
+        }
+
+        test("the start of part 5 stays put while the budget holds") {
+            // Part 5 budget: 208 - 130 - 3 = 75. Ten turns start at 4 (60), eleven still at 4 (70).
+            val history = turns(11)
+
+            assemble(history = history.take(10), budget = budget(window = 208)).messages.first() shouldBe history[4]
+            assemble(history = history, budget = budget(window = 208)).messages.first() shouldBe history[4]
+        }
+
+        test("minTurns keeps recent turns past the aligned cut when they fit") {
+            // Part 5 budget: 158 - 130 - 3 = 25. Aligned cut at 8 keeps only one turn; minTurns 2 adds index 7 (20 tokens).
+            val history = turns(9)
+
+            assemble(history = history, budget = budget(window = 158)).messages.dropLast(1) shouldContainExactly history.drop(7)
+        }
+
+        test("minTurns yields to the budget: a turn that does not fit stays out") {
+            val big = user("x".repeat(40))
+            val small = user("m".padEnd(10))
+
+            // Part 5 budget: 158 - 130 - 3 = 25.
+            assemble(history = listOf(big, small), budget = budget(window = 158)).messages.dropLast(1) shouldContainExactly listOf(small)
+        }
+    }
+
+    context("part 6 goes before the current message") {
+        test("the session state is a labelled block at the start of the first current message") {
+            val state = SessionState(intent = "plan", constraints = listOf("no cars"), decisions = emptyList(), openQuestions = listOf("when?"))
+            val first = user("hi")
+            val second = user("there")
+
+            val messages = assemble(current = listOf(first, second), sessionState = state, budget = budget().copy(sessionState = 100)).messages
+
+            messages.map { it.text } shouldContainExactly
+                listOf("Session state:\nIntent: plan\nConstraints:\n- no cars\nOpen questions:\n- when?\n\nhi", "there")
+            messages.map { it.id } shouldContainExactly listOf(first.id, second.id)
+        }
+    }
+
+    context("part 7 is the current input and is never cut") {
+        test("an input larger than part 7's limit is split: the last chunks are part 7, earlier chunks end part 5") {
+            // Part 7 limit: 230 - 130 - 10 = 90. Chunk size 25: five paragraphs of 20 become five chunks.
+            val paragraphs = (1..5).map { "p$it".padEnd(20, '.') }
+            val input = user(paragraphs.joinToString("\n\n"))
+            val earlier = user("m".padEnd(10))
+
+            val messages = assemble(history = listOf(earlier), current = listOf(input), budget = budget(window = 230, chunk = 25)).messages
+
+            // Part 7 takes the last four chunks (80 of 90). Part 5 budget 230 - 130 - 80 = 20 holds chunk p1, not the earlier turn.
+            messages.map { it.text } shouldContainExactly paragraphs
+            messages.all { it is UserMessage } shouldBe true
+        }
+
+        test("an assistant turn in history stays an assistant turn") {
+            val reply = AssistantMessage(MessageId.mint(), at, "ok", emptyList())
+
+            assemble(history = listOf(reply)).messages.first() shouldBe reply
+        }
+    }
+})

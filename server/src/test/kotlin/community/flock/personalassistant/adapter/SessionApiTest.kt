@@ -71,6 +71,17 @@ class SessionApiTest : FunSpec() {
             replyRequest["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
         }
 
+        test("a later batch is answered with the earlier turns of the session") {
+            val sessionId = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "first"))).body())["sessionId"].asString()
+            awaitMessages(sessionId, 2)
+
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:05:00Z", "second")))
+            awaitMessages(sessionId, 4)
+
+            replyRequests().last()["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString() } shouldContainExactly
+                listOf("user" to "first", "assistant" to STUB_REPLY, "user" to "second")
+        }
+
         test("a clientGroupRef maps to one session") {
             val ref = "\"group-${UUID.randomUUID()}\""
 
@@ -128,6 +139,7 @@ class SessionApiTest : FunSpec() {
             val reply = awaitMessages(b, 2)["messages"][1]
             reply["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("The move is planned for March.")
             replyRequests().last()["messages"][0]["content"].asString() shouldContain "2026-09-16 · asserted · The move is planned for March."
+            replyRequests().last()["messages"].values().last()["content"].asString() shouldBe "Session state:\nIntent: Talk it through\n\nBack to the move"
         }
 
         test("a superseded Fact is not recalled; its successor is") {
