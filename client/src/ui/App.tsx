@@ -290,6 +290,10 @@ export function App() {
     ? `${thread ?? "Session"} ${formatClock(firstMessage.authoredAt)}`
     : "New session";
   const byId = new Map(messages.map((message) => [message.messageId, message]));
+  // While the cat is out on the strip it is missing from the last reply's
+  // medallion, which is where it jumped out. It lands in the new reply's.
+  const lastReply = [...visible].reverse().find((message) => message.role === "assistant");
+  const departedReplyId = phase !== "home" ? lastReply?.messageId : undefined;
 
   const sessionsPanel = (className: string) => (
     <SessionsPanel
@@ -379,6 +383,7 @@ export function App() {
                     message={message}
                     posture={posture}
                     answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
+                    departed={message.messageId === departedReplyId}
                   />
                 ) : (
                   <Utterance key={message.messageId} family={family} message={message} />

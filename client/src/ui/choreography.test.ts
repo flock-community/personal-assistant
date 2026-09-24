@@ -48,11 +48,11 @@ function run(machine: Machine, steps: Signals[]): Phase[] {
 describe("PHASE_MS", () => {
   it("times exactly the phases that are not home or watching", () => {
     expect(Object.keys(PHASE_MS).sort()).toEqual(
-      ["leaving", "running-out", "arriving", "running-back", "wrapping", "entering"].sort(),
+      ["leaving", "running-out", "arriving", "running-back", "entering"].sort(),
     );
     expect(phaseDuration("home")).toBeUndefined();
     expect(phaseDuration("watching")).toBeUndefined();
-    expect(phaseDuration("leaving")).toBe(600);
+    expect(phaseDuration("leaving")).toBe(1000);
   });
 });
 
@@ -75,7 +75,7 @@ describe("the outward trip", () => {
 
   it("skips the windmill when the reply lands while it is still running out", () => {
     const left = onSignals(AT_HOME, waiting, []);
-    expect(run(left, [waiting, answered])).toEqual(["running-out", "wrapping"]);
+    expect(run(left, [waiting, answered])).toEqual(["running-out", "running-back"]);
   });
 
   it("turns back on arrival if the reply landed during the pull-back", () => {
@@ -105,15 +105,15 @@ describe("watching", () => {
 });
 
 describe("the return trip", () => {
-  it("wraps round the strip, leaps into the ring, and is home with nothing remembered", () => {
+  it("runs back, leaps into the ring, and is home with nothing remembered", () => {
     const back: Machine = { phase: "running-back", seen: new Set(["a0"]) };
-    const phases = run(back, [answered, answered, answered]);
-    expect(phases).toEqual(["wrapping", "entering", "home"]);
+    const phases = run(back, [answered, answered]);
+    expect(phases).toEqual(["entering", "home"]);
     expect(onTimeout({ phase: "entering", seen: new Set(["a0"]) }, answered)).toEqual(AT_HOME);
   });
 
   it("ignores signals until the timed phase ends", () => {
-    for (const phase of ["leaving", "running-out", "arriving", "running-back", "wrapping", "entering"] as const) {
+    for (const phase of ["leaving", "running-out", "arriving", "running-back", "entering"] as const) {
       const machine: Machine = { phase, seen: new Set() };
       expect(onSignals(machine, answered, [])).toBe(machine);
       expect(onSignals(machine, waiting, [])).toBe(machine);

@@ -2,9 +2,13 @@
  * The assistant cat in motion, for the reply indicator (ReplyStage.tsx).
  *
  * These are sprites, not postures: Cat.tsx rule 3 still holds (two postures,
- * from ./posture.ts) and rules 1 and 2 bind every frame here — strict right
- * profile, one dot eye, no mouth, never mirrored. That last rule is why the
- * choreography wraps the cat round the strip rather than turning it.
+ * from ./posture.ts) and rules 1 and 2 bind every frame here — strict
+ * profile, one dot eye, no mouth, never facing the user. Two frames bend
+ * the letter of those rules while keeping their point: the run and leap
+ * frames are drawn mirrored for the trip back to the ring, a profile
+ * facing left; and the seated pose watches the windmill from behind,
+ * looking up, with its back to the user, so it shows no face at all — no
+ * eye, and nothing that could read as an expression.
  *
  * Mykonos draws the cat as produced rasters (see the note in Cat.tsx). The
  * sprite sheets below are produced the same way, under /public/scene, and
@@ -15,10 +19,14 @@
  * Sheet geometry (CELL, in CSS px; the produced files are 2x, 160x120 a cell):
  *   cat-run.webp   8 cells in one row: one run cycle, paws on an invisible
  *                  ground 5px above the cell bottom
- *   cat-leap.webp  1 cell: airborne, stretched up-right
- *   cat-sit.webp   1 cell: seated, haunches down, no tail drawn
- *   cat-tail.webp  1 cell: the resting tail alone, same frame as cat-sit,
- *                  its root at TAIL_PIVOT, hidden under the haunch
+ *   cat-leap.webp  1 cell: airborne, stretched out straight and level,
+ *                  forelegs reaching forward, hind legs trailing (the CSS
+ *                  turns it head-down for the dive and nose-up for the leap)
+ *   cat-sit.webp   1 cell: seated, seen from behind, head tilted up at the
+ *                  sails, no tail drawn
+ *   cat-tail.webp  1 cell: the tail alone, same frame as cat-sit, lying out
+ *                  to the right on the ground; its root at TAIL_PIVOT, at
+ *                  the bottom centre of the haunches
  */
 
 import type { CSSProperties } from "react";
@@ -84,26 +92,40 @@ const RUN_FRAMES = [
   runFrame([38, 26], 1), // gather
 ];
 
-const LEAP_FRAME = `<g transform="rotate(-14 32 28)">${runFrame([54, 8], 0)}</g>`;
+// Stretched out straight; ReplyStage turns it head-down for the dive out of
+// the medallion and nose-up for the leap back into the ring.
+const LEAP_FRAME = runFrame([58, 4], 0);
 
-// The seated cat: CatGlyph's paths (Cat.tsx) at 0.24, minus its tail.
-const SIT_TRANSFORM = "translate(8 -1) scale(0.24)";
-const SIT_FRAME = `<g transform="${SIT_TRANSFORM}" stroke="${KEYLINE}" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M60,178 C48,178 42,160 46,140 C50,112 62,88 92,74 C112,64 128,70 132,88 C136,104 128,116 118,120 C132,130 140,148 136,166 C134,176 124,180 112,180 Z" fill="${FUR}" stroke-width="6"/>
-    <path d="M78,178 C68,178 62,164 66,148 C70,132 80,120 94,116 C100,132 98,152 92,168 C88,178 84,180 78,178 Z" fill="${FUR_LIGHT}" stroke-width="4"/>
-    <g stroke-width="5" opacity="0.55"><path d="M84,92 L92,104"/><path d="M98,80 L104,94"/><path d="M112,76 L116,90"/></g>
-    <path d="M108,80 C104,62 110,44 128,38 C146,32 162,42 164,58 C166,72 158,84 144,88 C132,91 114,90 108,80 Z" fill="${FUR}" stroke-width="6"/>
-    <path d="M118,42 L114,20 L134,36 Z" fill="${FUR}" stroke-width="6"/>
-    <circle cx="150" cy="56" r="4" fill="${KEYLINE}" stroke="none"/>
-    <path d="M162,62 L170,64" stroke-width="5"/>
+// The seated cat from behind, looking up: a pear of a back, the haunches
+// spread on the ground, the head tipped back so both ears show against the
+// sky. No face is visible. Drawn smaller than the running cat: it sits at
+// the foot of the windmill's tower, which has to stay in view above it.
+const SEATED = "translate(32 44) scale(0.72) translate(-32 -44)";
+const SIT_FRAME = `<g transform="${SEATED}" ${STROKE}>
+    <path d="M17,44 C13,32 19,18 32,16 C45,18 51,32 47,44 Z" fill="${FUR}"/>
+    <path d="M12,44 C12,38 17,36 21,40 C22,42 21,44 19,44 Z" fill="${FUR}"/>
+    <path d="M52,44 C52,38 47,36 43,40 C42,42 43,44 45,44 Z" fill="${FUR}"/>
+    <g opacity="0.55"><path d="M26,24 C30,26 34,26 38,24"/><path d="M24,30 C29,32 35,32 40,30"/><path d="M25,36 C29,38 35,38 39,36"/></g>
+    <path d="M23,13 C23,5 41,5 41,13 C41,19 36,22 32,22 C28,22 23,19 23,13 Z" fill="${FUR}"/>
+    <path d="M24,10 L21,1 L30,6 Z" fill="${FUR}"/>
+    <path d="M40,10 L43,1 L34,6 Z" fill="${FUR}"/>
+    <path d="M25,8 L23,3 L28,6 Z" fill="${FUR_LIGHT}" stroke="none"/>
+    <path d="M39,8 L41,3 L36,6 Z" fill="${FUR_LIGHT}" stroke="none"/>
   </g>`;
 
-// The tail alone, in the same frame as SIT_FRAME. Its root (138,158) in
-// CatGlyph space is the wag pivot.
-const TAIL_FRAME = `<g transform="${SIT_TRANSFORM}">
-    <path d="M150,170 C182,166 190,138 172,120 C160,108 150,118 156,130 C162,142 156,154 138,158" fill="none" stroke="${KEYLINE}" stroke-width="6" stroke-linecap="round"/>
+// The tail alone, in the same frame as SIT_FRAME, coming out from behind
+// the right haunch and lying along the ground to the right. Its root sits
+// inside the haunch, so the body (drawn on top) hides where it starts and
+// the tail reads as behind the cat. The root is the wag pivot.
+const TAIL_ROOT = { x: 44, y: 40 } as const;
+const TAIL_PATH = `M${TAIL_ROOT.x},${TAIL_ROOT.y} C52,44 60,44 62,36`;
+const TAIL_FRAME = `<g transform="${SEATED}" fill="none" stroke-linecap="round">
+    <path d="${TAIL_PATH}" stroke="${KEYLINE}" stroke-width="5.2"/>
+    <path d="${TAIL_PATH}" stroke="${FUR}" stroke-width="3"/>
+    <g stroke="${KEYLINE}" stroke-width="1.2" opacity="0.55"><path d="M54,42 L55,44"/><path d="M59.5,40.5 L61,42"/></g>
   </g>`;
-const TAIL_PIVOT = `${((8 + 138 * 0.24) / DRAW.width) * 100}% ${((-1 + 158 * 0.24) / DRAW.height) * 100}%`;
+// The root after SEATED's scale about the cell's bottom centre.
+const TAIL_PIVOT = `${((32 + (TAIL_ROOT.x - 32) * 0.72) / DRAW.width) * 100}% ${((44 + (TAIL_ROOT.y - 44) * 0.72) / DRAW.height) * 100}%`;
 
 function sheet(frames: string[]): string {
   const width = DRAW.width * frames.length;
@@ -123,8 +145,8 @@ const PRODUCED: CatSprites = {
   run: { src: "/scene/cat-run.webp", frames: 8, cycleMs: RUN_CYCLE_MS },
   leap: { src: "/scene/cat-leap.webp", frames: 1 },
   sit: { src: "/scene/cat-sit.webp", frames: 1 },
-  // Root at (39, 98) of the 160x120 cell.
-  tail: { src: "/scene/cat-tail.webp", frames: 1, pivot: "24.2% 81.25%" },
+  // Root at (95, 105) of the 160x120 cell: the bottom centre of the haunches.
+  tail: { src: "/scene/cat-tail.webp", frames: 1, pivot: "59.4% 87.5%" },
 };
 
 export const CAT_SPRITES: CatSprites = SPRITES_PRODUCED ? PRODUCED : STANDIN;

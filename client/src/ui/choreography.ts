@@ -8,10 +8,9 @@
  * and nothing here reaches it: the phase below is a property of the reply
  * indicator element, which happens to be drawn as the same cat.
  *
- * The cat is never mirrored (Cat.tsx, rule 1), so it cannot run back the
- * way it came. The return trip wraps: it leaves the strip on the right and
- * re-enters from the left, still facing right, before leaping into the
- * ring.
+ * The return trip is the one place the cat is drawn mirrored: it turns and
+ * runs back left to the ring, then leaps up into it. Mirrored it still
+ * shows a strict profile and never faces the user (Cat.tsx, rules 1–2).
  *
  * Pure and React-free so the transitions are unit-testable without a DOM.
  * The hook (useReplyChoreography.ts) feeds it signals and timers.
@@ -26,18 +25,16 @@ export type Phase =
   | "arriving"
   | "watching"
   | "running-back"
-  | "wrapping"
   | "entering";
 
 /** Phases that end on a timer. `home` and `watching` end on a signal. */
 export type TimedPhase = Exclude<Phase, "home" | "watching">;
 
 export const PHASE_MS = {
-  leaving: 600,
+  leaving: 1000,
   "running-out": 1000,
   arriving: 800,
   "running-back": 1200,
-  wrapping: 800,
   entering: 400,
 } as const satisfies Record<TimedPhase, number>;
 
@@ -91,14 +88,12 @@ export function onTimeout(machine: Machine, signals: Signals): Machine {
     case "leaving":
       return { ...machine, phase: "running-out" };
     case "running-out":
-      // A reply that lands this early skips the windmill: the cat wraps
-      // straight round to the ring.
-      return { ...machine, phase: stillWaiting(signals) ? "arriving" : "wrapping" };
+      // A reply that lands this early skips the windmill: the cat turns
+      // straight back to the ring.
+      return { ...machine, phase: stillWaiting(signals) ? "arriving" : "running-back" };
     case "arriving":
       return { ...machine, phase: stillWaiting(signals) ? "watching" : "running-back" };
     case "running-back":
-      return { ...machine, phase: "wrapping" };
-    case "wrapping":
       return { ...machine, phase: "entering" };
     case "entering":
       return AT_HOME;
