@@ -12,6 +12,8 @@ import { loadTheme, saveTheme, themeFamily, type Theme } from "./theme";
 import { ColdOpen, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
 import { useReplyChoreography } from "./useReplyChoreography";
+import { CELL } from "./CatSprites";
+import { LAND_X, RING } from "./ReplyStage";
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -87,16 +89,21 @@ export function App() {
   useLayoutEffect(() => {
     if (phase !== "leaving") return;
     const stage = document.querySelector<HTMLElement>("[data-reply-stage]");
+    const drop = document.querySelector<HTMLElement>("[data-cat-drop]");
     const transcript = transcriptRef.current;
-    if (!stage || !transcript) return;
+    if (!stage || !drop || !transcript) return;
     const source = departureMedallion(transcript);
     setCatSource(source.kind);
-    if (!source.element) return;
-    const from = source.element.getBoundingClientRect();
-    const to = stage.getBoundingClientRect();
-    // Never left of the strip: the transcript clips anything outside it.
-    stage.style.setProperty("--dx-from", `${Math.max(0, from.left - to.left)}px`);
-    stage.style.setProperty("--dy-from", `${from.top - to.top}px`);
+    const strip = stage.getBoundingClientRect();
+    // With no medallion to leave, the cat drops in from above the strip.
+    const ring = source.element?.getBoundingClientRect() ?? { left: strip.left, top: strip.top - 160 };
+    drop.style.left = `${ring.left}px`;
+    drop.style.top = `${ring.top}px`;
+    // The landing spot: the centre of the cat's cell standing on the strip at LAND_X.
+    const landX = strip.left + LAND_X + CELL.width / 2;
+    const landY = strip.bottom - CELL.height / 2;
+    drop.style.setProperty("--land-x", `${landX - (ring.left + RING / 2)}px`);
+    drop.style.setProperty("--land-y", `${landY - (ring.top + RING / 2)}px`);
   }, [phase]);
 
   function onTranscriptScroll() {
@@ -216,6 +223,11 @@ export function App() {
       return false;
     }
     setBufferFull(false);
+
+    // Sending brings the transcript back to the bottom, even from far up,
+    // so the new utterance and the reply choreography under it are in view.
+    // The pin itself is the layout effect on `visible`, which now follows.
+    followTranscript.current = true;
 
     // The honesty condition on Send: PENDING appears on the utterance as
     // soon as it is written, set here before the drain below resolves, and

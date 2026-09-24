@@ -242,33 +242,28 @@ body {
 
 /*
  * The reply choreography (choreography.ts): the cat leaves its medallion,
- * runs to the windmill, watches, and runs back. Each phase is one keyframe
- * set on .cat, its `from` equal to the previous phase's `to`, so the seams
- * are the stop positions below. Durations come from PHASE_MS through the
- * custom properties ReplyStage sets on the strip, so the timers that end
- * a phase and the keyframes that draw it agree.
+ * runs to the windmill, watches, and comes back. Each phase is one set of
+ * keyframes, each `from` equal to the previous phase's `to`. Durations come
+ * from PHASE_MS through the custom properties ReplyStage sets, so the timers
+ * that end a phase and the keyframes that draw it agree.
  *
- * The cat runs mostly in place and the world moves past it: the windmill
- * comes in from the right, settles left of centre beside the cat, and goes
- * back out to the right when the cat turns and runs home. That return trip
- * is the one leg drawn mirrored (CatSprites.tsx). Under reduced motion the
- * hook never enters the moving phases, so the blanket rule at the bottom
- * has nothing left to stop.
+ * Two drawings: the side-view run (CatSprites.tsx) and the back-view rig
+ * (CatRig.tsx), whose parts move separately. The cat changes between them
+ * with a cartoon turn: squeezed to a sliver, swapped, opened out again.
+ *
+ * Under reduced motion the hook never enters the moving phases, and the
+ * blanket rule at the bottom stills the rest.
  */
 .reply-stage {
   container-type: inline-size;
-  /* Clipped at the sides and the floor, open above: the cat falls in from
-     the medallion it left, which sits higher up the transcript. */
+  /* Clipped at the sides and the floor, open above for the pounce. */
   clip-path: inset(-100vh 0 0 0);
-  /* Where that medallion is, relative to the strip's own ring; App.tsx
-     measures it as the cat leaves. The fallback drops it in from above. */
-  --dx-from: 0px;
-  --dy-from: -160px;
-  /* Where the cat lands, drifts to while running, and sits (world px; the
-     world is at --far-scale by the time it sits, so it sits left of centre). */
-  --x-land: 60px;
+  /* Where the cat drifts to while running, and sits (world px; the world is
+     at --far-scale by the time it sits, so it sits left of centre). */
   --x-out: 18cqw;
   --x-stop: 40cqw;
+  /* Where it stops under the ring to ready its pounce. */
+  --x-ready: 8px;
   /* The windmill stands to the right of the seated cat, a little further
      back and higher, its wheel's bottom at the cat's ear tips. */
   --x-mill: calc(var(--x-stop) + 36px);
@@ -277,11 +272,14 @@ body {
      windmill has when it first looms into view. */
   --far-scale: 0.5;
   --mill-near-scale: 1.5;
-  --ring-scale: 0.42;
-  /* The ring's centre (18,18) relative to the cat's cell, which stands on the strip's 6rem floor. */
-  --x-ring: calc(18px - var(--cell-w) / 2);
-  --y-ring: calc(18px - 6rem + var(--cell-h) / 2);
+  /* The cat at home, curled inside the ring. */
+  --ring-scale: 0.4;
+  /* The ring's centre relative to the cat's cell, which stands on the strip's 6rem floor. */
+  --x-ring: calc(var(--ring) / 2 - var(--cell-w) / 2);
+  --y-ring: calc(var(--ring) / 2 - 6rem + var(--cell-h) / 2);
 }
+
+/* ---- The two drawings ---------------------------------------------------- */
 
 .cat-sprite {
   background-repeat: no-repeat;
@@ -289,107 +287,409 @@ body {
   background-position: 0 0;
 }
 
-/* Frames step in whole cells: px cells, not %, so the last cell is shown too. */
+/* Frames step in whole cells: px cells, not %, so the last cell is shown too.
+   An even gait with no bob: the legs carry the motion. */
 @keyframes run-cycle {
   to {
     background-position-x: calc(-1 * var(--cell-w) * var(--frames));
   }
 }
 
-/* The body bobs twice per cycle, once per push-off, for a springy gait. */
-@keyframes run-bob {
-  from {
-    translate: 0 1px;
-    scale: 1.04 0.96;
-  }
-  to {
-    translate: 0 -4px;
-    scale: 0.97 1.03;
-  }
+.cat-run {
+  animation: run-cycle var(--cycle-ms) steps(var(--frames)) infinite;
 }
 
-.cat-run {
+/* Every rig part moves about its own joint. */
+.rig g[class^="rig-"] {
+  transform-box: fill-box;
+}
+
+.rig-tail {
+  transform-origin: 8% 50%;
+}
+
+.rig-arm-l {
+  transform-origin: 85% 95%;
+  opacity: 0;
+}
+
+.rig-arm-r {
+  transform-origin: 15% 95%;
+  opacity: 0;
+}
+
+.rig-body {
   transform-origin: 50% 100%;
-  animation:
-    run-cycle var(--cycle-ms) steps(var(--frames)) infinite,
-    run-bob calc(var(--cycle-ms) / 2) cubic-bezier(0.3, 0, 0.5, 1) infinite alternate;
+}
+
+.rig-head {
+  transform-origin: 50% 90%;
 }
 
 .cat {
   transform-origin: 50% 50%;
   translate: var(--x-ring) var(--y-ring);
   scale: var(--ring-scale);
-  rotate: 0deg;
+}
+
+.pose {
+  transform-origin: 50% 100%;
+}
+
+/* The cartoon turn, half at a time. */
+@keyframes turn-away {
+  0%,
+  86% {
+    scale: 1 1;
+  }
+  100% {
+    scale: 0.06 1;
+  }
+}
+
+@keyframes turn-back {
+  from {
+    scale: 0.06 1;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  to {
+    scale: 1 1;
+  }
+}
+
+/* ---- Down: out of the medallion ------------------------------------------ */
+
+/*
+ * The drop overlay (ReplyStage's DropOverlay) sits on the medallion's ring.
+ * --land-x/--land-y (from App.tsx) are the touchdown point from the ring's
+ * centre.
+ *
+ * The body's window is everything below the ring's middle minus the ring's
+ * own lower half, so the cat comes out from behind the frame's bottom edge:
+ * whatever has not climbed out yet is hidden behind the medallion.
+ */
+.cat-drop {
+  position: fixed;
+  z-index: 40;
+  width: var(--ring);
+  height: var(--ring);
+  pointer-events: none;
+}
+
+.drop-window {
+  position: absolute;
+  inset: 0;
+  clip-path: path(evenodd, "M-4000,18 L4000,18 L4000,4000 L-4000,4000 Z M0,18 A18,18 0 0 0 36,18 Z");
+}
+
+.drop {
+  position: absolute;
+  left: calc(var(--ring) / 2 - var(--cell-w) / 2);
+  top: calc(var(--ring) / 2 - var(--cell-h) / 2);
+  transform-origin: 50% 50%;
+  animation: cat-drop var(--leave-ms) both;
+}
+
+/* The portrait in the medallion ducks down out of its frame first. */
+@keyframes duck {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 0 110%;
+  }
+}
+
+.medallion-duck {
+  animation: duck 320ms cubic-bezier(0.5, 0, 0.8, 0.5) both;
 }
 
 /*
- * Out of the medallion head first. The cat climbs out downwards paw over
- * paw (two short reaches with a pause between), lets go, stretches long as
- * it falls, and twists to land feet first. The landing phase then does the
- * squash and the rebound.
- *
- * `scale` applies before `rotate`, so a non-uniform scale here stretches
- * the cat along its own length even while it is head-down.
+ * Head first, back to us, the way a cat climbs down off a ledge. The front
+ * paws come out from under the rim and feel for a hold, the head follows,
+ * the body pours out long and limp while the hind paws grip the rim, then
+ * it lets go, drops still stretched, and rolls feet-down just before the
+ * floor. `scale` applies before `rotate`, so its second value stretches the
+ * cat along its length.
  */
-@keyframes cat-leave {
-  from {
-    translate: calc(var(--x-ring) + var(--dx-from)) calc(var(--y-ring) + var(--dy-from));
-    scale: var(--ring-scale);
-    rotate: 90deg;
-    animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1.4);
-  }
+@keyframes cat-drop {
+  0%,
   12% {
-    translate: calc(var(--x-ring) + var(--dx-from) + 2px) calc(var(--y-ring) + var(--dy-from) + 12px);
-    scale: 0.6;
-    rotate: 94deg;
+    translate: 0 -8px;
+    rotate: 180deg;
+    scale: 0.7;
+  }
+  /* The front paws poke out below the rim and feel about. */
+  22% {
+    translate: 0 1px;
+    rotate: 180deg;
+    scale: 0.7;
+    animation-timing-function: cubic-bezier(0.3, 1.5, 0.6, 1);
+  }
+  28% {
+    translate: 0 -1px;
+    rotate: 178deg;
+  }
+  34% {
+    translate: 0 4px;
+    rotate: 182deg;
+    scale: 0.7;
+    animation-timing-function: ease-in-out;
+  }
+  /* The head comes over the edge, then the shoulders: a grab at a time. */
+  42% {
+    translate: 0 12px;
+    rotate: 180deg;
+    scale: 0.72 0.76;
+    animation-timing-function: cubic-bezier(0.3, 1.4, 0.6, 1);
+  }
+  48% {
+    translate: 0 11px;
+    rotate: 179deg;
+    scale: 0.72 0.78;
+    animation-timing-function: ease-in-out;
+  }
+  /* It pours out long and limp, hanging from its hind paws. */
+  62% {
+    translate: 0 32px;
+    rotate: 183deg;
+    scale: 0.7 1.12;
+    animation-timing-function: ease-in-out;
+  }
+  68% {
+    translate: 0 34px;
+    rotate: 177deg;
+    scale: 0.7 1.18;
+    animation-timing-function: cubic-bezier(0.5, 0, 1, 0.6);
+  }
+  /* Let go: the fall, still stretched. */
+  86% {
+    translate: var(--land-x) calc(var(--land-y) - 34px);
+    rotate: 180deg;
+    scale: 0.9 1.24;
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.5, 1);
+  }
+  /* Rolls feet-down just before the floor. */
+  100% {
+    translate: var(--land-x) var(--land-y);
+    rotate: 360deg;
+    scale: 1;
+  }
+}
+
+/* Front paws: reach out first and paw about for a hold, spread in the fall, tuck in to land. */
+@keyframes drop-arm-l {
+  0%,
+  12% {
+    opacity: 1;
+    rotate: 0deg;
+    scale: 1 1;
   }
   20% {
-    translate: calc(var(--x-ring) + var(--dx-from) + 2px) calc(var(--y-ring) + var(--dy-from) + 12px);
-    scale: 0.6;
-    rotate: 94deg;
-    animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1.4);
+    rotate: -22deg;
+  }
+  26% {
+    rotate: 12deg;
   }
   32% {
-    translate: calc(var(--x-ring) + var(--dx-from) + 4px) calc(var(--y-ring) + var(--dy-from) + 26px);
-    scale: 0.75;
-    rotate: 88deg;
-    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+    rotate: -18deg;
   }
-  78% {
-    translate: calc(var(--x-land) - 6px) -30px;
-    scale: 1.18 0.88;
-    rotate: 84deg;
-    animation-timing-function: cubic-bezier(0.2, 0.8, 0.4, 1);
+  38% {
+    rotate: 8deg;
   }
-  to {
-    translate: var(--x-land) 0;
-    scale: 1;
+  46%,
+  68% {
+    rotate: -4deg;
+  }
+  80% {
+    rotate: -34deg;
+    opacity: 1;
+    scale: 1 1;
+  }
+  94% {
+    rotate: -10deg;
+    opacity: 1;
+    scale: 1 0.5;
+  }
+  100% {
+    opacity: 0;
+    scale: 1 0.2;
+  }
+}
+
+@keyframes drop-arm-r {
+  0%,
+  12% {
+    opacity: 1;
+    rotate: 0deg;
+    scale: 1 1;
+  }
+  20% {
+    rotate: 16deg;
+  }
+  26% {
+    rotate: -20deg;
+  }
+  32% {
+    rotate: 14deg;
+  }
+  38% {
+    rotate: -10deg;
+  }
+  46%,
+  68% {
+    rotate: 4deg;
+  }
+  80% {
+    rotate: 34deg;
+    opacity: 1;
+    scale: 1 1;
+  }
+  94% {
+    rotate: 10deg;
+    opacity: 1;
+    scale: 1 0.5;
+  }
+  100% {
+    opacity: 0;
+    scale: 1 0.2;
+  }
+}
+
+/* The tail comes out last, hangs, then whips round as the cat rights itself. */
+@keyframes drop-tail {
+  0%,
+  62% {
+    rotate: 0deg;
+  }
+  72% {
+    rotate: -30deg;
+  }
+  86% {
+    rotate: -60deg;
+  }
+  100% {
     rotate: 0deg;
   }
 }
 
-/* Squash on the ground, spring up, settle: the bounce of a good landing. */
-@keyframes cat-land {
-  from {
-    translate: var(--x-land) 0;
-    scale: 1.25 0.68;
-    animation-timing-function: cubic-bezier(0.2, 0.9, 0.4, 1);
+.drop .rig-arm-l {
+  animation: drop-arm-l var(--leave-ms) ease-in-out both;
+}
+
+.drop .rig-arm-r {
+  animation: drop-arm-r var(--leave-ms) ease-in-out both;
+}
+
+.drop .rig-tail {
+  animation: drop-tail var(--leave-ms) ease-in-out both;
+}
+
+/*
+ * The hind paws, on top of the rim: they appear over the edge as the body
+ * pours out, clutch while it hangs, and let go.
+ */
+.rim-paw {
+  position: absolute;
+  bottom: -4px;
+  opacity: 0;
+  transform-origin: 50% 100%;
+}
+
+.rim-paw-l {
+  left: calc(50% - 12px);
+  animation: rim-paw var(--leave-ms) both;
+}
+
+.rim-paw-r {
+  left: 50%;
+  animation: rim-paw var(--leave-ms) 40ms both;
+}
+
+@keyframes rim-paw {
+  0%,
+  46% {
+    opacity: 0;
+    translate: 0 -6px;
+    rotate: 0deg;
   }
-  40% {
-    translate: var(--x-land) -12px;
-    scale: 0.9 1.12;
-    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  52% {
+    opacity: 1;
+    translate: 0 0;
+    rotate: 0deg;
+    animation-timing-function: cubic-bezier(0.3, 1.6, 0.6, 1);
   }
-  70% {
-    translate: var(--x-land) 0;
-    scale: 1.1 0.88;
-    animation-timing-function: cubic-bezier(0.3, 1.6, 0.5, 1);
+  58% {
+    translate: 0 1px;
+    rotate: -6deg;
   }
-  to {
-    translate: var(--x-land) 0;
-    scale: 1;
+  64% {
+    translate: 0 2px;
+    rotate: 5deg;
+  }
+  68% {
+    opacity: 1;
+    translate: 0 3px;
+    rotate: 0deg;
+  }
+  72%,
+  100% {
+    opacity: 0;
+    translate: 0 10px;
   }
 }
+
+/* The strip shows no cat while the overlay has it. */
+[data-phase="leaving"] .cat {
+  visibility: hidden;
+}
+
+/* ---- Touchdown: a soft blob, then the turn to run ------------------------ */
+
+[data-phase="landing"] .cat {
+  translate: var(--x-land) 0;
+  scale: 1;
+}
+
+@keyframes blob-land {
+  0% {
+    scale: 1.42 0.6;
+    translate: 0 0;
+    animation-timing-function: cubic-bezier(0.25, 0.9, 0.4, 1);
+  }
+  16% {
+    scale: 0.8 1.26;
+    translate: 0 -10px;
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.5);
+  }
+  30% {
+    scale: 1.2 0.84;
+    translate: 0 0;
+    animation-timing-function: cubic-bezier(0.3, 0.8, 0.5, 1);
+  }
+  44% {
+    scale: 0.92 1.08;
+  }
+  56% {
+    scale: 1.05 0.95;
+  }
+  67% {
+    scale: 0.98 1.02;
+  }
+  76%,
+  88% {
+    scale: 1 1;
+  }
+  100% {
+    scale: 0.06 1;
+  }
+}
+
+[data-phase="landing"] .pose {
+  animation: blob-land var(--land-ms) both;
+}
+
+/* ---- Out to the windmill -------------------------------------------------- */
 
 @keyframes cat-run-out {
   from {
@@ -413,112 +713,20 @@ body {
   }
 }
 
-/* Back left to the foot of the ring, growing as the camera comes back in. */
-@keyframes cat-run-back {
-  from {
-    translate: var(--x-stop) 0;
-    scale: 1;
-  }
-  to {
-    translate: 8px 0;
-    scale: 1;
-  }
-}
-
-/* Crouch, spring up into the ring nose first, and plop in with a squash
-   (the sprite is mirrored on this leg). */
-@keyframes cat-enter {
-  from {
-    translate: 8px 0;
-    scale: 1.15 0.8;
-    rotate: 0deg;
-    animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1);
-  }
-  45% {
-    translate: 4px -60px;
-    scale: 0.75 0.85;
-    rotate: 30deg;
-    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.5);
-  }
-  80% {
-    translate: var(--x-ring) var(--y-ring);
-    scale: calc(var(--ring-scale) * 1.2) calc(var(--ring-scale) * 0.8);
-    rotate: 0deg;
-  }
-  to {
-    translate: var(--x-ring) var(--y-ring);
-    scale: var(--ring-scale);
-    rotate: 0deg;
-  }
-}
-
-[data-phase="leaving"] .cat {
-  animation: cat-leave var(--leave-ms) both;
-}
-
-[data-phase="landing"] .cat {
-  transform-origin: 50% 100%;
-  animation: cat-land var(--land-ms) both;
-}
-
-/* The new reply's ring pops in for the trip home, so the cat has somewhere to land. */
-.reply-stage .ring {
-  opacity: 0;
-  scale: 0.4;
-  transition:
-    opacity 300ms ease-out,
-    scale 500ms cubic-bezier(0.34, 1.8, 0.64, 1);
-}
-
-[data-phase="running-back"] .ring,
-[data-phase="entering"] .ring {
-  opacity: 1;
-  scale: 1;
-}
-
-/* A little bob as the cat plops into the ring. */
-@keyframes ring-plop {
-  0%,
-  70% {
-    scale: 1;
-  }
-  85% {
-    scale: 1.12 0.9;
-  }
-  100% {
-    scale: 1;
-  }
-}
-
-[data-phase="entering"] .ring {
-  animation: ring-plop var(--enter-ms) both;
-}
-
 [data-phase="running-out"] .cat {
   animation: cat-run-out var(--run-out-ms) linear both;
 }
 
+[data-phase="running-out"] .pose {
+  animation: turn-back 160ms both;
+}
+
 [data-phase="arriving"] .cat {
-  animation: cat-arrive var(--arrive-ms) ease-out both;
+  animation: cat-arrive var(--arrive-ms) cubic-bezier(0.3, 0.6, 0.5, 1) both;
 }
 
-[data-phase="watching"] .cat {
-  translate: var(--x-stop) 0;
-  scale: 1;
-}
-
-[data-phase="running-back"] .cat {
-  animation: cat-run-back var(--run-back-ms) linear both;
-}
-
-[data-phase="entering"] .cat {
-  animation: cat-enter var(--enter-ms) ease-in both;
-}
-
-/* The trip home faces left: the same frames, mirrored. */
-[data-phase="running-back"] .cat-sprite,
-[data-phase="entering"] .cat-sprite {
-  scale: -1 1;
+[data-phase="arriving"] .pose {
+  animation: turn-away var(--arrive-ms) both;
 }
 
 /* The camera pulls back: the world shrinks about the ground line. */
@@ -538,9 +746,8 @@ body {
 }
 
 /*
- * The windmill comes in from the right edge, stands still while the cat
- * watches, and goes back out to the right as the cat runs home. It stays
- * out of sight for the leap into the ring.
+ * The windmill looms in from the right edge, stands still while the cat
+ * watches, and goes back out to the right as the cat runs home.
  */
 .windmill-slot {
   bottom: var(--y-mill);
@@ -565,39 +772,33 @@ body {
   transition-timing-function: cubic-bezier(0.5, -0.3, 0.8, 0.5);
 }
 
+[data-phase="readying"] .windmill-slot,
 [data-phase="entering"] .windmill-slot {
   translate: 110cqw 0;
   transition: none;
 }
 
-/* Seen from behind, the tail sweeps across the ground. */
-@keyframes wag {
-  0%,
-  100% {
-    rotate: -16deg;
-  }
-  50% {
-    rotate: 14deg;
-  }
+/* ---- Watching: sitting with its back to us ------------------------------ */
+
+[data-phase="watching"] .cat {
+  translate: var(--x-stop) 0;
+  scale: 1;
 }
 
-.cat-tail {
-  animation: wag 1.6s ease-in-out infinite;
-}
-
-/* Sitting down with a little settle, then breathing while it watches. */
-@keyframes sit-settle {
+@keyframes settle {
   from {
-    scale: 1.15 0.8;
+    scale: 0.06 1;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
   }
-  45% {
-    scale: 0.94 1.08;
+  30% {
+    scale: 1.12 0.86;
+    animation-timing-function: ease-in-out;
   }
-  75% {
-    scale: 1.03 0.97;
+  60% {
+    scale: 0.96 1.05;
   }
   to {
-    scale: 1;
+    scale: 1 1;
   }
 }
 
@@ -611,11 +812,283 @@ body {
   }
 }
 
-.cat-sit {
-  transform-origin: 50% 100%;
+/* Seen from behind, the tail sweeps across the ground. */
+@keyframes wag {
+  0%,
+  100% {
+    rotate: -16deg;
+  }
+  50% {
+    rotate: 14deg;
+  }
+}
+
+[data-phase="watching"] .pose {
+  animation: settle 520ms both;
+}
+
+[data-phase="watching"] .rig-body {
+  animation: breathe 2.8s ease-in-out 520ms infinite;
+}
+
+[data-phase="watching"] .rig-tail {
+  animation: wag 1.6s ease-in-out infinite;
+}
+
+/* It looks up at the sails, to its right. */
+[data-phase="watching"] .rig-head {
+  rotate: 8deg;
+}
+
+/* ---- Up: back to the ring ------------------------------------------------ */
+
+@keyframes cat-run-back {
+  from {
+    translate: var(--x-stop) 0;
+    scale: 1;
+  }
+  to {
+    translate: var(--x-ready) 0;
+    scale: 1;
+  }
+}
+
+[data-phase="running-back"] .cat {
+  animation: cat-run-back var(--run-back-ms) cubic-bezier(0.4, 0, 0.6, 1) both;
+}
+
+[data-phase="running-back"] .pose {
   animation:
-    sit-settle 500ms cubic-bezier(0.3, 1.4, 0.5, 1) both,
-    breathe 2.8s ease-in-out 500ms infinite;
+    turn-back 160ms both,
+    turn-away var(--run-back-ms) both;
+}
+
+/* The trip home faces left: the same frames, mirrored. */
+[data-phase="running-back"] .cat-sprite {
+  scale: -1 1;
+}
+
+/*
+ * Readying, like a cat before a jump: turn its back to us, look up at the
+ * ring, sink low, and wiggle the hips (the tail answers each wiggle).
+ */
+[data-phase="readying"] .cat {
+  translate: var(--x-ready) 0;
+  scale: 1;
+}
+
+@keyframes ready-pose {
+  from {
+    scale: 0.06 1;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  10%,
+  100% {
+    scale: 1 1;
+  }
+}
+
+@keyframes ready-head {
+  0%,
+  10% {
+    rotate: 0deg;
+    translate: 0 0;
+  }
+  24%,
+  34% {
+    rotate: -16deg;
+    translate: 0 -1px;
+    animation-timing-function: ease-in-out;
+  }
+  46%,
+  100% {
+    rotate: -12deg;
+    translate: 0 5px;
+  }
+}
+
+@keyframes ready-body {
+  0%,
+  34% {
+    scale: 1 1;
+    rotate: 0deg;
+    animation-timing-function: ease-in-out;
+  }
+  46% {
+    scale: 1.08 0.8;
+    rotate: 0deg;
+  }
+  53% {
+    scale: 1.08 0.8;
+    rotate: -7deg;
+  }
+  60% {
+    rotate: 7deg;
+  }
+  67% {
+    rotate: -7deg;
+  }
+  74% {
+    rotate: 7deg;
+  }
+  81% {
+    rotate: -5deg;
+  }
+  88%,
+  100% {
+    scale: 1.1 0.76;
+    rotate: 0deg;
+  }
+}
+
+@keyframes ready-tail {
+  0%,
+  46% {
+    rotate: 0deg;
+  }
+  53% {
+    rotate: 22deg;
+  }
+  60% {
+    rotate: -18deg;
+  }
+  67% {
+    rotate: 22deg;
+  }
+  74% {
+    rotate: -18deg;
+  }
+  81% {
+    rotate: 14deg;
+  }
+  88%,
+  100% {
+    rotate: -6deg;
+  }
+}
+
+[data-phase="readying"] .pose {
+  animation: ready-pose var(--ready-ms) both;
+}
+
+[data-phase="readying"] .rig-head {
+  animation: ready-head var(--ready-ms) both;
+}
+
+[data-phase="readying"] .rig-body {
+  animation: ready-body var(--ready-ms) both;
+}
+
+[data-phase="readying"] .rig-tail {
+  animation: ready-tail var(--ready-ms) ease-in-out both;
+}
+
+/*
+ * The pounce: uncoil, stretch up with the paws reaching for the ring, and
+ * land curled inside it. The world takes the ring as a window for this
+ * phase (the same clip as the drop), so the cat goes into the frame.
+ */
+@keyframes cat-pounce {
+  from {
+    translate: var(--x-ready) 0;
+    scale: 1;
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1);
+  }
+  55% {
+    translate: calc(var(--x-ring) + 8px) calc(var(--y-ring) + 22px);
+    scale: 0.8;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
+  }
+  to {
+    translate: var(--x-ring) var(--y-ring);
+    scale: var(--ring-scale);
+  }
+}
+
+@keyframes pounce-pose {
+  from {
+    scale: 1.1 0.76;
+    animation-timing-function: cubic-bezier(0.1, 0.9, 0.3, 1);
+  }
+  25% {
+    scale: 0.78 1.36;
+  }
+  70% {
+    scale: 0.86 1.2;
+    animation-timing-function: cubic-bezier(0.3, 1.5, 0.5, 1);
+  }
+  86% {
+    scale: 1.12 0.86;
+  }
+  to {
+    scale: 1 1;
+  }
+}
+
+@keyframes pounce-arm {
+  0% {
+    opacity: 0;
+    scale: 1 0.2;
+  }
+  12%,
+  70% {
+    opacity: 1;
+    scale: 1 1;
+  }
+  100% {
+    opacity: 0;
+    scale: 1 0.3;
+  }
+}
+
+[data-phase="entering"] .world {
+  clip-path: path("M-4000,18 L4000,18 L4000,4000 L-4000,4000 Z M18,2 A16,16 0 1 1 18,34 A16,16 0 1 1 18,2 Z");
+}
+
+[data-phase="entering"] .cat {
+  animation: cat-pounce var(--enter-ms) both;
+}
+
+[data-phase="entering"] .pose {
+  animation: pounce-pose var(--enter-ms) both;
+}
+
+[data-phase="entering"] .rig-arm-l,
+[data-phase="entering"] .rig-arm-r {
+  animation: pounce-arm var(--enter-ms) both;
+}
+
+/* The ring pops in for the trip home, and gives as the cat lands in it. */
+.reply-stage .ring {
+  opacity: 0;
+  scale: 0.4;
+  transition:
+    opacity 300ms ease-out,
+    scale 500ms cubic-bezier(0.34, 1.8, 0.64, 1);
+}
+
+[data-phase="running-back"] .ring,
+[data-phase="readying"] .ring,
+[data-phase="entering"] .ring {
+  opacity: 1;
+  scale: 1;
+}
+
+@keyframes ring-plop {
+  0%,
+  78% {
+    scale: 1;
+  }
+  90% {
+    scale: 1.1 0.92;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+[data-phase="entering"] .ring {
+  animation: ring-plop var(--enter-ms) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
