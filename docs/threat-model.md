@@ -61,6 +61,8 @@ Each line has a requirement below that backs it.
 6. The system reports the state of its own protections instead of asserting that they hold.
 7. You can take a person out of the assistant's recall without destroying your own memories of them.
 
+The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that stores Facts. It has no Erase, no Suppress, no Audit Export and no Privacy Status, so it makes claims 1 and 2 only. Claims 3 to 7 hold from the slice that ships the feature behind each one.
+
 ## What we do not yet claim
 
 - **Encryption at rest.** FileVault is reported, not required. There is no application-level encryption, on the laptop's store or on the phone's capture buffer. The day this runs anywhere but the owner's own laptop, custody needs keys that the app holds. The `MemoryPort` seam is where that change happens.
@@ -92,7 +94,7 @@ Each line has a requirement below that backs it.
 7. Two verbs, with different effects. Supersede closes a fact's validity interval and keeps the history, and that history is part of the product. Erase destroys (ADR 0001).
 8. Erase reaches the fact row, its full-text index entry, its embedding and its source Message, synchronously. Consolidation artefacts derived from an erased fact are erased and derived again. They are never edited in place, because a model wrote them and cannot edit them precisely.
 9. Suppress is a state that context assembly reads. A suppressed fact stays stored and stays in the Audit Export, and never enters a conversation again. Without it, the only protection against untimely recall is destruction, which would punish the user for having been honest with the assistant.
-10. The user invokes Erase and Suppress out of band, as a maintenance command rather than inside a conversation. v0 does not mutate memory through the conversation, and an act this heavy should feel deliberate.
+10. The user can ask for Erase in a Session. The model only proposes the matching Facts. The user confirms in the client, in a control that the model cannot trigger (ADR 0013).
 
 **Subjects who are not the user**
 
@@ -130,5 +132,5 @@ A third party never uses the assistant. They never see what is held about them a
 
 ## Amendments this document makes to PER-9
 
-- "Memory exposure in v0 is a read-only export" becomes a read-only export and an out-of-band erase. Erase mutates memory, and it cannot wait.
+- "Memory exposure in v0 is a read-only export" becomes a read-only export and an erase that the user confirms outside the model (ADR 0013). The v0 tracer bullet ships without Erase and makes no erasure claim until Erase ships.
 - "Sparring shape: voice in, text out" becomes text in, text out. Voice never enters the system (ADR 0003).
