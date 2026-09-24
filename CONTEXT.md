@@ -77,6 +77,10 @@ _Avoid_: Overstepping, intrusive
 An ephemeral strand of the user's life that the assistant tracks, and the scope in which vocabulary binds — a term resolves differently inside a Thread than outside it.
 _Avoid_: Topic, project, conversation
 
+**Thread summary**:
+The text Consolidation writes about one Thread from its current Facts, which Recall brings into a turn beside the Facts that match the Message. It is never edited: when a Fact it was made from is erased, it is written again from the Facts that remain.
+_Avoid_: Thread description, overview
+
 **Lexicon**:
 The durable vocabulary bound to a Thread: the terminology of a workplace or a practice, accreting over months. The only part of the model that is durable and Thread-scoped at once, which is why it is named rather than folded into Backstory.
 _Avoid_: Glossary (this repo's `CONTEXT.md` is the glossary), dictionary, jargon list
