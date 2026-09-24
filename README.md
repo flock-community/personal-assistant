@@ -47,6 +47,17 @@ Weights live in `~/models`, shared across projects rather than per-repo — over
 
 oMLX serves **every** model in that directory and the client names the one it wants per request. The question `make serve` asks is therefore about what to *download*: it lists what is already on disk alongside what can be fetched, asks once, and remembers the answer in `.model`. `make forget-model` clears it, `make models` shows the same list without serving, and `make help` lists the rest.
 
+## Running the assistant
+
+Run each command in its own terminal, after `make serve`:
+
+```
+cd server && ./gradlew bootRun    # backend on :8080, asks oMLX for the model in .model
+cd client && npm run dev          # client on :5173, proxies /messages and /sessions to :8080
+```
+
+`FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub oMLX.
+
 ## How this is being built
 
 **Decide before building.** Questions are worked one at a time on a wayfinding map in Linear, each resolved with its reasoning recorded. Decisions that are hard to reverse become ADRs.
