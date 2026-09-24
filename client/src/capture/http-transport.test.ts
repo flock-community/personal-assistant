@@ -1,0 +1,133 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BackendRejected, Unreachable } from "./port";
+import { httpTransport } from "./http-transport";
+
+const batch = {
+  messages: [{ messageId: "a", authoredAt: "2026-09-23T10:00:00Z", text: "hi" }],
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("httpTransport", () => {
+  it("throws Unreachable when fetch rejects with a network error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+    );
+
+    await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
+  });
+
+  it("throws Unreachable when fetch aborts, e.g. a timeout", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new DOMException("The operation was aborted.", "AbortError")),
+    );
+
+    await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
+  });
+
+  it("throws Unreachable on a 5xx, e.g. a proxy in front of a sleeping backend", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Bad Gateway", { status: 502 })));
+
+    await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
+    await expect(httpTransport().getSession("s1")).rejects.toBeInstanceOf(Unreachable);
+  });
+
+  it("throws BackendRejected, not Unreachable, on a 400 from a backend that answered", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: "unknown-session" }), { status: 400 }),
+      ),
+    );
+
+    const failure = httpTransport().postMessages(batch);
+
+    await expect(failure).rejects.toBeInstanceOf(BackendRejected);
+    await expect(failure).rejects.not.toBeInstanceOf(Unreachable);
+  });
+
+  it("maps a 200 receipt to the port's Receipt shape", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ sessionId: "s1", accepted: ["a"] }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    await expect(httpTransport().postMessages(batch)).resolves.toEqual({
+      sessionId: "s1",
+      accepted: ["a"],
+    });
+  });
+
+  it("splits a session's messages into user and assistant messages by role", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            sessionId: "s1",
+            openedAt: "2026-09-23T09:00:00Z",
+            messages: [
+              { role: "USER", messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi" },
+              {
+                role: "ASSISTANT",
+                messageId: "b",
+                authoredAt: "2026-09-23T09:00:05Z",
+                text: "hello",
+                answers: ["a"],
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const session = await httpTransport().getSession("s1");
+
+    expect(session.messages).toEqual([
+      { messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user" },
+      {
+        messageId: "b",
+        authoredAt: "2026-09-23T09:00:05Z",
+        text: "hello",
+        role: "assistant",
+        answers: ["a"],
+      },
+    ]);
+  });
+
+  it("requests the session by its bare id, not a JSON-quoted one", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ sessionId: "s1", openedAt: "2026-09-23T09:00:00Z", messages: [] }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await httpTransport().getSession("s1");
+
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toBe("/sessions/s1");
+  });
+
+  it("throws BackendRejected on a 404 session lookup", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: "not-found" }), { status: 404 }),
+      ),
+    );
+
+    await expect(httpTransport().getSession("missing")).rejects.toBeInstanceOf(BackendRejected);
+  });
+});

@@ -3,6 +3,7 @@ docs/plans
 .idea
 vendor/
 .model
+node_modules/
 build/
 .gradle/
 .kotlin/

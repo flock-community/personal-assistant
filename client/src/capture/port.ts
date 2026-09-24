@@ -1,0 +1,73 @@
+/**
+ * The seam between the capture buffer and whatever carries a batch to the
+ * backend. The buffer knows this interface and nothing about HTTP; the
+ * adapter over the generated Wirespec types satisfies it.
+ *
+ * Foundation. The buffer's behaviour outlives the client (ADR-0009).
+ */
+
+export type MessageId = string;
+export type SessionId = string;
+export type ClientGroupRef = string;
+
+/** An utterance the backend has not yet acknowledged. */
+export interface Capture {
+  messageId: MessageId;
+  /** When the user produced it on the device, not when it was sent. */
+  authoredAt: string;
+  text: string;
+  sessionId?: SessionId;
+  clientGroupRef?: ClientGroupRef;
+}
+
+export interface Batch {
+  sessionId?: SessionId;
+  clientGroupRef?: ClientGroupRef;
+  messages: { messageId: MessageId; authoredAt: string; text: string }[];
+}
+
+export interface Receipt {
+  sessionId: SessionId;
+  accepted: MessageId[];
+}
+
+export interface Message {
+  messageId: MessageId;
+  authoredAt: string;
+  text: string;
+  role: "user" | "assistant";
+  /** Present on an assistant message: the user messages it answers. */
+  answers?: MessageId[];
+}
+
+export interface SessionView {
+  sessionId: SessionId;
+  openedAt: string;
+  messages: Message[];
+}
+
+/**
+ * Thrown when the backend could not be reached. The client knows the request
+ * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
+ * indistinguishable from here, and the surface must not claim otherwise.
+ */
+export class Unreachable extends Error {}
+
+/**
+ * The backend answered, but rejected the request (400/404 with a Problem
+ * body). Distinct from Unreachable: the backend was there and had something
+ * to say.
+ */
+export class BackendRejected extends Error {
+  constructor(
+    readonly code: string,
+    description?: string,
+  ) {
+    super(description ?? code);
+  }
+}
+
+export interface Transport {
+  postMessages(batch: Batch): Promise<Receipt>;
+  getSession(id: SessionId): Promise<SessionView>;
+}

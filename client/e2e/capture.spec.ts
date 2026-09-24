@@ -1,0 +1,94 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function backend(page: Page, state: "asleep" | "reachable") {
+  await page.request.post(`/__dev/backend/${state}`);
+}
+
+async function send(page: Page, text: string) {
+  await page.getByPlaceholder("Say the thing").fill(text);
+  await page.getByRole("button", { name: "Send" }).click();
+}
+
+async function hideAndShow(page: Page) {
+  for (const state of ["hidden", "visible"]) {
+    await page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+  }
+}
+
+test.afterEach(async ({ page }) => {
+  await backend(page, "reachable");
+});
+
+test("a capture is stored and answered once", async ({ page }) => {
+  await page.goto("/");
+  await send(page, "walk the dog");
+
+  await expect(page.getByText("walk the dog")).toBeVisible();
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+});
+
+test("claims no reachability before a request has succeeded", async ({ page }) => {
+  await page.goto("/");
+  // ponytail: a fixed wait for the buffer to open and the listener to attach; the page exposes no ready signal.
+  await page.waitForTimeout(1000);
+  await hideAndShow(page);
+  await page.waitForTimeout(500);
+
+  await expect(page.getByText(/Reachable/)).toHaveCount(0);
+});
+
+test("shows the backend as unreachable and keeps the capture pending while it sleeps", async ({ page }) => {
+  await page.goto("/");
+  await backend(page, "asleep");
+  await send(page, "while asleep");
+
+  await expect(page.getByText("Backend — Unreachable")).toBeVisible();
+  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+});
+
+test("after a reload, shows a leftover capture as pending and sends it", async ({ page }) => {
+  await page.goto("/");
+  await backend(page, "asleep");
+  await send(page, "left behind");
+  await expect(page.getByText("Backend — Unreachable")).toBeVisible();
+
+  await backend(page, "reachable");
+  await page.reload();
+
+  await expect(page.getByText("left behind")).toBeVisible();
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+});
+
+test("keeps the text in the field when the buffer is full", async ({ page }) => {
+  await page.goto("/");
+  await backend(page, "asleep");
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("capture-buffer", 1);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction("pending", "readwrite");
+          for (let i = 0; i < 1000; i++) {
+            tx.objectStore("pending").put({
+              messageId: crypto.randomUUID(),
+              authoredAt: "2026-09-23T08:00:00Z",
+              text: `seed ${i}`,
+              clientGroupRef: "seed",
+            });
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+  );
+
+  await send(page, "one too many");
+
+  await expect(page.getByText("Buffer full")).toBeVisible();
+  await expect(page.getByPlaceholder("Say the thing")).toHaveValue("one too many");
+});

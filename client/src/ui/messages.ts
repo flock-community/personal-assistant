@@ -1,0 +1,43 @@
+/**
+ * The seam between "a reply exists on the server" and "the user sees it":
+ * folding a GetSession poll's messages into what's rendered. Pulled out of
+ * App.tsx so it is testable without rendering React.
+ */
+
+import type { MessageId, Message } from "../capture/port";
+
+export type Status = "pending" | "stored" | "answered";
+
+export interface LocalMessage extends Message {
+  status: Status;
+}
+
+export function toLocalMessage(message: Message, status: Status): LocalMessage {
+  return { ...message, status };
+}
+
+/**
+ * Replaces every message the server now knows about with the server's version,
+ * labelled stored/answered, and keeps only the messages still local-only (not
+ * yet drained) from the previous state.
+ */
+export function mergeServerMessages(current: LocalMessage[], serverMessages: Message[]): LocalMessage[] {
+  const answeredIds = new Set<MessageId>(
+    serverMessages.flatMap((message) => (message.role === "assistant" ? (message.answers ?? []) : [])),
+  );
+  const merged = serverMessages.map((message) => {
+    const status: Status =
+      message.role === "assistant" ? "answered" : answeredIds.has(message.messageId) ? "answered" : "stored";
+    return toLocalMessage(message, status);
+  });
+
+  const serverIds = new Set(merged.map((message) => message.messageId));
+  const stillLocalOnly = current.filter((message) => message.status === "pending" && !serverIds.has(message.messageId));
+
+  return [...merged, ...stillLocalOnly].sort((a, b) => a.authoredAt.localeCompare(b.authoredAt));
+}
+
+/** True while a user message has no reply yet. Polling for replies runs only while this holds. */
+export function awaitingReply(messages: LocalMessage[]): boolean {
+  return messages.some((message) => message.role === "user" && message.status !== "answered");
+}
