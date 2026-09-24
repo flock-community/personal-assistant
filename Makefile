@@ -210,7 +210,7 @@ run:
 
 endif
 
-dev: ## Run the backend (:8080) and the client (:5173); run make serve first
+dev: choose ## Run the model server, the backend (:8080) and the client (:5173)
 	@trap 'kill 0' EXIT; \
 	(make serve) & \
 	(cd server && ./gradlew bootRun) & \
