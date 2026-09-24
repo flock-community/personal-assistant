@@ -65,7 +65,7 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 
 ## What we do not yet claim
 
-- **Encryption at rest.** FileVault is reported, not required. There is no application-level encryption, on the laptop's store or on the phone's capture buffer. The day this runs anywhere but the owner's own laptop, custody needs keys that the app holds. The `MemoryPort` seam is where that change happens.
+- **Encryption at rest.** FileVault is reported, not required. There is no application-level encryption, on the laptop's store or on the phone's capture buffer. The day this runs anywhere but the owner's own laptop, custody needs keys that the app holds. The `FactStore` port is the seam where that change happens.
 - **Anything about a remote model provider.** There is no provider today, so today's claim is the stronger one. A delegation claim needs two things first: a rule for what may cross, and disclosure for each delegation.
 - **Custody of transcription.** See the custody boundary above. On iOS with Dutch or English on A12 hardware or later we believe it holds. On Android with Dutch we believe it does not. The app cannot verify either.
 - **Erasure of copies you made.** Audit Exports, rendered Notebook folders and your own backups are out of reach. The Notebook itself is computed on read and holds no copy, but a folder you asked for on disk is a copy like any other.
@@ -105,7 +105,7 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 
 **Exposure**
 
-13. The Audit Export contains live facts with provenance, validity interval and source thread; supersession history; suppressed items; inferences; and erasure tombstones that carry no content. Inferences are included because the assistant may let an inference shape a reply, and the user cannot audit what they are never shown. Raw transcripts are excluded, because they bury the rest. The export can be grouped by subject, which costs nothing once every fact carries one and is the whole of the third-party export story.
+13. The Audit Export contains live facts with provenance, validity interval and source thread; supersession history; suppressed items; inferences; and erasure tombstones that carry no content. Inferences are included because the assistant may let an inference shape a reply, and the user cannot audit what they are never shown. Raw transcripts are excluded, because they bury the rest. The export can be grouped by Subject, which costs nothing once every fact carries one and is the whole of the export story for Relations.
 14. The Notebook is computed over facts on read and is never materialised, so Erase has no derived copy to chase (ADR 0008). It renders facts through templates, with no model-written prose, and only facts whose provenance is `asserted` or `confirmed`. Inferred facts and suppressed facts do not render, and no page signals that either exists. The Audit Export is the only surface that hides nothing. A Topic Digest is a Notebook page scoped to one topic and follows the same rules.
 15. Every fact carries a Statement, which is its canonical sentence, written when the fact is extracted. This is the only point at which a model may rephrase the user, and its scope is fixed: grammar, disfluencies and deixis. Nothing is added, characterised or merged. The one later rewrite is Correct, when the user says the Statement is wrong about what they said; it may take the corrected wording from the user's correcting Message and nothing else (ADR 0014). The Audit Export pairs every Statement with its verbatim Message, and a corrected Statement with both Messages, which is what makes the rewriting auditable.
 
@@ -116,7 +116,7 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 
 ## Subjects who are not the user
 
-Every adversary above is someone the user is protected from. The people held in Relations are not adversaries. They are Subjects of the memory and not parties to it. They never consented, and they cannot invoke anything in this document.
+Every adversary above is someone the user is protected from. The people held in Relations are not adversaries. They are Subjects of Recall and not parties to it. They never consented, and they cannot invoke anything in this document.
 
 This section makes them no promises. The project cannot make any: it cannot notify them, authenticate them, or serve them. Requirements 9 to 12 buy a foundation rather than a right. We adopt the structure now because we cannot add it later, so that the user can act decently toward the people in their life and so that a claim becomes possible.
 
@@ -124,9 +124,9 @@ Two things follow, and they are why this is not simply deferred.
 
 **The line is provenance, not subject matter.** The tempting rule is that a Relation may hold a name and a tie but not health, opinions or conflicts. That rule cannot be built and would be wrong. It cannot be built because enforcing it needs a classifier between the user and their own memory, which would be wrong in both directions and would refuse to record that their mother has an appointment on Thursday. It would be wrong because under custody the system does not censor its owner. What separates the two cases is who worked the fact out, which is a field every fact already carries.
 
-**The user leads, and a third party cannot confirm anything.** The user talks about other people and about companies. The assistant takes the user at their word: what the user says about someone is stored with that person as its Subject and with provenance `asserted`, and the assistant does not weigh it, check it or soften it. If a later Message contradicts an earlier one, the assistant can say so, and the user decides which stands.
+**The user leads, and a Relation cannot confirm anything.** The user talks about other people and about companies. The assistant takes the user at their word: what the user says about someone is stored with that person as its Subject and with provenance `asserted`, and the assistant does not weigh it, check it or soften it. If a later Message contradicts an earlier one, the assistant can say so, and the user decides which stands.
 
-A third party never uses the assistant. They never see what is held about them and can never confirm or correct it. This is why requirement 10 refuses an `inferred` fact about them at the write path. Nobody could ever correct such a fact, so it would shape the assistant's view of a real person for as long as the store exists. The refusal covers what the assistant works out. It never covers what the user says.
+A Relation never uses the assistant. They never see what is held about them and can never confirm or correct it. This is why requirement 10 refuses an `inferred` fact about them at the write path. Nobody could ever correct such a fact, so it would shape the assistant's view of a real person for as long as the store exists. The refusal covers what the assistant works out. It never covers what the user says.
 
 **When this stops being enough.** Under the GDPR household exemption, the user's own note-keeping is exempt. Recital 18 states that the Regulation still applies to whoever provides the means, and WP29 Opinion 5/2009 settled that the provider is never exempt. Today there is no provider-side processing at all, which is the position this architecture already occupies. It ends the moment anything leaves the machine, which is the same trigger as custody and egress: it fires when the chokepoint of ADR 0002 points off-machine. The preconditions are listed under [What we do not yet claim](#what-we-do-not-yet-claim).
 
