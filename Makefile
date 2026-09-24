@@ -73,7 +73,7 @@ VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VER
 # Models live in the *direct* subdirectories of MODEL_DIR. Searching deeper would report
 # models the server cannot load.
 PRESENT_NAMES = { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
-                | xargs -n1 dirname 2>/dev/null | xargs -n1 basename 2>/dev/null | sort -u
+                | sed 's|/[^/]*$$||; s|.*/||' | sort -u
 
 .PHONY: help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev
 
