@@ -9,8 +9,11 @@ interface FactStore {
 
     fun findById(id: FactId): Fact?
 
-    /** Returns the facts whose statement contains every word of the query. Returns nothing for a blank query. */
-    fun searchByKeyword(query: String): List<Fact>
+    /**
+     * Returns at most [limit] current facts (no end to their validity interval) whose statement contains
+     * any word of the query, best full-text match first. Returns nothing for a blank query.
+     */
+    fun searchByKeyword(query: String, limit: Int = 20): List<Fact>
 
     /** Returns at most [limit] facts, ordered by cosine distance of their embedding to [embedding], closest first. */
     fun searchByEmbedding(embedding: FloatArray, limit: Int): List<Fact>

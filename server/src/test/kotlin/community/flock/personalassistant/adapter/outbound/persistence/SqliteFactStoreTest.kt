@@ -10,6 +10,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.datatest.withData
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
@@ -65,6 +66,39 @@ class SqliteFactStoreTest : FunSpec() {
             store.searchByKeyword("dark") shouldBe listOf(saved)
         }
 
+        test("keyword search finds a fact that shares one word with an utterance") {
+            val saved = fact(statement = "The move is planned for March")
+            store.save(fact(statement = "The user prefers tea"))
+
+            store.save(saved)
+
+            store.searchByKeyword("When do we move house again?") shouldBe listOf(saved)
+        }
+
+        test("keyword search leaves out a superseded fact") {
+            val superseded = fact(statement = "The move is planned for March", validTo = Instant.parse("2026-02-01T00:00:00Z"))
+            val current = fact(statement = "The move is planned for May")
+            store.save(superseded)
+            store.save(current)
+
+            store.searchByKeyword("move") shouldBe listOf(current)
+        }
+
+        test("keyword search puts the fact that shares the most words first") {
+            val weak = fact(statement = "The user bought a house in Utrecht last year")
+            val strong = fact(statement = "The house move to Amsterdam is planned for March")
+            store.save(weak)
+            store.save(strong)
+
+            store.searchByKeyword("house move Amsterdam") shouldBe listOf(strong, weak)
+        }
+
+        test("keyword search returns at most limit facts") {
+            repeat(3) { store.save(fact(statement = "The move is planned, note $it")) }
+
+            store.searchByKeyword("move", limit = 2) shouldHaveSize 2
+        }
+
         context("keyword search handles punctuation and reserved words without throwing") {
             withData(
                 "secret-code",
@@ -81,11 +115,19 @@ class SqliteFactStoreTest : FunSpec() {
             }
         }
 
+        test("keyword search skips tokens that are only punctuation") {
+            val saved = fact(statement = "The move is planned for March")
+            store.save(saved)
+
+            store.searchByKeyword("move - again ?") shouldBe listOf(saved)
+        }
+
         test("keyword search returns nothing for blank input") {
             store.save(fact())
 
             store.searchByKeyword("").shouldBeEmpty()
             store.searchByKeyword("   ").shouldBeEmpty()
+            store.searchByKeyword("? - !").shouldBeEmpty()
         }
 
         test("erase removes the fact, its fts entry, and it no longer appears in search") {

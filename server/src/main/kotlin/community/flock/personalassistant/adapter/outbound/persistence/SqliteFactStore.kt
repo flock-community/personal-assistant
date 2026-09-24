@@ -49,16 +49,19 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .optional()
             .orElse(null)
 
-    override fun searchByKeyword(query: String): List<Fact> {
+    override fun searchByKeyword(query: String, limit: Int): List<Fact> {
         val matchQuery = toFtsMatchQuery(query) ?: return emptyList()
         return jdbcClient.sql(
             """
             SELECT facts.* FROM facts
             JOIN facts_fts ON facts.id = facts_fts.id
-            WHERE facts_fts MATCH :query
+            WHERE facts_fts MATCH :query AND facts.valid_to IS NULL
+            ORDER BY facts_fts.rank
+            LIMIT :limit
             """.trimIndent(),
         )
             .param("query", matchQuery)
+            .param("limit", limit)
             .query { rs, _ -> rs.toFact() }
             .list()
     }
@@ -94,10 +97,11 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
 
     // Each whitespace-separated token is quoted as an FTS5 string so punctuation and
     // reserved words (AND, NOT, column filters, unbalanced quotes) are matched literally.
+    // The tokens are joined with OR: the query is an Utterance, and a Fact matches on any shared word.
     private fun toFtsMatchQuery(query: String): String? {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (tokens.isEmpty()) return null
-        return tokens.joinToString(" ") { "\"${it.replace("\"", "\"\"")}\"" }
+        return tokens.joinToString(" OR ") { "\"${it.replace("\"", "\"\"")}\"" }
     }
 
     private fun encodeInstant(instant: Instant): Long =
