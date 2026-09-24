@@ -6,7 +6,7 @@
 
 const STEM = "#5b7a3a";
 const LEAF = "#6f9a48";
-const BRACTS = ["#d6246e", "#c2185b", "#e0457f"];
+const BRACTS = ["var(--color-send)", "#c2185b", "#e0457f"];
 const FLOWER = "#fbf3dc";
 
 // mulberry32: the vine draws from a fixed seed, so it is the same on every render.
@@ -47,8 +47,11 @@ function growVine(length: number) {
       flowers.push({ x: x - side * (10 + random() * 6), y: y - random() * 10, angle: random() * 120 });
     }
   });
-  return { stem, leaves, flowers };
+  return { length, stem, leaves, flowers };
 }
+
+const HANGING = growVine(300);
+const CLIMBING = growVine(900);
 
 /** Bougainvillea: three papery bracts around a small cream flower. */
 function Bloom({ x, y, angle }: { x: number; y: number; angle: number }) {
@@ -67,8 +70,7 @@ function Bloom({ x, y, angle }: { x: number; y: number; angle: number }) {
  * The drawing is taller than any screen and is cropped at the tip end.
  */
 export function Vine({ hanging = false, className = "" }: { hanging?: boolean; className?: string }) {
-  const length = hanging ? 300 : 900;
-  const { stem, leaves, flowers } = growVine(length);
+  const { length, stem, leaves, flowers } = hanging ? HANGING : CLIMBING;
   return (
     <svg
       viewBox={`0 0 ${VINE_WIDTH} ${length}`}

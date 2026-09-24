@@ -8,6 +8,8 @@ export const THEMES = ["mykonos", "terminal-mocha", "terminal-latte"] as const;
 
 export type Theme = (typeof THEMES)[number];
 
+export type ThemeFamily = "mykonos" | "terminal";
+
 export const THEME_LABELS: Record<Theme, string> = {
   mykonos: "Mykonos",
   "terminal-mocha": "Terminal Mocha",
@@ -22,7 +24,7 @@ export function resolveTheme(stored: string | null | undefined): Theme {
 }
 
 /** The two looks. Markup differs per family; the flavour is tokens only. */
-export function themeFamily(theme: Theme): "mykonos" | "terminal" {
+export function themeFamily(theme: Theme): ThemeFamily {
   return theme === "mykonos" ? "mykonos" : "terminal";
 }
 

@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { StrayCat } from "./Mykonos";
+import type { ThemeFamily } from "./theme";
 
 export function Composer({
   family,
@@ -7,7 +8,7 @@ export function Composer({
   autoFocus,
   onHasTextChange,
 }: {
-  family: "mykonos" | "terminal";
+  family: ThemeFamily;
   /** Resolves true once the text is captured; the field clears only then. */
   onCapture: (text: string) => Promise<boolean>;
   autoFocus: boolean;
@@ -76,7 +77,7 @@ export function Composer({
         <span aria-hidden="true" className="py-2.5 text-accent">
           ❯
         </span>
-        <div className="min-w-0 flex-1">{field}</div>
+        <div className="min-w-0 flex-1 rounded-sm focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">{field}</div>
         <span aria-hidden="true" className="hidden py-3 text-xs whitespace-pre text-muted md:inline">
           ⏎ send  ⇧⏎ newline
         </span>
@@ -85,7 +86,7 @@ export function Composer({
     );
   }
 
-  // A stone ledge with the stray asleep on it. The composer rests on the ledge.
+  // The composer sits on a stone-coloured band. The stray cat sits on top of the band.
   return (
     <form aria-label="Composer" onSubmit={onSubmit} className="relative flex-none bg-crust px-3 pt-3 pb-3">
       <StrayCat className="absolute right-8 bottom-full h-9" />

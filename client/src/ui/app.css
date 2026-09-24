@@ -21,7 +21,7 @@
   --color-pending: oklch(49% 0.14 252); /* The Pending label. */
   --color-user: oklch(93.5% 0.04 205); /* Pool-light. The user's utterance. */
   --color-status: oklch(93% 0.03 252); /* Soft Aegean. The status pill. */
-  --color-pool-deep: oklch(66% 0.12 220);
+  --color-glow: oklch(96% 0.05 85 / 0.9); /* The warm light at the top right of the Mykonos page. */
   --color-cat-fur: #d98a4a;
   --color-cat-light: #fbf3e8;
   --color-cat-keyline: oklch(28% 0.025 250);
@@ -105,7 +105,7 @@
 
   /* A soft warm light at the top right of the Mykonos page. */
   :root[data-theme="mykonos"] .app {
-    background: radial-gradient(circle at 100% 0%, oklch(96% 0.05 85 / 0.9), transparent 55%), var(--color-page);
+    background: radial-gradient(circle at 100% 0%, var(--color-glow), transparent 55%), var(--color-page);
   }
 
   :focus-visible {

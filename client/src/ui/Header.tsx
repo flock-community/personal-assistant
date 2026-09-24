@@ -1,7 +1,7 @@
 import { Cat } from "./Cat";
 import type { Posture } from "./posture";
 import { ThemeControl } from "./ThemeControl";
-import type { Theme } from "./theme";
+import type { Theme, ThemeFamily } from "./theme";
 
 export type BackendStatus = { kind: "unknown" } | { kind: "unreachable" } | { kind: "reachable"; at: string };
 
@@ -19,7 +19,7 @@ function statusText(status: BackendStatus): string | undefined {
 }
 
 export interface HeaderProps {
-  family: "mykonos" | "terminal";
+  family: ThemeFamily;
   title: string;
   posture: Posture;
   showCat: boolean;

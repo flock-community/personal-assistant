@@ -3,8 +3,7 @@ import { Cat, CatGlyph } from "./Cat";
 import type { BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
 import type { Posture } from "./posture";
-
-type Family = "mykonos" | "terminal";
+import type { ThemeFamily as Family } from "./theme";
 
 export function formatClock(date: Date | string): string {
   // Dutch and English readers both read 24-hour time unambiguously.
@@ -40,7 +39,7 @@ export function Utterance({ family, message }: { family: Family; message: LocalM
     <div className="flex flex-col items-end gap-1">
       <div
         className={`max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-ink ${
-          pending ? "border-2 border-dashed border-pool-deep bg-page" : "bg-user"
+          pending ? "border-2 border-dashed border-accent bg-page" : "bg-user"
         }`}
       >
         {text}
@@ -78,8 +77,8 @@ export function Reply({
       <div className="flex gap-3 rounded-sm border border-line bg-panel p-3">
         <CatGlyph posture={posture} className="h-10 w-10 flex-none" />
         <div className="min-w-0 flex-1">
-          <p aria-hidden="true" className="m-0 mb-1 text-sm text-muted">
-            <span className="text-accent">assistant</span> {formatClock(message.authoredAt)}
+          <p className="m-0 mb-1 text-sm text-muted">
+            <span className="text-accent">assistant</span> {posture.toLowerCase()} {formatClock(message.authoredAt)}
             {re && ` re ${re}`}
           </p>
           <div className="text-ink">{text}</div>

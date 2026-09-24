@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resolveTheme } from "./theme";
 
 describe("resolveTheme", () => {
-  it("is Mykonos when nothing is stored — the first open", () => {
+  it("is Mykonos when nothing is stored, as on the first open", () => {
     expect(resolveTheme(null)).toBe("mykonos");
   });
 

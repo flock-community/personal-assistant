@@ -20,7 +20,7 @@ async function send(page: Page, text: string) {
 
 async function pickTheme(page: Page, label: string) {
   await page.getByRole("banner").getByRole("button", { name: /^Theme/ }).click();
-  await page.getByRole("menuitemradio", { name: label }).click();
+  await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: label, exact: true }).click();
 }
 
 function theme(page: Page) {
@@ -44,7 +44,9 @@ test("keeps a chosen theme after a reload", async ({ page }) => {
     await page.reload();
     expect(await theme(page)).toBe(value);
     await page.getByRole("banner").getByRole("button", { name: /^Theme/ }).click();
-    await expect(page.getByRole("menuitemradio", { name: label })).toHaveAttribute("aria-checked", "true");
+    await expect(
+      page.getByRole("group", { name: "Theme" }).getByRole("button", { name: label, exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
   }
 });
