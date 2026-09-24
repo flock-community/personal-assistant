@@ -8,6 +8,7 @@ import community.flock.personalassistant.domain.context.ActiveThread
 import community.flock.personalassistant.domain.context.Budget
 import community.flock.personalassistant.domain.context.ContextAssembler
 import community.flock.personalassistant.domain.context.SessionState
+import community.flock.personalassistant.domain.context.SystemFraming
 import community.flock.personalassistant.domain.context.TokenCounter
 import community.flock.personalassistant.domain.extraction.ExtractionPrompts
 import community.flock.personalassistant.domain.model.AssistantMessage
@@ -26,6 +27,8 @@ import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.core.env.Environment
 import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Service
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 
 @Service
@@ -35,6 +38,7 @@ class ReplyService(
     private val facts: FactStore,
     private val threads: ThreadStore,
     private val tokens: TokenCounter,
+    private val clock: Clock,
     environment: Environment,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -50,7 +54,7 @@ class ReplyService(
         // Parts 2 and 3's Lexicon arrive with PER-47 and PER-48; session state beyond the intent with PER-50.
         val context =
             ContextAssembler.assemble(
-                framing = ContextAssembler.framing(batch.last().authoredAt),
+                framing = SystemFraming.forSession(session, clock.instant()),
                 preferences = emptyList(),
                 thread = thread?.let { ActiveThread(it.name, emptyList()) },
                 recalled = recalled,
@@ -60,6 +64,16 @@ class ReplyService(
                 budget = budget,
                 tokens = tokens,
             )
+        // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
+        log.debug(
+            "contacting model session={} answers={} turns={} recalled={} systemTokens={}",
+            sessionId.value,
+            batch.map { it.id.value },
+            context.messages.size,
+            recalled.size,
+            tokens.count(context.system),
+        )
+        val started = Instant.now()
         val text = model.reply(context)
         val reply =
             AssistantMessage(
@@ -69,6 +83,13 @@ class ReplyService(
                 batch.map { it.id },
                 recalled.map { it.id },
             )
+        log.debug(
+            "model replied session={} replyId={} replyTokens={} tookMs={}",
+            sessionId.value,
+            reply.id.value,
+            tokens.count(text),
+            Duration.between(started, reply.authoredAt).toMillis(),
+        )
         sessions.append(sessionId, listOf(reply))
     }
 

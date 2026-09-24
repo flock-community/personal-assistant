@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, createStore, getSession, postMessages } from "./fake-backend";
+import { REPLY_DELAY_MS, createStore, getSession, openSession, postMessages } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -22,6 +22,27 @@ describe("postMessages idempotency", () => {
 
     const session = store.sessions.get(sessionId!);
     expect(session?.messages).toHaveLength(1);
+  });
+});
+
+describe("opening a session", () => {
+  it("starts an Onboarding session with the opening message, every time it is asked", () => {
+    const store = createStore();
+
+    const first = openSession(store, true);
+    expect(first.messages).toHaveLength(1);
+    const opening = first.messages[0]!;
+    expect(opening.text).toMatch(/^Hi, I'm Milo\./);
+    expect(opening.role === "ASSISTANT" ? opening : undefined).toMatchObject({ answers: [] });
+    expect(getSession(store, first.sessionId).status).toBe(200);
+
+    expect(openSession(store, true).messages).toHaveLength(1);
+  });
+
+  it("opens an ordinary session empty", () => {
+    const store = createStore();
+
+    expect(openSession(store, false).messages).toHaveLength(0);
   });
 });
 

@@ -13,3 +13,4 @@ export type {SendMessagesReceipt} from './SendMessagesReceipt';
 export type {Session} from './Session';
 export type {Notebook} from './Notebook';
 export type {Problem} from './Problem';
+export type {OpenSessionRequest} from './OpenSessionRequest';

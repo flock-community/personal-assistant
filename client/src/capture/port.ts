@@ -80,6 +80,8 @@ export class BackendRejected extends Error {
 
 export interface Transport {
   postMessages(batch: Batch): Promise<Receipt>;
+  /** The user opens a Session (ADR 0011). An Onboarding Session starts with the assistant's opening Message. */
+  openSession(onboarding: boolean): Promise<SessionView>;
   getSession(id: SessionId): Promise<SessionView>;
   closeSession(id: SessionId): Promise<SessionView>;
   /** The Notebook's Session log, as markdown. */

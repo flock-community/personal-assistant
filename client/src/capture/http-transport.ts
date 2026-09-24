@@ -117,6 +117,11 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async openSession(onboarding: boolean): Promise<SessionView> {
+      const response = await api.OpenSession({ body: { onboarding } });
+      return toSessionView(response.body);
+    },
+
     async getSession(id: SessionId): Promise<SessionView> {
       const response = await api.GetSession({ id });
       if (response.status === 200) return toSessionView(response.body);

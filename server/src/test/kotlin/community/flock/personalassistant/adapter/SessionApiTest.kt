@@ -9,6 +9,7 @@ import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.string.shouldContain
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
@@ -67,6 +68,8 @@ class SessionApiTest : FunSpec() {
             replyRequest["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString() } shouldContainExactly
                 listOf("user" to "one", "user" to "two")
             replyRequest["messages"][0]["role"].asString() shouldBe "system"
+            replyRequest["messages"][0]["content"].asString() shouldStartWith "You are Milo, a personal assistant"
+            replyRequest["messages"][0]["content"].asString() shouldContain "The user is in Mykonos. The time there is 20"
             replyRequest["model"].asString() shouldBe "test-model"
             replyRequest["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
         }
@@ -80,6 +83,45 @@ class SessionApiTest : FunSpec() {
 
             replyRequests().last()["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString() } shouldContainExactly
                 listOf("user" to "first", "assistant" to STUB_REPLY, "user" to "second")
+        }
+
+        test("a session the user opens as Onboarding starts with the opening Message and the Onboarding instructions") {
+            val opened = openSession(onboarding = true)
+
+            opened.statusCode() shouldBe 200
+            val session = json.readTree(opened.body())
+            val opening = session["messages"].values().single()
+            opening["role"].asString() shouldBe "ASSISTANT"
+            opening["text"].asString() shouldStartWith "Hi, I'm Milo."
+            opening["text"].asString() shouldContain "https://github.com/flock-community/personal-assistant/issues"
+            opening["answers"].size() shouldBe 0
+
+            val sessionId = session["sessionId"].asString()
+            val id = UUID.randomUUID().toString()
+            post(sendMessages("\"$sessionId\"", null, message(id, "2026-09-23T06:00:00Z", "I'm Julius"))).statusCode() shouldBe 200
+
+            val answered = awaitMessages(sessionId, 3)
+            answered["messages"].values().map { it["role"].asString() } shouldContainExactly listOf("ASSISTANT", "USER", "ASSISTANT")
+            val prompt = replyRequests().last()["messages"].values().map { it["role"].asString() to it["content"].asString() }
+            prompt.map { it.first } shouldContainExactly listOf("system", "assistant", "user")
+            prompt[0].second shouldContain "This is the user's first session"
+            prompt[1].second shouldStartWith "Hi, I'm Milo."
+            prompt[2].second shouldBe "I'm Julius"
+        }
+
+        test("a session the user opens without Onboarding is empty, also after an Onboarding session") {
+            openSession(onboarding = true)
+            val session = json.readTree(openSession(onboarding = false).body())
+
+            session["messages"].size() shouldBe 0
+            session["openedAt"].asString().shouldNotBeNull()
+        }
+
+        test("Onboarding can be opened again") {
+            openSession(onboarding = true)
+            val again = json.readTree(openSession(onboarding = true).body())
+
+            again["messages"].size() shouldBe 1
         }
 
         test("a clientGroupRef maps to one session") {
@@ -236,6 +278,16 @@ class SessionApiTest : FunSpec() {
         json.writeValueAsString(mapOf("thread" to thread, "intent" to "Talk it through", "statements" to statements, "supersedes" to supersedes))
 
     private fun replyRequests() = omlxRequests.filter { !it.has("response_format") }
+
+    private fun openSession(onboarding: Boolean): HttpResponse<String> =
+        http.send(
+            HttpRequest
+                .newBuilder(URI("http://localhost:$port/sessions"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""{"onboarding":$onboarding}"""))
+                .build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
 
     private fun close(id: String): HttpResponse<String> =
         http.send(HttpRequest.newBuilder(URI("http://localhost:$port/sessions/$id/close")).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString())

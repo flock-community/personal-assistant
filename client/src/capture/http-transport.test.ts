@@ -120,6 +120,39 @@ describe("httpTransport", () => {
     expect(url).toBe("/sessions/s1");
   });
 
+  it("opens an Onboarding session with POST /sessions and maps the opening message", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          sessionId: "s1",
+          openedAt: "2026-09-24T09:00:00Z",
+          messages: [
+            { role: "ASSISTANT", messageId: "o", authoredAt: "2026-09-24T09:00:00Z", text: "Hi, I'm Milo.", answers: [] },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const session = await httpTransport().openSession(true);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/sessions");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ onboarding: true });
+    expect(session.sessionId).toBe("s1");
+    expect(session.messages).toEqual([
+      { messageId: "o", authoredAt: "2026-09-24T09:00:00Z", text: "Hi, I'm Milo.", role: "assistant", answers: [] },
+    ]);
+  });
+
+  it("throws Unreachable when opening a session hits a 5xx", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Bad Gateway", { status: 502 })));
+
+    await expect(httpTransport().openSession(false)).rejects.toBeInstanceOf(Unreachable);
+  });
+
   it("throws BackendRejected on a 404 session lookup", async () => {
     vi.stubGlobal(
       "fetch",

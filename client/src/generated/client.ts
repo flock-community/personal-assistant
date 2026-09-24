@@ -2,6 +2,7 @@
 import type {Wirespec} from "./Wirespec";
 
 import {PostMessages} from "./endpoint/PostMessages"
+import {OpenSession} from "./endpoint/OpenSession"
 import {GetSession} from "./endpoint/GetSession"
 import {CloseSession} from "./endpoint/CloseSession"
 import {GetNotebook} from "./endpoint/GetNotebook"
@@ -18,6 +19,7 @@ import {type Message} from "./model/Message"
 import {type SendMessages} from "./model/SendMessages"
 import {type SendMessagesReceipt} from "./model/SendMessagesReceipt"
 import {type Problem} from "./model/Problem"
+import {type OpenSessionRequest} from "./model/OpenSessionRequest"
 import {type Session} from "./model/Session"
 import {type Notebook} from "./model/Notebook"
 
@@ -29,6 +31,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = PostMessages.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return PostMessages.client(serialization).from(rawResponse)
+  },
+  OpenSession: async (params: {"body": OpenSessionRequest}) => {
+    const req = OpenSession.request(params)
+    const rawRequest = OpenSession.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return OpenSession.client(serialization).from(rawResponse)
   },
   GetSession: async (params: {"id": SessionId}) => {
     const req = GetSession.request(params)

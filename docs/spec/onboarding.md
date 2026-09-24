@@ -18,11 +18,11 @@ Labels: the content and the flow are **foundation**. The trigger is **throwaway*
 
 ## Trigger
 
-Onboarding runs in the first Session that the user opens in the client, when no Onboarding Session has run yet. It does not run again.
+The user starts Onboarding: a "Start onboarding" control in the client opens an Onboarding Session. Nothing starts it on its own, and the user can start it again.
 
-A capture that arrives before Onboarding has run (slice 2) gets an ordinary reply. Onboarding still runs in the first Session the user opens.
+A capture that arrives before the user has started Onboarding (slice 2) gets an ordinary reply.
 
-A product with more than one user needs an explicit per-user flag. That replaces this trigger.
+A product with more than one user decides per user whether to offer the control. That replaces this trigger.
 
 ## What the assistant learns
 

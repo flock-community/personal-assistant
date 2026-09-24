@@ -76,6 +76,16 @@ endpoint PostMessages POST SendMessages /messages -> {
   400 -> Problem
 }
 
+/* onboarding: the user asks for the Onboarding Session, which starts with the assistant's opening Message. The trigger is the user's action and nothing else (throwaway: a product with more than one user replaces it). */
+type OpenSessionRequest {
+  onboarding: Boolean
+}
+
+/* The user opens a Session (ADR 0011). A Session minted for a batch of captures never carries the opening Message. */
+endpoint OpenSession POST OpenSessionRequest /sessions -> {
+  200 -> Session
+}
+
 endpoint GetSession GET /sessions/{id: SessionId} -> {
   200 -> Session
   404 -> Problem

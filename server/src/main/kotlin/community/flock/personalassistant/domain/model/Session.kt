@@ -24,4 +24,7 @@ data class Session(
     val closedAt: Instant? = null,
 ) {
     val isClosed get() = closedAt != null
+
+    /** The Onboarding Session is the one the assistant opened: its first Message is the opening Message. */
+    val isOnboarding: Boolean get() = messages.firstOrNull() is AssistantMessage
 }
