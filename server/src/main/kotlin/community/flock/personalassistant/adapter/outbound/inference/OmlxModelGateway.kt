@@ -19,7 +19,13 @@ class OmlxModelGateway(
             restClient
                 .post()
                 .uri("/v1/chat/completions")
-                .body(ChatCompletionRequest(properties.model, context.messages.map { it.toDto() }))
+                .body(
+                    ChatCompletionRequest(
+                        properties.model,
+                        context.messages.map { it.toDto() },
+                        ChatTemplateKwargs(properties.enableThinking),
+                    ),
+                )
                 .retrieve()
                 .toEntity<ChatCompletionResponse>()
 

@@ -52,6 +52,7 @@ class SessionApiTest : FunSpec() {
             omlxRequests.last()["messages"].values().map { it["role"].asString() to it["content"].asString() } shouldContainExactly
                 listOf("user" to "one", "user" to "two")
             omlxRequests.last()["model"].asString() shouldBe "test-model"
+            omlxRequests.last()["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
         }
 
         test("a clientGroupRef maps to one session") {
