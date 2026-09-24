@@ -1,6 +1,7 @@
 import type { PersistenceState } from "../capture/buffer";
 import type { RecalledFact } from "../capture/port";
-import { Cat, CatGlyph } from "./Cat";
+import { CatGlyph, CatMedallion, ColdOpenScene } from "./Cat";
+import { Plate } from "./Plate";
 import { Windmill } from "./Mykonos";
 import type { BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
@@ -15,7 +16,7 @@ export function formatClock(date: Date | string): string {
 export function Utterance({ family, message }: { family: Family; message: LocalMessage }) {
   const pending = message.status === "pending";
   const text = (
-    <p className="m-0 leading-relaxed break-words whitespace-pre-wrap" data-message-text>
+    <p className="m-0 text-[1.0625rem] leading-[1.45] break-words whitespace-pre-wrap" data-message-text>
       <span className="sr-only">You: </span>
       {message.text}
     </p>
@@ -40,16 +41,16 @@ export function Utterance({ family, message }: { family: Family; message: LocalM
   return (
     <div className="flex flex-col items-end gap-1">
       <div
-        className={`max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-ink ${
-          pending ? "border-2 border-dashed border-accent bg-page" : "bg-user"
+        className={`max-w-[85%] rounded-[1.25rem] px-4 py-3 ${
+          pending ? "border-2 border-dashed border-accent bg-page text-ink" : "bg-user text-on-user"
         }`}
       >
         {text}
       </div>
       {pending ? (
-        <span className="text-xs font-semibold text-pending">Pending</span>
+        <Plate size="chip">Pending</Plate>
       ) : (
-        <span className="text-xs text-muted">Stored · {formatClock(message.authoredAt)}</span>
+        <span className="text-[0.8125rem] text-muted">Stored · {formatClock(message.authoredAt)}</span>
       )}
     </div>
   );
@@ -68,7 +69,7 @@ export function Reply({
 }) {
   const re = answered.map((utterance) => formatClock(utterance.authoredAt)).join(", ");
   const text = (
-    <p className="m-0 leading-relaxed break-words whitespace-pre-wrap" data-message-text>
+    <p className="m-0 text-[1.0625rem] leading-[1.45] break-words whitespace-pre-wrap" data-message-text>
       <span className="sr-only">Assistant: </span>
       {message.text}
     </p>
@@ -94,9 +95,9 @@ export function Reply({
 
   return (
     <div className="flex items-start gap-3">
-      <Cat posture={posture} size="medallion" />
+      <CatMedallion posture={posture} />
       <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-1">
-        <div className="max-w-full rounded-2xl rounded-tl-md border border-line bg-panel px-4 py-2.5 text-ink">{text}</div>
+        <div className="max-w-full rounded-[1.25rem] border-2 border-line bg-panel px-4 py-3 text-ink">{text}</div>
         {re && <p className="m-0 text-xs text-muted">Re {re}</p>}
         {recalled}
       </div>
@@ -164,13 +165,13 @@ export function ColdOpen({
   }
 
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 p-4 text-center">
-      <div className="flex items-end gap-3">
-        <Cat posture={posture} size="large" />
-        {/* Posture also names itself: the cat's geometry is never the only signal for its state. */}
-        <span className="rounded-full bg-status px-3 py-1 text-sm font-medium text-accent">{posture.toLowerCase()}</span>
-      </div>
-      <p className="text-lg text-ink">Say the thing.</p>
+    <div className="flex h-full flex-col items-center justify-center">
+      {/* The posture names itself on the plate standing on the wall: the
+          cat's geometry is never the only signal for its state. */}
+      <ColdOpenScene posture={posture} />
+      <p className="mt-7 px-6 text-center text-[1.0625rem] leading-snug text-balance text-ink">
+        Say the thing. It waits here until the laptop wakes.
+      </p>
     </div>
   );
 }
