@@ -90,9 +90,9 @@ export function Reply({
   return (
     <div className="flex items-start gap-3">
       <Cat posture={posture} size="medallion" />
-      <div className="min-w-0 flex-1 pt-1.5 text-ink">
-        {text}
-        {re && <p className="m-0 mt-1 text-xs text-muted">Re {re}</p>}
+      <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-1">
+        <div className="max-w-full rounded-2xl rounded-tl-md border border-line bg-panel px-4 py-2.5 text-ink">{text}</div>
+        {re && <p className="m-0 text-xs text-muted">Re {re}</p>}
       </div>
     </div>
   );
