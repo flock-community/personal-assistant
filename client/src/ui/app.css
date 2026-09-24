@@ -13,9 +13,9 @@
    * Mykonos is The Whitewash (DESIGN.md): one job per hue, and no hue does
    * two. The role names here are this client's; the values are that table.
    */
-  --color-page: #fcfbf7; /* Limewash plaster. The page. */
-  --color-panel: #f6efe4; /* Sun-washed sand. The assistant's reply, the Sessions panel. */
-  --color-crust: #e8e2d8; /* Stone. The ledge under the composer. Terminal: the tab bar. */
+  --color-page: oklch(98.7% 0.008 85); /* Limewash plaster. The page. */
+  --color-panel: oklch(96.3% 0.02 80); /* Sun-washed sand. The assistant's reply, the Sessions panel. */
+  --color-crust: oklch(93.8% 0.02 78); /* Stone. The ledge under the composer. Terminal: the tab bar. */
   --color-ink: #1b1d21; /* Text on the ground and on sand. */
   --color-muted: #5a5d63; /* Meta text: times, notes, hints. */
   --color-line: #0f6b66; /* Joinery teal. Rules and borders. */
@@ -30,6 +30,8 @@
   --color-cat-fur: #d98a4a;
   --color-cat-light: #fbf3e8;
   --color-cat-keyline: #1b1d21;
+  --color-glow: oklch(96% 0.05 85 / 0.9); /* The warm light at the top right of the Mykonos page. */
+  --color-sun: oklch(96% 0.05 88 / 0.35); /* The sunlight over the whole Mykonos wall. */
 
   /*
    * Zain: chosen by `impeccable font-match --rank` against the comp's own
@@ -127,13 +129,16 @@
   }
 
   /*
-   * Mykonos is a limewashed wall, so the page is the plaster itself
-   * (produced material, prompt embedded in the file) rather than a flat
-   * fill under a gradient. Terminal keeps the flat --color-page.
+   * Mykonos is a limewashed wall in the sun: the plaster texture (produced
+   * material, prompt embedded in the file) under a warm wash, with a soft
+   * light at the top right. Terminal keeps the flat --color-page.
    */
-  :root[data-theme="mykonos"] body {
-    background: var(--color-page) url("/scene/ground.jpg") repeat;
-    background-size: 768px 768px;
+  :root[data-theme="mykonos"] .app {
+    background:
+      radial-gradient(circle at 100% 0%, var(--color-glow), transparent 55%),
+      linear-gradient(var(--color-sun), var(--color-sun)),
+      url("/scene/ground.jpg") 0 0 / 768px 768px repeat,
+      var(--color-page);
   }
 
   :focus-visible {
@@ -200,15 +205,10 @@ body {
   width: 100vw;
   margin-inline: calc(50% - 50vw);
   padding-bottom: 14.435%;
-  background: url("/scene/wall.webp") repeat-x;
-  background-size: auto 100%;
-}
-
-/* The flagstone band the composer stands on. Mykonos only. */
-:root[data-theme="mykonos"] .composer-band {
-  background: var(--color-crust) url("/scene/flagstone.jpg") repeat-x;
-  background-size: auto 1.5rem;
-  background-position: top;
+  /* The same sunlight as the page, so the wall and the plaster match. */
+  background:
+    linear-gradient(var(--color-sun), var(--color-sun)),
+    url("/scene/wall.webp") 0 0 / auto 100% repeat-x;
 }
 
 @keyframes blink {
