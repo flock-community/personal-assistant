@@ -3,6 +3,8 @@ package community.flock.personalassistant.adapter.outbound.persistence
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
+import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.RelationId
 import community.flock.personalassistant.domain.model.Subject
@@ -22,8 +24,8 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
     override fun save(fact: Fact) {
         jdbcClient.sql(
             """
-            INSERT INTO facts (id, statement, subject_type, subject_id, provenance, valid_from, valid_to, embedding)
-            VALUES (:id, :statement, :subjectType, :subjectId, :provenance, :validFrom, :validTo, :embedding)
+            INSERT INTO facts (id, statement, subject_type, subject_id, provenance, valid_from, valid_to, thread_id, message_id, embedding)
+            VALUES (:id, :statement, :subjectType, :subjectId, :provenance, :validFrom, :validTo, :threadId, :messageId, :embedding)
             """.trimIndent(),
         )
             .param("id", fact.id.value.toString())
@@ -33,7 +35,9 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .param("provenance", fact.provenance.name)
             .param("validFrom", encodeInstant(fact.validFrom))
             .param("validTo", fact.validTo?.let(::encodeInstant))
-            .param("embedding", encodeEmbedding(fact.embedding))
+            .param("threadId", fact.threadId?.value?.toString())
+            .param("messageId", fact.messageId.value.toString())
+            .param("embedding", fact.embedding?.let(::encodeEmbedding))
             .update()
 
         jdbcClient.sql("INSERT INTO facts_fts (id, statement) VALUES (:id, :statement)")
@@ -64,11 +68,33 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
     }
 
     override fun searchByEmbedding(embedding: FloatArray, limit: Int): List<Fact> =
-        jdbcClient.sql("SELECT * FROM facts ORDER BY vec_distance_cosine(embedding, :embedding) LIMIT :limit")
+        jdbcClient.sql("SELECT * FROM facts WHERE embedding IS NOT NULL ORDER BY vec_distance_cosine(embedding, :embedding) LIMIT :limit")
             .param("embedding", encodeEmbedding(embedding))
             .param("limit", limit)
             .query { rs, _ -> rs.toFact() }
             .list()
+
+    override fun findCurrentByThread(threadId: ThreadId, limit: Int): List<Fact> =
+        jdbcClient.sql("SELECT * FROM facts WHERE thread_id = :threadId AND valid_to IS NULL ORDER BY valid_from DESC LIMIT :limit")
+            .param("threadId", threadId.value.toString())
+            .param("limit", limit)
+            .query { rs, _ -> rs.toFact() }
+            .list()
+
+    override fun findByMessages(messageIds: Collection<MessageId>): List<Fact> {
+        if (messageIds.isEmpty()) return emptyList()
+        return jdbcClient.sql("SELECT * FROM facts WHERE message_id IN (:messageIds) ORDER BY valid_from")
+            .param("messageIds", messageIds.map { it.value.toString() })
+            .query { rs, _ -> rs.toFact() }
+            .list()
+    }
+
+    override fun supersede(id: FactId, at: Instant) {
+        jdbcClient.sql("UPDATE facts SET valid_to = :at WHERE id = :id AND valid_to IS NULL")
+            .param("id", id.value.toString())
+            .param("at", encodeInstant(at))
+            .update()
+    }
 
     @Transactional
     override fun erase(id: FactId) {
@@ -124,6 +150,8 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
         provenance = Provenance.valueOf(getString("provenance")),
         validFrom = decodeInstant(getLong("valid_from")),
         validTo = getObject("valid_to")?.let { decodeInstant(it as Long) },
-        embedding = decodeEmbedding(getBytes("embedding")),
+        threadId = getString("thread_id")?.let { ThreadId(UUID.fromString(it)) },
+        messageId = MessageId(UUID.fromString(getString("message_id"))),
+        embedding = getBytes("embedding")?.let(::decodeEmbedding),
     )
 }

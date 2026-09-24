@@ -16,6 +16,7 @@ import community.flock.personalassistant.api.model.Instant as InstantDto
 import community.flock.personalassistant.api.model.Message as MessageDto
 import community.flock.personalassistant.api.model.Role
 import community.flock.personalassistant.api.model.MessageId as MessageIdDto
+import community.flock.personalassistant.api.model.RecalledFact as RecalledFactDto
 import community.flock.personalassistant.api.model.SendMessages as SendMessagesDto
 import community.flock.personalassistant.api.model.SendMessagesReceipt as SendMessagesReceiptDto
 import community.flock.personalassistant.api.model.Session as SessionDto
@@ -46,10 +47,12 @@ fun SendMessagesResult.Accepted.toDto() =
         accepted = accepted.map { it.toDto() },
     )
 
-fun Session.toDto() =
+fun Session.toDto(threadName: String?) =
     SessionDto(
         sessionId = id.toDto(),
         openedAt = openedAt.toDto(),
+        closedAt = closedAt?.toDto(),
+        thread = threadName,
         messages = messages.map { it.toDto() },
     )
 
@@ -63,6 +66,7 @@ fun Message.toDto(): MessageDto =
                 authoredAt = authoredAt.toDto(),
                 text = text,
                 answers = answers.map { it.toDto() },
+                recalled = recalled.map { RecalledFactDto(validFrom = it.validFrom.toDto(), statement = it.statement) },
             )
     }
 

@@ -1,3 +1,8 @@
+CREATE TABLE IF NOT EXISTS threads (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS facts (
     id TEXT PRIMARY KEY,
     statement TEXT NOT NULL,
@@ -6,11 +11,16 @@ CREATE TABLE IF NOT EXISTS facts (
     provenance TEXT NOT NULL,
     valid_from INTEGER NOT NULL,
     valid_to INTEGER,
-    embedding BLOB NOT NULL,
+    thread_id TEXT REFERENCES threads (id),
+    message_id TEXT NOT NULL,
+    embedding BLOB,
     CHECK ((subject_type = 'USER') = (subject_id IS NULL)),
     -- Threat model requirement 10: no inferred fact about anyone but the user.
     CHECK (provenance <> 'INFERRED' OR subject_type = 'USER')
 );
+
+CREATE INDEX IF NOT EXISTS facts_thread ON facts (thread_id, valid_to);
+CREATE INDEX IF NOT EXISTS facts_message ON facts (message_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(id UNINDEXED, statement);
 

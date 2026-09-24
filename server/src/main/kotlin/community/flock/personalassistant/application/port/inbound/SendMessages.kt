@@ -15,4 +15,6 @@ sealed interface SendMessagesResult {
     data class Accepted(val sessionId: SessionId, val accepted: List<MessageId>) : SendMessagesResult
 
     data class UnknownSession(val sessionId: SessionId) : SendMessagesResult
+
+    data class ClosedSession(val sessionId: SessionId) : SendMessagesResult
 }

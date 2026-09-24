@@ -11,6 +11,7 @@ import { client as wirespecClient } from "../generated/client";
 import type {
   AssistantMessage,
   Message as WireMessage,
+  Session as WireSession,
   UserMessage,
 } from "../generated/model/index";
 import {
@@ -45,6 +46,7 @@ function toMessage(message: WireMessage): Message {
         text: message.text,
         role: "assistant",
         answers: message.answers,
+        recalled: message.recalled,
       }
     : {
         messageId: message.messageId,
@@ -52,6 +54,16 @@ function toMessage(message: WireMessage): Message {
         text: message.text,
         role: "user",
       };
+}
+
+function toSessionView(session: WireSession): SessionView {
+  return {
+    sessionId: session.sessionId,
+    openedAt: session.openedAt,
+    closedAt: session.closedAt,
+    thread: session.thread,
+    messages: session.messages.map(toMessage),
+  };
 }
 
 function toUserMessage(message: Batch["messages"][number]): UserMessage {
@@ -107,14 +119,19 @@ export function httpTransport(): Transport {
 
     async getSession(id: SessionId): Promise<SessionView> {
       const response = await api.GetSession({ id });
-      if (response.status === 200) {
-        return {
-          sessionId: response.body.sessionId,
-          openedAt: response.body.openedAt,
-          messages: response.body.messages.map(toMessage),
-        };
-      }
+      if (response.status === 200) return toSessionView(response.body);
       throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async closeSession(id: SessionId): Promise<SessionView> {
+      const response = await api.CloseSession({ id });
+      if (response.status === 200) return toSessionView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async getNotebook(): Promise<string> {
+      const response = await api.GetNotebook();
+      return response.body.markdown;
     },
   };
 }

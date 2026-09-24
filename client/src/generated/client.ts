@@ -3,10 +3,13 @@ import type {Wirespec} from "./Wirespec";
 
 import {PostMessages} from "./endpoint/PostMessages"
 import {GetSession} from "./endpoint/GetSession"
+import {CloseSession} from "./endpoint/CloseSession"
+import {GetNotebook} from "./endpoint/GetNotebook"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
 import {type Instant} from "./model/Instant"
+import {type RecalledFact} from "./model/RecalledFact"
 import {type UserMessage} from "./model/UserMessage"
 import {type AssistantMessage} from "./model/AssistantMessage"
 import {type SessionId} from "./model/SessionId"
@@ -16,6 +19,7 @@ import {type SendMessages} from "./model/SendMessages"
 import {type SendMessagesReceipt} from "./model/SendMessagesReceipt"
 import {type Problem} from "./model/Problem"
 import {type Session} from "./model/Session"
+import {type Notebook} from "./model/Notebook"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -31,5 +35,17 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = GetSession.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetSession.client(serialization).from(rawResponse)
+  },
+  CloseSession: async (params: {"id": SessionId}) => {
+    const req = CloseSession.request(params)
+    const rawRequest = CloseSession.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return CloseSession.client(serialization).from(rawResponse)
+  },
+  GetNotebook: async () => {
+    const req = GetNotebook.request()
+    const rawRequest = GetNotebook.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetNotebook.client(serialization).from(rawResponse)
   },
 })

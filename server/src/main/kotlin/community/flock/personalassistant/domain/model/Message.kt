@@ -27,4 +27,11 @@ data class AssistantMessage(
     override val authoredAt: Instant,
     override val text: String,
     val answers: List<MessageId>,
+    // The earlier Facts that were in the model input for this reply, so the user can see what was used.
+    val recalled: List<RecalledFact> = emptyList(),
 ) : Message
+
+data class RecalledFact(
+    val validFrom: Instant,
+    val statement: String,
+)

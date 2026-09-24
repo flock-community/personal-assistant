@@ -31,8 +31,12 @@ data class Fact(
     val provenance: Provenance,
     val validFrom: Instant,
     val validTo: Instant?,
-    val embedding: FloatArray,
+    val threadId: ThreadId?,
+    val messageId: MessageId,
+    // Slice 1 has no vector search, so an extracted Fact has no embedding.
+    val embedding: FloatArray?,
 ) {
+
     override fun equals(other: Any?): Boolean =
         this === other ||
             (other is Fact &&
@@ -42,6 +46,8 @@ data class Fact(
                 provenance == other.provenance &&
                 validFrom == other.validFrom &&
                 validTo == other.validTo &&
+                threadId == other.threadId &&
+                messageId == other.messageId &&
                 embedding.contentEquals(other.embedding))
 
     override fun hashCode(): Int {
@@ -51,6 +57,8 @@ data class Fact(
         result = 31 * result + provenance.hashCode()
         result = 31 * result + validFrom.hashCode()
         result = 31 * result + (validTo?.hashCode() ?: 0)
+        result = 31 * result + (threadId?.hashCode() ?: 0)
+        result = 31 * result + messageId.hashCode()
         result = 31 * result + embedding.contentHashCode()
         return result
     }

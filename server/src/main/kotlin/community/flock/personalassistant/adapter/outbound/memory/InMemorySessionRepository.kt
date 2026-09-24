@@ -17,6 +17,10 @@ class InMemorySessionRepository : SessionRepository {
 
     override fun find(id: SessionId) = sessions[id]
 
+    override fun all() = sessions.values.toList()
+
+    override fun update(id: SessionId, change: (Session) -> Session): Session? = sessions.computeIfPresent(id) { _, session -> change(session) }
+
     override fun open(session: Session): SessionId {
         val ref = session.clientGroupRef ?: return session.id.also { sessions[it] = session }
         return sessionIdsByClientGroupRef.computeIfAbsent(ref) { session.id.also { sessions[it] = session } }

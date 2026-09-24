@@ -4,10 +4,12 @@ import type {Wirespec} from '../Wirespec';
 import type {Role} from './Role';
 import type {MessageId} from './MessageId';
 import type {Instant} from './Instant';
+import type {RecalledFact} from './RecalledFact';
 export type AssistantMessage = {
   "role": Role,
   "messageId": MessageId,
   "authoredAt": Instant,
   "text": string,
-  "answers": MessageId[]
+  "answers": MessageId[],
+  "recalled": RecalledFact[]
 }
