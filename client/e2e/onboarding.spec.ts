@@ -29,3 +29,11 @@ test("a reply in the Onboarding session answers the user, and the opening messag
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
   await expect(page.getByText("Hi, I'm Milo.")).toHaveCount(1);
 });
+
+test("the opening message shows its four limitations as a list", async ({ page }) => {
+  await page.goto("/");
+  await startOnboarding(page);
+
+  const limitations = page.getByRole("list").filter({ hasText: "I can't delete what you tell me." });
+  await expect(limitations.getByRole("listitem")).toHaveCount(4);
+});

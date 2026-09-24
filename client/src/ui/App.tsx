@@ -6,6 +6,7 @@ import { BackendRejected, Unreachable, type SessionId } from "../capture/port";
 import { Composer } from "./Composer";
 import { DevControls } from "./DevControls";
 import { Header, type BackendStatus } from "./Header";
+import { Markdown } from "./Markdown";
 import { Vine } from "./Mykonos";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
@@ -348,8 +349,9 @@ export function App() {
         >
           {notebook !== undefined ? (
             <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
-              {/* Throwaway: the markdown shows as text; the page is a template over Facts (ADR 0008). */}
-              <pre className="m-0 font-[inherit] leading-relaxed break-words whitespace-pre-wrap text-ink">{notebook}</pre>
+              <div className="leading-relaxed break-words text-ink">
+                <Markdown text={notebook} />
+              </div>
             </article>
           ) : isColdOpen ? (
             <ColdOpen family={family} posture={posture} backend={backend} persistence={persistence} pendingCount={pendingCount} />
