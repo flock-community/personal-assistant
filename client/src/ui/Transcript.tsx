@@ -1,6 +1,7 @@
 import type { PersistenceState } from "../capture/buffer";
 import type { RecalledFact } from "../capture/port";
 import { CatGlyph, CatMedallion, ColdOpenScene } from "./Cat";
+import { Markdown } from "./Markdown";
 import { Plate } from "./Plate";
 import { Windmill } from "./Mykonos";
 import type { BackendStatus } from "./Header";
@@ -69,10 +70,10 @@ export function Reply({
 }) {
   const re = answered.map((utterance) => formatClock(utterance.authoredAt)).join(", ");
   const text = (
-    <p className="m-0 text-[1.0625rem] leading-[1.45] break-words whitespace-pre-wrap" data-message-text>
+    <div className="text-[1.0625rem] leading-[1.45] break-words" data-message-text>
       <span className="sr-only">Assistant: </span>
-      {message.text}
-    </p>
+      <Markdown text={message.text} />
+    </div>
   );
 
   const recalled = <Recalled facts={message.recalled ?? []} />;
