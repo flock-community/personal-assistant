@@ -129,7 +129,7 @@ _Avoid_: Update, overwrite
 
 **Correct**:
 Rewriting a Statement that misrepresents the Message it came from, such as a misheard name, leaving its validity interval unchanged and keeping no copy of the wrong wording. Applies only when the user says the Statement is wrong about what they said; any other change is a Supersede.
-_Avoid_: Fix, edit, amend
+_Avoid_: Fix, edit, amend, rectify
 
 **Erase**:
 Destroying a memory and everything derived from it, so that the user is right to believe it is gone. Applied to a Relation it destroys what is held about that person, but never the user's own memories that merely mention them.
