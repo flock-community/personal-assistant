@@ -13,6 +13,11 @@
  *
  * WAITING is neither sessionHasUtterances nor composerHasText. ATTENDING is
  * either.
+ *
+ * Amended 2026-09-24: PER-32's "posture identical with and without the
+ * indicator" holds for posture. The reply choreography (choreography.ts,
+ * ReplyStage.tsx) animates the indicator element, which is drawn as the
+ * same cat but is not a posture and never reaches this function.
  */
 
 export type Posture = "WAITING" | "ATTENDING";

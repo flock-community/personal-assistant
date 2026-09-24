@@ -2,7 +2,8 @@ import type { PersistenceState } from "../capture/buffer";
 import type { RecalledFact } from "../capture/port";
 import { CatGlyph, CatMedallion, ColdOpenScene } from "./Cat";
 import { Plate } from "./Plate";
-import { Windmill } from "./Mykonos";
+import { ReplyStage } from "./ReplyStage";
+import type { Phase } from "./choreography";
 import type { BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
 import type { Posture } from "./posture";
@@ -180,11 +181,17 @@ export function ColdOpen({
  * Stays mounted so screen readers announce the text once when it appears.
  * The indicator renders in the position the reply takes. Empty, it is absolute
  * so the transcript's flex gap skips it.
+ *
+ * Mykonos shows the reply choreography (ReplyStage) and keys on its phase
+ * rather than on `active`: the reply is held until the cat is home, so the
+ * assistant is still "replying" for the length of the return trip. The text
+ * never changes between phases, so the live region announces once.
  */
-export function ReplyIndicator({ family, active }: { family: Family; active: boolean }) {
+export function ReplyIndicator({ family, active, phase }: { family: Family; active: boolean; phase: Phase }) {
+  const shown = family === "terminal" ? active : phase !== "home";
   return (
     <div role="status" className="flex items-center empty:absolute">
-      {active && (
+      {shown && (
         <>
           <span className="sr-only">Assistant is replying</span>
           {family === "terminal" ? (
@@ -193,7 +200,7 @@ export function ReplyIndicator({ family, active }: { family: Family; active: boo
               <span className="cursor-blink ml-1 inline-block h-[1.1em] w-[0.6em] translate-y-[0.2em] bg-muted" />
             </p>
           ) : (
-            <Windmill className="h-20 w-20" />
+            phase !== "home" && <ReplyStage phase={phase} />
           )}
         </>
       )}

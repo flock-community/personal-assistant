@@ -12,6 +12,7 @@ import { derivePosture } from "./posture";
 import { loadTheme, saveTheme, themeFamily, type Theme } from "./theme";
 import { ColdOpen, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
+import { useReplyChoreography } from "./useReplyChoreography";
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -43,10 +44,20 @@ export function App() {
     saveTheme(theme);
   }, [theme]);
 
+  const family = themeFamily(theme);
+  // The reply indicator is the cat leaving its medallion for the windmill
+  // (choreography.ts). Replies it has not carried home yet are not rendered.
+  const { phase, visible } = useReplyChoreography({
+    active: replyInProgress(messages, backend),
+    messages,
+    enabled: family === "mykonos",
+  });
+
+  // Re-pins on the stage's mount and collapse as well as on new items.
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
-  }, [messages, theme]);
+  }, [visible, phase, theme]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;
@@ -240,7 +251,6 @@ export function App() {
   const sessionHasUtterances = messages.length > 0;
   const isColdOpen = !sessionHasUtterances;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
-  const family = themeFamily(theme);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
   const firstMessage = messages[0];
   const sessionTitle = firstMessage
@@ -326,7 +336,7 @@ export function App() {
                 family === "terminal" ? "gap-3" : "gap-5 pr-10 md:pr-4 md:pl-6"
               }`}
             >
-              {messages.map((message) =>
+              {visible.map((message) =>
                 message.role === "assistant" ? (
                   <Reply
                     key={message.messageId}
@@ -339,7 +349,7 @@ export function App() {
                   <Utterance key={message.messageId} family={family} message={message} />
                 ),
               )}
-              <ReplyIndicator family={family} active={replyInProgress(messages, backend)} />
+              <ReplyIndicator family={family} active={replyInProgress(messages, backend)} phase={phase} />
             </div>
           )}
         </main>

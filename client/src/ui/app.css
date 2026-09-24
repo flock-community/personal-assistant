@@ -240,6 +240,216 @@ body {
   animation: turn 5s infinite;
 }
 
+/*
+ * The reply choreography (choreography.ts): the cat leaves its medallion,
+ * runs to the windmill, watches, and runs back. Each phase is one keyframe
+ * set on .cat, its `from` equal to the previous phase's `to`, so the seams
+ * are the stop positions below. Durations come from PHASE_MS through the
+ * custom properties ReplyStage sets on the strip, so the timers that end
+ * a phase and the keyframes that draw it agree.
+ *
+ * The cat is never mirrored (Cat.tsx rule 1), so it runs right the whole
+ * way: the return trip leaves the strip on the right and re-enters on the
+ * left. Under reduced motion the hook never enters the moving phases, so
+ * the blanket rule at the bottom has nothing left to stop.
+ */
+.reply-stage {
+  container-type: inline-size;
+  --x-out: 45cqw;
+  --x-stop: 50cqw;
+  --x-back: 75cqw;
+  --ring-scale: 0.42;
+  /* The ring's centre (18,18) relative to the cat's cell, which stands on the strip's 6rem floor. */
+  --x-ring: calc(18px - var(--cell-w) / 2);
+  --y-ring: calc(18px - 6rem + var(--cell-h) / 2);
+}
+
+.cat-sprite {
+  background-repeat: no-repeat;
+  background-size: calc(var(--cell-w) * var(--frames)) 100%;
+  background-position: 0 0;
+}
+
+/* Frames step in whole cells: px cells, not %, so the last cell is shown too. */
+@keyframes run-cycle {
+  to {
+    background-position-x: calc(-1 * var(--cell-w) * var(--frames));
+  }
+}
+
+.cat-run {
+  animation: run-cycle var(--cycle-ms) steps(var(--frames)) infinite;
+}
+
+.cat {
+  transform-origin: 50% 50%;
+  translate: var(--x-ring) var(--y-ring);
+  scale: var(--ring-scale);
+}
+
+@keyframes cat-leave {
+  from {
+    translate: var(--x-ring) var(--y-ring);
+    scale: var(--ring-scale);
+  }
+  40% {
+    translate: 24px -60px;
+    scale: 0.9;
+  }
+  to {
+    translate: 60px 0;
+    scale: 1;
+  }
+}
+
+@keyframes cat-run-out {
+  from {
+    translate: 60px 0;
+    scale: 1;
+  }
+  to {
+    translate: var(--x-out) 0;
+    scale: 1;
+  }
+}
+
+@keyframes cat-arrive {
+  from {
+    translate: var(--x-out) 0;
+    scale: 1;
+  }
+  to {
+    translate: var(--x-stop) 0;
+    scale: 1;
+  }
+}
+
+@keyframes cat-run-back {
+  from {
+    translate: var(--x-stop) 0;
+    scale: 1;
+  }
+  to {
+    translate: var(--x-back) 0;
+    scale: 1;
+  }
+}
+
+/* Off the right edge, then on again from the left, still facing right. */
+@keyframes cat-wrap {
+  from {
+    translate: var(--x-back) 0;
+    scale: 1;
+  }
+  45% {
+    translate: calc(100cqw + 64px) 0;
+    scale: 1;
+  }
+  45.01% {
+    translate: -64px 0;
+    scale: 1;
+  }
+  to {
+    translate: 8px 0;
+    scale: 1;
+  }
+}
+
+@keyframes cat-enter {
+  from {
+    translate: 8px 0;
+    scale: 1;
+  }
+  50% {
+    translate: 4px -56px;
+    scale: 0.8;
+  }
+  to {
+    translate: var(--x-ring) var(--y-ring);
+    scale: var(--ring-scale);
+  }
+}
+
+[data-phase="leaving"] .cat {
+  animation: cat-leave var(--leave-ms) ease-out both;
+}
+
+[data-phase="running-out"] .cat {
+  animation: cat-run-out var(--run-out-ms) linear both;
+}
+
+[data-phase="arriving"] .cat {
+  animation: cat-arrive var(--arrive-ms) ease-out both;
+}
+
+/* One long final stride as the cat slows to a stop. */
+[data-phase="arriving"] .cat-run {
+  animation-duration: var(--arrive-ms);
+  animation-iteration-count: 1;
+}
+
+[data-phase="watching"] .cat {
+  translate: var(--x-stop) 0;
+  scale: 1;
+}
+
+[data-phase="running-back"] .cat {
+  animation: cat-run-back var(--run-back-ms) linear both;
+}
+
+[data-phase="wrapping"] .cat {
+  animation: cat-wrap var(--wrap-ms) linear both;
+}
+
+[data-phase="entering"] .cat {
+  animation: cat-enter var(--enter-ms) ease-in both;
+}
+
+/* The camera pulls back: the world shrinks about the ground line. */
+.world {
+  transform-origin: bottom left;
+  transition: scale var(--arrive-ms) ease-in-out;
+}
+
+[data-phase="arriving"] .world,
+[data-phase="watching"] .world {
+  scale: 0.8;
+}
+
+[data-phase="running-back"] .world {
+  transition-duration: var(--run-back-ms);
+}
+
+/* The windmill slides in from the right edge and out again. */
+.windmill-slot {
+  translate: 120% 0;
+  transition: translate var(--arrive-ms) ease-out;
+}
+
+[data-phase="arriving"] .windmill-slot,
+[data-phase="watching"] .windmill-slot {
+  translate: 0 0;
+}
+
+[data-phase="running-back"] .windmill-slot {
+  transition-duration: var(--run-back-ms);
+  transition-timing-function: ease-in;
+}
+
+@keyframes wag {
+  0%,
+  100% {
+    rotate: -5deg;
+  }
+  50% {
+    rotate: 6deg;
+  }
+}
+
+.cat-tail {
+  animation: wag 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition-duration: 0.001ms !important;

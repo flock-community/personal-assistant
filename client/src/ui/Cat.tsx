@@ -12,7 +12,10 @@
  *    line, and is never flipped to face outward.
  * 3. Two states only. `Posture` is exactly the union `derivePosture`
  *    (./posture.ts) returns; nothing here can be fed a third value or a
- *    free-form string.
+ *    free-form string. The reply indicator draws the same cat in motion
+ *    (CatSprites.tsx, ReplyStage.tsx); those are sprites of the indicator,
+ *    not postures, and rules 1 and 2 bind every frame of them, which is
+ *    why the cat wraps round the strip on its way back rather than turning.
  */
 
 import type { Posture } from "./posture";
@@ -93,7 +96,9 @@ export function CatGlyph({ posture, className }: { posture: Posture; className?:
  * client/public/scene`). The three rules above are checked on the artwork
  * itself, not on markup: a generated image cannot be grepped for a mouth,
  * so every asset was inspected before it shipped, and any replacement has
- * to be inspected the same way.
+ * to be inspected the same way. The cat-*.webp sprite sheets the reply
+ * indicator uses (CatSprites.tsx) are produced and inspected frame by
+ * frame the same way before they replace the keyline stand-ins.
  *
  * Terminal keeps CatGlyph. A painted cat in a terminal would be a costume,
  * and the SVG recolours from each flavour's own tokens where a raster

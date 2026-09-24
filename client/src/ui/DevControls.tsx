@@ -12,8 +12,19 @@ import { useState } from "react";
  * capture should be able to ignore it at a glance without it being removed
  * from the page.
  */
+const REPLY_DELAYS_MS = [1500, 15_000] as const;
+
 export function DevControls({ onSeedLongSession }: { onSeedLongSession: () => void }) {
   const [open, setOpen] = useState(false);
+  const [replyDelay, setReplyDelay] = useState<number>(REPLY_DELAYS_MS[0]);
+
+  // Fake backend only: a long reply keeps the cat at the windmill long
+  // enough to look at.
+  function toggleReplyDelay() {
+    const next = replyDelay === REPLY_DELAYS_MS[0] ? REPLY_DELAYS_MS[1] : REPLY_DELAYS_MS[0];
+    setReplyDelay(next);
+    void fetch(`/__dev/backend/reply-delay/${next}`, { method: "POST" });
+  }
 
   function selectSampleText() {
     const el = document.querySelector("[data-message-text]");
@@ -43,6 +54,9 @@ export function DevControls({ onSeedLongSession }: { onSeedLongSession: () => vo
             onClick={() => void fetch("/__dev/backend/reachable", { method: "POST" })}
           >
             BACKEND: REACHABLE
+          </button>
+          <button type="button" className={buttonClass} onClick={toggleReplyDelay}>
+            REPLY DELAY: {replyDelay / 1000}S
           </button>
           <button type="button" className={buttonClass} onClick={onSeedLongSession}>
             SEED LONG SESSION
