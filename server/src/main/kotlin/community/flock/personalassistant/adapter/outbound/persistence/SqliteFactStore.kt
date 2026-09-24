@@ -53,18 +53,20 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .optional()
             .orElse(null)
 
-    override fun searchByKeyword(query: String, limit: Int): List<Fact> {
+    // FTS5's rank is the bm25 score negated: lower is a better match.
+    override fun searchByKeyword(query: String, limit: Int, minScore: Double): List<Fact> {
         val matchQuery = toFtsMatchQuery(query) ?: return emptyList()
         return jdbcClient.sql(
             """
             SELECT facts.* FROM facts
             JOIN facts_fts ON facts.id = facts_fts.id
-            WHERE facts_fts MATCH :query AND facts.valid_to IS NULL
+            WHERE facts_fts MATCH :query AND facts.valid_to IS NULL AND -facts_fts.rank >= :minScore
             ORDER BY facts_fts.rank
             LIMIT :limit
             """.trimIndent(),
         )
             .param("query", matchQuery)
+            .param("minScore", minScore)
             .param("limit", limit)
             .query { rs, _ -> rs.toFact() }
             .list()

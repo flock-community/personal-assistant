@@ -74,12 +74,18 @@ object ContextAssembler {
                 section("Facts the user stated earlier, one per line (date · provenance · statement):", recalled.map(::record), budget.recalled, tokens),
             ).joinToString("\n\n")
 
-        val (earlier, part7) = splitCurrent(current, budget, tokens)
-        val part5 = part5(history, earlier, budget.part5(part7.sumOf { tokens.count(it.text) }), budget, tokens)
+        val part5 = deriveVerbatimTurns(history, current, budget, tokens)
+        val part7 = splitCurrent(current, budget, tokens).second
         val state = sessionState?.let { render(it, budget.sessionState, tokens) }
         val first = part7.first().let { if (state == null) it else it.copy(text = "$state\n\n${it.text}") }
 
         return Context(system, part5 + first + part7.drop(1))
+    }
+
+    /** Part 5: the turns of [history], and the chunks of a long [current] input that part 7 has no room for. Recall searches these before assembly (ADR 0015). */
+    fun deriveVerbatimTurns(history: List<Message>, current: List<UserMessage>, budget: Budget, tokens: TokenCounter): List<Message> {
+        val (earlier, part7) = splitCurrent(current, budget, tokens)
+        return part5(history, earlier, budget.part5(part7.sumOf { tokens.count(it.text) }), budget, tokens)
     }
 
     private fun record(fact: Fact) = "${DAY.format(fact.validFrom)} · ${fact.provenance.name.lowercase()} · ${fact.statement}"

@@ -15,8 +15,9 @@ interface FactStore {
     /**
      * Returns at most [limit] facts that are not superseded (no end to their validity interval) and whose
      * statement contains any word of the query, best full-text match first. Returns nothing for a blank query.
+     * A match scores above zero; one that scores below [minScore] is left out.
      */
-    fun searchByKeyword(query: String, limit: Int): List<Fact>
+    fun searchByKeyword(query: String, limit: Int, minScore: Double = 0.0): List<Fact>
 
     /** Returns at most [limit] facts, that have an embedding, ordered by cosine distance of their embedding to [embedding], closest first. */
     fun searchByEmbedding(embedding: FloatArray, limit: Int): List<Fact>

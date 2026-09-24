@@ -150,6 +150,13 @@ class ContextAssemblerTest : FunSpec({
             // Part 5 budget: 158 - 130 - 3 = 25.
             assemble(history = listOf(big, small), budget = budget(window = 158)).messages.dropLast(1) shouldContainExactly listOf(small)
         }
+
+        test("deriveVerbatimTurns gives the turns that assemble puts in part 5") {
+            val history = turns(10)
+            val now = user("now")
+
+            ContextAssembler.deriveVerbatimTurns(history, listOf(now), budget(window = 198), chars) shouldContainExactly history.drop(4)
+        }
     }
 
     context("part 6 goes before the current message") {

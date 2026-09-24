@@ -15,6 +15,7 @@ import community.flock.personalassistant.domain.extraction.ExtractionPrompts
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
+import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.Session
@@ -32,6 +33,9 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 
+/** How many Facts Recall hands to Context Assembly, and the full-text score a Fact needs to be one of them (ADR 0015). */
+data class RecallSettings(val limit: Int, val minScore: Double)
+
 @Service
 class ReplyService(
     private val sessions: SessionRepository,
@@ -45,13 +49,14 @@ class ReplyService(
     private val log = LoggerFactory.getLogger(javaClass)
     private val budget = Binder.get(environment).bind("context", Budget::class.java).get()
     private val onboardingLength = Binder.get(environment).bind("onboarding", OnboardingLength::class.java).get()
+    private val recallSettings = Binder.get(environment).bind("context.recall", RecallSettings::class.java).get()
 
     @Async
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
         val session = extract(sessions.find(sessionId) ?: return, batch)
         val thread = session.threadId?.let(threads::find)
-        val recalled = recall(thread, batch)
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
+        val recalled = recall(ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens), batch)
 
         // Parts 2 and 3's Lexicon arrive with PER-47 and PER-48; session state beyond the intent with PER-50.
         val context =
@@ -144,12 +149,16 @@ class ReplyService(
             }
     }
 
-    /** Current Facts of the Thread. Facts from the batch itself are not earlier Facts. */
-    private fun recall(thread: Thread?, batch: List<UserMessage>): List<Fact> {
+    /**
+     * Current Facts of any Thread that match the user's words in the batch and in part 5, best match first.
+     * The assistant's replies are not searched. Facts from the batch itself are not earlier Facts.
+     */
+    private fun recall(verbatimTurns: List<Message>, batch: List<UserMessage>): List<Fact> {
         val batchIds = batch.map { it.id }.toSet()
-        return thread?.let { facts.findCurrentByThread(it.id, THREAD_FACT_LIMIT) }.orEmpty()
+        val earlierUserTurns = verbatimTurns.filterIsInstance<UserMessage>().filter { it.id !in batchIds }
+        val query = (earlierUserTurns + batch).joinToString("\n") { it.text }
+        return facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore)
             .filter { it.messageId !in batchIds }
-            .sortedBy { it.validFrom }
     }
 
     companion object {

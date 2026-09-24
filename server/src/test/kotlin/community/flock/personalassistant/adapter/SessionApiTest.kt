@@ -6,6 +6,7 @@ import community.flock.personalassistant.application.port.outbound.ModelGateway
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -184,6 +185,33 @@ class SessionApiTest : FunSpec() {
             replyRequests().last()["messages"].values().last()["content"].asString() shouldBe "Session state:\nIntent: Talk it through\n\nBack to the move"
         }
 
+        test("a Fact from another thread is recalled when the user's words match it") {
+            extractions["My sister Anouk lives in Lisbon"] = extraction("Family ${UUID.randomUUID()}", listOf("Anouk lives in Lisbon."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "My sister Anouk lives in Lisbon"))).body())["sessionId"].asString()
+            awaitMessages(a, 2)
+            close(a)
+
+            extractions["Plan a trip"] = extraction("Travel ${UUID.randomUUID()}", emptyList())
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-09T08:00:00Z", "Plan a trip"))).body())["sessionId"].asString()
+            awaitMessages(b, 2)
+            post(sendMessages("\"$b\"", null, message(UUID.randomUUID().toString(), "2026-09-09T08:01:00Z", "Maybe Lisbon")))
+
+            awaitMessages(b, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("Anouk lives in Lisbon.")
+        }
+
+        test("the user's earlier Messages in the session take part in the search") {
+            extractions["Gerrit fixes bikes"] = extraction("Bikes ${UUID.randomUUID()}", listOf("Gerrit fixes bikes."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Gerrit fixes bikes"))).body())["sessionId"].asString()
+            awaitMessages(a, 2)
+            close(a)
+
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-09T08:00:00Z", "Ask Gerrit"))).body())["sessionId"].asString()
+            awaitMessages(b, 2)
+            post(sendMessages("\"$b\"", null, message(UUID.randomUUID().toString(), "2026-09-09T08:01:00Z", "yes, and when?")))
+
+            awaitMessages(b, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("Gerrit fixes bikes.")
+        }
+
         test("a superseded Fact is not recalled; its successor is") {
             val thread = "Job ${UUID.randomUUID()}"
             extractions["I start at Acme"] = extraction(thread, listOf("I start at Acme."))
@@ -194,8 +222,8 @@ class SessionApiTest : FunSpec() {
             awaitMessages(a, 4)
             close(a)
 
-            extractions["About the job"] = extraction(thread, emptyList())
-            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-10T08:00:00Z", "About the job"))).body())["sessionId"].asString()
+            extractions["Start date?"] = extraction(thread, emptyList())
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-10T08:00:00Z", "Start date?"))).body())["sessionId"].asString()
 
             awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("I start at Globex.")
             notebook() shouldContain "- 2026-09-01: I start at Acme. (superseded 2026-09-02)"
@@ -224,7 +252,7 @@ class SessionApiTest : FunSpec() {
 
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Also a bike")))
 
-            awaitMessages(a, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("I drive a Volvo.")
+            awaitMessages(a, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContain "I drive a Volvo."
         }
 
         test("a failed extraction still gets a reply") {
