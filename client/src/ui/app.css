@@ -9,24 +9,37 @@
  * token name in every theme.
  */
 @theme {
-  --color-page: oklch(98.7% 0.008 85); /* Whitewash. The page. */
-  --color-panel: oklch(96.3% 0.02 80); /* Sand. The Sessions panel. */
+  /*
+   * Mykonos is The Whitewash (DESIGN.md): one job per hue, and no hue does
+   * two. The role names here are this client's; the values are that table.
+   */
+  --color-page: oklch(98.7% 0.008 85); /* Limewash plaster. The page. */
+  --color-panel: oklch(96.3% 0.02 80); /* Sun-washed sand. The assistant's reply, the Sessions panel. */
   --color-crust: oklch(93.8% 0.02 78); /* Stone. The ledge under the composer. Terminal: the tab bar. */
-  --color-ink: oklch(28% 0.025 250); /* Text. */
-  --color-muted: oklch(45% 0.025 250); /* Meta text: times, notes, hints. */
-  --color-line: oklch(88% 0.02 78); /* Rules and borders. */
-  --color-accent: oklch(49% 0.14 252); /* Aegean. Links, focus, status, the prompt. */
-  --color-send: oklch(54% 0.23 350); /* Fuchsia. The Send control and the flowers. */
-  --color-on-send: oklch(100% 0 0);
-  --color-pending: oklch(49% 0.14 252); /* The Pending label. */
-  --color-user: oklch(93.5% 0.04 205); /* Pool-light. The user's utterance. */
-  --color-status: oklch(93% 0.03 252); /* Soft Aegean. The status pill. */
-  --color-glow: oklch(96% 0.05 85 / 0.9); /* The warm light at the top right of the Mykonos page. */
+  --color-ink: #1b1d21; /* Text on the ground and on sand. */
+  --color-muted: #5a5d63; /* Meta text: times, notes, hints. */
+  --color-line: #0f6b66; /* Joinery teal. Rules and borders. */
+  --color-accent: #0f6b66; /* Joinery teal. All control chrome: composer frame, focus rings, rules. */
+  --color-signage: #123c7a; /* Enamel navy. Status plates only. Signage, never speech. */
+  --color-send: #d81b60; /* Bougainvillea. The Send control and the flowers. */
+  --color-on-send: #ffffff;
+  --color-pending: #123c7a; /* The Pending label, on its plate. */
+  --color-user: #1f5fa6; /* Aegean blue. The user's own utterance card. Nothing else. */
+  --color-on-user: #ffffff;
+  --color-status: #123c7a; /* The status plate's enamel. */
   --color-cat-fur: #d98a4a;
   --color-cat-light: #fbf3e8;
-  --color-cat-keyline: oklch(28% 0.025 250);
+  --color-cat-keyline: #1b1d21;
+  --color-glow: oklch(96% 0.05 85 / 0.9); /* The warm light at the top right of the Mykonos page. */
+  --color-sun: oklch(96% 0.05 88 / 0.35); /* The sunlight over the whole Mykonos wall. */
 
-  --font-sans: "Figtree", system-ui, sans-serif;
+  /*
+   * Zain: chosen by `impeccable font-match --rank` against the comp's own
+   * lettering (distance 0.501, +2% density at 400), not by taste. A
+   * humanist grotesque with open apertures and flared, slightly irregular
+   * stroke endings. Latin subset carries Dutch and English equally.
+   */
+  --font-sans: "Zain", system-ui, sans-serif;
   --font-mono: "MesloLGS Nerd Font Mono", "MesloLGS NF", "JetBrains Mono", ui-monospace, monospace;
 }
 
@@ -44,6 +57,8 @@
   --color-on-send: #11111b;
   --color-pending: #f9e2af; /* yellow */
   --color-user: transparent;
+  --color-on-user: #cdd6f4;
+  --color-signage: #cba6f7;
   --color-status: transparent;
   --color-cat-fur: #fab387; /* peach */
   --color-cat-light: #f5e0dc; /* rosewater */
@@ -63,6 +78,8 @@
   --color-on-send: #eff1f5;
   --color-pending: #a86a0c;
   --color-user: transparent;
+  --color-on-user: #4c4f69;
+  --color-signage: #8839ef;
   --color-status: transparent;
   --color-cat-fur: #d05a08;
   --color-cat-light: #eff1f5;
@@ -70,9 +87,17 @@
 }
 
 @font-face {
-  font-family: "Figtree";
-  src: url("/fonts/figtree-variable.woff2") format("woff2");
-  font-weight: 300 900;
+  font-family: "Zain";
+  src: url("/fonts/zain-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Zain";
+  src: url("/fonts/zain-700.woff2") format("woff2");
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
@@ -103,9 +128,17 @@
     font-variant-ligatures: none;
   }
 
-  /* A soft warm light at the top right of the Mykonos page. */
+  /*
+   * Mykonos is a limewashed wall in the sun: the plaster texture (produced
+   * material, prompt embedded in the file) under a warm wash, with a soft
+   * light at the top right. Terminal keeps the flat --color-page.
+   */
   :root[data-theme="mykonos"] .app {
-    background: radial-gradient(circle at 100% 0%, var(--color-glow), transparent 55%), var(--color-page);
+    background:
+      radial-gradient(circle at 100% 0%, var(--color-glow), transparent 55%),
+      linear-gradient(var(--color-sun), var(--color-sun)),
+      url("/scene/ground.jpg") 0 0 / 768px 768px repeat,
+      var(--color-page);
   }
 
   :focus-visible {
@@ -150,6 +183,32 @@ body {
   inset-inline: 0;
   top: var(--vvt, 0px);
   height: var(--vvh, 100dvh);
+}
+
+/*
+ * The cold-open scene (Mykonos). The objects and the wall are two assets
+ * rather than the one picture they were produced as: the objects stay at a
+ * readable size while the wall runs past both edges of the screen. Baked
+ * together they arrive as a rounded slab with a drop shadow — a card on the
+ * page where the comp draws a wall.
+ *
+ * The scene is the first viewport's subject, so it scales with the screen
+ * rather than with the reading column, and the wall's height tracks it:
+ * 221/1531, the band's share of the frame the objects were cut from.
+ */
+.stage {
+  width: min(100vw, 46rem);
+  margin-inline: calc(50% - min(50vw, 23rem));
+}
+
+.wall {
+  width: 100vw;
+  margin-inline: calc(50% - 50vw);
+  padding-bottom: 14.435%;
+  /* The same sunlight as the page, so the wall and the plaster match. */
+  background:
+    linear-gradient(var(--color-sun), var(--color-sun)),
+    url("/scene/wall.webp") 0 0 / auto 100% repeat-x;
 }
 
 @keyframes blink {

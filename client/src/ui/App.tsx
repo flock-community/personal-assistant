@@ -239,23 +239,49 @@ export function App() {
       />
       <div className="relative flex min-h-0 flex-1">
         {sessionsPanel(`hidden w-64 flex-none md:flex ${family === "terminal" ? "border-r border-line" : ""}`)}
-        {family === "mykonos" && (
-          <>
-            {/* Desktop: the vine grows up the border between the Sessions panel and the transcript. Phone: it hangs from the top right down to the composer. */}
-            <Vine className="absolute top-0 left-64 z-10 hidden h-full w-16 -translate-x-1/2 md:block" />
-            <Vine hanging className="absolute top-0 right-0 z-10 h-full w-12 md:hidden" />
-          </>
-        )}
+        {family === "mykonos" &&
+          (isColdOpen ? (
+            /*
+              The cold open gets the comp's corner overhang instead of the
+              vine. DESIGN.md fences bougainvillea to the Send control and
+              "one overhang at the cold open", and a vine running the full
+              height would also cross the painted scene and cover the pot
+              at its right end.
+            */
+            <img
+              src="/scene/overhang.png"
+              alt=""
+              aria-hidden="true"
+              // A third of this asset is opaque: its cast shadow was
+              // generated on a near-white ground, which reads as a pale
+              // rectangle over the plaster. Multiplying puts the shadow on
+              // the wall and the ground back to nothing, where keying the
+              // near-white out would take the shadow with it.
+              className="pointer-events-none absolute top-0 right-0 z-10 h-auto w-[40%] max-w-60 mix-blend-multiply"
+              width={597}
+              height={622}
+            />
+          ) : (
+            <>
+              {/* Desktop: the vine grows up the border between the Sessions panel and the transcript. Phone: it hangs from the top right down to the composer. */}
+              <Vine className="absolute top-0 left-64 z-10 hidden h-full w-16 -translate-x-1/2 md:block" />
+              <Vine hanging className="absolute top-0 right-0 z-10 h-full w-12 md:hidden" />
+            </>
+          ))}
         {sessionsOpen && sessionsPanel("absolute inset-0 z-20 md:hidden")}
         <main
           ref={transcriptRef}
           onScroll={onTranscriptScroll}
-          className={`min-h-0 flex-1 overflow-y-auto ${family === "mykonos" ? "pr-10 md:pr-0 md:pl-6" : ""}`}
+          className="min-h-0 flex-1 overflow-y-auto"
         >
           {isColdOpen ? (
             <ColdOpen family={family} posture={posture} backend={backend} persistence={persistence} pendingCount={pendingCount} />
           ) : (
-            <div className={`mx-auto flex w-full max-w-[70ch] flex-col p-4 ${family === "terminal" ? "gap-3" : "gap-5"}`}>
+            <div
+              className={`mx-auto flex w-full max-w-[70ch] flex-col p-4 ${
+                family === "terminal" ? "gap-3" : "gap-5 pr-10 md:pr-4 md:pl-6"
+              }`}
+            >
               {messages.map((message) =>
                 message.role === "assistant" ? (
                   <Reply
