@@ -83,7 +83,8 @@ export function Reply({
   const dot = (
     <RecalledDot count={facts.length} expanded={showRecalled} controls={recalledId} onToggle={() => setShowRecalled(!showRecalled)} />
   );
-  const recalled = facts.length > 0 && <RecalledList id={recalledId} facts={facts} hidden={!showRecalled} />;
+  const recalled = (className = "") =>
+    facts.length > 0 && <RecalledList id={recalledId} facts={facts} hidden={!showRecalled} className={className} />;
 
   if (family === "terminal") {
     return (
@@ -97,8 +98,8 @@ export function Reply({
             </span>
             {dot}
           </p>
+          {recalled("mb-2")}
           <div className="text-ink">{text}</div>
-          {recalled}
         </div>
       </div>
     );
@@ -115,7 +116,7 @@ export function Reply({
             {dot}
           </div>
         )}
-        {recalled}
+        {recalled()}
       </div>
     </div>
   );
@@ -152,9 +153,9 @@ function RecalledDot({
   );
 }
 
-function RecalledList({ id, facts, hidden }: { id: string; facts: RecalledFact[]; hidden: boolean }) {
+function RecalledList({ id, facts, hidden, className }: { id: string; facts: RecalledFact[]; hidden: boolean; className: string }) {
   return (
-    <ul id={id} hidden={hidden} aria-label="Earlier facts used" className="m-0 list-none space-y-0.5 p-0 text-xs text-muted">
+    <ul id={id} hidden={hidden} aria-label="Earlier facts used" className={`m-0 list-none space-y-0.5 p-0 text-xs text-muted ${className}`}>
       {facts.map((fact) => (
         <li key={`${fact.validFrom}${fact.statement}`}>
           <span className="tabular-nums">{fact.validFrom.slice(0, 10)}</span> · {fact.statement}
