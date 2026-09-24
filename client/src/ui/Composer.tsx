@@ -1,10 +1,14 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import { StrayCat } from "./Mykonos";
+import type { ThemeFamily } from "./theme";
 
 export function Composer({
+  family,
   onCapture,
   autoFocus,
   onHasTextChange,
 }: {
+  family: ThemeFamily;
   /** Resolves true once the text is captured; the field clears only then. */
   onCapture: (text: string) => Promise<boolean>;
   autoFocus: boolean;
@@ -27,43 +31,69 @@ export function Composer({
     fieldRef.current?.focus();
   }
 
-  return (
-    <form
-      className="flex flex-none items-center gap-2 p-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void capture();
+  const field = (
+    <textarea
+      ref={fieldRef}
+      className="max-h-32 min-h-11 w-full resize-none bg-transparent py-2.5 text-base text-ink outline-none placeholder:text-muted"
+      placeholder="Say the thing"
+      rows={1}
+      autoFocus={autoFocus}
+      value={text}
+      onChange={(event) => setTextAndReportEmptiness(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          void capture();
+        }
       }}
+    />
+  );
+
+  // The honesty condition on Send: PENDING appears on the utterance as soon
+  // as the capture is written (App.tsx sets it before the drain that
+  // follows), and is never suppressed. Send is never dimmed for an empty
+  // field; capture() itself is the no-op guard.
+  const send = (
+    <button
+      type="submit"
+      className={
+        family === "terminal"
+          ? "min-h-11 flex-none rounded-sm bg-send px-4 text-sm text-on-send"
+          : "min-h-11 flex-none rounded-full bg-send px-5 text-base font-semibold text-on-send"
+      }
     >
-      <div className="min-w-0 flex-1 rounded-full border-2 border-chrome bg-ground transition-[border-width,box-shadow] focus-within:border-[3.5px] focus-within:ring-4 focus-within:ring-chrome/30">
-        <textarea
-          ref={fieldRef}
-          className="max-h-32 w-full resize-none bg-transparent px-5 py-3 text-base text-ink outline-none placeholder:text-ink/70"
-          placeholder="Say the thing"
-          rows={1}
-          autoFocus={autoFocus}
-          value={text}
-          onChange={(event) => setTextAndReportEmptiness(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              void capture();
-            }
-          }}
-        />
+      Send
+    </button>
+  );
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    void capture();
+  }
+
+  if (family === "terminal") {
+    return (
+      <form aria-label="Composer" onSubmit={onSubmit} className="flex flex-none items-start gap-2 border-t border-line px-3 py-2">
+        <span aria-hidden="true" className="py-2.5 text-accent">
+          ❯
+        </span>
+        <div className="min-w-0 flex-1 rounded-sm focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">{field}</div>
+        <span aria-hidden="true" className="hidden py-3 text-xs whitespace-pre text-muted md:inline">
+          ⏎ send  ⇧⏎ newline
+        </span>
+        {send}
+      </form>
+    );
+  }
+
+  // The composer sits on a stone-coloured band. The stray cat sits on top of the band.
+  return (
+    <form aria-label="Composer" onSubmit={onSubmit} className="relative flex-none bg-crust px-3 pt-3 pb-3">
+      <StrayCat className="absolute right-8 bottom-full h-9" />
+      <div className="mx-auto flex max-w-[70ch] items-end gap-2 rounded-3xl border border-line bg-page py-1 pr-1 pl-4 shadow-sm focus-within:outline-2 focus-within:outline-accent">
+        <div className="min-w-0 flex-1">{field}</div>
+        {send}
       </div>
-      {/*
-        Bougainvillea, labelled `Send`. Its honesty condition: PENDING
-        appears on the utterance as soon as the capture is written (App.tsx
-        sets it before the drain that follows), and is never suppressed. Always full bougainvillea — never dimmed for an
-        empty field; capture() itself is the no-op guard.
-      */}
-      <button
-        type="submit"
-        className="flex-none rounded-full bg-commit px-6 py-3 text-base font-medium text-white"
-      >
-        Send
-      </button>
     </form>
   );
 }

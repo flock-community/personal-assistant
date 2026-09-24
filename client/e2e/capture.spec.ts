@@ -33,7 +33,7 @@ test("a capture is stored and answered once", async ({ page }) => {
 
 test("claims no reachability before a request has succeeded", async ({ page }) => {
   await page.goto("/");
-  // ponytail: a fixed wait for the buffer to open and the listener to attach; the page exposes no ready signal.
+  // A fixed wait for the buffer to open and the listener to attach; the page exposes no ready signal.
   await page.waitForTimeout(1000);
   await hideAndShow(page);
   await page.waitForTimeout(500);
@@ -46,15 +46,15 @@ test("shows the backend as unreachable and keeps the capture pending while it sl
   await backend(page, "asleep");
   await send(page, "while asleep");
 
-  await expect(page.getByText("Backend — Unreachable")).toBeVisible();
-  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText("Unreachable")).toBeVisible();
+  await expect(page.getByRole("main").getByText("Pending", { exact: true })).toBeVisible();
 });
 
 test("after a reload, shows a leftover capture as pending and sends it", async ({ page }) => {
   await page.goto("/");
   await backend(page, "asleep");
   await send(page, "left behind");
-  await expect(page.getByText("Backend — Unreachable")).toBeVisible();
+  await expect(page.getByRole("banner").getByText("Unreachable")).toBeVisible();
 
   await backend(page, "reachable");
   await page.reload();

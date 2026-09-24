@@ -25,7 +25,7 @@ export function DevControls({ onSeedLongSession }: { onSeedLongSession: () => vo
     selection?.addRange(range);
   }
 
-  const buttonClass = "border border-chrome/40 bg-ground px-2 py-1 font-mono text-[0.65rem] text-ink/70";
+  const buttonClass = "border border-line bg-panel px-2 py-1 font-mono text-[0.65rem] text-muted";
 
   return (
     <div className="fixed top-1/2 right-2 z-20 flex -translate-y-1/2 flex-col items-end gap-1">

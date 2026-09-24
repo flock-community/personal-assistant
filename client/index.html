@@ -1,9 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="mykonos">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Personal Assistant</title>
+    <script>
+      // Applies the stored theme before first paint. Keep in step with resolveTheme in src/ui/theme.ts.
+      (function () {
+        try {
+          var theme = localStorage.getItem("theme");
+          if (theme === "terminal-mocha" || theme === "terminal-latte") document.documentElement.dataset.theme = theme;
+        } catch (error) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
