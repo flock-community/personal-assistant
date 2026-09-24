@@ -172,17 +172,26 @@ class ContextAssemblerTest : FunSpec({
     }
 
     context("part 7 is the current input and is never cut") {
-        test("an input larger than part 7's limit is split: the last chunks are part 7, earlier chunks end part 5") {
+        test("an input larger than part 7's limit is split: the last chunks that fit are part 7") {
             // Part 7 limit: 230 - 130 - 10 = 90. Chunk size 25: five paragraphs of 20 become five chunks.
             val paragraphs = (1..5).map { "p$it".padEnd(20, '.') }
-            val input = user(paragraphs.joinToString("\n\n"))
-            val earlier = user("m".padEnd(10))
 
-            val messages = assemble(history = listOf(earlier), current = listOf(input), budget = budget(window = 230, chunk = 25)).messages
+            val messages = assemble(current = listOf(user(paragraphs.joinToString("\n\n"))), budget = budget(window = 230, chunk = 25)).messages
 
-            // Part 7 takes the last four chunks (80 of 90). Part 5 budget 230 - 130 - 80 = 20 holds chunk p1, not the earlier turn.
+            // Part 7 takes the last four chunks (80 of 90). Part 5 budget 230 - 130 - 80 = 20 holds chunk p1.
             messages.map { it.text } shouldContainExactly paragraphs
-            messages.all { it is UserMessage } shouldBe true
+        }
+
+        test("the part 5 floor goes to the turns before a long input, earlier chunks get the rest") {
+            val paragraphs = (1..5).map { "p$it".padEnd(20, '.') }
+            val before = user("m".padEnd(10))
+
+            val messages =
+                assemble(history = listOf(before), current = listOf(user(paragraphs.joinToString("\n\n"))), budget = budget(window = 230, chunk = 25))
+                    .messages
+
+            // Part 5 budget 20: the turn before (10) takes the floor of 10; chunk p1 (20) does not fit the remaining 10.
+            messages.map { it.text } shouldContainExactly listOf(before.text) + paragraphs.drop(1)
         }
 
         test("an assistant turn in history stays an assistant turn") {

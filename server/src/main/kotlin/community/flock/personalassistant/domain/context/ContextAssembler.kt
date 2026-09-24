@@ -76,7 +76,7 @@ object ContextAssembler {
             ).joinToString("\n\n")
 
         val (earlier, part7) = splitCurrent(current, budget, tokens)
-        val part5 = turnWindow(history + earlier, budget.part5(part7.sumOf { tokens.count(it.text) }), budget, tokens)
+        val part5 = part5(history, earlier, budget.part5(part7.sumOf { tokens.count(it.text) }), budget, tokens)
         val state = sessionState?.let { render(it, budget.sessionState, tokens) }
         val first = part7.first().let { if (state == null) it else it.copy(text = "$state\n\n${it.text}") }
 
@@ -103,6 +103,15 @@ object ContextAssembler {
         var size = 0
         val part7 = chunks.asReversed().takeWhile { size += tokens.count(it.text); size <= budget.part7Limit }.asReversed()
         return chunks.dropLast(part7.size) to part7
+    }
+
+    /** Beside a long input, the turns before it keep the part 5 floor; the earlier chunks that fit the rest follow them. */
+    private fun part5(history: List<Message>, earlier: List<UserMessage>, limit: Int, budget: Budget, tokens: TokenCounter): List<Message> {
+        if (earlier.isEmpty()) return turnWindow(history, limit, budget, tokens)
+
+        val turns = turnWindow(history, minOf(budget.part5Floor, limit), budget, tokens)
+        var room = limit - turns.sumOf { tokens.count(it.text) }
+        return turns + earlier.asReversed().takeWhile { room -= tokens.count(it.text); room >= 0 }.asReversed()
     }
 
     /** Part 5 starts at a multiple of dropBlock, so its start, and the cached prefix, moves only in blocks. */
