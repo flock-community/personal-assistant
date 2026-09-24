@@ -1,0 +1,239 @@
+package community.flock.personalassistant.adapter.outbound.persistence
+
+import community.flock.personalassistant.domain.model.Fact
+import community.flock.personalassistant.domain.model.FactId
+import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.RelationId
+import community.flock.personalassistant.domain.model.Subject
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.datatest.withData
+import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.dao.DataAccessException
+import org.springframework.jdbc.core.simple.JdbcClient
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+
+@SpringBootTest(properties = ["omlx.model=test-model"])
+class SqliteFactStoreTest : FunSpec() {
+    @Autowired
+    private lateinit var store: SqliteFactStore
+
+    @Autowired
+    private lateinit var jdbcClient: JdbcClient
+
+    init {
+        extensions(SpringExtension())
+
+        beforeTest {
+            jdbcClient.sql("DELETE FROM facts").update()
+            jdbcClient.sql("DELETE FROM facts_fts").update()
+        }
+
+        test("save and read a fact back by id including its embedding") {
+            val saved = fact()
+
+            store.save(saved)
+
+            store.findById(saved.id) shouldBe saved
+        }
+
+        test("round-trips a Relation subject with a closed validity interval") {
+            val saved = fact(
+                subject = Subject.Relation(RelationId.mint()),
+                validTo = Instant.parse("2026-06-01T00:00:00Z"),
+            )
+
+            store.save(saved)
+
+            store.findById(saved.id) shouldBe saved
+        }
+
+        test("keyword search finds a saved fact") {
+            val saved = fact(statement = "The user prefers dark mode")
+
+            store.save(saved)
+
+            store.searchByKeyword("dark") shouldBe listOf(saved)
+        }
+
+        context("keyword search handles punctuation and reserved words without throwing") {
+            withData(
+                "secret-code",
+                "x:y",
+                "user's",
+                "\"quoted",
+                "AND",
+                "NOT",
+            ) { token ->
+                val saved = fact(statement = "A fact mentioning $token in its statement")
+                store.save(saved)
+
+                store.searchByKeyword(token) shouldBe listOf(saved)
+            }
+        }
+
+        test("keyword search returns nothing for blank input") {
+            store.save(fact())
+
+            store.searchByKeyword("").shouldBeEmpty()
+            store.searchByKeyword("   ").shouldBeEmpty()
+        }
+
+        test("erase removes the fact, its fts entry, and it no longer appears in search") {
+            val saved = fact(statement = "The user prefers dark mode")
+            store.save(saved)
+
+            store.erase(saved.id)
+
+            store.findById(saved.id).shouldBeNull()
+            store.searchByKeyword("dark").shouldBeEmpty()
+            ftsRowCount(saved.id) shouldBe 0
+        }
+
+        test("erase purges the fts index, leaving no trace of the statement's tokens") {
+            val distinctiveToken = "zzzflibbertigibbet"
+            val erased = fact(statement = "A fact mentioning $distinctiveToken in its statement")
+            store.save(erased)
+            repeat(5) { store.save(fact(statement = "A filler fact number $it")) }
+
+            store.erase(erased.id)
+
+            ftsIndexContains(distinctiveToken) shouldBe false
+        }
+
+        test("erase leaves no trace of the statement or the embedding in the database file") {
+            val distinctiveToken = "zzzquockerwodger"
+            val distinctiveEmbedding = floatArrayOf(123.456f, -654.321f, 42.4242f)
+            val erased = fact(statement = "A fact mentioning $distinctiveToken in its statement", embedding = distinctiveEmbedding)
+            store.save(erased)
+            repeat(5) { store.save(fact(statement = "A filler fact number $it")) }
+
+            store.erase(erased.id)
+
+            val file = Files.readAllBytes(Path.of(System.getProperty("personal-assistant.db-path")))
+            contains(file, distinctiveToken.toByteArray()) shouldBe false
+            contains(file, littleEndian(distinctiveEmbedding)) shouldBe false
+        }
+
+        test("erasing one fact leaves another intact") {
+            val kept = fact(statement = "The user prefers dark mode")
+            val erased = fact(statement = "The user prefers tea")
+            store.save(kept)
+            store.save(erased)
+
+            store.erase(erased.id)
+
+            store.findById(kept.id) shouldBe kept
+            store.findById(erased.id).shouldBeNull()
+        }
+
+        test("erasing an unknown id is a no-op") {
+            val kept = fact(statement = "The user prefers dark mode")
+            store.save(kept)
+
+            store.erase(FactId.mint())
+
+            store.findById(kept.id) shouldBe kept
+        }
+
+        test("saving a duplicate id throws and leaves exactly one fts row") {
+            val saved = fact(statement = "The user prefers dark mode")
+            store.save(saved)
+
+            shouldThrow<DataAccessException> {
+                store.save(saved.copy(statement = "A different statement"))
+            }
+
+            ftsRowCount(saved.id) shouldBe 1
+        }
+
+        test("save refuses an inferred fact about a Relation") {
+            val refused = fact(subject = Subject.Relation(RelationId.mint()), provenance = Provenance.INFERRED)
+
+            shouldThrow<DataAccessException> { store.save(refused) }
+
+            store.findById(refused.id).shouldBeNull()
+            ftsRowCount(refused.id) shouldBe 0
+        }
+
+        test("save accepts an inferred fact about the user and an asserted fact about a Relation") {
+            val aboutUser = fact(provenance = Provenance.INFERRED)
+            val aboutRelation = fact(subject = Subject.Relation(RelationId.mint()), provenance = Provenance.ASSERTED)
+
+            store.save(aboutUser)
+            store.save(aboutRelation)
+
+            store.findById(aboutUser.id) shouldBe aboutUser
+            store.findById(aboutRelation.id) shouldBe aboutRelation
+        }
+
+        test("searchByEmbedding orders facts by cosine distance to the query vector") {
+            val close = fact(statement = "Close fact", embedding = floatArrayOf(1f, 0f, 0f))
+            val medium = fact(statement = "Medium fact", embedding = floatArrayOf(0f, 1f, 0f))
+            val far = fact(statement = "Far fact", embedding = floatArrayOf(-1f, 0f, 0f))
+            store.save(medium)
+            store.save(far)
+            store.save(close)
+
+            val results = store.searchByEmbedding(floatArrayOf(0.9f, 0.1f, 0f), limit = 3)
+
+            results.map { it.id } shouldBe listOf(close.id, medium.id, far.id)
+        }
+    }
+
+    private fun fact(
+        statement: String = "The user prefers dark mode",
+        subject: Subject = Subject.User,
+        provenance: Provenance = Provenance.ASSERTED,
+        validTo: Instant? = null,
+        embedding: FloatArray = floatArrayOf(0.1f, -0.2f, 0.3f),
+    ) = Fact(
+        id = FactId.mint(),
+        statement = statement,
+        subject = subject,
+        provenance = provenance,
+        validFrom = Instant.parse("2026-01-01T00:00:00Z"),
+        validTo = validTo,
+        embedding = embedding,
+    )
+
+    private fun ftsRowCount(id: FactId): Int =
+        jdbcClient.sql("SELECT COUNT(*) FROM facts_fts WHERE id = :id")
+            .param("id", id.value.toString())
+            .query { rs, _ -> rs.getInt(1) }
+            .single()
+
+    private fun ftsIndexContains(token: String): Boolean {
+        val needle = token.toByteArray()
+        val blocks = jdbcClient.sql("SELECT block FROM facts_fts_data")
+            .query { rs, _ -> rs.getBytes("block") }
+            .list()
+        return blocks.filterNotNull().any { contains(it, needle) }
+    }
+
+    private fun littleEndian(values: FloatArray): ByteArray {
+        val buffer = ByteBuffer.allocate(values.size * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        values.forEach(buffer::putFloat)
+        return buffer.array()
+    }
+
+    private fun contains(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty() || needle.size > haystack.size) return false
+        outer@ for (start in 0..haystack.size - needle.size) {
+            for (i in needle.indices) {
+                if (haystack[start + i] != needle[i]) continue@outer
+            }
+            return true
+        }
+        return false
+    }
+}

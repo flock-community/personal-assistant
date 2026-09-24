@@ -1,0 +1,71 @@
+package community.flock.personalassistant.adapter.inbound.web
+
+import community.flock.personalassistant.application.port.inbound.SendMessagesCommand
+import community.flock.personalassistant.application.port.inbound.SendMessagesResult
+import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.ClientGroupRef
+import community.flock.personalassistant.domain.model.Message
+import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.Session
+import community.flock.personalassistant.domain.model.SessionId
+import community.flock.personalassistant.domain.model.UserMessage
+import java.time.Instant
+import java.util.UUID
+import community.flock.personalassistant.api.model.AssistantMessage as AssistantMessageDto
+import community.flock.personalassistant.api.model.Instant as InstantDto
+import community.flock.personalassistant.api.model.Message as MessageDto
+import community.flock.personalassistant.api.model.MessageId as MessageIdDto
+import community.flock.personalassistant.api.model.SendMessages as SendMessagesDto
+import community.flock.personalassistant.api.model.SendMessagesReceipt as SendMessagesReceiptDto
+import community.flock.personalassistant.api.model.Session as SessionDto
+import community.flock.personalassistant.api.model.SessionId as SessionIdDto
+import community.flock.personalassistant.api.model.UserMessage as UserMessageDto
+
+fun SendMessagesDto.toDomain() =
+    SendMessagesCommand(
+        sessionId = sessionId?.toDomain(),
+        clientGroupRef = clientGroupRef?.let { ClientGroupRef(it.value) },
+        messages = messages.map { it.toDomain() },
+    )
+
+fun UserMessageDto.toDomain() =
+    UserMessage(
+        id = messageId.toDomain(),
+        authoredAt = Instant.parse(authoredAt.value),
+        text = text,
+    )
+
+fun MessageIdDto.toDomain() = MessageId(UUID.fromString(value))
+
+fun SessionIdDto.toDomain() = SessionId(value)
+
+fun SendMessagesResult.Accepted.toDto() =
+    SendMessagesReceiptDto(
+        sessionId = sessionId.toDto(),
+        accepted = accepted.map { it.toDto() },
+    )
+
+fun Session.toDto() =
+    SessionDto(
+        sessionId = id.toDto(),
+        openedAt = openedAt.toDto(),
+        messages = messages.map { it.toDto() },
+    )
+
+fun Message.toDto(): MessageDto =
+    when (this) {
+        is UserMessage -> UserMessageDto(messageId = id.toDto(), authoredAt = authoredAt.toDto(), text = text)
+        is AssistantMessage ->
+            AssistantMessageDto(
+                messageId = id.toDto(),
+                authoredAt = authoredAt.toDto(),
+                text = text,
+                answers = answers.map { it.toDto() },
+            )
+    }
+
+fun MessageId.toDto() = MessageIdDto(value.toString())
+
+fun SessionId.toDto() = SessionIdDto(value)
+
+fun Instant.toDto() = InstantDto(toString())

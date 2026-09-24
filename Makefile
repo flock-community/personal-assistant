@@ -15,17 +15,33 @@ REPO_gemma-4-26b-a4b-it-4bit := mlx-community/gemma-4-26b-a4b-it-4bit
 SIZE_gemma-4-26b-a4b-it-4bit := 15.4 GB
 
 VEC_VERSION := 0.1.9
-VEC_DIR     := vendor/sqlite-vec/darwin-arm64
-VEC_LIB     := $(VEC_DIR)/vec0.dylib
-VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VERSION)/sqlite-vec-$(VEC_VERSION)-loadable-macos-aarch64.tar.gz
-VEC_SHA256  := 8282126333399ddfe98bbbcc7a1936e7252625aac49df056a98be602e46bfd29
+UNAME_S     := $(shell uname -s)
+UNAME_M     := $(shell uname -m)
+
+ifeq ($(UNAME_S)/$(UNAME_M),Darwin/arm64)
+VEC_PLATFORM  := darwin-arm64
+VEC_LIB_NAME  := vec0.dylib
+VEC_ASSET     := sqlite-vec-$(VEC_VERSION)-loadable-macos-aarch64.tar.gz
+VEC_SHA256    := 8282126333399ddfe98bbbcc7a1936e7252625aac49df056a98be602e46bfd29
+VEC_SHASUM    := shasum -a 256
+else ifeq ($(UNAME_S)/$(UNAME_M),Linux/x86_64)
+VEC_PLATFORM  := linux-x86_64
+VEC_LIB_NAME  := vec0.so
+VEC_ASSET     := sqlite-vec-$(VEC_VERSION)-loadable-linux-x86_64.tar.gz
+VEC_SHA256    := b959baa1d8dc88861b1edb337b8587178cdcb12d60b4998f9d10b6a82052d5d7
+VEC_SHASUM    := sha256sum
+endif
+
+VEC_DIR     := vendor/sqlite-vec/$(VEC_PLATFORM)
+VEC_LIB     := $(VEC_DIR)/$(VEC_LIB_NAME)
+VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VERSION)/$(VEC_ASSET)
 
 # oMLX discovers models in the *direct* subdirectories of --model-dir, each holding
 # a config.json. Searching deeper would report models oMLX cannot load.
 PRESENT_NAMES = { find "$(MODEL_DIR)" -maxdepth 2 -name config.json 2>/dev/null || true; } \
                 | sed 's|/config.json$$||' | xargs -n1 basename 2>/dev/null | sort -u
 
-.PHONY: help setup deps check-platform check-grammar serve choose run forget-model models vec clean
+.PHONY: help setup deps check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup (oMLX)"
@@ -136,20 +152,27 @@ forget-model: ## Forget the stored model choice
 
 vec: $(VEC_LIB) ## Vendor the sqlite-vec extension and clear its quarantine
 
-$(VEC_LIB): | check-platform
-	@echo "==> sqlite-vec v$(VEC_VERSION)"
+check-vec-platform:
+	@[ -n "$(VEC_PLATFORM)" ] || { \
+	  echo "sqlite-vec has no vendored build for $(UNAME_S)/$(UNAME_M)."; \
+	  echo "Supported: Darwin/arm64, Linux/x86_64."; \
+	  exit 1; \
+	}
+
+$(VEC_LIB): | check-vec-platform
+	@echo "==> sqlite-vec v$(VEC_VERSION) ($(VEC_PLATFORM))"
 	@mkdir -p $(VEC_DIR)
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	curl -fsSL "$(VEC_URL)" -o "$$tmp/vec.tar.gz"; \
-	echo "$(VEC_SHA256)  $$tmp/vec.tar.gz" | shasum -a 256 -c - >/dev/null || { \
+	echo "$(VEC_SHA256)  $$tmp/vec.tar.gz" | $(VEC_SHASUM) -c - >/dev/null || { \
 	  echo "checksum mismatch for $(VEC_URL)"; \
 	  echo "expected $(VEC_SHA256)"; \
-	  echo "got      $$(shasum -a 256 "$$tmp/vec.tar.gz" | cut -d' ' -f1)"; \
+	  echo "got      $$($(VEC_SHASUM) "$$tmp/vec.tar.gz" | cut -d' ' -f1)"; \
 	  exit 1; \
 	}; \
 	tar -xzf "$$tmp/vec.tar.gz" -C $(VEC_DIR)
-	@xattr -dr com.apple.quarantine $(VEC_DIR) 2>/dev/null || true
-	@test -f "$(VEC_LIB)" || { echo "vec0.dylib not found after extract"; ls -la $(VEC_DIR); exit 1; }
+	@if [ "$(UNAME_S)" = "Darwin" ]; then xattr -dr com.apple.quarantine $(VEC_DIR) 2>/dev/null || true; fi
+	@test -f "$(VEC_LIB)" || { echo "$(VEC_LIB_NAME) not found after extract"; ls -la $(VEC_DIR); exit 1; }
 	@echo "    $(VEC_LIB)  (sha256 verified)"
 
 clean: ## Remove vendored binaries

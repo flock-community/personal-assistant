@@ -4,3 +4,6 @@ docs/plans
 vendor/
 .model
 node_modules/
+build/
+.gradle/
+.kotlin/
