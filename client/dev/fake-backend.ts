@@ -11,8 +11,8 @@ import type {
 } from "../src/generated/model/index";
 
 /**
- * Throwaway. Stands in for the Kotlin backend so the client slice has a
- * feedback loop. Replaced wholesale when the real backend lands.
+ * Throwaway. Stands in for the Kotlin backend when FAKE_BACKEND=1. e2e/
+ * uses it to put the backend to sleep, which the real backend cannot do.
  */
 
 export const REPLY_DELAY_MS = 1500;
