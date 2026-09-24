@@ -48,7 +48,7 @@ The user talks with the assistant in Session A on a Thread (a strand of the user
 All parts below are foundation, except where stated.
 
 - **Store**: one SQLite file. It holds each Utterance and each Fact. A Fact has a Statement, a Subject, a Provenance and the time interval in which it is true.
-- **Write**: the backend extracts Facts from each Utterance of the user. It does not store the replies of the assistant.
+- **Write**: the backend stores each Message of the Session, replies of the assistant included. It extracts Facts only from the Messages of the user.
 - **Search**: SQLite full-text search (FTS5). No vector search.
 - **Context**: before each turn, the backend selects Facts and adds them to the model input (context assembly ADR, PR #27). It shows each Fact as a dated record, for example "2026-09-16: the move is planned for March". It does not write "you concluded X". Each turn, it restates what the user wants now.
 - **Session end**: the user closes a Session in the client (ADR 0011). The backend does not guess when a Session ends.

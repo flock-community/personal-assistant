@@ -100,11 +100,6 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
         return tokens.joinToString(" ") { "\"${it.replace("\"", "\"\"")}\"" }
     }
 
-    private fun encodeInstant(instant: Instant): Long =
-        instant.epochSecond * 1_000_000 + instant.nano / 1_000
-
-    private fun decodeInstant(epochMicros: Long): Instant =
-        Instant.ofEpochSecond(epochMicros / 1_000_000, (epochMicros % 1_000_000) * 1_000)
 
     private fun encodeEmbedding(embedding: FloatArray): ByteArray {
         val buffer = ByteBuffer.allocate(embedding.size * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
