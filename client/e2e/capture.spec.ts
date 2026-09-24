@@ -18,8 +18,13 @@ async function hideAndShow(page: Page) {
   }
 }
 
+async function replyDelay(page: Page, ms: number) {
+  await page.request.post(`/__dev/backend/reply-delay/${ms}`);
+}
+
 test.afterEach(async ({ page }) => {
   await backend(page, "reachable");
+  await replyDelay(page, 1500);
 });
 
 test("a capture is stored and answered once", async ({ page }) => {
@@ -103,8 +108,43 @@ test("shows the assistant is replying until the reply renders", async ({ page })
 
   const indicator = page.getByRole("status").filter({ hasText: "Assistant is replying" });
   await expect(indicator).toBeVisible();
+  await expect(page.locator("[data-reply-stage]")).toHaveAttribute("data-phase", "watching", { timeout: 5000 });
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
   await expect(indicator).toHaveCount(0);
+  await expect(page.locator("[data-reply-stage]")).toHaveCount(0);
+});
+
+test("holds the reply until the cat is back in its medallion", async ({ page }) => {
+  await page.goto("/");
+  await replyDelay(page, 6000);
+  await send(page, "take your time");
+
+  const stage = page.locator("[data-reply-stage]");
+  await expect(stage).toHaveAttribute("data-phase", "watching", { timeout: 5000 });
+  await expect(page.getByText("Stored.")).toHaveCount(0);
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
+  await expect(stage).toHaveCount(0);
+});
+
+test("under reduced motion the cat is drawn already watching and holds nothing", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await send(page, "keep still");
+
+  const stage = page.locator("[data-reply-stage]");
+  await expect(stage).toHaveAttribute("data-phase", "watching");
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  await expect(stage).toHaveCount(0);
+});
+
+test("Terminal keeps its caret and draws no stage", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("theme", "terminal-mocha"));
+  await page.goto("/");
+  await send(page, "plain text please");
+
+  await expect(page.getByRole("status").locator("p", { hasText: "replying" })).toBeVisible();
+  await expect(page.locator("[data-reply-stage]")).toHaveCount(0);
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
 });
 
 test("the reply shows the facts it recalled behind an info dot", async ({ page }) => {
