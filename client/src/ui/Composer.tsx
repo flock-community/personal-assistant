@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { StrayCat } from "./Mykonos";
 import type { ThemeFamily } from "./theme";
 
@@ -18,6 +18,19 @@ export function Composer({
 }) {
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+
+  /*
+   * A one-row field scrolls the moment an utterance wraps, and what
+   * scrolls out of sight is the line the user just spoke. The field grows
+   * to its own content instead, up to the max height CSS caps it at, after
+   * which it scrolls with the caret still in view.
+   */
+  useLayoutEffect(() => {
+    const field = fieldRef.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight}px`;
+  }, [text]);
 
   function setTextAndReportEmptiness(value: string) {
     setText(value);
@@ -88,9 +101,9 @@ export function Composer({
 
   // The composer sits on a stone-coloured band. The stray cat sits on top of the band.
   return (
-    <form aria-label="Composer" onSubmit={onSubmit} className="relative flex-none bg-crust px-3 pt-3 pb-3">
+    <form aria-label="Composer" onSubmit={onSubmit} className="composer-band relative flex-none bg-crust px-3 pt-4 pb-3">
       <StrayCat className="absolute right-8 bottom-full h-9" />
-      <div className="mx-auto flex max-w-[70ch] items-end gap-2 rounded-3xl border border-line bg-page py-1 pr-1 pl-4 shadow-sm focus-within:outline-2 focus-within:outline-accent">
+      <div className="mx-auto flex max-w-[70ch] items-end gap-2 rounded-[1.75rem] border border-accent bg-page py-1.5 pr-1.5 pl-4 shadow-[0_1px_2px_rgba(27,29,33,0.06)] transition-shadow focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_28%,transparent)]">
         <div className="min-w-0 flex-1">{field}</div>
         {send}
       </div>

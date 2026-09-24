@@ -1,4 +1,5 @@
-import { Cat } from "./Cat";
+import { CatMedallion } from "./Cat";
+import { Plate } from "./Plate";
 import type { Posture } from "./posture";
 import { ThemeControl } from "./ThemeControl";
 import type { Theme, ThemeFamily } from "./theme";
@@ -51,16 +52,22 @@ export function Header(props: HeaderProps) {
 function MykonosHeader({ title, posture, showCat, backend, theme, onThemeChange, sessionsOpen, onToggleSessions }: HeaderProps) {
   const status = statusText(backend);
   return (
-    <header className="flex flex-none items-center gap-2 px-4 py-2">
+    <header className="flex flex-none items-center gap-1.5 px-3 py-2 sm:gap-2 sm:px-4">
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        {showCat && <Cat posture={posture} size="medallion" />}
+        {showCat && <CatMedallion posture={posture} />}
         <div className="min-w-0">
-          <h1 className="truncate text-lg font-semibold text-ink">{title}</h1>
+          <h1 className="truncate text-[1.375rem] leading-tight font-normal text-ink sm:text-[1.5rem]">{title}</h1>
           {showCat && <p className="text-xs text-muted">{posture.toLowerCase()}</p>}
         </div>
       </div>
       {status && (
-        <span className="flex-none rounded-full bg-status px-3 py-1 text-sm font-medium text-accent">{status}</span>
+        // Capped and allowed to wrap: at 390px the plate shares the row
+        // with the medallion, the title, Sessions and the theme control,
+        // and left to one line it crushes the title to two characters.
+        // The plate is the one that wraps; the title keeps its width.
+        <Plate size="chip" className="max-w-24 flex-none leading-tight">
+          {status}
+        </Plate>
       )}
       <SessionsToggle open={sessionsOpen} onToggle={onToggleSessions} />
       <ThemeControl theme={theme} onChange={onThemeChange} />

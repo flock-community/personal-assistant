@@ -16,6 +16,7 @@
  */
 
 import type { Posture } from "./posture";
+import { Plate } from "./Plate";
 
 // Theme tokens, so the cat stays readable in every theme.
 const FUR = "var(--color-cat-fur)";
@@ -86,18 +87,63 @@ export function CatGlyph({ posture, className }: { posture: Posture; className?:
   );
 }
 
-/** The cat at whichever of the two layout sizes applies. */
-export function Cat({ posture, size }: { posture: Posture; size: "large" | "medallion" }) {
-  if (size === "medallion") {
-    return (
-      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-line bg-panel">
-        <CatGlyph posture={posture} className="h-full w-full" />
-      </span>
-    );
-  }
+/*
+ * Mykonos draws the cat as produced rasters under /public/scene, each
+ * carrying its generation prompt (`impeccable embed-prompt --scan
+ * client/public/scene`). The three rules above are checked on the artwork
+ * itself, not on markup: a generated image cannot be grepped for a mouth,
+ * so every asset was inspected before it shipped, and any replacement has
+ * to be inspected the same way.
+ *
+ * Terminal keeps CatGlyph. A painted cat in a terminal would be a costume,
+ * and the SVG recolours from each flavour's own tokens where a raster
+ * cannot.
+ */
+
+/** Where the wall top stays empty, as a share of the objects' own width. */
+const PLATE_LEFT = 64;
+
+/** The header and reply medallion: the same cat's head, in profile. */
+export function CatMedallion({ posture }: { posture: Posture }) {
   return (
-    <span className="block h-[clamp(120px,26dvh,240px)] w-auto">
-      <CatGlyph posture={posture} className="h-full w-auto" />
+    <span className="inline-flex h-9 w-9 shrink-0 overflow-hidden rounded-full border-2 border-accent bg-page">
+      <img
+        src="/scene/medallion.png"
+        alt={`Assistant, ${posture.toLowerCase()}`}
+        className="h-full w-full object-cover"
+        width={260}
+        height={260}
+      />
     </span>
+  );
+}
+
+/**
+ * The cold open: the cat and the pots standing on a wall that runs past
+ * both edges of the screen, with the posture plate on the wall beside them.
+ *
+ * The plate is anchored to the objects' box, whose bottom edge is the
+ * wall's top edge, so the sign stands on the wall with everything else —
+ * in the span the artwork's own prompt reserved empty for exactly this.
+ * That is rule 2 made geometric: the cat looks at its own plate, never out
+ * of the frame.
+ */
+export function ColdOpenScene({ posture }: { posture: Posture }) {
+  return (
+    <div className="stage">
+      <div className="relative">
+        <img
+          src="/scene/objects.webp"
+          alt={`Assistant, ${posture.toLowerCase()}, sitting on a wall`}
+          className="block h-auto w-full"
+          width={1120}
+          height={510}
+        />
+        <Plate className="absolute bottom-0" style={{ left: `${PLATE_LEFT}%` }}>
+          {posture}
+        </Plate>
+      </div>
+      <div className="wall" aria-hidden="true" />
+    </div>
   );
 }
