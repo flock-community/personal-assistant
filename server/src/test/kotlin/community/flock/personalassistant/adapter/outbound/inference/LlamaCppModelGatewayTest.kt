@@ -42,6 +42,7 @@ class LlamaCppModelGatewayTest : FunSpec() {
             val reply =
                 gateway.reply(
                     Context(
+                        "framing",
                         listOf(
                             UserMessage(MessageId.mint(), at, "one"),
                             AssistantMessage(MessageId.mint(), at, "ok", emptyList()),
@@ -53,7 +54,7 @@ class LlamaCppModelGatewayTest : FunSpec() {
             reply shouldBe STUB_REPLY
             val request = requests.last()
             request["messages"].values().map { it["role"].asString() to it["content"].asString() } shouldContainExactly
-                listOf("user" to "one", "assistant" to "ok", "user" to "two")
+                listOf("system" to "framing", "user" to "one", "assistant" to "ok", "user" to "two")
             request["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
             request.has("model") shouldBe false
         }

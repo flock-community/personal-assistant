@@ -20,6 +20,7 @@ export const REPLY_DELAY_MS = 1500;
 interface StoredSession {
   sessionId: string;
   openedAt: string;
+  closedAt?: string;
   messages: Message[];
 }
 
@@ -101,6 +102,9 @@ export function postMessages(store: Store, body: SendMessages): PostMessagesResu
   if (!session) {
     return { status: 400, body: problem("unknown-session") };
   }
+  if (session.closedAt) {
+    return { status: 400, body: problem("session-closed") };
+  }
 
   const newlyStored: string[] = [];
   for (const message of body.messages) {
@@ -130,8 +134,20 @@ export function getSession(store: Store, sessionId: string): GetSessionResult {
   }
   return {
     status: 200,
-    body: { sessionId: session.sessionId, openedAt: session.openedAt, messages: session.messages },
+    body: {
+      sessionId: session.sessionId,
+      openedAt: session.openedAt,
+      closedAt: session.closedAt,
+      thread: undefined,
+      messages: session.messages,
+    },
   };
+}
+
+export function closeSession(store: Store, sessionId: string): GetSessionResult {
+  const session = store.sessions.get(sessionId);
+  if (session) session.closedAt ??= new Date().toISOString();
+  return getSession(store, sessionId);
 }
 
 /** One AssistantMessage per session per batch, answering every message just accepted. */
@@ -145,6 +161,7 @@ function scheduleReply(store: Store, sessionId: string, answers: string[]): void
       authoredAt: new Date().toISOString(),
       text: "Stored.",
       answers,
+      recalled: [],
     };
     session.messages.push(reply);
     session.messages.sort(byAuthoredAt);
@@ -226,9 +243,10 @@ export function fakeBackend(): Plugin {
           return;
         }
 
-        const sessionMatch = /^\/sessions\/([^/]+)$/.exec(url);
+        const sessionMatch = /^\/sessions\/([^/]+)(\/close)?$/.exec(url);
         const isMessagesRoute = url === "/messages";
-        if (!isMessagesRoute && !sessionMatch) {
+        const isNotebookRoute = url === "/notebook";
+        if (!isMessagesRoute && !sessionMatch && !isNotebookRoute) {
           next();
           return;
         }
@@ -245,7 +263,20 @@ export function fakeBackend(): Plugin {
           void handlePostMessages(req, res);
           return;
         }
+        if (method === "GET" && isNotebookRoute) {
+          // The fake backend extracts no Facts, so its Notebook lists Sessions only.
+          const lines = [...store.sessions.values()].map((session) => `## ${session.openedAt.slice(0, 10)} · No thread`);
+          sendJson(res, 200, { markdown: ["# Session log", ...lines].join("\n\n") });
+          log({ method, path: url, status: 200 });
+          return;
+        }
         const sessionId = sessionMatch?.[1];
+        if (method === "POST" && sessionId !== undefined && sessionMatch?.[2]) {
+          const result = closeSession(store, decodeURIComponent(sessionId));
+          sendJson(res, result.status, result.body);
+          log({ method, path: url, status: result.status });
+          return;
+        }
         if (method === "GET" && sessionId !== undefined) {
           handleGetSession(res, decodeURIComponent(sessionId));
           return;

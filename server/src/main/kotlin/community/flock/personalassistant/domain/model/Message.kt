@@ -27,4 +27,7 @@ data class AssistantMessage(
     override val authoredAt: Instant,
     override val text: String,
     val answers: List<MessageId>,
+    // The earlier Facts that were in the model input for this reply, so the user can see what was used.
+    // Ids, not copies, so an erased Fact leaves nothing behind here (ADR 0001).
+    val recalled: List<FactId> = emptyList(),
 ) : Message

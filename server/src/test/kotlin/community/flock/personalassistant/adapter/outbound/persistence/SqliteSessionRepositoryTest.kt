@@ -2,13 +2,17 @@ package community.flock.personalassistant.adapter.outbound.persistence
 
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
+import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
+import community.flock.personalassistant.domain.model.Thread
+import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
@@ -20,6 +24,9 @@ import java.util.UUID
 class SqliteSessionRepositoryTest : FunSpec() {
     @Autowired
     private lateinit var repository: SqliteSessionRepository
+
+    @Autowired
+    private lateinit var threads: SqliteThreadStore
 
     init {
         extensions(SpringExtension())
@@ -37,6 +44,23 @@ class SqliteSessionRepositoryTest : FunSpec() {
             repository.append(id, listOf(reply))
 
             repository.find(id)!!.messages shouldBe listOf(question, reply)
+        }
+
+        test("stores the thread, intent and close time, and the recalled Fact ids of a reply") {
+            val thread = Thread(ThreadId.mint(), "move ${UUID.randomUUID()}").also(threads::save)
+            val id = repository.open(session())
+            val question = UserMessage(MessageId.mint(), Instant.parse("2026-09-16T10:00:00Z"), "When do we move?")
+            val reply = AssistantMessage(MessageId.mint(), Instant.parse("2026-09-16T10:00:05Z"), "In March.", listOf(question.id), listOf(FactId.mint()))
+            repository.append(id, listOf(question, reply))
+            val closedAt = Instant.parse("2026-09-16T10:30:00Z")
+
+            val updated = repository.update(id) { it.copy(threadId = thread.id, intent = "Pick a date", closedAt = closedAt) }
+
+            repository.find(id) shouldBe updated
+            updated!!.messages shouldBe listOf(question, reply)
+            updated.closedAt shouldBe closedAt
+            repository.all().map { it.id } shouldContain id
+            repository.update(SessionId.mint()) { it }.shouldBeNull()
         }
 
         test("a second session with the same clientGroupRef returns the first session") {

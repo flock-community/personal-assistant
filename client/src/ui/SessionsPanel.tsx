@@ -12,9 +12,16 @@ export function SessionsPanel({
   pendingCount,
   theme,
   onThemeChange,
+  onCloseSession,
+  onToggleNotebook,
+  notebookOpen,
   className = "",
 }: {
   title: string;
+  /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
+  onCloseSession?: () => void;
+  onToggleNotebook: () => void;
+  notebookOpen: boolean;
   persistence: PersistenceState;
   pendingCount: number;
   theme: Theme;
@@ -29,7 +36,20 @@ export function SessionsPanel({
           {title}
         </li>
       </ul>
-      <p className="m-0 text-muted">Earlier sessions are kept by the backend. Listing them here is not built yet.</p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={!onCloseSession}
+          onClick={onCloseSession}
+          className="rounded-md border border-line px-3 py-1 text-ink disabled:opacity-50"
+        >
+          Close session
+        </button>
+        <button type="button" aria-pressed={notebookOpen} onClick={onToggleNotebook} className="rounded-md border border-line px-3 py-1 text-ink">
+          Notebook
+        </button>
+      </div>
+      <p className="m-0 text-muted">Earlier sessions are in the Notebook.</p>
       <dl className="m-0 mt-auto grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-muted">
         <dt>Storage</dt>
         <dd className="m-0 text-ink">{persistence === "granted" ? "Persisted" : "Not persisted"}</dd>

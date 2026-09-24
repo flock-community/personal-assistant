@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CaptureBuffer } from "./buffer";
-import { drain } from "./drain";
-import { BackendRejected, Unreachable, type Batch, type Receipt, type Transport } from "./port";
+import { drain, type DrainTransport } from "./drain";
+import { BackendRejected, Unreachable, type Batch, type Receipt } from "./port";
 
 let counter = 0;
 function dbName(): string {
@@ -21,12 +21,11 @@ describe("drain", () => {
     await buffer.capture("b1", { now: fixedClock("2026-09-23T08:02:00Z"), sessionId: "session-b" });
 
     const seen: Batch[] = [];
-    const transport: Transport = {
+    const transport: DrainTransport = {
       postMessages: vi.fn(async (batch: Batch): Promise<Receipt> => {
         seen.push(batch);
         return { sessionId: batch.sessionId ?? "minted-session", accepted: batch.messages.map((m) => m.messageId) };
       }),
-      getSession: vi.fn(),
     };
 
     await drain(buffer, transport);
@@ -49,12 +48,11 @@ describe("drain", () => {
       clientGroupRef: "group-a",
     });
 
-    const transport: Transport = {
+    const transport: DrainTransport = {
       postMessages: async (batch: Batch): Promise<Receipt> => ({
         sessionId: "minted-session",
         accepted: [batch.messages[0]!.messageId],
       }),
-      getSession: vi.fn(),
     };
 
     await drain(buffer, transport);
@@ -71,11 +69,10 @@ describe("drain", () => {
     await buffer.capture("stranded", { now: fixedClock("2026-09-23T08:00:00Z"), clientGroupRef: "group-a" });
     const before = await buffer.pending();
 
-    const transport: Transport = {
+    const transport: DrainTransport = {
       postMessages: async () => {
         throw new Unreachable();
       },
-      getSession: vi.fn(),
     };
 
     const result = await drain(buffer, transport);
@@ -93,12 +90,11 @@ describe("drain", () => {
     });
     await buffer.capture("to a live session", { now: fixedClock("2026-09-23T08:01:00Z"), sessionId: "session-1" });
 
-    const transport: Transport = {
+    const transport: DrainTransport = {
       postMessages: async (batch: Batch): Promise<Receipt> => {
         if (batch.sessionId === "lost-session") throw new BackendRejected("unknown-session");
         return { sessionId: "session-1", accepted: batch.messages.map((m) => m.messageId) };
       },
-      getSession: vi.fn(),
     };
 
     const result = await drain(buffer, transport);
@@ -119,7 +115,7 @@ describe("drain", () => {
           resolvePost = resolve;
         }),
     );
-    const transport: Transport = { postMessages, getSession: vi.fn() };
+    const transport: DrainTransport = { postMessages };
 
     const firstCall = drain(buffer, transport);
     const secondCall = drain(buffer, transport);
@@ -137,13 +133,12 @@ describe("drain", () => {
 
     const sent: string[] = [];
     let resolveFirstPost!: () => void;
-    const transport: Transport = {
+    const transport: DrainTransport = {
       postMessages: vi.fn(async (batch: Batch): Promise<Receipt> => {
         if (sent.length === 0) await new Promise<void>((resolve) => (resolveFirstPost = resolve));
         sent.push(...batch.messages.map((m) => m.text));
         return { sessionId: "session-1", accepted: batch.messages.map((m) => m.messageId) };
       }),
-      getSession: vi.fn(),
     };
 
     const firstCall = drain(buffer, transport);
@@ -166,7 +161,7 @@ describe("drain", () => {
 
     const attempts: string[][] = [];
     let fail = true;
-    const transport: Transport = {
+    const transport: DrainTransport = {
       postMessages: async (batch: Batch): Promise<Receipt> => {
         attempts.push(batch.messages.map((m) => m.messageId));
         if (fail) {
@@ -175,7 +170,6 @@ describe("drain", () => {
         }
         return { sessionId: "session-1", accepted: batch.messages.map((m) => m.messageId) };
       },
-      getSession: vi.fn(),
     };
 
     await drain(buffer, transport);

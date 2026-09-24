@@ -1,18 +1,26 @@
 package community.flock.personalassistant.adapter.inbound.web
 
+import community.flock.personalassistant.api.endpoint.CloseSession
+import community.flock.personalassistant.api.endpoint.GetNotebook
 import community.flock.personalassistant.api.endpoint.GetSession
 import community.flock.personalassistant.api.endpoint.PostMessages
+import community.flock.personalassistant.api.model.Notebook
 import community.flock.personalassistant.api.model.Problem
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
+import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.service.SessionService
+import community.flock.personalassistant.domain.model.Session
 import org.springframework.web.bind.annotation.RestController
 import java.time.format.DateTimeParseException
 
 @RestController
 class SessionController(
     private val sessions: SessionService,
+    private val threads: ThreadStore,
 ) : PostMessages.Handler,
-    GetSession.Handler {
+    GetSession.Handler,
+    CloseSession.Handler,
+    GetNotebook.Handler {
     override suspend fun postMessages(request: PostMessages.Request): PostMessages.Response<*> {
         val invalidFields = request.body.validate()
         if (invalidFields.isNotEmpty()) {
@@ -26,6 +34,8 @@ class SessionController(
             }
         return when (val result = sessions.send(command)) {
             is SendMessagesResult.Accepted -> PostMessages.Response200(result.toDto())
+            is SendMessagesResult.ClosedSession ->
+                PostMessages.Response400(Problem("session-closed", "Session ${result.sessionId.value} is closed"))
             is SendMessagesResult.UnknownSession ->
                 PostMessages.Response400(Problem("unknown-session", "No session with id ${result.sessionId.value}"))
         }
@@ -33,6 +43,16 @@ class SessionController(
 
     override suspend fun getSession(request: GetSession.Request): GetSession.Response<*> =
         sessions.get(request.path.id.toDomain())
-            ?.let { GetSession.Response200(it.toDto()) }
+            ?.let { GetSession.Response200(it.toDto(threadName(it), sessions.recalledFacts(it))) }
             ?: GetSession.Response404(Problem("session-not-found", null))
+
+    override suspend fun closeSession(request: CloseSession.Request): CloseSession.Response<*> =
+        sessions.close(request.path.id.toDomain())
+            ?.let { CloseSession.Response200(it.toDto(threadName(it), sessions.recalledFacts(it))) }
+            ?: CloseSession.Response404(Problem("session-not-found", null))
+
+    override suspend fun getNotebook(request: GetNotebook.Request): GetNotebook.Response<*> =
+        GetNotebook.Response200(Notebook(sessions.notebook()))
+
+    private fun threadName(session: Session) = session.threadId?.let(threads::find)?.name
 }

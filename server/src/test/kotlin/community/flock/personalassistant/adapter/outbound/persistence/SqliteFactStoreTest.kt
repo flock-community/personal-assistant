@@ -2,6 +2,9 @@ package community.flock.personalassistant.adapter.outbound.persistence
 
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
+import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.Thread
+import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.RelationId
 import community.flock.personalassistant.domain.model.Subject
@@ -22,6 +25,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.util.UUID
 
 @SpringBootTest(properties = ["omlx.model=test-model"])
 class SqliteFactStoreTest : FunSpec() {
@@ -31,12 +35,45 @@ class SqliteFactStoreTest : FunSpec() {
     @Autowired
     private lateinit var jdbcClient: JdbcClient
 
+    @Autowired
+    private lateinit var threads: SqliteThreadStore
+
     init {
         extensions(SpringExtension())
 
         beforeTest {
             jdbcClient.sql("DELETE FROM facts").update()
             jdbcClient.sql("DELETE FROM facts_fts").update()
+        }
+
+        test("round-trips a fact without embedding, with its thread and message") {
+            val thread = Thread(ThreadId.mint(), "house move ${UUID.randomUUID()}").also(threads::save)
+            val saved = fact(embedding = null, threadId = thread.id)
+
+            store.save(saved)
+
+            store.findById(saved.id) shouldBe saved
+            threads.find(thread.id) shouldBe thread
+        }
+
+        test("a superseded fact keeps its history but leaves the current facts of its thread") {
+            val thread = Thread(ThreadId.mint(), "house move ${UUID.randomUUID()}").also(threads::save)
+            val old = fact(statement = "The move is in March", threadId = thread.id).also(store::save)
+            val new = fact(statement = "The move is in April", threadId = thread.id, validFrom = Instant.parse("2026-02-01T00:00:00Z")).also(store::save)
+            val at = Instant.parse("2026-02-01T00:00:00Z")
+
+            store.supersede(old.id, at)
+            store.supersede(old.id, Instant.parse("2026-03-01T00:00:00Z"))
+
+            store.findCurrentByThread(thread.id, limit = 10) shouldBe listOf(new)
+            store.findById(old.id)?.validTo shouldBe at
+            store.findByMessages(listOf(old.messageId, new.messageId)).map { it.id } shouldBe listOf(old.id, new.id)
+        }
+
+        test("embedding search skips facts without embedding") {
+            store.save(fact(embedding = null))
+
+            store.searchByEmbedding(floatArrayOf(1f, 0f, 0f), limit = 3).shouldBeEmpty()
         }
 
         test("save and read a fact back by id including its embedding") {
@@ -237,14 +274,19 @@ class SqliteFactStoreTest : FunSpec() {
         subject: Subject = Subject.User,
         provenance: Provenance = Provenance.ASSERTED,
         validTo: Instant? = null,
-        embedding: FloatArray = floatArrayOf(0.1f, -0.2f, 0.3f),
+        embedding: FloatArray? = floatArrayOf(0.1f, -0.2f, 0.3f),
+        threadId: ThreadId? = null,
+        validFrom: Instant = Instant.parse("2026-01-01T00:00:00Z"),
+        messageId: MessageId = MessageId.mint(),
     ) = Fact(
         id = FactId.mint(),
         statement = statement,
         subject = subject,
         provenance = provenance,
-        validFrom = Instant.parse("2026-01-01T00:00:00Z"),
+        validFrom = validFrom,
         validTo = validTo,
+        threadId = threadId,
+        messageId = messageId,
         embedding = embedding,
     )
 

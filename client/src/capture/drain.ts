@@ -33,7 +33,10 @@ const inFlight = new WeakMap<CaptureBuffer, Run>();
  * actually sent, so a caller can learn a server-minted sessionId without a
  * second round trip.
  */
-export async function drain(buffer: CaptureBuffer, transport: Transport): Promise<DrainResult> {
+/** The part of the Transport a drain uses. */
+export type DrainTransport = Pick<Transport, "postMessages">;
+
+export async function drain(buffer: CaptureBuffer, transport: DrainTransport): Promise<DrainResult> {
   const running = inFlight.get(buffer);
   if (running) {
     running.joined = true;
@@ -46,7 +49,7 @@ export async function drain(buffer: CaptureBuffer, transport: Transport): Promis
   return run.result;
 }
 
-async function drainUntilSettled(buffer: CaptureBuffer, transport: Transport, run: Run): Promise<DrainResult> {
+async function drainUntilSettled(buffer: CaptureBuffer, transport: DrainTransport, run: Run): Promise<DrainResult> {
   const tried = new Set<MessageId>();
   const total: DrainResult = { receipts: [], unreachable: false, rejected: false };
   do {
@@ -61,7 +64,7 @@ async function drainUntilSettled(buffer: CaptureBuffer, transport: Transport, ru
   return total;
 }
 
-async function sendGroups(buffer: CaptureBuffer, transport: Transport, captures: Capture[]): Promise<DrainResult> {
+async function sendGroups(buffer: CaptureBuffer, transport: DrainTransport, captures: Capture[]): Promise<DrainResult> {
   const receipts: Receipt[] = [];
   let unreachable = false;
   let rejected = false;

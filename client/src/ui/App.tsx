@@ -19,7 +19,7 @@ const POLL_INTERVAL_MS = 3000;
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
   const transportRef = useRef(httpTransport());
-  // Throwaway: a new session per cold open, and no session list.
+  // Throwaway: a new session per cold open or close, and no session list.
   const clientGroupRef = useRef(crypto.randomUUID());
   const sessionIdRef = useRef<SessionId | undefined>(undefined);
   const askedToPersist = useRef(false);
@@ -32,6 +32,8 @@ export function App() {
   const [bufferFull, setBufferFull] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [thread, setThread] = useState<string | undefined>(undefined);
+  const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
@@ -116,6 +118,7 @@ export function App() {
         const view = await transportRef.current.getSession(sessionId);
         setBackend({ kind: "reachable", at: formatClock(new Date()) });
         setMessages((current) => mergeServerMessages(current, view.messages));
+        setThread(view.thread);
       } catch (error) {
         if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
         else if (error instanceof BackendRejected) stopPolling();
@@ -175,6 +178,37 @@ export function App() {
     return true;
   }
 
+  /** ADR 0011: only the user closes a session. The next capture opens a new one. */
+  async function onCloseSession() {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId) return;
+    try {
+      await transportRef.current.closeSession(sessionId);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else throw error;
+      return;
+    }
+    stopPolling();
+    sessionIdRef.current = undefined;
+    clientGroupRef.current = crypto.randomUUID();
+    setMessages([]);
+    setThread(undefined);
+  }
+
+  async function onToggleNotebook() {
+    if (notebook !== undefined) {
+      setNotebook(undefined);
+      return;
+    }
+    try {
+      setNotebook(await transportRef.current.getNotebook());
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else throw error;
+    }
+  }
+
   // Dev-only: produces a long enough session for the stage to overflow and
   // show a scrollbar, so the scrollbar theme can be checked without typing
   // dozens of real captures by hand.
@@ -209,7 +243,9 @@ export function App() {
   const family = themeFamily(theme);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
   const firstMessage = messages[0];
-  const sessionTitle = firstMessage ? `Session ${formatClock(firstMessage.authoredAt)}` : "New session";
+  const sessionTitle = firstMessage
+    ? `${thread ?? "Session"} ${formatClock(firstMessage.authoredAt)}`
+    : "New session";
   const byId = new Map(messages.map((message) => [message.messageId, message]));
 
   const sessionsPanel = (className: string) => (
@@ -219,6 +255,9 @@ export function App() {
       pendingCount={pendingCount}
       theme={theme}
       onThemeChange={setTheme}
+      onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
+      onToggleNotebook={() => void onToggleNotebook()}
+      notebookOpen={notebook !== undefined}
       className={className}
     />
   );
@@ -274,7 +313,12 @@ export function App() {
           onScroll={onTranscriptScroll}
           className="min-h-0 flex-1 overflow-y-auto"
         >
-          {isColdOpen ? (
+          {notebook !== undefined ? (
+            <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
+              {/* Throwaway: the markdown shows as text; the page is a template over Facts (ADR 0008). */}
+              <pre className="m-0 font-[inherit] leading-relaxed break-words whitespace-pre-wrap text-ink">{notebook}</pre>
+            </article>
+          ) : isColdOpen ? (
             <ColdOpen family={family} posture={posture} backend={backend} persistence={persistence} pendingCount={pendingCount} />
           ) : (
             <div

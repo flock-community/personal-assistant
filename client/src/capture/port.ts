@@ -38,11 +38,22 @@ export interface Message {
   role: "user" | "assistant";
   /** Present on an assistant message: the user messages it answers. */
   answers?: MessageId[];
+  /** Present on an assistant message: the earlier Facts the reply was given. */
+  recalled?: RecalledFact[];
+}
+
+export interface RecalledFact {
+  /** When the Fact became true. */
+  validFrom: string;
+  statement: string;
 }
 
 export interface SessionView {
   sessionId: SessionId;
   openedAt: string;
+  closedAt?: string;
+  /** The Thread the backend assigned, once it has read a message. */
+  thread?: string;
   messages: Message[];
 }
 
@@ -70,4 +81,7 @@ export class BackendRejected extends Error {
 export interface Transport {
   postMessages(batch: Batch): Promise<Receipt>;
   getSession(id: SessionId): Promise<SessionView>;
+  closeSession(id: SessionId): Promise<SessionView>;
+  /** The Notebook's Session log, as markdown. */
+  getNotebook(): Promise<string>;
 }

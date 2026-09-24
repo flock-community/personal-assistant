@@ -11,5 +11,10 @@ interface SessionRepository {
     fun open(session: Session): SessionId
 
     /** Appends the messages whose id is not stored yet. Returns the appended messages. */
+    fun all(): List<Session>
+
+    /** Replaces the stored session with [change] applied to it. Returns the new session, or null when the id is unknown. */
+    fun update(id: SessionId, change: (Session) -> Session): Session?
+
     fun <M : Message> append(sessionId: SessionId, messages: List<M>): List<M>
 }

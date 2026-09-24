@@ -1,12 +1,23 @@
 package community.flock.personalassistant.application.service
 
+import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.SessionRepository
+import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.domain.context.ContextAssembler
+import community.flock.personalassistant.domain.extraction.ExtractionPrompts
 import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.Fact
+import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
+import community.flock.personalassistant.domain.model.Subject
+import community.flock.personalassistant.domain.model.Thread
+import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
+import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Service
 import java.time.Instant
@@ -15,11 +26,88 @@ import java.time.Instant
 class ReplyService(
     private val sessions: SessionRepository,
     private val model: ModelGateway,
+    private val facts: FactStore,
+    private val threads: ThreadStore,
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     @Async
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
-        val text = model.reply(ContextAssembler.assemble(batch))
-        val reply = AssistantMessage(MessageId.mint(), Instant.now(), text, batch.map { it.id })
+        val session = extract(sessions.find(sessionId) ?: return, batch)
+        val thread = session.threadId?.let(threads::find)
+        val recalled = recall(thread, batch)
+        val history = session.messages.filter { message -> batch.none { it.id == message.id } }
+
+        val text = model.reply(ContextAssembler.assemble(thread, recalled, session.intent, history, batch))
+        val reply =
+            AssistantMessage(
+                MessageId.mint(),
+                Instant.now(),
+                text,
+                batch.map { it.id },
+                recalled.map { it.id },
+            )
         sessions.append(sessionId, listOf(reply))
+    }
+
+    /** Writes Facts from each Message, supersedes the Facts they contradict, and updates the Thread and intent. */
+    private fun extract(session: Session, batch: List<UserMessage>): Session {
+        var threadId = session.threadId
+        var intent = session.intent
+        for (message in batch) {
+            val known = threads.all()
+            val active = known.find { it.id == threadId }
+            val current = active?.let { facts.findCurrentByThread(it.id, THREAD_FACT_LIMIT) }.orEmpty()
+            val reply =
+                try {
+                    model.extract(ExtractionPrompts.build(message, known, active, current))
+                } catch (e: RuntimeException) {
+                    // Only the type: the message can carry model output, and logs hold no Personal Data.
+                    log.warn("Extraction failed for message {}: {}", message.id.value, e.javaClass.name)
+                    continue
+                }
+
+            val thread = threadNamed(reply.thread, known) ?: active
+            threadId = thread?.id
+            intent = reply.intent.ifBlank { intent }
+            reply.supersedes.mapNotNull(current::getOrNull).forEach { facts.supersede(it.id, message.authoredAt) }
+            reply.statements.filter { it.isNotBlank() }.forEach { statement ->
+                facts.save(
+                    Fact(
+                        id = FactId.mint(),
+                        statement = statement.trim(),
+                        subject = Subject.User,
+                        provenance = Provenance.ASSERTED,
+                        validFrom = message.authoredAt,
+                        validTo = null,
+                        threadId = threadId,
+                        messageId = message.id,
+                        embedding = null,
+                    ),
+                )
+            }
+        }
+        return sessions.update(session.id) { it.copy(threadId = threadId, intent = intent) } ?: session
+    }
+
+    private fun threadNamed(name: String, known: List<Thread>): Thread? {
+        val trimmed = name.trim().ifEmpty { return null }
+        return known.find { it.name.equals(trimmed, ignoreCase = true) }
+            ?: Thread(ThreadId.mint(), trimmed).let { new ->
+                threads.save(new)
+                threads.all().first { it.name.equals(trimmed, ignoreCase = true) }
+            }
+    }
+
+    /** Current Facts of the Thread. Facts from the batch itself are not earlier Facts. */
+    private fun recall(thread: Thread?, batch: List<UserMessage>): List<Fact> {
+        val batchIds = batch.map { it.id }.toSet()
+        return thread?.let { facts.findCurrentByThread(it.id, THREAD_FACT_LIMIT) }.orEmpty()
+            .filter { it.messageId !in batchIds }
+            .sortedBy { it.validFrom }
+    }
+
+    companion object {
+        const val THREAD_FACT_LIMIT = 100
     }
 }

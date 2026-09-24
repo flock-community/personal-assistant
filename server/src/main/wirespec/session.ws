@@ -20,13 +20,20 @@ type UserMessage {
   text: String
 }
 
-/* One AssistantMessage per session per batch; answers lists the user messages it answers, in order. */
+/* An earlier Fact that was in the model input for a reply. validFrom is when the Fact became true. */
+type RecalledFact {
+  validFrom: Instant,
+  statement: String
+}
+
+/* One AssistantMessage per session per batch; answers lists the user messages it answers, in order. recalled lists the earlier Facts the reply was given, so the user can see what was used. */
 type AssistantMessage {
   role: Role,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
-  answers: MessageId[]
+  answers: MessageId[],
+  recalled: RecalledFact[]
 }
 
 /* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). */
@@ -44,11 +51,18 @@ type SendMessagesReceipt {
   accepted: MessageId[]
 }
 
-/* messages is ordered by authoredAt. */
+/* messages is ordered by authoredAt. thread is the name of the Thread the model assigned; absent until the first extraction. closedAt is set once the user closes the session (ADR 0011). */
 type Session {
   sessionId: SessionId,
   openedAt: Instant,
+  closedAt: Instant?,
+  thread: String?,
   messages: Message[]
+}
+
+/* The Session log page of the Notebook, rendered from Facts by a template (ADR 0008). */
+type Notebook {
+  markdown: String
 }
 
 type Problem {
@@ -56,7 +70,7 @@ type Problem {
   description: String?
 }
 
-/* The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011). */
+/* The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011). A closed session takes no new messages: 400 with code session-closed. */
 endpoint PostMessages POST SendMessages /messages -> {
   200 -> SendMessagesReceipt
   400 -> Problem
@@ -65,4 +79,14 @@ endpoint PostMessages POST SendMessages /messages -> {
 endpoint GetSession GET /sessions/{id: SessionId} -> {
   200 -> Session
   404 -> Problem
+}
+
+/* The user closes the session. The backend never closes one on its own (ADR 0011). Closing twice keeps the first closedAt. */
+endpoint CloseSession POST /sessions/{id: SessionId}/close -> {
+  200 -> Session
+  404 -> Problem
+}
+
+endpoint GetNotebook GET /notebook -> {
+  200 -> Notebook
 }

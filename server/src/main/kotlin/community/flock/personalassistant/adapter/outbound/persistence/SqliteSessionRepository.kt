@@ -3,10 +3,12 @@ package community.flock.personalassistant.adapter.outbound.persistence
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
+import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
+import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
@@ -28,6 +30,9 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
                     openedAt = decodeInstant(rs.getLong("opened_at")),
                     clientGroupRef = rs.getString("client_group_ref")?.let(::ClientGroupRef),
                     messages = emptyList(),
+                    threadId = rs.getString("thread_id")?.let { ThreadId(UUID.fromString(it)) },
+                    intent = rs.getString("intent"),
+                    closedAt = rs.getObject("closed_at")?.let { decodeInstant(it as Long) },
                 )
             }
             .optional()
@@ -38,6 +43,23 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
             .query { rs, _ -> rs.toMessage() }
             .list()
         return session.copy(messages = messages)
+    }
+
+    @Transactional(readOnly = true)
+    override fun all(): List<Session> =
+        jdbcClient.sql("SELECT id FROM sessions").query { rs, _ -> SessionId(rs.getString("id")) }.list().mapNotNull(::find)
+
+    /** Stores the thread, intent and close time of the changed session. Messages change only through [append]. */
+    @Transactional
+    override fun update(id: SessionId, change: (Session) -> Session): Session? {
+        val changed = change(find(id) ?: return null)
+        jdbcClient.sql("UPDATE sessions SET thread_id = :threadId, intent = :intent, closed_at = :closedAt WHERE id = :id")
+            .param("id", id.value)
+            .param("threadId", changed.threadId?.value?.toString())
+            .param("intent", changed.intent)
+            .param("closedAt", changed.closedAt?.let(::encodeInstant))
+            .update()
+        return changed
     }
 
     @Transactional
@@ -67,8 +89,8 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
         return messages.filter { message ->
             jdbcClient.sql(
                 """
-                INSERT INTO messages (id, session_id, role, authored_at, text, answers)
-                VALUES (:id, :sessionId, :role, :authoredAt, :text, :answers)
+                INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled)
+                VALUES (:id, :sessionId, :role, :authoredAt, :text, :answers, :recalled)
                 ON CONFLICT (id) DO NOTHING
                 """.trimIndent(),
             )
@@ -78,6 +100,7 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
                 .param("authoredAt", encodeInstant(message.authoredAt))
                 .param("text", message.text)
                 .param("answers", (message as? AssistantMessage)?.answers?.joinToString(" ") { it.value.toString() })
+                .param("recalled", (message as? AssistantMessage)?.recalled?.joinToString(" ") { it.value.toString() })
                 .update() == 1
         }
     }
@@ -98,6 +121,7 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
                 authoredAt,
                 text,
                 getString("answers").split(" ").filter { it.isNotEmpty() }.map { MessageId(UUID.fromString(it)) },
+                getString("recalled").split(" ").filter { it.isNotEmpty() }.map { FactId(UUID.fromString(it)) },
             )
             else -> error("Unknown message role: $role")
         }

@@ -9,6 +9,7 @@ import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
@@ -23,6 +24,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
@@ -61,10 +63,12 @@ class SessionApiTest : FunSpec() {
             session["messages"].values().map { it["text"].asString() } shouldContainExactly listOf("one", "two", STUB_REPLY)
             session["messages"].values().map { it["role"].asString() } shouldContainExactly listOf("USER", "USER", "ASSISTANT")
             session["messages"][2]["answers"].strings() shouldContainExactly listOf(first, second)
-            omlxRequests.last()["messages"].values().map { it["role"].asString() to it["content"].asString() } shouldContainExactly
+            val replyRequest = replyRequests().last()
+            replyRequest["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString() } shouldContainExactly
                 listOf("user" to "one", "user" to "two")
-            omlxRequests.last()["model"].asString() shouldBe "test-model"
-            omlxRequests.last()["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
+            replyRequest["messages"][0]["role"].asString() shouldBe "system"
+            replyRequest["model"].asString() shouldBe "test-model"
+            replyRequest["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
         }
 
         test("a clientGroupRef maps to one session") {
@@ -112,6 +116,94 @@ class SessionApiTest : FunSpec() {
             json.readTree(response.body())["code"].asString() shouldBe "invalid-fields"
         }
 
+        test("a Fact from a closed session is recalled in a later session on the same thread") {
+            extractions["We move house in March"] = extraction("House move", listOf("The move is planned for March."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-16T08:00:00Z", "We move house in March"))).body())["sessionId"].asString()
+            awaitMessages(a, 2)["thread"].asString() shouldBe "House move"
+            close(a).statusCode() shouldBe 200
+
+            extractions["Back to the move"] = extraction("house move", emptyList())
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:00Z", "Back to the move"))).body())["sessionId"].asString()
+
+            val reply = awaitMessages(b, 2)["messages"][1]
+            reply["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("The move is planned for March.")
+            replyRequests().last()["messages"][0]["content"].asString() shouldContain "2026-09-16 · asserted · The move is planned for March."
+        }
+
+        test("a superseded Fact is not recalled; its successor is") {
+            val thread = "Job ${UUID.randomUUID()}"
+            extractions["I start at Acme"] = extraction(thread, listOf("I start at Acme."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-01T08:00:00Z", "I start at Acme"))).body())["sessionId"].asString()
+            awaitMessages(a, 2)
+            extractions["Not Acme, Globex"] = extraction(thread, listOf("I start at Globex."), supersedes = listOf(0))
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Not Acme, Globex")))
+            awaitMessages(a, 4)
+            close(a)
+
+            extractions["About the job"] = extraction(thread, emptyList())
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-10T08:00:00Z", "About the job"))).body())["sessionId"].asString()
+
+            awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("I start at Globex.")
+            notebook() shouldContain "- 2026-09-01: I start at Acme. (superseded 2026-09-02)"
+        }
+
+        test("a thread name is reused regardless of case") {
+            val thread = "Garden ${UUID.randomUUID()}"
+            extractions["Plant roses"] = extraction(thread, listOf("I plant roses."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-01T08:00:00Z", "Plant roses"))).body())["sessionId"].asString()
+            awaitMessages(a, 2)
+
+            extractions["Roses again"] = extraction(thread.uppercase(), emptyList())
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-08T08:00:00Z", "Roses again"))).body())["sessionId"].asString()
+
+            val session = awaitMessages(b, 2)
+            session["thread"].asString() shouldBe thread
+            session["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("I plant roses.")
+        }
+
+        test("a supersede index outside the listed facts is ignored") {
+            val thread = "Car ${UUID.randomUUID()}"
+            extractions["I drive a Volvo"] = extraction(thread, listOf("I drive a Volvo."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-01T08:00:00Z", "I drive a Volvo"))).body())["sessionId"].asString()
+            awaitMessages(a, 2)
+            extractions["Also a bike"] = extraction(thread, listOf("I ride a bike."), supersedes = listOf(7))
+
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Also a bike")))
+
+            awaitMessages(a, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("I drive a Volvo.")
+        }
+
+        test("a failed extraction still gets a reply") {
+            extractions["Garbled"] = "not json"
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-01T08:00:00Z", "Garbled"))).body())["sessionId"].asString()
+
+            val session = awaitMessages(a, 2)
+            session["messages"][1]["text"].asString() shouldBe STUB_REPLY
+            session["thread"].isNull shouldBe true
+        }
+
+        test("a clientGroupRef of a closed session takes no new messages") {
+            val ref = "\"group-${UUID.randomUUID()}\""
+            val a = json.readTree(post(sendMessages(null, ref, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "x"))).body())["sessionId"].asString()
+            close(a)
+
+            val response = post(sendMessages(null, ref, message(UUID.randomUUID().toString(), "2026-09-23T06:01:00Z", "y")))
+
+            response.statusCode() shouldBe 400
+            json.readTree(response.body())["code"].asString() shouldBe "session-closed"
+        }
+
+        test("a closed session takes no new messages") {
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "x"))).body())["sessionId"].asString()
+            val closedAt = json.readTree(close(a).body())["closedAt"].asString()
+            json.readTree(close(a).body())["closedAt"].asString() shouldBe closedAt
+
+            val response = post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:01:00Z", "y")))
+
+            response.statusCode() shouldBe 400
+            json.readTree(response.body())["code"].asString() shouldBe "session-closed"
+        }
+
         test("an unknown session is not found") {
             val (status, body) = getSession("no-such-session")
 
@@ -127,6 +219,17 @@ class SessionApiTest : FunSpec() {
 
     private fun sendMessages(sessionId: String?, clientGroupRef: String?, vararg messages: String) =
         """{"sessionId":$sessionId,"clientGroupRef":$clientGroupRef,"messages":[${messages.joinToString(",")}]}"""
+
+    private fun extraction(thread: String, statements: List<String>, supersedes: List<Int> = emptyList()) =
+        json.writeValueAsString(mapOf("thread" to thread, "intent" to "Talk it through", "statements" to statements, "supersedes" to supersedes))
+
+    private fun replyRequests() = omlxRequests.filter { !it.has("response_format") }
+
+    private fun close(id: String): HttpResponse<String> =
+        http.send(HttpRequest.newBuilder(URI("http://localhost:$port/sessions/$id/close")).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString())
+
+    private fun notebook(): String =
+        json.readTree(http.send(HttpRequest.newBuilder(URI("http://localhost:$port/notebook")).build(), HttpResponse.BodyHandlers.ofString()).body())["markdown"].asString()
 
     private fun post(body: String): HttpResponse<String> =
         http.send(
@@ -151,11 +254,22 @@ class SessionApiTest : FunSpec() {
     companion object {
         const val STUB_REPLY = "stub reply"
         private val omlxRequests = CopyOnWriteArrayList<JsonNode>()
+
+        // Extraction reply per message text; a message without an entry states nothing.
+        private val extractions = ConcurrentHashMap<String, String>()
+        private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[]}"""
         private val omlx =
             HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
                 createContext("/v1/chat/completions") { exchange ->
-                    omlxRequests.add(JsonMapper.builder().build().readTree(exchange.requestBody))
-                    val reply = """{"choices":[{"message":{"role":"assistant","content":"$STUB_REPLY"}}]}""".toByteArray()
+                    val mapper = JsonMapper.builder().build()
+                    val request = mapper.readTree(exchange.requestBody).also(omlxRequests::add)
+                    val content =
+                        if (request.has("response_format")) {
+                            extractions[request["messages"][1]["content"].asString().substringAfter("Message:\n")] ?: NO_FACTS
+                        } else {
+                            STUB_REPLY
+                        }
+                    val reply = mapper.writeValueAsBytes(mapOf("choices" to listOf(mapOf("message" to mapOf("role" to "assistant", "content" to content)))))
                     exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.sendResponseHeaders(200, reply.size.toLong())
                     exchange.responseBody.use { it.write(reply) }

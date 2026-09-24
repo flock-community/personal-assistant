@@ -2,6 +2,8 @@ package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.domain.context.Context
+import community.flock.personalassistant.domain.extraction.ExtractionPrompt
+import community.flock.personalassistant.domain.extraction.ExtractionReply
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.stereotype.Component
@@ -20,4 +22,7 @@ class LlamaCppModelGateway(
     // llama-server serves only the model it started with, so the request names none.
     override fun reply(context: Context): String =
         restClient.chatCompletion(null, context, properties.enableThinking).body.firstContent("llama-server")
+
+    override fun extract(prompt: ExtractionPrompt): ExtractionReply =
+        parseExtraction(restClient.extraction(null, prompt).body.firstContent("llama-server"))
 }

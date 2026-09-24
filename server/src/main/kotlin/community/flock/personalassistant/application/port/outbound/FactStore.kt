@@ -2,6 +2,9 @@ package community.flock.personalassistant.application.port.outbound
 
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
+import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.ThreadId
+import java.time.Instant
 
 interface FactStore {
     /** Stores the fact. Throws when a fact with the same id exists, or when the fact is inferred about a Relation. */
@@ -15,8 +18,17 @@ interface FactStore {
      */
     fun searchByKeyword(query: String, limit: Int): List<Fact>
 
-    /** Returns at most [limit] facts, ordered by cosine distance of their embedding to [embedding], closest first. */
+    /** Returns at most [limit] facts, that have an embedding, ordered by cosine distance of their embedding to [embedding], closest first. */
     fun searchByEmbedding(embedding: FloatArray, limit: Int): List<Fact>
+
+    /** Returns at most [limit] facts of the thread that are true now, newest first. */
+    fun findCurrentByThread(threadId: ThreadId, limit: Int): List<Fact>
+
+    /** Returns the facts extracted from the messages, in any state. */
+    fun findByMessages(messageIds: Collection<MessageId>): List<Fact>
+
+    /** Closes the interval of a current fact at [at]. The fact stays in history. Does nothing when the fact is already closed. */
+    fun supersede(id: FactId, at: Instant)
 
     /** Destroys the fact, its full-text index entry and its embedding. Does nothing when the id is unknown. */
     fun erase(id: FactId)

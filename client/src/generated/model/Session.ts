@@ -7,5 +7,7 @@ import type {Message} from './Message';
 export type Session = {
   "sessionId": SessionId,
   "openedAt": Instant,
+  "closedAt": Instant | undefined,
+  "thread": string | undefined,
   "messages": Message[]
 }

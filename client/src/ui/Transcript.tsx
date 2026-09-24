@@ -1,4 +1,5 @@
 import type { PersistenceState } from "../capture/buffer";
+import type { RecalledFact } from "../capture/port";
 import { CatGlyph, CatMedallion, ColdOpenScene } from "./Cat";
 import { Plate } from "./Plate";
 import { Windmill } from "./Mykonos";
@@ -74,6 +75,8 @@ export function Reply({
     </p>
   );
 
+  const recalled = <Recalled facts={message.recalled ?? []} />;
+
   if (family === "terminal") {
     return (
       <div className="flex gap-3 rounded-sm border border-line bg-panel p-3">
@@ -84,6 +87,7 @@ export function Reply({
             {re && ` re ${re}`}
           </p>
           <div className="text-ink">{text}</div>
+          {recalled}
         </div>
       </div>
     );
@@ -95,8 +99,26 @@ export function Reply({
       <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-1">
         <div className="max-w-full rounded-[1.25rem] border-2 border-line bg-panel px-4 py-3 text-ink">{text}</div>
         {re && <p className="m-0 text-xs text-muted">Re {re}</p>}
+        {recalled}
       </div>
     </div>
+  );
+}
+
+/** The earlier Facts the reply was given, as dated records, so the user can see and correct what was used. */
+function Recalled({ facts }: { facts: RecalledFact[] }) {
+  if (facts.length === 0) return null;
+  return (
+    <details className="text-xs text-muted">
+      <summary className="cursor-pointer">Used {facts.length} earlier {facts.length === 1 ? "fact" : "facts"}</summary>
+      <ul className="m-0 mt-1 list-none space-y-0.5 p-0">
+        {facts.map((fact) => (
+          <li key={`${fact.validFrom}${fact.statement}`}>
+            <span className="tabular-nums">{fact.validFrom.slice(0, 10)}</span> · {fact.statement}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
