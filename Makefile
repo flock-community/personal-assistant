@@ -4,7 +4,7 @@ SHELL       := /bin/bash
 
 MODEL_DIR   ?= $(HOME)/models
 CHOICE_FILE := .model
-MODEL_PORT  ?= 8000
+MODEL_PORT  ?= $(or $(OMLX_PORT),8000)
 
 VEC_VERSION := 0.1.9
 UNAME_S     := $(shell uname -s)
@@ -13,7 +13,7 @@ UNAME_M     := $(shell uname -m)
 # ADR 0005: oMLX on Apple Silicon, llama.cpp (CUDA) on the Linux desktop.
 ifeq ($(UNAME_S)/$(UNAME_M),Darwin/arm64)
 ENGINE      := omlx
-SERVE_CHECK := check-grammar
+SERVE_PREREQ := check-grammar
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
@@ -32,7 +32,7 @@ VEC_SHA256    := 8282126333399ddfe98bbbcc7a1936e7252625aac49df056a98be602e46bfd2
 VEC_SHASUM    := shasum -a 256
 else ifeq ($(UNAME_S)/$(UNAME_M),Linux/x86_64)
 ENGINE      := llama-cpp
-SERVE_CHECK = $(LLAMA_SERVER)
+SERVE_PREREQ = $(LLAMA_SERVER)
 MODEL_MARKER := *.gguf
 
 # Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and does not fit.
@@ -109,6 +109,7 @@ deps-omlx:
 deps-llama-cpp:
 	sudo pacman -S --needed base-devel cmake git cuda python-pipx
 	pipx install huggingface_hub
+	pipx ensurepath
 	@$(MAKE) --no-print-directory $(LLAMA_SERVER)
 
 # Built from a pinned release tag: CUDA for this GPU only, llama-server only.
@@ -134,7 +135,7 @@ models: ## List models on disk and available to download
 	for n in $$present; do printf "  %-30s on disk\n" "$$n"; done; \
 	$(foreach m,$(MODELS_ALL),if ! printf '%s\n' $$present | grep -qx "$(m)"; then printf "  %-30s download %s\n" "$(m)" "$(SIZE_$(m))"; fi;)
 
-serve: choose $(SERVE_CHECK) ## Serve the model on :8000 (asks what to fetch first time)
+serve: choose $(SERVE_PREREQ) ## Serve the model on :8000 (asks what to fetch first time)
 	@$(MAKE) --no-print-directory run MODEL="$$(cat $(CHOICE_FILE))"
 
 choose:
@@ -192,8 +193,10 @@ ifeq ($(ENGINE),omlx)
 		--host 127.0.0.1 --port $(MODEL_PORT)
 else
 	@echo "==> llama-server  model=$(MODEL)  port=$(MODEL_PORT)"
-	$(LLAMA_SERVER) \
-		-m "$$(find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' ! -name 'mmproj*' ! -name 'mtp*' | sort | head -1)" \
+	@gguf=$$(find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' | sort | head -1); \
+	[ -n "$$gguf" ] || { echo "no .gguf in $(MODEL_PATH) -- run 'make forget-model' to pick again."; exit 1; }; \
+	set -x; $(LLAMA_SERVER) \
+		-m "$$gguf" \
 		--host 127.0.0.1 --port $(MODEL_PORT) \
 		-ngl 99 --n-cpu-moe $(LLAMA_N_CPU_MOE) -fa on \
 		-ctk $(LLAMA_KV_TYPE) -ctv $(LLAMA_KV_TYPE) -c $(LLAMA_CTX) \

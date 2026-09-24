@@ -6,7 +6,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
-import org.springframework.web.client.body
 
 // ADR 0005: llama-server enforces response_format during sampling, so unlike oMLX no Warning header check is needed.
 @Component
@@ -18,21 +17,7 @@ class LlamaCppModelGateway(
 ) : ModelGateway {
     private val restClient = restClientBuilder.baseUrl(properties.baseUrl).build()
 
-    override fun reply(context: Context): String {
-        val response =
-            restClient
-                .post()
-                .uri("/v1/chat/completions")
-                .body(
-                    ChatCompletionRequest(
-                        properties.model,
-                        context.messages.map { it.toDto() },
-                        ChatTemplateKwargs(properties.enableThinking),
-                    ),
-                )
-                .retrieve()
-                .body<ChatCompletionResponse>()
-
-        return checkNotNull(response).choices.firstOrNull()?.message?.content ?: error("llama-server replied without choices")
-    }
+    // llama-server serves only the model it started with, so the request names none.
+    override fun reply(context: Context): String =
+        restClient.chatCompletion(null, context, properties.enableThinking).body.firstContent("llama-server")
 }

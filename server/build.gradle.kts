@@ -107,10 +107,9 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     systemProperty("personal-assistant.sqlite-vec-path", sqliteVecFile?.absolutePath ?: "")
     systemProperty("personal-assistant.db-path", layout.buildDirectory.file("personal-assistant.sqlite").get().asFile.absolutePath)
     // ADR 0005: oMLX on the Mac, llama.cpp on the Linux desktop. 'make serve' starts the matching server.
-    val linux = sqliteVecPlatform?.first == "linux-x86_64"
+    val linux = osName.contains("linux")
     systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
     // The model 'make serve' chose. oMLX serves every model on disk; the request names one.
-    // llama-server serves only the model it started with, so it needs no name.
     if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
     doFirst { requireSqliteVec() }
 }

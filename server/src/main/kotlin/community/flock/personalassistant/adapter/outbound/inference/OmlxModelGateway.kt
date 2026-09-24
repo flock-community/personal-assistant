@@ -7,7 +7,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.http.HttpHeaders
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
-import org.springframework.web.client.toEntity
 
 @Component
 @ConditionalOnProperty("inference.engine", havingValue = "omlx", matchIfMissing = true)
@@ -19,23 +18,11 @@ class OmlxModelGateway(
     private val restClient = restClientBuilder.baseUrl(properties.baseUrl).build()
 
     override fun reply(context: Context): String {
-        val response =
-            restClient
-                .post()
-                .uri("/v1/chat/completions")
-                .body(
-                    ChatCompletionRequest(
-                        properties.model,
-                        context.messages.map { it.toDto() },
-                        ChatTemplateKwargs(properties.enableThinking),
-                    ),
-                )
-                .retrieve()
-                .toEntity<ChatCompletionResponse>()
+        val response = restClient.chatCompletion(properties.model, context, properties.enableThinking)
 
         // ADR 0005: a Warning header means oMLX fell back from schema enforcement to a prompt instruction.
         response.headers.getFirst(HttpHeaders.WARNING)?.let { error("oMLX replied with a Warning header: $it") }
 
-        return checkNotNull(response.body).choices.firstOrNull()?.message?.content ?: error("oMLX replied without choices")
+        return response.body.firstContent("oMLX")
     }
 }

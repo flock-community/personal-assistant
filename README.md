@@ -36,7 +36,7 @@ The glossary is the place to start. The terms in it are opinionated on purpose: 
 
 ## Getting the machine ready
 
-Sovereignty means the model runs on your hardware, so the first step is having one serving locally. Two machines are supported, and the `Makefile` picks the path from the platform:
+Sovereignty means the model runs on your hardware, so the first step is having one serving locally. The `Makefile` supports two machines and picks the path from the platform:
 
 - **Apple Silicon Mac** (Darwin/arm64): oMLX serves MLX models.
 - **Linux desktop with an NVIDIA GPU** (Linux/x86_64, Arch-based such as CachyOS): llama.cpp's `llama-server` serves GGUF models with CUDA.
@@ -52,7 +52,9 @@ The question `make serve` asks is about what to *download*: it lists what is alr
 
 On the Mac, oMLX serves **every** model in that directory and the backend names the one in `.model` per request.
 
-On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pacman` and `pipx`, then builds `llama-server` from a pinned llama.cpp release tag into `vendor/`. `llama-server` serves only the model in `.model`. The default is Gemma 4 26B-A4B: a mixture-of-experts model whose attention and shared tensors go on the GPU and whose expert tensors go on the CPU, so it fits in 12 GB of VRAM. Tune the server with `LLAMA_N_CPU_MOE`, `LLAMA_CTX`, `LLAMA_KV_TYPE`, `LLAMA_THREADS` and `CUDA_ARCH`; the defaults suit an RTX 4070 and a Ryzen 7 7800X3D.
+On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pacman` and `pipx`. It then builds `llama-server` from a pinned llama.cpp release tag into `vendor/`. `llama-server` serves only the model in `.model`.
+
+The default Linux model is Gemma 4 26B-A4B, a mixture-of-experts model. Its attention and shared tensors go on the GPU. Its expert tensors go on the CPU, so it fits in 12 GB of VRAM. Tune the server with `LLAMA_N_CPU_MOE`, `LLAMA_CTX`, `LLAMA_KV_TYPE`, `LLAMA_THREADS` and `CUDA_ARCH`. The defaults suit an RTX 4070 and a Ryzen 7 7800X3D.
 
 ## Running the assistant
 
