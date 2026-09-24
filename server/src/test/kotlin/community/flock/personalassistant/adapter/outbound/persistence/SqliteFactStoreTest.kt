@@ -130,6 +130,14 @@ class SqliteFactStoreTest : FunSpec() {
             store.searchByKeyword("house move Amsterdam", limit = 10) shouldBe listOf(strong, weak)
         }
 
+        test("keyword search keeps every match at a minimum score of zero and none above the best score") {
+            val saved = fact(statement = "The move is planned for March")
+            store.save(saved)
+
+            store.searchByKeyword("move", limit = 10, minScore = 0.0) shouldBe listOf(saved)
+            store.searchByKeyword("move", limit = 10, minScore = 1_000.0) shouldBe emptyList()
+        }
+
         test("keyword search returns at most limit facts") {
             repeat(3) { store.save(fact(statement = "The move is planned, note $it")) }
 

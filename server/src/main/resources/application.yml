@@ -48,3 +48,7 @@ context:
   drop-block: 8
   part5-floor: 1500
   chunk: 2000
+  # Recall (ADR 0015): at most limit Facts, each with a full-text (bm25) score of at least min-score. 0 keeps every match.
+  recall:
+    limit: 50
+    min-score: 0.0
