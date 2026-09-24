@@ -48,11 +48,11 @@ function run(machine: Machine, steps: Signals[]): Phase[] {
 describe("PHASE_MS", () => {
   it("times exactly the phases that are not home or watching", () => {
     expect(Object.keys(PHASE_MS).sort()).toEqual(
-      ["leaving", "running-out", "arriving", "running-back", "entering"].sort(),
+      ["leaving", "landing", "running-out", "arriving", "running-back", "entering"].sort(),
     );
     expect(phaseDuration("home")).toBeUndefined();
     expect(phaseDuration("watching")).toBeUndefined();
-    expect(phaseDuration("leaving")).toBe(1000);
+    expect(phaseDuration("leaving")).toBe(1100);
   });
 });
 
@@ -70,17 +70,22 @@ describe("the outward trip", () => {
 
   it("runs out to the windmill and watches while the reply is still owed", () => {
     const left = onSignals(AT_HOME, waiting, []);
-    expect(run(left, [waiting, waiting, waiting])).toEqual(["running-out", "arriving", "watching"]);
+    expect(run(left, [waiting, waiting, waiting, waiting])).toEqual(["landing", "running-out", "arriving", "watching"]);
   });
 
   it("skips the windmill when the reply lands while it is still running out", () => {
     const left = onSignals(AT_HOME, waiting, []);
-    expect(run(left, [waiting, answered])).toEqual(["running-out", "running-back"]);
+    expect(run(left, [waiting, waiting, answered])).toEqual(["landing", "running-out", "running-back"]);
   });
 
   it("turns back on arrival if the reply landed during the pull-back", () => {
     const left = onSignals(AT_HOME, waiting, []);
-    expect(run(left, [waiting, waiting, answered])).toEqual(["running-out", "arriving", "running-back"]);
+    expect(run(left, [waiting, waiting, waiting, answered])).toEqual([
+      "landing",
+      "running-out",
+      "arriving",
+      "running-back",
+    ]);
   });
 });
 
@@ -113,7 +118,7 @@ describe("the return trip", () => {
   });
 
   it("ignores signals until the timed phase ends", () => {
-    for (const phase of ["leaving", "running-out", "arriving", "running-back", "entering"] as const) {
+    for (const phase of ["leaving", "landing", "running-out", "arriving", "running-back", "entering"] as const) {
       const machine: Machine = { phase, seen: new Set() };
       expect(onSignals(machine, answered, [])).toBe(machine);
       expect(onSignals(machine, waiting, [])).toBe(machine);

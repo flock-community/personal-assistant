@@ -31,7 +31,7 @@ export interface Store {
   sessionIdByGroupRef: Map<string, string>;
   storedMessageIds: Set<string>;
   nextSessionSeq: number;
-  /** Adjustable from the dev strip, so the reply choreography can be watched at length. */
+  /** Adjustable over POST /__dev/backend/reply-delay/<ms>, so the reply choreography can be watched at length. */
   replyDelayMs: number;
 }
 

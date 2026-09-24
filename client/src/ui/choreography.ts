@@ -21,6 +21,7 @@ import type { LocalMessage } from "./messages";
 export type Phase =
   | "home"
   | "leaving"
+  | "landing"
   | "running-out"
   | "arriving"
   | "watching"
@@ -31,7 +32,8 @@ export type Phase =
 export type TimedPhase = Exclude<Phase, "home" | "watching">;
 
 export const PHASE_MS = {
-  leaving: 1000,
+  leaving: 1100,
+  landing: 450,
   "running-out": 1000,
   arriving: 800,
   "running-back": 1200,
@@ -86,6 +88,8 @@ export function onSignals(machine: Machine, signals: Signals, messages: readonly
 export function onTimeout(machine: Machine, signals: Signals): Machine {
   switch (machine.phase) {
     case "leaving":
+      return { ...machine, phase: "landing" };
+    case "landing":
       return { ...machine, phase: "running-out" };
     case "running-out":
       // A reply that lands this early skips the windmill: the cat turns
