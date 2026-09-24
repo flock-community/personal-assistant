@@ -1,5 +1,6 @@
 import type { PersistenceState } from "../capture/buffer";
 import { Cat, CatGlyph } from "./Cat";
+import { Windmill } from "./Mykonos";
 import type { BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
 import type { Posture } from "./posture";
@@ -148,6 +149,31 @@ export function ColdOpen({
         <span className="rounded-full bg-status px-3 py-1 text-sm font-medium text-accent">{posture.toLowerCase()}</span>
       </div>
       <p className="text-lg text-ink">Say the thing.</p>
+    </div>
+  );
+}
+
+/**
+ * Stays mounted so screen readers announce the text once when it appears.
+ * The indicator renders in the position the reply takes. Empty, it is absolute
+ * so the transcript's flex gap skips it.
+ */
+export function ReplyIndicator({ family, active }: { family: Family; active: boolean }) {
+  return (
+    <div role="status" className="flex items-center empty:absolute">
+      {active && (
+        <>
+          <span className="sr-only">Assistant is replying</span>
+          {family === "terminal" ? (
+            <p aria-hidden="true" className="m-0 text-sm text-muted">
+              <span className="text-accent">assistant</span> replying
+              <span className="cursor-blink ml-1 inline-block h-[1.1em] w-[0.6em] translate-y-[0.2em] bg-muted" />
+            </p>
+          ) : (
+            <Windmill className="h-20 w-20" />
+          )}
+        </>
+      )}
     </div>
   );
 }
