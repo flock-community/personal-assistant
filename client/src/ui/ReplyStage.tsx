@@ -5,7 +5,8 @@ import { Windmill } from "./Mykonos";
 
 /** The one place a phase picks a pose. */
 const POSE: Record<Exclude<Phase, "home">, Pose> = {
-  leaving: "leap",
+  leaving: "dive",
+  landing: "land",
   "running-out": "run",
   arriving: "run",
   watching: "sit",
@@ -19,6 +20,7 @@ const STAGE_VARS = {
   "--cell-w": `${CELL.width}px`,
   "--cell-h": `${CELL.height}px`,
   "--leave-ms": `${PHASE_MS.leaving}ms`,
+  "--land-ms": `${PHASE_MS.landing}ms`,
   "--run-out-ms": `${PHASE_MS["running-out"]}ms`,
   "--arrive-ms": `${PHASE_MS.arriving}ms`,
   "--run-back-ms": `${PHASE_MS["running-back"]}ms`,

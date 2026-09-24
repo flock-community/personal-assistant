@@ -4,7 +4,6 @@ import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { BackendRejected, Unreachable, type SessionId } from "../capture/port";
 import { Composer } from "./Composer";
-import { DevControls } from "./DevControls";
 import { Header, type BackendStatus } from "./Header";
 import { Vine } from "./Mykonos";
 import { SessionsPanel } from "./SessionsPanel";
@@ -17,6 +16,8 @@ import { useReplyChoreography } from "./useReplyChoreography";
 const POLL_INTERVAL_MS = 3000;
 
 type CatSource = "reply" | "header";
+
+type DevWindow = Window & { __seedLongSession?: () => void };
 
 /**
  * The medallion the reply choreography's cat jumps out of: the last reply's
@@ -259,9 +260,9 @@ export function App() {
     }
   }
 
-  // Dev-only: produces a long enough session for the stage to overflow and
-  // show a scrollbar, so the scrollbar theme can be checked without typing
-  // dozens of real captures by hand.
+  // Dev-only, no UI: produces a long enough session for the stage to
+  // overflow, so e2e/ can check scrolling without typing dozens of real
+  // captures. Exposed as window.__seedLongSession in dev builds only.
   function seedLongSession() {
     const now = Date.now();
     const seeded: LocalMessage[] = Array.from({ length: 18 }, (_, i) => {
@@ -281,6 +282,7 @@ export function App() {
     });
     setMessages((current) => [...current, ...seeded]);
   }
+  if (import.meta.env.DEV) (window as DevWindow).__seedLongSession = seedLongSession;
 
   // Scale and posture are both pure functions of layout booleans:
   // sessionHasUtterances drives scale (large only at the true cold open),
@@ -418,7 +420,6 @@ export function App() {
         )}
       </div>
       <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
-      {import.meta.env.DEV && <DevControls onSeedLongSession={seedLongSession} />}
     </div>
   );
 }

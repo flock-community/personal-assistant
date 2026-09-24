@@ -23,6 +23,12 @@ async function pickTheme(page: Page, label: string) {
   await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: label, exact: true }).click();
 }
 
+/** The dev build's no-UI hook (App.tsx) that seeds a session long enough to scroll. */
+async function seedLongSession(page: Page) {
+  await page.waitForFunction(() => "__seedLongSession" in window);
+  await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
+}
+
 function theme(page: Page) {
   return page.locator("html").getAttribute("data-theme");
 }
@@ -75,9 +81,7 @@ for (const { value, label } of THEMES) {
 
 test("the document never scrolls and the composer sits on the bottom edge", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "DEV" }).click();
-  await page.getByRole("button", { name: "SEED LONG SESSION" }).click();
-  await page.getByRole("button", { name: "DEV" }).click();
+  await seedLongSession(page);
 
   await page.evaluate(() => window.scrollTo(0, 1000));
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -87,9 +91,7 @@ test("the document never scrolls and the composer sits on the bottom edge", asyn
 
 test("the transcript opens at the newest item", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "DEV" }).click();
-  await page.getByRole("button", { name: "SEED LONG SESSION" }).click();
-  await page.getByRole("button", { name: "DEV" }).click();
+  await seedLongSession(page);
 
   await expect(page.getByText("Dev seed message 17,")).toBeInViewport();
   await expect(page.getByText("Dev seed message 1,")).not.toBeInViewport();
