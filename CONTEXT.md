@@ -96,6 +96,10 @@ _Avoid_: Confirmation, validation, checking in
 The assistant showing the user the Statements it extracted, so the user can correct misheard or garbled wording. It shows Statements, not a summary, and carries no Inference; agreement changes nothing.
 _Avoid_: Summary, recap, confirmation
 
+**Extraction**:
+The assistant's second turn after each reply, in which it writes Facts from the exchange it just had instead of while it answers the user. What the user said enters as `asserted`; what only the reply worked out enters as `inferred`. It runs after every reply, where Consolidation runs over completed Sessions.
+_Avoid_: Consolidation, ingestion, memory write
+
 **Consolidation**:
 A background pass over completed sessions that forms inferences, as opposed to inferring inline during a conversation.
 _Avoid_: Distillation, summarisation, background processing
