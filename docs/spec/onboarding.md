@@ -87,7 +87,7 @@ Added to the System Framing for the Onboarding Session only.
 
 ## System Framing (draft)
 
-In every prompt of every Session. Part 1 of Context Assembly (ADR 0012), capped at 800 tokens. Written in English.
+In every prompt of every Session. Part 1 of Context Assembly (ADR 0012), capped at 800 tokens (`context-assembly.md`). Written in English.
 
 > You are {assistant name}, a personal assistant that runs on the user's own hardware.
 >

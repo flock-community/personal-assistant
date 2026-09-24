@@ -35,7 +35,7 @@ omlx:
 llama-cpp:
   base-url: http://127.0.0.1:8000
 
-# Context Assembly budgets in tokens (ADR 0012). Part 5 gets what the window has left after the others.
+# Context Assembly budgets in tokens (docs/spec/context-assembly.md). Part 5 gets what the window has left after the others.
 context:
   window: 16000
   reply: 2000
