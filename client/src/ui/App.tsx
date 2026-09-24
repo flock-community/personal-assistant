@@ -241,9 +241,9 @@ export function App() {
         {sessionsPanel(`hidden w-64 flex-none md:flex ${family === "terminal" ? "border-r border-line" : ""}`)}
         {family === "mykonos" && (
           <>
-            {/* Desktop: the vine grows up the border between the Sessions panel and the transcript. Phone: it hangs from the top right. */}
+            {/* Desktop: the vine grows up the border between the Sessions panel and the transcript. Phone: it hangs from the top right down to the composer. */}
             <Vine className="absolute top-0 left-64 z-10 hidden h-full w-16 -translate-x-1/2 md:block" />
-            <Vine hanging className="absolute top-0 right-0 z-10 h-56 w-12 md:hidden" />
+            <Vine hanging className="absolute top-0 right-0 z-10 h-full w-12 md:hidden" />
           </>
         )}
         {sessionsOpen && sessionsPanel("absolute inset-0 z-20 md:hidden")}

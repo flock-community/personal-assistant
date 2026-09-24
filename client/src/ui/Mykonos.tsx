@@ -50,7 +50,7 @@ function growVine(length: number) {
   return { length, stem, leaves, flowers };
 }
 
-const HANGING = growVine(300);
+const HANGING = growVine(900);
 const CLIMBING = growVine(900);
 
 /** Bougainvillea: three papery bracts around a small cream flower. */
@@ -66,15 +66,15 @@ function Bloom({ x, y, angle }: { x: number; y: number; angle: number }) {
 }
 
 /**
- * Rooted at the bottom and climbing, or hanging from the top when `hanging`.
- * The drawing is taller than any screen and is cropped at the tip end.
+ * Rooted at the bottom and climbing, or rooted at the top and hanging when
+ * `hanging`. The drawing is taller than most screens and is cropped at the tip end.
  */
 export function Vine({ hanging = false, className = "" }: { hanging?: boolean; className?: string }) {
   const { length, stem, leaves, flowers } = hanging ? HANGING : CLIMBING;
   return (
     <svg
       viewBox={`0 0 ${VINE_WIDTH} ${length}`}
-      preserveAspectRatio={hanging ? "xMidYMin meet" : "xMidYMax slice"}
+      preserveAspectRatio={hanging ? "xMidYMin slice" : "xMidYMax slice"}
       aria-hidden="true"
       className={`pointer-events-none overflow-hidden ${className}`}
     >
