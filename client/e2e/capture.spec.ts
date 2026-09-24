@@ -106,3 +106,24 @@ test("shows the assistant is replying until the reply renders", async ({ page })
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
   await expect(indicator).toHaveCount(0);
 });
+
+test("the reply shows the facts it recalled behind an info dot", async ({ page }) => {
+  await page.route(/\/sessions\/[^/]+$/, async (route) => {
+    const session = await (await route.fetch()).json();
+    for (const message of session.messages) {
+      if (message.role === "ASSISTANT") message.recalled = [{ validFrom: "2026-09-18T09:00:00Z", statement: "The user works at Akme." }];
+    }
+    await route.fulfill({ json: session });
+  });
+  await page.goto("/");
+  await send(page, "e-bike?");
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+
+  const dot = page.getByRole("button", { name: "Used 1 earlier fact" });
+  await expect(page.getByText("The user works at Akme.")).toBeHidden();
+  await dot.click();
+  await expect(dot).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("list", { name: "Earlier facts used" }).getByText("2026-09-18 · The user works at Akme.")).toBeVisible();
+  await dot.click();
+  await expect(page.getByText("The user works at Akme.")).toBeHidden();
+});
