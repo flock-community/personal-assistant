@@ -52,7 +52,7 @@ All parts below are foundation, except where stated.
 - **Write**: the backend extracts Facts from each Utterance of the user. It does not store the replies of the assistant.
 - **Search**: SQLite full-text search (FTS5). No vector search.
 - **Context**: before each turn, the backend selects Facts and adds them to the model input (context assembly ADR, PR #27). It shows each Fact as a dated record, for example "2026-09-16: the move is planned for March". It does not write "you concluded X". Each turn, it restates what the user wants now.
-- **Session end**: the user closes a Session in the client (ADR 0011). The backend does not guess when a Session ends.
+- **Session end**: the user closes a Session in the client (ADR 0011). After 30 minutes without a Message from the user, the backend computes the close-time Facts of the Session, but the Session stays open (ADR 0012).
 - **Supersede**: when a new Utterance contradicts a Fact, the backend closes the time interval of the old Fact. The old Fact stays in history.
 - **Notebook**: one page, a dated log of Sessions. A template makes it from Facts. No model writes it.
 

@@ -11,7 +11,7 @@ The assistant's primary mode: questioning, pushing back, and holding a thread wh
 _Avoid_: Chat, brainstorming, consultation
 
 **Session**:
-One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
+One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Only the user closes one; after a period without a Message from the user, the assistant processes it as if closed, and again after any later activity. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
 _Avoid_: Conversation, chat, thread
 
 **System Framing**:
@@ -86,7 +86,7 @@ One entry in a Lexicon. It is a Fact like any other, so a term whose meaning shi
 _Avoid_: Definition, keyword, tag
 
 **Intent**:
-What a session was _for_, as distinct from what was said in it. Only knowable at session close.
+What a session was _for_, as distinct from what was said in it. Computed when the session goes quiet and again when the user closes it; each computation replaces the last.
 
 **Calibration**:
 Exposing an inference so the user can correct it. _Passive_ annotates the reasoning inline and requests nothing; _active_ asks outright, and is reserved for irreversible acts. Silence is never confirmation — it leaves a Fact `inferred`.
