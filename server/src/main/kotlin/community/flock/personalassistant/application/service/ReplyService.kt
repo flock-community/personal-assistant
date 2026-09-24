@@ -58,7 +58,6 @@ class ReplyService(
         for (message in batch) {
             val known = threads.all()
             val active = known.find { it.id == threadId }
-            // ponytail: the first message of a Session has no active Thread yet, so it supersedes nothing.
             val current = active?.let { facts.findCurrentByThread(it.id, THREAD_FACT_LIMIT) }.orEmpty()
             val reply =
                 try {
@@ -101,11 +100,7 @@ class ReplyService(
             }
     }
 
-    /**
-     * Current Facts of the Thread. Facts from the batch itself are not earlier Facts.
-     * ponytail: no full-text search here; it matches only when every word of a message is in one Statement, so it
-     * almost never fires. Add it back once the query takes keywords instead of the whole message.
-     */
+    /** Current Facts of the Thread. Facts from the batch itself are not earlier Facts. */
     private fun recall(thread: Thread?, batch: List<UserMessage>): List<Fact> {
         val batchIds = batch.map { it.id }.toSet()
         return thread?.let { facts.findCurrentByThread(it.id, THREAD_FACT_LIMIT) }.orEmpty()
@@ -114,8 +109,6 @@ class ReplyService(
     }
 
     companion object {
-        // ponytail: one cap for extraction and recall, so every recalled Fact can be superseded.
-        // A Thread past this many current Facts needs ranked recall (ADR 0012 budgets).
         const val THREAD_FACT_LIMIT = 100
     }
 }
