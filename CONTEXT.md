@@ -31,7 +31,7 @@ _Avoid_: Prompt building, context window management, RAG
 Two surfaces onto one store. Neither of them is called "memory".
 
 **Recall**:
-What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only by extraction from a Message from the user, never by the user filing one directly. The user's verbs over it are Supersede, Correct, Erase and Suppress.
+What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only through Extraction or Consolidation, never by the user filing one directly. The user's verbs over it are Supersede, Correct, Erase and Suppress.
 _Avoid_: Memory, the memory store, long-term memory
 
 **Notebook**:
