@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Caustics, StrayCat } from "./Mykonos";
+import { StrayCat } from "./Mykonos";
 
 export function Composer({
   family,
@@ -85,20 +85,13 @@ export function Composer({
     );
   }
 
-  // The pool edge: stone coping with the stray asleep on it, a row of
-  // mosaic tiles, then water, where the composer floats.
+  // A stone ledge with the stray asleep on it. The composer rests on the ledge.
   return (
-    <form aria-label="Composer" onSubmit={onSubmit} className="relative flex flex-none flex-col">
-      <div aria-hidden="true" className="relative h-3 bg-crust">
-        <StrayCat className="absolute right-8 bottom-1 h-9" />
-      </div>
-      <div aria-hidden="true" className="pool-tiles h-2" />
-      <div className="relative bg-pool px-3 pt-3 pb-4">
-        <Caustics />
-        <div className="relative mx-auto flex max-w-[70ch] items-end gap-2 rounded-3xl bg-page py-1 pr-1 pl-4 shadow-md focus-within:outline-2 focus-within:outline-accent">
-          <div className="min-w-0 flex-1">{field}</div>
-          {send}
-        </div>
+    <form aria-label="Composer" onSubmit={onSubmit} className="relative flex-none bg-crust px-3 pt-3 pb-3">
+      <StrayCat className="absolute right-8 bottom-full h-9" />
+      <div className="mx-auto flex max-w-[70ch] items-end gap-2 rounded-3xl border border-line bg-page py-1 pr-1 pl-4 shadow-sm focus-within:outline-2 focus-within:outline-accent">
+        <div className="min-w-0 flex-1">{field}</div>
+        {send}
       </div>
     </form>
   );

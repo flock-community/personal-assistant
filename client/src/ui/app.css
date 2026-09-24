@@ -3,7 +3,7 @@
 /*
  * The token layer. Every colour role is a Tailwind theme variable, and
  * nothing else in the client may use a literal colour, except the
- * illustrations (cats, vine, pool tiles), which draw in their own colours.
+ * illustrations (cats, vine), which draw in their own colours.
  * The values below are Mykonos, the default theme. Each Terminal flavour
  * redefines the same variables under its data-theme, so components use one
  * token name in every theme.
@@ -11,7 +11,7 @@
 @theme {
   --color-page: oklch(98.7% 0.008 85); /* Whitewash. The page. */
   --color-panel: oklch(96.3% 0.02 80); /* Sand. The Sessions panel. */
-  --color-crust: oklch(93.8% 0.02 78); /* Stone coping. Terminal: the tab bar. */
+  --color-crust: oklch(93.8% 0.02 78); /* Stone. The ledge under the composer. Terminal: the tab bar. */
   --color-ink: oklch(28% 0.025 250); /* Text. */
   --color-muted: oklch(45% 0.025 250); /* Meta text: times, notes, hints. */
   --color-line: oklch(88% 0.02 78); /* Rules and borders. */
@@ -21,7 +21,6 @@
   --color-pending: oklch(49% 0.14 252); /* The Pending label. */
   --color-user: oklch(93.5% 0.04 205); /* Pool-light. The user's utterance. */
   --color-status: oklch(93% 0.03 252); /* Soft Aegean. The status pill. */
-  --color-pool: oklch(79% 0.1 208);
   --color-pool-deep: oklch(66% 0.12 220);
   --color-cat-fur: #d98a4a;
   --color-cat-light: #fbf3e8;
@@ -161,17 +160,6 @@ body {
 
 .cursor-blink {
   animation: blink 1.1s step-end infinite;
-}
-
-/* The mosaic row between the pool coping and the water. */
-.pool-tiles {
-  background: repeating-linear-gradient(
-    90deg,
-    var(--color-pool-deep) 0 10px,
-    var(--color-page) 10px 12px,
-    var(--color-pool) 12px 22px,
-    var(--color-page) 22px 24px
-  );
 }
 
 @media (prefers-reduced-motion: reduce) {

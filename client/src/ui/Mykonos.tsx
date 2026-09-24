@@ -1,6 +1,5 @@
 /**
- * The Mykonos decoration: the bougainvillea vine, the stray cat and the pool
- * caustics. All of it is aria-hidden and takes no pointer events. These are
+ * The Mykonos decoration: the bougainvillea vine and the stray cat. All of it is aria-hidden and takes no pointer events. These are
  * illustrations, so they draw in their own colours, like the cat's fur in
  * Cat.tsx.
  */
@@ -123,22 +122,6 @@ export function StrayCat({ className = "" }: { className?: string }) {
         {/* Shut eye. */}
         <path d="M66,25 C68,27 70,27 72,25" fill="none" />
       </g>
-    </svg>
-  );
-}
-
-/** Pool water with a caustics pattern: banded turbulence, drawn in white at low opacity. */
-export function Caustics() {
-  return (
-    <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
-      <filter id="caustics" x="0" y="0" width="100%" height="100%">
-        <feTurbulence type="fractalNoise" baseFrequency="0.018 0.045" numOctaves="2" seed="7" />
-        <feComponentTransfer>
-          <feFuncA type="table" tableValues="0 0 0 0.9 0 0 0.7 0 0" />
-        </feComponentTransfer>
-        <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.35 0" />
-      </filter>
-      <rect width="100%" height="100%" filter="url(#caustics)" />
     </svg>
   );
 }
