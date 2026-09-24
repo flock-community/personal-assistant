@@ -11,7 +11,6 @@ import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Provenance
-import community.flock.personalassistant.domain.model.RecalledFact
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.Subject
@@ -46,7 +45,7 @@ class ReplyService(
                 Instant.now(),
                 text,
                 batch.map { it.id },
-                recalled.map { RecalledFact(it.validFrom, it.statement) },
+                recalled.map { it.id },
             )
         sessions.append(sessionId, listOf(reply))
     }

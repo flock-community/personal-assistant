@@ -43,12 +43,12 @@ class SessionController(
 
     override suspend fun getSession(request: GetSession.Request): GetSession.Response<*> =
         sessions.get(request.path.id.toDomain())
-            ?.let { GetSession.Response200(it.toDto(threadName(it))) }
+            ?.let { GetSession.Response200(it.toDto(threadName(it), sessions.recalledFacts(it))) }
             ?: GetSession.Response404(Problem("session-not-found", null))
 
     override suspend fun closeSession(request: CloseSession.Request): CloseSession.Response<*> =
         sessions.close(request.path.id.toDomain())
-            ?.let { CloseSession.Response200(it.toDto(threadName(it))) }
+            ?.let { CloseSession.Response200(it.toDto(threadName(it), sessions.recalledFacts(it))) }
             ?: CloseSession.Response404(Problem("session-not-found", null))
 
     override suspend fun getNotebook(request: GetNotebook.Request): GetNotebook.Response<*> =

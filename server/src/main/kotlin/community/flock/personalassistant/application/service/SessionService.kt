@@ -5,6 +5,9 @@ import community.flock.personalassistant.application.port.inbound.SendMessagesRe
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
+import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.Fact
+import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.notebook.SessionLog
@@ -19,6 +22,11 @@ class SessionService(
     private val threads: ThreadStore,
 ) {
     fun get(id: SessionId): Session? = sessions.find(id)
+
+    /** The Facts that the replies of the session were given. An erased Fact is absent. */
+    fun recalledFacts(session: Session): Map<FactId, Fact> =
+        session.messages.filterIsInstance<AssistantMessage>().flatMap { it.recalled }.distinct()
+            .mapNotNull(facts::findById).associateBy { it.id }
 
     fun send(command: SendMessagesCommand): SendMessagesResult {
         val sessionId =

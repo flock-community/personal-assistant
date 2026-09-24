@@ -26,3 +26,30 @@ CREATE INDEX IF NOT EXISTS facts_message ON facts (message_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(id UNINDEXED, statement);
 
 INSERT INTO facts_fts(facts_fts, rank) VALUES('secure-delete', 1);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    opened_at INTEGER NOT NULL,
+    client_group_ref TEXT UNIQUE,
+    thread_id TEXT REFERENCES threads (id),
+    -- What the user wants now, as the last extraction pass stated it (ADR 0012 session state).
+    intent TEXT,
+    closed_at INTEGER
+);
+
+-- The rowid keeps the order in which messages were appended.
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id),
+    role TEXT NOT NULL CHECK (role IN ('USER', 'ASSISTANT')),
+    authored_at INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    -- Space-separated ids of the user messages an assistant message answers. NULL for a user message.
+    answers TEXT,
+    -- Space-separated ids of the Facts an assistant message was given. NULL for a user message.
+    recalled TEXT,
+    CHECK ((role = 'ASSISTANT') = (recalled IS NOT NULL)),
+    CHECK ((role = 'ASSISTANT') = (answers IS NOT NULL))
+);
+
+CREATE INDEX IF NOT EXISTS messages_session_id ON messages (session_id);
