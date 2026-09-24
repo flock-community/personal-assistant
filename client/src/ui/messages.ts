@@ -41,3 +41,11 @@ export function mergeServerMessages(current: LocalMessage[], serverMessages: Mes
 export function awaitingReply(messages: LocalMessage[]): boolean {
   return messages.some((message) => message.role === "user" && message.status !== "answered");
 }
+
+/**
+ * True while the server holds a user message it has not answered. False while
+ * the backend is unreachable: the client cannot observe progress then.
+ */
+export function replyInProgress(messages: LocalMessage[], backendUnreachable: boolean): boolean {
+  return !backendUnreachable && messages.some((message) => message.role === "user" && message.status === "stored");
+}

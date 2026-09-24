@@ -92,3 +92,13 @@ test("keeps the text in the field when the buffer is full", async ({ page }) => 
   await expect(page.getByText("Buffer full")).toBeVisible();
   await expect(page.getByPlaceholder("Say the thing")).toHaveValue("one too many");
 });
+
+test("shows the assistant is replying until the reply renders", async ({ page }) => {
+  await page.goto("/");
+  await send(page, "are you there");
+
+  const indicator = page.getByRole("status").filter({ hasText: "Assistant is replying" });
+  await expect(indicator).toBeVisible();
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  await expect(indicator).toHaveCount(0);
+});

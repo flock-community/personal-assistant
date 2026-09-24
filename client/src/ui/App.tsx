@@ -10,8 +10,8 @@ import { Vine } from "./Mykonos";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { loadTheme, saveTheme, themeFamily, type Theme } from "./theme";
-import { ColdOpen, formatClock, Reply, Utterance } from "./Transcript";
-import { awaitingReply, mergeServerMessages, toLocalMessage, type LocalMessage } from "./messages";
+import { ColdOpen, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
+import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -269,6 +269,7 @@ export function App() {
                   <Utterance key={message.messageId} family={family} message={message} />
                 ),
               )}
+              <ReplyIndicator active={replyInProgress(messages, backend.kind === "unreachable")} />
             </div>
           )}
         </main>

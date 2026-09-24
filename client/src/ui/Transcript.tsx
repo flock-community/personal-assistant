@@ -151,3 +151,24 @@ export function ColdOpen({
     </div>
   );
 }
+
+/**
+ * Stays mounted so screen readers announce the text once when it appears.
+ * The dots sit where the reply will land.
+ */
+export function ReplyIndicator({ active }: { active: boolean }) {
+  return (
+    <div role="status" className="flex items-center">
+      {active && (
+        <>
+          <span className="sr-only">Assistant is replying</span>
+          <svg viewBox="0 0 36 12" className="reply-dots h-3 w-9 text-muted" aria-hidden="true">
+            {[6, 18, 30].map((cx) => (
+              <circle key={cx} cx={cx} cy={6} r={4} fill="currentColor" />
+            ))}
+          </svg>
+        </>
+      )}
+    </div>
+  );
+}
