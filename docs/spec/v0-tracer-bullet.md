@@ -4,6 +4,7 @@ This spec defines the first two builds of the assistant, and what comes after th
 
 - **Slice 0** connects all parts of the system. It stores nothing.
 - **Slice 1** is the v0 tracer bullet. The assistant uses what the user said in an earlier Session.
+- **Slice 1b** adds Onboarding, so that Recall starts with a seed.
 
 Each part of a slice is labelled:
 
@@ -75,9 +76,30 @@ All parts below are foundation, except where stated.
 3. **Correct Statements**: take 20 Facts extracted from a real, unedited recording of mixed Dutch and English speech. A person checks each Statement against its Utterance. No Statement adds a detail that the Utterance does not contain.
 4. **Logs**: no log contains text from the store.
 
+## Slice 1b: Onboarding
+
+### What the user does
+
+The user opens the client for the first time. The assistant says what it is and what it cannot do yet, and invites the user to talk about themselves. The assistant shows the Statements it extracted, and the user corrects misheard words. `onboarding.md` defines the flow and the texts.
+
+### What is in the slice
+
+All parts below are foundation, except where stated.
+
+- **System Framing**: the standing instructions in every prompt (part 1 of Context Assembly).
+- **Onboarding**: a fixed opening Message, and Onboarding instructions added to the System Framing in the first Session.
+- **Read-back**: the assistant lists the Statements it extracted.
+- **Correct**: the user can correct a Statement that misrepresents their Message (ADR 0014).
+- **Relation link**: the user can say that two names are one person (ADR 0007).
+- **Trigger**: the first Session the user opens. Throwaway.
+
+### Acceptance
+
+The acceptance items in `onboarding.md`.
+
 ### Feedback
 
-The builders use slice 1 for their own Sessions for 2 weeks. After each Session, each builder writes down if the earlier Facts were used, ignored, or wrong.
+The builders go through Onboarding, then use slices 1 and 1b for their own Sessions for 2 weeks. After each Session, each builder writes down if the earlier Facts were used, ignored, or wrong.
 
 The feedback answers one question: do earlier Facts make the Sessions better, or does the model vary more than the change that the Facts cause? The answer decides which of the next slices comes first: Consolidation or vector search.
 
