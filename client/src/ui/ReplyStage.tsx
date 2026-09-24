@@ -5,7 +5,6 @@ import {
   CatRun,
   CatTurn,
   CELL,
-  FUR,
   FUR_LIGHT,
   KEYLINE,
   TURN_AROUND,
@@ -16,8 +15,12 @@ import {
 import { PHASE_MS, type Phase } from "./choreography";
 import { Windmill } from "./Mykonos";
 
-/** Where the cat touches down on the strip: its cell's left edge, in px from the strip's left. */
-export const LAND_X = 60;
+/**
+ * How far the cat's cell may hang off the strip's left edge when it lands
+ * straight below a medallion near that edge: the cat itself is narrower
+ * than its cell and stays on the strip.
+ */
+export const LAND_OVERHANG = 24;
 
 /** The medallion ring's size (CatMedallion is h-9 w-9). */
 export const RING = 36;
@@ -64,7 +67,6 @@ const DURATIONS = {
   "--cell-w": `${CELL.width}px`,
   "--cell-h": `${CELL.height}px`,
   "--ring": `${RING}px`,
-  "--x-land": `${LAND_X}px`,
   "--leave-ms": `${PHASE_MS.leaving}ms`,
   "--land-ms": `${PHASE_MS.landing}ms`,
   "--run-out-ms": `${PHASE_MS["running-out"]}ms`,
@@ -74,14 +76,16 @@ const DURATIONS = {
   "--enter-ms": `${PHASE_MS.entering}ms`,
 } as CSSProperties;
 
-/** A hind paw hooked over the medallion's rim while the cat hangs below it. */
+/**
+ * A front paw hooked over the medallion's rim while the cat hangs below it.
+ * The leg is the cat's own, reaching up behind the rim; only the paw is
+ * drawn over the edge.
+ */
 function RimPaw({ side }: { side: "l" | "r" }) {
   return (
-    <svg className={`rim-paw rim-paw-${side}`} viewBox="0 0 12 10" width="12" height="10" aria-hidden="true">
-      <path d="M3,10 L3,5" stroke={KEYLINE} strokeWidth="5.4" strokeLinecap="round" />
-      <path d="M3,10 L3,5" stroke={FUR} strokeWidth="3.6" strokeLinecap="round" />
-      <ellipse cx="6" cy="4.2" rx="4.6" ry="3.2" fill={FUR_LIGHT} stroke={KEYLINE} strokeWidth="1" />
-      <path d="M4.4,2.2 L4.4,4 M7.6,2.2 L7.6,4" stroke={KEYLINE} strokeWidth="0.6" strokeLinecap="round" />
+    <svg className={`rim-paw rim-${side}`} viewBox="0 0 12 18" width="12" height="18" aria-hidden="true">
+      <ellipse cx="6" cy="4.4" rx="4.4" ry="3" fill={FUR_LIGHT} stroke={KEYLINE} strokeWidth="1" />
+      <path d="M4.5,2.4 L4.5,4 M7.5,2.4 L7.5,4" stroke={KEYLINE} strokeWidth="0.6" strokeLinecap="round" />
     </svg>
   );
 }
@@ -90,13 +94,14 @@ function RimPaw({ side }: { side: "l" | "r" }) {
  * The climb out of the medallion, drawn above everything: the medallion may
  * be the header's, outside the transcript that clips the strip. App.tsx
  * places this box over the medallion's ring and sets --land-x/--land-y, the
- * landing spot relative to the ring's centre, so the hand-over to the strip
- * at touchdown is seamless.
+ * landing spot relative to the ring's centre (straight below it), so the
+ * hand-over to the strip at touchdown is seamless.
  *
- * The cat's body is drawn in a window clipped to everything below the
- * ring's middle except the ring itself, so it comes out from behind the
- * frame's bottom edge. Its hind paws are drawn outside that window, on top
- * of the rim, where they grip before the cat lets go.
+ * The pounce home (entering) played backwards: the cat's front paws come
+ * over the rim, it lowers itself out from behind the frame's bottom edge,
+ * hangs, lets go, and drops. Its body is drawn in a window clipped to
+ * everything below the ring's middle except the ring itself, so what has not
+ * climbed out yet is behind the medallion; the paws are drawn on the rim.
  */
 function DropOverlay() {
   return createPortal(
@@ -117,14 +122,16 @@ function DropOverlay() {
  * The Mykonos reply indicator: the strip under the user's message where the
  * cat waits for the reply.
  *
- * Down: seen from behind, the cat pokes its paws out of the medallion it
- * left (the previous reply's, or the header's when that one is off screen),
- * scrabbles, slides out long and limp, drops, rights itself, and lands in a
- * jiggling blob. Then it stands and turns side-on, and runs. The windmill looms in from
+ * Down: seen from behind, the cat climbs out of the medallion it left (the
+ * previous reply's, or the header's when that one is off screen): paws over
+ * the rim, it lowers itself out, hangs, lets go, drops straight down, and
+ * lands in a jiggling blob. Then it stands and turns side-on, and runs. The windmill looms in from
  * the right while the camera pulls back; the cat sits with its back to us,
  * wagging its tail at the sails. Up: it turns and runs back, turns its back again,
- * looks up at the new ring, crouches, wiggles, and pounces in, so the
- * revealed reply's medallion is where it landed.
+ * looks up at the new ring, crouches, wiggles, and leaps: it catches the rim
+ * with its front paws, hangs, and hauls itself up behind the frame, and the
+ * portrait rises back into it, so the revealed reply's medallion is where
+ * it went.
  *
  * The cat runs mostly in place; it is the world that moves. Decoration
  * only: the text equivalent is the status text in ReplyIndicator.
@@ -139,7 +146,9 @@ export function ReplyStage({ phase }: { phase: StagePhase }) {
   const style = { ...DURATIONS, "--turn-ms": `${turn?.sheet.cycleMs ?? 0}ms` } as CSSProperties;
   return (
     <div data-reply-stage data-phase={phase} aria-hidden="true" className="reply-stage relative h-24 w-full" style={style}>
-      <span className="ring absolute top-0 left-0 h-9 w-9 rounded-full border-2 border-accent bg-page" />
+      <span className="ring absolute top-0 left-0 h-9 w-9 overflow-hidden rounded-full border-2 border-accent bg-page">
+        <img src="/scene/medallion.png" alt="" className="ring-portrait h-full w-full object-cover" />
+      </span>
       <div className="world absolute inset-0">
         <div className="windmill-slot absolute left-0">
           <Windmill className="h-36 w-36" />
@@ -159,6 +168,12 @@ export function ReplyStage({ phase }: { phase: StagePhase }) {
           </div>
         </div>
       </div>
+      {phase === "entering" && (
+        <div className="grip absolute top-0 left-0 h-9 w-9">
+          <RimPaw side="l" />
+          <RimPaw side="r" />
+        </div>
+      )}
       {phase === "leaving" && <DropOverlay />}
     </div>
   );

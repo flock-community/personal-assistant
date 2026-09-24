@@ -14,7 +14,7 @@ import { ColdOpen, formatClock, Reply, ReplyIndicator, Utterance } from "./Trans
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
 import { useReplyChoreography } from "./useReplyChoreography";
 import { CELL } from "./CatSprites";
-import { LAND_X, RING } from "./ReplyStage";
+import { LAND_OVERHANG, RING } from "./ReplyStage";
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -102,8 +102,12 @@ export function App() {
     const ring = source.element?.getBoundingClientRect() ?? { left: strip.left, top: strip.top - 160 };
     drop.style.left = `${ring.left}px`;
     drop.style.top = `${ring.top}px`;
-    // The landing spot: the centre of the cat's cell standing on the strip at LAND_X.
-    const landX = strip.left + LAND_X + CELL.width / 2;
+    // The landing spot: straight below the ring (the cat drops, it is not
+    // thrown), on the strip's floor. The strip carries on from there.
+    const ringX = ring.left + RING / 2 - strip.left - CELL.width / 2;
+    const cellLeft = Math.min(Math.max(ringX, -LAND_OVERHANG), strip.width - CELL.width);
+    stage.style.setProperty("--x-land", `${cellLeft}px`);
+    const landX = strip.left + cellLeft + CELL.width / 2;
     const landY = strip.bottom - CELL.height / 2;
     drop.style.setProperty("--land-x", `${landX - (ring.left + RING / 2)}px`);
     drop.style.setProperty("--land-y", `${landY - (ring.top + RING / 2)}px`);

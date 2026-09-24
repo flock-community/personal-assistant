@@ -39,7 +39,7 @@ export const PHASE_MS = {
   arriving: 1000,
   "running-back": 1200,
   readying: 1700,
-  entering: 500,
+  entering: 1100,
 } as const satisfies Record<TimedPhase, number>;
 
 export function phaseDuration(phase: Phase): number | undefined {
