@@ -4,8 +4,8 @@ import {
   hasArrived,
   onSignals,
   onTimeout,
-  phaseDuration,
   reducedPhase,
+  timeoutFor,
   withheld,
   type Machine,
   type Phase,
@@ -68,8 +68,8 @@ export function useReplyChoreography({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [motion, active, arrived]);
 
+  const duration = timeoutFor(machine);
   useEffect(() => {
-    const duration = phaseDuration(machine.phase);
     if (!motion || duration === undefined) return;
     const handle = setTimeout(() => {
       setMachine((current) => {
@@ -79,7 +79,7 @@ export function useReplyChoreography({
       });
     }, duration);
     return () => clearTimeout(handle);
-  }, [motion, machine.phase]);
+  }, [motion, machine.phase, duration]);
 
   return motion
     ? { phase: machine.phase, visible: withheld(messages, machine.seen) }

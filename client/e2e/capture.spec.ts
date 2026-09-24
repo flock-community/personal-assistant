@@ -32,7 +32,8 @@ test("a capture is stored and answered once", async ({ page }) => {
   await send(page, "walk the dog");
 
   await expect(page.getByText("walk the dog")).toBeVisible();
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
   await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
 });
 
@@ -65,7 +66,8 @@ test("after a reload, shows a leftover capture as pending and sends it", async (
   await page.reload();
 
   await expect(page.getByText("left behind")).toBeVisible();
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
 });
 
 test("keeps the text in the field when the buffer is full", async ({ page }) => {
@@ -106,7 +108,8 @@ test("shows the assistant is replying until the reply renders", async ({ page })
   await expect(indicator).toBeVisible();
   // A reply this quick may land before the cat sits, so no phase is asserted here.
   await expect(page.locator("[data-reply-stage]")).toBeVisible();
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
   await expect(indicator).toHaveCount(0);
   await expect(page.locator("[data-reply-stage]")).toHaveCount(0);
 });
@@ -130,7 +133,8 @@ test("under reduced motion the cat is drawn already watching and holds nothing",
 
   const stage = page.locator("[data-reply-stage]");
   await expect(stage).toHaveAttribute("data-phase", "watching");
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
   await expect(stage).toHaveCount(0);
 });
 
@@ -141,7 +145,8 @@ test("Terminal keeps its caret and draws no stage", async ({ page }) => {
 
   await expect(page.getByRole("status").locator("p", { hasText: "replying" })).toBeVisible();
   await expect(page.locator("[data-reply-stage]")).toHaveCount(0);
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
 });
 
 test("sending from far up the transcript scrolls down to the new message and the cat", async ({ page }) => {

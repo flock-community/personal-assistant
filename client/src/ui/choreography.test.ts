@@ -8,6 +8,8 @@ import {
   onTimeout,
   phaseDuration,
   reducedPhase,
+  timeoutFor,
+  WATCH_MIN_MS,
   withheld,
   type Machine,
   type Phase,
@@ -73,24 +75,34 @@ describe("the outward trip", () => {
     expect(run(left, [waiting, waiting, waiting, waiting])).toEqual(["landing", "running-out", "arriving", "watching"]);
   });
 
-  it("skips the windmill when the reply lands while it is still running out", () => {
+  it("still goes to the windmill and sits when the reply lands while it is running out", () => {
     const left = onSignals(AT_HOME, waiting, []);
-    expect(run(left, [waiting, waiting, answered])).toEqual(["landing", "running-out", "running-back"]);
-  });
-
-  it("turns back on arrival if the reply landed during the pull-back", () => {
-    const left = onSignals(AT_HOME, waiting, []);
-    expect(run(left, [waiting, waiting, waiting, answered])).toEqual([
+    expect(run(left, [waiting, waiting, answered, answered, answered])).toEqual([
       "landing",
       "running-out",
       "arriving",
+      "watching",
       "running-back",
     ]);
   });
 });
 
 describe("watching", () => {
-  const watching: Machine = { phase: "watching", seen: new Set() };
+  const watching: Machine = { phase: "watching", seen: new Set(), settled: true };
+
+  it("sits for at least WATCH_MIN_MS before a reply can call it home", () => {
+    const sitting: Machine = { phase: "watching", seen: new Set(), settled: false };
+    expect(timeoutFor(sitting)).toBe(WATCH_MIN_MS);
+    expect(onSignals(sitting, answered, [])).toBe(sitting);
+    expect(onTimeout(sitting, answered).phase).toBe("running-back");
+  });
+
+  it("keeps watching after the least sit while the reply is owed, then only a signal ends it", () => {
+    const sitting: Machine = { phase: "watching", seen: new Set(), settled: false };
+    const settled = onTimeout(sitting, waiting);
+    expect(settled).toEqual(watching);
+    expect(timeoutFor(settled)).toBeUndefined();
+  });
 
   it("keeps watching while the reply is owed", () => {
     expect(onSignals(watching, waiting, [])).toBe(watching);
@@ -125,10 +137,8 @@ describe("the return trip", () => {
     }
   });
 
-  it("leaves home and watching alone on a timeout", () => {
+  it("leaves home alone on a timeout", () => {
     expect(onTimeout(AT_HOME, waiting)).toBe(AT_HOME);
-    const watching: Machine = { phase: "watching", seen: new Set() };
-    expect(onTimeout(watching, answered)).toBe(watching);
   });
 });
 
