@@ -13,7 +13,7 @@
 
 For each batch of Messages from the user, the backend runs three steps in this order:
 
-1. **Recall.** The backend searches all Statements with the text of the batch, across all Threads. The model does not choose the search. The result is the Facts with the highest score, and the Threads that hold them. The Thread of the last Extraction of the Session also counts as a matching Thread. Part 3 shows the matching Threads, part 4 shows the Facts (ADR 0012).
+1. **Recall.** The backend searches all Statements, across all Threads, with the text of the batch and of the user's Messages in part 5. Part 5 holds the same turns that the reply sees (ADR 0012). The assistant's replies are not part of the search. The model does not choose the search. The result is the Facts with the highest score, and the Threads that hold them. The Thread of the last Extraction of the Session also counts as a matching Thread. Part 3 shows the matching Threads, part 4 shows the Facts (ADR 0012).
 2. **Reply.** The model replies to the user with the recalled Facts in view.
 3. **Extraction.** A second turn in the same conversation, after the reply. The model returns the new Facts, the Supersedes and Corrects of recalled Facts, the Thread label of each new Fact, and the session state. What the user said enters as `asserted` and points to the user's Message. What only the reply worked out enters as `inferred` and points to the reply.
 
@@ -27,6 +27,8 @@ For each batch of Messages from the user, the backend runs three steps in this o
 
 - **Extract before the reply.** Rejected. The user waits for it, and recall depends on it.
 - **Extraction as a separate call with its own prompt.** Rejected. It cannot see the reply, so it cannot record what the reply worked out, and the engine processes a second prompt.
+- **Search with the current batch only.** Rejected. A short reply such as "yes, and the budget?" names nothing, so it recalls nothing.
+- **Search with the assistant's replies too.** Rejected. A reply repeats the Facts it was given, so they are recalled again after the user moved on.
 - **The model writes its own search queries.** Rejected. Small models call memory tools unreliably (ADR 0012).
 - **Recall only at the start of a Session and on a topic shift.** Rejected. Recall fires on every batch, so each reply sees the Facts that match what the user says now.
 
@@ -35,6 +37,8 @@ For each batch of Messages from the user, the backend runs three steps in this o
 - **Provenance.** An `inferred` Fact may only Supersede an `inferred` Fact. A conclusion of the assistant never closes what the user said.
 - **Thread summaries.** Part 3 shows the Thread summary of each matching Thread. Consolidation writes Thread summaries. Until Consolidation exists, part 3 shows the Thread name only.
 - **Balance.** The part 3 and part 4 caps and a minimum score set how much of each enters the prompt. All three are configuration.
+- **Window first.** The start of part 5 depends on the caps and the size of part 7, not on what Recall returns. The backend computes the part 5 turns before Recall, and Context Assembly uses the same turns.
+- **Weight.** Every word of the search counts the same, whatever Message it comes from. When recorded Sessions show older turns crowding out the current batch, weight by recency.
 - **Search.** Recall scores by full-text match. Embedding similarity can replace the score later without a change to Context Assembly.
 - **Prompt cache.** Parts 3 and 4 can change on every batch. The engine then processes part 5 again for that turn. Measure the cost before the window grows.
 - **Order.** The steps of one Session run in order: Recall, reply and Extraction of one batch finish before the Recall of the next batch starts. A fast user reply can wait for the previous Extraction.
