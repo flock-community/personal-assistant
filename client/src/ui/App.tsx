@@ -39,6 +39,29 @@ function departureMedallion(transcript: HTMLElement): { kind: CatSource; element
   return { kind: "header", element: document.querySelector("header [data-cat-medallion]") };
 }
 
+/** Where the cat falls from and lands, decided once per departure. */
+interface CatPlacement {
+  ring: { left: number; top: number };
+  cellLeft: number;
+  land: { x: number; y: number };
+}
+
+function placeCat(strip: DOMRect, medallion: DOMRect | undefined): CatPlacement {
+  // With no medallion to leave, the cat drops in from above the strip.
+  const ring = medallion ?? { left: strip.left, top: strip.top - 160 };
+  // The landing spot: straight below the ring (the cat drops, it is not
+  // thrown), on the strip's floor. The strip carries on from there.
+  const ringX = ring.left + RING / 2 - strip.left - CELL.width / 2;
+  const cellLeft = Math.min(Math.max(ringX, -LAND_OVERHANG), strip.width - CELL.width);
+  const landX = strip.left + cellLeft + CELL.width / 2;
+  const landY = strip.bottom - CELL.height / 2;
+  return {
+    ring: { left: ring.left, top: ring.top },
+    cellLeft,
+    land: { x: landX - (ring.left + RING / 2), y: landY - (ring.top + RING / 2) },
+  };
+}
+
 /** Replaceable (ADR 0009): the surface over the capture buffer. */
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
@@ -88,30 +111,32 @@ export function App() {
   // otherwise the header's (a long reply has scrolled it away, or there is
   // no reply yet). Decided once per departure, after the pin above so it
   // sees the final scroll, and before paint so the fall starts in place.
+  // The open Notebook unmounts the strip: then the decision waits until the
+  // strip is back, and a strip remounted mid-trip gets the same placement.
   const [catSource, setCatSource] = useState<CatSource>("reply");
+  const placement = useRef<CatPlacement | undefined>(undefined);
+  const notebookOpen = notebook !== undefined;
   useLayoutEffect(() => {
-    if (phase !== "leaving") return;
+    if (phase === "home") {
+      placement.current = undefined;
+      return;
+    }
     const stage = document.querySelector<HTMLElement>("[data-reply-stage]");
     const drop = document.querySelector<HTMLElement>("[data-cat-drop]");
     const transcript = transcriptRef.current;
     if (!stage || !drop || !transcript) return;
-    const source = departureMedallion(transcript);
-    setCatSource(source.kind);
-    const strip = stage.getBoundingClientRect();
-    // With no medallion to leave, the cat drops in from above the strip.
-    const ring = source.element?.getBoundingClientRect() ?? { left: strip.left, top: strip.top - 160 };
+    if (!placement.current) {
+      const source = departureMedallion(transcript);
+      setCatSource(source.kind);
+      placement.current = placeCat(stage.getBoundingClientRect(), source.element?.getBoundingClientRect());
+    }
+    const { ring, cellLeft, land } = placement.current;
     drop.style.left = `${ring.left}px`;
     drop.style.top = `${ring.top}px`;
-    // The landing spot: straight below the ring (the cat drops, it is not
-    // thrown), on the strip's floor. The strip carries on from there.
-    const ringX = ring.left + RING / 2 - strip.left - CELL.width / 2;
-    const cellLeft = Math.min(Math.max(ringX, -LAND_OVERHANG), strip.width - CELL.width);
     stage.style.setProperty("--x-land", `${cellLeft}px`);
-    const landX = strip.left + cellLeft + CELL.width / 2;
-    const landY = strip.bottom - CELL.height / 2;
-    drop.style.setProperty("--land-x", `${landX - (ring.left + RING / 2)}px`);
-    drop.style.setProperty("--land-y", `${landY - (ring.top + RING / 2)}px`);
-  }, [phase]);
+    drop.style.setProperty("--land-x", `${land.x}px`);
+    drop.style.setProperty("--land-y", `${land.y}px`);
+  }, [phase, notebookOpen]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;

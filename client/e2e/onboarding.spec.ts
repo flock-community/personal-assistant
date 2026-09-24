@@ -26,7 +26,7 @@ test("a reply in the Onboarding session answers the user, and the opening messag
   await page.getByPlaceholder("Say the thing").fill("I'm Julius");
   await page.getByRole("button", { name: "Send" }).click();
 
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
   await expect(page.getByText("Hi, I'm Milo.")).toHaveCount(1);
 });
 

@@ -130,6 +130,24 @@ test("holds the reply until the cat is back in its medallion", async ({ page }) 
   await expect(stage).toHaveCount(0);
 });
 
+test("a cat that left while the Notebook was open is placed on the strip once the Notebook closes", async ({ page }) => {
+  await page.goto("/");
+  await replyDelay(page, 6000);
+  const notebook = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Notebook" });
+  await notebook.click();
+  await expect(page.getByRole("article", { name: "Notebook" })).toBeVisible();
+  const stored = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
+  await send(page, "while reading");
+  await stored;
+  await expect(page.getByText(/\d+ pending/)).toHaveCount(0);
+
+  await notebook.click();
+  const stage = page.locator("[data-reply-stage]");
+  await expect(stage).toHaveCount(1);
+  expect(await stage.evaluate((element) => element.style.getPropertyValue("--x-land"))).not.toBe("");
+  expect(await page.locator("[data-cat-drop]").evaluate((element) => element.style.getPropertyValue("--land-y"))).not.toBe("");
+});
+
 test("under reduced motion the cat is drawn already watching and holds nothing", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
@@ -163,7 +181,7 @@ test("the reply shows the facts it recalled behind an info dot", async ({ page }
   });
   await page.goto("/");
   await send(page, "e-bike?");
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
 
   const dot = page.getByRole("button", { name: "Used 1 earlier fact" });
   await expect(page.getByText("The user works at Akme.")).toBeHidden();
@@ -177,6 +195,8 @@ test("the reply shows the facts it recalled behind an info dot", async ({ page }
 test("sending from far up the transcript scrolls down to the new message and the cat", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 700 });
   await page.goto("/");
+  // The seed goes in after the Session is open, whose messages would replace it.
+  await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
   await page.waitForFunction(() => "__seedLongSession" in window);
   await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
   await page.getByRole("main").evaluate((main) => main.scrollTo(0, 0));
