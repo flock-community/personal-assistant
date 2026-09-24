@@ -210,12 +210,16 @@ run:
 
 endif
 
-dev: choose ## Run the model server, the backend (:8080) and the client (:5173)
+dev: choose vec client/node_modules ## Run the model server, the backend (:8080) and the client (:5173)
 	@trap 'kill 0' EXIT; \
 	(make serve) & \
 	(cd server && ./gradlew bootRun) & \
 	(cd client && npm run dev) & \
 	wait
+
+client/node_modules: client/package-lock.json
+	cd client && npm ci
+	@touch $@
 
 forget-model: ## Forget the stored model choice
 	@rm -f $(CHOICE_FILE)

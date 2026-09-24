@@ -111,5 +111,8 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
     // The model 'make serve' chose. oMLX serves every model on disk; the request names one.
     if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
-    doFirst { requireSqliteVec() }
+    doFirst {
+        requireSqliteVec()
+        if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' or 'make dev' from the repo root")
+    }
 }
