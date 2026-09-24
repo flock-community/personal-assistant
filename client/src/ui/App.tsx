@@ -269,7 +269,7 @@ export function App() {
                   <Utterance key={message.messageId} family={family} message={message} />
                 ),
               )}
-              <ReplyIndicator active={replyInProgress(messages, backend)} />
+              <ReplyIndicator family={family} active={replyInProgress(messages, backend)} />
             </div>
           )}
         </main>

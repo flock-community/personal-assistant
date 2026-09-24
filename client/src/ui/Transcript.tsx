@@ -1,5 +1,6 @@
 import type { PersistenceState } from "../capture/buffer";
 import { Cat, CatGlyph } from "./Cat";
+import { Windmill } from "./Mykonos";
 import type { BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
 import type { Posture } from "./posture";
@@ -154,20 +155,23 @@ export function ColdOpen({
 
 /**
  * Stays mounted so screen readers announce the text once when it appears.
- * The dots render in the position the reply takes. Empty, it is absolute so
- * the transcript's flex gap skips it.
+ * The indicator renders in the position the reply takes. Empty, it is absolute
+ * so the transcript's flex gap skips it.
  */
-export function ReplyIndicator({ active }: { active: boolean }) {
+export function ReplyIndicator({ family, active }: { family: Family; active: boolean }) {
   return (
     <div role="status" className="flex items-center empty:absolute">
       {active && (
         <>
           <span className="sr-only">Assistant is replying</span>
-          <svg viewBox="0 0 36 12" overflow="visible" className="reply-dots h-3 w-9 text-muted" aria-hidden="true">
-            {[6, 18, 30].map((cx) => (
-              <circle key={cx} cx={cx} cy={6} r={4} fill="currentColor" stroke="var(--color-ink)" strokeWidth={1.5} />
-            ))}
-          </svg>
+          {family === "terminal" ? (
+            <p aria-hidden="true" className="m-0 text-sm text-muted">
+              <span className="text-accent">assistant</span> replying
+              <span className="cursor-blink ml-1 inline-block h-[1.1em] w-[0.6em] translate-y-[0.2em] bg-muted" />
+            </p>
+          ) : (
+            <Windmill className="h-20 w-20" />
+          )}
         </>
       )}
     </div>

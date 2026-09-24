@@ -127,3 +127,48 @@ export function StrayCat({ className = "" }: { className?: string }) {
     </svg>
   );
 }
+
+const SAIL_COUNT = 12;
+const SAIL_RADIUS = 24;
+const SAIL_ANGLES = Array.from({ length: SAIL_COUNT }, (_, i) => (360 / SAIL_COUNT) * i);
+// The rope that ties the spoke tips together, as a closed polygon around the hub.
+const RIM = SAIL_ANGLES.map((angle) => {
+  const radians = (angle * Math.PI) / 180;
+  return `${(SAIL_RADIUS * Math.sin(radians)).toFixed(2)},${(-SAIL_RADIUS * Math.cos(radians)).toFixed(2)}`;
+}).join(" ");
+
+/**
+ * A Mykonos windmill: whitewashed tower, thatched cap, and a wheel of twelve
+ * triangular canvas sails tied to a rope rim. The wheel turns while the
+ * assistant replies. Under reduced motion it stands still.
+ */
+export function Windmill({ className = "" }: { className?: string }) {
+  const keyline = "var(--color-cat-keyline)";
+  const wood = "#8a6a48";
+  const canvas = "#f6f1e7";
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true" className={className}>
+      <g stroke={keyline} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M17,63 L19,32 L45,32 L47,63 Z" fill="#ffffff" />
+        <path d="M37,32 L45,32 L47,63 L39,63 Z" fill="#e6e1d8" stroke="none" />
+        <path d="M17,63 L19,32 L45,32 L47,63 Z" fill="none" />
+        <path
+          d="M13,35 C13,18 51,18 51,35 L47,33 L44,37 L40,33 L36,37 L32,33 L28,37 L24,33 L20,37 L17,33 Z"
+          fill="#9c6b3f"
+        />
+        <g transform="translate(32 26)">
+          <g className="windmill-sails">
+            <polygon points={RIM} fill="none" stroke={wood} strokeWidth="0.75" />
+            {SAIL_ANGLES.map((angle) => (
+              <g key={angle} transform={`rotate(${angle})`}>
+                <line x1="0" y1="0" x2="0" y2={-SAIL_RADIUS} stroke={wood} strokeWidth="0.9" />
+                <path d="M0,-9 L0,-23 L10,-19 Q4,-16 0,-9 Z" fill={canvas} strokeWidth="0.6" />
+              </g>
+            ))}
+            <circle r="2.5" fill={keyline} />
+          </g>
+        </g>
+      </g>
+    </svg>
+  );
+}
