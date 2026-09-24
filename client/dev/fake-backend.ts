@@ -8,7 +8,7 @@ import type {
   SendMessages,
   SendMessagesReceipt,
   UserMessage,
-} from "../src/generated/model/index";
+} from "../src/generated/model/index.ts";
 
 /**
  * Throwaway. Stands in for the Kotlin backend when FAKE_BACKEND=1. e2e/
