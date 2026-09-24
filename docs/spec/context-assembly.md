@@ -11,8 +11,8 @@ Every prompt has seven parts, in this order.
 |---|-------------------------------|----------------------------------|----------------------------|
 | 1 | System framing                | always                           | 800                        |
 | 2 | Preferences, newest first     | always                           | 800                        |
-| 3 | Active Thread and its Lexicon | when a Thread is active          | 800                        |
-| 4 | Recalled prior conclusions    | after recall fires               | 1,200                      |
+| 3 | Matching Threads and Lexicon  | when a Thread matches            | 800                        |
+| 4 | Recalled prior conclusions    | when recall finds Facts          | 1,200                      |
 | 5 | Verbatim turns                | always                           | the remainder, about 9,500 |
 | 6 | Session state                 | always                           | 800                        |
 | 7 | Current Message               | always, in chunks over its limit | up to its limit            |
@@ -44,8 +44,8 @@ stored state, and the cached prefix survives several turns.
 A turn is one Message. Past the block start, part 5 keeps recent turns up to the minimum of 8 when they fit. A Message
 that does not fit in part 5 leaves it like any other turn.
 
-The assistant does not summarize a dropped turn. Its content survives only through session state, which the extraction
-pass updated after each reply. The turn itself stays in the store.
+The assistant does not summarize a dropped turn. Its content survives only through session state, which Extraction
+updated after each reply, and through the Statements extracted from it. The turn itself stays in the store.
 
 ## Long input
 
@@ -58,29 +58,38 @@ chunks that fit are part 7. In part 5, the turns before the input keep the part 
 the rest of part 5 follow them as user turns. Part 7 leaves less than one chunk of its limit unused, so an earlier chunk
 reaches part 5 only when the turns before the input use less than the floor.
 
-Before the reply, the extraction pass runs over the earlier chunks in order. Each pass sees the session state so far,
-the previous chunk verbatim, and its position in the input. The user gets one reply, after the whole input.
+The user gets one reply, after the whole input. After the reply, Extraction runs once for each chunk, in order. Each
+run follows the reply in the same conversation and carries one chunk and its position in the input (ADR 0015).
 
 ## Recall
 
-Before each reply, the Message embedding is compared with each Thread embedding; the closest Thread above a threshold is
-active, and the extraction pass can correct it for the next turn.
+Recall fires before every reply (ADR 0015). The backend runs it; the model does not choose what to search.
 
-Recall fires at session start and on a topic shift: the active Thread changes, or Message similarity to session state
-falls below a threshold. It searches Statements, Consolidation summaries, and the Messages of the current session that
-have left part 5. It scores results by embedding similarity and age.
+- **Search text.** The current batch and the user's Messages in part 5. The assistant's replies are left out. The part 5
+  turns are computed first; they do not depend on what Recall returns.
+- **Search target.** All currently valid Statements, across all Threads. v0 scores by full-text match, every word
+  weighted the same. Embedding similarity can replace the score later.
+- **Left out.** Facts that part 2 or part 3 already show, and Facts whose source Message is in part 5 or in the current
+  batch: the model reads that Message verbatim. The rule matches Message ids, so a Fact from another Session is never
+  left out.
+- **Matching Threads.** The Threads that hold the highest-scoring Facts, and the Thread of the Session's last
+  Extraction. Part 3 shows each matching Thread's Thread summary, or its name until Consolidation writes summaries, and
+  the Lexicon of the Thread of the last Extraction only.
+- **Balance.** The part 3 and part 4 caps and a minimum score, all configuration.
+
+Recall does not search the Messages that have left part 5, and does not weight by age. Both are later decisions.
 
 ## Presentation
 
 The model sees neutral records: `2026-08-14 · asserted · <Statement>`. Only currently valid Facts, no confidence score,
-no "you concluded". Suppressed Facts never enter. When recall fires, the assistant names what it recalled to the user
-once, with its date, so the user can correct it.
+no "you concluded". Suppressed Facts never enter. The reply names a recalled Fact once in a Session, with its date, the
+first time it enters part 4, so the user can correct it.
 
 ## Session state
 
-Fields: intent, language, constraints, decisions, open questions. Updated after each reply is sent.
+Fields: intent, language, constraints, decisions, open questions. Extraction updates them after each reply (ADR 0015).
 
-User constraints are copied verbatim. When the extraction pass finds that the user retracted a constraint, it removes
+User constraints are copied verbatim. When Extraction finds that the user retracted a constraint, it removes
 the constraint, and the next reply names the removal so the user can correct it.
 
 The user's usual language is a Preference (part 2). A Session can be in another language, so part 6 names the one in

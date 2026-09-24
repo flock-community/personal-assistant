@@ -1,0 +1,54 @@
+# Recall runs before the reply, and Extraction is a second turn after it
+
+## Context
+
+- Before this decision, the backend extracted Facts from each Message before the reply. The user waited for one extraction call for each Message.
+- The extraction call chose the Thread, and recall read only the Facts of that Thread. The first reply of a Session therefore depended on extraction.
+- The reply is for the user. Writing Facts is for the store. The two have different inputs and different failure costs.
+- The reply sees the recalled Facts. A turn that follows the reply can judge those Facts against what the user said and against what the reply worked out.
+- Only full-text search over Statements exists. Embeddings do not exist yet (ADR 0006).
+- The backend runs on a laptop that sleeps (ADR 0011).
+
+## Decision
+
+For each batch of Messages from the user, the backend runs three steps in this order:
+
+1. **Recall.** The backend searches all Statements, across all Threads, with the text of the batch and of the user's Messages in part 5. Part 5 holds the same turns that the reply sees (ADR 0012). The assistant's replies are not part of the search. The model does not choose the search. The result is the Facts with the highest score, and the Threads that hold them. The Thread of the last Extraction of the Session also counts as a matching Thread. Part 3 shows the matching Threads, part 4 shows the Facts (ADR 0012).
+2. **Reply.** The model replies to the user with the recalled Facts in view.
+3. **Extraction.** A second turn in the same conversation, after the reply. The model returns the new Facts, the Supersedes and Corrects of recalled Facts, the Thread label of each new Fact, and the session state. What the user said enters as `asserted` and points to the user's Message. What only the reply worked out enters as `inferred` and points to the reply.
+
+## Why
+
+- The user does not wait for the store to be written.
+- Recall no longer depends on the choice of Thread, so the first reply of a Session can recall Facts from any earlier Session.
+- The Extraction turn continues the reply conversation, so the engine reuses the processed prompt, and the model judges Supersede and Correct against the Facts it just used.
+
+## Considered options
+
+- **Extract before the reply.** Rejected. The user waits for it, and recall depends on it.
+- **Extraction as a separate call with its own prompt.** Rejected. It cannot see the reply, so it cannot record what the reply worked out, and the engine processes a second prompt.
+- **Search with the current batch only.** Rejected. A short reply such as "yes, and the budget?" names nothing, so it recalls nothing.
+- **Search with the assistant's replies too.** Rejected. A reply repeats the Facts it was given, so they are recalled again after the user moved on.
+- **The model writes its own search queries.** Rejected. Small models call memory tools unreliably (ADR 0012).
+- **Recall only at the start of a Session and on a topic shift.** Rejected. Recall fires on every batch, so each reply sees the Facts that match what the user says now.
+
+## Consequences
+
+- **Provenance.** An `inferred` Fact may only Supersede an `inferred` Fact. A conclusion of the assistant never closes what the user said.
+- **Thread summaries.** Part 3 shows the Thread summary of each matching Thread. Consolidation writes Thread summaries. Until Consolidation exists, part 3 shows the Thread name only.
+- **Lexicon.** Part 3 shows the Lexicon of the Thread of the last Extraction only. The Lexicon decides how words resolve in the current conversation, and the part 3 cap is small.
+- **No duplicates.** Recall leaves out the Facts that part 2 (Preferences) and part 3 (Lexicon) already show.
+- **Facts the model already sees as Messages.** Recall leaves out a Fact whose source Message is in part 5 or in the current batch. The model reads that Message verbatim, so the Statement adds nothing. The rule matches Message ids, so a Fact from another Session is never left out. A Message that has left part 5 still reaches the reply through its Statements.
+- **Older Messages.** Recall searches Statements only, not the Messages of the Session that have left part 5. Text that produced no Statement, such as a question, is not recalled. Open this again when recorded Sessions show the assistant losing earlier questions.
+- **Balance.** The part 3 and part 4 caps and a minimum score set how much of each enters the prompt. All three are configuration.
+- **Window first.** The start of part 5 depends on the caps and the size of part 7, not on what Recall returns. The backend computes the part 5 turns before Recall, and Context Assembly uses the same turns.
+- **Weight.** Every word of the search counts the same, whatever Message it comes from. When recorded Sessions show older turns crowding out the current batch, weight by recency.
+- **Search.** Recall scores by full-text match. Embedding similarity can replace the score later without a change to Context Assembly.
+- **Prompt cache.** Parts 3 and 4 can change on every batch. The engine then processes part 5 again for that turn. Measure the cost before the window grows.
+- **Order.** The steps of one Session run in order: Recall, reply and Extraction of one batch finish before the Recall of the next batch starts. A fast user reply can wait for the previous Extraction.
+- **Restart.** The backend records for each batch whether Extraction ran. At start, it runs each missing Extraction. It rebuilds the reply prompt from the stored Messages and the Facts that the reply recalled.
+- **Output that does not parse.** The backend logs the failure, marks the Extraction as done, and writes nothing. A retry is a later decision.
+- **Long input.** Extraction runs once for each chunk of a long input, in order. Each run follows the reply and carries one chunk. This replaces the extraction before the reply in `docs/spec/context-assembly.md`, which now follows this ADR.
+- **Session state.** The session state that the next reply sees is the one the last Extraction wrote. It is one batch behind the current batch.
+- **Close-time Facts.** A close-time Fact (ADR 0012) for a decision that an Extraction already inferred Supersedes that Fact. It does not add a second Fact.
+- **Recalled Facts named to the user.** The reply names a recalled Fact once in a Session, with its date, the first time it enters part 4.

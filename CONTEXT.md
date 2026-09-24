@@ -31,7 +31,7 @@ _Avoid_: Prompt building, context window management, RAG
 Two surfaces onto one store. Neither of them is called "memory".
 
 **Recall**:
-What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only by extraction from a Message from the user, never by the user filing one directly. The user's verbs over it are Supersede, Correct, Erase and Suppress.
+What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only through Extraction or Consolidation, never by the user filing one directly. The user's verbs over it are Supersede, Correct, Erase and Suppress.
 _Avoid_: Memory, the memory store, long-term memory
 
 **Notebook**:
@@ -77,6 +77,10 @@ _Avoid_: Overstepping, intrusive
 An ephemeral strand of the user's life that the assistant tracks, and the scope in which vocabulary binds — a term resolves differently inside a Thread than outside it.
 _Avoid_: Topic, project, conversation
 
+**Thread summary**:
+The text Consolidation writes about one Thread from its current Facts, which Recall brings into a turn beside the Facts that match the Message. It is never edited: when a Fact it was made from is erased, it is written again from the Facts that remain.
+_Avoid_: Thread description, overview
+
 **Lexicon**:
 The durable vocabulary bound to a Thread: the terminology of a workplace or a practice, accreting over months. The only part of the model that is durable and Thread-scoped at once, which is why it is named rather than folded into Backstory.
 _Avoid_: Glossary (this repo's `CONTEXT.md` is the glossary), dictionary, jargon list
@@ -95,6 +99,10 @@ _Avoid_: Confirmation, validation, checking in
 **Read-back**:
 The assistant showing the user the Statements it extracted, so the user can correct misheard or garbled wording. It shows Statements, not a summary, and carries no Inference; agreement changes nothing.
 _Avoid_: Summary, recap, confirmation
+
+**Extraction**:
+The assistant's second turn after each reply, in which it writes Facts from the exchange it just had instead of while it answers the user. What the user said enters as `asserted`; what only the reply worked out enters as `inferred`. It runs after every reply, where Consolidation runs over completed Sessions.
+_Avoid_: Consolidation, ingestion, memory write
 
 **Consolidation**:
 A background pass over completed sessions that forms inferences, as opposed to inferring inline during a conversation.

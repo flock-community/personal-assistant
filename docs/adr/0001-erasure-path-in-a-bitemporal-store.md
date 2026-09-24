@@ -1,4 +1,4 @@
-# The fact store is bitemporal, with a physical erasure path
+# The fact store keeps history, with a physical erasure path
 
 ## Context
 
@@ -18,7 +18,7 @@ When we erase a fact, we also erase each consolidation summary made from that fa
 
 ## Why
 
-The privacy claim is "when you erase something, it is gone". A bitemporal store alone does not keep that claim, because it never deletes history.
+The privacy claim is "when you erase something, it is gone". A store that keeps history alone does not keep that claim, because it never deletes history.
 
 ## Considered options
 

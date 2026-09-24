@@ -61,3 +61,9 @@ configuration keys.
 - Window size, budgets, the Thread and topic-shift thresholds, and the recall age weight are tuned from measurements.
 - Backstory is absent unless recall finds it. If sessions show the assistant missing Backstory that matters everywhere,
   we open part 2 again.
+
+## Amendment: Recall and Extraction (ADR 0015)
+
+ADR 0015 changes three rules of this ADR. Recall fires before every reply and searches all Statements, instead of
+firing at session start and on a topic shift. Part 3 shows every matching Thread instead of one active Thread.
+Extraction runs as a second turn after the reply, so the reply no longer waits for it.
