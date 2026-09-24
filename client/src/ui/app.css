@@ -260,8 +260,8 @@ body {
   /* Clipped at the sides and the floor, open above: the cat falls in from
      the medallion it left, which sits higher up the transcript. */
   clip-path: inset(-100vh 0 0 0);
-  /* Where that medallion is, relative to the strip's own ring; ReplyStage
-     measures it at mount. With no earlier reply the cat drops in from above. */
+  /* Where that medallion is, relative to the strip's own ring; App.tsx
+     measures it as the cat leaves. The fallback drops it in from above. */
   --dx-from: 0px;
   --dy-from: -160px;
   /* Where the cat lands, drifts to while running, and sits (world px; the
