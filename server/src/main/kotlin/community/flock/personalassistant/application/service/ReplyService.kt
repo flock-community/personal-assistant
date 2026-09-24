@@ -4,7 +4,11 @@ import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
+import community.flock.personalassistant.domain.context.ActiveThread
+import community.flock.personalassistant.domain.context.Budget
 import community.flock.personalassistant.domain.context.ContextAssembler
+import community.flock.personalassistant.domain.context.SessionState
+import community.flock.personalassistant.domain.context.TokenCounter
 import community.flock.personalassistant.domain.extraction.ExtractionPrompts
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
@@ -18,6 +22,8 @@ import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
 import org.slf4j.LoggerFactory
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.core.env.Environment
 import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Service
 import java.time.Instant
@@ -28,8 +34,11 @@ class ReplyService(
     private val model: ModelGateway,
     private val facts: FactStore,
     private val threads: ThreadStore,
+    private val tokens: TokenCounter,
+    environment: Environment,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
+    private val budget = Binder.get(environment).bind("context", Budget::class.java).get()
 
     @Async
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
@@ -38,7 +47,20 @@ class ReplyService(
         val recalled = recall(thread, batch)
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
 
-        val text = model.reply(ContextAssembler.assemble(thread, recalled, session.intent, history, batch))
+        // Parts 2 and 3's Lexicon arrive with PER-47 and PER-48; session state beyond the intent with PER-50.
+        val context =
+            ContextAssembler.assemble(
+                framing = ContextAssembler.framing(batch.last().authoredAt),
+                preferences = emptyList(),
+                thread = thread?.let { ActiveThread(it.name, emptyList()) },
+                recalled = recalled,
+                history = history,
+                sessionState = session.intent?.let { SessionState(intent = it, language = null, constraints = emptyList(), decisions = emptyList(), openQuestions = emptyList()) },
+                current = batch,
+                budget = budget,
+                tokens = tokens,
+            )
+        val text = model.reply(context)
         val reply =
             AssistantMessage(
                 MessageId.mint(),
