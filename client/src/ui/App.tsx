@@ -17,6 +17,25 @@ import { useReplyChoreography } from "./useReplyChoreography";
 
 const POLL_INTERVAL_MS = 3000;
 
+type CatSource = "reply" | "header";
+
+/**
+ * The medallion the reply choreography's cat jumps out of: the last reply's
+ * if at least its centre is inside the transcript's visible area, otherwise
+ * the header's.
+ */
+function departureMedallion(transcript: HTMLElement): { kind: CatSource; element: Element | null } {
+  const replies = transcript.querySelectorAll("[data-cat-medallion]");
+  const last = replies[replies.length - 1];
+  if (last) {
+    const box = transcript.getBoundingClientRect();
+    const icon = last.getBoundingClientRect();
+    const middle = icon.top + icon.height / 2;
+    if (middle > box.top && middle < box.bottom) return { kind: "reply", element: last };
+  }
+  return { kind: "header", element: document.querySelector("header [data-cat-medallion]") };
+}
+
 /** Replaceable (ADR 0009): the surface over the capture buffer. */
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
@@ -61,6 +80,26 @@ export function App() {
     const transcript = transcriptRef.current;
     if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
   }, [visible, phase, theme]);
+
+  // Which medallion the cat leaves: the last reply's, when it is on screen,
+  // otherwise the header's (a long reply has scrolled it away, or there is
+  // no reply yet). Decided once per departure, after the pin above so it
+  // sees the final scroll, and before paint so the fall starts in place.
+  const [catSource, setCatSource] = useState<CatSource>("reply");
+  useLayoutEffect(() => {
+    if (phase !== "leaving") return;
+    const stage = document.querySelector<HTMLElement>("[data-reply-stage]");
+    const transcript = transcriptRef.current;
+    if (!stage || !transcript) return;
+    const source = departureMedallion(transcript);
+    setCatSource(source.kind);
+    if (!source.element) return;
+    const from = source.element.getBoundingClientRect();
+    const to = stage.getBoundingClientRect();
+    // Never left of the strip: the transcript clips anything outside it.
+    stage.style.setProperty("--dx-from", `${Math.max(0, from.left - to.left)}px`);
+    stage.style.setProperty("--dy-from", `${from.top - to.top}px`);
+  }, [phase]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;
@@ -293,7 +332,8 @@ export function App() {
   // While the cat is out on the strip it is missing from the last reply's
   // medallion, which is where it jumped out. It lands in the new reply's.
   const lastReply = [...visible].reverse().find((message) => message.role === "assistant");
-  const departedReplyId = phase !== "home" ? lastReply?.messageId : undefined;
+  const catAway = phase !== "home";
+  const departedReplyId = catAway && catSource === "reply" ? lastReply?.messageId : undefined;
 
   const sessionsPanel = (className: string) => (
     <SessionsPanel
@@ -317,6 +357,7 @@ export function App() {
         title={sessionTitle}
         posture={posture}
         showCat={!isColdOpen && family === "mykonos"}
+        catAway={catAway && catSource === "header"}
         backend={backend}
         pendingCount={pendingCount}
         theme={theme}

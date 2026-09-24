@@ -24,6 +24,8 @@ export interface HeaderProps {
   title: string;
   posture: Posture;
   showCat: boolean;
+  /** The reply choreography's cat jumped out of this medallion and is still out. */
+  catAway?: boolean;
   backend: BackendStatus;
   pendingCount: number;
   theme: Theme;
@@ -49,12 +51,22 @@ export function Header(props: HeaderProps) {
   return props.family === "terminal" ? <TabBar {...props} /> : <MykonosHeader {...props} />;
 }
 
-function MykonosHeader({ title, posture, showCat, backend, theme, onThemeChange, sessionsOpen, onToggleSessions }: HeaderProps) {
+function MykonosHeader({
+  title,
+  posture,
+  showCat,
+  catAway = false,
+  backend,
+  theme,
+  onThemeChange,
+  sessionsOpen,
+  onToggleSessions,
+}: HeaderProps) {
   const status = statusText(backend);
   return (
     <header className="flex flex-none items-center gap-1.5 px-3 py-2 sm:gap-2 sm:px-4">
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        {showCat && <CatMedallion posture={posture} />}
+        {showCat && <CatMedallion posture={posture} empty={catAway} />}
         <div className="min-w-0">
           <h1 className="truncate text-[1.375rem] leading-tight font-normal text-ink sm:text-[1.5rem]">{title}</h1>
           {showCat && <p className="text-xs text-muted">{posture.toLowerCase()}</p>}

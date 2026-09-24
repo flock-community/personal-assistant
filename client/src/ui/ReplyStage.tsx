@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import { CatSprite, CELL, type Pose } from "./CatSprites";
 import { PHASE_MS, type Phase } from "./choreography";
 import { Windmill } from "./Mykonos";
@@ -27,8 +27,9 @@ const STAGE_VARS = {
 
 /**
  * The Mykonos reply indicator: the strip under the user's message where the
- * cat waits for the reply. The cat jumps out of the previous reply's
- * medallion (or drops in from above when there is none) and falls onto the
+ * cat waits for the reply. The cat dives out of the previous reply's
+ * medallion, or the header's when that one is off screen or there is none
+ * (App.tsx measures which and sets --dx-from/--dy-from), and lands on the
  * strip; for the trip home a ring appears at the top left, the same box as
  * CatMedallion at the same place in the row, so the revealed reply's
  * medallion lands where the cat jumped in.
@@ -44,23 +45,8 @@ const STAGE_VARS = {
  * text in ReplyIndicator.
  */
 export function ReplyStage({ phase }: { phase: Exclude<Phase, "home"> }) {
-  const stage = useRef<HTMLDivElement>(null);
-
-  // Where the cat starts its fall: the medallion it left, measured once at
-  // mount so the leave keyframes can read it. Without one (the session's
-  // first reply) the defaults in app.css drop it in from above the strip.
-  useLayoutEffect(() => {
-    const element = stage.current;
-    const from = document.querySelector("[data-cat-medallion][data-departed]");
-    if (!element || !from) return;
-    const a = from.getBoundingClientRect();
-    const b = element.getBoundingClientRect();
-    element.style.setProperty("--dx-from", `${a.left - b.left}px`);
-    element.style.setProperty("--dy-from", `${a.top - b.top}px`);
-  }, []);
-
   return (
-    <div ref={stage} data-reply-stage data-phase={phase} aria-hidden="true" className="reply-stage relative h-24 w-full" style={STAGE_VARS}>
+    <div data-reply-stage data-phase={phase} aria-hidden="true" className="reply-stage relative h-24 w-full" style={STAGE_VARS}>
       <span className="ring absolute top-0 left-0 h-9 w-9 rounded-full border-2 border-accent bg-page" />
       <div className="world absolute inset-0">
         <div className="windmill-slot absolute left-0">
