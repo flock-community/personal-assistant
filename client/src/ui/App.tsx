@@ -1,17 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { BackendRejected, Unreachable, type SessionId } from "../capture/port";
-import { BougainvilleaOverhang } from "./BougainvilleaOverhang";
-import { Cat } from "./Cat";
 import { Composer } from "./Composer";
 import { DevControls } from "./DevControls";
 import { Header, type BackendStatus } from "./Header";
-import { PersistedNotice } from "./PersistedNotice";
-import { Plate } from "./Plate";
-import { PottedPlant } from "./PottedPlant";
+import { Vine } from "./Mykonos";
+import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
+import { loadTheme, saveTheme, themeFamily, type Theme } from "./theme";
+import { ColdOpen, formatClock, Reply, Utterance } from "./Transcript";
 import { awaitingReply, mergeServerMessages, toLocalMessage, type LocalMessage } from "./messages";
 
 const POLL_INTERVAL_MS = 3000;
@@ -31,6 +30,27 @@ export function App() {
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
   const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
   const [bufferFull, setBufferFull] = useState(false);
+  const [theme, setTheme] = useState<Theme>(loadTheme);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const transcriptRef = useRef<HTMLElement>(null);
+  // The transcript follows new items only while the user is near the bottom.
+  const followTranscript = useRef(true);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    saveTheme(theme);
+  }, [theme]);
+
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
+  }, [messages, theme]);
+
+  function onTranscriptScroll() {
+    const transcript = transcriptRef.current;
+    if (!transcript) return;
+    followTranscript.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
+  }
 
   // ADR 0010: the queue drains while the app is open, and queued entries
   // render as pending. Captures left by an earlier visit show and leave now.
@@ -51,10 +71,18 @@ export function App() {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const update = () => document.documentElement.style.setProperty("--vvh", `${viewport.height}px`);
+    const update = () => {
+      const root = document.documentElement.style;
+      root.setProperty("--vvh", `${viewport.height}px`);
+      root.setProperty("--vvt", `${viewport.offsetTop}px`);
+    };
     update();
     viewport.addEventListener("resize", update);
-    return () => viewport.removeEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
   }, []);
 
   async function runDrain() {
@@ -160,7 +188,7 @@ export function App() {
           authoredAt: new Date(now - (18 - i) * 60_000).toISOString(),
           text: isReply
             ? "Stored."
-            : `Dev seed message ${i + 1} — long enough on a long enough session for the stage to scroll.`,
+            : `Dev seed message ${i + 1}, long enough on a long enough session for the stage to scroll.`,
           role: isReply ? "assistant" : "user",
           answers: isReply ? [] : undefined,
         },
@@ -171,103 +199,99 @@ export function App() {
   }
 
   // Scale and posture are both pure functions of layout booleans:
-  // sessionHasUtterances drives scale
-  // (large only at the true cold open), and derivePosture folds it together
-  // with composerHasText for WAITING/ATTENDING. Neither is driven by what
-  // was typed, by reply latency, or by pendingCount — composerHasText is
-  // emptiness, not content.
+  // sessionHasUtterances drives scale (large only at the true cold open),
+  // and derivePosture folds it together with composerHasText for
+  // WAITING/ATTENDING. Neither is driven by what was typed, by reply
+  // latency, or by pendingCount; composerHasText is emptiness, not content.
   const sessionHasUtterances = messages.length > 0;
   const isColdOpen = !sessionHasUtterances;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
+  const family = themeFamily(theme);
+  const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
+  const firstMessage = messages[0];
+  const sessionTitle = firstMessage ? `Session ${formatClock(firstMessage.authoredAt)}` : "New session";
+  const byId = new Map(messages.map((message) => [message.messageId, message]));
+
+  const sessionsPanel = (className: string) => (
+    <SessionsPanel
+      title={sessionTitle}
+      persistence={persistence}
+      pendingCount={pendingCount}
+      theme={theme}
+      onThemeChange={setTheme}
+      className={className}
+    />
+  );
 
   return (
-    <div className="app relative flex flex-col bg-ground">
-      {isColdOpen && <BougainvilleaOverhang />}
-      <Header showCat={!isColdOpen} posture={posture} backend={backend} />
-      {persistence !== "granted" && <PersistedNotice />}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {isColdOpen ? (
-          <div className="relative flex h-full flex-col items-center justify-center gap-6 p-4 text-center">
-            <div className="flex items-end gap-4">
-              <Cat posture={posture} size="large" />
-              {/* Posture also names itself on a plate: the cat's geometry
-                  is never the only signal for its state. */}
-              <Plate>{posture}</Plate>
+    <div className="app flex flex-col bg-page text-ink">
+      <Header
+        family={family}
+        title={sessionTitle}
+        posture={posture}
+        showCat={!isColdOpen && family === "mykonos"}
+        backend={backend}
+        pendingCount={pendingCount}
+        theme={theme}
+        onThemeChange={setTheme}
+        sessionsOpen={sessionsOpen}
+        onToggleSessions={() => setSessionsOpen((open) => !open)}
+      />
+      <div className="relative flex min-h-0 flex-1">
+        {sessionsPanel(`hidden w-64 flex-none md:flex ${family === "terminal" ? "border-r border-line" : ""}`)}
+        {family === "mykonos" && (
+          <>
+            {/* Desk: climbs the spine between Sessions and the transcript. Phone: hangs from the top right. */}
+            <Vine className="absolute top-0 left-64 z-10 hidden h-full w-16 -translate-x-1/2 md:block" />
+            <Vine hanging className="absolute top-0 right-0 z-10 h-56 w-12 md:hidden" />
+          </>
+        )}
+        {sessionsOpen && sessionsPanel("absolute inset-0 z-20 md:hidden")}
+        <main
+          ref={transcriptRef}
+          onScroll={onTranscriptScroll}
+          className={`min-h-0 flex-1 overflow-y-auto ${family === "mykonos" ? "pr-10 md:pr-0 md:pl-6" : ""}`}
+        >
+          {isColdOpen ? (
+            <ColdOpen family={family} posture={posture} backend={backend} persistence={persistence} pendingCount={pendingCount} />
+          ) : (
+            <div className={`mx-auto flex w-full max-w-[70ch] flex-col p-4 ${family === "terminal" ? "gap-3" : "gap-5"}`}>
+              {messages.map((message) =>
+                message.role === "assistant" ? (
+                  <Reply
+                    key={message.messageId}
+                    family={family}
+                    message={message}
+                    posture={posture}
+                    answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
+                  />
+                ) : (
+                  <Utterance key={message.messageId} family={family} message={message} />
+                ),
+              )}
             </div>
-            <p className="text-lg text-ink">Say the thing.</p>
-            {/*
-              Potted olive plants flanking the wall.
-              Anchored to the panel's own corners rather than placed inline
-              beside the cat: the cat's height (and so its width, since it's
-              drawn square) tracks the visual viewport and can otherwise grow
-              enough to push an inline row past 390px. Anchoring here keeps
-              the pots' width fixed and independent of that.
-            */}
-            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between">
-              <PottedPlant className="h-14 w-auto" />
-              <PottedPlant mirrored className="h-12 w-auto" />
-            </div>
-          </div>
-        ) : (
-          <div className="mx-auto flex w-full max-w-[70ch] flex-col gap-4 p-4">
-            {messages.map((message) => (
-              <Message key={message.messageId} message={message} />
-            ))}
-          </div>
+          )}
+        </main>
+      </div>
+      <div className={`flex-none space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden ${family === "mykonos" ? "pr-32" : "pr-4"}`}>
+        {persistence !== "granted" && (
+          <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
+        )}
+        {bufferFull && (
+          <p role="alert" className="m-0 font-semibold text-ink">
+            Buffer full. Nothing new is captured until the backend takes the pending captures.
+          </p>
+        )}
+        {(backend.kind === "unreachable" || pendingCount > 0) && (
+          <p className="m-0">
+            {backend.kind === "unreachable" && "Backend unreachable"}
+            {backend.kind === "unreachable" && pendingCount > 0 && " · "}
+            {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
+          </p>
         )}
       </div>
-      <div className="h-2 flex-none bg-pavement" aria-hidden="true" />
-      {bufferFull && (
-        <div role="alert" className="mx-4 mb-1 flex-none rounded-md border border-chrome/30 border-l border-l-chrome bg-ground px-3 py-2 text-sm text-ink">
-          Buffer full — nothing new is captured until the backend takes the pending captures.
-        </div>
-      )}
-      <Composer onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+      <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
       {import.meta.env.DEV && <DevControls onSeedLongSession={seedLongSession} />}
     </div>
   );
-}
-
-function Message({ message }: { message: LocalMessage }) {
-  if (message.role === "assistant") {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-chrome bg-speech-assistant px-4 py-3 text-ink">
-          <span className="sr-only">Assistant: </span>
-          <p className="m-0 text-base leading-relaxed" data-message-text>
-            {message.text}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  const pending = message.status === "pending";
-
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <div
-        className={
-          pending
-            ? "max-w-[85%] rounded-2xl rounded-br-sm border-2 border-dashed border-chrome bg-ground px-4 py-3 text-ink"
-            : "max-w-[85%] rounded-2xl rounded-br-sm bg-speech-user px-4 py-3 text-white"
-        }
-      >
-        <span className="sr-only">You: </span>
-        <p className="m-0 text-base leading-relaxed" data-message-text>
-          {message.text}
-        </p>
-      </div>
-      {pending ? (
-        <Plate>Pending</Plate>
-      ) : (
-        <span className="text-xs text-ink/70">Stored · {formatClock(new Date(message.authoredAt))}</span>
-      )}
-    </div>
-  );
-}
-
-function formatClock(date: Date): string {
-  // Dutch and English readers both read 24-hour time unambiguously.
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }

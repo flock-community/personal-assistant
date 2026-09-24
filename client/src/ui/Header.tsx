@@ -1,44 +1,98 @@
 import { Cat } from "./Cat";
-import { Plate } from "./Plate";
 import type { Posture } from "./posture";
+import { ThemeControl } from "./ThemeControl";
+import type { Theme } from "./theme";
 
 export type BackendStatus = { kind: "unknown" } | { kind: "unreachable" } | { kind: "reachable"; at: string };
 
-function BackendPlate({ status }: { status: BackendStatus }) {
+// The client knows a request failed, never why (Unreachable carries no
+// reason). Claiming Asleep would be a false claim under the threat model.
+function statusText(status: BackendStatus): string | undefined {
   switch (status.kind) {
     case "unknown":
-      return null;
+      return undefined;
     case "unreachable":
-      // The client knows a request failed, never why (Unreachable carries no
-      // reason). Claiming ASLEEP would be a false claim under the threat model.
-      // Capped and wrapped to two lines at 390px so the plate can't crowd the
-      // title into a heavy truncation — the plate is the one allowed to wrap.
-      return <Plate className="max-w-28 shrink-0 leading-tight">Backend — Unreachable</Plate>;
+      return "Unreachable";
     case "reachable":
-      return (
-        <Plate className="max-w-28 shrink-0 leading-tight">
-          Reachable {status.at}
-        </Plate>
-      );
+      return `Reachable ${status.at}`;
   }
 }
 
-export function Header({
-  showCat,
-  posture,
-  backend,
-}: {
-  showCat: boolean;
+export interface HeaderProps {
+  family: "mykonos" | "terminal";
+  title: string;
   posture: Posture;
+  showCat: boolean;
   backend: BackendStatus;
-}) {
+  pendingCount: number;
+  theme: Theme;
+  onThemeChange: (theme: Theme) => void;
+  sessionsOpen: boolean;
+  onToggleSessions: () => void;
+}
+
+function SessionsToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
-    <div className="flex flex-none items-center justify-between gap-3 border-b-2 border-chrome px-4 py-3">
-      <div className="flex min-w-0 items-center gap-2">
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="min-h-11 flex-none rounded-full px-2 text-sm text-accent sm:px-3 md:hidden"
+    >
+      Sessions
+    </button>
+  );
+}
+
+export function Header(props: HeaderProps) {
+  return props.family === "terminal" ? <TabBar {...props} /> : <MykonosHeader {...props} />;
+}
+
+function MykonosHeader({ title, posture, showCat, backend, theme, onThemeChange, sessionsOpen, onToggleSessions }: HeaderProps) {
+  const status = statusText(backend);
+  return (
+    <header className="flex flex-none items-center gap-2 px-4 py-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         {showCat && <Cat posture={posture} size="medallion" />}
-        <h1 className="truncate text-xl font-bold text-ink">Personal Assistant</h1>
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-semibold text-ink">{title}</h1>
+          {showCat && <p className="text-xs text-muted">{posture.toLowerCase()}</p>}
+        </div>
       </div>
-      <BackendPlate status={backend} />
-    </div>
+      {status && (
+        <span className="flex-none rounded-full bg-status px-3 py-1 text-sm font-medium text-accent">{status}</span>
+      )}
+      <SessionsToggle open={sessionsOpen} onToggle={onToggleSessions} />
+      <ThemeControl theme={theme} onChange={onThemeChange} />
+    </header>
+  );
+}
+
+function TabBar({ title, backend, pendingCount, theme, onThemeChange, sessionsOpen, onToggleSessions }: HeaderProps) {
+  const state =
+    backend.kind === "unreachable" ? "unreachable" : backend.kind === "reachable" ? `reachable ${backend.at}` : undefined;
+  return (
+    <header className="flex flex-none items-stretch gap-1 bg-crust text-sm sm:gap-2 sm:pr-2">
+      <h1 className="m-0 min-w-0 truncate border-t-2 border-accent bg-page px-3 py-2.5 text-sm font-normal text-ink">
+        <span className="hidden text-muted sm:inline">1:&nbsp;</span>
+        {title}
+      </h1>
+      <div className="flex shrink-0 grow items-center justify-end gap-3 whitespace-nowrap text-muted">
+        {state && (
+          <span>
+            <span className="hidden sm:inline">backend is </span>
+            {state}
+          </span>
+        )}
+        {pendingCount > 0 && (
+          <span className="text-pending">
+            {pendingCount}
+            <span className="hidden sm:inline"> pending</span>
+          </span>
+        )}
+      </div>
+      <SessionsToggle open={sessionsOpen} onToggle={onToggleSessions} />
+      <ThemeControl theme={theme} onChange={onThemeChange} />
+    </header>
   );
 }
