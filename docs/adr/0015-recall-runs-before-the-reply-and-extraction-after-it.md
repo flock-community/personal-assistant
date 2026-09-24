@@ -36,6 +36,8 @@ For each batch of Messages from the user, the backend runs three steps in this o
 
 - **Provenance.** An `inferred` Fact may only Supersede an `inferred` Fact. A conclusion of the assistant never closes what the user said.
 - **Thread summaries.** Part 3 shows the Thread summary of each matching Thread. Consolidation writes Thread summaries. Until Consolidation exists, part 3 shows the Thread name only.
+- **Lexicon.** Part 3 shows the Lexicon of the Thread of the last Extraction only. The Lexicon decides how words resolve in the current conversation, and the part 3 cap is small.
+- **No duplicates.** Recall leaves out the Facts that part 2 (Preferences) and part 3 (Lexicon) already show.
 - **Balance.** The part 3 and part 4 caps and a minimum score set how much of each enters the prompt. All three are configuration.
 - **Window first.** The start of part 5 depends on the caps and the size of part 7, not on what Recall returns. The backend computes the part 5 turns before Recall, and Context Assembly uses the same turns.
 - **Weight.** Every word of the search counts the same, whatever Message it comes from. When recorded Sessions show older turns crowding out the current batch, weight by recency.
