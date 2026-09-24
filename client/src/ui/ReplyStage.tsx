@@ -1,7 +1,18 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CatRig } from "./CatRig";
-import { CatRun, CELL, FUR, FUR_LIGHT, KEYLINE } from "./CatSprites";
+import {
+  CatRun,
+  CatTurn,
+  CELL,
+  FUR,
+  FUR_LIGHT,
+  KEYLINE,
+  TURN_AROUND,
+  TURN_LEFT,
+  TURN_RIGHT,
+  type SpriteSheet,
+} from "./CatSprites";
 import { PHASE_MS, type Phase } from "./choreography";
 import { Windmill } from "./Mykonos";
 
@@ -13,17 +24,39 @@ export const RING = 36;
 
 type StagePhase = Exclude<Phase, "home">;
 
-/** Which drawing the strip shows in each phase. `leaving` draws nothing here: the drop overlay has the cat. */
-const DRAWING: Record<StagePhase, "rig" | "run" | "none"> = {
-  leaving: "none",
-  landing: "rig",
-  "running-out": "run",
-  arriving: "run",
-  watching: "rig",
-  "running-back": "run",
-  readying: "rig",
-  entering: "rig",
-};
+type Turn = { sheet: SpriteSheet; reverse?: boolean };
+type Drawing = "rig" | "run" | Turn;
+
+/**
+ * What the strip draws in each phase, in order. A phase with two drawings
+ * hands over from the first to the second when the turn between them ends
+ * (app.css, [data-slot]): the cat never changes view without the frames in
+ * between. `from` is the phase before, for the one case it matters: a reply
+ * so quick the cat turns back mid-run, round through its back view, without
+ * sitting down first.
+ */
+function drawings(phase: StagePhase, from: StagePhase | undefined): Drawing[] {
+  switch (phase) {
+    case "leaving":
+      return [];
+    case "running-out":
+      return [{ sheet: TURN_RIGHT }, "run"];
+    case "arriving":
+      return ["run", { sheet: TURN_RIGHT, reverse: true }];
+    case "running-back":
+      return [from === "running-out" ? { sheet: TURN_AROUND } : { sheet: TURN_LEFT }, "run"];
+    case "readying":
+      return [{ sheet: TURN_LEFT, reverse: true }, "rig"];
+    default:
+      return ["rig"];
+  }
+}
+
+function draw(drawing: Drawing): ReactNode {
+  if (drawing === "rig") return <CatRig />;
+  if (drawing === "run") return <CatRun />;
+  return <CatTurn sheet={drawing.sheet} reverse={drawing.reverse} />;
+}
 
 // The timers in useReplyChoreography and the keyframes in app.css read the
 // same table, through these properties.
@@ -87,9 +120,9 @@ function DropOverlay() {
  * Down: seen from behind, the cat pokes its paws out of the medallion it
  * left (the previous reply's, or the header's when that one is off screen),
  * scrabbles, slides out long and limp, drops, rights itself, and lands in a
- * jiggling blob. Then it turns side-on and runs. The windmill looms in from
+ * jiggling blob. Then it stands and turns side-on, and runs. The windmill looms in from
  * the right while the camera pulls back; the cat sits with its back to us,
- * wagging its tail at the sails. Up: it runs back, turns its back again,
+ * wagging its tail at the sails. Up: it turns and runs back, turns its back again,
  * looks up at the new ring, crouches, wiggles, and pounces in, so the
  * revealed reply's medallion is where it landed.
  *
@@ -97,16 +130,33 @@ function DropOverlay() {
  * only: the text equivalent is the status text in ReplyIndicator.
  */
 export function ReplyStage({ phase }: { phase: StagePhase }) {
-  const drawing = DRAWING[phase];
+  // The phase before this one (adjusted during render, React's pattern for
+  // state derived from a changing prop).
+  const [track, setTrack] = useState<{ phase: StagePhase; from?: StagePhase }>({ phase });
+  if (track.phase !== phase) setTrack({ phase, from: track.phase });
+  const list = drawings(phase, track.phase !== phase ? track.phase : track.from);
+  const turn = list.find((drawing): drawing is Turn => typeof drawing === "object");
+  const style = { ...DURATIONS, "--turn-ms": `${turn?.sheet.cycleMs ?? 0}ms` } as CSSProperties;
   return (
-    <div data-reply-stage data-phase={phase} aria-hidden="true" className="reply-stage relative h-24 w-full" style={DURATIONS}>
+    <div data-reply-stage data-phase={phase} aria-hidden="true" className="reply-stage relative h-24 w-full" style={style}>
       <span className="ring absolute top-0 left-0 h-9 w-9 rounded-full border-2 border-accent bg-page" />
       <div className="world absolute inset-0">
         <div className="windmill-slot absolute left-0">
           <Windmill className="h-36 w-36" />
         </div>
         <div className="cat absolute bottom-0 left-0">
-          <div className="pose">{drawing === "rig" ? <CatRig /> : drawing === "run" ? <CatRun /> : null}</div>
+          <div className="pose relative" style={{ width: CELL.width, height: CELL.height }}>
+            {list.map((drawing, i) => (
+              <div
+                // The run and the rig carry on across phases; a turn is new each time.
+                key={typeof drawing === "string" ? drawing : `turn-${phase}`}
+                className="absolute inset-0"
+                data-slot={list.length > 1 ? (i === 0 ? "first" : "then") : undefined}
+              >
+                {draw(drawing)}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
       {phase === "leaving" && <DropOverlay />}
