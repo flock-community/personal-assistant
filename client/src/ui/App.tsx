@@ -257,9 +257,9 @@ export function App() {
               // rectangle over the plaster. Multiplying puts the shadow on
               // the wall and the ground back to nothing, where keying the
               // near-white out would take the shadow with it.
-              className="pointer-events-none absolute top-0 right-0 z-10 h-auto w-[30%] max-w-44 mix-blend-multiply"
+              className="pointer-events-none absolute top-0 right-0 z-10 h-auto w-[40%] max-w-60 mix-blend-multiply"
               width={597}
-              height={520}
+              height={660}
             />
           ) : (
             <>
