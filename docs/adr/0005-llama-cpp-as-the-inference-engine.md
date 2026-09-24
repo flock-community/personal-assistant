@@ -6,6 +6,7 @@
 - We want mixture-of-experts models. They run well only when we control where the expert tensors go.
 - The write path turns model output into facts. It needs output that always matches a JSON schema.
 - The main development machine is a Mac with Apple Silicon.
+- Note (2026-09-24): a Linux desktop with an NVIDIA GPU is a second deployment target. It runs llama.cpp with CUDA (PER-37).
 
 ## Decision
 
