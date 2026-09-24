@@ -47,6 +47,7 @@ class SessionApiTest : FunSpec() {
             val session = awaitMessages(body["sessionId"].asString(), 3)
             session["openedAt"].asString() shouldBe "2026-09-23T06:00:00Z"
             session["messages"].values().map { it["text"].asString() } shouldContainExactly listOf("one", "two", STUB_REPLY)
+            session["messages"].values().map { it["role"].asString() } shouldContainExactly listOf("USER", "USER", "ASSISTANT")
             session["messages"][2]["answers"].strings() shouldContainExactly listOf(first, second)
             omlxRequests.last()["messages"].values().map { it["role"].asString() to it["content"].asString() } shouldContainExactly
                 listOf("user" to "one", "user" to "two")
@@ -109,7 +110,7 @@ class SessionApiTest : FunSpec() {
     private fun JsonNode.strings(): List<String> = values().map { it.asString() }
 
     private fun message(id: String, authoredAt: String, text: String) =
-        """{"messageId":"$id","authoredAt":"$authoredAt","text":"$text"}"""
+        """{"role":"USER","messageId":"$id","authoredAt":"$authoredAt","text":"$text"}"""
 
     private fun sendMessages(sessionId: String?, clientGroupRef: String?, vararg messages: String) =
         """{"sessionId":$sessionId,"clientGroupRef":$clientGroupRef,"messages":[${messages.joinToString(",")}]}"""

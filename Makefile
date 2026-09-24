@@ -41,7 +41,7 @@ VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VER
 PRESENT_NAMES = { find "$(MODEL_DIR)" -maxdepth 2 -name config.json 2>/dev/null || true; } \
                 | sed 's|/config.json$$||' | xargs -n1 basename 2>/dev/null | sort -u
 
-.PHONY: help setup deps check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean
+.PHONY: help setup deps check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup (oMLX)"
@@ -145,6 +145,13 @@ run:
 	@echo "make run needs MODEL=<name> -- use 'make serve' instead."; exit 1
 
 endif
+
+dev: ## Run the backend (:8080) and the client (:5173); run make serve first
+	@trap 'kill 0' EXIT; \
+	(make serve) & \
+	(cd server && ./gradlew bootRun) & \
+	(cd client && npm run dev) & \
+	wait
 
 forget-model: ## Forget the stored model choice
 	@rm -f $(CHOICE_FILE)

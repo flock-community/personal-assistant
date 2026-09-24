@@ -106,5 +106,7 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     systemProperty("personal-assistant.sqlite-vec-path", sqliteVecFile?.absolutePath ?: "")
     systemProperty("personal-assistant.db-path", layout.buildDirectory.file("personal-assistant.sqlite").get().asFile.absolutePath)
+    // The model 'make serve' chose. oMLX serves every model on disk; the request names one.
+    file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
     doFirst { requireSqliteVec() }
 }

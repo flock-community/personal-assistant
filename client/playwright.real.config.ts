@@ -1,0 +1,24 @@
+import { defineConfig } from "@playwright/test";
+
+// Runs the whole stack: Vite proxying to the Kotlin backend, which calls a stub oMLX.
+export default defineConfig({
+  testDir: "e2e-real",
+  use: { baseURL: "http://localhost:5198" },
+  webServer: [
+    { command: "node e2e-real/stub-omlx.mjs", port: 18000, reuseExistingServer: false },
+    {
+      command:
+        "rm -f build/e2e.sqlite* && ./gradlew bootRun --args='--server.port=18080 --omlx.base-url=http://127.0.0.1:18000 --omlx.model=stub --personal-assistant.db-path=build/e2e.sqlite'",
+      cwd: "../server",
+      port: 18080,
+      timeout: 180_000,
+      reuseExistingServer: false,
+    },
+    {
+      command: "npx vite --port 5198 --strictPort",
+      env: { BACKEND_URL: "http://localhost:18080" },
+      url: "http://localhost:5198",
+      reuseExistingServer: false,
+    },
+  ],
+});

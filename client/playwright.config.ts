@@ -9,6 +9,7 @@ export default defineConfig({
   webServer: {
     command: "npx vite --port 5199 --strictPort",
     url: "http://localhost:5199",
+    env: { FAKE_BACKEND: "1" },
     reuseExistingServer: false,
   },
 });
