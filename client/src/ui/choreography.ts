@@ -36,9 +36,9 @@ export const PHASE_MS = {
   leaving: 2000,
   landing: 700,
   "running-out": 1000,
-  arriving: 800,
+  arriving: 1000,
   "running-back": 1200,
-  readying: 1300,
+  readying: 1700,
   entering: 500,
 } as const satisfies Record<TimedPhase, number>;
 

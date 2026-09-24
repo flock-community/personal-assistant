@@ -336,25 +336,50 @@ body {
   transform-origin: 50% 100%;
 }
 
-/* The cartoon turn, half at a time. */
-@keyframes turn-away {
-  0%,
-  86% {
-    scale: 1 1;
-  }
-  100% {
-    scale: 0.06 1;
+/*
+ * A turn steps once through its drawn frames (CatSprites.tsx) and holds the
+ * last. With jump-none, steps(frames) is one plateau per frame, from the
+ * first cell to the last (--steps cells along). --turn-ms (ReplyStage) is
+ * the turn's length; --turn-delay holds its first frame until it starts.
+ */
+@keyframes turn-steps {
+  to {
+    background-position-x: calc(-1 * var(--cell-w) * var(--steps));
   }
 }
 
-@keyframes turn-back {
-  from {
-    scale: 0.06 1;
-    animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
-  }
+.cat-turn {
+  animation: turn-steps var(--turn-ms) steps(var(--frames), jump-none) var(--turn-delay, 0ms) both;
+}
+
+.cat-turn[data-reverse] {
+  animation-direction: reverse;
+}
+
+/*
+ * Two drawings in one phase hand over when the turn between them ends (or,
+ * when the turn comes second, when it begins): the last frame of one is the
+ * first of the other, so the swap does not show.
+ */
+@keyframes vanish {
   to {
-    scale: 1 1;
+    visibility: hidden;
   }
+}
+
+@keyframes appear {
+  to {
+    visibility: visible;
+  }
+}
+
+[data-slot="first"] {
+  animation: vanish 0s var(--handover, var(--turn-ms)) forwards;
+}
+
+[data-slot="then"] {
+  visibility: hidden;
+  animation: appear 0s var(--handover, var(--turn-ms)) forwards;
 }
 
 /* ---- Down: out of the medallion ------------------------------------------ */
@@ -644,7 +669,7 @@ body {
   visibility: hidden;
 }
 
-/* ---- Touchdown: a soft blob, then the turn to run ------------------------ */
+/* ---- Touchdown: a soft blob ---------------------------------------------- */
 
 [data-phase="landing"] .cat {
   translate: var(--x-land) 0;
@@ -677,11 +702,8 @@ body {
     scale: 0.98 1.02;
   }
   76%,
-  88% {
-    scale: 1 1;
-  }
   100% {
-    scale: 0.06 1;
+    scale: 1 1;
   }
 }
 
@@ -713,20 +735,19 @@ body {
   }
 }
 
+/* It stands and turns where it landed, then runs. */
 [data-phase="running-out"] .cat {
-  animation: cat-run-out var(--run-out-ms) linear both;
+  animation: cat-run-out calc(var(--run-out-ms) - var(--turn-ms)) linear var(--turn-ms) both;
 }
 
-[data-phase="running-out"] .pose {
-  animation: turn-back 160ms both;
-}
-
+/* It runs to a stop, then turns its back to us where it stopped. */
 [data-phase="arriving"] .cat {
-  animation: cat-arrive var(--arrive-ms) cubic-bezier(0.3, 0.6, 0.5, 1) both;
+  animation: cat-arrive calc(var(--arrive-ms) - var(--turn-ms)) cubic-bezier(0.3, 0.6, 0.5, 1) both;
 }
 
 [data-phase="arriving"] .pose {
-  animation: turn-away var(--arrive-ms) both;
+  --handover: calc(var(--arrive-ms) - var(--turn-ms));
+  --turn-delay: var(--handover);
 }
 
 /* The camera pulls back: the world shrinks about the ground line. */
@@ -785,17 +806,13 @@ body {
   scale: 1;
 }
 
-@keyframes settle {
+/* The turn ends seated; the body settles onto its haunches. */
+@keyframes sit {
   from {
-    scale: 0.06 1;
-    animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
+    scale: 1 1;
   }
-  30% {
-    scale: 1.12 0.86;
-    animation-timing-function: ease-in-out;
-  }
-  60% {
-    scale: 0.96 1.05;
+  40% {
+    scale: 1.05 0.95;
   }
   to {
     scale: 1 1;
@@ -823,12 +840,10 @@ body {
   }
 }
 
-[data-phase="watching"] .pose {
-  animation: settle 520ms both;
-}
-
 [data-phase="watching"] .rig-body {
-  animation: breathe 2.8s ease-in-out 520ms infinite;
+  animation:
+    sit 300ms ease-out,
+    breathe 2.8s ease-in-out 300ms infinite;
 }
 
 [data-phase="watching"] .rig-tail {
@@ -853,18 +868,14 @@ body {
   }
 }
 
+/* It turns to face home where it sat, then runs. */
 [data-phase="running-back"] .cat {
-  animation: cat-run-back var(--run-back-ms) cubic-bezier(0.4, 0, 0.6, 1) both;
+  animation: cat-run-back calc(var(--run-back-ms) - var(--turn-ms)) cubic-bezier(0.4, 0, 0.6, 1) var(--turn-ms)
+    both;
 }
 
-[data-phase="running-back"] .pose {
-  animation:
-    turn-back 160ms both,
-    turn-away var(--run-back-ms) both;
-}
-
-/* The trip home faces left: the same frames, mirrored. */
-[data-phase="running-back"] .cat-sprite {
+/* The run home faces left: the same frames, mirrored. The turn sheets are drawn facing left already. */
+[data-phase="running-back"] .cat-run {
   scale: -1 1;
 }
 
@@ -875,17 +886,6 @@ body {
 [data-phase="readying"] .cat {
   translate: var(--x-ready) 0;
   scale: 1;
-}
-
-@keyframes ready-pose {
-  from {
-    scale: 0.06 1;
-    animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
-  }
-  10%,
-  100% {
-    scale: 1 1;
-  }
 }
 
 @keyframes ready-head {
@@ -967,20 +967,21 @@ body {
   }
 }
 
-[data-phase="readying"] .pose {
-  animation: ready-pose var(--ready-ms) both;
+/* The rig takes over once the turn has brought its back round to us. */
+[data-phase="readying"] .rig {
+  --ready-rig-ms: calc(var(--ready-ms) - var(--turn-ms));
 }
 
 [data-phase="readying"] .rig-head {
-  animation: ready-head var(--ready-ms) both;
+  animation: ready-head var(--ready-rig-ms) var(--turn-ms) both;
 }
 
 [data-phase="readying"] .rig-body {
-  animation: ready-body var(--ready-ms) both;
+  animation: ready-body var(--ready-rig-ms) var(--turn-ms) both;
 }
 
 [data-phase="readying"] .rig-tail {
-  animation: ready-tail var(--ready-ms) ease-in-out both;
+  animation: ready-tail var(--ready-rig-ms) ease-in-out var(--turn-ms) both;
 }
 
 /*
