@@ -129,7 +129,7 @@ export function StrayCat({ className = "" }: { className?: string }) {
 }
 
 const SAIL_COUNT = 12;
-const SAIL_RADIUS = 24;
+const SAIL_RADIUS = 28;
 const SAIL_ANGLES = Array.from({ length: SAIL_COUNT }, (_, i) => (360 / SAIL_COUNT) * i);
 // The rope that ties the spoke tips together, as a closed polygon around the hub.
 const RIM = SAIL_ANGLES.map((angle) => {
@@ -139,8 +139,9 @@ const RIM = SAIL_ANGLES.map((angle) => {
 
 /**
  * A Mykonos windmill: whitewashed tower, thatched cap, and a wheel of twelve
- * triangular canvas sails tied to a rope rim. The wheel turns while the
- * assistant replies. Under reduced motion it stands still.
+ * thin spokes on a rope rim, each with a small canvas sail reefed at its tip.
+ * The wheel turns in gusts while the assistant replies. Under reduced motion
+ * it stands still.
  */
 export function Windmill({ className = "" }: { className?: string }) {
   const keyline = "var(--color-cat-keyline)";
@@ -149,20 +150,20 @@ export function Windmill({ className = "" }: { className?: string }) {
   return (
     <svg viewBox="0 0 64 64" aria-hidden="true" className={className}>
       <g stroke={keyline} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round">
-        <path d="M17,63 L19,32 L45,32 L47,63 Z" fill="#ffffff" />
-        <path d="M37,32 L45,32 L47,63 L39,63 Z" fill="#e6e1d8" stroke="none" />
-        <path d="M17,63 L19,32 L45,32 L47,63 Z" fill="none" />
+        <path d="M11,63 L13,33 L37,33 L39,63 Z" fill="#ffffff" />
+        <path d="M31,33 L37,33 L39,63 L33,63 Z" fill="#e6e1d8" stroke="none" />
+        <path d="M11,63 L13,33 L37,33 L39,63 Z" fill="none" />
         <path
-          d="M13,35 C13,18 51,18 51,35 L47,33 L44,37 L40,33 L36,37 L32,33 L28,37 L24,33 L20,37 L17,33 Z"
+          d="M8,36 C8,21 42,21 42,36 Q40,38 38,35 Q35,39 32,35 Q29,39 26,35 Q23,39 20,35 Q17,39 14,35 Q11,39 8,36 Z"
           fill="#9c6b3f"
         />
-        <g transform="translate(32 26)">
+        <g transform="translate(34 29)">
           <g className="windmill-sails">
-            <polygon points={RIM} fill="none" stroke={wood} strokeWidth="0.75" />
+            <polygon points={RIM} fill="none" stroke={wood} strokeWidth="0.5" />
             {SAIL_ANGLES.map((angle) => (
               <g key={angle} transform={`rotate(${angle})`}>
                 <line x1="0" y1="0" x2="0" y2={-SAIL_RADIUS} stroke={wood} strokeWidth="0.9" />
-                <path d="M0,-9 L0,-23 L10,-19 Q4,-16 0,-9 Z" fill={canvas} strokeWidth="0.6" />
+                <path d="M0,-27 L0,-18 Q4,-21 7,-25 Z" fill={canvas} strokeWidth="0.6" />
               </g>
             ))}
             <circle r="2.5" fill={keyline} />
