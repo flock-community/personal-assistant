@@ -48,11 +48,11 @@ function run(machine: Machine, steps: Signals[]): Phase[] {
 describe("PHASE_MS", () => {
   it("times exactly the phases that are not home or watching", () => {
     expect(Object.keys(PHASE_MS).sort()).toEqual(
-      ["leaving", "landing", "running-out", "arriving", "running-back", "entering"].sort(),
+      ["leaving", "landing", "running-out", "arriving", "running-back", "readying", "entering"].sort(),
     );
     expect(phaseDuration("home")).toBeUndefined();
     expect(phaseDuration("watching")).toBeUndefined();
-    expect(phaseDuration("leaving")).toBe(1100);
+    expect(phaseDuration("leaving")).toBe(2000);
   });
 });
 
@@ -110,15 +110,15 @@ describe("watching", () => {
 });
 
 describe("the return trip", () => {
-  it("runs back, leaps into the ring, and is home with nothing remembered", () => {
+  it("runs back, readies itself, pounces into the ring, and is home with nothing remembered", () => {
     const back: Machine = { phase: "running-back", seen: new Set(["a0"]) };
-    const phases = run(back, [answered, answered]);
-    expect(phases).toEqual(["entering", "home"]);
+    const phases = run(back, [answered, answered, answered]);
+    expect(phases).toEqual(["readying", "entering", "home"]);
     expect(onTimeout({ phase: "entering", seen: new Set(["a0"]) }, answered)).toEqual(AT_HOME);
   });
 
   it("ignores signals until the timed phase ends", () => {
-    for (const phase of ["leaving", "landing", "running-out", "arriving", "running-back", "entering"] as const) {
+    for (const phase of ["leaving", "landing", "running-out", "arriving", "running-back", "readying", "entering"] as const) {
       const machine: Machine = { phase, seen: new Set() };
       expect(onSignals(machine, answered, [])).toBe(machine);
       expect(onSignals(machine, waiting, [])).toBe(machine);

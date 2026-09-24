@@ -113,7 +113,8 @@ const PLATE_LEFT = 64;
 /**
  * The header and reply medallion: the same cat's head, in profile. `empty`
  * leaves the ring without its cat while the reply choreography has the cat
- * out on the strip (ReplyStage.tsx reads the ring's position from the
+ * out on the strip; the portrait ducks down out of the frame as the cat
+ * starts to climb out (ReplyStage.tsx reads the ring's position from the
  * data attributes to start the cat's fall from it).
  */
 export function CatMedallion({ posture, empty = false }: { posture: Posture; empty?: boolean }) {
@@ -126,7 +127,7 @@ export function CatMedallion({ posture, empty = false }: { posture: Posture; emp
       <img
         src="/scene/medallion.png"
         alt={`Assistant, ${posture.toLowerCase()}`}
-        className={`h-full w-full object-cover ${empty ? "invisible" : ""}`}
+        className={`h-full w-full object-cover ${empty ? "medallion-duck" : ""}`}
         width={260}
         height={260}
       />

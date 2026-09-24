@@ -168,3 +168,18 @@ test("the reply shows the facts it recalled behind an info dot", async ({ page }
   await dot.click();
   await expect(page.getByText("The user works at Akme.")).toBeHidden();
 });
+
+test("sending from far up the transcript scrolls down to the new message and the cat", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto("/");
+  await page.waitForFunction(() => "__seedLongSession" in window);
+  await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
+  await page.getByRole("main").evaluate((main) => main.scrollTo(0, 0));
+  await expect(page.getByText("Dev seed message 1,")).toBeInViewport();
+
+  await replyDelay(page, 6000);
+  await send(page, "back down here");
+
+  await expect(page.getByText("back down here")).toBeInViewport();
+  await expect(page.locator("[data-reply-stage]")).toBeInViewport();
+});

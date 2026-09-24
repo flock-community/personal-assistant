@@ -26,18 +26,20 @@ export type Phase =
   | "arriving"
   | "watching"
   | "running-back"
+  | "readying"
   | "entering";
 
 /** Phases that end on a timer. `home` and `watching` end on a signal. */
 export type TimedPhase = Exclude<Phase, "home" | "watching">;
 
 export const PHASE_MS = {
-  leaving: 1100,
-  landing: 450,
+  leaving: 2000,
+  landing: 700,
   "running-out": 1000,
   arriving: 800,
   "running-back": 1200,
-  entering: 400,
+  readying: 1300,
+  entering: 500,
 } as const satisfies Record<TimedPhase, number>;
 
 export function phaseDuration(phase: Phase): number | undefined {
@@ -98,6 +100,8 @@ export function onTimeout(machine: Machine, signals: Signals): Machine {
     case "arriving":
       return { ...machine, phase: stillWaiting(signals) ? "watching" : "running-back" };
     case "running-back":
+      return { ...machine, phase: "readying" };
+    case "readying":
       return { ...machine, phase: "entering" };
     case "entering":
       return AT_HOME;
