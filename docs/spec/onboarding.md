@@ -18,11 +18,11 @@ Labels: the content and the flow are **foundation**. The trigger is **throwaway*
 
 ## Trigger
 
-Onboarding runs in the first Session that the user opens in the client, when no Onboarding Session has run yet. It does not run again.
+The user starts Onboarding: a "Start onboarding" control in the client opens an Onboarding Session. Nothing starts it on its own, and the user can start it again.
 
-A capture that arrives before Onboarding has run (slice 2) gets an ordinary reply. Onboarding still runs in the first Session the user opens.
+A capture that arrives before the user has started Onboarding (slice 2) gets an ordinary reply.
 
-A product with more than one user needs an explicit per-user flag. That replaces this trigger.
+A product with more than one user decides per user whether to offer the control. That replaces this trigger.
 
 ## What the assistant learns
 
@@ -49,7 +49,7 @@ The asked items are the **must-haves**. While one is missing, it is an open ques
 4. **Read-back.** When the must-haves are covered, the assistant lists the Statements it extracted and asks the user to correct anything it got wrong.
 5. **Close.** The assistant suggests stopping. The user closes the Session (ADR 0011).
 
-**Length.** Soft target: about 8 user Messages or 15 minutes. After that the assistant opens no new topics, but it follows the user if the user continues. Both numbers are configuration values.
+**Length.** Soft target: about 8 user Messages or 15 minutes. After that the assistant opens no new topics, but it follows the user if the user continues. Both numbers are configuration values (`onboarding.user-messages`, `onboarding.minutes`), filled into the instructions with the Session's start time.
 
 ## Opening Message (draft)
 
@@ -83,7 +83,7 @@ Added to the System Framing for the Onboarding Session only.
 >
 > When the must-haves are covered, show the user the statements you recorded, as a list, and ask them to correct any that are wrong, such as a misheard name. Do not summarise and do not add anything that is not in the statements.
 >
-> Keep the session short. After about 8 user messages, open no new topics. Once the must-haves are covered and the user has seen the list, suggest stopping here and continuing next time.
+> This session started at {started}. Keep it short. After about {user messages} user messages or {minutes} minutes, open no new topics. Once the must-haves are covered and the user has seen the list, suggest stopping here and continuing next time.
 
 ## System Framing (draft)
 

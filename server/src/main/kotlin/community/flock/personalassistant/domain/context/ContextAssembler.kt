@@ -3,7 +3,6 @@ package community.flock.personalassistant.domain.context
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.UserMessage
-import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
@@ -82,16 +81,6 @@ object ContextAssembler {
 
         return Context(system, part5 + first + part7.drop(1))
     }
-
-    /** Part 1 until PER-41 loads the System Framing from resources. */
-    fun framing(today: Instant) = "$FRAMING\n\nToday is ${DAY.format(today)}."
-
-    private val FRAMING =
-        """
-        You are a sparring partner. Question the user, push back, and help them reach their own conclusion.
-        Facts the user stated earlier are what the user said then. They can be out of date. Use them where they help.
-        When you use one, name it once with its date, so the user can correct it.
-        """.trimIndent()
 
     private fun record(fact: Fact) = "${DAY.format(fact.validFrom)} · ${fact.provenance.name.lowercase()} · ${fact.statement}"
 

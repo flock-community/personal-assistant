@@ -15,6 +15,7 @@ export function SessionsPanel({
   onCloseSession,
   onToggleNotebook,
   notebookOpen,
+  onStartOnboarding,
   className = "",
 }: {
   title: string;
@@ -22,6 +23,7 @@ export function SessionsPanel({
   onCloseSession?: () => void;
   onToggleNotebook: () => void;
   notebookOpen: boolean;
+  onStartOnboarding: () => void;
   persistence: PersistenceState;
   pendingCount: number;
   theme: Theme;
@@ -50,6 +52,13 @@ export function SessionsPanel({
         </button>
       </div>
       <p className="m-0 text-muted">Earlier sessions are in the Notebook.</p>
+      <button
+        type="button"
+        onClick={onStartOnboarding}
+        className="rounded-md border border-line bg-page px-3 py-2 text-left text-ink hover:bg-status"
+      >
+        Start onboarding
+      </button>
       <dl className="m-0 mt-auto grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-muted">
         <dt>Storage</dt>
         <dd className="m-0 text-ink">{persistence === "granted" ? "Persisted" : "Not persisted"}</dd>

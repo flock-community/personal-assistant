@@ -12,7 +12,6 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldEndWith
 import java.time.Instant
 
 class ContextAssemblerTest : FunSpec({
@@ -68,10 +67,6 @@ class ContextAssemblerTest : FunSpec({
     }
 
     context("parts 1 to 4 form the system text") {
-        test("the framing ends with today's date") {
-            ContextAssembler.framing(Instant.parse("2026-09-23T08:00:00Z")) shouldEndWith "\n\nToday is 2026-09-23."
-        }
-
         test("with only framing, the system text is the framing") {
             assemble(framing = "Be direct.").system shouldBe "Be direct."
         }

@@ -102,5 +102,5 @@ test("the Sessions view shows the current session and says earlier ones are not 
 
   const sessions = page.getByRole("navigation", { name: "Sessions" }).last();
   await expect(sessions.getByText(/^Session \d\d:\d\d$/)).toBeVisible();
-  await expect(sessions.getByText("Listing them here is not built yet.", { exact: false })).toBeVisible();
+  await expect(sessions.getByText("Earlier sessions are in the Notebook.", { exact: false })).toBeVisible();
 });

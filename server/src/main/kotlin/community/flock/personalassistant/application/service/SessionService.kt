@@ -8,9 +8,11 @@ import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
+import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.notebook.SessionLog
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -24,6 +26,14 @@ class SessionService(
 ) {
     fun get(id: SessionId): Session? = sessions.find(id)
 
+    /** The user opens a Session. An Onboarding Session starts with the opening Message. */
+    fun open(onboarding: Boolean): Session {
+        val id = sessions.open(Session(SessionId.mint(), Instant.now(), null, emptyList()))
+        if (onboarding) sessions.append(id, listOf(AssistantMessage(MessageId.mint(), Instant.now(), OPENING_MESSAGE, emptyList())))
+        log.debug("opened session={} onboarding={}", id.value, onboarding)
+        return checkNotNull(sessions.find(id))
+    }
+
     /** The Facts that the replies of the session were given. An erased Fact is absent. */
     fun recalledFacts(session: Session): Map<FactId, Fact> =
         session.messages.filterIsInstance<AssistantMessage>().flatMap { it.recalled }.distinct()
@@ -36,6 +46,12 @@ class SessionService(
         if (sessions.find(sessionId)?.isClosed == true) return SendMessagesResult.ClosedSession(sessionId)
 
         val new = sessions.append(sessionId, command.messages)
+        log.debug(
+            "received batch session={} messageIds={} new={}",
+            sessionId.value,
+            command.messages.map { it.id.value },
+            new.size,
+        )
         if (new.isNotEmpty()) replyService.replyTo(sessionId, new)
 
         return SendMessagesResult.Accepted(sessionId, command.messages.map { it.id })
@@ -56,5 +72,16 @@ class SessionService(
     private fun open(command: SendMessagesCommand): SessionId {
         val openedAt = (command.messages.map { it.authoredAt } + Instant.now()).min()
         return sessions.open(Session(SessionId.mint(), openedAt, command.clientGroupRef, emptyList()))
+    }
+
+    companion object {
+        // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
+        private val log = LoggerFactory.getLogger(SessionService::class.java)
+
+        /** Fixed text, no model writes it (docs/spec/onboarding.md). */
+        val OPENING_MESSAGE: String =
+            checkNotNull(SessionService::class.java.classLoader.getResourceAsStream("framing/opening-message.md")) {
+                "missing resource framing/opening-message.md"
+            }.bufferedReader().use { it.readText() }.trimEnd()
     }
 }

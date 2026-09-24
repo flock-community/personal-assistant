@@ -32,6 +32,8 @@ test("a capture is stored and answered once", async ({ page }) => {
 });
 
 test("claims no reachability before a request has succeeded", async ({ page }) => {
+  // Asleep before the page opens, or opening the Session on cold open would already be the evidence.
+  await backend(page, "asleep");
   await page.goto("/");
   // A fixed wait for the buffer to open and the listener to attach; the page exposes no ready signal.
   await page.waitForTimeout(1000);
@@ -55,6 +57,8 @@ test("after a reload, shows a leftover capture as pending and sends it", async (
   await backend(page, "asleep");
   await send(page, "left behind");
   await expect(page.getByRole("banner").getByText("Unreachable")).toBeVisible();
+  // Unreachable can come from opening the Session, before the capture is written. Pending proves the write.
+  await expect(page.getByRole("main").getByText("Pending", { exact: true })).toBeVisible();
 
   await backend(page, "reachable");
   await page.reload();

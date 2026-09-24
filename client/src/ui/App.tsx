@@ -23,6 +23,8 @@ export function App() {
   const clientGroupRef = useRef(crypto.randomUUID());
   const sessionIdRef = useRef<SessionId | undefined>(undefined);
   const askedToPersist = useRef(false);
+  // Counts openSession calls, so a late answer to an earlier open cannot replace a newer Session.
+  const openCount = useRef(0);
   const pollHandle = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const [messages, setMessages] = useState<LocalMessage[]>([]);
@@ -56,12 +58,15 @@ export function App() {
 
   // ADR 0010: the queue drains while the app is open, and queued entries
   // render as pending. Captures left by an earlier visit show and leave now.
+  // The user opens a Session first (ADR 0011).
   useEffect(() => {
     let cancelled = false;
     void bufferReady.then(async (buffer) => {
       const leftover = await buffer.pending();
       if (cancelled) return;
       setMessages(leftover.map((capture) => toLocalMessage({ ...capture, role: "user" }, "pending")));
+      await openSession(false);
+      if (cancelled) return;
       void runDrain();
     });
     return () => {
@@ -86,6 +91,33 @@ export function App() {
       viewport.removeEventListener("scroll", update);
     };
   }, []);
+
+  // Unreachable is not an error here: captures then open their own Session through the clientGroupRef.
+  async function openSession(onboarding: boolean) {
+    const ordinal = ++openCount.current;
+    try {
+      const view = await transportRef.current.openSession(onboarding);
+      if (ordinal !== openCount.current) return;
+      setBackend({ kind: "reachable", at: formatClock(new Date()) });
+      sessionIdRef.current ??= view.sessionId;
+      setMessages((current) => mergeServerMessages(current, view.messages));
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else throw error;
+    }
+  }
+
+  // The user's action is the only Onboarding trigger. The Onboarding Session replaces the one on screen;
+  // captures still pending for the old one keep their own sessionId and reach it on the next drain.
+  async function startOnboarding() {
+    stopPolling();
+    sessionIdRef.current = undefined;
+    setMessages([]);
+    setThread(undefined);
+    setNotebook(undefined);
+    await openSession(true);
+    setSessionsOpen(false);
+  }
 
   async function runDrain() {
     const buffer = await bufferReady;
@@ -258,6 +290,7 @@ export function App() {
       onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
       onToggleNotebook={() => void onToggleNotebook()}
       notebookOpen={notebook !== undefined}
+      onStartOnboarding={() => void startOnboarding()}
       className={className}
     />
   );

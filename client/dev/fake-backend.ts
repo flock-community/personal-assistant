@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import type {
   AssistantMessage,
   Message,
+  OpenSessionRequest,
   Problem,
   Session,
   SendMessages,
@@ -144,6 +146,28 @@ export function getSession(store: Store, sessionId: string): GetSessionResult {
   };
 }
 
+// The same resource the Kotlin backend serves, so the fake and the real opening read alike.
+const OPENING_MESSAGE = readFileSync(
+  new URL("../../server/src/main/resources/framing/opening-message.md", import.meta.url),
+  "utf8",
+).trimEnd();
+
+/** The user opens a Session. An Onboarding Session starts with the opening message. */
+export function openSession(store: Store, onboarding: boolean): Session {
+  const session = mintSession(store, new Date().toISOString());
+  if (onboarding) {
+    session.messages.push({
+      role: "ASSISTANT",
+      messageId: crypto.randomUUID(),
+      authoredAt: session.openedAt,
+      text: OPENING_MESSAGE,
+      answers: [],
+      recalled: [],
+    });
+  }
+  return { sessionId: session.sessionId, openedAt: session.openedAt, closedAt: undefined, thread: undefined, messages: session.messages };
+}
+
 export function closeSession(store: Store, sessionId: string): GetSessionResult {
   const session = store.sessions.get(sessionId);
   if (session) session.closedAt ??= new Date().toISOString();
@@ -210,6 +234,14 @@ export function fakeBackend(): Plugin {
     });
   }
 
+  async function handleOpenSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const start = Date.now();
+    const body = JSON.parse(await readBody(req)) as OpenSessionRequest;
+    const session = openSession(store, body.onboarding);
+    sendJson(res, 200, session);
+    log({ method: "POST", path: "/sessions", status: 200, count: session.messages.length, durationMs: Date.now() - start });
+  }
+
   function handleGetSession(res: ServerResponse, sessionId: string): void {
     const start = Date.now();
     const result = getSession(store, sessionId);
@@ -246,7 +278,8 @@ export function fakeBackend(): Plugin {
         const sessionMatch = /^\/sessions\/([^/]+)(\/close)?$/.exec(url);
         const isMessagesRoute = url === "/messages";
         const isNotebookRoute = url === "/notebook";
-        if (!isMessagesRoute && !sessionMatch && !isNotebookRoute) {
+        const isSessionsRoute = url === "/sessions";
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute) {
           next();
           return;
         }
@@ -261,6 +294,10 @@ export function fakeBackend(): Plugin {
 
         if (method === "POST" && isMessagesRoute) {
           void handlePostMessages(req, res);
+          return;
+        }
+        if (method === "POST" && isSessionsRoute) {
+          void handleOpenSession(req, res);
           return;
         }
         if (method === "GET" && isNotebookRoute) {
