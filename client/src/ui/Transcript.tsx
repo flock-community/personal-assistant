@@ -1,3 +1,4 @@
+import { useId, useState } from "react";
 import type { PersistenceState } from "../capture/buffer";
 import type { RecalledFact } from "../capture/port";
 import { CatGlyph, CatMedallion, ColdOpenScene } from "./Cat";
@@ -76,19 +77,29 @@ export function Reply({
     </div>
   );
 
-  const recalled = <Recalled facts={message.recalled ?? []} />;
+  const facts = message.recalled ?? [];
+  const [showRecalled, setShowRecalled] = useState(false);
+  const recalledId = useId();
+  const dot = (
+    <RecalledDot count={facts.length} expanded={showRecalled} controls={recalledId} onToggle={() => setShowRecalled(!showRecalled)} />
+  );
+  const recalled = (className = "") =>
+    facts.length > 0 && <RecalledList id={recalledId} facts={facts} hidden={!showRecalled} className={className} />;
 
   if (family === "terminal") {
     return (
       <div className="flex gap-3 rounded-sm border border-line bg-panel p-3">
         <CatGlyph posture={posture} className="h-10 w-10 flex-none" />
         <div className="min-w-0 flex-1">
-          <p className="m-0 mb-1 text-sm text-muted">
-            <span className="text-accent">assistant</span> {posture.toLowerCase()} {formatClock(message.authoredAt)}
-            {re && ` re ${re}`}
+          <p className="m-0 mb-1 flex items-center gap-1 text-sm text-muted">
+            <span>
+              <span className="text-accent">assistant</span> {posture.toLowerCase()} {formatClock(message.authoredAt)}
+              {re && ` re ${re}`}
+            </span>
+            {dot}
           </p>
+          {recalled("mb-2")}
           <div className="text-ink">{text}</div>
-          {recalled}
         </div>
       </div>
     );
@@ -99,27 +110,58 @@ export function Reply({
       <CatMedallion posture={posture} />
       <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-1">
         <div className="max-w-full rounded-[1.25rem] border-2 border-line bg-panel px-4 py-3 text-ink">{text}</div>
-        {re && <p className="m-0 text-xs text-muted">Re {re}</p>}
-        {recalled}
+        {(re || facts.length > 0) && (
+          <div className="flex items-center gap-1">
+            {re && <p className="m-0 text-xs text-muted">Re {re}</p>}
+            {dot}
+          </div>
+        )}
+        {recalled()}
       </div>
     </div>
   );
 }
 
-/** The earlier Facts the reply was given, as dated records, so the user can see and correct what was used. */
-function Recalled({ facts }: { facts: RecalledFact[] }) {
-  if (facts.length === 0) return null;
+/** Opens the earlier Facts the reply was given. The reply itself does not name them; the user checks them here. */
+function RecalledDot({
+  count,
+  expanded,
+  controls,
+  onToggle,
+}: {
+  count: number;
+  expanded: boolean;
+  controls: string;
+  onToggle: () => void;
+}) {
+  if (count === 0) return null;
   return (
-    <details className="text-xs text-muted">
-      <summary className="cursor-pointer">Used {facts.length} earlier {facts.length === 1 ? "fact" : "facts"}</summary>
-      <ul className="m-0 mt-1 list-none space-y-0.5 p-0">
-        {facts.map((fact) => (
-          <li key={`${fact.validFrom}${fact.statement}`}>
-            <span className="tabular-nums">{fact.validFrom.slice(0, 10)}</span> · {fact.statement}
-          </li>
-        ))}
-      </ul>
-    </details>
+    <button
+      type="button"
+      aria-expanded={expanded}
+      aria-controls={controls}
+      aria-label={`Used ${count} earlier ${count === 1 ? "fact" : "facts"}`}
+      onClick={onToggle}
+      className="inline-flex h-6 w-6 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-accent focus-visible:outline-2 focus-visible:outline-accent"
+    >
+      <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4">
+        <circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <circle cx="8" cy="4.75" r="1" fill="currentColor" />
+        <path d="M8 7v4.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    </button>
+  );
+}
+
+function RecalledList({ id, facts, hidden, className }: { id: string; facts: RecalledFact[]; hidden: boolean; className: string }) {
+  return (
+    <ul id={id} hidden={hidden} aria-label="Earlier facts used" className={`m-0 list-none space-y-0.5 p-0 text-xs text-muted ${className}`}>
+      {facts.map((fact) => (
+        <li key={`${fact.validFrom}${fact.statement}`}>
+          <span className="tabular-nums">{fact.validFrom.slice(0, 10)}</span> · {fact.statement}
+        </li>
+      ))}
+    </ul>
   );
 }
 
