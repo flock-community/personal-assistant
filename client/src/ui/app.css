@@ -256,14 +256,17 @@ body {
  */
 .reply-stage {
   container-type: inline-size;
-  /* Clipped at the sides and the floor, open above for the pounce. */
-  clip-path: inset(-100vh 0 0 0);
+  /* Clipped at the right and the floor, open above for the pounce, and a
+     little open to the left, where the cat lands below a medallion. */
+  clip-path: inset(-100vh 0 0 -48px);
   /* Where the cat drifts to while running, and sits (world px; the world is
      at --far-scale by the time it sits, so it sits left of centre). */
   --x-out: 18cqw;
   --x-stop: 40cqw;
-  /* Where it stops under the ring to ready its pounce. */
-  --x-ready: 8px;
+  /* Where it lands, straight below the medallion it left (App.tsx sets it). */
+  --x-land: 60px;
+  /* Where it stops to ready its pounce: straight below the ring, so it jumps straight up. */
+  --x-ready: calc(var(--ring) / 2 - var(--cell-w) / 2);
   /* The windmill stands to the right of the seated cat, a little further
      back and higher, its wheel's bottom at the cat's ear tips. */
   --x-mill: calc(var(--x-stop) + 36px);
@@ -407,12 +410,74 @@ body {
   clip-path: path(evenodd, "M-4000,18 L4000,18 L4000,4000 L-4000,4000 Z M0,18 A18,18 0 0 0 36,18 Z");
 }
 
+/*
+ * The leap and the hang, shared by the drop (portalled, outside the stage)
+ * and the pounce: at --hang below a ring's centre the cat hangs from the
+ * rim by its front paws, at --hang-scale, its head just under the frame
+ * (CatRig's Leap drawing). --leap-reach is how far the leaping body's hind
+ * paws reach below the seated cat's floor.
+ */
+.reply-stage,
+.cat-drop {
+  --hang-scale: 0.75;
+  --hang: calc(45px * var(--hang-scale));
+  /* How far up from --hang the cat is wholly behind the frame. */
+  --hang-clear: calc(101px * var(--hang-scale));
+  --leap-reach: 31px;
+}
+
+/*
+ * Home again, the camera comes back in only part of the way: the cat stays
+ * smaller (--home-scale), so the leap is long beside the hang, and it hangs
+ * smaller too. The cat scales about its cell's centre, 25px above its
+ * floor; --home-drop keeps its paws on the floor.
+ */
+.reply-stage {
+  --home-scale: 0.72;
+  --home-drop: calc(25px * (1 - var(--home-scale)));
+}
+
+[data-phase="entering"] {
+  --hang-scale: 0.58;
+}
+
+/* A front paw on the rim, over the leg reaching up behind it (CatRig's Leap). */
+.rim-paw {
+  position: absolute;
+  top: calc(var(--ring) - 7px);
+  opacity: 0;
+}
+
+/* Over the leaps' front legs, which are 6.3px either side of centre at full size. */
+.rim-paw {
+  transform-origin: 50% 4.4px;
+  scale: calc(var(--hang-scale) / 0.75);
+}
+
+.rim-l {
+  left: calc(50% - 6px - 6.3px * var(--hang-scale));
+}
+
+.rim-r {
+  left: calc(50% - 6px + 6.3px * var(--hang-scale));
+}
+
 .drop {
   position: absolute;
   left: calc(var(--ring) / 2 - var(--cell-w) / 2);
   top: calc(var(--ring) / 2 - var(--cell-h) / 2);
   transform-origin: 50% 50%;
   animation: cat-drop var(--leave-ms) both;
+}
+
+/* Throughout the drop the cat is the leaping body. */
+.drop .rig-body,
+.drop .rig-tail {
+  opacity: 0;
+}
+
+.drop .rig-leap {
+  opacity: 1;
 }
 
 /* The portrait in the medallion ducks down out of its frame first. */
@@ -430,238 +495,149 @@ body {
 }
 
 /*
- * Head first, back to us, the way a cat climbs down off a ledge. The front
- * paws come out from under the rim and feel for a hold, the head follows,
- * the body pours out long and limp while the hind paws grip the rim, then
- * it lets go, drops still stretched, and rolls feet-down just before the
- * floor. `scale` applies before `rotate`, so its second value stretches the
- * cat along its length.
+ * The pounce home played backwards. Behind the frame, the paws come over the
+ * rim; the cat lowers itself out, a pull at a time, hind legs feeling for a
+ * hold that is not there; it hangs, swaying; then it lets go and drops
+ * straight down, gathering speed, onto its hind paws on the strip.
  */
 @keyframes cat-drop {
   0%,
-  12% {
-    translate: 0 -8px;
-    rotate: 180deg;
-    scale: 0.7;
-  }
-  /* The front paws poke out below the rim and feel about. */
-  22% {
-    translate: 0 1px;
-    rotate: 180deg;
-    scale: 0.7;
-    animation-timing-function: cubic-bezier(0.3, 1.5, 0.6, 1);
-  }
-  28% {
-    translate: 0 -1px;
-    rotate: 178deg;
+  20% {
+    translate: 0 calc(var(--hang) - var(--hang-clear));
+    scale: var(--hang-scale);
+    rotate: 0deg;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
   }
   34% {
-    translate: 0 4px;
-    rotate: 182deg;
-    scale: 0.7;
+    translate: 0 calc(var(--hang) - 34px);
     animation-timing-function: ease-in-out;
   }
-  /* The head comes over the edge, then the shoulders: a grab at a time. */
-  42% {
-    translate: 0 12px;
-    rotate: 180deg;
-    scale: 0.72 0.76;
-    animation-timing-function: cubic-bezier(0.3, 1.4, 0.6, 1);
+  38% {
+    translate: 0 calc(var(--hang) - 36px);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
   }
-  48% {
-    translate: 0 11px;
-    rotate: 179deg;
-    scale: 0.72 0.78;
-    animation-timing-function: ease-in-out;
+  52% {
+    translate: 0 calc(var(--hang) + 2px);
+    rotate: 0deg;
+    animation-timing-function: ease-out;
   }
-  /* It pours out long and limp, hanging from its hind paws. */
+  56% {
+    translate: 0 var(--hang);
+  }
   62% {
-    translate: 0 32px;
-    rotate: 183deg;
-    scale: 0.7 1.12;
-    animation-timing-function: ease-in-out;
+    rotate: 3deg;
   }
   68% {
-    translate: 0 34px;
-    rotate: 177deg;
-    scale: 0.7 1.18;
-    animation-timing-function: cubic-bezier(0.5, 0, 1, 0.6);
+    rotate: -2deg;
   }
-  /* Let go: the fall, still stretched. */
-  86% {
-    translate: var(--land-x) calc(var(--land-y) - 34px);
-    rotate: 180deg;
-    scale: 0.9 1.24;
-    animation-timing-function: cubic-bezier(0.2, 0.7, 0.5, 1);
+  /* Let go: a free fall, slow off the rim and fast at the floor. */
+  76% {
+    translate: 0 var(--hang);
+    scale: var(--hang-scale);
+    rotate: 0deg;
+    animation-timing-function: cubic-bezier(0.55, 0, 0.95, 0.5);
   }
-  /* Rolls feet-down just before the floor. */
   100% {
-    translate: var(--land-x) var(--land-y);
-    rotate: 360deg;
+    translate: var(--land-x) calc(var(--land-y) - var(--leap-reach));
     scale: 1;
+    rotate: 0deg;
   }
 }
 
-/* Front paws: reach out first and paw about for a hold, spread in the fall, tuck in to land. */
-@keyframes drop-arm-l {
+/* The hind legs paw at the air on the way out, and hang still. */
+@keyframes feel {
   0%,
-  12% {
-    opacity: 1;
-    rotate: 0deg;
+  22% {
     scale: 1 1;
+    rotate: 0deg;
   }
-  20% {
-    rotate: -22deg;
-  }
-  26% {
-    rotate: 12deg;
-  }
-  32% {
-    rotate: -18deg;
-  }
-  38% {
+  28% {
+    scale: 1 0.7;
     rotate: 8deg;
   }
-  46%,
-  68% {
+  34% {
+    scale: 1 1;
     rotate: -4deg;
   }
-  80% {
-    rotate: -34deg;
-    opacity: 1;
-    scale: 1 1;
+  42% {
+    scale: 1 0.68;
+    rotate: 6deg;
   }
-  94% {
-    rotate: -10deg;
-    opacity: 1;
-    scale: 1 0.5;
-  }
+  50%,
   100% {
-    opacity: 0;
-    scale: 1 0.2;
-  }
-}
-
-@keyframes drop-arm-r {
-  0%,
-  12% {
-    opacity: 1;
+    scale: 1 1;
     rotate: 0deg;
-    scale: 1 1;
-  }
-  20% {
-    rotate: 16deg;
-  }
-  26% {
-    rotate: -20deg;
-  }
-  32% {
-    rotate: 14deg;
-  }
-  38% {
-    rotate: -10deg;
-  }
-  46%,
-  68% {
-    rotate: 4deg;
-  }
-  80% {
-    rotate: 34deg;
-    opacity: 1;
-    scale: 1 1;
-  }
-  94% {
-    rotate: 10deg;
-    opacity: 1;
-    scale: 1 0.5;
-  }
-  100% {
-    opacity: 0;
-    scale: 1 0.2;
   }
 }
 
-/* The tail comes out last, hangs, then whips round as the cat rights itself. */
+/* The tail swings with the pulls and the sway, and streams up in the fall. */
 @keyframes drop-tail {
   0%,
-  62% {
+  22% {
     rotate: 0deg;
   }
-  72% {
-    rotate: -30deg;
+  34% {
+    rotate: 10deg;
   }
-  86% {
-    rotate: -60deg;
+  52% {
+    rotate: -8deg;
+  }
+  64% {
+    rotate: 6deg;
+  }
+  76% {
+    rotate: 0deg;
   }
   100% {
-    rotate: 0deg;
+    rotate: -24deg;
   }
 }
 
-.drop .rig-arm-l {
-  animation: drop-arm-l var(--leave-ms) ease-in-out both;
+.drop .leap-hind-l {
+  animation: feel var(--leave-ms) ease-in-out both;
 }
 
-.drop .rig-arm-r {
-  animation: drop-arm-r var(--leave-ms) ease-in-out both;
+.drop .leap-hind-r {
+  animation: feel var(--leave-ms) ease-in-out 60ms both;
 }
 
-.drop .rig-tail {
+.drop .leap-tail {
   animation: drop-tail var(--leave-ms) ease-in-out both;
 }
 
-/*
- * The hind paws, on top of the rim: they appear over the edge as the body
- * pours out, clutch while it hangs, and let go.
- */
-.rim-paw {
-  position: absolute;
-  bottom: -4px;
-  opacity: 0;
-  transform-origin: 50% 100%;
-}
-
-.rim-paw-l {
-  left: calc(50% - 12px);
-  animation: rim-paw var(--leave-ms) both;
-}
-
-.rim-paw-r {
-  left: 50%;
-  animation: rim-paw var(--leave-ms) 40ms both;
-}
-
-@keyframes rim-paw {
+/* The front paws come over the rim first, take the weight, and let go. */
+@keyframes drop-grip {
   0%,
-  46% {
+  15.9% {
     opacity: 0;
     translate: 0 -6px;
-    rotate: 0deg;
+  }
+  16% {
+    opacity: 1;
+    translate: 0 -6px;
+    animation-timing-function: cubic-bezier(0.3, 1.5, 0.6, 1);
+  }
+  20% {
+    translate: 0 0;
   }
   52% {
-    opacity: 1;
     translate: 0 0;
-    rotate: 0deg;
-    animation-timing-function: cubic-bezier(0.3, 1.6, 0.6, 1);
   }
-  58% {
+  56% {
     translate: 0 1px;
-    rotate: -6deg;
   }
-  64% {
-    translate: 0 2px;
-    rotate: 5deg;
-  }
-  68% {
+  76% {
     opacity: 1;
-    translate: 0 3px;
-    rotate: 0deg;
+    translate: 0 1px;
   }
-  72%,
+  76.5%,
   100% {
     opacity: 0;
-    translate: 0 10px;
   }
+}
+
+.cat-drop .rim-paw {
+  animation: drop-grip var(--leave-ms) both;
 }
 
 /* The strip shows no cat while the overlay has it. */
@@ -676,8 +652,25 @@ body {
   scale: 1;
 }
 
+/*
+ * It comes down long, on its hind paws (--leap-reach below the seated
+ * floor), folds up over them, and the seated cat takes over squashed flat:
+ * the take-off in reverse. Then the jiggle.
+ */
 @keyframes blob-land {
   0% {
+    transform-origin: 50% calc(100% - 5px + var(--leap-reach));
+    translate: 0 calc(-1 * var(--leap-reach));
+    scale: 1 1;
+    animation-timing-function: cubic-bezier(0.3, 0, 0.8, 0.6);
+  }
+  7.9% {
+    transform-origin: 50% calc(100% - 5px + var(--leap-reach));
+    translate: 0 calc(-1 * var(--leap-reach));
+    scale: 1.08 0.5;
+  }
+  8% {
+    transform-origin: 50% 100%;
     scale: 1.42 0.6;
     translate: 0 0;
     animation-timing-function: cubic-bezier(0.25, 0.9, 0.4, 1);
@@ -709,6 +702,37 @@ body {
 
 [data-phase="landing"] .pose {
   animation: blob-land var(--land-ms) both;
+}
+
+@keyframes land-leap {
+  0%,
+  7.9% {
+    opacity: 1;
+  }
+  8%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes land-seated {
+  0%,
+  7.9% {
+    opacity: 0;
+  }
+  8%,
+  100% {
+    opacity: 1;
+  }
+}
+
+[data-phase="landing"] .rig-leap {
+  animation: land-leap var(--land-ms) both;
+}
+
+[data-phase="landing"] .rig-body,
+[data-phase="landing"] .rig-tail {
+  animation: land-seated var(--land-ms) both;
 }
 
 /* ---- Out to the windmill -------------------------------------------------- */
@@ -857,14 +881,15 @@ body {
 
 /* ---- Up: back to the ring ------------------------------------------------ */
 
+/* It shrinks as it runs home: the camera comes back in only part of the way. */
 @keyframes cat-run-back {
   from {
     translate: var(--x-stop) 0;
     scale: 1;
   }
   to {
-    translate: var(--x-ready) 0;
-    scale: 1;
+    translate: var(--x-ready) var(--home-drop);
+    scale: var(--home-scale);
   }
 }
 
@@ -884,8 +909,8 @@ body {
  * ring, sink low, and wiggle the hips (the tail answers each wiggle).
  */
 [data-phase="readying"] .cat {
-  translate: var(--x-ready) 0;
-  scale: 1;
+  translate: var(--x-ready) var(--home-drop);
+  scale: var(--home-scale);
 }
 
 @keyframes ready-head {
@@ -985,65 +1010,213 @@ body {
 }
 
 /*
- * The pounce: uncoil, stretch up with the paws reaching for the ring, and
- * land curled inside it. The world takes the ring as a window for this
- * phase (the same clip as the drop), so the cat goes into the frame.
+ * The pounce, the drop in reverse. It launches out of the crouch, long in
+ * the air with its front paws reaching up and its hind legs trailing,
+ * catches the ring's rim with its front paws and hangs for a beat, then
+ * hauls itself up behind the frame, hind legs kicking, until nothing is
+ * left below it; the portrait rises back into the ring.
+ *
+ * The world takes the drop's window for this phase: everything below the
+ * ring's middle except the ring itself, so what climbs past the rim is
+ * behind the medallion. The front legs reach up behind the rim; the paws
+ * gripping it are the .grip elements (ReplyStage), drawn over the edge.
+ *
+ * --y-hang is where the cat hangs: its cell's centre, below the ring's.
  */
+.reply-stage {
+  --y-hang: calc(var(--y-ring) + var(--hang));
+}
+
 @keyframes cat-pounce {
-  from {
-    translate: var(--x-ready) 0;
-    scale: 1;
-    animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1);
+  0%,
+  6.9% {
+    translate: var(--x-ready) var(--home-drop);
+    scale: var(--home-scale);
   }
-  55% {
-    translate: calc(var(--x-ring) + 8px) calc(var(--y-ring) + 22px);
-    scale: 0.8;
-    animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
+  /* Take-off: the leaping body is longer than the seated one; its paws start on the ground. */
+  7% {
+    translate: var(--x-ready) calc(25px - (25px + var(--leap-reach)) * var(--home-scale));
+    scale: var(--home-scale);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1);
   }
-  to {
-    translate: var(--x-ring) var(--y-ring);
-    scale: var(--ring-scale);
+  /* Straight up to just under the rim... */
+  30% {
+    translate: var(--x-ring) calc(var(--y-hang) - 1px);
+    scale: var(--hang-scale);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.7, 0.6);
+  }
+  /* ...and the paws catch it: it drops onto its arms. */
+  36% {
+    translate: var(--x-ring) calc(var(--y-hang) + 2px);
+    scale: var(--hang-scale);
+    animation-timing-function: ease-out;
+  }
+  42% {
+    translate: var(--x-ring) var(--y-hang);
+    scale: var(--hang-scale);
+  }
+  /* A beat, then the haul up: two pulls. */
+  54% {
+    translate: var(--x-ring) calc(var(--y-hang) + 1px);
+    scale: var(--hang-scale);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
+  }
+  66% {
+    translate: var(--x-ring) calc(var(--y-hang) - 14px);
+    scale: var(--hang-scale);
+    animation-timing-function: ease-in-out;
+  }
+  70% {
+    translate: var(--x-ring) calc(var(--y-hang) - 12px);
+    scale: var(--hang-scale);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
+  }
+  84%,
+  100% {
+    translate: var(--x-ring) calc(var(--y-hang) - var(--hang-clear));
+    scale: var(--hang-scale);
   }
 }
 
+/*
+ * Squash to launch; then, from take-off, the leaping body (CatRig's Leap)
+ * stands in for the seated one, uncoiling from its hind paws, straight up
+ * at the ring above it. A sway as the paws catch.
+ */
 @keyframes pounce-pose {
-  from {
+  0% {
+    transform-origin: 50% 100%;
     scale: 1.1 0.76;
-    animation-timing-function: cubic-bezier(0.1, 0.9, 0.3, 1);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.5);
   }
-  25% {
-    scale: 0.78 1.36;
+  6.9% {
+    transform-origin: 50% 100%;
+    scale: 1.16 0.7;
   }
-  70% {
-    scale: 0.86 1.2;
-    animation-timing-function: cubic-bezier(0.3, 1.5, 0.5, 1);
+  /* It uncoils from its hind paws (below the cell, --leap-reach down): short at take-off, full length in the air. */
+  7% {
+    transform-origin: 50% calc(100% - 5px + var(--leap-reach));
+    scale: 1 0.5;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.4, 1);
   }
-  86% {
-    scale: 1.12 0.86;
+  18% {
+    scale: 1 1.04;
   }
-  to {
+  26%,
+  30% {
     scale: 1 1;
+  }
+  36% {
+    scale: 1 1.03;
+    rotate: 0deg;
+  }
+  42% {
+    scale: 1 1;
+    rotate: 3deg;
+  }
+  48% {
+    rotate: -2deg;
+  }
+  54%,
+  100% {
+    transform-origin: 50% calc(100% - 5px + var(--leap-reach));
+    scale: 1 1;
+    rotate: 0deg;
   }
 }
 
-@keyframes pounce-arm {
-  0% {
-    opacity: 0;
-    scale: 1 0.2;
-  }
-  12%,
-  70% {
+/* The seated drawing gives way to the leaping one at take-off. */
+@keyframes pounce-seated {
+  0%,
+  6.9% {
     opacity: 1;
-    scale: 1 1;
   }
+  7%,
   100% {
     opacity: 0;
-    scale: 1 0.3;
   }
+}
+
+@keyframes pounce-leap {
+  0%,
+  6.9% {
+    opacity: 0;
+  }
+  7%,
+  100% {
+    opacity: 1;
+  }
+}
+
+/* The hind legs kick at the air while it hauls itself up. */
+@keyframes kick {
+  0%,
+  54% {
+    scale: 1 1;
+    rotate: 0deg;
+  }
+  60% {
+    scale: 1 0.7;
+    rotate: 8deg;
+  }
+  66% {
+    scale: 1 1;
+    rotate: -4deg;
+  }
+  72% {
+    scale: 1 0.65;
+    rotate: 6deg;
+  }
+  78%,
+  100% {
+    scale: 1 1;
+    rotate: 0deg;
+  }
+}
+
+/* The tail swings with the leap and the pulls. */
+@keyframes leap-tail {
+  0%,
+  7% {
+    rotate: -20deg;
+  }
+  30% {
+    rotate: 10deg;
+  }
+  42% {
+    rotate: -8deg;
+  }
+  60% {
+    rotate: 10deg;
+  }
+  72% {
+    rotate: -10deg;
+  }
+  84%,
+  100% {
+    rotate: 0deg;
+  }
+}
+
+.rig-leap {
+  opacity: 0;
+}
+
+.rig-leap g {
+  transform-box: fill-box;
+}
+
+.leap-hind-l,
+.leap-hind-r {
+  transform-origin: 50% 0;
+}
+
+.leap-tail {
+  transform-origin: 50% 0;
 }
 
 [data-phase="entering"] .world {
-  clip-path: path("M-4000,18 L4000,18 L4000,4000 L-4000,4000 Z M18,2 A16,16 0 1 1 18,34 A16,16 0 1 1 18,2 Z");
+  clip-path: path(evenodd, "M-4000,18 L4000,18 L4000,4000 L-4000,4000 Z M0,18 A18,18 0 0 0 36,18 Z");
 }
 
 [data-phase="entering"] .cat {
@@ -1054,9 +1227,82 @@ body {
   animation: pounce-pose var(--enter-ms) both;
 }
 
-[data-phase="entering"] .rig-arm-l,
-[data-phase="entering"] .rig-arm-r {
-  animation: pounce-arm var(--enter-ms) both;
+[data-phase="entering"] .rig-body,
+[data-phase="entering"] .rig-tail {
+  animation: pounce-seated var(--enter-ms) both;
+}
+
+[data-phase="entering"] .rig-leap {
+  animation: pounce-leap var(--enter-ms) both;
+}
+
+[data-phase="entering"] .leap-hind-l {
+  animation: kick var(--enter-ms) ease-in-out both;
+}
+
+[data-phase="entering"] .leap-hind-r {
+  animation: kick var(--enter-ms) ease-in-out 60ms both;
+}
+
+[data-phase="entering"] .leap-tail {
+  animation: leap-tail var(--enter-ms) ease-in-out both;
+}
+
+@keyframes grip-paw {
+  0%,
+  35.9% {
+    opacity: 0;
+    translate: 0 0;
+  }
+  36% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  40% {
+    translate: 0 1px;
+  }
+  78% {
+    opacity: 1;
+    translate: 0 0;
+    animation-timing-function: ease-in;
+  }
+  83% {
+    opacity: 1;
+    translate: 0 -6px;
+  }
+  83.5%,
+  100% {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+
+.grip .rim-paw {
+  animation: grip-paw var(--enter-ms) both;
+}
+
+.grip .rim-r {
+  animation-delay: 30ms;
+}
+
+/* The portrait is out of the ring until the cat has gone in; then it rises back. */
+.ring-portrait {
+  translate: 0 110%;
+}
+
+@keyframes portrait-rise {
+  0%,
+  84% {
+    translate: 0 110%;
+    animation-timing-function: cubic-bezier(0.3, 1.4, 0.6, 1);
+  }
+  100% {
+    translate: 0 0;
+  }
+}
+
+[data-phase="entering"] .ring-portrait {
+  animation: portrait-rise var(--enter-ms) both;
 }
 
 /* The ring pops in for the trip home, and gives as the cat lands in it. */
@@ -1077,11 +1323,19 @@ body {
 
 @keyframes ring-plop {
   0%,
+  36% {
+    scale: 1;
+  }
+  /* It gives as the paws catch it, and as the cat goes in. */
+  40% {
+    scale: 1.04 0.97;
+  }
+  46%,
   78% {
     scale: 1;
   }
-  90% {
-    scale: 1.1 0.92;
+  88% {
+    scale: 1.08 0.94;
   }
   100% {
     scale: 1;

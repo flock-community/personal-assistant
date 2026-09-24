@@ -19,11 +19,12 @@
  * Geometry (CELL, in CSS px; produced files are 2x, 160x120 a cell):
  *   cat-run.webp   8 cells in one row: one even run cycle, paws on an
  *                  invisible ground 5px above the cell bottom, the body at a
- *                  constant height (no bob; the gait carries the motion)
+ *                  constant height (no bob; the gait carries the motion),
+ *                  at 0.8 of the full side view (RUN_SCALE)
  *   cat-turn.webp  5 cells: the seated back view (the rig's pose, 0.72 of
- *                  the run's size), standing up from behind with the head
+ *                  the full side view), standing up from behind with the head
  *                  turning right, three-quarters from behind, nearly side-on
- *                  with the face still hidden, the standing profile (1.0);
+ *                  with the face still hidden, the standing profile (0.8);
  *                  the tail travels from the ground on the right, over the
  *                  back, to behind
  *   cat-turn-left.webp       the same with cells 2-5 mirrored (cell 1 not)
@@ -75,8 +76,17 @@ function tube(d: string, width: number, fill: string): string {
     <path d="${d}" fill="none" stroke="${fill}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 
-function leg([[x0, y0], [x1, y1]]: Leg, fill: string): string {
-  return tube(`M${x0},${y0} L${x1},${y1}`, 3.6, fill);
+/** The far paws, in the shade of the body. */
+const PAW_SHADE = "#e2cfb6";
+
+/** A paw: a small white foot at the end of a leg, reaching a little forward. */
+function foot([x, y]: Point, fill: string): string {
+  return `<ellipse cx="${x + 1}" cy="${y - 0.3}" rx="2.9" ry="1.9" fill="${fill}" ${STROKE}/>
+  <path d="M${x + 1.6},${y - 1.4} L${x + 1.9},${y + 0.3}" stroke="${KEYLINE}" stroke-width="0.5" stroke-linecap="round" opacity="0.6"/>`;
+}
+
+function leg([[x0, y0], [x1, y1]]: Leg, fill: string, near = true): string {
+  return `${tube(`M${x0},${y0} L${x1},${y1}`, 3.6, fill)}${foot([x1, y1], near ? FUR_LIGHT : PAW_SHADE)}`;
 }
 
 /**
@@ -100,7 +110,7 @@ function sideCat({
   /** False while the head is still turning round: the eye and whiskers are out of sight. */
   face?: boolean;
 }): string {
-  return `${leg(far[0], FUR_DARK)}${leg(far[1], FUR_DARK)}
+  return `${leg(far[0], FUR_DARK, false)}${leg(far[1], FUR_DARK, false)}
   ${tube(tail, 3.4, FUR)}
   <g transform="translate(0 ${dy})">
     <path d="M14,29 C12,21 22,16 34,16 C44,16 50,19 51,26 C52,33 45,37 33,37 C22,37 15,35 14,29 Z" fill="${FUR}" ${STROKE}/>
@@ -126,7 +136,7 @@ function sideCat({
         : ""
     }
   </g>
-  ${leg(near[0], FUR_LIGHT)}${leg(near[1], FUR)}`;
+  ${leg(near[0], FUR)}${leg(near[1], FUR)}`;
 }
 
 const TAIL_UP = "M15,25 C8,23 4,16 7,8";
@@ -163,7 +173,14 @@ function runFrame(t: number): string {
   });
 }
 
-const RUN_FRAMES = Array.from({ length: 8 }, (_, i) => runFrame(i / 8));
+/**
+ * The side view is drawn full size and shown at RUN_SCALE: close to the
+ * seated cat (the rig sits at 0.72), so the cat does not grow when it gets
+ * up from its landing and runs.
+ */
+const RUN_SCALE = 0.8;
+
+const RUN_FRAMES = Array.from({ length: 8 }, (_, i) => sized(RUN_SCALE, runFrame(i / 8)));
 
 function sheet(frames: string[]): string {
   const width = DRAW.width * frames.length;
@@ -185,7 +202,7 @@ export const RUN_SHEET: SpriteSheet = SPRITES_PRODUCED
  * cat stands up, turns its head, swings its body round through a
  * three-quarter rear view, and its tail travels from the ground on its
  * right, up over its back, to where it rides behind it. Each frame grows a
- * little: the rig sits at 0.72 of the side view's size, the run at 1.
+ * little: the rig sits at 0.72 of the side view's size, the run at RUN_SCALE.
  */
 
 /** Scales a frame about the middle of the floor, where the cat stands. */
@@ -226,8 +243,9 @@ const BACK_SEATED = sized(
 
 /** A leg seen from behind or three-quarters: a tube with a white paw at the foot. */
 function standingLeg([[x0, y0], [x1, y1]]: Leg, fill: string): string {
-  return `${tube(`M${x0},${y0} L${x1},${y1}`, 3.8, fill)}
-  <path d="M${x1},${y1 - 1.6} L${x1},${y1}" stroke="${FUR_LIGHT}" stroke-width="3.8" stroke-linecap="round"/>`;
+  const pawFill = fill === FUR_DARK ? PAW_SHADE : FUR_LIGHT;
+  return `${tube(`M${x0},${y0} L${x1},${y1 - 0.6}`, 3.8, fill)}
+  <ellipse cx="${x1}" cy="${y1 - 0.6}" rx="2.7" ry="1.7" fill="${pawFill}" ${STROKE}/>`;
 }
 
 /**
@@ -243,7 +261,7 @@ function backRising(overBack: boolean): string {
     ? `${tube("M35,38 C42,36 45,29 42,21", 3.6, FUR)}<path d="M44.4,28 L42.3,27.4" stroke="${FUR_DARK}" stroke-width="1.6" stroke-linecap="round"/>`
     : `${tube("M22,37 C15,37 11,31 13,23", 3.6, FUR)}<path d="M12.4,27 L14.4,27.6" stroke="${FUR_DARK}" stroke-width="1.6" stroke-linecap="round"/>`;
   return sized(
-    0.79,
+    0.74,
     `${standingLeg([[26, 40], [25, 44]], FUR)}${standingLeg([[38, 40], [39, 44]], FUR)}
   ${overBack ? "" : tail}
   <g ${LINE}>
@@ -271,7 +289,7 @@ function backRising(overBack: boolean): string {
  * The tail has come over to the rump and stands up behind.
  */
 const REAR_THREE_QUARTER = sized(
-  0.87,
+  0.76,
   `${standingLeg([[30, 35], [30, 44]], FUR_DARK)}${standingLeg([[45, 32], [46, 43.5]], FUR_DARK)}
   ${tube("M16,27 C10,24 9,16 12,9", 3.5, FUR)}
   <g ${LINE}>
@@ -281,7 +299,7 @@ const REAR_THREE_QUARTER = sized(
       <path d="M21,16.5 C23.5,21 23,26 20,30"/><path d="M28,15.2 C30.5,20 30,25 27.5,29"/><path d="M35,15.4 C37,19.5 37,23.5 35.5,27"/>
     </g>
   </g>
-  ${standingLeg([[20, 33], [19, 44]], FUR)}${standingLeg([[40, 33], [41, 44]], FUR_LIGHT)}
+  ${standingLeg([[20, 33], [19, 44]], FUR)}${standingLeg([[40, 33], [41, 44]], FUR)}
   <g ${LINE}>
     <path d="M43,11 L41.5,-0.5 L50,6.5 Z" fill="${FUR}"/>
     <path d="M52,8.5 L57,-0.5 L58.5,10 Z" fill="${FUR_DARK}"/>
@@ -309,8 +327,8 @@ function standingSide(face: boolean): string {
 }
 
 /** T3: nearly side-on, the face not yet round. T4: the profile. */
-const SIDE_TURNING = sized(0.94, standingSide(false));
-const SIDE_STANDING = standingSide(true);
+const SIDE_TURNING = sized(0.78, standingSide(false));
+const SIDE_STANDING = sized(RUN_SCALE, standingSide(true));
 
 const TURN = [BACK_SEATED, backRising(true), REAR_THREE_QUARTER, SIDE_TURNING, SIDE_STANDING];
 /**

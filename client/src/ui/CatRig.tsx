@@ -9,9 +9,11 @@ import { CELL, EAR_PINK, FUR, FUR_DARK, FUR_LIGHT, KEYLINE } from "./CatSprites"
  * Parts, back to front, each with its pivot at its joint (transform-box is
  * the part's own bounding box):
  *   .rig-tail   root at the base of the spine
+ *   .rig-leap   the whole body in mid-leap (Leap, below); hidden unless airborne
  *   .rig-arm-l  shoulder; drawn raised above the head, hidden while sitting
  *   .rig-arm-r
  *   .rig-body   the back, stripes and haunches; pivot at the bottom centre
+ *     .rig-haunches  the folded hind legs, gone once it leaps
  *   .rig-head   head and ears; pivot at the neck
  *
  * Produced art replaces these groups one for one, as separate raster layers
@@ -47,6 +49,52 @@ function Arm({ from, to }: { from: [number, number]; to: [number, number] }) {
   );
 }
 
+/**
+ * The cat in mid-leap, from behind: long and narrow, front legs stretched up
+ * past its ears, hind legs hanging, tail curled under. Drawn in the rig's
+ * space around the same head, which stays .rig-head, so the swap from the
+ * crouch at take-off keeps the head where it was.
+ */
+function Leap() {
+  return (
+    <g className="rig-leap">
+      <g className="leap-hind-l">
+        <Tube d="M27,54 C26,62 25.5,70 24.5,78" width={4.6} fill={FUR} />
+        <ellipse cx={24.5} cy={79} rx={3.3} ry={2.3} fill={FUR_LIGHT} {...LINE} />
+      </g>
+      <g className="leap-hind-r">
+        <Tube d="M37,54 C38,62 38.5,70 39.5,78" width={4.6} fill={FUR} />
+        <ellipse cx={39.5} cy={79} rx={3.3} ry={2.3} fill={FUR_LIGHT} {...LINE} />
+      </g>
+      <g className="leap-arms">
+        <Arm from={[26.5, 22]} to={[25, -18]} />
+        <Arm from={[37.5, 22]} to={[39, -18]} />
+      </g>
+      <g {...LINE}>
+        <path
+          d="M26,17 C21,19 20.5,26 21.5,32 C22.5,38 24.5,42 24,47 C23.5,53 22.5,58 26,62 C29,64 35,64 38,62 C41.5,58 40.5,53 40,47 C39.5,42 41.5,38 42.5,32 C43.5,26 43,19 38,17 Z"
+          fill={FUR}
+        />
+        <g fill="none" stroke={FUR_DARK} strokeWidth={1.8}>
+          <path d="M25,25 C29,27.5 35,27.5 39,25" />
+          <path d="M24.5,32 C29,34.5 35,34.5 39.5,32" />
+          <path d="M26,39 C29.5,41 34.5,41 38,39" />
+          <path d="M25.5,46 C29,48 35,48 38.5,46" />
+          <path d="M25,53 C29,55.5 35,55.5 39,53" />
+        </g>
+        <path d="M32,18 L32,23" fill="none" stroke={FUR_DARK} strokeWidth={1.6} />
+      </g>
+      <g className="leap-tail">
+        <Tube d="M32,61 C26,66 22,73 26,79 C29,83 35,81 34,76" width={3.8} fill={FUR} />
+        <g stroke={FUR_DARK} strokeWidth={1.6} strokeLinecap="round">
+          <path d="M25.6,68 L28,69.6" />
+          <path d="M24,74.5 L26.8,74.8" />
+        </g>
+      </g>
+    </g>
+  );
+}
+
 export function CatRig() {
   return (
     <svg
@@ -64,6 +112,7 @@ export function CatRig() {
             <path d="M58.6,40.2 L60.4,41.6" />
           </g>
         </g>
+        <Leap />
         <g className="rig-arm-l">
           <Arm from={[27, 20]} to={[18, -12]} />
         </g>
@@ -78,10 +127,12 @@ export function CatRig() {
             <path d="M22,35.5 C28,38.5 36,38.5 42,35.5" />
           </g>
           <path d="M32,17 L32,22" fill="none" stroke={FUR_DARK} strokeWidth={1.6} />
-          <path d="M12,44 C12,38 17,36 21,40 C22,42 21,44 19,44 Z" fill={FUR} />
-          <path d="M52,44 C52,38 47,36 43,40 C42,42 43,44 45,44 Z" fill={FUR} />
-          <path d="M13,44 C13.5,42 16,41.5 18,43 L18,44 Z" fill={FUR_LIGHT} stroke="none" />
-          <path d="M51,44 C50.5,42 48,41.5 46,43 L46,44 Z" fill={FUR_LIGHT} stroke="none" />
+          <g className="rig-haunches">
+            <path d="M12,44 C12,38 17,36 21,40 C22,42 21,44 19,44 Z" fill={FUR} />
+            <path d="M52,44 C52,38 47,36 43,40 C42,42 43,44 45,44 Z" fill={FUR} />
+            <path d="M13,44 C13.5,42 16,41.5 18,43 L18,44 Z" fill={FUR_LIGHT} stroke="none" />
+            <path d="M51,44 C50.5,42 48,41.5 46,43 L46,44 Z" fill={FUR_LIGHT} stroke="none" />
+          </g>
         </g>
         <g className="rig-head" {...LINE}>
           <path d="M24.5,11 L21,-1 L31,6 Z" fill={FUR} />
