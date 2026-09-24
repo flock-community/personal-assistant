@@ -38,6 +38,8 @@ For each batch of Messages from the user, the backend runs three steps in this o
 - **Thread summaries.** Part 3 shows the Thread summary of each matching Thread. Consolidation writes Thread summaries. Until Consolidation exists, part 3 shows the Thread name only.
 - **Lexicon.** Part 3 shows the Lexicon of the Thread of the last Extraction only. The Lexicon decides how words resolve in the current conversation, and the part 3 cap is small.
 - **No duplicates.** Recall leaves out the Facts that part 2 (Preferences) and part 3 (Lexicon) already show.
+- **Facts the model already sees as Messages.** Recall leaves out a Fact whose source Message is in part 5 or in the current batch. The model reads that Message verbatim, so the Statement adds nothing. The rule matches Message ids, so a Fact from another Session is never left out. A Message that has left part 5 still reaches the reply through its Statements.
+- **Older Messages.** Recall searches Statements only, not the Messages of the Session that have left part 5 (ADR 0012). Text that produced no Statement, such as a question, is not recalled. Open this again when recorded Sessions show the assistant losing earlier questions.
 - **Balance.** The part 3 and part 4 caps and a minimum score set how much of each enters the prompt. All three are configuration.
 - **Window first.** The start of part 5 depends on the caps and the size of part 7, not on what Recall returns. The backend computes the part 5 turns before Recall, and Context Assembly uses the same turns.
 - **Weight.** Every word of the search counts the same, whatever Message it comes from. When recorded Sessions show older turns crowding out the current batch, weight by recency.
