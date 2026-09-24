@@ -39,7 +39,7 @@ For each batch of Messages from the user, the backend runs three steps in this o
 - **Lexicon.** Part 3 shows the Lexicon of the Thread of the last Extraction only. The Lexicon decides how words resolve in the current conversation, and the part 3 cap is small.
 - **No duplicates.** Recall leaves out the Facts that part 2 (Preferences) and part 3 (Lexicon) already show.
 - **Facts the model already sees as Messages.** Recall leaves out a Fact whose source Message is in part 5 or in the current batch. The model reads that Message verbatim, so the Statement adds nothing. The rule matches Message ids, so a Fact from another Session is never left out. A Message that has left part 5 still reaches the reply through its Statements.
-- **Older Messages.** Recall searches Statements only, not the Messages of the Session that have left part 5 (ADR 0012). Text that produced no Statement, such as a question, is not recalled. Open this again when recorded Sessions show the assistant losing earlier questions.
+- **Older Messages.** Recall searches Statements only, not the Messages of the Session that have left part 5. Text that produced no Statement, such as a question, is not recalled. Open this again when recorded Sessions show the assistant losing earlier questions.
 - **Balance.** The part 3 and part 4 caps and a minimum score set how much of each enters the prompt. All three are configuration.
 - **Window first.** The start of part 5 depends on the caps and the size of part 7, not on what Recall returns. The backend computes the part 5 turns before Recall, and Context Assembly uses the same turns.
 - **Weight.** Every word of the search counts the same, whatever Message it comes from. When recorded Sessions show older turns crowding out the current batch, weight by recency.
@@ -48,7 +48,7 @@ For each batch of Messages from the user, the backend runs three steps in this o
 - **Order.** The steps of one Session run in order: Recall, reply and Extraction of one batch finish before the Recall of the next batch starts. A fast user reply can wait for the previous Extraction.
 - **Restart.** The backend records for each batch whether Extraction ran. At start, it runs each missing Extraction. It rebuilds the reply prompt from the stored Messages and the Facts that the reply recalled.
 - **Output that does not parse.** The backend logs the failure, marks the Extraction as done, and writes nothing. A retry is a later decision.
-- **Long input.** Extraction runs once for each chunk of a long input, in order. Each run follows the reply and carries one chunk. This replaces the extraction before the reply in ADR 0012.
+- **Long input.** Extraction runs once for each chunk of a long input, in order. Each run follows the reply and carries one chunk. This replaces the extraction before the reply in `docs/spec/context-assembly.md`, which now follows this ADR.
 - **Session state.** The session state that the next reply sees is the one the last Extraction wrote. It is one batch behind the current batch.
 - **Close-time Facts.** A close-time Fact (ADR 0012) for a decision that an Extraction already inferred Supersedes that Fact. It does not add a second Fact.
 - **Recalled Facts named to the user.** The reply names a recalled Fact once in a Session, with its date, the first time it enters part 4.
