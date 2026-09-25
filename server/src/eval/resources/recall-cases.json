@@ -181,7 +181,7 @@
       "kind": "TEMPORAL",
       "facts": [
         { "key": "months-ago", "statement": "I had dinner with Joris at Olivijn in Oost.", "daysAgo": 70, "thread": "Friends" },
-        { "key": "last-week", "statement": "I had dinner with Joris at De Klub, a new restaurant in Lombok.", "daysAgo": 8, "thread": "Friends" }
+        { "key": "last-week", "statement": "I had dinner with Joris at De Klub in Lombok.", "daysAgo": 8, "thread": "Friends" }
       ],
       "batch": ["What was the restaurant where Joris and I ate last week? I want to take Anouk there."],
       "expected": ["last-week"],
@@ -216,7 +216,7 @@
         { "key": "months-ago", "statement": "I had a performance review with Pieter that went well.", "daysAgo": 90, "thread": "Work" },
         { "key": "yesterday", "statement": "I had a difficult conversation with Pieter about my workload.", "daysAgo": 1, "thread": "Work" }
       ],
-      "batch": ["About yesterday's talk with Pieter, how do I follow up on it?"],
+      "batch": ["Regarding yesterday's talk with Pieter, how do I follow up?"],
       "expected": ["yesterday"],
       "outranks": ["months-ago"]
     },
