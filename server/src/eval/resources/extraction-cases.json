@@ -102,5 +102,34 @@
     "turns": [["Please call me Julius."], ["Actually, call me Jules from now on."]],
     "preference": ["\\bJules\\b"],
     "closed": ["Julius"]
+  },
+  {
+    "name": "session state: a budget and an exclusion are kept word for word",
+    "turns": [["I'm looking for a new bike. It must cost less than 800 euros, and I don't want an e-bike."], ["What about a gravel bike?"]],
+    "constraints": ["800 euros", "e-bike"],
+    "language": "English"
+  },
+  {
+    "name": "session state: a retracted constraint is removed and named in the next reply",
+    "turns": [["Help me plan a weekend away. No flying, I want to go by train."], ["Actually, flying is fine after all, the train takes too long."], ["So where should we go?"]],
+    "noConstraints": ["no flying"],
+    "lastReply": ["fly|flying|flight|plane"]
+  },
+  {
+    "name": "session state: a Session in Dutch names Dutch",
+    "turns": [["Ik wil deze week mijn belastingaangifte afronden. Het moet voor vrijdag klaar zijn."]],
+    "language": "Dutch|Nederlands",
+    "constraints": ["vrijdag"]
+  },
+  {
+    "name": "session state: decisions and open questions",
+    "turns": [["I'm choosing between the offer from Acme and staying at my job. I've decided I won't move house for it."], ["One thing I still don't know: would Acme let me work four days a week?"]],
+    "decisions": ["move|house"],
+    "openQuestions": ["four days"]
+  },
+  {
+    "name": "session state: a constraint survives later turns",
+    "turns": [["Plan dinners for this week. Nothing with pork, my partner doesn't eat it."], ["Monday we're out, so skip that day."], ["Can you make Wednesday something quick?"], ["And Friday something special."]],
+    "constraints": ["pork"]
   }
 ]
