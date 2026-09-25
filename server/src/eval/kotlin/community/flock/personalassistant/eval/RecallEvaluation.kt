@@ -296,7 +296,7 @@ class RecallEvaluation : FunSpec() {
     private fun render(runs: List<Run>) =
         buildString {
             append("# Recall evaluation\n\n")
-            append("A cell is cases passed / cases, then in parentheses the mean number of unexpected Facts ranked above the expected ones.\n\n")
+            append("A cell is cases passed / cases, then in parentheses the mean and the max number of unexpected Facts ranked above the expected ones, e.g. \"2/8 (5.9, max 15)\": a mean hides one bad case, a max cannot.\n\n")
             append("| Run | ${RecallKind.entries.joinToString(" | ") { it.label }} | Total |\n")
             append("|---|${RecallKind.entries.joinToString("") { "---|" }}---|\n")
             runs.forEach { append("| ${it.label()} | ${scores(it.outcomes).joinToString(" | ")} |\n") }
@@ -315,9 +315,14 @@ class RecallEvaluation : FunSpec() {
             }
         }
 
-    /** Per kind, then over all cases: passed / cases, and the mean number of unexpected Facts above the expected ones. */
+    /** Per kind, then over all cases: passed / cases, and the mean and max number of unexpected Facts above the expected ones. */
     private fun scores(outcomes: List<Outcome>): List<String> {
-        fun score(of: List<Outcome>) = if (of.isEmpty()) "-" else "${of.count { it.hit }}/${of.size} (${"%.1f".format(Locale.ROOT, of.map { it.unexpectedAbove }.average())})"
+        fun score(of: List<Outcome>) =
+            if (of.isEmpty()) {
+                "-"
+            } else {
+                "${of.count { it.hit }}/${of.size} (${"%.1f".format(Locale.ROOT, of.map { it.unexpectedAbove }.average())}, max ${of.maxOf { it.unexpectedAbove }})"
+            }
         return RecallKind.entries.map { kind -> score(outcomes.filter { it.case.kind == kind }) } + score(outcomes)
     }
 
@@ -327,8 +332,10 @@ class RecallEvaluation : FunSpec() {
             history.writeText(
                 "# Recall evaluation results\n\n" +
                     "One row per search and setting for each full run of `./gradlew evalRecall`. A cell is cases passed / cases, over\n" +
-                    "all cases of the kind, then in parentheses the mean number of unexpected Facts ranked above the expected ones: for\n" +
-                    "a case whose expected Facts did not all reach part 4, and for Abstention, that is everything in part 4.\n" +
+                    "all cases of the kind, then in parentheses the mean and the max number of unexpected Facts ranked above the\n" +
+                    "expected ones, e.g. \"2/8 (5.9, max 15)\": for a case whose expected Facts did not all reach part 4, and for\n" +
+                    "Abstention, that is everything in part 4. The max is over the same cases as the mean; a mean hides one bad\n" +
+                    "case, a max cannot.\n" +
                     "Compare rows with the same cases: when recall-cases.json changes, the totals change with it.\n\n" +
                     "| Date | Commit | Search | Limit | Min score | Max distance | ${RecallKind.entries.joinToString(" | ") { it.label }} | Total |\n" +
                     "|---|---|---|---|---|---|${RecallKind.entries.joinToString("") { "---|" }}---|\n",
