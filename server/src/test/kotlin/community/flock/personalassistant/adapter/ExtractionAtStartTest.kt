@@ -9,6 +9,7 @@ import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
@@ -17,6 +18,7 @@ import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import org.springframework.boot.builder.SpringApplicationBuilder
@@ -77,6 +79,26 @@ class ExtractionAtStartTest : FunSpec() {
             turns[2].second shouldBe reply.text
             turns[3].second shouldContain "Messages:\n[0] I visit Anouk in May"
             turns[3].second shouldContain "Known facts:\n[0] Anouk lives in Lisbon."
+        }
+
+        test("a restarted Extraction sees the Preferences in part 2 and as known Facts, and stores a Preference as one") {
+            val db = newDb()
+            val (question, _) =
+                start(db).use { app ->
+                    app.getBean(FactStore::class.java).save(fact("I want to be called Jules.").copy(part = ModelPart.PREFERENCE))
+                    storeReplyWithoutExtraction(app, "Answer me in English")
+                }
+
+            answer = 200 to """{"thread":"","intent":"","statements":[{"message":0,"text":"I want answers in English.","preference":true}],"supersedes":[],"corrects":[]}"""
+            start(db).use { app ->
+                val stored = app.getBean(FactStore::class.java).findByMessages(listOf(question.id)).single()
+                stored.part shouldBe ModelPart.PREFERENCE
+                stored.threadId.shouldBeNull()
+            }
+
+            val turns = extractionRequests.single()["messages"].values().map { it["content"].asString() }
+            turns[0] shouldContain "The user's preferences, one per line (date · provenance · statement):\n2026-09-01 · asserted · I want to be called Jules."
+            turns[3] shouldContain "Known facts:\n[0] I want to be called Jules."
         }
 
         test("output that does not parse marks the Extraction done and writes nothing") {
