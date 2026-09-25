@@ -63,7 +63,8 @@ test("a pending capture keeps the user in its Session", async ({ page }) => {
     await send(page, "still pending");
     await expect(page.getByRole("main").getByText("Pending", { exact: true })).toBeVisible();
 
-    await expect(sessions.getByRole("button", { name: "New session", exact: true })).toBeDisabled();
+    // The first is the current Session's entry, not yet named; the last starts a new one.
+    await expect(sessions.getByRole("button", { name: "New session", exact: true }).last()).toBeDisabled();
   } finally {
     await page.request.post("/__dev/backend/reachable");
   }

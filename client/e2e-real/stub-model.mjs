@@ -8,7 +8,8 @@ createServer((req, res) => {
   req.on("data", (chunk) => (body += chunk));
   req.on("end", () => {
     const request = JSON.parse(body || "{}");
-    const heard = request.messages?.at(-1)?.content;
+    // The backend puts the current time above the user's latest Message; the echo leaves it out.
+    const heard = request.messages?.at(-1)?.content?.replace(/^Current time: .*\n/, "");
     // An Extraction asks for JSON: it states nothing, and names the Session after its first message.
     const content = request.response_format
       ? JSON.stringify({
