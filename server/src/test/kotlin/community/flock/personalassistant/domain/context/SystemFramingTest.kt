@@ -66,7 +66,7 @@ class SystemFramingTest : FunSpec({
         framing shouldNotContain "{"
     }
 
-    test("the time is in the current Message, so the cached prefix is the same at two turns at different times") {
+    test("the time is in the first current Message, so the cached prefix is the same at two turns at different times") {
         val session = Session(SessionId.mint(), at, null, listOf(opening, question))
         val budget = Budget(16_000, 2_000, 800, 800, 800, 1_200, 800, 8, 8, 1_500, 2_000)
 
@@ -81,7 +81,7 @@ class SystemFramingTest : FunSpec({
                 current = listOf(question),
                 budget = budget,
                 tokens = estimate,
-                time = SystemFraming.time(Instant.parse(now), place),
+                time = SystemFraming.timeLine(Instant.parse(now), place),
             )
 
         val first = turnAt("2026-09-24T13:40:12Z")

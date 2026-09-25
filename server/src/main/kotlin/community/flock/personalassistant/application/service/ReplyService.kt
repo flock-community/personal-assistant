@@ -156,7 +156,7 @@ class ReplyService(
             current = batch,
             budget = budget,
             tokens = tokens,
-            time = SystemFraming.time(now, place),
+            time = SystemFraming.timeLine(now, place),
         )
 
     /**

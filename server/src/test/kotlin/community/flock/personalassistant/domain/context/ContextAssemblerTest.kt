@@ -291,6 +291,13 @@ class ContextAssemblerTest : FunSpec({
                 "Session state:\nConstraints the user took back. Name each one in your reply, so the user can correct it:\n- no cars\n\nnow"
         }
 
+        test("the time line comes first, then the session state, then the first current message") {
+            val state = SessionState.EMPTY.copy(intent = "plan")
+
+            assemble(current = listOf(user("hi"), user("there")), sessionState = state, time = "Current time: 16:40").messages.map { it.text } shouldContainExactly
+                listOf("Current time: 16:40\n\nSession state:\nIntent: plan\n\nhi", "there")
+        }
+
         test("an empty session state adds no block") {
             assemble(sessionState = SessionState.EMPTY).messages.single().text shouldBe "now"
         }
@@ -305,6 +312,14 @@ class ContextAssemblerTest : FunSpec({
 
             // Part 7 takes the last four chunks (80 of 90). Part 5 budget 230 - 130 - 80 = 20 holds chunk p1.
             messages.map { it.text } shouldContainExactly paragraphs
+        }
+
+        test("the time line leads the first chunk of part 7, not a chunk in part 5") {
+            val paragraphs = (1..5).map { "p$it".padEnd(20, '.') }
+
+            val messages = assemble(current = listOf(user(paragraphs.joinToString("\n\n"))), budget = budget(window = 230, chunk = 25), time = "T").messages
+
+            messages.map { it.text } shouldContainExactly listOf(paragraphs[0], "T\n\n${paragraphs[1]}") + paragraphs.drop(2)
         }
 
         test("the part 5 floor goes to the turns before a long input, earlier chunks get the rest") {
