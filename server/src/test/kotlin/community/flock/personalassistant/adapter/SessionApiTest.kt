@@ -38,6 +38,7 @@ import java.net.http.HttpResponse
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import kotlin.time.Duration.Companion.seconds
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -217,6 +218,28 @@ class SessionApiTest : FunSpec() {
             awaitMessages(a, 4)
             replyRequests().single { it.lastContent().endsWith("Monday first") }.lastContent().afterTime() shouldBe
                 "Session state:\nIntent: Talk it through\n\nMonday first"
+        }
+
+        test("two batches sent back to back to one Session run in order, and reply 2 sees the session state Extraction 1 wrote") {
+            val first = "Order one ${UUID.randomUUID()}"
+            val second = "Order two ${UUID.randomUUID()}"
+            extractions[first] = extraction("", emptyList())
+            // Without the order, reply 2 is answered while Extraction 1 waits.
+            slowExtractions += first
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:00Z", first))).body())["sessionId"].asString()
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:01Z", second)))
+
+            eventually(5.seconds) {
+                answeredRequests.mapNotNull { request ->
+                    if (request.has("response_format")) {
+                        extractionInput(request).takeIf { it == first || it == second }?.let { "Extraction $it" }
+                    } else {
+                        listOf(first, second).find(request.lastContent()::endsWith)?.let { "reply $it" }
+                    }
+                } shouldContainExactly listOf("reply $first", "Extraction $first", "reply $second", "Extraction $second")
+            }
+            // Recall sends no request to the model. Reply 2 sees the state Extraction 1 wrote, so Recall 2 ran after Extraction 1.
+            replyRequests().single { it.lastContent().endsWith(second) }.lastContent().afterTime() shouldBe "Session state:\nIntent: Talk it through\n\n$second"
         }
 
         test("a constraint the user took back leaves the session state, and the next reply is asked to name it") {
@@ -549,8 +572,6 @@ class SessionApiTest : FunSpec() {
 
     private fun JsonNode.strings(): List<String> = values().map { it.asString() }
 
-    private fun JsonNode.lastContent(): String = this["messages"].values().last()["content"].asString()
-
     /** The text of a current Message after the time line that leads it (ADR 0018); other text as it is. */
     private fun String.afterTime(): String = if (startsWith("Current time: ")) substringAfter("\n\n") else this
 
@@ -645,10 +666,16 @@ class SessionApiTest : FunSpec() {
         const val STUB_REPLY = "stub reply"
         private val omlxRequests = CopyOnWriteArrayList<JsonNode>()
 
+        // The requests in the order the stub answered them.
+        private val answeredRequests = CopyOnWriteArrayList<JsonNode>()
+
         // Extraction reply per message text; a message without an entry states nothing.
         private val extractions = ConcurrentHashMap<String, String>()
         // Extraction reply per message text, built from the instruction, for a reply that names a known Fact by its number.
         private val extractionsFor = ConcurrentHashMap<String, (String) -> String>()
+
+        // Messages whose Extraction answers after a delay.
+        private val slowExtractions = ConcurrentHashMap.newKeySet<String>()
         private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
 
         // Embedding per Statement or query text (ADR 0017). Other Statements and other queries get vectors a
@@ -689,19 +716,28 @@ class SessionApiTest : FunSpec() {
                     val request = mapper.readTree(exchange.requestBody).also(omlxRequests::add)
                     val content =
                         if (request.has("response_format")) {
-                            val instruction = request["messages"].values().last()["content"].asString()
-                            val text = instruction.substringAfter("Messages:\n[0] ").substringBefore("\n")
-                            extractionsFor[text]?.invoke(instruction) ?: extractions[text] ?: NO_FACTS
+                            val instruction = request.lastContent()
+                            val input = extractionInput(request)
+                            if (input in slowExtractions) Thread.sleep(500)
+                            extractionsFor[input]?.invoke(instruction) ?: extractions[input] ?: NO_FACTS
                         } else {
                             STUB_REPLY
                         }
                     val reply = mapper.writeValueAsBytes(mapOf("choices" to listOf(mapOf("message" to mapOf("role" to "assistant", "content" to content)))))
+                    answeredRequests.add(request)
                     exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.sendResponseHeaders(200, reply.size.toLong())
                     exchange.responseBody.use { it.write(reply) }
                 }
+                // Requests are answered in parallel, so a slow Extraction does not hold back a reply.
+                executor = Executors.newVirtualThreadPerTaskExecutor()
                 start()
             }
+
+        private fun JsonNode.lastContent(): String = this["messages"].values().last()["content"].asString()
+
+        // The text of the first Message an Extraction request reads.
+        private fun extractionInput(request: JsonNode): String = request.lastContent().substringAfter("Messages:\n[0] ").substringBefore("\n")
 
         @JvmStatic
         @DynamicPropertySource

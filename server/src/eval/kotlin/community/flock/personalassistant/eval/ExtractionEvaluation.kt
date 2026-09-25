@@ -18,7 +18,6 @@ import io.kotest.extensions.spring.SpringExtension
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.test.util.AopTestUtils
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.kotlinModule
 import tools.jackson.module.kotlin.readValue
@@ -91,10 +90,8 @@ class ExtractionEvaluation : FunSpec() {
                 JsonMapper.builder().addModule(kotlinModule()).build()
                     .readValue<List<EvalCase>>(checkNotNull(javaClass.classLoader.getResourceAsStream("extraction-cases.json")))
                     .filter { only == null || it.name.contains(only, ignoreCase = true) }
-            // The proxy runs replyTo asynchronously; the target runs Recall, reply and Extraction before it returns.
-            val service = AopTestUtils.getTargetObject<ReplyService>(replyService)
 
-            val report = render(cases.map { case -> case to List(runs) { run(case, service) } }, runs)
+            val report = render(cases.map { case -> case to List(runs) { run(case, replyService) } }, runs)
             println(report)
             File("build/reports/eval/extraction.md").apply { parentFile.mkdirs() }.writeText(report)
         }
@@ -107,7 +104,7 @@ class ExtractionEvaluation : FunSpec() {
         if (case.onboarding) sessions.append(sessionId, listOf(AssistantMessage(MessageId.mint(), start, SessionService.OPENING_MESSAGE, emptyList())))
         case.turns.forEachIndexed { turn, texts ->
             val batch = texts.mapIndexed { index, text -> UserMessage(MessageId.mint(), start.plusSeconds(turn * 600L + index * 10L), text) }
-            service.replyTo(sessionId, sessions.append(sessionId, batch))
+            service.replyNow(sessionId, sessions.append(sessionId, batch))
         }
         val session = checkNotNull(sessions.find(sessionId))
         val stored = facts.findByMessages(session.messages.map { it.id })
