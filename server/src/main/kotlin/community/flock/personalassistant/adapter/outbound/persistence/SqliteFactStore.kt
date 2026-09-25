@@ -74,12 +74,34 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .list()
     }
 
-    override fun searchByEmbedding(embedding: FloatArray, limit: Int): List<Fact> =
-        jdbcClient.sql("SELECT * FROM facts WHERE embedding IS NOT NULL ORDER BY vec_distance_cosine(embedding, :embedding) LIMIT :limit")
+    // The query compares with every current embedding; there is no index (ADR 0017).
+    override fun searchByEmbedding(embedding: FloatArray, limit: Int, maxDistance: Double): List<Fact> =
+        jdbcClient.sql(
+            """
+            SELECT * FROM (SELECT *, vec_distance_cosine(embedding, :embedding) AS distance FROM facts WHERE embedding IS NOT NULL AND valid_to IS NULL)
+            WHERE distance <= :maxDistance
+            ORDER BY distance
+            LIMIT :limit
+            """.trimIndent(),
+        )
             .param("embedding", encodeEmbedding(embedding))
+            .param("maxDistance", maxDistance)
             .param("limit", limit)
             .query { rs, _ -> rs.toFact() }
             .list()
+
+    override fun findCurrentWithoutEmbedding(limit: Int): List<Fact> =
+        jdbcClient.sql("SELECT * FROM facts WHERE embedding IS NULL AND valid_to IS NULL ORDER BY valid_from LIMIT :limit")
+            .param("limit", limit)
+            .query { rs, _ -> rs.toFact() }
+            .list()
+
+    override fun setEmbedding(id: FactId, embedding: FloatArray) {
+        jdbcClient.sql("UPDATE facts SET embedding = :embedding WHERE id = :id")
+            .param("id", id.value.toString())
+            .param("embedding", encodeEmbedding(embedding))
+            .update()
+    }
 
     override fun findCurrentByThread(threadId: ThreadId, limit: Int): List<Fact> =
         jdbcClient.sql("SELECT * FROM facts WHERE thread_id = :threadId AND valid_to IS NULL ORDER BY valid_from DESC LIMIT :limit")
@@ -115,11 +137,12 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
     }
 
     @Transactional
-    override fun correct(id: FactId, statement: String) {
+    override fun correct(id: FactId, statement: String, embedding: FloatArray?) {
         val updated =
-            jdbcClient.sql("UPDATE facts SET statement = :statement, embedding = NULL WHERE id = :id")
+            jdbcClient.sql("UPDATE facts SET statement = :statement, embedding = :embedding WHERE id = :id")
                 .param("id", id.value.toString())
                 .param("statement", statement)
+                .param("embedding", embedding?.let(::encodeEmbedding))
                 .update()
         if (updated == 0) return
         jdbcClient.sql("UPDATE facts_fts SET statement = :statement WHERE id = :id")

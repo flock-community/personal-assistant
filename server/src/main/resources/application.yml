@@ -30,10 +30,13 @@ logging:
     community.flock.personalassistant: DEBUG
 
 # inference.engine picks the model adapter: omlx (default, Mac) or llama-cpp (Linux). bootRun sets it from the platform.
+# The embedding model (ADR 0017): oMLX serves it next to the chat model, llama.cpp from a second llama-server.
 omlx:
   base-url: http://127.0.0.1:8000
+  embedding-model: Qwen3-Embedding-0.6B-8bit
 llama-cpp:
   base-url: http://127.0.0.1:8000
+  embedding-base-url: http://127.0.0.1:8001
 
 # Context Assembly budgets in tokens (docs/spec/context-assembly.md). Part 5 gets what the window has left after the others.
 context:
@@ -48,7 +51,10 @@ context:
   drop-block: 8
   part5-floor: 1500
   chunk: 2000
-  # Recall (ADR 0015): at most limit Facts, each with a full-text (bm25) score of at least min-score. 0 keeps every match.
+  # Recall (ADR 0015, ADR 0017): at most limit Facts, merged from a keyword and a vector search.
+  # A keyword match needs a full-text (bm25) score of at least min-score; 0 keeps every match.
+  # A vector match needs a cosine distance of at most max-distance. The value is a guess: calibrate it on recorded Sessions.
   recall:
     limit: 50
     min-score: 0.0
+    max-distance: 0.55

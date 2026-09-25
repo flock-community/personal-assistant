@@ -100,7 +100,7 @@ class SqliteFactStoreTest : FunSpec() {
         test("embedding search skips facts without embedding") {
             store.save(fact(embedding = null))
 
-            store.searchByEmbedding(floatArrayOf(1f, 0f, 0f), limit = 3).shouldBeEmpty()
+            store.searchByEmbedding(floatArrayOf(1f, 0f, 0f), limit = 3, maxDistance = 2.0).shouldBeEmpty()
         }
 
         test("save and read a fact back by id including its embedding") {
@@ -206,7 +206,7 @@ class SqliteFactStoreTest : FunSpec() {
             val misheard = fact(statement = "I start at Akme", embedding = floatArrayOf(1f, 0f, 0f))
             store.save(misheard)
 
-            store.correct(misheard.id, "I start at Acme")
+            store.correct(misheard.id, "I start at Acme", null)
 
             store.findById(misheard.id) shouldBe misheard.copy(statement = "I start at Acme", embedding = null)
             store.searchByKeyword("Acme", limit = 10).map { it.id } shouldBe listOf(misheard.id)
@@ -309,9 +309,43 @@ class SqliteFactStoreTest : FunSpec() {
             store.save(far)
             store.save(close)
 
-            val results = store.searchByEmbedding(floatArrayOf(0.9f, 0.1f, 0f), limit = 3)
+            val results = store.searchByEmbedding(floatArrayOf(0.9f, 0.1f, 0f), limit = 3, maxDistance = 2.0)
 
             results.map { it.id } shouldBe listOf(close.id, medium.id, far.id)
+        }
+
+        test("searchByEmbedding leaves out superseded facts and facts beyond the maximum distance") {
+            val close = fact(statement = "Close fact", embedding = floatArrayOf(1f, 0f, 0f))
+            val superseded = fact(statement = "Superseded fact", embedding = floatArrayOf(1f, 0f, 0f), validTo = Instant.parse("2026-02-01T00:00:00Z"))
+            val far = fact(statement = "Far fact", embedding = floatArrayOf(0f, 1f, 0f))
+            listOf(close, superseded, far).forEach(store::save)
+
+            val results = store.searchByEmbedding(floatArrayOf(1f, 0f, 0f), limit = 10, maxDistance = 0.5)
+
+            results.map { it.id } shouldBe listOf(close.id)
+        }
+
+        test("correct with an embedding stores the embedding of the new statement") {
+            val misheard = fact(statement = "I start at Akme", embedding = floatArrayOf(1f, 0f, 0f))
+            store.save(misheard)
+
+            store.correct(misheard.id, "I start at Acme", floatArrayOf(0f, 1f, 0f))
+
+            store.findById(misheard.id)!!.embedding shouldBe floatArrayOf(0f, 1f, 0f)
+        }
+
+        test("findCurrentWithoutEmbedding returns current facts that have no embedding, and setEmbedding gives them one") {
+            val missing = fact(statement = "No vector yet", embedding = null)
+            val superseded = fact(statement = "Old, no vector", embedding = null, validTo = Instant.parse("2026-02-01T00:00:00Z"))
+            val embedded = fact(statement = "Has a vector")
+            listOf(missing, superseded, embedded).forEach(store::save)
+
+            store.findCurrentWithoutEmbedding(limit = 10).map { it.id } shouldBe listOf(missing.id)
+
+            store.setEmbedding(missing.id, floatArrayOf(0.5f, 0.5f, 0f))
+
+            store.findById(missing.id)!!.embedding shouldBe floatArrayOf(0.5f, 0.5f, 0f)
+            store.findCurrentWithoutEmbedding(limit = 10).shouldBeEmpty()
         }
     }
 

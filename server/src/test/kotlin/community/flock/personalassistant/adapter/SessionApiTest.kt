@@ -302,6 +302,56 @@ class SessionApiTest : FunSpec() {
             awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("I start at Globex.")
         }
 
+        test("Recall merges a Fact that matches by keyword only with one that matches by embedding only") {
+            val thread = "Commute ${UUID.randomUUID()}"
+            vectors["I cycle to the office."] = listOf(1f, 0f, 0f)
+            vectors["Commute tips?"] = listOf(0.9f, 0.1f, 0f)
+            extractions["Cycling to the office"] = extraction(thread, listOf("I cycle to the office.", "Sara collects tips."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Cycling to the office"))).body())["sessionId"].asString()
+            awaitThread(a, thread)
+            close(a)
+
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-09T08:00:00Z", "Commute tips?"))).body())["sessionId"].asString()
+
+            awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldContainExactly
+                listOf("Sara collects tips.", "I cycle to the office.")
+        }
+
+        test("without the embedding model, a Fact is saved without an embedding and Recall uses the keyword search") {
+            val thread = "Boats ${UUID.randomUUID()}"
+            val id = UUID.randomUUID().toString()
+            embeddingsDown = true
+            try {
+                extractions["Pieter sails"] = extraction(thread, listOf("Pieter sails."))
+                val a = json.readTree(post(sendMessages(null, null, message(id, "2026-09-02T08:00:00Z", "Pieter sails"))).body())["sessionId"].asString()
+                awaitThread(a, thread)
+                close(a)
+
+                facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single().embedding.shouldBeNull()
+                val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-09T08:00:00Z", "Pieter?"))).body())["sessionId"].asString()
+                awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("Pieter sails.")
+            } finally {
+                embeddingsDown = false
+            }
+        }
+
+        test("a new Statement gets its embedding, and a Correct replaces it with the embedding of the new text") {
+            val thread = "Office ${UUID.randomUUID()}"
+            val id = UUID.randomUUID().toString()
+            vectors["I joined Initek."] = listOf(0f, -1f, 0f)
+            vectors["I joined Initech."] = listOf(-1f, 0f, 0f)
+            extractions["I joined Initek"] = extraction(thread, listOf("I joined Initek."))
+            val a = json.readTree(post(sendMessages(null, null, message(id, "2026-07-01T08:00:00Z", "I joined Initek"))).body())["sessionId"].asString()
+            awaitThread(a, thread)
+            facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single().embedding shouldBe floatArrayOf(0f, -1f, 0f)
+
+            extractions["Initech, with ch"] = extraction(thread, emptyList(), corrects = listOf(0 to "I joined Initech."))
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-07-01T08:01:00Z", "Initech, with ch")))
+
+            awaitNotebook("- 2026-07-01: I joined Initech.\n")
+            facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single().embedding shouldBe floatArrayOf(-1f, 0f, 0f)
+        }
+
         test("the Audit Export starts with the index and pairs an extracted Statement with its Message") {
             val thread = "Boat ${UUID.randomUUID()}"
             extractions["I sail on Sundays"] = extraction(thread, listOf("I sail on Sundays."))
@@ -557,8 +607,40 @@ class SessionApiTest : FunSpec() {
         // Extraction reply per message text; a message without an entry states nothing.
         private val extractions = ConcurrentHashMap<String, String>()
         private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
+
+        // Embedding per Statement or query text (ADR 0017). Other Statements and other queries get vectors a
+        // cosine distance of 1 apart, so they never match by embedding.
+        private val vectors = ConcurrentHashMap<String, List<Float>>()
+
+        @Volatile
+        private var embeddingsDown = false
+
         private val omlx =
             HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/v1/embeddings") { exchange ->
+                    val mapper = JsonMapper.builder().build()
+                    val request = mapper.readTree(exchange.requestBody)
+                    if (embeddingsDown) {
+                        exchange.sendResponseHeaders(503, -1)
+                        exchange.close()
+                        return@createContext
+                    }
+                    val data =
+                        request["input"].values().mapIndexed { index, input ->
+                            val text = input.asString()
+                            val vector =
+                                if (text.startsWith("Instruct: ")) {
+                                    vectors[text.substringAfter("\nQuery:")] ?: listOf(0f, 1f, 0f)
+                                } else {
+                                    vectors[text] ?: listOf(0f, 0f, 1f)
+                                }
+                            mapOf("index" to index, "embedding" to vector)
+                        }
+                    val reply = mapper.writeValueAsBytes(mapOf("data" to data))
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, reply.size.toLong())
+                    exchange.responseBody.use { it.write(reply) }
+                }
                 createContext("/v1/chat/completions") { exchange ->
                     val mapper = JsonMapper.builder().build()
                     val request = mapper.readTree(exchange.requestBody).also(omlxRequests::add)
