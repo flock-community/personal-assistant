@@ -69,3 +69,10 @@ model was meant to see. `SqliteFactStore` still runs one search per query text; 
 a query (ADR 0012).
 
 **Accepted cost.** A subject named only in a part 5 turn older than the window is no longer recalled by keyword.
+
+`context.recall.window-limit` caps candidates from the window lists only, before fusion; the batch lists keep
+`context.recall.limit`. A sweep at (limit 15, min-score 2, keyword) over {3, 5, 10} did not find a value clearing both
+bars the evaluation tracks: the history-carrying Abstention cases (electrician quote, Mila's room colour) still held
+6-13 unexpected Facts against a bar of 3, and the physio case never reached rank <= 3 (unreached at window-limit 3,
+rank 5 at 5 and 10). Most of that noise comes from the batch list, which window-limit does not touch. Left unset
+(`src/eval/recall-results.md`), it falls back to `limit`, unchanged from before this amendment, pending that decision.
