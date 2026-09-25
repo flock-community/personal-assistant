@@ -127,7 +127,7 @@ class ReplyService(
     fun replyNow(sessionId: SessionId, batch: List<UserMessage>) {
         val session = sessions.find(sessionId) ?: return
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
-        val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
+        val state = withReadBack(session, sessionStates.find(sessionId)?.takeIf { parts.sessionState })
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
         val preferences = facts.findCurrentPreferences()
         val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
@@ -193,7 +193,7 @@ class ReplyService(
         val asOfReply = session.copy(messages = session.messages.take(index))
         val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
         val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
-        val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
+        val state = withReadBack(asOfReply, sessionStates.find(sessionId)?.takeIf { parts.sessionState })
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
         val preferences = facts.findCurrentPreferences()
         val lexicon = asOfReply.threadId?.let(facts::findCurrentTerms).orEmpty()
@@ -386,6 +386,14 @@ class ReplyService(
         )
         return true
     }
+
+    /**
+     * In Onboarding, part 6 carries the current Statements from the Session's Messages. The reply lists them in the
+     * Read-back when the must-haves are covered; the model decides when that is (docs/spec/onboarding.md). Extraction
+     * writes the Statements and the session state in one transaction, so a Session without session state has no Statements.
+     */
+    private fun withReadBack(session: Session, state: SessionState?): SessionState? =
+        if (state == null || !session.isOnboarding) state else state.copy(readBack = currentFactsOf(session.messages).map { it.statement })
 
     /**
      * The current Facts from the user's [messages]: those in part 5, which Recall leaves out, and the input, whose earlier

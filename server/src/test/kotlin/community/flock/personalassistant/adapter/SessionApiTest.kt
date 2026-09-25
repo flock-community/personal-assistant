@@ -132,6 +132,20 @@ class SessionApiTest : FunSpec() {
             prompt[2].second.afterTime() shouldBe "I'm Julius"
         }
 
+        test("an Onboarding reply carries the Statements extracted from the Session's Messages, for the Read-back") {
+            val sessionId = json.readTree(openSession(onboarding = true).body())["sessionId"].asString()
+            extractions["Call me Julius, I speak Dutch"] = extraction("", listOf("Julius is his name.", "Julius speaks Dutch."))
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "Call me Julius, I speak Dutch")))
+            eventually(5.seconds) { sessionStates.find(SessionId(sessionId)).shouldNotBeNull() }
+
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:01:00Z", "Push back hard")))
+
+            awaitMessages(sessionId, 5)
+            replyRequests().single { it.lastContent().endsWith("Push back hard") }.lastContent() shouldBe
+                "Session state:\nIntent: Talk it through\n" +
+                "Statements you recorded in this session:\n- Julius is his name.\n- Julius speaks Dutch.\n\nPush back hard"
+        }
+
         test("a session the user opens without Onboarding is empty, also after an Onboarding session") {
             openSession(onboarding = true)
             val session = json.readTree(openSession(onboarding = false).body())

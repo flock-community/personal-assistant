@@ -50,7 +50,10 @@ data class MatchingThreads(
     val summaries: Map<ThreadId, String> = emptyMap(),
 )
 
-/** Part 6. [removedConstraints] are the constraints the user retracted in the batch the last Extraction read; the next reply names each removal. */
+/**
+ * Part 6. [removedConstraints] are the constraints the user retracted in the batch the last Extraction read; the next reply names each removal.
+ * [readBack] is for Onboarding only: the Statements extracted from the Session's Messages, for the Read-back. The caller fills it; it is not stored.
+ */
 data class SessionState(
     val intent: String?,
     val language: String?,
@@ -58,6 +61,7 @@ data class SessionState(
     val decisions: List<String>,
     val openQuestions: List<String>,
     val removedConstraints: List<String> = emptyList(),
+    val readBack: List<String> = emptyList(),
 ) {
     companion object {
         val EMPTY = SessionState(null, null, emptyList(), emptyList(), emptyList())
@@ -181,7 +185,8 @@ object ContextAssembler {
     }
 
     /**
-     * Intent, language and constraints are always rendered, also past [cap]: a constraint is never left out.
+     * Intent, language, constraints and the Read-back Statements are always rendered, also past [cap]: a constraint is
+     * never left out, and a Statement left out of the Read-back cannot be corrected.
      * Decisions, then open questions, fill what the cap leaves, in order.
      */
     private fun render(state: SessionState, cap: Int, tokens: TokenCounter): String? {
@@ -190,7 +195,8 @@ object ContextAssembler {
         val kept =
             listOfNotNull(state.intent?.let { "Intent: $it" }, state.language?.let { "Language: $it" }) +
                 list("Constraints:", state.constraints) +
-                list("Constraints the user took back. Name each one in your reply, so the user can correct it:", state.removedConstraints)
+                list("Constraints the user took back. Name each one in your reply, so the user can correct it:", state.removedConstraints) +
+                list("Statements you recorded in this session:", state.readBack)
         val header = (listOf("Session state:") + kept).joinToString("\n")
         return section(header, list("Decisions:", state.decisions) + list("Open questions:", state.openQuestions), cap, tokens)
             ?: header.takeIf { kept.isNotEmpty() }

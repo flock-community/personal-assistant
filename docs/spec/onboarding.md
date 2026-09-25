@@ -46,7 +46,7 @@ The asked items are the **must-haves**. While one is missing, it is an open ques
 1. **Opening Message.** Fixed text, shown as the first assistant Message. No model writes it.
 2. **The user replies.** The opening invites a long, dictated answer.
 3. **Conversation.** The model takes over, with the Onboarding instructions added to the System Framing. Each reply restates what the user said, then either asks the user to say more about it or moves to a missing must-have.
-4. **Read-back.** When the must-haves are covered, the assistant lists the Statements it extracted and asks the user to correct anything it got wrong.
+4. **Read-back.** When the must-haves are covered, the assistant lists the Statements it extracted and asks the user to correct anything it got wrong. In each Onboarding reply, part 6 carries the current Statements from the Session's Messages (`context-assembly.md`). The model decides when the must-haves are covered. The list is one batch behind: Extraction of the latest Message runs after the reply (ADR 0015).
 5. **Close.** The assistant suggests stopping. The user closes the Session (ADR 0011).
 
 **Length.** Soft target: about 8 user Messages or 15 minutes. After that the assistant opens no new topics, but it follows the user if the user continues. Both numbers are configuration values (`onboarding.user-messages`, `onboarding.minutes`), filled into the instructions with the Session's start time.
@@ -81,7 +81,7 @@ Added to the System Framing for the Onboarding Session only.
 >
 > In each reply, first restate briefly what the user said, then either ask them to say more about something they raised, or ask about a missing must-have. Invite correction: "correct me if I'm wrong".
 >
-> When the must-haves are covered, show the user the statements you recorded, as a list, and ask them to correct any that are wrong, such as a misheard name. Do not summarise and do not add anything that is not in the statements.
+> When the must-haves are covered, show the user the statements listed under "Statements you recorded in this session", word for word, as a list, and ask them to correct any that are wrong, such as a misheard name. Do not summarise and do not add anything that is not in that list. The list does not hold the user's latest message yet.
 >
 > This session started at {started}. Keep it short. After about {user messages} user messages or {minutes} minutes, open no new topics. Once the must-haves are covered and the user has seen the list, suggest stopping here and continuing next time.
 
