@@ -22,6 +22,8 @@ Sovereignty is what licenses the depth of input that makes the assistant worth h
 
 ![v0 architecture: mobile client over Tailscale to the web adapter, Kotlin hexagon core, egress chokepoint to a local model, bitemporal fact store](docs/architecture-v0.webp)
 
+To watch it work, open `http://localhost:8080/live.html` while the backend runs. Each arrow lights up while the step that crosses it runs: Recall, Context Assembly, the model call, the Fact writes. The page reads a telemetry stream of step names, identifiers, counts and timings, never text. See [`docs/live-architecture.md`](docs/live-architecture.md).
+
 ## Where the thinking lives
 
 | | |
@@ -62,7 +64,7 @@ Run each command in its own terminal, after `make serve`:
 
 ```
 cd server && ./gradlew bootRun    # backend on :8080, talks to oMLX (Mac) or llama-server (Linux)
-cd client && npm run dev          # client on :5173, proxies /messages, /sessions, /audit and /notebook to :8080
+cd client && npm run dev          # client on :5173, proxies the API and /live.html to :8080
 ```
 
 `FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub model server.

@@ -9,7 +9,10 @@ import { fakeBackend } from "./dev/fake-backend.ts";
 // FAKE_BACKEND=1 swaps the Kotlin backend for the in-process fake (e2e/ uses it to put the backend to sleep).
 const fake = process.env.FAKE_BACKEND === "1";
 const backend = process.env.BACKEND_URL ?? "http://localhost:8080";
-const proxy = fake ? undefined : { "/messages": backend, "/sessions": backend, "/audit": backend, "/notebook": backend };
+// /live.html and its /telemetry stream: the live architecture page (docs/live-architecture.md).
+const proxy = fake
+  ? undefined
+  : { "/messages": backend, "/sessions": backend, "/audit": backend, "/notebook": backend, "/telemetry": backend, "/live.html": backend };
 // .ts.net: `tailscale serve` fronts the server with HTTPS under the tailnet's MagicDNS name.
 const allowedHosts = [".ts.net"];
 

@@ -18,6 +18,7 @@ import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.audit.AuditExport
 import community.flock.personalassistant.domain.audit.AuditPage
 import community.flock.personalassistant.domain.notebook.SessionLog
+import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Instant
@@ -32,6 +33,7 @@ class SessionService(
     private val threads: ThreadStore,
     private val consolidation: Consolidation,
     private val summaries: ThreadSummaryStore,
+    private val observations: ObservationRegistry,
 ) {
     fun get(id: SessionId): Session? = sessions.find(id)
 
@@ -51,7 +53,10 @@ class SessionService(
         session.messages.filterIsInstance<AssistantMessage>().flatMap { it.recalled }.distinct()
             .mapNotNull(facts::findById).associateBy { it.id }
 
-    fun send(command: SendMessagesCommand): SendMessagesResult {
+    fun send(command: SendMessagesCommand): SendMessagesResult =
+        observations.step("batch.receive", "session" to command.sessionId?.value, "messages" to command.messages.size) { sendInStep(command) }
+
+    private fun sendInStep(command: SendMessagesCommand): SendMessagesResult {
         val sessionId =
             command.sessionId?.also { if (sessions.find(it) == null) return SendMessagesResult.UnknownSession(it) }
                 ?: open(command)
@@ -70,7 +75,9 @@ class SessionService(
     }
 
     /** ADR 0011: only the user closes a Session. Closing twice keeps the first close time and consolidates once. */
-    fun close(id: SessionId): Session? {
+    fun close(id: SessionId): Session? = observations.step("session.close", "session" to id.value) { closeInStep(id) }
+
+    private fun closeInStep(id: SessionId): Session? {
         val wasOpen = sessions.find(id)?.isClosed == false
         val closed = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now().truncatedTo(ChronoUnit.MICROS)) } ?: return null
         if (wasOpen) consolidation.consolidate(closed)

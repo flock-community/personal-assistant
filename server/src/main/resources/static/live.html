@@ -1,0 +1,614 @@
+<!doctype html>
+<!--
+  The live architecture: the v0 topology in the draw-architecture house style, with each arrow lighting up while the
+  step that crosses it runs. The backend streams the steps from GET /telemetry (LiveTelemetry.kt): names, identifiers,
+  counts and timings, never text. Without a backend the page plays a sample turn. See docs/live-architecture.md.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Personal Assistant — Live Architecture</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c2330;
+    --line: #2d3748;
+    --ink: #e6edf3;
+    --muted: #8b98a9;
+    --accent: #4493f8;
+    --accent-2: #3fb950;
+    --warn: #d29922;
+    --pink: #db61a2;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: var(--sans); line-height: 1.5;
+    padding: 40px 16px 64px;
+  }
+  .wrap { max-width: 1290px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+  header h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  header p { color: var(--muted); margin: 0 0 4px; font-size: 14px; }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .status, button {
+    font-family: var(--mono); font-size: 12px; border-radius: 999px; padding: 3px 12px;
+    border: 1.5px solid var(--line); background: var(--panel); color: var(--muted); white-space: nowrap;
+  }
+  .status.live { color: var(--accent-2); border-color: rgba(63,185,80,0.55); }
+  .status.demo { color: var(--warn); border-color: rgba(210,153,34,0.55); }
+  button { cursor: pointer; color: var(--ink); }
+  button:hover { border-color: var(--accent); }
+  button[hidden] { display: none; }
+  h2.sec {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted);
+    margin: 36px 0 14px; font-weight: 600;
+  }
+  code { font-family: var(--mono); background: rgba(255,255,255,0.05); padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
+
+  /* ---------- stage: fixed coordinates, scaled to the width ---------- */
+  .viewport { position: relative; width: 100%; overflow: hidden; }
+  .stage { position: absolute; left: 0; top: 0; width: 1290px; height: 980px; transform-origin: 0 0; }
+  .stage svg { position: absolute; inset: 0; overflow: visible; }
+
+  /* ---------- trust boundaries ---------- */
+  .service {
+    position: absolute;
+    border: 1.5px solid var(--accent);
+    border-radius: 16px;
+    background:
+      radial-gradient(120% 140% at 0% 0%, rgba(68,147,248,0.08), transparent 60%),
+      var(--panel);
+  }
+  .service::before {
+    position: absolute; top: -13px; left: 22px;
+    background: var(--bg); padding: 2px 12px;
+    color: var(--accent); font-family: var(--mono); font-size: 12.5px; font-weight: 600;
+    border: 1.5px solid var(--accent); border-radius: 999px; white-space: nowrap;
+  }
+  .service.phone::before { content: "⌂  phone · installed PWA"; }
+  .service.laptop::before { content: "⌂  laptop · backend :8080 · every process on this machine"; }
+  .scale-tag {
+    position: absolute; top: -13px; right: 22px;
+    background: var(--bg); padding: 2px 12px;
+    color: var(--accent-2); font-family: var(--mono); font-size: 12px;
+    border: 1.5px solid var(--accent-2); border-radius: 999px; white-space: nowrap;
+  }
+  .scale-tag.w { color: var(--warn); border-color: rgba(210,153,34,0.55); }
+
+  /* ---------- component boxes ---------- */
+  .container {
+    position: absolute;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 14px 16px 12px;
+    transition: border-color 400ms ease, background-color 400ms ease;
+  }
+  .container.active { border-color: var(--accent); background-color: #1d2a3d; transition-duration: 80ms; }
+  .container h3 { margin: 0 0 2px; font-size: 15px; font-family: var(--mono); }
+  .container .role { color: var(--muted); font-size: 12px; margin-bottom: 10px; line-height: 1.4; }
+  .tag {
+    display: inline-block; font-family: var(--mono); font-size: 10.5px;
+    padding: 1px 7px; border-radius: 5px; margin: 0 4px 4px 0; border: 1px solid var(--line);
+    color: var(--muted); background: rgba(255,255,255,0.02);
+  }
+  .tag.b { color: var(--accent); border-color: rgba(68,147,248,0.5); }
+  .tag.g { color: var(--accent-2); border-color: rgba(63,185,80,0.5); }
+  .tag.w { color: var(--warn); border-color: rgba(210,153,34,0.5); }
+  .kv { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.55; }
+  .kv b { color: var(--ink); font-weight: 600; }
+  .res {
+    position: absolute; left: 16px; right: 16px; bottom: 10px; padding-top: 8px; border-top: 1px dashed var(--line);
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+    display: flex; gap: 12px; flex-wrap: wrap;
+  }
+  .res b { color: var(--accent-2); font-weight: 600; }
+
+  /* ---------- links ---------- */
+  .track { stroke-width: 2; fill: none; }
+  .flow { stroke-width: 2.5; fill: none; stroke-dasharray: 7 9; opacity: 0; stroke-linecap: round; transition: opacity 500ms ease; }
+  .edge.hot .flow { opacity: 1; animation: flow 520ms linear infinite; transition-duration: 60ms; }
+  @keyframes flow { to { stroke-dashoffset: -16; } }
+  .head { transition: fill 400ms ease; }
+  .pulse { fill: var(--ink); }
+  .pipe {
+    position: absolute; transform: translate(-50%, -50%);
+    font-family: var(--mono); font-size: 10.5px; color: var(--accent);
+    background: var(--panel); border: 1px solid rgba(68,147,248,0.5);
+    border-radius: 999px; padding: 3px 9px; white-space: nowrap;
+    transition: color 400ms ease, border-color 400ms ease, background-color 400ms ease;
+  }
+  .pipe.guard { color: var(--warn); border-color: rgba(210,153,34,0.55); }
+  .pipe.hot { color: var(--ink); border-color: var(--accent); background: #1d2a3d; transition-duration: 60ms; }
+  .pipe.done { color: var(--accent-2); border-color: rgba(63,185,80,0.7); }
+  .pipe.failed { color: var(--warn); border-color: var(--warn); }
+  .pipe .took { color: var(--accent-2); margin-left: 6px; }
+  .pipe.failed .took { color: var(--warn); }
+  .sub { position: absolute; font-size: 10px; color: var(--muted); font-family: var(--mono); white-space: nowrap; }
+
+  /* ---------- the latest turn, as a waterfall ---------- */
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .turn-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-family: var(--mono); font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  .turn-head b { color: var(--ink); font-weight: 600; }
+  .fall { display: grid; grid-template-columns: minmax(120px, 170px) 1fr 64px; gap: 6px 12px; align-items: center; font-family: var(--mono); font-size: 11.5px; }
+  .fall .name { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fall .name.child { padding-left: 14px; color: var(--muted); }
+  .fall .lane { position: relative; height: 10px; background: rgba(255,255,255,0.03); border-radius: 5px; }
+  .fall .bar { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 5px; background: var(--accent); }
+  .fall .bar.done { background: var(--accent-2); }
+  .fall .bar.failed { background: var(--warn); }
+  .fall .ms { text-align: right; color: var(--muted); }
+  .empty { color: var(--muted); font-size: 13px; }
+
+  /* ---------- step log ---------- */
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 4px 8px; border-bottom: 1px solid rgba(45,55,72,0.5); color: var(--muted); white-space: nowrap; }
+  td.step { color: var(--ink); }
+  td.keys { white-space: normal; }
+  td.took { text-align: right; color: var(--accent-2); }
+  td.took.failed { color: var(--warn); }
+  .scroll { overflow-x: auto; }
+
+  footer { color: var(--muted); font-size: 12px; margin-top: 40px; text-align: center; line-height: 1.7; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Personal Assistant — Live Architecture</h1>
+      <p>Each arrow lights up while the step that crosses it runs · Kotlin hexagon · local model · SQLite</p>
+      <p>Streamed from <code>GET /telemetry</code>: step names, identifiers, counts and timings. Never text.</p>
+    </div>
+    <div class="controls">
+      <span class="status" id="status">connecting…</span>
+      <button id="play" hidden>play sample turn</button>
+    </div>
+  </header>
+
+  <h2 class="sec">Topology</h2>
+  <div class="viewport" id="viewport">
+    <div class="stage" id="stage">
+      <section class="service phone" style="left:340px; top:14px; width:270px; height:200px;"></section>
+      <section class="service laptop" style="left:0; top:318px; width:1290px; height:642px;">
+        <span class="scale-tag w">telemetry: ids · counts · timings, never text</span>
+      </section>
+      <svg id="links" width="1290" height="980" aria-hidden="true"></svg>
+
+      <div class="container" data-box="client" style="left:360px; top:40px; width:230px; height:150px;">
+        <h3>client</h3>
+        <div class="role">Capture buffer · drains when open</div>
+        <span class="tag b">ingress</span><span class="tag">React</span><span class="tag">Vite</span>
+        <div class="res"><span>sent <b data-stat="client">0</b></span></div>
+      </div>
+
+      <div class="container" data-box="core" style="left:360px; top:370px; width:230px; height:200px;">
+        <h3>reply service</h3>
+        <div class="role">One queue per Session · Recall, reply, then Extraction</div>
+        <span class="tag g">virtual threads</span><span class="tag">Kotlin</span>
+        <div class="kv"><b>ADR</b> 0015 · 0012</div>
+        <div class="res"><span>turns <b data-stat="core">0</b></span><span>last <b data-last="core">–</b></span></div>
+      </div>
+
+      <div class="container" data-box="context" style="left:30px; top:370px; width:180px; height:200px;">
+        <h3>context assembly</h3>
+        <div class="role">Pure domain function · six parts</div>
+        <div class="kv"><b>window</b> 16000<br><b>reply</b> 2000<br><b>recalled</b> 1200</div>
+        <div class="res"><span>built <b data-stat="context">0</b></span></div>
+      </div>
+
+      <div class="container" data-box="egress" style="left:740px; top:370px; width:190px; height:200px;">
+        <h3>egress</h3>
+        <div class="role">ModelGateway · the only way to a model</div>
+        <span class="tag w">ADR 0002</span>
+        <div class="kv"><b>engine</b> llama-cpp<br><b>timeout</b> 120s</div>
+        <div class="res"><span>calls <b data-stat="egress">0</b></span></div>
+      </div>
+
+      <div class="container" data-box="model" style="left:1090px; top:370px; width:180px; height:200px;">
+        <h3>local model</h3>
+        <div class="role">llama-server or oMLX on this machine</div>
+        <span class="tag g">on-device</span>
+        <div class="kv"><b>chat</b> :8000<br><b>embed</b> :8001</div>
+        <div class="res"><span>last <b data-last="model">–</b></span></div>
+      </div>
+
+      <div class="container" data-box="store" style="left:360px; top:720px; width:230px; height:200px;">
+        <h3>fact store</h3>
+        <div class="role">Bitemporal Facts · Threads · Sessions</div>
+        <span class="tag">SQLite</span><span class="tag">FTS5</span><span class="tag">sqlite-vec</span>
+        <div class="kv"><b>recall</b> ≤ 50 · distance 0.55<br><b>secure_delete</b> on</div>
+        <div class="res"><span>reads <b data-stat="store-read">0</b></span><span>writes <b data-stat="store-write">0</b></span></div>
+      </div>
+
+      <div class="container" data-box="consolidation" style="left:740px; top:720px; width:190px; height:200px;">
+        <h3>consolidation</h3>
+        <div class="role">Thread summaries after a close · background writer</div>
+        <div class="kv"><b>facts</b> ≤ 100 per summary</div>
+        <div class="res"><span>summaries <b data-stat="consolidation">0</b></span></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="sec">Latest turn</h2>
+  <div class="panel">
+    <div class="turn-head" id="turn-head"><span>No turn yet. Send the assistant a message.</span></div>
+    <div class="fall" id="fall"></div>
+  </div>
+
+  <h2 class="sec">Steps</h2>
+  <div class="panel scroll">
+    <table>
+      <thead><tr><th>time</th><th>step</th><th>session</th><th>counts</th><th style="text-align:right">took</th></tr></thead>
+      <tbody id="log"></tbody>
+    </table>
+  </div>
+
+  <footer>
+    No byte of a Message leaves the laptop: the model is local, and the telemetry carries no text (threat model, logging requirement 1)<br>
+    companion to <code>docs/architecture-v0.webp</code> · <code>docs/live-architecture.md</code>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const SVG = "http://www.w3.org/2000/svg";
+  const STAGE_W = 1290, STAGE_H = 980;
+
+  // Each link points in the calling direction; responses are implicit.
+  const EDGES = {
+    ingress:        { from: [475, 190], to: [475, 370], at: 254, pipe: "POST /messages", sub: "tailscale · HTTPS · close too", guard: true },
+    assemble:       { from: [360, 470], to: [210, 470], pipe: "assemble", sub: "parts 1–6 · pure" },
+    egress:         { from: [590, 470], to: [740, 470], pipe: "ModelGateway", sub: "reply · extract · embed" },
+    model:          { from: [930, 470], to: [1090, 470], pipe: "OpenAI API", sub: "loopback · :8000 · :8001" },
+    store:          { from: [475, 570], to: [475, 720], pipe: "FactStore", sub: "recall · write Facts" },
+    "consol-egress":{ from: [835, 720], to: [835, 570], pipe: "summarize", sub: "the same gateway" },
+    "consol-store": { from: [740, 820], to: [590, 820], pipe: "summaries", sub: "read Facts · save" },
+  };
+
+  // Which arrows and boxes a step lights, and which counter it bumps.
+  const STEPS = {
+    "batch.receive":      { edges: ["ingress"], boxes: ["client", "core"], stat: "client" },
+    "session.close":      { edges: ["ingress"], boxes: ["client", "core"] },
+    "turn":               { edges: [], boxes: ["core"], stat: "core", last: "core" },
+    "recall":             { edges: ["store"], boxes: ["core", "store"], stat: "store-read" },
+    "context.assemble":   { edges: ["assemble"], boxes: ["core", "context"], stat: "context" },
+    "model.reply":        { edges: ["egress", "model"], boxes: ["egress", "model"], stat: "egress", last: "model" },
+    "model.extract":      { edges: ["egress", "model"], boxes: ["egress", "model"], stat: "egress", last: "model" },
+    "model.embed":        { edges: ["egress", "model"], boxes: ["egress", "model"], stat: "egress", last: "model" },
+    "reply.store":        { edges: ["store"], boxes: ["store"], stat: "store-write" },
+    "facts.write":        { edges: ["store"], boxes: ["store"], stat: "store-write" },
+    "consolidation.read": { edges: ["consol-store"], boxes: ["consolidation", "store"], stat: "store-read" },
+    "model.summarize":    { edges: ["consol-egress", "model"], boxes: ["consolidation", "egress", "model"], stat: "consolidation", last: "model" },
+    "consolidation.save": { edges: ["consol-store"], boxes: ["consolidation", "store"], stat: "store-write" },
+  };
+  // A model call made while consolidating starts at consolidation, not at the reply service.
+  const LINGER_MS = 700;
+
+  // ---------- drawing ----------
+  const svg = document.getElementById("links");
+  const stage = document.getElementById("stage");
+  const defs = document.createElementNS(SVG, "defs");
+  svg.appendChild(defs);
+  const edgeEls = {};
+
+  for (const [id, e] of Object.entries(EDGES)) {
+    const [x1, y1] = e.from, [x2, y2] = e.to;
+    const color = e.guard ? "#d29922" : "#4493f8";
+    const grad = document.createElementNS(SVG, "linearGradient");
+    grad.id = "g-" + id;
+    grad.setAttribute("gradientUnits", "userSpaceOnUse");
+    grad.setAttribute("x1", x1); grad.setAttribute("y1", y1); grad.setAttribute("x2", x2); grad.setAttribute("y2", y2);
+    grad.innerHTML = `<stop offset="0" stop-color="${color}" stop-opacity="0.25"/><stop offset="1" stop-color="${color}"/>`;
+    defs.appendChild(grad);
+
+    const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+    const ex = x2 - ux * 9, ey = y2 - uy * 9; // the track stops where the head starts
+    const g = document.createElementNS(SVG, "g");
+    g.setAttribute("class", "edge");
+    g.innerHTML =
+      `<line class="track" x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="url(#g-${id})"/>` +
+      `<line class="flow" x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="#e6edf3"/>` +
+      `<polygon class="head" fill="${color}" points="${x2},${y2} ${ex - uy * 5.5},${ey + ux * 5.5} ${ex + uy * 5.5},${ey - ux * 5.5}"/>`;
+    svg.appendChild(g);
+
+    const pipe = document.createElement("div");
+    pipe.className = "pipe" + (e.guard ? " guard" : "");
+    pipe.innerHTML = `${e.pipe}<span class="took"></span>`;
+    const mx = (x1 + x2) / 2, my = e.at ?? (y1 + y2) / 2;
+    pipe.style.left = mx + "px"; pipe.style.top = my + "px";
+    stage.appendChild(pipe);
+
+    const sub = document.createElement("div");
+    sub.className = "sub";
+    sub.textContent = e.sub;
+    if (Math.abs(uy) > 0.5) { sub.style.left = mx + 16 + "px"; sub.style.top = my + 24 + "px"; }
+    else { sub.style.left = mx + "px"; sub.style.top = my + 18 + "px"; sub.style.transform = "translateX(-50%)"; }
+    stage.appendChild(sub);
+
+    edgeEls[id] = { g, pipe, head: g.querySelector(".head"), color, from: e.from, to: [ex, ey], inflight: 0, timer: null };
+  }
+
+  const boxEls = {};
+  document.querySelectorAll("[data-box]").forEach((el) => { boxEls[el.dataset.box] = { el, inflight: 0, timer: null }; });
+
+  function fit() {
+    const vp = document.getElementById("viewport");
+    const scale = Math.min(1, vp.clientWidth / STAGE_W);
+    stage.style.transform = `scale(${scale})`;
+    vp.style.height = STAGE_H * scale + "px";
+  }
+  addEventListener("resize", fit);
+  fit();
+
+  // ---------- lighting ----------
+  function pulse(edge) {
+    const dot = document.createElementNS(SVG, "circle");
+    dot.setAttribute("r", 4);
+    dot.setAttribute("class", "pulse");
+    svg.appendChild(dot);
+    const [x1, y1] = edge.from, [x2, y2] = edge.to, t0 = performance.now(), dur = 420;
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / dur), k = 1 - (1 - t) * (1 - t);
+      dot.setAttribute("cx", x1 + (x2 - x1) * k);
+      dot.setAttribute("cy", y1 + (y2 - y1) * k);
+      dot.setAttribute("opacity", 1 - t * 0.6);
+      if (t < 1) requestAnimationFrame(step); else dot.remove();
+    };
+    requestAnimationFrame(step);
+  }
+
+  function lightEdge(id) {
+    const e = edgeEls[id];
+    if (!e) return;
+    e.inflight++;
+    clearTimeout(e.timer);
+    e.g.classList.add("hot");
+    e.head.setAttribute("fill", "#e6edf3");
+    e.pipe.classList.remove("done", "failed");
+    e.pipe.classList.add("hot");
+    e.pipe.querySelector(".took").textContent = "";
+    pulse(e);
+  }
+
+  function releaseEdge(id, tookMs, failed) {
+    const e = edgeEls[id];
+    if (!e) return;
+    e.inflight = Math.max(0, e.inflight - 1);
+    if (e.inflight > 0) return;
+    e.pipe.querySelector(".took").textContent = tookMs == null ? "" : formatMs(tookMs);
+    e.pipe.classList.remove("hot");
+    e.pipe.classList.add(failed ? "failed" : "done");
+    e.timer = setTimeout(() => {
+      e.g.classList.remove("hot");
+      e.head.setAttribute("fill", e.color);
+      e.timer = setTimeout(() => e.pipe.classList.remove("done", "failed"), 2500);
+    }, LINGER_MS);
+  }
+
+  function lightBox(id) {
+    const b = boxEls[id];
+    if (!b) return;
+    b.inflight++;
+    clearTimeout(b.timer);
+    b.el.classList.add("active");
+  }
+
+  function releaseBox(id) {
+    const b = boxEls[id];
+    if (!b) return;
+    b.inflight = Math.max(0, b.inflight - 1);
+    if (b.inflight === 0) b.timer = setTimeout(() => b.el.classList.remove("active"), LINGER_MS);
+  }
+
+  function bump(stat) {
+    document.querySelectorAll(`[data-stat="${stat}"]`).forEach((el) => { el.textContent = String(Number(el.textContent) + 1); });
+  }
+
+  function formatMs(ms) {
+    return ms >= 1000 ? (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + " s" : Math.round(ms) + " ms";
+  }
+
+  // ---------- the latest turn ----------
+  const fall = document.getElementById("fall"), turnHead = document.getElementById("turn-head");
+  let turn = null; // { id, start, rows: Map<id, row>, end }
+
+  function startTurn(ev) {
+    turn = { id: ev.id, start: ev.at, end: null, session: ev.keys.session, rows: new Map() };
+    fall.innerHTML = "";
+    renderTurnHead();
+  }
+
+  function renderTurnHead() {
+    if (!turn) return;
+    const took = turn.end == null ? "running…" : formatMs(turn.end - turn.start);
+    turnHead.innerHTML = `<span>session <b>${short(turn.session)}</b></span><span>${turn.rows.size} steps · <b>${took}</b></span>`;
+  }
+
+  function addRow(ev) {
+    if (!turn) return;
+    const name = document.createElement("div");
+    name.className = "name" + (ev.parent != null && ev.parent !== turn.id ? " child" : "");
+    name.textContent = ev.name;
+    const lane = document.createElement("div");
+    lane.className = "lane";
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    lane.appendChild(bar);
+    const ms = document.createElement("div");
+    ms.className = "ms";
+    ms.textContent = "…";
+    fall.append(name, lane, ms);
+    turn.rows.set(ev.id, { start: ev.at, end: null, bar, ms });
+    renderFall();
+  }
+
+  function endRow(ev) {
+    if (!turn) return;
+    if (ev.id === turn.id) turn.end = ev.at;
+    const row = turn.rows.get(ev.id);
+    if (row) {
+      row.end = ev.at;
+      row.ms.textContent = formatMs(ev.tookMs);
+      row.bar.classList.add(ev.error ? "failed" : "done");
+    }
+    renderFall();
+    renderTurnHead();
+  }
+
+  function renderFall() {
+    if (!turn) return;
+    const now = Date.now();
+    let last = turn.end ?? now;
+    for (const row of turn.rows.values()) last = Math.max(last, row.end ?? now);
+    const span = Math.max(1, last - turn.start);
+    for (const row of turn.rows.values()) {
+      const left = ((row.start - turn.start) / span) * 100;
+      const width = (((row.end ?? now) - row.start) / span) * 100;
+      row.bar.style.left = left + "%";
+      row.bar.style.width = width + "%";
+    }
+  }
+  setInterval(() => { if (turn && turn.end == null) { renderFall(); renderTurnHead(); } }, 200);
+
+  // ---------- log ----------
+  const log = document.getElementById("log");
+  function logStop(ev) {
+    const tr = document.createElement("tr");
+    const { session, ...counts } = ev.keys || {};
+    const time = new Date(ev.at).toLocaleTimeString([], { hour12: false });
+    tr.innerHTML =
+      `<td>${time}</td><td class="step"></td><td>${short(session ?? counts.thread)}</td>` +
+      `<td class="keys"></td><td class="took${ev.error ? " failed" : ""}"></td>`;
+    tr.children[1].textContent = ev.name;
+    delete counts.thread;
+    tr.children[3].textContent = Object.entries(counts).map(([k, v]) => `${k}=${short(v)}`).join("  ");
+    tr.children[4].textContent = ev.error ? `${ev.error} · ${formatMs(ev.tookMs)}` : formatMs(ev.tookMs);
+    log.prepend(tr);
+    while (log.children.length > 40) log.lastChild.remove();
+  }
+
+  function short(v) {
+    if (v == null) return "–";
+    const s = String(v);
+    return /^[0-9a-f-]{20,}$/i.test(s) ? s.slice(0, 8) : s;
+  }
+
+  // ---------- events ----------
+  const open = new Map(); // id -> step spec, so a stop releases what its start lit
+
+  function handle(ev) {
+    if (ev.kind === "hello") return;
+    const spec = STEPS[ev.name] || { edges: [], boxes: [] };
+    if (ev.kind === "start") {
+      open.set(ev.id, spec);
+      spec.edges.forEach(lightEdge);
+      spec.boxes.forEach(lightBox);
+      if (ev.name === "turn") startTurn(ev);
+      else if (turn && isInTurn(ev)) addRow(ev);
+    } else if (ev.kind === "stop") {
+      const lit = open.get(ev.id) || spec;
+      open.delete(ev.id);
+      lit.edges.forEach((id) => releaseEdge(id, ev.tookMs, !!ev.error));
+      lit.boxes.forEach(releaseBox);
+      if (spec.stat) bump(spec.stat);
+      if (spec.last) document.querySelectorAll(`[data-last="${spec.last}"]`).forEach((el) => { el.textContent = formatMs(ev.tookMs); });
+      endRow(ev);
+      logStop(ev);
+    }
+  }
+
+  // A step belongs to the latest turn when it is one of the turn's descendants, or a consolidation after it.
+  const parents = new Map();
+  function isInTurn(ev) {
+    if (ev.parent != null) parents.set(ev.id, ev.parent);
+    let p = ev.parent;
+    while (p != null) { if (p === turn.id) return true; p = parents.get(p); }
+    return turn.end != null && (ev.name.startsWith("consolidation") || ev.name === "model.summarize" || ev.name === "session.close");
+  }
+
+  // ---------- live, or the sample turn ----------
+  const status = document.getElementById("status"), play = document.getElementById("play");
+  let live = false, demoTimer = null;
+
+  function setLive(on) {
+    live = on;
+    status.className = "status " + (on ? "live" : "demo");
+    status.textContent = on ? "● live · /telemetry" : "demo · no backend at /telemetry";
+    play.hidden = on;
+    if (on) { clearTimeout(demoTimer); demoTimer = null; }
+  }
+
+  // A recorded shape of one turn and a close, with timings like a 26B model on a desktop GPU. Invented ids.
+  function sampleSteps() {
+    const session = crypto.randomUUID ? crypto.randomUUID() : "5f0c2a1e-demo-session";
+    const reply = crypto.randomUUID ? crypto.randomUUID() : "9b1d77aa-demo-reply";
+    const thread = crypto.randomUUID ? crypto.randomUUID() : "c3e4f5a6-demo-thread";
+    return [
+      // [startMs, durationMs, name, parent index (in this list), keys]
+      [0, 18, "batch.receive", null, { session, messages: 1 }],
+      [30, 7400, "turn", null, { session, messages: 1 }],
+      [45, 140, "recall", 1, { session, recalled: 6 }],
+      [55, 60, "model.embed", 2, { texts: 1 }],
+      [190, 9, "context.assemble", 1, { session, turns: 9 }],
+      [205, 2600, "model.reply", 1, { session, turns: 9, replyTokens: 212 }],
+      [2810, 7, "reply.store", 1, { session, reply }],
+      [2825, 4300, "model.extract", 1, { session, reply, chunk: 1, statements: 3 }],
+      [7130, 110, "model.embed", 1, { session, texts: 3 }],
+      [7245, 22, "facts.write", 1, { session, reply, saved: 3, superseded: 1, corrected: 0 }],
+      [8600, 12, "session.close", null, { session }],
+      [8640, 14, "consolidation.read", null, { thread, facts: 17 }],
+      [8660, 1900, "model.summarize", null, { thread, facts: 17 }],
+      [10570, 11, "consolidation.save", null, { thread }],
+    ];
+  }
+
+  let demoIds = 1e6;
+  function playSample() {
+    const steps = sampleSteps(), ids = steps.map(() => ++demoIds), t0 = Date.now();
+    const at = [];
+    steps.forEach(([start, dur, name, parent, keys], i) => {
+      const base = { id: ids[i], name, keys };
+      if (parent != null) base.parent = ids[parent];
+      at.push([start, { ...base, kind: "start", at: t0 + start }]);
+      at.push([start + dur, { ...base, kind: "stop", at: t0 + start + dur, tookMs: dur }]);
+    });
+    at.sort((a, b) => a[0] - b[0]);
+    at.forEach(([ms, ev]) => setTimeout(() => { if (!live) handle(ev); }, ms));
+    return steps.reduce((m, [s, d]) => Math.max(m, s + d), 0);
+  }
+
+  function startDemo() {
+    setLive(false);
+    const loop = () => { if (live) return; const took = playSample(); demoTimer = setTimeout(loop, took + 3500); };
+    loop();
+  }
+  play.addEventListener("click", () => { if (!live) playSample(); });
+
+  const forceDemo = new URLSearchParams(location.search).has("demo");
+  if (!forceDemo && "EventSource" in window && location.protocol.startsWith("http")) {
+    const source = new EventSource("telemetry");
+    source.onmessage = (m) => {
+      const ev = JSON.parse(m.data);
+      if (!live) setLive(true);
+      handle(ev);
+    };
+    source.onerror = () => {
+      if (live) { live = false; status.className = "status demo"; status.textContent = "reconnecting…"; }
+      else if (!demoTimer) startDemo();
+    };
+    setTimeout(() => { if (!live && !demoTimer) startDemo(); }, 2500);
+  } else {
+    startDemo();
+  }
+})();
+</script>
+</body>
+</html>

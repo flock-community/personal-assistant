@@ -37,6 +37,7 @@ import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
 import community.flock.personalassistant.domain.recall.fuse
+import io.micrometer.observation.ObservationRegistry
 import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.SmartInitializingSingleton
@@ -77,6 +78,7 @@ class ReplyService(
     private val tokens: TokenCounter,
     private val clock: Clock,
     private val transactions: TransactionTemplate,
+    private val observations: ObservationRegistry,
     environment: Environment,
 ) : SmartInitializingSingleton {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -125,7 +127,10 @@ class ReplyService(
     }
 
     /** Runs the Recall, reply and Extraction of the [batch] on the calling thread. The evaluations call it; the app calls [replyTo]. */
-    fun replyNow(sessionId: SessionId, batch: List<UserMessage>) {
+    fun replyNow(sessionId: SessionId, batch: List<UserMessage>) =
+        observations.step("turn", "session" to sessionId.value, "messages" to batch.size) { replyInStep(sessionId, batch) }
+
+    private fun replyInStep(sessionId: SessionId, batch: List<UserMessage>) {
         val session = sessions.find(sessionId) ?: return
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
         val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
@@ -133,7 +138,14 @@ class ReplyService(
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens, readBack)
         val preferences = facts.findCurrentPreferences()
         val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
-        val recalled = if (parts.recalled) recall(verbatimTurns, batch, preferences + lexicon) else emptyList()
+        val recalled =
+            if (!parts.recalled) {
+                emptyList()
+            } else {
+                observations.step("recall", "session" to sessionId.value) { step ->
+                    recall(verbatimTurns, batch, preferences + lexicon).also { step.count("recalled", it.size) }
+                }
+            }
         val context = assemble(session, history, state, readBack, batch, preferences, lexicon, recalled, clock.instant())
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
@@ -145,7 +157,10 @@ class ReplyService(
             tokens.count(context.system),
         )
         val started = Instant.now()
-        val text = model.reply(context)
+        val text =
+            observations.step("model.reply", "session" to sessionId.value, "turns" to context.messages.size) { step ->
+                model.reply(context).also { step.count("replyTokens", tokens.count(it)) }
+            }
         val reply =
             AssistantMessage(
                 MessageId.mint(),
@@ -161,7 +176,7 @@ class ReplyService(
             tokens.count(text),
             Duration.between(started, reply.authoredAt).toMillis(),
         )
-        sessions.appendReply(sessionId, reply)
+        observations.step("reply.store", "session" to sessionId.value, "reply" to reply.id.value) { sessions.appendReply(sessionId, reply) }
         extract(session, reply, context, verbatimTurns, preferences + lexicon, recalled, batch)
     }
 
@@ -215,7 +230,7 @@ class ReplyService(
         lexicon: List<Fact>,
         recalled: List<Fact>,
         now: Instant,
-    ) =
+    ) = observations.step("context.assemble", "session" to session.id.value) { step ->
         ContextAssembler.assemble(
             framing = SystemFraming.forSession(session, place, onboardingLength),
             preferences = preferences,
@@ -228,7 +243,8 @@ class ReplyService(
             tokens = tokens,
             time = SystemFraming.timeLine(now, place),
             readBack = readBack,
-        )
+        ).also { step.count("turns", it.messages.size) }
+    }
 
     /**
      * The Extraction turns after the reply (ADR 0015): one for the batch, or one for each chunk of a long input, in
@@ -291,7 +307,9 @@ class ReplyService(
         val started = Instant.now()
         val answer =
             try {
-                model.extract(prompt)
+                observations.step("model.extract", "session" to session.id.value, "reply" to reply.id.value, "chunk" to (chunk?.number ?: 1)) { step ->
+                    model.extract(prompt).also { step.count("statements", it.statements.size) }
+                }
             } catch (e: UnparseableExtraction) {
                 // Only the type: the message can carry model output, and logs hold no Personal Data.
                 log.warn(
@@ -335,44 +353,50 @@ class ReplyService(
             embedStatements(session, plan.save.map { (_, statement) -> statement.text } + plan.correct.map { (_, statement) -> statement })
                 .let { it.take(plan.save.size) to it.drop(plan.save.size) }
         val (thread, saved) =
-            checkNotNull(
-                transactions.execute {
-                    val thread = threadNamed(answer.thread, threads.all()) ?: threadId?.let(threads::find)
-                    // One close time for the batch: the Supersede does not name the Message that caused it. Throwaway.
-                    val closedAt = input.maxOf { it.authoredAt }
-                    plan.supersede.forEach { facts.supersede(it.id, closedAt) }
-                    plan.correct.zip(correctEmbeddings).forEach { (correct, embedding) -> facts.correct(correct.first.id, correct.second, embedding) }
-                    // A summary made from a corrected Fact holds the old wording until it is written again (ADR 0014).
-                    summaries.markPending(plan.correct.flatMap { (fact, _) -> summaries.threadsMadeFrom(fact.id) }.distinct())
-                    val saved =
-                        plan.save.zip(saveEmbeddings).map { (save, embedding) ->
-                            val (message, statement) = save
-                            Fact(
-                                id = FactId.mint(),
-                                statement = statement.text,
-                                subject = Subject.User,
-                                provenance = Provenance.ASSERTED,
-                                validFrom = message.authoredAt,
-                                validTo = null,
-                                // A Preference is durable and holds outside any Thread.
-                                threadId = if (statement.preference) null else thread?.id,
-                                messageId = message.id,
-                                embedding = embedding,
-                                // A Term binds to a Thread; without one it is an ordinary Fact.
-                                part =
-                                    when {
-                                        statement.preference -> ModelPart.PREFERENCE
-                                        statement.term && thread != null -> ModelPart.TERM
-                                        else -> null
-                                    },
-                            ).also(facts::save)
-                        }
-                    sessions.update(session.id) { it.copy(threadId = thread?.id, title = answer.nextTitle(it.title)) }
-                    sessionStates.save(session.id, nextState)
-                    done()
-                    thread to saved
-                },
-            )
+            observations.step("facts.write", "session" to session.id.value, "reply" to reply.id.value) { step ->
+                checkNotNull(
+                    transactions.execute {
+                        val thread = threadNamed(answer.thread, threads.all()) ?: threadId?.let(threads::find)
+                        // One close time for the batch: the Supersede does not name the Message that caused it. Throwaway.
+                        val closedAt = input.maxOf { it.authoredAt }
+                        plan.supersede.forEach { facts.supersede(it.id, closedAt) }
+                        plan.correct.zip(correctEmbeddings).forEach { (correct, embedding) -> facts.correct(correct.first.id, correct.second, embedding) }
+                        // A summary made from a corrected Fact holds the old wording until it is written again (ADR 0014).
+                        summaries.markPending(plan.correct.flatMap { (fact, _) -> summaries.threadsMadeFrom(fact.id) }.distinct())
+                        val saved =
+                            plan.save.zip(saveEmbeddings).map { (save, embedding) ->
+                                val (message, statement) = save
+                                Fact(
+                                    id = FactId.mint(),
+                                    statement = statement.text,
+                                    subject = Subject.User,
+                                    provenance = Provenance.ASSERTED,
+                                    validFrom = message.authoredAt,
+                                    validTo = null,
+                                    // A Preference is durable and holds outside any Thread.
+                                    threadId = if (statement.preference) null else thread?.id,
+                                    messageId = message.id,
+                                    embedding = embedding,
+                                    // A Term binds to a Thread; without one it is an ordinary Fact.
+                                    part =
+                                        when {
+                                            statement.preference -> ModelPart.PREFERENCE
+                                            statement.term && thread != null -> ModelPart.TERM
+                                            else -> null
+                                        },
+                                ).also(facts::save)
+                            }
+                        sessions.update(session.id) { it.copy(threadId = thread?.id, title = answer.nextTitle(it.title)) }
+                        sessionStates.save(session.id, nextState)
+                        done()
+                        thread to saved
+                    },
+                ).also { (_, saved) ->
+                    step.count("saved", saved.size)
+                    step.count("superseded", plan.supersede.size)
+                    step.count("corrected", plan.correct.size)
+                }
+            }
         if (plan.correct.isNotEmpty()) consolidation.writePendingSummariesInBackground()
         // Thread ids only: a Thread name is model-written text about the user's life.
         log.debug(
@@ -456,7 +480,7 @@ class ReplyService(
     private fun embedQuery(query: String): FloatArray? {
         if (query.isBlank()) return null
         return try {
-            model.embedQuery(query)
+            observations.step("model.embed") { step -> model.embedQuery(query).also { step.count("texts", 1) } }
         } catch (e: RuntimeException) {
             log.warn("Embedding the Recall query failed: {}; Recall uses the keyword search only", e.javaClass.name)
             null
@@ -466,7 +490,14 @@ class ReplyService(
     /** The embedding of each Statement, in order, or a null for each when the embedding model does not answer. */
     private fun embedStatements(session: Session, statements: List<String>): List<FloatArray?> =
         try {
-            model.embedStatements(statements)
+            // Nothing to embed crosses no arrow on the live page.
+            if (statements.isEmpty()) {
+                model.embedStatements(statements)
+            } else {
+                observations.step("model.embed", "session" to session.id.value) { step ->
+                    model.embedStatements(statements).also { step.count("texts", statements.size) }
+                }
+            }
         } catch (e: RuntimeException) {
             log.warn("Embedding {} Statements for session {} failed: {}; they are embedded at the next start", statements.size, session.id.value, e.javaClass.name)
             List(statements.size) { null }
