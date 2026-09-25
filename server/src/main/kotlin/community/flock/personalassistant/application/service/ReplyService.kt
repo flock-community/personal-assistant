@@ -158,22 +158,18 @@ class ReplyService(
         val started = Instant.now()
         val answers = batch.map { it.id }
         val meter = ReplyMeter(tokens.count(context.system) + context.messages.sumOf { tokens.count(it.text) }, budget.window)
-        val streamed =
+        // Until the reply is stored, a failure voids what was streamed of it.
+        val (reply, stats) =
             try {
-                model.streamReply(context) { piece -> streams.delta(sessionId, answers, piece, meter.onPiece()) }
+                val streamed = model.streamReply(context) { piece -> streams.delta(sessionId, answers, piece, meter.onPiece()) }
+                val reply = AssistantMessage(MessageId.mint(), Instant.now(), streamed.text, answers, recalled.map { it.id })
+                sessions.appendReply(sessionId, reply)
+                reply to meter.done(streamed.promptTokens, streamed.completionTokens)
             } catch (e: RuntimeException) {
                 streams.failed(sessionId, answers)
                 throw e
             }
-        val reply =
-            AssistantMessage(
-                MessageId.mint(),
-                Instant.now(),
-                streamed.text,
-                answers,
-                recalled.map { it.id },
-            )
-        val stats = meter.done(streamed.promptTokens, streamed.completionTokens)
+        streams.done(sessionId, reply, stats)
         log.debug(
             "model replied session={} replyId={} replyTokens={} promptTokens={} tokensPerSecond={} firstTokenMs={} tookMs={}",
             sessionId.value,
@@ -184,8 +180,6 @@ class ReplyService(
             meter.firstTokenAfter(started),
             Duration.between(started, reply.authoredAt).toMillis(),
         )
-        sessions.appendReply(sessionId, reply)
-        streams.done(sessionId, reply, stats)
         extract(session, reply, context, verbatimTurns, shown, recalled, batch)
     }
 

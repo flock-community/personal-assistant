@@ -44,7 +44,7 @@ describe("followReplies", () => {
 
   it("maps each ReplyEvent of the Session to a ReplyUpdate", () => {
     const updates: ReplyUpdate[] = [];
-    followReplies("s-1", (update) => updates.push(update), open, here);
+    followReplies("s-1", (update) => updates.push(update), undefined, open, here);
 
     sockets[0]!.receive(event("DELTA"));
     sockets[0]!.receive(event("DELTA", "s-other"));
@@ -52,12 +52,16 @@ describe("followReplies", () => {
     expect(updates).toEqual([{ kind: "delta", answers: ["u1"], text: "Hel", stats: event("DELTA").stats }]);
   });
 
-  it("reconnects after a dropped socket, and stops when asked", () => {
-    const stop = followReplies("s-1", () => {}, open, here);
+  it("reconnects after a dropped socket, says so on each connect, and stops when asked", () => {
+    let connects = 0;
+    const stop = followReplies("s-1", () => {}, () => connects++, open, here);
+    sockets[0]!.dispatchEvent(new Event("open"));
 
     sockets[0]!.drop();
     vi.advanceTimersByTime(1_000);
     expect(sockets).toHaveLength(2);
+    sockets[1]!.dispatchEvent(new Event("open"));
+    expect(connects).toBe(2);
 
     stop();
     expect(sockets[1]!.closed).toBe(true);

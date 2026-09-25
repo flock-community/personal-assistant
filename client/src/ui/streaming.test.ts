@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReplyStats, ReplyUpdate } from "../capture/port";
 import { toLocalMessage } from "./messages";
-import { applyReplyUpdate, contextLevel, filledCells, meters, showsDraft, type Draft } from "./streaming";
+import { applyReplyUpdate, contextLevel, filledCells, meters, onReconnect, showsDraft, type Draft } from "./streaming";
 
 const stats: ReplyStats = { promptTokens: 4000, completionTokens: 3, window: 16000, tokensPerSecond: 21.6 };
 const update = (kind: ReplyUpdate["kind"], text: string, answers = ["u1"]): ReplyUpdate => ({ kind, answers, text, stats });
@@ -37,6 +37,17 @@ describe("applyReplyUpdate", () => {
     const draft: Draft = { answers: ["u1"], text: "Hel", done: false };
     expect(applyReplyUpdate(draft, update("failed", ""))).toBeUndefined();
     expect(applyReplyUpdate(draft, update("failed", "", ["u2"]))).toBe(draft);
+  });
+});
+
+describe("onReconnect", () => {
+  it("drops a draft still being written, which a snapshot restores if the reply still is", () => {
+    expect(onReconnect({ answers: ["u1"], text: "Hel", done: false })).toBeUndefined();
+  });
+
+  it("keeps a stored reply's draft until the stored reply is on screen", () => {
+    const done: Draft = { answers: ["u1"], text: "Hello", done: true };
+    expect(onReconnect(done)).toBe(done);
   });
 });
 

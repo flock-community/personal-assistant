@@ -21,10 +21,12 @@ import org.springframework.web.socket.WebSocketSession
 import org.springframework.web.socket.config.annotation.EnableWebSocket
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
-import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator
 import org.springframework.web.socket.handler.TextWebSocketHandler
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.reflect.typeOf
 import community.flock.personalassistant.api.model.MessageId as MessageIdDto
 import community.flock.personalassistant.api.model.ReplyStats as ReplyStatsDto
@@ -45,7 +47,7 @@ class ReplyStreamSocket(
 
     /** The clients of one Session, and the reply being written in it. Every change to one holds its lock. */
     private class Stream {
-        val clients = mutableMapOf<String, ReplyStream.Sender>()
+        val clients = mutableMapOf<String, Client>()
         var inFlight: ReplyEvent? = null
     }
 
@@ -57,19 +59,17 @@ class ReplyStreamSocket(
 
     override fun afterConnectionEstablished(socket: WebSocketSession) {
         val sessionId = sessionIdOf(socket) ?: return socket.close(CloseStatus.BAD_DATA)
-        // A slow client is dropped rather than holding back the reply: it catches up from GetSession.
-        val safe = ConcurrentWebSocketSessionDecorator(socket, SEND_TIME_LIMIT_MS, BUFFER_SIZE_LIMIT)
-        val sender = ReplyStream.Sender { event -> send(safe, event) }
+        val client = Client(socket)
         val stream = stream(sessionId)
         synchronized(stream) {
-            stream.clients[socket.id] = sender
-            stream.inFlight?.let(sender::replyStream)
+            stream.clients[socket.id] = client
+            stream.inFlight?.let(client::replyStream)
         }
     }
 
     override fun afterConnectionClosed(socket: WebSocketSession, status: CloseStatus) {
         val stream = sessionIdOf(socket)?.let(streams::get) ?: return
-        synchronized(stream) { stream.clients.remove(socket.id) }
+        synchronized(stream) { stream.clients.remove(socket.id) }?.stop()
     }
 
     override fun delta(sessionId: SessionId, answers: List<MessageId>, piece: String, stats: ReplyStats) {
@@ -99,15 +99,42 @@ class ReplyStreamSocket(
 
     private fun publish(stream: Stream, event: ReplyEvent) = stream.clients.values.forEach { it.replyStream(event) }
 
-    private fun send(socket: WebSocketSession, event: ReplyEvent) {
-        try {
-            socket.sendMessage(TextMessage(serialization.serializeBody(event, typeOf<ReplyEvent>())))
-        } catch (e: IOException) {
-            // Threat model, logging requirement 1: the type only. The client reconnects and gets a SNAPSHOT.
-            log.debug("dropped a reply event for socket={}: {}", socket.id, e.javaClass.name)
-        } catch (e: IllegalStateException) {
-            // The decorator's limits were hit, or the socket closed while sending.
-            log.debug("dropped a reply event for socket={}: {}", socket.id, e.javaClass.name)
+    /**
+     * One client's Sender. The reply thread only queues an event: each client sends on its own thread, in order, so a
+     * stalled phone never holds back the model's output or the other clients. A client that falls [MAX_QUEUED] events
+     * behind is closed; it reconnects and gets a SNAPSHOT.
+     */
+    private inner class Client(private val socket: WebSocketSession) : ReplyStream.Sender {
+        private val sends = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("reply-stream-", 0).factory())
+        private val queued = AtomicInteger()
+
+        override fun replyStream(message: ReplyEvent) {
+            if (queued.incrementAndGet() > MAX_QUEUED) {
+                log.debug("closing slow reply stream socket={}", socket.id)
+                stop()
+                runCatching { socket.close(CloseStatus.SESSION_NOT_RELIABLE) }
+                return
+            }
+            val frame = TextMessage(serialization.serializeBody(message, typeOf<ReplyEvent>()))
+            try {
+                sends.execute {
+                    queued.decrementAndGet()
+                    send(frame)
+                }
+            } catch (_: RejectedExecutionException) {
+                // Stopped: the socket closed.
+            }
+        }
+
+        fun stop() = sends.shutdownNow()
+
+        private fun send(frame: TextMessage) {
+            try {
+                if (socket.isOpen) socket.sendMessage(frame)
+            } catch (e: IOException) {
+                // Threat model, logging requirement 1: the type only. The client reconnects and gets a SNAPSHOT.
+                log.debug("dropped a reply event for socket={}: {}", socket.id, e.javaClass.name)
+            }
         }
     }
 
@@ -126,8 +153,8 @@ class ReplyStreamSocket(
     companion object {
         const val PATTERN = "/sessions/*/stream"
         private val PATH = Regex("/sessions/([^/]+)/stream")
-        private const val SEND_TIME_LIMIT_MS = 10_000
-        private const val BUFFER_SIZE_LIMIT = 512 * 1024
+        // About a minute of tokens at the speed the desktop writes.
+        private const val MAX_QUEUED = 2_000
     }
 }
 

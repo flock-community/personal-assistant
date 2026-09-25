@@ -40,11 +40,13 @@ export function streamUrl(sessionId: SessionId, location: Pick<Location, "protoc
 
 /**
  * Follows the replies of one Session until the returned function is called. A dropped socket reconnects with a
- * backoff; the backend then sends a snapshot of a reply still being written.
+ * backoff. [onConnect] runs on each (re)connect, before any event: the backend then sends a snapshot of a reply still
+ * being written, and nothing when there is none, so a draft from before the drop that gets no snapshot is over.
  */
 export function followReplies(
   sessionId: SessionId,
   onUpdate: (update: ReplyUpdate) => void,
+  onConnect: () => void = () => {},
   open: (url: string) => WebSocket = (url) => new WebSocket(url),
   location: Pick<Location, "protocol" | "host"> = window.location,
 ): () => void {
@@ -55,7 +57,10 @@ export function followReplies(
 
   const connect = () => {
     socket = open(streamUrl(sessionId, location));
-    socket.addEventListener("open", () => (attempt = 0));
+    socket.addEventListener("open", () => {
+      attempt = 0;
+      onConnect();
+    });
     socket.addEventListener("close", () => {
       if (stopped) return;
       retry = setTimeout(connect, RETRY_MS[Math.min(attempt++, RETRY_MS.length - 1)]);

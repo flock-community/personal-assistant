@@ -84,6 +84,21 @@ class ReplyStreamTest : FunSpec() {
             }
         }
 
+        test("a stream the model server cuts off is a failed reply: the client is told, and nothing is stored") {
+            val sessionId = openSession()
+            val events = connect(sessionId)
+            cutOff = true
+            try {
+                send(sessionId, "cut")
+
+                val received = eventually(5.seconds) { events.toList().also { it.last()["kind"].asString() shouldBe "FAILED" } }
+                received.map { it["kind"].asString() } shouldContainExactly listOf("DELTA", "FAILED")
+                getSession(sessionId)["messages"].values().map { it["role"].asString() } shouldContainExactly listOf("USER")
+            } finally {
+                cutOff = false
+            }
+        }
+
         test("a page from another origin cannot open the stream") {
             val error =
                 runCatching {
@@ -137,6 +152,10 @@ class ReplyStreamTest : FunSpec() {
         private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
 
         // Set by a test that connects mid-reply: the first latch opens after the first piece, the stub waits on the second.
+        // Set by a test whose stream ends after the first piece, without a finish.
+        @Volatile
+        private var cutOff = false
+
         @Volatile
         private var gate: Pair<CountDownLatch, CountDownLatch>? = null
 
@@ -164,6 +183,7 @@ class ReplyStreamTest : FunSpec() {
                             out.flush()
                         }
                         event("""{"choices":[{"index":0,"delta":{"role":"assistant","content":"stub"}}]}""")
+                        if (cutOff) return@use
                         gate?.let { (sent, release) ->
                             sent.countDown()
                             release.await(5, TimeUnit.SECONDS)

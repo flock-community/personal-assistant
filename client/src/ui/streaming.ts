@@ -33,6 +33,14 @@ export function applyReplyUpdate(draft: Draft | undefined, update: ReplyUpdate):
   }
 }
 
+/**
+ * On (re)connecting, a draft still being written is dropped: a snapshot follows if the reply is still being written,
+ * and none if it failed or was stored while the socket was down. A stored one then arrives through the poll.
+ */
+export function onReconnect(draft: Draft | undefined): Draft | undefined {
+  return draft?.done ? draft : undefined;
+}
+
 /** The draft shows until a reply to the same messages is on screen, so the text never blinks out in between. */
 export function showsDraft(draft: Draft | undefined, visible: LocalMessage[]): draft is Draft {
   if (!draft || draft.text === "") return false;

@@ -15,7 +15,7 @@ import { sessionLabel, sessionList } from "./sessions";
 import { loadTheme, saveTheme, themeFamily, type Theme } from "./theme";
 import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
 import { Meters } from "./Meters";
-import { applyReplyUpdate, showsDraft, type Draft } from "./streaming";
+import { applyReplyUpdate, onReconnect, showsDraft, type Draft } from "./streaming";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
 import { useReplyChoreography } from "./useReplyChoreography";
 import { CELL } from "./CatSprites";
@@ -321,11 +321,19 @@ export function App() {
   // docs/spec/streaming.md: the reply shows while the model writes it.
   useEffect(() => {
     if (!streamedSession) return;
-    return followReplies(streamedSession, (update) => {
-      setDraft((current) => applyReplyUpdate(current, update));
-      if (update.kind !== "failed") setStats(update.stats);
-      if (update.kind === "done") void pollOnce();
-    });
+    return followReplies(
+      streamedSession,
+      (update) => {
+        setDraft((current) => applyReplyUpdate(current, update));
+        if (update.kind !== "failed") setStats(update.stats);
+        if (update.kind === "done") void pollOnce();
+      },
+      // A reply stored while the socket was down arrives through the poll.
+      () => {
+        setDraft(onReconnect);
+        void pollOnce();
+      },
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamedSession]);
 

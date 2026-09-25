@@ -90,8 +90,12 @@ data class Usage(
 data class ChatCompletionChunk(
     val choices: List<Choice> = emptyList(),
     val usage: Usage? = null,
+    val error: Any? = null,
 ) {
-    data class Choice(val delta: Delta? = null)
+    data class Choice(
+        val delta: Delta? = null,
+        @param:JsonProperty("finish_reason") val finishReason: String? = null,
+    )
 
     data class Delta(val content: String? = null)
 }
@@ -192,19 +196,30 @@ fun RestClient.streamingChatCompletion(
                 }
                 val text = StringBuilder()
                 var usage: Usage? = null
+                var finished = false
                 body.useLines { lines ->
                     for (line in lines) {
                         if (!line.startsWith("data:")) continue
                         val data = line.removePrefix("data:").trim()
-                        if (data.isEmpty() || data == "[DONE]") continue
+                        if (data.isEmpty()) continue
+                        if (data == "[DONE]") {
+                            finished = true
+                            continue
+                        }
                         val chunk = json.readValue<ChatCompletionChunk>(data)
+                        // Threat model, logging requirement 1: not the error itself, it can quote the prompt.
+                        check(chunk.error == null) { "$server sent an error event mid-stream" }
                         chunk.usage?.let { usage = it }
-                        chunk.choices.firstOrNull()?.delta?.content?.takeIf { it.isNotEmpty() }?.let { piece ->
+                        val choice = chunk.choices.firstOrNull() ?: continue
+                        if (choice.finishReason != null) finished = true
+                        choice.delta?.content?.takeIf { it.isNotEmpty() }?.let { piece ->
                             text.append(piece)
                             onDelta(piece)
                         }
                     }
                 }
+                // A stream cut off before its end is a failed reply, not a short one: it is not stored.
+                check(finished) { "$server ended the stream before the reply was finished" }
                 StreamedReply(text.toString(), usage?.promptTokens, usage?.completionTokens)
             },
     )
