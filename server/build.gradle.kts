@@ -96,6 +96,7 @@ tasks.withType<Test> {
     val testDbFile = layout.buildDirectory.file("test-db/personal-assistant.sqlite").get().asFile
     systemProperty("personal-assistant.sqlite-vec-path", sqliteVecFile?.absolutePath ?: "")
     systemProperty("personal-assistant.db-path", testDbFile.absolutePath)
+    systemProperty("wiki.root", layout.buildDirectory.dir("test-wiki").get().asFile.absolutePath)
     doFirst {
         requireSqliteVec()
         listOf("", "-journal", "-wal", "-shm").forEach { suffix -> File(testDbFile.path + suffix).delete() }

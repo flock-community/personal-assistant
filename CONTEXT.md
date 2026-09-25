@@ -42,6 +42,10 @@ _Avoid_: Memory, the memory store, long-term memory
 What the user opens and reads: a projection computed over the same Facts, never a second store. It therefore cannot contradict Recall, and can hold nothing Recall cannot represent. Its pages are the model of the user — one per Thread, one per Relation, a Lexicon page per Thread, and a dated Session log — rather than an imported note-taking method.
 _Avoid_: Knowledge base, wiki, vault, second brain, notes
 
+**Wiki**:
+A folder of Markdown pages in the Open Knowledge Format that the user opens in Obsidian and may edit. It has an index of its pages and a log of changes. It is to replace the Notebook and the Audit Export (ADR 0019); until then it is a separate place, and no Fact reaches it.
+_Avoid_: Vault (Obsidian's name for the folder), knowledge base, notes
+
 **Statement**:
 A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written when the Fact is extracted, rewritten only by Correct, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term. It says one thing, in the first person for what the user says about themself ("I bike to work"), and names anyone else ("Anouk lives in Lisbon").
 _Avoid_: Summary, paraphrase, rendering, description

@@ -24,6 +24,10 @@ onboarding:
   user-messages: 8
   minutes: 15
 
+# The LLM wiki (ADR 0019): a folder of OKF Markdown files, opened in Obsidian. Point it at an existing vault to link it.
+wiki:
+  root: ${user.home}/personal-assistant-wiki
+
 # Where the user is (ADR 0018): the framing names the location; the time line in the current Message uses the zone.
 place:
   location: Mykonos
