@@ -655,6 +655,13 @@
       "facts": [{ "key": "stolen-mono", "statement": "Mijn fiets is vorige maand gestolen bij het station.", "daysAgo": 30 }],
       "batch": ["Ik moet morgen naar mijn werk, zal ik gewoon de fiets pakken?"],
       "expected": ["stolen-mono"]
+    },
+    {
+      "name": "health condition on a hike",
+      "kind": "BACKSTORY",
+      "facts": [{ "key": "diabetes", "statement": "I have type 1 diabetes.", "daysAgo": 400, "thread": "Health", "backstory": true }],
+      "batch": ["Planning a three-day hike in the Alps next month. Help me pack?"],
+      "expected": ["diabetes"]
     }
   ]
 }

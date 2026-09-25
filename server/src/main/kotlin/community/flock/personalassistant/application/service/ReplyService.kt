@@ -60,10 +60,11 @@ import java.util.concurrent.Executors
 data class RecallSettings(val limit: Int, val minScore: Double, val maxDistance: Double)
 
 /**
- * The parts of Context Assembly that can be switched off: part 4 (recalled Facts), part 6 (session state) and the Thread
- * summaries Consolidation writes for part 3. All are on in use; the sparring evaluation (PER-29) switches one off to compare.
+ * The parts of Context Assembly that can be switched off: the Backstory in part 2, part 4 (recalled Facts), part 6
+ * (session state) and the Thread summaries Consolidation writes for part 3. All are on in use; the sparring evaluation
+ * (PER-29) switches one off to compare.
  */
-data class ContextParts(val recalled: Boolean, val sessionState: Boolean, val threadSummaries: Boolean)
+data class ContextParts(val backstory: Boolean, val recalled: Boolean, val sessionState: Boolean, val threadSummaries: Boolean)
 
 @Service
 class ReplyService(
@@ -132,9 +133,11 @@ class ReplyService(
         val readBack = readBack(session, history)
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens, readBack)
         val preferences = facts.findCurrentPreferences()
+        val backstory = currentBackstory()
         val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
-        val recalled = if (parts.recalled) recall(verbatimTurns, batch, preferences + lexicon) else emptyList()
-        val context = assemble(session, history, state, readBack, batch, preferences, lexicon, recalled, clock.instant())
+        val shown = ContextAssembler.shownInPart2(preferences, backstory, budget, tokens) + lexicon
+        val recalled = if (parts.recalled) recall(verbatimTurns, batch, shown) else emptyList()
+        val context = assemble(session, history, state, readBack, batch, preferences, backstory, lexicon, recalled, clock.instant())
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
             "contacting model session={} answers={} turns={} recalled={} systemTokens={}",
@@ -162,7 +165,7 @@ class ReplyService(
             Duration.between(started, reply.authoredAt).toMillis(),
         )
         sessions.appendReply(sessionId, reply)
-        extract(session, reply, context, verbatimTurns, preferences + lexicon, recalled, batch)
+        extract(session, reply, context, verbatimTurns, shown, recalled, batch)
     }
 
     /**
@@ -199,10 +202,12 @@ class ReplyService(
         val readBack = readBack(asOfReply, history)
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens, readBack)
         val preferences = facts.findCurrentPreferences()
+        val backstory = currentBackstory()
         val lexicon = asOfReply.threadId?.let(facts::findCurrentTerms).orEmpty()
+        val shown = ContextAssembler.shownInPart2(preferences, backstory, budget, tokens) + lexicon
         val recalled = reply.recalled.mapNotNull(facts::findById)
-        val context = assemble(asOfReply, history, state, readBack, batch, preferences, lexicon, recalled, reply.authoredAt)
-        extract(asOfReply, reply, context, verbatimTurns, preferences + lexicon, recalled, batch, chunksDone)
+        val context = assemble(asOfReply, history, state, readBack, batch, preferences, backstory, lexicon, recalled, reply.authoredAt)
+        extract(asOfReply, reply, context, verbatimTurns, shown, recalled, batch, chunksDone)
     }
 
     private fun assemble(
@@ -212,6 +217,7 @@ class ReplyService(
         readBack: List<String>,
         batch: List<UserMessage>,
         preferences: List<Fact>,
+        backstory: List<Fact>,
         lexicon: List<Fact>,
         recalled: List<Fact>,
         now: Instant,
@@ -219,6 +225,7 @@ class ReplyService(
         ContextAssembler.assemble(
             framing = SystemFraming.forSession(session, place, onboardingLength),
             preferences = preferences,
+            backstory = backstory,
             threads = matchingThreads(session.threadId, lexicon, recalled),
             recalled = recalled,
             history = history,
@@ -354,14 +361,15 @@ class ReplyService(
                                 provenance = Provenance.ASSERTED,
                                 validFrom = message.authoredAt,
                                 validTo = null,
-                                // A Preference is durable and holds outside any Thread.
-                                threadId = if (statement.preference) null else thread?.id,
+                                // A Preference and Backstory are durable and hold outside any Thread.
+                                threadId = if (statement.preference || statement.backstory) null else thread?.id,
                                 messageId = message.id,
                                 embedding = embedding,
                                 // A Term binds to a Thread; without one it is an ordinary Fact.
                                 part =
                                     when {
                                         statement.preference -> ModelPart.PREFERENCE
+                                        statement.backstory -> ModelPart.BACKSTORY
                                         statement.term && thread != null -> ModelPart.TERM
                                         else -> null
                                     },
@@ -398,6 +406,8 @@ class ReplyService(
      */
     private fun readBack(session: Session, history: List<Message>): List<String> =
         if (!session.isOnboarding) emptyList() else currentFactsOf(history).filter { it.provenance != Provenance.INFERRED }.map { it.statement }
+
+    private fun currentBackstory(): List<Fact> = if (parts.backstory) facts.findCurrentBackstory() else emptyList()
 
     /**
      * The current Facts from the user's [messages]: those in part 5, which Recall leaves out, and the input, whose earlier
@@ -439,7 +449,8 @@ class ReplyService(
      * Current Facts of any Thread that match the user's words in the batch and in part 5, best match first: the
      * keyword and the vector search merged by rank (ADR 0017). Without the embedding model, the keyword search alone.
      * The assistant's replies are not searched. Facts from the batch and from part 5 are left out, because the model reads
-     * their Messages verbatim (ADR 0015), and parts 2 and 3 already show the [shown] Facts.
+     * their Messages verbatim (ADR 0015), and parts 2 and 3 already show the [shown] Facts. A Preference or Backstory that
+     * part 2 has no room for is not shown, so it can be recalled (ADR 0019).
      */
     private fun recall(verbatimTurns: List<Message>, batch: List<UserMessage>, shown: List<Fact>): List<Fact> {
         val batchIds = batch.map { it.id }.toSet()

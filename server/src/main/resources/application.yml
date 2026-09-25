@@ -49,6 +49,7 @@ context:
   reply: 2000
   framing: 800
   preferences: 800
+  backstory: 600
   thread: 800
   recalled: 1200
   session-state: 800
@@ -63,9 +64,10 @@ context:
     limit: 50
     min-score: 0.0
     max-distance: 0.55
-  # Part 4 (recalled Facts), part 6 (session state) and the Thread summaries in part 3. All on in use; the sparring
-  # evaluation switches one off to compare.
+  # The Backstory in part 2, part 4 (recalled Facts), part 6 (session state) and the Thread summaries in part 3. All on
+  # in use; the sparring evaluation switches one off to compare.
   parts:
+    backstory: true
     recalled: true
     session-state: true
     thread-summaries: true

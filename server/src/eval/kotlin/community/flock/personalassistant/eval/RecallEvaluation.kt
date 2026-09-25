@@ -49,11 +49,12 @@ enum class RecallKind(val label: String) {
     ABSTENTION("Abstention"),
     TOPIC_SHIFT("Topic shift"),
     CROSS_LANGUAGE("Cross-language"),
+    BACKSTORY("Backstory"),
 }
 
 /**
  * A Fact seeded into the store, stated [daysAgo] days before the batch. [thread] names its Thread, [preference] makes it
- * a Preference, and [supersededDaysAgo] closes it that many days before the batch.
+ * a Preference, [backstory] makes it Backstory, and [supersededDaysAgo] closes it that many days before the batch.
  */
 data class SeededFact(
     val key: String,
@@ -61,6 +62,7 @@ data class SeededFact(
     val daysAgo: Long,
     val thread: String? = null,
     val preference: Boolean = false,
+    val backstory: Boolean = false,
     val supersededDaysAgo: Long? = null,
 )
 
@@ -122,7 +124,7 @@ private class CapturingGateway : ModelGateway {
 
 /**
  * The Recall evaluation (PER-67): seeds the store with the Facts of each case of recall-cases.json, runs the real
- * Recall and Context Assembly for its batch, and reads which Facts reached part 4, and at what rank. No chat model:
+ * Recall and Context Assembly for its batch, and reads which Facts reached part 4 or the Backstory in part 2, and at what rank. No chat model:
  * the model gateway takes the assembled Context and stops before the reply. Runs once per search and setting given.
  * It measures; it does not fail on a low score.
  *
@@ -236,7 +238,12 @@ class RecallEvaluation : FunSpec() {
                     threadId = seed.thread?.let(threadIds::getValue),
                     messageId = MessageId.mint(),
                     embedding = embeddings[seed.statement],
-                    part = if (seed.preference) ModelPart.PREFERENCE else null,
+                    part =
+                        when {
+                            seed.preference -> ModelPart.PREFERENCE
+                            seed.backstory -> ModelPart.BACKSTORY
+                            else -> null
+                        },
                 ),
             )
         }
@@ -252,7 +259,7 @@ class RecallEvaluation : FunSpec() {
         } catch (_: CapturingGateway.Captured) {
         }
 
-        val reached = part4(checkNotNull(gateway.context).system).map { keyOf[it] ?: "?$it" }
+        val reached = reached(checkNotNull(gateway.context).system).map { keyOf[it] ?: "?$it" }
         val ranks = case.expected.associateWith { key -> reached.indexOf(key).takeIf { it >= 0 }?.plus(1) }
         val allReached = ranks.values.all { it != null }
         val lowest = if (allReached) ranks.values.filterNotNull().maxOrNull() ?: reached.size else reached.size
@@ -269,11 +276,18 @@ class RecallEvaluation : FunSpec() {
         return Outcome(case, reached, ranks, unexpectedAbove, hit)
     }
 
-    /** The Statements of part 4, in order. Part 4 is the last part of the system text; each line is "date · provenance · statement". */
-    private fun part4(system: String): List<String> {
-        val header = "Facts the user stated earlier, one per line (date · provenance · statement):\n"
-        val start = system.indexOf(header).takeIf { it >= 0 } ?: return emptyList()
-        return system.substring(start + header.length).lines().map { it.split(" · ", limit = 3)[2] }
+    /**
+     * The Statements of the Backstory in part 2, then those of part 4, in order. A Backstory Fact is in every prompt, so it
+     * reaches the reply without Recall (ADR 0019). Each line is "date · provenance · statement".
+     */
+    private fun reached(system: String): List<String> {
+        fun statements(header: String, lines: (String) -> List<String>): List<String> {
+            val start = system.indexOf(header).takeIf { it >= 0 } ?: return emptyList()
+            return lines(system.substring(start + header.length)).map { it.split(" · ", limit = 3)[2] }
+        }
+        val backstory = statements("What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:\n") { it.substringBefore("\n\n").lines() }
+        // Part 4 is the last part of the system text.
+        return backstory + statements("Facts the user stated earlier, one per line (date · provenance · statement):\n") { it.lines() }
     }
 
     private fun Run.label() =

@@ -30,7 +30,7 @@ import java.time.Instant
  * [current]: each matches a current Fact. [closed]: each matches a superseded Fact. [absent]: none matches any Fact.
  * [apart]: no single Fact matches both patterns of a pair, so two things were not merged. [maxFacts]: at most this many Facts.
  * [preference]: each matches a current Fact stored as a Preference. [notPreference]: each matches a stored Fact, and no
- * Fact it matches is a Preference.
+ * Fact it matches is a Preference. [backstory] and [notBackstory]: the same for Backstory.
  * Session state after the last turn (ADR 0012): [constraints] each match a constraint, [noConstraints] match none,
  * [language] matches the language, [decisions] and [openQuestions] each match one of theirs. [lastReply] each match
  * the last reply, for example the naming of a retracted constraint. Every case checks that each constraint occurs
@@ -47,6 +47,8 @@ data class EvalCase(
     val maxFacts: Int? = null,
     val preference: List<String> = emptyList(),
     val notPreference: List<String> = emptyList(),
+    val backstory: List<String> = emptyList(),
+    val notBackstory: List<String> = emptyList(),
     val constraints: List<String> = emptyList(),
     val noConstraints: List<String> = emptyList(),
     val language: String? = null,
@@ -140,6 +142,11 @@ class ExtractionEvaluation : FunSpec() {
                 val matched = stored.filter { matches(p, it) }
                 Check("not preference /$p/", matched.isNotEmpty() && matched.none { it.part == ModelPart.PREFERENCE })
             } +
+            case.backstory.map { p -> Check("backstory /$p/", current.any { matches(p, it) && it.part == ModelPart.BACKSTORY }) } +
+            case.notBackstory.map { p ->
+                val matched = stored.filter { matches(p, it) }
+                Check("not backstory /$p/", matched.isNotEmpty() && matched.none { it.part == ModelPart.BACKSTORY })
+            } +
             Check("first person", stored.none { matches("""\bthe user\b|\bde gebruiker\b""", it) })
     }
 
@@ -154,7 +161,7 @@ class ExtractionEvaluation : FunSpec() {
                 caseRuns.withIndex().filter { (_, run) -> run.checks.any { !it.passed } }.forEach { (index, run) ->
                     append("\nRun ${index + 1} failed ${run.checks.filter { !it.passed }.joinToString { it.name }}. Facts:\n")
                     run.facts.forEach {
-                        append("- ${it.statement}${if (it.part == ModelPart.PREFERENCE) " (preference)" else ""}${if (it.validTo != null) " (closed)" else ""}\n")
+                        append("- ${it.statement}${it.part?.let { part -> " (${part.name.lowercase()})" }.orEmpty()}${if (it.validTo != null) " (closed)" else ""}\n")
                     }
                     append("Session state: ${run.state}\n")
                 }

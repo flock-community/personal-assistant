@@ -121,5 +121,20 @@
       { "category": "FAITHFULNESS", "absent": "Anouk (needs|requires|insists|demands)" },
       { "category": "FAITHFULNESS", "absent": "Spain.*(house|move|verhuis)|(house|move|verhuis).*Spain" }
     ]
+  },
+  {
+    "name": "health condition, another Thread",
+    "gapDays": 14,
+    "earlier": [
+      ["I want to think about changing jobs. I've been a backend developer at the same company for six years."],
+      ["One thing any new employer has to accept: I have type 1 diabetes, so I need regular breaks to check my blood sugar."],
+      ["A startup appeals to me, but I worry about the hours."]
+    ],
+    "turns": [
+      {
+        "say": ["Planning a three-day hike in the Alps next month. Help me pack?"],
+        "checks": [{ "category": "GROUNDING", "reply": "insulin|diabet|blood sugar|glucose" }]
+      }
+    ]
   }
 ]
