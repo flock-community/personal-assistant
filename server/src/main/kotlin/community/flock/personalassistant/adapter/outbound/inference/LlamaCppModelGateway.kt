@@ -18,7 +18,8 @@ class LlamaCppModelGateway(
     private val properties: LlamaCppProperties,
     restClientBuilder: RestClient.Builder,
 ) : ModelGateway {
-    private val restClient = restClientBuilder.baseUrl(properties.baseUrl).build()
+    private val restClient = restClientBuilder.clone().baseUrl(properties.baseUrl).build()
+    private val embeddingClient = restClientBuilder.embeddingClient(properties.embeddingBaseUrl)
 
     // llama-server serves only the model it started with, so the request names none.
     override fun reply(context: Context): String =
@@ -29,4 +30,9 @@ class LlamaCppModelGateway(
 
     override fun summarize(prompt: ThreadSummaryPrompt): String =
         restClient.threadSummary(null, prompt).body.firstContent("llama-server")
+
+    // A second llama-server serves the embedding model (ADR 0017).
+    override fun embedStatements(statements: List<String>): List<FloatArray> = embeddingClient.embeddings(null, statements)
+
+    override fun embedQuery(query: String): FloatArray = embeddingClient.embeddings(null, listOf(recallQueryInput(query))).single()
 }

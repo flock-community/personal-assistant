@@ -44,6 +44,7 @@ import java.net.http.HttpResponse
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import kotlin.time.Duration.Companion.seconds
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -94,11 +95,13 @@ class SessionApiTest : FunSpec() {
             session["messages"].values().map { it["role"].asString() } shouldContainExactly listOf("USER", "USER", "ASSISTANT")
             session["messages"][2]["answers"].strings() shouldContainExactly listOf(first, second)
             val replyRequest = replyRequests().last()
-            replyRequest["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString() } shouldContainExactly
+            replyRequest["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString().afterTime() } shouldContainExactly
                 listOf("user" to "one", "user" to "two")
+            replyRequest["messages"][1]["content"].asString() shouldStartWith "Current time: 20"
             replyRequest["messages"][0]["role"].asString() shouldBe "system"
             replyRequest["messages"][0]["content"].asString() shouldStartWith "You are Milo, a personal assistant"
-            replyRequest["messages"][0]["content"].asString() shouldContain "The user is in Mykonos. The time there is 20"
+            replyRequest["messages"][0]["content"].asString() shouldContain "The user is in Mykonos."
+            replyRequest["messages"][0]["content"].asString() shouldNotContain "Current time"
             replyRequest["model"].asString() shouldBe "test-model"
             replyRequest["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
         }
@@ -110,7 +113,7 @@ class SessionApiTest : FunSpec() {
             post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:05:00Z", "second")))
             awaitMessages(sessionId, 4)
 
-            replyRequests().last()["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString() } shouldContainExactly
+            replyRequests().last()["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString().afterTime() } shouldContainExactly
                 listOf("user" to "first", "assistant" to STUB_REPLY, "user" to "second")
         }
 
@@ -135,7 +138,7 @@ class SessionApiTest : FunSpec() {
             prompt.map { it.first } shouldContainExactly listOf("system", "assistant", "user")
             prompt[0].second shouldContain "This is the user's first session"
             prompt[1].second shouldStartWith "Hi, I'm Milo."
-            prompt[2].second shouldBe "I'm Julius"
+            prompt[2].second.afterTime() shouldBe "I'm Julius"
         }
 
         test("a session the user opens without Onboarding is empty, also after an Onboarding session") {
@@ -210,7 +213,7 @@ class SessionApiTest : FunSpec() {
             val reply = awaitMessages(b, 2)["messages"][1]
             reply["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("The move is planned for March.")
             replyRequests().last()["messages"][0]["content"].asString() shouldContain "2026-09-16 · asserted · The move is planned for March."
-            replyRequests().last()["messages"].values().last()["content"].asString() shouldBe "Back to the move"
+            replyRequests().last().lastContent().afterTime() shouldBe "Back to the move"
         }
 
         test("the session state a reply sees is the one the previous Extraction wrote") {
@@ -222,8 +225,30 @@ class SessionApiTest : FunSpec() {
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:01:00Z", "Monday first")))
 
             awaitMessages(a, 4)
-            replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Monday first") }["messages"].values().last()["content"].asString() shouldBe
+            replyRequests().single { it.lastContent().endsWith("Monday first") }.lastContent().afterTime() shouldBe
                 "Session state:\nIntent: Talk it through\n\nMonday first"
+        }
+
+        test("two batches sent back to back to one Session run in order, and reply 2 sees the session state Extraction 1 wrote") {
+            val first = "Order one ${UUID.randomUUID()}"
+            val second = "Order two ${UUID.randomUUID()}"
+            extractions[first] = extraction("", emptyList())
+            // Without the order, reply 2 is answered while Extraction 1 waits.
+            slowExtractions += first
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:00Z", first))).body())["sessionId"].asString()
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:01Z", second)))
+
+            eventually(5.seconds) {
+                answeredRequests.mapNotNull { request ->
+                    if (request.has("response_format")) {
+                        extractionInput(request).takeIf { it == first || it == second }?.let { "Extraction $it" }
+                    } else {
+                        listOf(first, second).find(request.lastContent()::endsWith)?.let { "reply $it" }
+                    }
+                } shouldContainExactly listOf("reply $first", "Extraction $first", "reply $second", "Extraction $second")
+            }
+            // Recall sends no request to the model. Reply 2 sees the state Extraction 1 wrote, so Recall 2 ran after Extraction 1.
+            replyRequests().single { it.lastContent().endsWith(second) }.lastContent().afterTime() shouldBe "Session state:\nIntent: Talk it through\n\n$second"
         }
 
         test("a constraint the user took back leaves the session state, and the next reply is asked to name it") {
@@ -239,7 +264,7 @@ class SessionApiTest : FunSpec() {
 
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:02:00Z", "Where to?")))
             awaitMessages(a, 6)
-            replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Where to?") }["messages"].values().last()["content"].asString() shouldBe
+            replyRequests().single { it.lastContent().endsWith("Where to?") }.lastContent().afterTime() shouldBe
                 "Session state:\nIntent: Talk it through\nConstraints the user took back. Name each one in your reply, so the user can correct it:\n- No flights\n\nWhere to?"
         }
 
@@ -295,12 +320,44 @@ class SessionApiTest : FunSpec() {
             awaitMessages(b, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("Gerrit fixes bikes.")
         }
 
+        test("a Fact from a Message in part 5 is not recalled; a Fact from another Session is") {
+            val family = "Family ${UUID.randomUUID()}"
+            extractions["Ysolde moved to Porto"] = extraction(family, listOf("Ysolde lives in Porto."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Ysolde moved to Porto"))).body())["sessionId"].asString()
+            awaitThread(a, family)
+            close(a)
+
+            extractions["Ysolde visits in June"] = extraction(family, listOf("Ysolde visits in June."))
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-09T08:00:00Z", "Ysolde visits in June"))).body())["sessionId"].asString()
+            awaitThread(b, family)
+            post(sendMessages("\"$b\"", null, message(UUID.randomUUID().toString(), "2026-09-09T08:01:00Z", "Where does Ysolde stay?")))
+
+            val recalled = awaitMessages(b, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() }
+            recalled shouldContain "Ysolde lives in Porto."
+            recalled shouldNotContain "Ysolde visits in June."
+        }
+
+        test("a Fact from a Message that has left part 5 is recalled") {
+            val thread = "Clocks ${UUID.randomUUID()}"
+            // Two Messages of about 7,000 tokens each do not fit part 5 together, so the first one leaves it.
+            val first = "Bartholomeus repairs clocks. " + "filler ".repeat(3400)
+            extractions[first] = extraction(thread, listOf("Bartholomeus repairs clocks."))
+            val c = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-04T08:00:00Z", first))).body())["sessionId"].asString()
+            awaitThread(c, thread)
+            post(sendMessages("\"$c\"", null, message(UUID.randomUUID().toString(), "2026-09-04T08:01:00Z", "More " + "filler ".repeat(3400))))
+            awaitMessages(c, 4)
+            post(sendMessages("\"$c\"", null, message(UUID.randomUUID().toString(), "2026-09-04T08:02:00Z", "Ask Bartholomeus")))
+
+            awaitMessages(c, 6)["messages"][5]["recalled"].values().map { it["statement"].asString() } shouldContain "Bartholomeus repairs clocks."
+            replyRequests().last()["messages"].values().drop(1).none { it["content"].asString() == first } shouldBe true
+        }
+
         test("a superseded Fact is not recalled; its successor is") {
             val thread = "Job ${UUID.randomUUID()}"
             extractions["I start at Acme"] = extraction(thread, listOf("I start at Acme."))
             val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-01T08:00:00Z", "I start at Acme"))).body())["sessionId"].asString()
             awaitThread(a, thread)
-            extractions["Not Acme, Globex"] = extraction(thread, listOf("I start at Globex."), supersedes = listOf(0))
+            extractionsFor["Not Acme, Globex"] = { extraction(thread, listOf("I start at Globex."), supersedes = listOf(knownFact(it, "I start at Acme."))) }
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Not Acme, Globex")))
             awaitNotebook("- 2026-09-01: I start at Acme. (superseded 2026-09-02)")
             close(a)
@@ -309,6 +366,56 @@ class SessionApiTest : FunSpec() {
             val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-10T08:00:00Z", "Start date?"))).body())["sessionId"].asString()
 
             awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("I start at Globex.")
+        }
+
+        test("Recall merges a Fact that matches by keyword only with one that matches by embedding only") {
+            val thread = "Commute ${UUID.randomUUID()}"
+            vectors["I cycle to the office."] = listOf(1f, 0f, 0f)
+            vectors["Commute tips?"] = listOf(0.9f, 0.1f, 0f)
+            extractions["Cycling to the office"] = extraction(thread, listOf("I cycle to the office.", "Sara collects tips."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Cycling to the office"))).body())["sessionId"].asString()
+            awaitThread(a, thread)
+            close(a)
+
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-09T08:00:00Z", "Commute tips?"))).body())["sessionId"].asString()
+
+            awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldContainExactly
+                listOf("Sara collects tips.", "I cycle to the office.")
+        }
+
+        test("without the embedding model, a Fact is saved without an embedding and Recall uses the keyword search") {
+            val thread = "Boats ${UUID.randomUUID()}"
+            val id = UUID.randomUUID().toString()
+            embeddingsDown = true
+            try {
+                extractions["Pieter sails"] = extraction(thread, listOf("Pieter sails."))
+                val a = json.readTree(post(sendMessages(null, null, message(id, "2026-09-02T08:00:00Z", "Pieter sails"))).body())["sessionId"].asString()
+                awaitThread(a, thread)
+                close(a)
+
+                facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single().embedding.shouldBeNull()
+                val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-09T08:00:00Z", "Pieter?"))).body())["sessionId"].asString()
+                awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("Pieter sails.")
+            } finally {
+                embeddingsDown = false
+            }
+        }
+
+        test("a new Statement gets its embedding, and a Correct replaces it with the embedding of the new text") {
+            val thread = "Office ${UUID.randomUUID()}"
+            val id = UUID.randomUUID().toString()
+            vectors["I joined Initek."] = listOf(0f, -1f, 0f)
+            vectors["I joined Initech."] = listOf(-1f, 0f, 0f)
+            extractions["I joined Initek"] = extraction(thread, listOf("I joined Initek."))
+            val a = json.readTree(post(sendMessages(null, null, message(id, "2026-07-01T08:00:00Z", "I joined Initek"))).body())["sessionId"].asString()
+            awaitThread(a, thread)
+            facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single().embedding shouldBe floatArrayOf(0f, -1f, 0f)
+
+            extractionsFor["Initech, with ch"] = { extraction(thread, emptyList(), corrects = listOf(knownFact(it, "I joined Initek.") to "I joined Initech.")) }
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-07-01T08:01:00Z", "Initech, with ch")))
+
+            awaitNotebook("- 2026-07-01: I joined Initech.\n")
+            facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single().embedding shouldBe floatArrayOf(-1f, 0f, 0f)
         }
 
         test("the Audit Export starts with the index and pairs an extracted Statement with its Message") {
@@ -347,7 +454,7 @@ class SessionApiTest : FunSpec() {
 
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Also a bike")))
 
-            awaitMessages(a, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContain "I drive a Volvo."
+            awaitMessages(a, 4)
             awaitNotebook("I ride a bike.") shouldContain "- 2026-09-01: I drive a Volvo.\n"
         }
 
@@ -379,7 +486,7 @@ class SessionApiTest : FunSpec() {
             extractions["I joined Akme"] = extraction(thread, listOf("I joined Akme."))
             val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-07-01T08:00:00Z", "I joined Akme"))).body())["sessionId"].asString()
             awaitThread(a, thread)
-            extractions["Acme, with a c"] = extraction(thread, emptyList(), corrects = listOf(0 to "I joined Acme."))
+            extractionsFor["Acme, with a c"] = { extraction(thread, emptyList(), corrects = listOf(knownFact(it, "I joined Akme.") to "I joined Acme.")) }
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-07-01T08:01:00Z", "Acme, with a c")))
 
             val notebook = awaitNotebook("- 2026-07-01: I joined Acme.\n")
@@ -407,7 +514,7 @@ class SessionApiTest : FunSpec() {
             val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-10T08:00:00Z", text))).body())["sessionId"].asString()
 
             awaitMessages(b, 2)["messages"][1]["recalled"].size() shouldBe 0
-            val system = replyRequests().single { it["messages"].values().last()["content"].asString() == text }["messages"][0]["content"].asString()
+            val system = replyRequests().single { it.lastContent().afterTime() == text }["messages"][0]["content"].asString()
             system shouldContain "The user's preferences, one per line (date · provenance · statement):\n2026-09-03 · asserted · I want to be called Jules."
             val instruction = eventually(5.seconds) { extractionRequests().single { it["messages"].values().last()["content"].asString().contains("[0] $text") } }
             instruction["messages"].values().last()["content"].asString().substringAfter("Known facts:") shouldContain "I want to be called Jules."
@@ -515,7 +622,8 @@ class SessionApiTest : FunSpec() {
 
     private fun JsonNode.strings(): List<String> = values().map { it.asString() }
 
-    private fun JsonNode.lastContent(): String = this["messages"].values().last()["content"].asString()
+    /** The text of a current Message after the time line that leads it (ADR 0018); other text as it is. */
+    private fun String.afterTime(): String = if (startsWith("Current time: ")) substringAfter("\n\n") else this
 
     private fun message(id: String, authoredAt: String, text: String) =
         """{"role":"USER","messageId":"$id","authoredAt":"$authoredAt","text":"$text"}"""
@@ -547,6 +655,10 @@ class SessionApiTest : FunSpec() {
                 "retracted" to retracted,
             ),
         )
+
+    /** The number the Extraction instruction gives the known Fact with [statement]. Recall decides the numbering. */
+    private fun knownFact(instruction: String, statement: String): Int =
+        instruction.substringAfter("Known facts:\n").lines().first { it.endsWith("] $statement") }.substringAfter("[").substringBefore("]").toInt()
 
     // A close writes Thread summaries in the background; those requests are not replies.
     private fun replyRequests() =
@@ -606,28 +718,78 @@ class SessionApiTest : FunSpec() {
         const val STUB_REPLY = "stub reply"
         private val omlxRequests = CopyOnWriteArrayList<JsonNode>()
 
+        // The requests in the order the stub answered them.
+        private val answeredRequests = CopyOnWriteArrayList<JsonNode>()
+
         // Extraction reply per message text; a message without an entry states nothing.
         private val extractions = ConcurrentHashMap<String, String>()
+        // Extraction reply per message text, built from the instruction, for a reply that names a known Fact by its number.
+        private val extractionsFor = ConcurrentHashMap<String, (String) -> String>()
+
+        // Messages whose Extraction answers after a delay.
+        private val slowExtractions = ConcurrentHashMap.newKeySet<String>()
         private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
+
+        // Embedding per Statement or query text (ADR 0017). Other Statements and other queries get vectors a
+        // cosine distance of 1 apart, so they never match by embedding.
+        private val vectors = ConcurrentHashMap<String, List<Float>>()
+
+        @Volatile
+        private var embeddingsDown = false
+
         private val omlx =
             HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/v1/embeddings") { exchange ->
+                    val mapper = JsonMapper.builder().build()
+                    val request = mapper.readTree(exchange.requestBody)
+                    if (embeddingsDown) {
+                        exchange.sendResponseHeaders(503, -1)
+                        exchange.close()
+                        return@createContext
+                    }
+                    val data =
+                        request["input"].values().mapIndexed { index, input ->
+                            val text = input.asString()
+                            val vector =
+                                if (text.startsWith("Instruct: ")) {
+                                    vectors[text.substringAfter("\nQuery:")] ?: listOf(0f, 1f, 0f)
+                                } else {
+                                    vectors[text] ?: listOf(0f, 0f, 1f)
+                                }
+                            mapOf("index" to index, "embedding" to vector)
+                        }
+                    val reply = mapper.writeValueAsBytes(mapOf("data" to data))
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, reply.size.toLong())
+                    exchange.responseBody.use { it.write(reply) }
+                }
                 createContext("/v1/chat/completions") { exchange ->
                     val mapper = JsonMapper.builder().build()
                     val request = mapper.readTree(exchange.requestBody).also(omlxRequests::add)
                     val content =
                         if (request.has("response_format")) {
-                            val instruction = request["messages"].values().last()["content"].asString()
-                            extractions[instruction.substringAfter("Messages:\n[0] ").substringBefore("\n")] ?: NO_FACTS
+                            val instruction = request.lastContent()
+                            val input = extractionInput(request)
+                            if (input in slowExtractions) Thread.sleep(500)
+                            extractionsFor[input]?.invoke(instruction) ?: extractions[input] ?: NO_FACTS
                         } else {
                             STUB_REPLY
                         }
                     val reply = mapper.writeValueAsBytes(mapOf("choices" to listOf(mapOf("message" to mapOf("role" to "assistant", "content" to content)))))
+                    answeredRequests.add(request)
                     exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.sendResponseHeaders(200, reply.size.toLong())
                     exchange.responseBody.use { it.write(reply) }
                 }
+                // Requests are answered in parallel, so a slow Extraction does not hold back a reply.
+                executor = Executors.newVirtualThreadPerTaskExecutor()
                 start()
             }
+
+        private fun JsonNode.lastContent(): String = this["messages"].values().last()["content"].asString()
+
+        // The text of the first Message an Extraction request reads.
+        private fun extractionInput(request: JsonNode): String = request.lastContent().substringAfter("Messages:\n[0] ").substringBefore("\n")
 
         @JvmStatic
         @DynamicPropertySource

@@ -36,7 +36,7 @@ data class Fact(
     val validTo: Instant?,
     val threadId: ThreadId?,
     val messageId: MessageId,
-    // Slice 1 has no vector search, so an extracted Fact has no embedding.
+    // Null until the embedding model has embedded the statement (ADR 0017).
     val embedding: FloatArray?,
     val part: ModelPart? = null,
     /** Set on a link Fact only: the user said that the Relation of [subject] and this one are one person (ADR 0007). */

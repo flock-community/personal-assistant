@@ -20,7 +20,6 @@ import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.core.env.Environment
 import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.test.util.AopTestUtils
 import org.springframework.test.util.ReflectionTestUtils
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.kotlinModule
@@ -137,12 +136,11 @@ class SessionStateEvaluation : FunSpec() {
                 JsonMapper.builder().addModule(kotlinModule()).build()
                     .readValue<List<StateCase>>(checkNotNull(javaClass.classLoader.getResourceAsStream("session-state-cases.json")))
                     .filter { only == null || it.name.contains(only, ignoreCase = true) }
-            val service = AopTestUtils.getTargetObject<ReplyService>(replyService)
 
             // Alternating the conditions spreads any drift of the model server over both.
             val results =
                 cases.map { case ->
-                    val pairs = List(runs) { run(case, service, sessionStates) to run(case, service, NoSessionState) }
+                    val pairs = List(runs) { run(case, replyService, sessionStates) to run(case, replyService, NoSessionState) }
                     Triple(case, pairs.map { it.first }, pairs.map { it.second })
                 }
             val report = render(results, runs)
@@ -158,7 +156,7 @@ class SessionStateEvaluation : FunSpec() {
             val start = Instant.parse("2026-09-01T08:00:00Z")
             val sessionId = sessions.open(Session(SessionId.mint(), start, null, emptyList()))
             case.turns.forEachIndexed { turn, text ->
-                service.replyTo(sessionId, sessions.append(sessionId, listOf(UserMessage(MessageId.mint(), start.plusSeconds(turn * 600L), text))))
+                service.replyNow(sessionId, sessions.append(sessionId, listOf(UserMessage(MessageId.mint(), start.plusSeconds(turn * 600L), text))))
             }
             val session = checkNotNull(sessions.find(sessionId))
             val reply = session.messages.last() as AssistantMessage

@@ -4,11 +4,9 @@ import community.flock.wirespec.integration.spring.kotlin.configuration.EnableWi
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
-import org.springframework.scheduling.annotation.EnableAsync
 import java.time.Clock
 
 @SpringBootApplication
-@EnableAsync
 @EnableWirespecController
 class Application {
     @Bean

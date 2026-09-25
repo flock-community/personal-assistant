@@ -10,6 +10,8 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldStartWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.ApplicationContext
@@ -58,16 +60,49 @@ class LlamaCppModelGatewayTest : FunSpec() {
             request["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
             request.has("model") shouldBe false
         }
+
+        test("Statements are embedded as they are, in order, by the embedding server") {
+            val gateway = context.getBean(ModelGateway::class.java)
+
+            val vectors = gateway.embedStatements(listOf("I bike to work.", "Anouk lives in Lisbon."))
+
+            vectors.map { it.toList() } shouldContainExactly listOf(listOf(0f, 1f), listOf(1f, 0f))
+            val request = embeddingRequests.last()
+            request["input"].values().map { it.asString() } shouldContainExactly listOf("I bike to work.", "Anouk lives in Lisbon.")
+            request.has("model") shouldBe false
+        }
+
+        test("a Recall query is embedded with the retrieval instruction") {
+            val gateway = context.getBean(ModelGateway::class.java)
+
+            gateway.embedQuery("How do I get to work?")
+
+            val input = embeddingRequests.last()["input"].values().single().asString()
+            input shouldStartWith "Instruct: "
+            input shouldEndWith "\nQuery:How do I get to work?"
+        }
     }
 
     companion object {
         const val STUB_REPLY = "stub reply"
         private val requests = CopyOnWriteArrayList<JsonNode>()
+        private val embeddingRequests = CopyOnWriteArrayList<JsonNode>()
         private val llamaServer =
             HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
                 createContext("/v1/chat/completions") { exchange ->
                     requests.add(JsonMapper.builder().build().readTree(exchange.requestBody))
                     val reply = """{"choices":[{"message":{"role":"assistant","content":"$STUB_REPLY"}}]}""".toByteArray()
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, reply.size.toLong())
+                    exchange.responseBody.use { it.write(reply) }
+                }
+                // Out of order, as the OpenAI API allows: the gateway sorts by index.
+                createContext("/v1/embeddings") { exchange ->
+                    val request = JsonMapper.builder().build().readTree(exchange.requestBody)
+                    embeddingRequests.add(request)
+                    val data =
+                        request["input"].values().mapIndexed { index, _ -> """{"index":$index,"embedding":${if (index == 0) "[0.0,1.0]" else "[1.0,0.0]"}}""" }.reversed()
+                    val reply = """{"data":[${data.joinToString(",")}]}""".toByteArray()
                     exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.sendResponseHeaders(200, reply.size.toLong())
                     exchange.responseBody.use { it.write(reply) }
@@ -80,6 +115,7 @@ class LlamaCppModelGatewayTest : FunSpec() {
         fun properties(registry: DynamicPropertyRegistry) {
             registry.add("inference.engine") { "llama-cpp" }
             registry.add("llama-cpp.base-url") { "http://127.0.0.1:${llamaServer.address.port}" }
+            registry.add("llama-cpp.embedding-base-url") { "http://127.0.0.1:${llamaServer.address.port}" }
         }
     }
 }

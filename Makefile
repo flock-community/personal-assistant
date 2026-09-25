@@ -25,6 +25,12 @@ SIZE_Qwen3.8-27B-4bit := 16.1 GB
 REPO_gemma-4-26b-a4b-it-4bit := mlx-community/gemma-4-26b-a4b-it-4bit
 SIZE_gemma-4-26b-a4b-it-4bit := 15.4 GB
 
+# ADR 0017: the embedding model. oMLX serves it from MODEL_DIR next to the chat model; it
+# recognises an embedding model by "embedding" in the directory name.
+EMBED_MODEL   := Qwen3-Embedding-0.6B-8bit
+EMBED_REPO    := mlx-community/Qwen3-Embedding-0.6B-8bit
+EMBED_FILE    :=
+
 VEC_PLATFORM  := darwin-arm64
 VEC_LIB_NAME  := vec0.dylib
 VEC_ASSET     := sqlite-vec-$(VEC_VERSION)-loadable-macos-aarch64.tar.gz
@@ -51,6 +57,11 @@ HF_HUB ?= $(or $(HF_HUB_CACHE),$(HF_HOME:%=%/hub),$(HOME)/.cache/huggingface/hub
 cached_gguf = $(firstword $(wildcard $(HF_HUB)/models--$(subst /,--,$(REPO_$(1)))/snapshots/*/$(FILE_$(1))))
 CACHED_NAMES := $(foreach m,$(MODELS_ALL),$(if $(call cached_gguf,$(m)),$(m)))
 
+# ADR 0017: the embedding model, served by a second llama-server on EMBED_PORT.
+EMBED_MODEL   := Qwen3-Embedding-0.6B-Q8_0
+EMBED_REPO    := Qwen/Qwen3-Embedding-0.6B-GGUF
+EMBED_FILE    := Qwen3-Embedding-0.6B-Q8_0.gguf
+
 VEC_PLATFORM  := linux-x86_64
 VEC_LIB_NAME  := vec0.so
 VEC_ASSET     := sqlite-vec-$(VEC_VERSION)-loadable-linux-x86_64.tar.gz
@@ -63,6 +74,8 @@ LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
 LLAMA_SERVER  := $(LLAMA_CPP_DIR)/build/bin/llama-server
 # 89 is Ada, the RTX 4070.
 CUDA_ARCH     ?= 89
+
+EMBED_PORT    ?= 8001
 
 # llama-server tuning for the desktop: RTX 4070 12 GB, Ryzen 7 7800X3D (8 cores), 32 GB RAM.
 # ponytail: every expert layer on the CPU is safe on 12 GB; lower LLAMA_N_CPU_MOE until VRAM is full for speed.
@@ -78,9 +91,9 @@ VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VER
 # Models live in the *direct* subdirectories of MODEL_DIR. Searching deeper would report
 # models the server cannot load.
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
-                  | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d' | sort -u
+                  | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev
+.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev eval-sparring
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -140,7 +153,16 @@ models: ## List models on disk and available to download
 	for n in $$present; do printf "  %-30s on disk\n" "$$n"; done; \
 	$(foreach m,$(MODELS_ALL),if ! printf '%s\n' $$present | grep -qx "$(m)"; then printf "  %-30s download %s\n" "$(m)" "$(SIZE_$(m))"; fi;)
 
-serve: choose $(SERVE_PREREQ) ## Serve the model on :8000 (asks what to fetch first time)
+embed-model: ## Download the embedding model (ADR 0017)
+	@if [ -f "$(MODEL_DIR)/$(EMBED_MODEL)/.download-complete" ]; then \
+	  echo "==> $(EMBED_MODEL) is on disk"; \
+	else \
+	  echo "==> downloading $(EMBED_REPO)"; \
+	  hf download "$(EMBED_REPO)" $(EMBED_FILE) --local-dir "$(MODEL_DIR)/$(EMBED_MODEL)"; \
+	  touch "$(MODEL_DIR)/$(EMBED_MODEL)/.download-complete"; \
+	fi
+
+serve: choose embed-model $(SERVE_PREREQ) ## Serve the model on :8000 and the embedding model (asks what to fetch first time)
 	@$(MAKE) --no-print-directory run MODEL="$$(cat $(CHOICE_FILE))"
 
 choose:
@@ -199,8 +221,12 @@ ifeq ($(ENGINE),omlx)
 		--model-dir $(MODEL_DIR) \
 		--host 127.0.0.1 --port $(MODEL_PORT)
 else
-	@echo "==> llama-server  model=$(MODEL)  port=$(MODEL_PORT)"
-	@gguf=$$({ find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
+	@echo "==> llama-server  model=$(MODEL)  port=$(MODEL_PORT)  embedding=$(EMBED_MODEL)  port=$(EMBED_PORT)"
+	@trap 'kill $$(jobs -p) 2>/dev/null' EXIT; \
+	$(LLAMA_SERVER) -m "$(MODEL_DIR)/$(EMBED_MODEL)/$(EMBED_FILE)" \
+		--host 127.0.0.1 --port $(EMBED_PORT) \
+		--embedding --pooling last -ngl 99 -c 8192 -b 8192 -ub 8192 & \
+	gguf=$$({ find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
 	[ -n "$$gguf" ] || gguf="$(call cached_gguf,$(MODEL))"; \
 	[ -n "$$gguf" ] || { echo "no .gguf in $(MODEL_PATH) or the HF cache -- run 'make forget-model' to pick again."; exit 1; }; \
 	set -x; $(LLAMA_SERVER) \
@@ -208,7 +234,8 @@ else
 		--host 127.0.0.1 --port $(MODEL_PORT) \
 		-ngl 99 --n-cpu-moe $(LLAMA_N_CPU_MOE) -fa on \
 		-ctk $(LLAMA_KV_TYPE) -ctv $(LLAMA_KV_TYPE) -c $(LLAMA_CTX) \
-		-t $(LLAMA_THREADS) --jinja
+		-t $(LLAMA_THREADS) --jinja & \
+	wait -n
 endif
 
 else
@@ -224,6 +251,17 @@ dev: choose vec client/node_modules ## Run the model server, the backend (:8080)
 	(cd server && ./gradlew bootRun) & \
 	(cd client && npm run dev) & \
 	wait
+
+# Serves the model when nothing answers on MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab
+# line `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Commit the appended rows.
+eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/eval/sparring-results.md
+	@trap 'kill 0' EXIT; \
+	if ! curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null; then \
+	  (make serve >/dev/null 2>&1) & \
+	  for i in $$(seq 120); do curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null && break; sleep 5; done; \
+	  curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
+	fi; \
+	cd server && ./gradlew evalSparring
 
 client/node_modules: client/package-lock.json
 	cd client && npm ci

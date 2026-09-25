@@ -2,12 +2,17 @@ import type { PersistenceState } from "../capture/buffer";
 import { ThemeControl } from "./ThemeControl";
 import type { Theme } from "./theme";
 
+/** Every button in the panel: the same frame, ground and hover. A pressed toggle keeps the hover ground. */
+const BUTTON =
+  "cursor-pointer rounded-md border border-line bg-page px-3 py-2 text-ink enabled:hover:bg-crust aria-pressed:bg-crust aria-pressed:font-semibold disabled:cursor-default disabled:opacity-50";
+
 /**
  * The Sessions view. The client has no list-sessions contract yet, so it
  * lists the current session and says plainly that earlier ones are not.
  */
 export function SessionsPanel({
   title,
+  onShowSession,
   persistence,
   pendingCount,
   theme,
@@ -22,6 +27,8 @@ export function SessionsPanel({
   className = "",
 }: {
   title: string;
+  /** Shows the current session in place of the Notebook or Audit, so the next message goes to it without a page. */
+  onShowSession: () => void;
   /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
   onCloseSession?: () => void;
   onToggleNotebook: () => void;
@@ -41,8 +48,14 @@ export function SessionsPanel({
     <nav aria-label="Sessions" className={`flex flex-col gap-4 bg-panel p-4 text-sm ${className}`}>
       <h2 className="m-0 text-xs font-semibold tracking-wide text-muted uppercase">Sessions</h2>
       <ul className="m-0 list-none p-0">
-        <li aria-current="true" className="rounded-md border border-line bg-page px-3 py-2 text-ink">
-          {title}
+        <li aria-current="true">
+          <button
+            type="button"
+            onClick={onShowSession}
+            className={`${BUTTON} w-full text-left`}
+          >
+            {title}
+          </button>
         </li>
       </ul>
       <div className="flex gap-2">
@@ -50,14 +63,14 @@ export function SessionsPanel({
           type="button"
           disabled={!onCloseSession}
           onClick={onCloseSession}
-          className="rounded-md border border-line px-3 py-1 text-ink disabled:opacity-50"
+          className={BUTTON}
         >
           Close session
         </button>
-        <button type="button" aria-pressed={notebookOpen} onClick={onToggleNotebook} className="rounded-md border border-line px-3 py-1 text-ink">
+        <button type="button" aria-pressed={notebookOpen} onClick={onToggleNotebook} className={BUTTON}>
           Notebook
         </button>
-        <button type="button" aria-pressed={auditOpen} onClick={onToggleAudit} className="rounded-md border border-line px-3 py-1 text-ink">
+        <button type="button" aria-pressed={auditOpen} onClick={onToggleAudit} className={BUTTON}>
           Audit
         </button>
       </div>
@@ -70,7 +83,7 @@ export function SessionsPanel({
       <button
         type="button"
         onClick={onStartOnboarding}
-        className="rounded-md border border-line bg-page px-3 py-2 text-left text-ink hover:bg-status"
+        className={`${BUTTON} text-left`}
       >
         Start onboarding
       </button>

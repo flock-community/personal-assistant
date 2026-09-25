@@ -18,7 +18,8 @@ class OmlxModelGateway(
     private val properties: OmlxProperties,
     restClientBuilder: RestClient.Builder,
 ) : ModelGateway {
-    private val restClient = restClientBuilder.baseUrl(properties.baseUrl).build()
+    private val restClient = restClientBuilder.clone().baseUrl(properties.baseUrl).build()
+    private val embeddingClient = restClientBuilder.embeddingClient(properties.baseUrl)
 
     override fun reply(context: Context): String {
         val response = restClient.chatCompletion(properties.model, context, properties.enableThinking)
@@ -37,6 +38,10 @@ class OmlxModelGateway(
         checkNoWarning(response.headers)
         return response.body.firstContent("oMLX")
     }
+
+    override fun embedStatements(statements: List<String>): List<FloatArray> = embeddingClient.embeddings(properties.embeddingModel, statements)
+
+    override fun embedQuery(query: String): FloatArray = embeddingClient.embeddings(properties.embeddingModel, listOf(recallQueryInput(query))).single()
 
     // ADR 0005: a Warning header means oMLX fell back from schema enforcement to a prompt instruction.
     private fun checkNoWarning(headers: HttpHeaders) {

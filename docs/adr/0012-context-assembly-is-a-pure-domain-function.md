@@ -67,3 +67,8 @@ configuration keys.
 ADR 0015 changes three rules of this ADR. Recall fires before every reply and searches all Statements, instead of
 firing at session start and on a topic shift. Part 3 shows every matching Thread instead of one active Thread.
 Extraction runs as a second turn after the reply, so the reply no longer waits for it.
+
+## Amendment: the time and the place (ADR 0018)
+
+ADR 0018 adds one rule to the chat message shape. The current time is a line at the start of the first current Message,
+before the part 6 block. The System Framing holds no value that changes between turns.
