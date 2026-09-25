@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 // The scroll and layout cases depend on a phone viewport.
-test.use({ viewport: { width: 375, height: 812 } });
+const PHONE_HEIGHT = 812;
+test.use({ viewport: { width: 375, height: PHONE_HEIGHT } });
 
 const THEMES = [
   { value: "mykonos", label: "Mykonos" },
@@ -29,6 +30,17 @@ async function seedLongSession(page: Page) {
   await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
   await page.waitForFunction(() => "__seedLongSession" in window);
   await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
+}
+
+async function composerBox(page: Page) {
+  const box = await page.getByRole("form", { name: "Composer" }).boundingBox();
+  if (!box) throw new Error("Composer is not visible");
+  return box;
+}
+
+async function composerBottom(page: Page) {
+  const box = await composerBox(page);
+  return box.y + box.height;
 }
 
 function theme(page: Page) {
@@ -87,8 +99,40 @@ test("the document never scrolls and the composer sits on the bottom edge", asyn
 
   await page.evaluate(() => window.scrollTo(0, 1000));
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
-  const composer = await page.getByRole("form", { name: "Composer" }).boundingBox();
-  expect(composer && composer.y + composer.height).toBe(812);
+  // The composer moves down from mid-height with a transition.
+  await expect.poll(() => composerBottom(page)).toBe(PHONE_HEIGHT);
+});
+
+for (const { value, label } of THEMES) {
+  test(`${label}: the composer starts at mid-height and moves to the bottom edge after the first utterance`, async ({ page }) => {
+    await page.addInitScript((stored) => localStorage.setItem("theme", stored), value);
+    await page.goto("/");
+
+    const cold = await composerBox(page);
+    const middle = cold.y + cold.height / 2;
+    expect(middle).toBeGreaterThan(PHONE_HEIGHT * 0.45);
+    expect(middle).toBeLessThan(PHONE_HEIGHT * 0.6);
+
+    await send(page, "first utterance");
+    await expect.poll(() => composerBottom(page)).toBe(PHONE_HEIGHT);
+    await expect(page.getByPlaceholder("Say the thing")).toBeFocused();
+  });
+}
+
+test("on a short viewport the cold-open scene keeps its height and the composer stays on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  const scene = await page.getByRole("img", { name: /sitting on a wall/ }).boundingBox();
+  const main = await page.getByRole("main").boundingBox();
+  if (!scene || !main) throw new Error("Scene or transcript is not visible");
+  // The spacer takes almost all of the shrink; the transcript's share is under a pixel.
+  expect(scene.y).toBeGreaterThanOrEqual(main.y - 1);
+
+  // A phone with its keyboard open leaves about this much height.
+  await page.setViewportSize({ width: 375, height: 420 });
+  // App.tsx writes --vvh on the visualViewport resize event, after the resize itself.
+  await expect.poll(() => composerBottom(page)).toBeLessThanOrEqual(420);
+  expect((await composerBox(page)).y).toBeGreaterThanOrEqual(0);
 });
 
 test("the transcript opens at the newest item", async ({ page }) => {

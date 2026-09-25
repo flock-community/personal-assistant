@@ -378,6 +378,29 @@ export function App() {
   const catAway = phase !== "home";
   const departedReplyId = catAway && catSource === "reply" ? lastReply?.messageId : undefined;
 
+  /*
+   * The dock (notices and composer) moves between mid-height and the bottom
+   * edge when the cold open starts or ends. The layout changes at once; the
+   * dock then slides from its old place to its new one on transform. Its top
+   * is measured on every render, so the start point includes a phone
+   * keyboard that opened after the last change.
+   */
+  const dockRef = useRef<HTMLDivElement>(null);
+  const dockLast = useRef<{ top: number; coldOpen: boolean } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    const top = dock.getBoundingClientRect().top;
+    const last = dockLast.current;
+    dockLast.current = { top, coldOpen: isColdOpen };
+    if (!last || last.coldOpen === isColdOpen || last.top === top) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    dock.animate([{ transform: `translateY(${last.top - top}px)` }, { transform: "none" }], {
+      duration: 300,
+      easing: "ease-out",
+    });
+  });
+
   const sessionsPanel = (className: string) => (
     <SessionsPanel
       title={sessionTitle}
@@ -408,7 +431,7 @@ export function App() {
         sessionsOpen={sessionsOpen}
         onToggleSessions={() => setSessionsOpen((open) => !open)}
       />
-      <div className="relative flex min-h-0 flex-1">
+      <div className={`relative flex min-h-0 ${isColdOpen ? "flex-auto" : "flex-1"}`}>
         {sessionsPanel(`hidden w-64 flex-none md:flex ${family === "terminal" ? "border-r border-line" : ""}`)}
         {family === "mykonos" &&
           (isColdOpen ? (
@@ -443,7 +466,7 @@ export function App() {
         <main
           ref={transcriptRef}
           onScroll={onTranscriptScroll}
-          className="min-h-0 flex-1 overflow-y-auto"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
           {notebook !== undefined ? (
             <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
@@ -478,24 +501,41 @@ export function App() {
           )}
         </main>
       </div>
-      <div className={`flex-none space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden ${family === "mykonos" ? "pr-32" : "pr-4"}`}>
-        {persistence !== "granted" && (
-          <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
-        )}
-        {bufferFull && (
-          <p role="alert" className="m-0 font-semibold text-ink">
-            Buffer full. Nothing new is captured until the backend takes the pending captures.
-          </p>
-        )}
-        {(backend.kind === "unreachable" || pendingCount > 0) && (
-          <p className="m-0">
-            {backend.kind === "unreachable" && "Backend unreachable"}
-            {backend.kind === "unreachable" && pendingCount > 0 && " · "}
-            {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
-          </p>
-        )}
+      <div ref={dockRef} className="relative z-10 flex-none">
+        <div className={`space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden ${family === "mykonos" ? "pr-32" : "pr-4"}`}>
+          {persistence !== "granted" && (
+            <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
+          )}
+          {bufferFull && (
+            <p role="alert" className="m-0 font-semibold text-ink">
+              Buffer full. Nothing new is captured until the backend takes the pending captures.
+            </p>
+          )}
+          {(backend.kind === "unreachable" || pendingCount > 0) && (
+            <p className="m-0">
+              {backend.kind === "unreachable" && "Backend unreachable"}
+              {backend.kind === "unreachable" && pendingCount > 0 && " · "}
+              {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
+            </p>
+          )}
+        </div>
+        <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
       </div>
-      <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+      {/*
+        At the cold open this spacer holds the composer at mid-height, under
+        the cold-open content. When the content and the spacer do not both
+        fit (a short window, a phone keyboard), the spacer shrinks first and
+        the transcript only after it, so the composer stays on screen. The
+        first utterance collapses the spacer and the dock moves to the bottom
+        edge. The Composer is not remounted, so the field keeps its focus
+        and its text through the move.
+      */}
+      <div
+        aria-hidden="true"
+        className={`min-h-0 grow-0 ${isColdOpen ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"} ${
+          family === "mykonos" ? "bg-crust" : ""
+        }`}
+      />
     </div>
   );
 }

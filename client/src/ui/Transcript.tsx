@@ -186,7 +186,7 @@ export function ColdOpen({
     const backendLine =
       backend.kind === "unreachable" ? "unreachable" : backend.kind === "reachable" ? `reachable ${backend.at}` : "not contacted yet";
     return (
-      <div className="flex flex-col gap-1 p-4 text-ink">
+      <div className="mt-auto flex flex-col gap-1 p-4 text-ink">
         <div className="mb-3 flex items-end gap-3">
           <CatGlyph posture={posture} className="h-20 w-20" />
           <span className="text-sm text-muted">{posture.toLowerCase()}</span>
@@ -212,7 +212,7 @@ export function ColdOpen({
   }
 
   return (
-    <div className="flex h-full flex-col items-center justify-center">
+    <div className="mt-auto flex flex-col items-center pb-4">
       {/* The posture names itself on the plate standing on the wall: the
           cat's geometry is never the only signal for its state. */}
       <ColdOpenScene posture={posture} />
