@@ -1,10 +1,10 @@
-CREATE TABLE IF NOT EXISTS threads (
+CREATE TABLE threads (
     id TEXT PRIMARY KEY,
     -- Unique so that two batches that name the same new Thread at once share it.
     name TEXT NOT NULL UNIQUE COLLATE NOCASE
 );
 
-CREATE TABLE IF NOT EXISTS facts (
+CREATE TABLE facts (
     id TEXT PRIMARY KEY,
     statement TEXT NOT NULL,
     subject_type TEXT NOT NULL,
@@ -22,14 +22,14 @@ CREATE TABLE IF NOT EXISTS facts (
     CHECK (provenance <> 'INFERRED' OR subject_type = 'USER')
 );
 
-CREATE INDEX IF NOT EXISTS facts_thread ON facts (thread_id, valid_to);
-CREATE INDEX IF NOT EXISTS facts_message ON facts (message_id);
+CREATE INDEX facts_thread ON facts (thread_id, valid_to);
+CREATE INDEX facts_message ON facts (message_id);
 
-CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(id UNINDEXED, statement);
+CREATE VIRTUAL TABLE facts_fts USING fts5(id UNINDEXED, statement);
 
 INSERT INTO facts_fts(facts_fts, rank) VALUES('secure-delete', 1);
 
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
     opened_at INTEGER NOT NULL,
     client_group_ref TEXT UNIQUE,
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 -- The rowid keeps the order in which messages were appended.
-CREATE TABLE IF NOT EXISTS messages (
+CREATE TABLE messages (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions (id),
     role TEXT NOT NULL CHECK (role IN ('USER', 'ASSISTANT')),
@@ -54,9 +54,9 @@ CREATE TABLE IF NOT EXISTS messages (
     CHECK ((role = 'ASSISTANT') = (answers IS NOT NULL))
 );
 
-CREATE INDEX IF NOT EXISTS messages_session_id ON messages (session_id);
+CREATE INDEX messages_session_id ON messages (session_id);
 
 -- Replies whose Extraction has not run (ADR 0015, Restart). Written with the reply, deleted with the Extraction's writes.
-CREATE TABLE IF NOT EXISTS pending_extractions (
+CREATE TABLE pending_extractions (
     reply_id TEXT PRIMARY KEY REFERENCES messages (id)
 );

@@ -15,9 +15,9 @@ spring:
     hikari:
       maximum-pool-size: 1
       connection-init-sql: SELECT load_extension('${personal-assistant.sqlite-vec-path}')
-  sql:
-    init:
-      mode: always
+  # Versioned migrations in db/migration run at startup (ADR 0016). Never edit a merged migration; add a new one.
+  flyway:
+    locations: classpath:db/migration
 
 # Onboarding length (docs/spec/onboarding.md): after this many user messages or minutes, the assistant opens no new topics.
 onboarding:
