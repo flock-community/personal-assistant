@@ -67,7 +67,8 @@ private data class Batch(val messages: List<UserMessage>, val reply: AssistantMe
  */
 class SessionReplay : FunSpec() {
     init {
-        test("session replay") {
+        // A replay takes hours of blocking model calls; the default timeout fails a complete run after it returns.
+        test("session replay").config(timeout = kotlin.time.Duration.INFINITE, invocationTimeout = kotlin.time.Duration.INFINITE) {
             val recordedDb = File(System.getProperty("replay.recorded"))
             val snapshot = File(checkNotNull(System.getProperty("replay.snapshot")?.takeIf { it.isNotBlank() }) { "set -Preplay.snapshot" })
             val variants = Variant.parse(System.getProperty("replay.variants"))
