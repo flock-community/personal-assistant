@@ -77,19 +77,26 @@ run follows the reply in the same conversation and carries one chunk and its pos
 
 Recall fires before every reply (ADR 0015). The backend runs it; the model does not choose what to search.
 
-- **Search text.** The current batch and the user's Messages in part 5. The assistant's replies are left out. The part 5
-  turns are computed first; they do not depend on what Recall returns.
-- **Search target.** All currently valid Statements, across all Threads. v0 scores by full-text match, every word
-  weighted the same. Embedding similarity can replace the score later.
+- **Search text.** Two queries, each searched by keyword and by vector: the current batch, and the last
+  `context.recall.window-turns` user turns of part 5 before the batch (default 4). The assistant's replies are left
+  out, and so are turns older than the window. The part 5 turns are computed first; they do not depend on what Recall
+  returns. The four ranked lists are merged by RRF in the order batch keyword, batch vector, window keyword, window
+  vector, so ties favour the batch (ADR 0015 amendment). The vector query embeds the batch, and the window, each on
+  its own.
+- **Search target.** All currently valid Statements, across all Threads. A keyword match scores by full-text match,
+  every word weighted the same; a vector match scores by cosine distance (ADR 0017).
 - **Left out.** Facts that part 2 or part 3 already show (not the ones their caps cut), and Facts whose source Message is in part 5 or in the current
   batch: the model reads that Message verbatim. The rule matches Message ids, so a Fact from another Session is never
   left out.
 - **Matching Threads.** The Threads that hold the highest-scoring Facts, and the Thread of the Session's last
   Extraction. Part 3 shows each matching Thread's Thread summary, or its name until Consolidation writes summaries, and
   the Lexicon of the Thread of the last Extraction only.
-- **Balance.** The part 3 and part 4 caps and a minimum score, all configuration.
+- **Balance.** The part 3 and part 4 caps, a minimum score and the window size, all configuration. Every list shares
+  the same cap and minimum score for now.
 
-Recall does not search the Messages that have left part 5, and does not weight by age. Both are later decisions.
+Recall does not search the Messages that have left part 5. A subject named only in a part 5 turn older than the
+window is no longer found by keyword (ADR 0015 amendment). Recall does not weight by age within a query; that is a
+later decision.
 
 ## Presentation
 

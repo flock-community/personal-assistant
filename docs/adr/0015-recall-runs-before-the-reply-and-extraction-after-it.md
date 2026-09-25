@@ -52,3 +52,20 @@ For each batch of Messages from the user, the backend runs three steps in this o
 - **Session state.** The session state that the next reply sees is the one the last Extraction wrote. It is one batch behind the current batch.
 - **Close-time Facts.** A close-time Fact (ADR 0012) for a decision that an Extraction already inferred Supersedes that Fact. It does not add a second Fact.
 - **Recalled Facts named to the user.** The reply names a recalled Fact once in a Session, with its date, the first time it enters part 4.
+
+## Amendment: two queries, not one (PER-83)
+
+The Weight consequence fired: measured on a synthetic evaluation set, not on recorded Sessions as this ADR named. A
+batch joined with the full text of part 5, up to about 9,500 tokens, forms one full-text query. FTS5 sums a `bm25`
+score per matched phrase, so a Fact's score grows with how much of the long query it touches: Facts named in the
+current batch sank to the bottom of the ranked list, crowded out by Facts that only matched words scattered across
+old turns.
+
+Recall now searches two queries instead of one: the batch, and the last `context.recall.window-turns` user turns of
+part 5 before the batch (default 4), each with its own keyword and vector search. The four ranked lists are merged by
+RRF in the order batch keyword, batch vector, window keyword, window vector, so RRF's tie rule favours the batch. The
+vector query embeds the batch on its own; the earlier 2,000-token averaged embedding was not the query the embedding
+model was meant to see. `SqliteFactStore` still runs one search per query text; it does not learn which Messages form
+a query (ADR 0012).
+
+**Accepted cost.** A subject named only in a part 5 turn older than the window is no longer recalled by keyword.
