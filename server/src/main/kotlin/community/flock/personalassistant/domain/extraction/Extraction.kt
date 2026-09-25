@@ -34,8 +34,19 @@ data class ExtractionReply(
     val openQuestions: List<String> = emptyList(),
 )
 
-/** [preference] marks a Statement of how the user wants the assistant to work with them; [term] one that says what a word means in the Thread. */
-data class ExtractedStatement(val message: Int, val text: String, val preference: Boolean = false, val term: Boolean = false)
+/**
+ * [preference] marks a Statement of how the user wants the assistant to work with them; [term] one that says what a word means in the Thread.
+ * [about] names the person the Statement is about when that is not the user. [sameAs] is set only when the user says
+ * that [about] and a second name are one person.
+ */
+data class ExtractedStatement(
+    val message: Int,
+    val text: String,
+    val preference: Boolean = false,
+    val term: Boolean = false,
+    val about: String = "",
+    val sameAs: String = "",
+)
 
 data class Correction(val fact: Int, val statement: String)
 
@@ -148,7 +159,7 @@ object ExtractionPrompts {
         - thread: the strand of the user's life that the messages are about, for example "house move". Reuse the name of an existing thread when it fits. Keep the active thread unless the messages are clearly about something else. Otherwise give a short new name.
         - intent: one sentence that states what the user wants now in this Session.
         - language: the language the user speaks in this Session, named in English, for example "Dutch".
-        - statements: each thing the user states about their life, as one sentence that stands alone, with message set to the number of the message it comes from. Write in the first person, as the user would say it ("I bike to work"), and name anyone else ("Anouk lives in Lisbon"). One statement says one thing: a message that says two things gives two statements. Fix grammar and resolve words like "it" and "there". Add nothing that the message does not say. Write each statement in the language of its message; never translate. Leave out questions, small talk, and what only your reply said. Leave out what a known fact already states. Leave out a fix to the wording of a known fact; that is a correct. Set preference to true when the statement says how the user wants you to work with them: the language they usually speak, what to call them, what to call you, how hard to push back, how long your replies are. Otherwise set it to false. Set term to true when the statement says what a word, name or abbreviation means within the thread, such as the jargon of a workplace or a practice. Otherwise set it to false. Return an empty list when the messages state nothing.
+        - statements: each thing the user states about their life, as one sentence that stands alone, with message set to the number of the message it comes from. Write in the first person, as the user would say it ("I bike to work"), and name anyone else ("Anouk lives in Lisbon"). One statement says one thing: a message that says two things gives two statements. Fix grammar and resolve words like "it" and "there". Add nothing that the message does not say. Write each statement in the language of its message; never translate. Leave out questions, small talk, and what only your reply said. Leave out what a known fact already states. Leave out a fix to the wording of a known fact; that is a correct. Set preference to true when the statement says how the user wants you to work with them: the language they usually speak, what to call them, what to call you, how hard to push back, how long your replies are. Otherwise set it to false. Set term to true when the statement says what a word, name or abbreviation means within the thread, such as the jargon of a workplace or a practice. Otherwise set it to false. Set about to the name of the person the statement is about, as the user wrote it, when that person is not the user and the user names them, for example "Anouk" for "Anouk lives in Lisbon". Otherwise leave about empty, also for a statement about the user that mentions someone ("I visit Anouk on Sunday"). Treat two different names as two people. Set sameAs only when the user says that two names are one person: about is one name, sameAs the other. Otherwise leave sameAs empty. Never decide yourself that two names are one person. Return an empty list when the messages state nothing.
         - supersedes: the numbers of the known facts that the messages contradict or replace, because something changed. When a fact you supersede also says something that still holds, add that part as a new statement. Return an empty list when there are none.
         - corrects: the known facts that the user says are wrong about what they said, for example a misheard name. Give the number of the fact and the whole statement rewritten. Change only the wording the user says is wrong. Every other change is a supersede. Return an empty list when there are none.
         - constraints: each new rule or limit the user sets for this Session, such as a budget, a deadline, or something to avoid. Copy the words of the message exactly, with message set to the number of the message. Leave out the current constraints. Return an empty list when there are none.
@@ -156,9 +167,11 @@ object ExtractionPrompts {
         - decisions: every decision the user has made in this Session: the current decisions that still stand, then the new ones. One sentence each. Leave out a decision the user reversed.
         - openQuestions: every question of this Session that is still open: the current open questions not yet answered, then the new ones. One sentence each.
 
-        Examples, with thread, intent, language, constraints, retracted, decisions and openQuestions left out.
+        Examples, with thread, intent, language, constraints, retracted, decisions, openQuestions and an empty about or sameAs left out.
         Known facts: (none). Message [0]: "My sister Anouk lives in Lisbon and she has two kids."
-        {"statements": [{"message": 0, "text": "Anouk is my sister.", "preference": false, "term": false}, {"message": 0, "text": "Anouk lives in Lisbon.", "preference": false, "term": false}, {"message": 0, "text": "Anouk has two kids.", "preference": false, "term": false}], "supersedes": [], "corrects": []}
+        {"statements": [{"message": 0, "text": "Anouk is my sister.", "preference": false, "term": false, "about": "Anouk"}, {"message": 0, "text": "Anouk lives in Lisbon.", "preference": false, "term": false, "about": "Anouk"}, {"message": 0, "text": "Anouk has two kids.", "preference": false, "term": false, "about": "Anouk"}], "supersedes": [], "corrects": []}
+        Known facts: [0] Al plays chess. [1] My sister Alice moves to Utrecht. Message [0]: "Al is my sister Alice, by the way."
+        {"statements": [{"message": 0, "text": "Al is my sister Alice.", "preference": false, "term": false, "about": "Al", "sameAs": "Alice"}], "supersedes": [], "corrects": []}
         Known facts: [0] I started a new job at Acme and I bike there every day. [1] My manager is Pieter Janssen.
         Message [0]: "Sorry, it's Pieter Jansen, one s. And since Monday I take the train."
         {"statements": [{"message": 0, "text": "Since Monday I take the train to work.", "preference": false, "term": false}, {"message": 0, "text": "I started a new job at Acme.", "preference": false, "term": false}], "supersedes": [0], "corrects": [{"fact": 1, "statement": "My manager is Pieter Jansen."}]}

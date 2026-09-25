@@ -8,6 +8,7 @@ import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.Relation
 import community.flock.personalassistant.domain.model.RelationId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
@@ -20,6 +21,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldStartWith
 import java.time.Instant
 import java.util.UUID
@@ -230,5 +232,16 @@ class AuditExportTest : FunSpec({
             - 2026-09-16 08:00 – current · asserted · My sister lives in Utrecht. · [[Session 2026-09-16 aaaa#User · 11111111]] · No thread
 
             """.trimIndent()
+    }
+
+    test("a Relation's Subject page carries its name, and a link Fact renders on the pages of both Relations") {
+        val al = Relation(RelationId(uuid("a1a10000")), "Al")
+        val alice = Relation(RelationId(uuid("a11c0000")), "Alice")
+        val link = Fact(FactId.mint(), "Al is Alice.", Subject.Relation(al.id), Provenance.ASSERTED, at(16), null, null, march.id, null, linkedTo = alice.id)
+
+        val pages = AuditExport.render(listOf(first), listOf(link), emptyMap(), emptyMap(), relations = listOf(al, alice).associateBy { it.id })
+
+        listOf("Relation Al a1a1", "Relation Alice a11c").forEach { pages.page(it).markdown shouldContain "· asserted · Al is Alice. ·" }
+        pages.page("Index").markdown shouldContain "- [[Relation Al a1a1]] · Facts: 1\n- [[Relation Alice a11c]] · Facts: 1\n"
     }
 })

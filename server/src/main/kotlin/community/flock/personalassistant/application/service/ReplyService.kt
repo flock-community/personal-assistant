@@ -2,6 +2,7 @@ package community.flock.personalassistant.application.service
 
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.RelationStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.application.port.outbound.ThreadStore
@@ -33,6 +34,8 @@ import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.model.linkedRelations
+import community.flock.personalassistant.domain.model.relations
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.context.properties.bind.Binder
@@ -55,6 +58,7 @@ class ReplyService(
     private val model: ModelGateway,
     private val facts: FactStore,
     private val threads: ThreadStore,
+    private val relations: RelationStore,
     private val summaries: ThreadSummaryStore,
     private val consolidation: ConsolidationService,
     private val tokens: TokenCounter,
@@ -268,24 +272,31 @@ class ReplyService(
                     summaries.markPending(plan.correct.flatMap { (fact, _) -> summaries.threadsMadeFrom(fact.id) }.distinct())
                     val saved =
                         plan.save.map { (message, statement) ->
+                            // ADR 0007: the name as the user wrote it. The assistant never decides that two names are one person.
+                            val relation = statement.about.trim().takeIf { it.isNotEmpty() }?.let(relations::named)
+                            // A Preference is how the user wants the assistant to work with them, so it is never about a Relation.
+                            val preference = statement.preference && relation == null
+                            // ADR 0007, amendment: the user says two names are one person. A link needs two different names.
+                            val linkedTo = statement.sameAs.trim().takeIf { relation != null && it.isNotEmpty() }?.let(relations::named)?.takeIf { it != relation }
                             Fact(
                                 id = FactId.mint(),
                                 statement = statement.text,
-                                subject = Subject.User,
+                                subject = relation?.let { Subject.Relation(it.id) } ?: Subject.User,
                                 provenance = Provenance.ASSERTED,
                                 validFrom = message.authoredAt,
                                 validTo = null,
                                 // A Preference is durable and holds outside any Thread.
-                                threadId = if (statement.preference) null else thread?.id,
+                                threadId = if (preference) null else thread?.id,
                                 messageId = message.id,
                                 embedding = null,
                                 // A Term binds to a Thread; without one it is an ordinary Fact.
                                 part =
                                     when {
-                                        statement.preference -> ModelPart.PREFERENCE
+                                        preference -> ModelPart.PREFERENCE
                                         statement.term && thread != null -> ModelPart.TERM
                                         else -> null
                                     },
+                                linkedTo = linkedTo?.id,
                             ).also(facts::save)
                         }
                     sessions.update(session.id) { it.copy(threadId = thread?.id) }
@@ -347,13 +358,19 @@ class ReplyService(
     /**
      * Current Facts of any Thread that match the user's words in the batch and in part 5, best match first.
      * The assistant's replies are not searched. Facts from the batch itself are not earlier Facts, and parts 2 and 3 already show the [shown] Facts.
+     * A matched Fact about a Relation brings the other current Facts of that Relation and of the Relations the user linked to it.
      */
     private fun recall(verbatimTurns: List<Message>, batch: List<UserMessage>, shown: List<Fact>): List<Fact> {
         val batchIds = batch.map { it.id }.toSet()
         val earlierUserTurns = verbatimTurns.filterIsInstance<UserMessage>().filter { it.id !in batchIds }
         val query = (earlierUserTurns + batch).joinToString("\n") { it.text }
         val shownIds = shown.map { it.id }.toSet()
-        return facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore)
-            .filter { it.messageId !in batchIds && it.id !in shownIds }
+        fun earlier(fact: Fact) = fact.messageId !in batchIds && fact.id !in shownIds
+        val matched = facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore).filter(::earlier)
+        val named = matched.flatMap { it.relations }.toSet()
+        if (named.isEmpty()) return matched
+        // ADR 0007: the current Facts of every Relation the user linked to a matched one are gathered with it.
+        val gathered = facts.findByRelations(linkedRelations(named, facts.findCurrentLinks())).filter { it.validTo == null && earlier(it) }
+        return (matched + gathered).distinctBy { it.id }
     }
 }

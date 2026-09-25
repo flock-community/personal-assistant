@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import community.flock.personalassistant.Application
 import community.flock.personalassistant.application.port.inbound.SendMessagesCommand
 import community.flock.personalassistant.application.port.outbound.FactStore
+import community.flock.personalassistant.application.port.outbound.RelationStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
@@ -16,6 +17,7 @@ import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.Relation
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.Subject
@@ -26,6 +28,7 @@ import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -140,6 +143,32 @@ class ConsolidationTest : FunSpec() {
             }
         }
 
+        test("Erase Subject destroys the Facts about the Relation, the link Facts that name it, and the Relation, and leaves no reference to it") {
+            start(newDb()).use { app ->
+                val relations = app.getBean(RelationStore::class.java)
+                val facts = app.getBean(FactStore::class.java)
+                val (alice, al) = relations.named("Alice") to relations.named("Al")
+                val thread = thread(app, "Family")
+                val about = fact(app, "Alice moves to Utrecht.", thread, subject = Subject.Relation(alice.id))
+                val link = fact(app, "Al is Alice.", thread, subject = Subject.Relation(al.id), linkedTo = alice)
+                val kept = fact(app, "Al plays chess.", thread, subject = Subject.Relation(al.id))
+                val mine = fact(app, "I visit Alice on Sunday.", thread)
+                app.getBean(SessionService::class.java).close(session(app, thread))
+                awaitSummary(app, thread).text shouldContain about.statement
+
+                app.getBean(EraseService::class.java).eraseSubject(alice.id)
+
+                facts.findByRelations(listOf(alice.id)).shouldBeEmpty()
+                relations.find(alice.id).shouldBeNull()
+                listOf(about, link).forEach { facts.findById(it.id).shouldBeNull() }
+                listOf(kept, mine).forEach { facts.findById(it.id).shouldNotBeNull() }
+                val rewritten = app.getBean(ThreadSummaryStore::class.java).find(thread.id).shouldNotBeNull()
+                rewritten.madeFrom shouldContainExactlyInAnyOrder listOf(kept.id, mine.id)
+                rewritten.text shouldNotContain about.statement
+                rewritten.text shouldNotContain link.statement
+            }
+        }
+
         test("erasing the last Fact of a Thread leaves the Thread without a summary") {
             start(newDb()).use { app ->
                 val thread = thread(app, "Garden")
@@ -221,8 +250,16 @@ class ConsolidationTest : FunSpec() {
     private fun thread(app: ConfigurableApplicationContext, name: String) =
         Thread(ThreadId.mint(), name).also(app.getBean(ThreadStore::class.java)::save)
 
-    private fun fact(app: ConfigurableApplicationContext, statement: String, thread: Thread, validTo: Instant? = null, part: ModelPart? = null) =
-        Fact(FactId.mint(), statement, Subject.User, Provenance.ASSERTED, Instant.parse("2026-09-01T08:00:00Z"), validTo, thread.id, MessageId.mint(), null, part)
+    private fun fact(
+        app: ConfigurableApplicationContext,
+        statement: String,
+        thread: Thread,
+        validTo: Instant? = null,
+        part: ModelPart? = null,
+        subject: Subject = Subject.User,
+        linkedTo: Relation? = null,
+    ) =
+        Fact(FactId.mint(), statement, subject, Provenance.ASSERTED, Instant.parse("2026-09-01T08:00:00Z"), validTo, thread.id, MessageId.mint(), null, part, linkedTo?.id)
             .also(app.getBean(FactStore::class.java)::save)
 
     /** An open Session whose last Extraction chose [thread]. */

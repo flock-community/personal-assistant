@@ -72,7 +72,7 @@ val EXTRACTION_FORMAT =
                     objectOf(
                         "thread" to string,
                         "intent" to string,
-                        "statements" to arrayOf(objectOf("message" to integer, "text" to string, "preference" to boolean, "term" to boolean)),
+                        "statements" to arrayOf(objectOf("message" to integer, "text" to string, "preference" to boolean, "term" to boolean, "about" to string, "sameAs" to string)),
                         "supersedes" to arrayOf(integer),
                         "corrects" to arrayOf(objectOf("fact" to integer, "statement" to string)),
                         "language" to string,

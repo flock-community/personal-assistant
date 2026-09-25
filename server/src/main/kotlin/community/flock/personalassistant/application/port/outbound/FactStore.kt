@@ -3,6 +3,7 @@ package community.flock.personalassistant.application.port.outbound
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.RelationId
 import community.flock.personalassistant.domain.model.ThreadId
 import java.time.Instant
 
@@ -33,6 +34,12 @@ interface FactStore {
 
     /** Returns the facts extracted from the messages, in any state. */
     fun findByMessages(messageIds: Collection<MessageId>): List<Fact>
+
+    /** Returns the facts, in any state, whose Subject is one of the Relations or that link to one. */
+    fun findByRelations(ids: Collection<RelationId>): List<Fact>
+
+    /** Returns the link Facts that are true now. */
+    fun findCurrentLinks(): List<Fact>
 
     /** Closes the interval of a current fact at [at]. The fact stays in history. Does nothing when the fact is already closed. */
     fun supersede(id: FactId, at: Instant)

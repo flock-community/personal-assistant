@@ -6,6 +6,8 @@ import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.Relation
+import community.flock.personalassistant.domain.model.RelationId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.Subject
@@ -13,6 +15,7 @@ import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.ThreadSummary
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.model.relations
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
@@ -38,8 +41,9 @@ object AuditExport {
         threads: Map<ThreadId, Thread>,
         summaries: Map<ThreadId, ThreadSummary>,
         sessionStates: Map<SessionId, SessionState> = emptyMap(),
+        relations: Map<RelationId, Relation> = emptyMap(),
     ): List<AuditPage> {
-        val pages = Pages(sessions.sortedBy { it.openedAt }, facts.sortedBy { it.validFrom }, threads, summaries, sessionStates)
+        val pages = Pages(sessions.sortedBy { it.openedAt }, facts.sortedBy { it.validFrom }, threads, summaries, sessionStates, relations)
         return listOf(pages.index()) +
             pages.sessions.map { pages.sessionPage(it) } +
             pages.threads.map { pages.threadPage(it) } +
@@ -52,9 +56,10 @@ object AuditExport {
         private val threadById: Map<ThreadId, Thread>,
         private val summaries: Map<ThreadId, ThreadSummary>,
         private val sessionStates: Map<SessionId, SessionState>,
+        private val relations: Map<RelationId, Relation>,
     ) {
         val threads = threadById.values.sortedBy { it.name.lowercase() }
-        val subjects = listOf(Subject.User) + facts.map { it.subject }.filterIsInstance<Subject.Relation>().distinct()
+        val subjects = listOf(Subject.User) + facts.flatMap { it.relations }.distinct().map(Subject::Relation)
         private val sessionByMessage = sessions.flatMap { session -> session.messages.map { it.id to session } }.toMap()
         private val factsByMessage = facts.groupBy { it.messageId }
         private val factById = facts.associateBy { it.id }
@@ -72,7 +77,7 @@ object AuditExport {
                     append("- ${link(title(thread))} · current Facts: ${current.size} · superseded: ${superseded.size}\n")
                 }
                 append("\n## Subjects (${subjects.size})\n\n")
-                subjects.forEach { subject -> append("- ${link(title(subject))} · Facts: ${facts.count { it.subject == subject }}\n") }
+                subjects.forEach { subject -> append("- ${link(title(subject))} · Facts: ${facts.count { it.isAbout(subject) }}\n") }
             }
 
         fun sessionPage(session: Session) =
@@ -113,13 +118,22 @@ object AuditExport {
 
         fun subjectPage(subject: Subject) =
             page(title(subject), "Subjects/${title(subject)}.md") {
-                val about = facts.filter { it.subject == subject }
+                val about = facts.filter { it.isAbout(subject) }
                 if (about.isEmpty()) append("No Facts.\n")
                 about.groupBy { it.threadId }.entries.forEachIndexed { i, (threadId, threadFacts) ->
                     if (i > 0) append("\n")
                     append("## ${threadName(threadId)}\n\n")
                     factLines(threadFacts)
                 }
+            }
+
+        /** A link Fact is about both Relations it joins. */
+        private fun Fact.isAbout(subject: Subject) = this.subject == subject || (subject is Subject.Relation && linkedTo == subject.id)
+
+        private fun title(subject: Subject) =
+            when (subject) {
+                Subject.User -> "The user"
+                is Subject.Relation -> listOfNotNull("Relation", relations[subject.id]?.name?.let(::linkSafe), subject.id.value.toString().take(4)).joinToString(" ")
             }
 
         private fun StringBuilder.factList(label: String, none: String, facts: List<Fact>) {
@@ -161,12 +175,6 @@ object AuditExport {
 
     private fun title(thread: Thread) = "Thread ${linkSafe(thread.name)} ${thread.id.value.toString().take(4)}"
 
-    private fun title(subject: Subject) =
-        when (subject) {
-            Subject.User -> "The user"
-            is Subject.Relation -> "Relation ${subject.id.value.toString().take(4)}"
-        }
-
     private fun heading(message: Message) =
         "${if (message is UserMessage) "User" else "Assistant"} · ${message.id.value.toString().take(8)}"
 
@@ -174,6 +182,6 @@ object AuditExport {
 
     private fun quote(text: String) = text.lines().joinToString("\n") { if (it.isEmpty()) ">" else "> $it" }
 
-    // A Thread name is written by the model; these characters would end a link or a vault path early.
+    // A Thread or Relation name is written by the model; these characters would end a link or a vault path early.
     private fun linkSafe(name: String) = name.replace(Regex("""[\[\]#|^\\/:]"""), " ")
 }

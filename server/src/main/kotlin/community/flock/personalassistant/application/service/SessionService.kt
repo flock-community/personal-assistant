@@ -4,6 +4,7 @@ import community.flock.personalassistant.application.port.inbound.SendMessagesCo
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
 import community.flock.personalassistant.application.port.outbound.Consolidation
 import community.flock.personalassistant.application.port.outbound.FactStore
+import community.flock.personalassistant.application.port.outbound.RelationStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.application.port.outbound.ThreadStore
@@ -16,6 +17,7 @@ import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.audit.AuditExport
 import community.flock.personalassistant.domain.audit.AuditPage
+import community.flock.personalassistant.domain.notebook.RelationPages
 import community.flock.personalassistant.domain.notebook.SessionLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -29,6 +31,7 @@ class SessionService(
     private val replyService: ReplyService,
     private val facts: FactStore,
     private val threads: ThreadStore,
+    private val relations: RelationStore,
     private val consolidation: Consolidation,
     private val summaries: ThreadSummaryStore,
 ) {
@@ -73,13 +76,12 @@ class SessionService(
         return closed
     }
 
+    /** The Session log, then the Relation pages. */
     fun notebook(): String {
         val all = sessions.all()
-        return SessionLog.render(
-            all,
-            facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } }),
-            threads.all().associateBy { it.id },
-        )
+        val stored = facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } })
+        return listOf(SessionLog.render(all, stored, threads.all().associateBy { it.id }), RelationPages.render(relations.all(), stored))
+            .filter { it.isNotEmpty() }.joinToString("\n")
     }
 
     /** The Audit Export: every Session, Thread and Subject as linked pages, inferred and superseded Facts and Thread summaries included. */
@@ -88,7 +90,7 @@ class SessionService(
         val stored = facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } })
         val allThreads = threads.all()
         val states = all.mapNotNull { session -> sessionStates.find(session.id)?.let { session.id to it } }.toMap()
-        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId }, states)
+        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId }, states, relations.all().associateBy { it.id })
             .also { log.debug("rendered audit export pages={} sessions={} facts={}", it.size, all.size, stored.size) }
     }
 

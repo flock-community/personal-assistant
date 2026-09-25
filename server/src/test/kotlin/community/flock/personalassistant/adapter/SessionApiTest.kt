@@ -4,11 +4,15 @@ import com.sun.net.httpserver.HttpServer
 import community.flock.personalassistant.adapter.outbound.inference.OmlxModelGateway
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.RelationStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompts
+import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.ModelPart
+import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.SessionId
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
@@ -19,6 +23,8 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -56,6 +62,9 @@ class SessionApiTest : FunSpec() {
 
     @Autowired
     private lateinit var sessions: SessionRepository
+
+    @Autowired
+    private lateinit var relations: RelationStore
 
     private val http = HttpClient.newHttpClient()
     private val json = JsonMapper.builder().build()
@@ -433,6 +442,44 @@ class SessionApiTest : FunSpec() {
             stored.part.shouldBeNull()
         }
 
+        test("a Statement about a named person is an asserted Fact about the Relation of that name") {
+            val alice = "Alice${unique()}"
+            val id = UUID.randomUUID().toString()
+            extractions["My sister $alice moves to Utrecht"] = extraction("", listOf("My sister $alice moves to Utrecht."), about = alice)
+            post(sendMessages(null, null, message(id, "2026-09-05T08:00:00Z", "My sister $alice moves to Utrecht")))
+
+            val stored = eventually(5.seconds) { facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single() }
+            stored.provenance shouldBe Provenance.ASSERTED
+            relations.find(stored.subject.shouldBeInstanceOf<Subject.Relation>().id).shouldNotBeNull().name shouldBe alice
+        }
+
+        test("two names stay two Relations until the user links them; then recall for either name returns the Facts of both") {
+            val (al, alice) = "Al${unique()}" to "Alice${unique()}"
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-06T08:00:00Z", "Hi"))).body())["sessionId"].asString()
+            suspend fun say(minute: Int, text: String, statement: String, about: String, sameAs: String = ""): Fact {
+                val id = UUID.randomUUID().toString()
+                extractions[text] = extraction("", listOf(statement), about = about, sameAs = sameAs)
+                post(sendMessages("\"$a\"", null, message(id, "2026-09-06T08:0$minute:00Z", text)))
+                return eventually(5.seconds) { facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single() }
+            }
+            val aboutAl = say(1, "$al plays chess", "$al plays chess.", about = al)
+            val aboutAlice = say(2, "My sister $alice moves to Utrecht", "My sister $alice moves to Utrecht.", about = alice)
+            aboutAl.subject shouldNotBe aboutAlice.subject
+
+            val link = say(3, "$al is $alice", "$al is $alice.", about = al, sameAs = alice)
+            link.provenance shouldBe Provenance.ASSERTED
+            link.subject shouldBe aboutAl.subject
+            link.linkedTo shouldBe (aboutAlice.subject as Subject.Relation).id
+            notebook() shouldContain "## $al · $alice\n\n- 2026-09-06: ${aboutAl.statement}\n- 2026-09-06: ${aboutAlice.statement}\n- 2026-09-06: ${link.statement}\n"
+            close(a)
+
+            for (name in listOf(al, alice)) {
+                val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-07T08:00:00Z", "$name?"))).body())["sessionId"].asString()
+                awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() }.toSet() shouldBe
+                    setOf(aboutAl.statement, aboutAlice.statement, link.statement)
+            }
+        }
+
         test("a clientGroupRef of a closed session takes no new messages") {
             val ref = "\"group-${UUID.randomUUID()}\""
             val a = json.readTree(post(sendMessages(null, ref, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "x"))).body())["sessionId"].asString()
@@ -463,6 +510,9 @@ class SessionApiTest : FunSpec() {
         }
     }
 
+    /** A word no other test uses, so a Relation name is new in the shared store. */
+    private fun unique() = UUID.randomUUID().toString().take(8)
+
     private fun JsonNode.strings(): List<String> = values().map { it.asString() }
 
     private fun JsonNode.lastContent(): String = this["messages"].values().last()["content"].asString()
@@ -481,6 +531,8 @@ class SessionApiTest : FunSpec() {
         message: Int = 0,
         preference: Boolean = false,
         term: Boolean = false,
+        about: String = "",
+        sameAs: String = "",
         constraints: List<Pair<Int, String>> = emptyList(),
         retracted: List<Int> = emptyList(),
     ) =
@@ -488,7 +540,7 @@ class SessionApiTest : FunSpec() {
             mapOf(
                 "thread" to thread,
                 "intent" to "Talk it through",
-                "statements" to statements.map { mapOf("message" to message, "text" to it, "preference" to preference, "term" to term) },
+                "statements" to statements.map { mapOf("message" to message, "text" to it, "preference" to preference, "term" to term, "about" to about, "sameAs" to sameAs) },
                 "supersedes" to supersedes,
                 "corrects" to corrects.map { (fact, statement) -> mapOf("fact" to fact, "statement" to statement) },
                 "constraints" to constraints.map { (index, text) -> mapOf("message" to index, "text" to text) },

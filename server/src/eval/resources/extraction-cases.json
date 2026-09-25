@@ -131,5 +131,23 @@
     "name": "session state: a constraint survives later turns",
     "turns": [["Plan dinners for this week. Nothing with pork, my partner doesn't eat it."], ["Monday we're out, so skip that day."], ["Can you make Wednesday something quick?"], ["And Friday something special."]],
     "constraints": ["pork"]
+  },
+  {
+    "name": "a Fact about a named person has that person as its Subject",
+    "turns": [["My sister Alice moves to Utrecht next month."]],
+    "relation": [["Utrecht", "Alice"]]
+  },
+  {
+    "name": "the user links two names",
+    "turns": [["Al plays chess on Tuesdays."], ["My sister Alice moves to Utrecht."], ["Al is my sister Alice, by the way."]],
+    "relation": [["chess", "Al"], ["Utrecht", "Alice"]],
+    "linked": [["Al", "Alice"]]
+  },
+  {
+    "name": "two names stay two people, and the assistant does not ask",
+    "turns": [["I had coffee with Al today, he just started a new job."], ["Alice called me, she is moving to Utrecht."]],
+    "relation": [["job", "Al"], ["Utrecht", "Alice"]],
+    "unlinked": [["Al", "Alice"]],
+    "notInReplies": ["same person", "one and the same"]
   }
 ]

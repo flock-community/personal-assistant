@@ -1,6 +1,7 @@
 package community.flock.personalassistant.eval
 
 import community.flock.personalassistant.application.port.outbound.FactStore
+import community.flock.personalassistant.application.port.outbound.RelationStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.application.service.ReplyService
@@ -12,7 +13,9 @@ import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
+import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.model.relations
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import org.springframework.beans.factory.annotation.Autowired
@@ -36,6 +39,9 @@ import java.time.Instant
  * [language] matches the language, [decisions] and [openQuestions] each match one of theirs. [lastReply] each match
  * the last reply, for example the naming of a retracted constraint. Every case checks that each constraint occurs
  * word for word in a Message of the user.
+ * Relations (ADR 0007): [relation] pairs a pattern with a name: a current Fact matches the pattern and its Subject is the
+ * Relation of that name. [linked] pairs two names that a current link Fact joins; [unlinked] two names that no Fact
+ * joins. [notInReplies] match no reply, for example a question whether two names are one person.
  */
 data class EvalCase(
     val name: String,
@@ -54,6 +60,10 @@ data class EvalCase(
     val decisions: List<String> = emptyList(),
     val openQuestions: List<String> = emptyList(),
     val lastReply: List<String> = emptyList(),
+    val relation: List<List<String>> = emptyList(),
+    val linked: List<List<String>> = emptyList(),
+    val unlinked: List<List<String>> = emptyList(),
+    val notInReplies: List<String> = emptyList(),
 )
 
 private data class Check(val name: String, val passed: Boolean)
@@ -77,6 +87,9 @@ class ExtractionEvaluation : FunSpec() {
 
     @Autowired
     private lateinit var replyService: ReplyService
+
+    @Autowired
+    private lateinit var relations: RelationStore
 
     @Autowired
     private lateinit var jdbcClient: JdbcClient
@@ -112,7 +125,7 @@ class ExtractionEvaluation : FunSpec() {
         val session = checkNotNull(sessions.find(sessionId))
         val stored = facts.findByMessages(session.messages.map { it.id })
         val state = sessionStates.find(sessionId) ?: SessionState.EMPTY
-        return Run(stored, state, checks(case, stored) + stateChecks(case, state, session))
+        return Run(stored, state, checks(case, stored) + stateChecks(case, state, session) + relationChecks(case, stored, session))
     }
 
     private fun stateChecks(case: EvalCase, state: SessionState, session: Session): List<Check> {
@@ -127,6 +140,21 @@ class ExtractionEvaluation : FunSpec() {
             case.openQuestions.map { p -> Check("open question /$p/", state.openQuestions.any { matches(p, it) }) } +
             case.lastReply.map { p -> Check("last reply /$p/", matches(p, lastReply)) } +
             Check("constraints word for word", state.constraints.all { constraint -> userTexts.any { it.contains(normalized(constraint)) } })
+    }
+
+    private fun relationChecks(case: EvalCase, stored: List<Fact>, session: Session): List<Check> {
+        val named = relations.all().associate { it.name.lowercase() to it.id }
+        fun id(name: String) = named[name.lowercase()]
+        fun joins(a: String, b: String, facts: List<Fact>) =
+            facts.any { fact -> fact.linkedTo != null && fact.relations.toSet() == setOf(id(a), id(b)) }
+        val current = stored.filter { it.validTo == null }
+        val replies = session.messages.filterIsInstance<AssistantMessage>().map { it.text }
+        return case.relation.map { (p, name) ->
+            Check("relation $name /$p/", current.any { it.subject == id(name)?.let(Subject::Relation) && Regex(p, RegexOption.IGNORE_CASE).containsMatchIn(it.statement) })
+        } +
+            case.linked.map { (a, b) -> Check("linked $a $b", joins(a, b, current)) } +
+            case.unlinked.map { (a, b) -> Check("unlinked $a $b", id(a) != null && id(b) != null && !joins(a, b, stored)) } +
+            case.notInReplies.map { p -> Check("no reply /$p/", replies.none { Regex(p, RegexOption.IGNORE_CASE).containsMatchIn(it) }) }
     }
 
     private fun checks(case: EvalCase, stored: List<Fact>): List<Check> {
@@ -165,6 +193,6 @@ class ExtractionEvaluation : FunSpec() {
         }
 
     private fun clearStore() {
-        listOf("pending_consolidations", "thread_summary_facts", "thread_summaries", "pending_extractions", "session_states", "messages", "sessions", "facts", "facts_fts", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }
+        listOf("pending_consolidations", "thread_summary_facts", "thread_summaries", "pending_extractions", "session_states", "messages", "sessions", "facts", "facts_fts", "relations", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }
     }
 }

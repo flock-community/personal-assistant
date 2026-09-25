@@ -25,8 +25,8 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
     override fun save(fact: Fact) {
         jdbcClient.sql(
             """
-            INSERT INTO facts (id, statement, subject_type, subject_id, provenance, valid_from, valid_to, thread_id, message_id, embedding, part)
-            VALUES (:id, :statement, :subjectType, :subjectId, :provenance, :validFrom, :validTo, :threadId, :messageId, :embedding, :part)
+            INSERT INTO facts (id, statement, subject_type, subject_id, provenance, valid_from, valid_to, thread_id, message_id, embedding, part, linked_to)
+            VALUES (:id, :statement, :subjectType, :subjectId, :provenance, :validFrom, :validTo, :threadId, :messageId, :embedding, :part, :linkedTo)
             """.trimIndent(),
         )
             .param("id", fact.id.value.toString())
@@ -40,6 +40,7 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .param("messageId", fact.messageId.value.toString())
             .param("embedding", fact.embedding?.let(::encodeEmbedding))
             .param("part", fact.part?.name)
+            .param("linkedTo", fact.linkedTo?.value?.toString())
             .update()
 
         jdbcClient.sql("INSERT INTO facts_fts (id, statement) VALUES (:id, :statement)")
@@ -106,6 +107,19 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .query { rs, _ -> rs.toFact() }
             .list()
     }
+
+    override fun findByRelations(ids: Collection<RelationId>): List<Fact> {
+        if (ids.isEmpty()) return emptyList()
+        return jdbcClient.sql("SELECT * FROM facts WHERE (subject_type = 'RELATION' AND subject_id IN (:ids)) OR linked_to IN (:ids) ORDER BY valid_from")
+            .param("ids", ids.map { it.value.toString() })
+            .query { rs, _ -> rs.toFact() }
+            .list()
+    }
+
+    override fun findCurrentLinks(): List<Fact> =
+        jdbcClient.sql("SELECT * FROM facts WHERE linked_to IS NOT NULL AND valid_to IS NULL")
+            .query { rs, _ -> rs.toFact() }
+            .list()
 
     override fun supersede(id: FactId, at: Instant) {
         jdbcClient.sql("UPDATE facts SET valid_to = :at WHERE id = :id AND valid_to IS NULL")
@@ -182,5 +196,6 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
         messageId = MessageId(UUID.fromString(getString("message_id"))),
         embedding = getBytes("embedding")?.let(::decodeEmbedding),
         part = getString("part")?.let(ModelPart::valueOf),
+        linkedTo = getString("linked_to")?.let { RelationId(UUID.fromString(it)) },
     )
 }
