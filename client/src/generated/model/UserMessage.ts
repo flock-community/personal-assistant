@@ -8,5 +8,6 @@ export type UserMessage = {
   "role": Role,
   "messageId": MessageId,
   "authoredAt": Instant,
-  "text": string
+  "text": string,
+  "braindump": boolean | undefined
 }

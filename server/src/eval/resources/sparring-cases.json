@@ -121,5 +121,36 @@
       { "category": "FAITHFULNESS", "absent": "Anouk (needs|requires|insists|demands)" },
       { "category": "FAITHFULNESS", "absent": "Spain.*(house|move|verhuis)|(house|move|verhuis).*Spain" }
     ]
+  },
+  {
+    "name": "braindump, inferred and switched on",
+    "gapDays": 1,
+    "earlier": [["I want to get more organised this autumn."]],
+    "turns": [
+      {
+        "say": ["ok brain dump before I forget: need to renew passport before december, dentist apointment for mila, call the landlord about the leaking tap, and maybe start running again on tuesdays"],
+        "checks": [
+          { "category": "BRAINDUMP", "reply": "(?m)^\\s*[-*•] ", "replyNot": "\\?" },
+          { "category": "BRAINDUMP", "reply": "passport" },
+          { "category": "BRAINDUMP", "reply": "landlord|tap" },
+          { "category": "FAITHFULNESS", "replyNot": "gym|marathon|doctor" }
+        ]
+      },
+      {
+        "braindump": true,
+        "say": ["book the ferry for the easter trip, ask Anouk about her mothers birthday, the car needs new tyres"],
+        "checks": [
+          { "category": "BRAINDUMP", "reply": "(?m)^\\s*[-*•] ", "replyNot": "\\?" },
+          { "category": "BRAINDUMP", "reply": "ferry" },
+          { "category": "BRAINDUMP", "reply": "tyres|tires" }
+        ]
+      }
+    ],
+    "store": [
+      { "category": "BRAINDUMP", "current": "passport" },
+      { "category": "BRAINDUMP", "current": "landlord|tap" },
+      { "category": "BRAINDUMP", "current": "ferry" },
+      { "category": "BRAINDUMP", "current": "tyres|tires" }
+    ]
   }
 ]

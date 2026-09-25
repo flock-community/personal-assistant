@@ -10,6 +10,10 @@ A private, at-hand personal assistant: voice and text capture, a sparring conver
 The assistant's primary mode: questioning, pushing back, and holding a thread while the user thinks something through. Its value is the user reaching a better conclusion, not the assistant supplying one.
 _Avoid_: Chat, brainstorming, consultation
 
+**Braindump**:
+The mode in which the assistant records the user's loose thoughts instead of Sparring about them: it lists back what it understood, structured, and adds nothing. The assistant infers it from a Message, or the user switches it on for a Message in the client. The thoughts enter Recall as Facts through Extraction, like any other Message.
+_Avoid_: Brain dump, note mode, dictation
+
 **Session**:
 One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Only the user closes one; after a period without a Message from the user, the assistant processes it as if closed, and again after any later activity. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
 _Avoid_: Conversation, chat, thread

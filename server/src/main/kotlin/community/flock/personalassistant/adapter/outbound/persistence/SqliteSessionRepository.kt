@@ -110,8 +110,8 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
         return messages.filter { message ->
             jdbcClient.sql(
                 """
-                INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled)
-                VALUES (:id, :sessionId, :role, :authoredAt, :text, :answers, :recalled)
+                INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled, braindump)
+                VALUES (:id, :sessionId, :role, :authoredAt, :text, :answers, :recalled, :braindump)
                 ON CONFLICT (id) DO NOTHING
                 """.trimIndent(),
             )
@@ -122,6 +122,7 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
                 .param("text", message.text)
                 .param("answers", (message as? AssistantMessage)?.answers?.joinToString(" ") { it.value.toString() })
                 .param("recalled", (message as? AssistantMessage)?.recalled?.joinToString(" ") { it.value.toString() })
+                .param("braindump", (message as? UserMessage)?.braindump == true)
                 .update() == 1
         }
     }
@@ -169,7 +170,7 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
         val authoredAt = decodeInstant(getLong("authored_at"))
         val text = getString("text")
         return when (val role = getString("role")) {
-            "USER" -> UserMessage(id, authoredAt, text)
+            "USER" -> UserMessage(id, authoredAt, text, getBoolean("braindump"))
             "ASSISTANT" -> AssistantMessage(
                 id,
                 authoredAt,

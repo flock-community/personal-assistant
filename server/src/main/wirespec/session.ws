@@ -12,12 +12,13 @@ enum Role {
   ASSISTANT
 }
 
-/* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. */
+/* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. braindump: the user switched braindump mode on for this message; absent means off. */
 type UserMessage {
   role: Role,
   messageId: MessageId,
   authoredAt: Instant,
-  text: String
+  text: String,
+  braindump: Boolean?
 }
 
 /* An earlier Fact that was in the model input for a reply. validFrom is when the Fact became true. */

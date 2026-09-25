@@ -7,6 +7,7 @@ import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompts
+import community.flock.personalassistant.domain.context.SystemFraming
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.SessionId
@@ -107,6 +108,15 @@ class SessionApiTest : FunSpec() {
 
             replyRequests().last()["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString().afterTime() } shouldContainExactly
                 listOf("user" to "first", "assistant" to STUB_REPLY, "user" to "second")
+        }
+
+        test("a Message sent with braindump on reaches the model with the braindump line and reads back with the flag") {
+            val id = UUID.randomUUID().toString()
+            val sessionId = json.readTree(post(sendMessages(null, null, message(id, "2026-09-23T06:00:00Z", "groceries, call mum", braindump = true))).body())["sessionId"].asString()
+
+            val session = awaitMessages(sessionId, 2)
+            session["messages"][0]["braindump"].asBoolean() shouldBe true
+            replyRequests().last()["messages"][1]["content"].asString().afterTime() shouldBe "${SystemFraming.BRAINDUMP_LINE}\n\ngroceries, call mum"
         }
 
         test("a session the user opens as Onboarding starts with the opening Message and the Onboarding instructions") {
@@ -636,8 +646,8 @@ class SessionApiTest : FunSpec() {
     /** The text of a current Message after the time line that leads it (ADR 0018); other text as it is. */
     private fun String.afterTime(): String = if (startsWith("Current time: ")) substringAfter("\n\n") else this
 
-    private fun message(id: String, authoredAt: String, text: String) =
-        """{"role":"USER","messageId":"$id","authoredAt":"$authoredAt","text":"$text"}"""
+    private fun message(id: String, authoredAt: String, text: String, braindump: Boolean = false) =
+        """{"role":"USER","messageId":"$id","authoredAt":"$authoredAt","text":"$text"${if (braindump) ",\"braindump\":true" else ""}}"""
 
     private fun sendMessages(sessionId: String?, clientGroupRef: String?, vararg messages: String) =
         """{"sessionId":$sessionId,"clientGroupRef":$clientGroupRef,"messages":[${messages.joinToString(",")}]}"""

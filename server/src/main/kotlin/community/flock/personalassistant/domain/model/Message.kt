@@ -20,6 +20,8 @@ data class UserMessage(
     override val id: MessageId,
     override val authoredAt: Instant,
     override val text: String,
+    /** The user switched braindump mode on for this Message. */
+    val braindump: Boolean = false,
 ) : Message
 
 data class AssistantMessage(

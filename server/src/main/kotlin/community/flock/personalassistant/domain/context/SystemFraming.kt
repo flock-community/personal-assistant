@@ -18,7 +18,8 @@ data class Place(val location: String, val zone: String) {
 
 /**
  * Part 1 of ADR 0012, loaded from repo resources. The caller passes it to [ContextAssembler]; the Onboarding
- * instructions are appended in the Onboarding Session (docs/spec/onboarding.md).
+ * instructions are appended in the Onboarding Session (docs/spec/onboarding.md), the braindump instructions in
+ * every other Session (PER-70).
  *
  * The framing holds no value that changes between turns, so it stays the same between turns (ADR 0018). The current
  * time goes at the start of the first current Message, from [timeLine].
@@ -26,13 +27,18 @@ data class Place(val location: String, val zone: String) {
 object SystemFraming {
     const val ASSISTANT_NAME = "Milo"
 
+    /** Leads a current Message the user sent with braindump mode on. The framing says what it means. */
+    const val BRAINDUMP_LINE = "Braindump mode: on"
+
     private val clock = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm (VV)")
     private val standing = resource("framing/system-framing.md").replace("{assistant name}", ASSISTANT_NAME)
     private val onboardingInstructions = resource("framing/onboarding-instructions.md")
+    private val braindumpInstructions = resource("framing/braindump-instructions.md").replace("{braindump line}", BRAINDUMP_LINE)
 
     fun forSession(session: Session, place: Place, length: OnboardingLength): String {
         val framing = standing.replace("{location}", place.location)
-        if (!session.isOnboarding) return framing
+        // Onboarding leaves no room under the framing cap of ADR 0012 for the braindump instructions.
+        if (!session.isOnboarding) return framing + "\n" + braindumpInstructions
         val instructions =
             onboardingInstructions
                 .replace("{started}", clock.format(session.openedAt.atZone(place.zoneId)))

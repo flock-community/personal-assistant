@@ -147,6 +147,7 @@ export function postMessages(store: Store, body: SendMessages): PostMessagesResu
       messageId: message.messageId,
       authoredAt: message.authoredAt,
       text: message.text,
+      braindump: message.braindump,
     };
     session.messages.push(stored);
   }

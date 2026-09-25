@@ -8,7 +8,7 @@ import { REPLY_DELAY_MS, closeSession, createStore, getSession, listSessions, op
 describe("postMessages idempotency", () => {
   it("stores a repeated messageId once and returns the same sessionId", () => {
     const store = createStore();
-    const message = { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi" };
+    const message = { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", braindump: undefined };
 
     const first = postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages: [message] });
     expect(first.status).toBe(200);
@@ -51,7 +51,7 @@ describe("replies", () => {
     vi.useFakeTimers();
     try {
       const store = createStore();
-      const message = { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi" };
+      const message = { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", braindump: undefined };
 
       const first = postMessages(store, { sessionId: undefined, clientGroupRef: "g", messages: [message] });
       postMessages(store, { sessionId: undefined, clientGroupRef: "g", messages: [message] });
@@ -81,8 +81,8 @@ describe("authoredAt ordering", () => {
     try {
       const store = createStore();
       const messages = [
-        { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "a" },
-        { role: "USER" as const, messageId: "m2", authoredAt: "2026-09-23T10:00:01Z", text: "b" },
+        { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "a", braindump: undefined },
+        { role: "USER" as const, messageId: "m2", authoredAt: "2026-09-23T10:00:01Z", text: "b", braindump: undefined },
       ];
 
       const posted = postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages });
@@ -117,7 +117,7 @@ describe("listing sessions", () => {
       postMessages(store, {
         sessionId: undefined,
         clientGroupRef: undefined,
-        messages: [{ role: "USER", messageId: crypto.randomUUID(), authoredAt, text }],
+        messages: [{ role: "USER", messageId: crypto.randomUUID(), authoredAt, text, braindump: undefined }],
       });
     const older = send("Help me choose a new bike for commuting", "2026-09-23T10:00:00Z");
     const newer = send("Plan the garden", "2026-09-24T10:00:00Z");

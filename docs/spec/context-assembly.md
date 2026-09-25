@@ -39,6 +39,9 @@ labelled block at the start of the first current Message. This keeps the order 5
 The current time is a line before the part 6 block, such as `Current time: 2026-09-24 16:40 (Europe/Athens)`. Part 1
 holds no time, so it does not change between turns (ADR 0018). The time line has no cap. It is under 20 tokens.
 
+A current Message the user sent with braindump mode on starts with the line `Braindump mode: on` (PER-70). The line is
+only in part 7. Part 5 shows the stored Message without it, like the time line.
+
 ## Turn window
 
 Part 5 may only start at a Message index that is a multiple of the drop block (default 8), counted from the start of the
@@ -131,7 +134,8 @@ The assembler takes each part already selected. The application service calls `R
 passes their results in, and calls `ModelGateway` (ADR 0002) with the result. The assembler also takes the
 `TokenCounter` and the budgets as arguments, so the same inputs always give the same prompt.
 
-The caller loads the System Framing and appends the Onboarding instructions to it.
+The caller loads the System Framing and appends the Onboarding instructions to it in the Onboarding Session, and the
+braindump instructions in every other Session. With both, the framing is over its cap.
 
 The first `TokenCounter` estimates 3.5 characters per token. It overcounts English, which keeps the prompt inside the
 window. An exact counter for each engine can replace it without changing the assembler.

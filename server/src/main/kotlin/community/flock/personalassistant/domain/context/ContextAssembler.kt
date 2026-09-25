@@ -95,7 +95,9 @@ object ContextAssembler {
             ).joinToString("\n\n")
 
         val part5 = deriveVerbatimTurns(history, sessionState, current, budget, tokens, readBack)
-        val part7 = splitCurrent(current, budget, tokens).second
+        val part7 = splitCurrent(current, budget, tokens).second.map {
+            if (it.braindump) it.copy(text = SystemFraming.BRAINDUMP_LINE + "\n\n" + it.text) else it
+        }
         val state = sessionState?.let { render(it, readBack, budget.sessionState, tokens) }
         // The time line and part 6 lead the first current Message, after the cached prefix (ADR 0018).
         val first = part7.first().let { it.copy(text = listOfNotNull(time, state, it.text).joinToString("\n\n")) }

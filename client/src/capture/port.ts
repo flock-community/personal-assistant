@@ -16,6 +16,8 @@ export interface Capture {
   /** When the user produced it on the device, not when it was sent. */
   authoredAt: string;
   text: string;
+  /** The user switched braindump mode on for this utterance. */
+  braindump?: boolean;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
 }
@@ -23,7 +25,7 @@ export interface Capture {
 export interface Batch {
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
-  messages: { messageId: MessageId; authoredAt: string; text: string }[];
+  messages: { messageId: MessageId; authoredAt: string; text: string; braindump?: boolean }[];
 }
 
 export interface Receipt {
