@@ -51,6 +51,7 @@ class ReplyService(
     private val facts: FactStore,
     private val threads: ThreadStore,
     private val summaries: ThreadSummaryStore,
+    private val consolidation: ConsolidationService,
     private val tokens: TokenCounter,
     private val clock: Clock,
     private val transactions: TransactionTemplate,
@@ -239,6 +240,7 @@ class ReplyService(
                     thread to saved
                 },
             )
+        if (plan.correct.isNotEmpty()) consolidation.writePendingSummariesInBackground()
         // Thread ids only: a Thread name is model-written text about the user's life.
         log.debug(
             "extracted session={} saved={} superseded={} corrected={} dropped={} thread={}->{} tookMs={}",

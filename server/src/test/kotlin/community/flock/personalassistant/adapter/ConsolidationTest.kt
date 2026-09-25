@@ -7,6 +7,7 @@ import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
+import community.flock.personalassistant.application.service.ConsolidationService
 import community.flock.personalassistant.application.service.EraseService
 import community.flock.personalassistant.application.service.SessionService
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompts
@@ -39,6 +40,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /** Consolidation writes Thread summaries when a Session closes; Erase writes again every summary made from the erased Fact (ADR 0001). */
@@ -52,13 +55,23 @@ class ConsolidationTest : FunSpec() {
     @Volatile
     private var extraction = NO_FACTS
 
+    @Volatile
+    private var summaryMillis = 0L
+    private val summariesInFlight = AtomicInteger()
+    private val mostSummariesInFlight = AtomicInteger()
+
     private val model =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/v1/chat/completions") { exchange ->
                 val request = json.readTree(exchange.requestBody).also(requests::add)
                 val (status, content) =
                     when {
-                        request.isSummary() -> summaryStatus to "Summary of: ${request["messages"][1]["content"].asString()}"
+                        request.isSummary() -> {
+                            mostSummariesInFlight.accumulateAndGet(summariesInFlight.incrementAndGet(), ::maxOf)
+                            java.lang.Thread.sleep(summaryMillis)
+                            summariesInFlight.decrementAndGet()
+                            summaryStatus to "Summary of: ${request["messages"][1]["content"].asString()}"
+                        }
                         request.has("response_format") -> 200 to extraction
                         else -> 200 to "stub reply"
                     }
@@ -68,6 +81,8 @@ class ConsolidationTest : FunSpec() {
                 exchange.sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
                 exchange.responseBody.use { it.write(body) }
             }
+            // Requests are handled at the same time, as the model server does, so overlapping summary writes would show.
+            executor = Executors.newVirtualThreadPerTaskExecutor()
             start()
         }
 
@@ -77,6 +92,8 @@ class ConsolidationTest : FunSpec() {
             requests.clear()
             summaryStatus = 200
             extraction = NO_FACTS
+            summaryMillis = 0L
+            mostSummariesInFlight.set(0)
         }
 
         test("closing a Session writes the summary of its Thread from the Thread's current Facts but its Terms, and the next reply shows it in part 3") {
@@ -134,7 +151,7 @@ class ConsolidationTest : FunSpec() {
             }
         }
 
-        test("a Correct marks the summary made from the corrected Fact as pending, and the next close writes it with the new wording") {
+        test("a Correct writes the summary made from the corrected Fact again, with the new wording") {
             start(newDb()).use { app ->
                 val thread = thread(app, "Work")
                 val misheard = fact(app, "I work at Rabobenk.", thread)
@@ -144,12 +161,27 @@ class ConsolidationTest : FunSpec() {
                 extraction = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[{"fact":0,"statement":"I work at Rabobank."}]}"""
                 val next = session(app, thread)
                 app.getBean(SessionService::class.java).send(SendMessagesCommand(next, null, listOf(UserMessage(MessageId.mint(), Instant.parse("2026-09-20T08:00:00Z"), "Rabobenk should be Rabobank"))))
-                eventually(5.seconds) { app.getBean(FactStore::class.java).findById(misheard.id).shouldNotBeNull().statement shouldBe "I work at Rabobank." }
-                app.getBean(ThreadSummaryStore::class.java).pending() shouldContainExactly listOf(thread.id)
-
-                app.getBean(SessionService::class.java).close(next)
                 eventually(5.seconds) { app.getBean(ThreadSummaryStore::class.java).find(thread.id).shouldNotBeNull().text shouldContain "I work at Rabobank." }
+                app.getBean(FactStore::class.java).findById(misheard.id).shouldNotBeNull().statement shouldBe "I work at Rabobank."
+                app.getBean(ThreadSummaryStore::class.java).pending().shouldBeEmpty()
                 app.getBean(ThreadSummaryStore::class.java).find(thread.id).shouldNotBeNull().text shouldNotContain "Rabobenk"
+            }
+        }
+
+        test("the write after a close and a write the caller waits for run one at a time") {
+            start(newDb()).use { app ->
+                summaryMillis = 300
+                val (house, work) = thread(app, "House move") to thread(app, "Work")
+                fact(app, "We move in March.", house)
+                fact(app, "I work at Acme.", work)
+
+                app.getBean(SessionService::class.java).close(session(app, house))
+                app.getBean(ThreadSummaryStore::class.java).markPending(listOf(work.id))
+                app.getBean(ConsolidationService::class.java).writePendingSummaries()
+
+                awaitSummary(app, house)
+                awaitSummary(app, work)
+                mostSummariesInFlight.get() shouldBe 1
             }
         }
 

@@ -10,14 +10,16 @@ import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.ThreadSummary
+import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
-import org.springframework.core.task.TaskExecutor
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 @Service
 class ConsolidationService(
@@ -26,9 +28,11 @@ class ConsolidationService(
     private val summaries: ThreadSummaryStore,
     private val model: ModelGateway,
     private val transactions: TransactionTemplate,
-    private val executor: TaskExecutor,
 ) : Consolidation {
     private val log = LoggerFactory.getLogger(javaClass)
+
+    // Summaries are written one at a time, so a write that read the Facts earlier never saves over a newer one.
+    private val writer = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("thread-summaries").factory())
 
     /**
      * Records the Threads of the Session and of its Facts as pending before it returns, then writes their summaries
@@ -38,11 +42,25 @@ class ConsolidationService(
         val threadIds = (facts.findByMessages(session.messages.map { it.id }).mapNotNull { it.threadId } + listOfNotNull(session.threadId)).distinct()
         summaries.markPending(threadIds)
         log.debug("consolidation pending session={} threads={}", session.id.value, threadIds.map { it.value })
-        executor.execute(::writePendingSummaries)
+        writePendingSummariesInBackground()
     }
 
+    fun writePendingSummariesInBackground() {
+        writer.execute(::writeAllPending)
+    }
+
+    /** Writes the pending summaries and returns when they are written. */
     @EventListener(ApplicationReadyEvent::class)
     fun writePendingSummaries() {
+        writer.submit(Callable(::writeAllPending)).get()
+    }
+
+    @PreDestroy
+    fun stop() {
+        writer.shutdown()
+    }
+
+    private fun writeAllPending() {
         summaries.pending().forEach(::writeSummary)
     }
 
