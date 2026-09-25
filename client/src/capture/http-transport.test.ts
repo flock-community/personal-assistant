@@ -50,6 +50,20 @@ describe("httpTransport", () => {
     await expect(failure).rejects.not.toBeInstanceOf(Unreachable);
   });
 
+  it("throws BackendRejected when a backend without the endpoint answers 404", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(JSON.stringify({ status: 404 }), { status: 404 })));
+
+    await expect(httpTransport().getAudit()).rejects.toBeInstanceOf(BackendRejected);
+    await expect(httpTransport().getNotebook()).rejects.toBeInstanceOf(BackendRejected);
+  });
+
+  it("throws BackendRejected when the answer is not JSON, e.g. a dev server that does not proxy the route", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("<!doctype html>", { status: 200 })));
+
+    await expect(httpTransport().getAudit()).rejects.toBeInstanceOf(BackendRejected);
+    await expect(httpTransport().getNotebook()).rejects.toBeInstanceOf(BackendRejected);
+  });
+
   it("maps a 200 receipt to the port's Receipt shape", async () => {
     vi.stubGlobal(
       "fetch",

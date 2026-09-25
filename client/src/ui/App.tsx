@@ -85,6 +85,7 @@ export function App() {
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
+  const [viewError, setViewError] = useState<string | undefined>(undefined);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
@@ -325,6 +326,7 @@ export function App() {
   }
 
   async function onToggleNotebook() {
+    setViewError(undefined);
     if (notebook !== undefined) {
       setNotebook(undefined);
       return;
@@ -334,11 +336,13 @@ export function App() {
       setAudit(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) setViewError(`The backend did not return the Notebook: ${error.message}`);
       else throw error;
     }
   }
 
   async function onToggleAudit() {
+    setViewError(undefined);
     if (audit !== undefined) {
       setAudit(undefined);
       return;
@@ -348,6 +352,7 @@ export function App() {
       setNotebook(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) setViewError(`The backend did not return the Audit: ${error.message}`);
       else throw error;
     }
   }
@@ -408,6 +413,7 @@ export function App() {
       notebookOpen={notebook !== undefined}
       onToggleAudit={() => void onToggleAudit()}
       auditOpen={audit !== undefined}
+      viewError={viewError}
       onStartOnboarding={() => void startOnboarding()}
       className={className}
     />

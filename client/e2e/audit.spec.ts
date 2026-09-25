@@ -22,3 +22,16 @@ test("the Audit opens at the index, follows a link to a Session page and goes ba
   await audit.getByRole("button", { name: "Back" }).click();
   await expect(audit.getByRole("heading", { name: "Index", level: 1 })).toBeVisible();
 });
+
+test("says so when the backend does not return the Audit", async ({ page }) => {
+  await page.route(
+    (url) => url.pathname === "/audit",
+    (route) => route.fulfill({ status: 404, contentType: "application/json", body: '{"status":404}' }),
+  );
+  await page.goto("/");
+
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Audit" }).click();
+
+  await expect(page.getByRole("alert")).toContainText("The backend did not return the Audit");
+  await expect(page.getByRole("article", { name: "Audit" })).toHaveCount(0);
+});
