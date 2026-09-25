@@ -132,6 +132,20 @@ test("holds the reply until the cat is back in its medallion", async ({ page }) 
   await expect(stage).toHaveCount(0);
 });
 
+test("the Sessions view opens the live architecture in a new tab, which plays a sample turn without the backend's stream", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  const link = page.getByRole("navigation", { name: "Sessions" }).getByRole("link", { name: "Architecture" });
+  const [tab] = await Promise.all([context.waitForEvent("page"), link.click()]);
+  await expect(tab.getByRole("heading", { name: "Personal Assistant — Live Architecture" })).toBeVisible();
+  await expect(tab.locator("#status")).toHaveText(/demo/, { timeout: 10_000 });
+  await expect(tab.locator("#log tr").first()).toBeVisible({ timeout: 10_000 });
+  // The app stays where it was.
+  await expect(page.getByPlaceholder("Say the thing")).toBeVisible();
+});
+
 for (const name of ["Notebook", "Audit"] as const) {
   test(`the ${name} has no composer, and a draft is still there after it closes`, async ({ page }) => {
     await page.goto("/");

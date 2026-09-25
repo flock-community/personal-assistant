@@ -98,6 +98,10 @@ export function SessionsPanel({
         <button type="button" aria-pressed={auditOpen} onClick={onToggleAudit} className={BUTTON}>
           Audit
         </button>
+        {/* The backend serves the page (docs/live-architecture.md); a new tab keeps the Session on screen here. */}
+        <a href="/live.html" target="_blank" rel="noopener" className={`${BUTTON} text-center no-underline hover:bg-crust`}>
+          Architecture
+        </a>
       </div>
       {viewError && (
         <p role="alert" className="m-0 break-words text-ink">

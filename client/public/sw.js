@@ -1,8 +1,9 @@
 // Caches the app shell so the installed app opens while the laptop sleeps.
 // Stale-while-revalidate: serve the cached copy, refresh it from the network in the background.
 // API calls pass through uncached; the Capture Buffer (ADR 0010) owns offline writes.
+// The live architecture page and its stream are the backend's: a navigation to it must not get the shell.
 const CACHE = "shell";
-const API = ["/messages", "/sessions"];
+const API = ["/messages", "/sessions", "/telemetry", "/live.html"];
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));

@@ -6,10 +6,12 @@ called through the egress chokepoint, and Extraction writes Facts back.
 
 ## Opening it
 
+- From the app: **Architecture** in the Sessions view, next to Notebook and Audit. It opens in a new tab, so the
+  Session stays on screen. The service worker lets `/live.html` and `/telemetry` through to the backend.
 - Backend on its own: `http://localhost:8080/live.html`.
 - Through the client (`npm run dev`, `npm run preview`, `tailscale serve`): the same path on the client's host. Vite
   proxies `/live.html` and `/telemetry` to the backend.
-- Without a backend, or with `?demo`, the page plays a sample turn and a close with made-up ids.
+- Without a backend (the fake backend included), or with `?demo`, the page plays a sample turn and a close with made-up ids.
 
 ## Where the events come from
 

@@ -320,6 +320,13 @@ export function fakeBackend(): Plugin {
           return;
         }
 
+        // The live architecture page is the backend's (docs/live-architecture.md). Without /telemetry it plays its sample turn.
+        if (method === "GET" && url === "/live.html") {
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.end(readFileSync(new URL("../../server/src/main/resources/static/live.html", import.meta.url)));
+          return;
+        }
+
         const sessionMatch = /^\/sessions\/([^/]+)(\/close)?$/.exec(url);
         const isMessagesRoute = url === "/messages";
         const isNotebookRoute = url === "/notebook";
