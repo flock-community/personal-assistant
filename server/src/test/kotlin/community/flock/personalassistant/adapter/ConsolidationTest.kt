@@ -113,7 +113,10 @@ class ConsolidationTest : FunSpec() {
                 val next = session(app, thread)
                 app.getBean(SessionService::class.java).send(SendMessagesCommand(next, null, listOf(UserMessage(MessageId.mint(), Instant.parse("2026-09-20T08:00:00Z"), "Back to the move"))))
                 eventually(5.seconds) {
-                    replyRequests().lastOrNull().shouldNotBeNull()["messages"][0]["content"].asString() shouldContain "The thread of this conversation:\n- House move\n  Summary of: Thread: House move"
+                    replyRequests().lastOrNull().shouldNotBeNull()["messages"][0]["content"].asString() shouldContain
+                        "The thread of this conversation:\n- House move\n\n" +
+                        "Lexicon of House move, one term per line (date · provenance · statement):\n2026-09-01 · asserted · The spot is the new house.\n\n" +
+                        "Summary of House move:\n${summary.text}"
                 }
             }
         }

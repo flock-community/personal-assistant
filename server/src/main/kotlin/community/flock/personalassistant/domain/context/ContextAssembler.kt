@@ -41,7 +41,7 @@ data class Budget(
 /**
  * Part 3 (ADR 0015): the Thread of the Session's last Extraction and its [lexicon], and the [others] that hold recalled
  * Facts, best match first, each with its Thread summary when Consolidation wrote one. Under the cap the others give way
- * first, then the Lexicon, then the summary of the current Thread.
+ * first, then the summary of the current Thread, then the Lexicon.
  */
 data class MatchingThreads(
     val current: Thread?,
@@ -137,8 +137,9 @@ object ContextAssembler {
         fun entry(thread: Thread) = listOf("- ${thread.name}") + listOfNotNull(threads.summaries[thread.id]?.let { "  " + it.replace("\n", "\n  ") })
         val blocks =
             listOfNotNull(
-                threads.current?.let { "The thread of this conversation:" to entry(it) },
+                threads.current?.let { "The thread of this conversation:" to listOf("- ${it.name}") },
                 threads.current?.let { "Lexicon of ${it.name}, one term per line (date · provenance · statement):" to threads.lexicon.map(::record) },
+                threads.current?.let { "Summary of ${it.name}:" to listOfNotNull(threads.summaries[it.id]) },
                 (if (threads.current == null) "Threads that match this conversation:" else "Other threads that match this conversation:") to threads.others.flatMap(::entry),
             )
         var text = ""

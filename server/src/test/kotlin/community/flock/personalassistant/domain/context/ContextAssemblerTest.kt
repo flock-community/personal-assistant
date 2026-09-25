@@ -110,18 +110,23 @@ class ContextAssemblerTest : FunSpec({
                 """.trimIndent()
         }
 
-        test("part 3 shows the Thread summary of each matching Thread under its name") {
+        test("part 3 shows the current Thread's summary after its Lexicon, and each other matching Thread's summary under its name") {
             val (move, job) = thread("Move") to thread("Job")
             val summaries = mapOf(move.id to "We move in March.\nIn Utrecht.", job.id to "New job in May.")
 
-            assemble(framing = "F", threads = MatchingThreads(move, emptyList(), listOf(job), summaries), budget = budget().copy(thread = 200)).system shouldBe
+            assemble(framing = "F", threads = MatchingThreads(move, listOf(fact("Spot", "2026-07-01")), listOf(job), summaries), budget = budget().copy(thread = 300)).system shouldBe
                 """
                 F
 
                 The thread of this conversation:
                 - Move
-                  We move in March.
-                  In Utrecht.
+
+                Lexicon of Move, one term per line (date · provenance · statement):
+                2026-07-01 · asserted · Spot
+
+                Summary of Move:
+                We move in March.
+                In Utrecht.
 
                 Other threads that match this conversation:
                 - Job
@@ -129,12 +134,12 @@ class ContextAssemblerTest : FunSpec({
                 """.trimIndent()
         }
 
-        test("a Thread summary over the part 3 cap leaves the Thread name") {
-            // "The thread of this conversation:\n- Move" is 39; the summary line does not fit in 45.
+        test("the current Thread's summary gives way before its Lexicon") {
+            // The name and the Lexicon are 137; the summary block does not fit in 157.
             val move = thread("Move")
 
-            assemble(framing = "F", threads = MatchingThreads(move, emptyList(), listOf(thread("Job")), mapOf(move.id to "x".repeat(30))), budget = budget().copy(thread = 45))
-                .system shouldBe "F\n\nThe thread of this conversation:\n- Move"
+            assemble(framing = "F", threads = MatchingThreads(move, listOf(fact("Spot", "2026-07-01")), emptyList(), mapOf(move.id to "x".repeat(30))), budget = budget().copy(thread = 157))
+                .system shouldBe "F\n\nThe thread of this conversation:\n- Move\n\nLexicon of Move, one term per line (date · provenance · statement):\n2026-07-01 · asserted · Spot"
         }
 
         test("a list part keeps records in order until its cap is reached") {
