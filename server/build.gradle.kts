@@ -134,6 +134,7 @@ tasks.register<Test>("eval") {
     filter {
         excludeTestsMatching("*.SessionReplay")
         excludeTestsMatching("*.SparringEvaluation")
+        excludeTestsMatching("*.RecallEvaluation")
     }
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
@@ -169,6 +170,28 @@ tasks.register<Test>("evalSparring") {
     doFirst {
         if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
     }
+}
+
+// The Recall evaluation (PER-67): seeds synthetic Facts per case and reads which reach part 4, without the chat model.
+// Runs keyword-only, and keyword+vector when the embedding model answers. Each setting takes a comma-separated list, so a
+// sweep is one command. Appends one row per run to src/eval/recall-results.md. Not part of 'check'.
+tasks.register<Test>("evalRecall") {
+    description = "Runs the Recall evaluation. -Precall.case=<name part>, -Precall.search=keyword,hybrid, " +
+        "-Precall.limit=N,..., -Precall.min-score=S,..., -Precall.max-distance=D,... (default: application.yml)."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.RecallEvaluation") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    listOf("case", "search", "limit", "min-score", "max-distance").forEach { name ->
+        providers.gradleProperty("recall.$name").orNull?.let { systemProperty("recall.$name", it) }
+    }
+    systemProperty("recall.history", file("src/eval/recall-results.md").absolutePath)
+    val linux = osName.contains("linux")
+    systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
+    // The oMLX adapter needs a chat model name to start; this evaluation calls only the embedding model.
+    if (!linux) systemProperty("omlx.model", file("../.model").takeIf { it.isFile }?.readText()?.trim() ?: "none")
 }
 
 // The Session replay (PER-29, throwaway): replays a recorded Session once per variant against the model 'make serve'

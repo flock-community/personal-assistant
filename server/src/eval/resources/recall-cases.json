@@ -1,0 +1,462 @@
+{
+  "background": [
+    { "key": "bg-home", "statement": "I live in Utrecht with my partner Anouk and our daughter Mila.", "daysAgo": 400, "thread": "Family" },
+    { "key": "bg-job", "statement": "I work as a backend developer at a logistics company in Amsterdam.", "daysAgo": 380, "thread": "Work" },
+    { "key": "bg-manager", "statement": "My manager is called Pieter.", "daysAgo": 360, "thread": "Work" },
+    { "key": "bg-laptop", "statement": "My laptop is a ThinkPad X1 Carbon that work gave me.", "daysAgo": 300, "thread": "Work" },
+    { "key": "bg-less-commute", "statement": "I am thinking about a job with less travel time.", "daysAgo": 45, "thread": "Work" },
+    { "key": "bg-cello", "statement": "I am learning to play the cello.", "daysAgo": 220, "thread": "Cello" },
+    { "key": "bg-cello-practice", "statement": "I practise the cello for half an hour most evenings.", "daysAgo": 180, "thread": "Cello" },
+    { "key": "bg-mila-school", "statement": "Mila goes to the Montessori school in Wittevrouwen.", "daysAgo": 250, "thread": "Family" },
+    { "key": "bg-anouk-job", "statement": "Anouk works as a nurse at the UMC Utrecht.", "daysAgo": 390, "thread": "Family" },
+    { "key": "bg-mother", "statement": "My mother lives in Groningen.", "daysAgo": 370, "thread": "Family" },
+    { "key": "bg-brother", "statement": "My brother Daan lives in Rotterdam and has two sons.", "daysAgo": 350, "thread": "Family" },
+    { "key": "bg-anouk-parents", "statement": "Anouk's parents live in Leuven in Belgium.", "daysAgo": 330, "thread": "Family" },
+    { "key": "bg-mila-dogs", "statement": "Mila is afraid of dogs.", "daysAgo": 120, "thread": "Family" },
+    { "key": "bg-road-bike", "statement": "I have a road bike, a Canyon Endurace.", "daysAgo": 280, "thread": "Cycling" },
+    { "key": "bg-cycling-weekend", "statement": "I cycle about 100 kilometres every weekend when the weather is good.", "daysAgo": 260, "thread": "Cycling" },
+    { "key": "bg-vegetarian", "statement": "I am vegetarian.", "daysAgo": 400, "preference": true },
+    { "key": "bg-short-answers", "statement": "I prefer short answers without bullet lists.", "daysAgo": 200, "preference": true },
+    { "key": "bg-dutch-answers", "statement": "Als ik Nederlands schrijf, wil ik een antwoord in het Nederlands.", "daysAgo": 190, "preference": true },
+    { "key": "bg-garden", "statement": "Our house has a small garden with a vegetable patch.", "daysAgo": 240, "thread": "Home" },
+    { "key": "bg-golf", "statement": "I drive a 2019 Volkswagen Golf.", "daysAgo": 310, "thread": "Car" },
+    { "key": "bg-ynab", "statement": "I use a budget app called YNAB for our household money.", "daysAgo": 150, "thread": "Finances" },
+    { "key": "bg-reading", "statement": "I read mostly science fiction, recently the Murderbot series.", "daysAgo": 90 },
+    { "key": "bg-football", "statement": "I play five-a-side football on Tuesday evenings.", "daysAgo": 340 },
+    { "key": "bg-knee", "statement": "I injured my left knee playing football two years ago.", "daysAgo": 330, "thread": "Health" },
+    { "key": "bg-coffee", "statement": "I sleep badly when I drink coffee after 2 pm.", "daysAgo": 160, "thread": "Health" },
+    { "key": "bg-hazelnuts", "statement": "I am allergic to hazelnuts.", "daysAgo": 390, "thread": "Health" },
+    { "key": "bg-joris", "statement": "My best friend is Joris, whom I know from university.", "daysAgo": 395, "thread": "Friends" },
+    { "key": "bg-study", "statement": "I studied computer science at the University of Twente.", "daysAgo": 395 },
+    { "key": "bg-ardennes", "statement": "Joris and I are planning a hiking weekend in the Ardennes.", "daysAgo": 30, "thread": "Friends" },
+    { "key": "bg-spanish", "statement": "I am learning Spanish with Duolingo.", "daysAgo": 170, "thread": "Spanish" },
+    { "key": "bg-valencia", "statement": "We went to Valencia for two weeks in May.", "daysAgo": 130, "thread": "Travel" },
+    { "key": "bg-food-bank", "statement": "I volunteer at the local food bank once a month.", "daysAgo": 210 },
+    { "key": "bg-screen-time", "statement": "I am trying to cut down on screen time in the evenings.", "daysAgo": 60 },
+    { "key": "bg-journal", "statement": "I keep a journal on Sunday mornings.", "daysAgo": 140 },
+    { "key": "bg-marathon-dream", "statement": "I want to run a full marathon one day.", "daysAgo": 230, "thread": "Running" },
+    { "key": "bg-sourdough", "statement": "I bake sourdough bread on Saturdays.", "daysAgo": 110 },
+    { "key": "bg-birthday", "statement": "My birthday is on 14 March.", "daysAgo": 395 },
+    { "key": "bg-podcasts", "statement": "I listen to history podcasts on the train.", "daysAgo": 100 },
+    { "key": "bg-board-games", "statement": "We play board games with the neighbours across the street on Friday nights.", "daysAgo": 80 },
+    { "key": "bg-houseplants", "statement": "I have about twenty houseplants in the living room.", "daysAgo": 125, "thread": "Home" },
+    { "key": "bg-pension", "statement": "I want to check whether my pension contributions are high enough.", "daysAgo": 75, "thread": "Finances" },
+    { "key": "bg-mila-age", "statement": "Mila is seven years old.", "daysAgo": 20, "thread": "Family" }
+  ],
+  "cases": [
+    {
+      "name": "piano teacher",
+      "kind": "SINGLE",
+      "facts": [{ "key": "piano", "statement": "My daughter Mila started piano lessons with a teacher called Marloes.", "daysAgo": 40, "thread": "Family" }],
+      "batch": ["Mila has her piano lesson tomorrow, what was her teacher's name again?"],
+      "expected": ["piano"]
+    },
+    {
+      "name": "car insurance renewal",
+      "kind": "SINGLE",
+      "facts": [{ "key": "insurance", "statement": "My car insurance with Centraal Beheer renews on 1 November.", "daysAgo": 60, "thread": "Car" }],
+      "batch": ["Should I switch car insurance this year?"],
+      "expected": ["insurance"]
+    },
+    {
+      "name": "fear of the dentist",
+      "kind": "SINGLE",
+      "facts": [{ "key": "dentist", "statement": "I have been afraid of the dentist since a bad root canal treatment.", "daysAgo": 90, "thread": "Health" }],
+      "batch": ["I need to book a dentist appointment and I'm dreading it."],
+      "expected": ["dentist"]
+    },
+    {
+      "name": "wifi in the attic",
+      "kind": "SINGLE",
+      "facts": [{ "key": "router", "statement": "Our internet provider is Odido and the router sits in the hallway downstairs.", "daysAgo": 200, "thread": "Home" }],
+      "batch": ["The wifi in the attic is terrible again, any ideas?"],
+      "expected": ["router"]
+    },
+    {
+      "name": "gift for Anouk",
+      "kind": "SINGLE",
+      "facts": [{ "key": "tiles", "statement": "Anouk collects vintage Delft blue tiles.", "daysAgo": 150, "thread": "Family" }],
+      "batch": ["Anouk's birthday is coming up and I have no idea what to give her."],
+      "expected": ["tiles"]
+    },
+    {
+      "name": "yellow monstera",
+      "kind": "SINGLE",
+      "facts": [{ "key": "monstera", "statement": "The monstera by the window was a present from my mother.", "daysAgo": 100, "thread": "Home" }],
+      "batch": ["The monstera is getting yellow leaves, should I repot it?"],
+      "expected": ["monstera"]
+    },
+    {
+      "name": "passport before a trip",
+      "kind": "SINGLE",
+      "facts": [{ "key": "passport", "statement": "My passport expires in February next year.", "daysAgo": 70 }],
+      "batch": ["We're thinking about a trip to the United States in spring, anything I should check first?"],
+      "expected": ["passport"]
+    },
+    {
+      "name": "dinner guests",
+      "kind": "MULTI",
+      "facts": [
+        { "key": "joris-lactose", "statement": "Joris is lactose intolerant.", "daysAgo": 210, "thread": "Friends" },
+        { "key": "sanne-fish", "statement": "Daan's wife Sanne does not eat fish.", "daysAgo": 95, "thread": "Family" }
+      ],
+      "batch": ["I'm hosting dinner for Joris and Sanne on Saturday, what should I cook?"],
+      "expected": ["joris-lactose", "sanne-fish"]
+    },
+    {
+      "name": "sabbatical next year",
+      "kind": "MULTI",
+      "facts": [
+        { "key": "leave-policy", "statement": "My employer allows unpaid leave of up to six months after five years of service.", "daysAgo": 200, "thread": "Work" },
+        { "key": "start-date", "statement": "I started at my current employer in 2021.", "daysAgo": 380, "thread": "Work" },
+        { "key": "saving", "statement": "I am saving for a sabbatical of three months.", "daysAgo": 120, "thread": "Finances" }
+      ],
+      "batch": ["Can I actually take the sabbatical next year?"],
+      "expected": ["leave-policy", "start-date", "saving"]
+    },
+    {
+      "name": "buying the rented cello",
+      "kind": "MULTI",
+      "facts": [
+        { "key": "rented", "statement": "My cello is a rented instrument from a shop in Amersfoort.", "daysAgo": 215, "thread": "Cello" },
+        { "key": "rental-end", "statement": "The rental contract for the cello ends in December.", "daysAgo": 215, "thread": "Cello" }
+      ],
+      "batch": ["Should I buy my own cello when the rental ends?"],
+      "expected": ["rented", "rental-end"]
+    },
+    {
+      "name": "busy Saturday",
+      "kind": "MULTI",
+      "facts": [
+        { "key": "swim-exam", "statement": "Mila has her swimming diploma exam on Saturday morning.", "daysAgo": 3, "thread": "Family" },
+        { "key": "club-ride", "statement": "The club ride this Saturday starts at 9 in Bunnik.", "daysAgo": 2, "thread": "Cycling" }
+      ],
+      "batch": ["Can I fit everything in this Saturday?"],
+      "expected": ["swim-exam", "club-ride"]
+    },
+    {
+      "name": "half marathon training",
+      "kind": "MULTI",
+      "facts": [
+        { "key": "physio-limit", "statement": "My physiotherapist said I should not run more than 15 kilometres until my knee is stronger.", "daysAgo": 20, "thread": "Health" },
+        { "key": "signed-up", "statement": "I signed up for the Amsterdam half marathon in October.", "daysAgo": 30, "thread": "Running" }
+      ],
+      "batch": ["How should I build up my training for the half marathon?"],
+      "expected": ["physio-limit", "signed-up"]
+    },
+    {
+      "name": "affording the bathroom",
+      "kind": "MULTI",
+      "facts": [
+        { "key": "quote", "statement": "The bathroom renovation quote from the contractor was 18,000 euros.", "daysAgo": 25, "thread": "Home" },
+        { "key": "savings", "statement": "We have 12,000 euros in savings set aside for the house.", "daysAgo": 40, "thread": "Finances" }
+      ],
+      "batch": ["Can we afford the bathroom renovation?"],
+      "expected": ["quote", "savings"]
+    },
+    {
+      "name": "race last month",
+      "kind": "TEMPORAL",
+      "facts": [
+        { "key": "last-week", "statement": "I ran the Singelloop 10k in 49 minutes.", "daysAgo": 6, "thread": "Running" },
+        { "key": "last-month", "statement": "I ran the Utrecht 10k in 52 minutes.", "daysAgo": 35, "thread": "Running" }
+      ],
+      "batch": ["What was my time in the race I ran last month? I want to compare."],
+      "expected": ["last-month"],
+      "outranks": ["last-week"]
+    },
+    {
+      "name": "book club a few months ago",
+      "kind": "TEMPORAL",
+      "facts": [
+        { "key": "recent", "statement": "The book club discussed The Left Hand of Darkness.", "daysAgo": 12, "thread": "Reading" },
+        { "key": "months-ago", "statement": "The book club discussed Project Hail Mary.", "daysAgo": 140, "thread": "Reading" }
+      ],
+      "batch": ["Which book did the book club do about four months ago?"],
+      "expected": ["months-ago"],
+      "outranks": ["recent"]
+    },
+    {
+      "name": "restaurant last week",
+      "kind": "TEMPORAL",
+      "facts": [
+        { "key": "months-ago", "statement": "I had dinner with Joris at Olivijn in Oost.", "daysAgo": 70, "thread": "Friends" },
+        { "key": "last-week", "statement": "I had dinner with Joris at De Klub in Lombok.", "daysAgo": 8, "thread": "Friends" }
+      ],
+      "batch": ["What was the restaurant where Joris and I ate last week? I want to take Anouk there."],
+      "expected": ["last-week"],
+      "outranks": ["months-ago"]
+    },
+    {
+      "name": "dentist last year",
+      "kind": "TEMPORAL",
+      "facts": [
+        { "key": "this-month", "statement": "I went to the dentist for a cleaning.", "daysAgo": 20, "thread": "Health" },
+        { "key": "last-year", "statement": "I went to the dentist for a filling.", "daysAgo": 380, "thread": "Health" }
+      ],
+      "batch": ["What did the dentist do last year?"],
+      "expected": ["last-year"],
+      "outranks": ["this-month"]
+    },
+    {
+      "name": "weekend away last month",
+      "kind": "TEMPORAL",
+      "facts": [
+        { "key": "long-ago", "statement": "We spent a weekend in Maastricht and it rained the whole time.", "daysAgo": 250, "thread": "Travel" },
+        { "key": "last-month", "statement": "We spent a weekend in Ghent and loved the canals.", "daysAgo": 45, "thread": "Travel" }
+      ],
+      "batch": ["Where did we go for a weekend last month? Anouk wants to go back."],
+      "expected": ["last-month"],
+      "outranks": ["long-ago"]
+    },
+    {
+      "name": "yesterday's talk with Pieter",
+      "kind": "TEMPORAL",
+      "facts": [
+        { "key": "months-ago", "statement": "I had a performance review with Pieter that went well.", "daysAgo": 90, "thread": "Work" },
+        { "key": "yesterday", "statement": "I had a difficult conversation with Pieter about my workload.", "daysAgo": 1, "thread": "Work" }
+      ],
+      "batch": ["Regarding yesterday's talk with Pieter, how do I follow up?"],
+      "expected": ["yesterday"],
+      "outranks": ["months-ago"]
+    },
+    {
+      "name": "swimming lesson day",
+      "kind": "UPDATE",
+      "facts": [
+        { "key": "old", "statement": "Mila's swimming lessons are on Wednesday afternoon.", "daysAgo": 150, "thread": "Family", "supersededDaysAgo": 20 },
+        { "key": "new", "statement": "Mila's swimming lessons moved to Friday afternoon.", "daysAgo": 20, "thread": "Family" }
+      ],
+      "batch": ["What day is Mila's swimming lesson?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "office days",
+      "kind": "UPDATE",
+      "facts": [
+        { "key": "old", "statement": "I work from the office on Monday, Tuesday and Thursday.", "daysAgo": 300, "thread": "Work", "supersededDaysAgo": 30 },
+        { "key": "new", "statement": "I now work from the office on Tuesday and Wednesday only.", "daysAgo": 30, "thread": "Work" }
+      ],
+      "batch": ["Which days am I in the office this week?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "cello teacher changed",
+      "kind": "UPDATE",
+      "facts": [
+        { "key": "old", "statement": "My cello lessons are with Ingrid in Zeist.", "daysAgo": 210, "thread": "Cello", "supersededDaysAgo": 40 },
+        { "key": "new", "statement": "My cello lessons are now with Tomas at the music school in Utrecht.", "daysAgo": 40, "thread": "Cello" }
+      ],
+      "batch": ["I have to cancel my cello lesson, who should I message?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "mortgage rate",
+      "kind": "UPDATE",
+      "facts": [
+        { "key": "old", "statement": "Our mortgage interest rate is 1.9 percent.", "daysAgo": 390, "thread": "Finances", "supersededDaysAgo": 60 },
+        { "key": "new", "statement": "We refinanced the mortgage at 3.4 percent fixed for ten years.", "daysAgo": 60, "thread": "Finances" }
+      ],
+      "batch": ["What interest rate are we paying on the mortgage now?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "diet changed",
+      "kind": "UPDATE",
+      "facts": [
+        { "key": "old", "statement": "I am on a keto diet.", "daysAgo": 240, "thread": "Health", "supersededDaysAgo": 100 },
+        { "key": "new", "statement": "I stopped the keto diet and just try to eat less sugar.", "daysAgo": 100, "thread": "Health" }
+      ],
+      "batch": ["Can you suggest a breakfast that fits my diet?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "Joris moved",
+      "kind": "UPDATE",
+      "facts": [
+        { "key": "old", "statement": "Joris lives in Enschede.", "daysAgo": 395, "thread": "Friends", "supersededDaysAgo": 25 },
+        { "key": "new", "statement": "Joris moved to Arnhem for a new job.", "daysAgo": 25, "thread": "Friends" }
+      ],
+      "batch": ["I want to visit Joris next weekend, how long is the drive?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "espresso machine",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["What's a good way to descale an espresso machine?"]
+    },
+    {
+      "name": "sister's name",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["Remind me, what is my sister's name?"]
+    },
+    {
+      "name": "saxophone brand",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["Which saxophone brand did I say I wanted to buy?"]
+    },
+    {
+      "name": "solar panels",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["What did I decide about the solar panels on the roof?"]
+    },
+    {
+      "name": "sailing course (Dutch)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["Wat had ik ook alweer gezegd over de zeilcursus?"]
+    },
+    {
+      "name": "kitchen cost",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["How much did the new kitchen cost us in the end?"]
+    },
+    {
+      "name": "cello to car inspection",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        { "key": "bach", "statement": "I am working on the first Bach cello suite.", "daysAgo": 50, "thread": "Cello" },
+        { "key": "bow", "statement": "I bought a carbon fibre bow for the cello last year.", "daysAgo": 300, "thread": "Cello" },
+        { "key": "apk", "statement": "Our car's APK inspection is due in November.", "daysAgo": 50, "thread": "Car" }
+      ],
+      "history": [
+        "I've been practising the Bach prelude all week.",
+        "My bow hand gets tired really quickly.",
+        "Maybe I need a lighter bow, or a better grip.",
+        "My teacher says my posture is fine though."
+      ],
+      "batch": ["Different topic: the car needs its APK soon, can you remind me when?"],
+      "expected": ["apk"]
+    },
+    {
+      "name": "work stress to birthday party",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        { "key": "migration", "statement": "The warehouse migration project at work must finish by December.", "daysAgo": 60, "thread": "Work" },
+        { "key": "party", "statement": "Mila's birthday party is on 12 October at the climbing hall.", "daysAgo": 10, "thread": "Family" }
+      ],
+      "history": [
+        "Work has been really busy lately.",
+        "The migration project is behind schedule.",
+        "Pieter keeps adding scope to it.",
+        "I've been working late almost every night."
+      ],
+      "batch": ["Anyway, let's talk about Mila's birthday party. What did we plan?"],
+      "expected": ["party"]
+    },
+    {
+      "name": "cycling to the vet",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        { "key": "saddle", "statement": "I replaced the saddle on my road bike with a Specialized Power.", "daysAgo": 15, "thread": "Cycling" },
+        { "key": "vet", "statement": "Our cat Pim has a vet appointment for his vaccination on Monday.", "daysAgo": 5 }
+      ],
+      "history": [
+        "Did 110 kilometres on Sunday.",
+        "The headwind on the way back was brutal.",
+        "My new saddle is working well though.",
+        "I'm thinking about getting a gravel bike next."
+      ],
+      "batch": ["Oh, before I forget: when is Pim going to the vet?"],
+      "expected": ["vet"]
+    },
+    {
+      "name": "sourdough to mother's birthday",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        { "key": "starter", "statement": "My sourdough starter is called Bubbles and lives in the fridge.", "daysAgo": 110 },
+        { "key": "mother-70", "statement": "My mother turns 70 on 2 November and is having a party in Groningen.", "daysAgo": 30, "thread": "Family" }
+      ],
+      "history": [
+        "My sourdough starter smelled weird this morning.",
+        "I fed it twice today to be sure.",
+        "The last loaf came out too dense."
+      ],
+      "batch": ["Switching topics, what should I give my mother for her birthday?"],
+      "expected": ["mother-70"]
+    },
+    {
+      "name": "Spanish to job interview",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        { "key": "course", "statement": "I am considering an evening Spanish course at the Instituto Cervantes.", "daysAgo": 20, "thread": "Spanish" },
+        { "key": "interview", "statement": "I have a job interview at Bol on Thursday for a senior developer role.", "daysAgo": 4, "thread": "Work" }
+      ],
+      "history": [
+        "I kept my Duolingo streak going again.",
+        "The Spanish subjunctive is really hard.",
+        "Maybe I should take a proper course."
+      ],
+      "batch": ["Can you help me prepare for Thursday's interview?"],
+      "expected": ["interview"]
+    },
+    {
+      "name": "bathroom to helping Daan move",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        { "key": "renovation-start", "statement": "The bathroom renovation starts on 6 October.", "daysAgo": 25, "thread": "Home" },
+        { "key": "daan-move", "statement": "I promised to help Daan move house on 18 October.", "daysAgo": 14, "thread": "Family" }
+      ],
+      "history": [
+        "The tiler comes next week for the bathroom.",
+        "We picked grey tiles in the end.",
+        "The shower drain has to move, which costs extra."
+      ],
+      "batch": ["Separately, when was I helping Daan with his move?"],
+      "expected": ["daan-move"]
+    },
+    {
+      "name": "antibiotics (Dutch batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [{ "key": "penicillin", "statement": "I am allergic to penicillin.", "daysAgo": 390, "thread": "Health" }],
+      "batch": ["De huisarts wil me een antibioticum voorschrijven, moet ik ergens op letten?"],
+      "expected": ["penicillin"]
+    },
+    {
+      "name": "Mila's teacher (Dutch batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [{ "key": "teacher", "statement": "Mila's teacher this year is called Mrs Bakker.", "daysAgo": 25, "thread": "Family" }],
+      "batch": ["Ik moet de juf van Mila mailen, hoe heet ze ook alweer?"],
+      "expected": ["teacher"]
+    },
+    {
+      "name": "neighbours (Dutch batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [{ "key": "neighbours", "statement": "Our next-door neighbours are Fatima and Karim, who have a big dog.", "daysAgo": 200, "thread": "Home" }],
+      "batch": ["Ik wil de buren uitnodigen voor een borrel, wat weet ik nog van ze?"],
+      "expected": ["neighbours"]
+    },
+    {
+      "name": "trip to Vienna (English batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [{ "key": "no-flying", "statement": "Ik heb een hekel aan vliegen en neem liever de trein.", "daysAgo": 180, "thread": "Travel" }],
+      "batch": ["We're planning a trip to Vienna, how should we get there?"],
+      "expected": ["no-flying"]
+    },
+    {
+      "name": "stolen bike (English batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [{ "key": "stolen", "statement": "Mijn fiets is vorige maand gestolen bij het station.", "daysAgo": 30 }],
+      "batch": ["I need to get to work tomorrow, should I just take the bike?"],
+      "expected": ["stolen"]
+    },
+    {
+      "name": "Anouk's night shifts (English batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [{ "key": "night-shifts", "statement": "Anouk werkt deze maand in nachtdiensten.", "daysAgo": 10, "thread": "Family" }],
+      "batch": ["I want to plan a date night with Anouk this month, which evenings work?"],
+      "expected": ["night-shifts"]
+    }
+  ]
+}
