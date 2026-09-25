@@ -10,6 +10,9 @@ export type MessageId = string;
 export type SessionId = string;
 export type ClientGroupRef = string;
 
+/** A page the user reads outside a Session: the Notebook, or the Audit page with that title. */
+export type Page = { kind: "notebook" } | { kind: "audit"; title: string };
+
 /** An utterance the backend has not yet acknowledged. */
 export interface Capture {
   messageId: MessageId;
@@ -18,11 +21,15 @@ export interface Capture {
   text: string;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
+  /** The page the capture was sent from. The backend reads it only when the batch starts a Session. */
+  page?: Page;
 }
 
 export interface Batch {
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
+  /** The replies of a Session this batch starts are given this page. */
+  page?: Page;
   messages: { messageId: MessageId; authoredAt: string; text: string }[];
 }
 

@@ -11,6 +11,7 @@ import { client as wirespecClient } from "../generated/client";
 import type {
   AssistantMessage,
   Message as WireMessage,
+  Page as WirePage,
   Session as WireSession,
   UserMessage,
 } from "../generated/model/index";
@@ -23,6 +24,7 @@ import {
   type SessionId,
   type SessionView,
   type Message,
+  type Page,
   type Transport,
 } from "./port";
 
@@ -76,6 +78,10 @@ function toUserMessage(message: Batch["messages"][number]): UserMessage {
   };
 }
 
+function toWirePage(page: Page): WirePage {
+  return page.kind === "notebook" ? { kind: "NOTEBOOK", title: undefined } : { kind: "AUDIT", title: page.title };
+}
+
 async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse> {
   const query = new URLSearchParams(request.queries).toString();
   const url = `/${request.path.join("/")}${query ? `?${query}` : ""}`;
@@ -124,6 +130,7 @@ export function httpTransport(): Transport {
         body: {
           sessionId: batch.sessionId,
           clientGroupRef: batch.clientGroupRef,
+          page: batch.page && toWirePage(batch.page),
           messages: batch.messages.map(toUserMessage),
         },
       });

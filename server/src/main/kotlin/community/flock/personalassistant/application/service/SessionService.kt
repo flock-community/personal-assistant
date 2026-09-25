@@ -4,16 +4,13 @@ import community.flock.personalassistant.application.port.inbound.SendMessagesCo
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
-import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
-import community.flock.personalassistant.domain.audit.AuditExport
 import community.flock.personalassistant.domain.audit.AuditPage
-import community.flock.personalassistant.domain.notebook.SessionLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Instant
@@ -24,7 +21,7 @@ class SessionService(
     private val sessions: SessionRepository,
     private val replyService: ReplyService,
     private val facts: FactStore,
-    private val threads: ThreadStore,
+    private val pages: PageService,
 ) {
     fun get(id: SessionId): Session? = sessions.find(id)
 
@@ -62,26 +59,13 @@ class SessionService(
     /** ADR 0011: only the user closes a Session. Closing twice keeps the first close time. */
     fun close(id: SessionId): Session? = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now().truncatedTo(ChronoUnit.MICROS)) }
 
-    fun notebook(): String {
-        val all = sessions.all()
-        return SessionLog.render(
-            all,
-            facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } }),
-            threads.all().associateBy { it.id },
-        )
-    }
+    fun notebook(): String = pages.notebook()
 
-    /** The Audit Export: every Session, Thread and Subject as linked pages, inferred and superseded Facts included. */
-    fun audit(): List<AuditPage> {
-        val all = sessions.all()
-        val stored = facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } })
-        return AuditExport.render(all, stored, threads.all().associateBy { it.id })
-            .also { log.debug("rendered audit export pages={} sessions={} facts={}", it.size, all.size, stored.size) }
-    }
+    fun audit(): List<AuditPage> = pages.audit()
 
     private fun open(command: SendMessagesCommand): SessionId {
         val openedAt = (command.messages.map { it.authoredAt } + Instant.now()).min()
-        return sessions.open(Session(SessionId.mint(), openedAt, command.clientGroupRef, emptyList()))
+        return sessions.open(Session(SessionId.mint(), openedAt, command.clientGroupRef, emptyList(), page = command.page))
     }
 
     companion object {

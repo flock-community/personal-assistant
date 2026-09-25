@@ -100,7 +100,7 @@ function groupBySessionOrRef(captures: Capture[]): Batch[] {
     const key = capture.sessionId ?? capture.clientGroupRef ?? capture.messageId;
     let batch = byKey.get(key);
     if (!batch) {
-      batch = { sessionId: capture.sessionId, clientGroupRef: capture.clientGroupRef, messages: [] };
+      batch = { sessionId: capture.sessionId, clientGroupRef: capture.clientGroupRef, page: capture.page, messages: [] };
       byKey.set(key, batch);
     }
     batch.messages.push({ messageId: capture.messageId, authoredAt: capture.authoredAt, text: capture.text });

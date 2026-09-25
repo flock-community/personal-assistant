@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
-import { BackendRejected, Unreachable, type AuditPage, type SessionId } from "../capture/port";
+import { BackendRejected, Unreachable, type AuditPage, type Page, type SessionId } from "../capture/port";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
 import { Header, type BackendStatus } from "./Header";
@@ -85,6 +85,7 @@ export function App() {
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
+  const [auditTitle, setAuditTitle] = useState<string | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
@@ -269,26 +270,54 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
+  /** The page on screen instead of the transcript, if any. */
+  function openPage(): Page | undefined {
+    if (audit !== undefined) return { kind: "audit", title: auditTitle ?? audit[0].title };
+    if (notebook !== undefined) return { kind: "notebook" };
+    return undefined;
+  }
+
+  /**
+   * Resolves true once the capture is in the buffer; false leaves the text with the user.
+   * Sent from the Notebook or the Audit, it starts a new Session whose replies are given that page.
+   * The Session on screen stays open, and its pending captures still reach it.
+   */
   async function onCapture(text: string): Promise<boolean> {
     if (!askedToPersist.current) {
       askedToPersist.current = true;
       void persistenceState(navigator.storage).then(setPersistence);
     }
 
+    const page = openPage();
+    const sessionId = page ? undefined : sessionIdRef.current;
+    const groupRef = page ? crypto.randomUUID() : clientGroupRef.current;
     let capture;
     try {
       const buffer = await bufferReady;
       capture = await buffer.capture(text, {
         now: () => new Date().toISOString(),
-        sessionId: sessionIdRef.current,
-        clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
+        sessionId,
+        clientGroupRef: sessionId ? undefined : groupRef,
+        page,
       });
     } catch (error) {
       if (error instanceof BufferFull) setBufferFull(true);
       return false;
     }
     setBufferFull(false);
+
+    if (page) {
+      stopPolling();
+      // A late answer to the cold open's openSession must not claim the new Session.
+      openCount.current++;
+      sessionIdRef.current = undefined;
+      clientGroupRef.current = groupRef;
+      setMessages([]);
+      setThread(undefined);
+      setNotebook(undefined);
+      setAudit(undefined);
+      setViewError(undefined);
+    }
 
     // Sending brings the transcript back to the bottom, even from far up,
     // so the new utterance and the reply choreography under it are in view.
@@ -323,6 +352,13 @@ export function App() {
     clientGroupRef.current = crypto.randomUUID();
     setMessages([]);
     setThread(undefined);
+  }
+
+  function onShowSession() {
+    setNotebook(undefined);
+    setAudit(undefined);
+    setViewError(undefined);
+    setSessionsOpen(false);
   }
 
   async function onToggleNotebook() {
@@ -427,6 +463,7 @@ export function App() {
   const sessionsPanel = (className: string) => (
     <SessionsPanel
       title={sessionTitle}
+      onShowSession={onShowSession}
       persistence={persistence}
       pendingCount={pendingCount}
       theme={theme}
@@ -495,7 +532,7 @@ export function App() {
           className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
           {audit !== undefined ? (
-            <AuditView pages={audit} />
+            <AuditView pages={audit} onOpen={setAuditTitle} />
           ) : notebook !== undefined ? (
             <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
               <div className="leading-relaxed break-words text-ink">

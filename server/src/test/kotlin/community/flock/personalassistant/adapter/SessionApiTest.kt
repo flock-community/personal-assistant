@@ -264,6 +264,39 @@ class SessionApiTest : FunSpec() {
             session["markdown"].asString() shouldContain "## User · ${id.take(8)}"
         }
 
+        test("a batch sent from the Notebook starts a session whose replies are given the Notebook") {
+            val first = json.readTree(post(sendMessages(null, "\"group-${UUID.randomUUID()}\"", message(UUID.randomUUID().toString(), "2026-09-04T08:00:00Z", "about this"), page = """{"kind":"NOTEBOOK","title":null}""")).body())
+            val sessionId = first["sessionId"].asString()
+            awaitMessages(sessionId, 2)
+            replyRequests().last()["messages"][0]["content"].asString() shouldContain "The user started this session from the Notebook's Session log, which reads:\n"
+
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-04T08:01:00Z", "and more")))
+            awaitMessages(sessionId, 4)
+            replyRequests().last()["messages"][0]["content"].asString() shouldContain "The user started this session from the Notebook's Session log"
+        }
+
+        test("a batch sent from an Audit page starts a session whose replies are given that page as it reads now") {
+            val earlier = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-05T08:00:00Z", "I row on Mondays"))).body())["sessionId"].asString()
+            awaitMessages(earlier, 2)
+            val title = "Session 2026-09-05 ${earlier.take(4)}"
+
+            val sessionId = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-05T09:00:00Z", "why this?"), page = """{"kind":"AUDIT","title":"$title"}""")).body())["sessionId"].asString()
+            awaitMessages(sessionId, 2)
+
+            val system = replyRequests().last()["messages"][0]["content"].asString()
+            system shouldContain "The user started this session from the Audit page \"$title\", which reads:\n"
+            system shouldContain "> I row on Mondays"
+        }
+
+        test("a page is not given to the replies of a session the batch did not start") {
+            val sessionId = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-06T08:00:00Z", "plain"))).body())["sessionId"].asString()
+            awaitMessages(sessionId, 2)
+
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-06T08:01:00Z", "still plain"), page = """{"kind":"NOTEBOOK","title":null}"""))
+            awaitMessages(sessionId, 4)
+            replyRequests().last()["messages"][0]["content"].asString() shouldNotContain "The user started this session from"
+        }
+
         test("a thread name is reused regardless of case") {
             val thread = "Garden ${UUID.randomUUID()}"
             extractions["Plant roses"] = extraction(thread, listOf("I plant roses."))
@@ -386,8 +419,8 @@ class SessionApiTest : FunSpec() {
     private fun message(id: String, authoredAt: String, text: String) =
         """{"role":"USER","messageId":"$id","authoredAt":"$authoredAt","text":"$text"}"""
 
-    private fun sendMessages(sessionId: String?, clientGroupRef: String?, vararg messages: String) =
-        """{"sessionId":$sessionId,"clientGroupRef":$clientGroupRef,"messages":[${messages.joinToString(",")}]}"""
+    private fun sendMessages(sessionId: String?, clientGroupRef: String?, vararg messages: String, page: String = "null") =
+        """{"sessionId":$sessionId,"clientGroupRef":$clientGroupRef,"page":$page,"messages":[${messages.joinToString(",")}]}"""
 
     private fun extraction(thread: String, statements: List<String>, supersedes: List<Int> = emptyList(), corrects: List<Pair<Int, String>> = emptyList(), message: Int = 0, preference: Boolean = false) =
         json.writeValueAsString(

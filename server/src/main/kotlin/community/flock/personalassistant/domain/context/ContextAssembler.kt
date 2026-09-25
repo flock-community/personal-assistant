@@ -10,7 +10,10 @@ fun interface TokenCounter {
     fun count(text: String): Int
 }
 
-/** Context Assembly budgets in tokens (docs/spec/context-assembly.md). Parts 1 to 4 and 6 have fixed caps; part 5 gets what the window has left. */
+/**
+ * Context Assembly budgets in tokens (docs/spec/context-assembly.md). Parts 1 to 4, the open page and 6 have fixed caps;
+ * part 5 gets what the window has left. A Session without a page reserves nothing for it: see [withoutPage].
+ */
 data class Budget(
     val window: Int,
     val reply: Int,
@@ -18,6 +21,7 @@ data class Budget(
     val preferences: Int,
     val thread: Int,
     val recalled: Int,
+    val page: Int,
     val sessionState: Int,
     val minTurns: Int,
     val dropBlock: Int,
@@ -29,7 +33,9 @@ data class Budget(
         require(chunk <= part7Limit) { "A chunk of $chunk tokens does not fit part 7's limit of $part7Limit" }
     }
 
-    private val fixed get() = reply + framing + preferences + thread + recalled + sessionState
+    private val fixed get() = reply + framing + preferences + thread + recalled + page + sessionState
+
+    fun withoutPage() = copy(page = 0)
 
     val part7Limit get() = window - fixed - part5Floor
 
@@ -37,6 +43,9 @@ data class Budget(
 }
 
 data class ActiveThread(val name: String, val lexicon: List<Fact>)
+
+/** The page the user sent the Session's first batch from, as it reads now. [name] says which page it is. */
+data class OpenPage(val name: String, val markdown: String)
 
 data class SessionState(
     val intent: String?,
@@ -57,6 +66,7 @@ object ContextAssembler {
         preferences: List<Fact>,
         thread: ActiveThread?,
         recalled: List<Fact>,
+        page: OpenPage?,
         history: List<Message>,
         sessionState: SessionState?,
         current: List<UserMessage>,
@@ -72,6 +82,7 @@ object ContextAssembler {
                 section("The user's preferences, one per line (date · provenance · statement):", preferences.map(::record), budget.preferences, tokens),
                 thread?.let { section("Active thread: ${it.name}", it.lexicon.map(::record), budget.thread, tokens) ?: "Active thread: ${it.name}" },
                 section("Facts the user stated earlier, one per line (date · provenance · statement):", recalled.map(::record), budget.recalled, tokens),
+                page?.let { section("The user started this session from ${it.name}, which reads:", it.markdown.lines(), budget.page, tokens) },
             ).joinToString("\n\n")
 
         val part5 = deriveVerbatimTurns(history, current, budget, tokens)

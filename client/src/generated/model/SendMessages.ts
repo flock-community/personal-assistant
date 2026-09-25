@@ -3,9 +3,11 @@ import type {Wirespec} from '../Wirespec';
 
 import type {SessionId} from './SessionId';
 import type {ClientGroupRef} from './ClientGroupRef';
+import type {Page} from './Page';
 import type {UserMessage} from './UserMessage';
 export type SendMessages = {
   "sessionId": SessionId | undefined,
   "clientGroupRef": ClientGroupRef | undefined,
+  "page": Page | undefined,
   "messages": UserMessage[]
 }

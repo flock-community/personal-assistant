@@ -37,6 +37,27 @@ describe("drain", () => {
     expect(groupB?.messages.map((m) => m.text)).toEqual(["b1"]);
   });
 
+  it("sends the page a group's first capture was sent from with its batch", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    await buffer.capture("about this", {
+      now: fixedClock("2026-09-23T08:00:00Z"),
+      clientGroupRef: "group-a",
+      page: { kind: "audit", title: "Index" },
+    });
+    await buffer.capture("and that", { now: fixedClock("2026-09-23T08:01:00Z"), clientGroupRef: "group-a" });
+
+    const seen: Batch[] = [];
+    await drain(buffer, {
+      postMessages: async (batch: Batch): Promise<Receipt> => {
+        seen.push(batch);
+        return { sessionId: "minted-session", accepted: batch.messages.map((m) => m.messageId) };
+      },
+    });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.page).toEqual({ kind: "audit", title: "Index" });
+  });
+
   it("on receipt, acks the group and rewrites its remaining entries with the returned sessionId", async () => {
     const buffer = await CaptureBuffer.open(dbName());
     const first = await buffer.capture("keep captures cheap", {

@@ -8,6 +8,8 @@ export type {UserMessage} from './UserMessage';
 export type {RecalledFact} from './RecalledFact';
 export type {AssistantMessage} from './AssistantMessage';
 export type {Message} from './Message';
+export type {PageKind} from './PageKind';
+export type {Page} from './Page';
 export type {SendMessages} from './SendMessages';
 export type {SendMessagesReceipt} from './SendMessagesReceipt';
 export type {Session} from './Session';

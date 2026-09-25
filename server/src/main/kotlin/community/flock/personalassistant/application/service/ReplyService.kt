@@ -49,6 +49,7 @@ class ReplyService(
     private val model: ModelGateway,
     private val facts: FactStore,
     private val threads: ThreadStore,
+    private val pages: PageService,
     private val tokens: TokenCounter,
     private val clock: Clock,
     private val transactions: TransactionTemplate,
@@ -63,7 +64,7 @@ class ReplyService(
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
         val session = sessions.find(sessionId) ?: return
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
-        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens)
+        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budgetFor(session), tokens)
         val preferences = facts.findCurrentPreferences()
         val recalled = recall(verbatimTurns, batch, preferences)
         val context = assemble(session, history, batch, preferences, recalled, clock.instant())
@@ -113,13 +114,16 @@ class ReplyService(
             val asOfReply = session.copy(messages = session.messages.take(index))
             val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
             val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
-            val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens)
+            val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budgetFor(asOfReply), tokens)
             val preferences = facts.findCurrentPreferences()
             val recalled = reply.recalled.mapNotNull(facts::findById)
             val context = assemble(asOfReply, history, batch, preferences, recalled, reply.authoredAt)
             extract(asOfReply, reply, context, verbatimTurns, preferences, recalled, batch)
         }
     }
+
+    /** The same for every turn of a Session, so the start of part 5 moves only in blocks. */
+    private fun budgetFor(session: Session) = if (session.page == null) budget.withoutPage() else budget
 
     // Part 3's Lexicon arrives with PER-48; session state beyond the intent with PER-50.
     private fun assemble(session: Session, history: List<Message>, batch: List<UserMessage>, preferences: List<Fact>, recalled: List<Fact>, now: Instant) =
@@ -128,10 +132,11 @@ class ReplyService(
             preferences = preferences,
             thread = session.threadId?.let(threads::find)?.let { ActiveThread(it.name, emptyList()) },
             recalled = recalled,
+            page = session.page?.let(pages::render),
             history = history,
             sessionState = session.intent?.let { SessionState(intent = it, language = null, constraints = emptyList(), decisions = emptyList(), openQuestions = emptyList()) },
             current = batch,
-            budget = budget,
+            budget = budgetFor(session),
             tokens = tokens,
         )
 

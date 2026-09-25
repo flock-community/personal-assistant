@@ -27,6 +27,7 @@ class ContextAssemblerTest : FunSpec({
             preferences = 20,
             thread = 20,
             recalled = 30,
+            page = 0,
             sessionState = 30,
             minTurns = minTurns,
             dropBlock = dropBlock,
@@ -51,9 +52,10 @@ class ContextAssemblerTest : FunSpec({
         preferences: List<Fact> = emptyList(),
         thread: ActiveThread? = null,
         recalled: List<Fact> = emptyList(),
+        page: OpenPage? = null,
         sessionState: SessionState? = null,
         budget: Budget = budget(),
-    ) = ContextAssembler.assemble(framing, preferences, thread, recalled, history, sessionState, current, budget, chars)
+    ) = ContextAssembler.assemble(framing, preferences, thread, recalled, page, history, sessionState, current, budget, chars)
 
     context("the budget") {
         test("a chunk larger than part 7's limit is a configuration error") {
@@ -110,6 +112,39 @@ class ContextAssemblerTest : FunSpec({
                 ).system
 
             system shouldBe "F\n\nThe user's preferences, one per line (date · provenance · statement):\n2026-08-14 · asserted · aa"
+        }
+    }
+
+    context("the open page follows part 4 in the system text") {
+        test("it is named, and its lines are kept in order until its cap is reached") {
+            // The header is 61, "# N" is 1 + 3 and each later line 1 + 2; cap 68 holds the header and two lines.
+            val system =
+                assemble(
+                    framing = "F",
+                    recalled = listOf(fact("Moving")),
+                    page = OpenPage("the Notebook", "# N\nab\ncd"),
+                    budget = budget().copy(recalled = 200, page = 68),
+                ).system
+
+            system shouldBe
+                """
+                F
+
+                Facts the user stated earlier, one per line (date · provenance · statement):
+                2026-08-14 · asserted · Moving
+
+                The user started this session from the Notebook, which reads:
+                # N
+                ab
+                """.trimIndent()
+        }
+
+        test("its cap is taken from part 5, like the other caps") {
+            // Part 5 budget: 198 + 20 - 130 - 20 - 3 = 65, as without a page at window 198.
+            val history = turns(10)
+
+            assemble(history = history, budget = budget(window = 218).copy(page = 20)).messages.dropLast(1) shouldContainExactly history.drop(4)
+            budget(window = 218).copy(page = 20).withoutPage() shouldBe budget(window = 218)
         }
     }
 

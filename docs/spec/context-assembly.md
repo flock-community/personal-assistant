@@ -35,6 +35,16 @@ On a machine that runs only 8k, set smaller caps. On a machine that runs 32k, pa
 Parts 1 to 4 are the system message. Chat templates reject a system message after the first turn, so part 6 is a
 labelled block at the start of the first current Message. This keeps the order 5, 6, 7 and keeps parts 1 to 5 cached.
 
+## Open page
+
+A message sent while the Notebook or an Audit page is open starts a new Session, and the batch names that page. Every
+reply in that Session is given the page, rendered again from the store for that reply, as the last block of the system
+message, after part 4. The Session stores which page it was, never its text, so an Erase or Correct shows in the next reply. An Audit
+page shows superseded and inferred Facts, and the reply sees them as they appear on the page.
+
+The page has its own cap (default 1,500), and lines past the cap are left out. A Session with a page takes the cap from
+part 5. A Session without one reserves nothing, so the turn window stays the same across all turns of a Session.
+
 ## Turn window
 
 Part 5 may only start at a Message index that is a multiple of the drop block (default 8), counted from the start of the
