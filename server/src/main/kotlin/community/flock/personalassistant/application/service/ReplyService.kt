@@ -2,6 +2,7 @@ package community.flock.personalassistant.application.service
 
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.PendingExtraction
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.application.port.outbound.ThreadStore
@@ -35,17 +36,21 @@ import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
 import community.flock.personalassistant.domain.recall.fuse
+import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.context.event.EventListener
 import org.springframework.core.env.Environment
-import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), and the
@@ -72,7 +77,7 @@ class ReplyService(
     private val clock: Clock,
     private val transactions: TransactionTemplate,
     environment: Environment,
-) {
+) : SmartInitializingSingleton {
     private val log = LoggerFactory.getLogger(javaClass)
     private val budget = Binder.get(environment).bind("context", Budget::class.java).get()
     private val onboardingLength = Binder.get(environment).bind("onboarding", OnboardingLength::class.java).get()
@@ -80,8 +85,46 @@ class ReplyService(
     private val recallSettings = Binder.get(environment).bind("context.recall", RecallSettings::class.java).get()
     private val parts = Binder.get(environment).bind("context.parts", ContextParts::class.java).get()
 
-    @Async
+    private val replies = Executors.newThreadPerTaskExecutor(java.lang.Thread.ofVirtual().name("replies-", 0).factory())
+
+    // The run of the last queued work of each Session. A Session is absent when it has no work queued or running.
+    private val lastRun = ConcurrentHashMap<SessionId, CompletableFuture<Unit>>()
+
+    // The Extractions queued at start, before the server takes batches.
+    private var pendingRuns: List<CompletableFuture<Unit>> = emptyList()
+
+    /**
+     * Queues the Recall, reply and Extraction of the [batch] and returns. The batches of one Session run one at a time,
+     * in the order this function received them (ADR 0015, Order). Batches of different Sessions run in parallel.
+     */
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
+        inOrder(sessionId) { replyNow(sessionId, batch) }
+    }
+
+    /**
+     * Runs the [work] after the work queued earlier for the Session, also when that work failed. A failure is logged,
+     * and the next work of the Session still runs.
+     */
+    private fun inOrder(sessionId: SessionId, work: () -> Unit): CompletableFuture<Unit> {
+        val queued =
+            lastRun.compute(sessionId) { _, previous ->
+                (previous ?: CompletableFuture.completedFuture(Unit)).handleAsync({ _, _ -> work() }, replies)
+            }!!
+        queued.whenComplete { _, e ->
+            lastRun.remove(sessionId, queued)
+            // Threat model, logging requirement 1: only the type, the message can carry model output.
+            if (e != null) log.warn("Queued work failed for session {}: {}", sessionId.value, (e.cause ?: e).javaClass.name)
+        }
+        return queued
+    }
+
+    @PreDestroy
+    fun stop() {
+        replies.shutdown()
+    }
+
+    /** Runs the Recall, reply and Extraction of the [batch] on the calling thread. The evaluations call it; the app calls [replyTo]. */
+    fun replyNow(sessionId: SessionId, batch: List<UserMessage>) {
         val session = sessions.find(sessionId) ?: return
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
         val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
@@ -121,30 +164,42 @@ class ReplyService(
     }
 
     /**
-     * ADR 0015, Restart: runs the Extraction of each reply that has none, in the order of the replies, on the
-     * conversation the reply had. Context Assembly is pure (ADR 0012), so the stored Messages and the Facts the reply
-     * recalled give the same prompt, apart from Facts erased or changed since. Parts 2 and 3 hold the Preferences and Lexicon current now,
-     * and part 6 the session state stored now. A long input continues after the chunks whose Extraction ran.
+     * ADR 0015, Restart: queues the Extraction of each reply that has none, in the order of the replies. This runs
+     * before the server takes batches, so a batch of the Session runs after them (ADR 0015, Order).
      */
-    @EventListener(ApplicationReadyEvent::class)
-    fun runPendingExtractions() {
+    override fun afterSingletonsInstantiated() {
         val pending = sessions.pendingExtractions()
         log.debug("pending extractions replyIds={}", pending.map { it.replyId.value })
-        for ((sessionId, replyId, chunksDone) in pending) {
-            val session = checkNotNull(sessions.find(sessionId)) { "no session ${sessionId.value} for pending reply ${replyId.value}" }
-            val index = session.messages.indexOfFirst { it.id == replyId }
-            val reply = session.messages[index] as AssistantMessage
-            val asOfReply = session.copy(messages = session.messages.take(index))
-            val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
-            val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
-            val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
-            val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
-            val preferences = facts.findCurrentPreferences()
-            val lexicon = asOfReply.threadId?.let(facts::findCurrentTerms).orEmpty()
-            val recalled = reply.recalled.mapNotNull(facts::findById)
-            val context = assemble(asOfReply, history, state, batch, preferences, lexicon, recalled, reply.authoredAt)
-            extract(asOfReply, reply, context, verbatimTurns, preferences + lexicon, recalled, batch, chunksDone)
-        }
+        pendingRuns = pending.map { extraction -> inOrder(extraction.sessionId) { runPendingExtraction(extraction) } }
+    }
+
+    /** Returns when the Extractions queued at start are done. */
+    @EventListener(ApplicationReadyEvent::class)
+    fun awaitPendingExtractions() {
+        pendingRuns.forEach { run -> run.handle { _, _ -> }.join() }
+    }
+
+    /**
+     * Runs the Extraction of the reply on the conversation the reply had. Context Assembly is pure (ADR 0012), so the
+     * stored Messages and the Facts the reply recalled give the same prompt, apart from Facts erased or changed since.
+     * Parts 2 and 3 hold the Preferences and Lexicon current now, and part 6 the session state stored now. A long input
+     * continues after the chunks whose Extraction ran.
+     */
+    private fun runPendingExtraction(pending: PendingExtraction) {
+        val (sessionId, replyId, chunksDone) = pending
+        val session = checkNotNull(sessions.find(sessionId)) { "no session ${sessionId.value} for pending reply ${replyId.value}" }
+        val index = session.messages.indexOfFirst { it.id == replyId }
+        val reply = session.messages[index] as AssistantMessage
+        val asOfReply = session.copy(messages = session.messages.take(index))
+        val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
+        val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
+        val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
+        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
+        val preferences = facts.findCurrentPreferences()
+        val lexicon = asOfReply.threadId?.let(facts::findCurrentTerms).orEmpty()
+        val recalled = reply.recalled.mapNotNull(facts::findById)
+        val context = assemble(asOfReply, history, state, batch, preferences, lexicon, recalled, reply.authoredAt)
+        extract(asOfReply, reply, context, verbatimTurns, preferences + lexicon, recalled, batch, chunksDone)
     }
 
     private fun assemble(
