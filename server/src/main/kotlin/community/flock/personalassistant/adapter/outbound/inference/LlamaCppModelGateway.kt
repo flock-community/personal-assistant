@@ -1,6 +1,7 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
@@ -28,6 +29,9 @@ class LlamaCppModelGateway(
     // llama-server serves only the model it started with, so the request names none.
     override fun reply(context: Context): String =
         restClient.chatCompletion(null, context, properties.enableThinking).logTimings("reply").body.firstContent("llama-server")
+
+    override fun streamReply(context: Context, onDelta: (String) -> Unit): StreamedReply =
+        restClient.streamingChatCompletion(null, context, properties.enableThinking, "llama-server", onDelta)
 
     override fun extract(prompt: ExtractionPrompt): ExtractionReply =
         parseExtraction(restClient.extraction(null, prompt).logTimings("extraction").body.firstContent("llama-server"))

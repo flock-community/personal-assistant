@@ -27,6 +27,9 @@ import {type Session} from "./model/Session"
 import {type SessionSummary} from "./model/SessionSummary"
 import {type Notebook} from "./model/Notebook"
 import {type AuditExport} from "./model/AuditExport"
+import {type ReplyEventKind} from "./model/ReplyEventKind"
+import {type ReplyStats} from "./model/ReplyStats"
+import {type ReplyEvent} from "./model/ReplyEvent"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 

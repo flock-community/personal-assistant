@@ -6,6 +6,8 @@ import { Markdown } from "./Markdown";
 import { Plate } from "./Plate";
 import { ReplyStage } from "./ReplyStage";
 import type { Phase } from "./choreography";
+import { closeOpenMarkdown } from "./partial-markdown";
+import type { Draft } from "./streaming";
 import type { BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
 import type { Posture } from "./posture";
@@ -65,6 +67,7 @@ export function Reply({
   answered,
   posture,
   departed = false,
+  streaming = false,
 }: {
   family: Family;
   message: LocalMessage;
@@ -72,12 +75,14 @@ export function Reply({
   posture: Posture;
   /** The cat has left this reply's medallion for the strip (Mykonos only). */
   departed?: boolean;
+  /** The model is still writing it: open markdown is closed as it renders, and a caret (app.css) marks where text arrives. */
+  streaming?: boolean;
 }) {
   const re = answered.map((utterance) => formatClock(utterance.authoredAt)).join(", ");
   const text = (
-    <div className="text-[1.0625rem] leading-[1.45] break-words" data-message-text>
+    <div className="text-[1.0625rem] leading-[1.45] break-words" data-message-text data-streaming={streaming || undefined}>
       <span className="sr-only">Assistant: </span>
-      <Markdown text={message.text} />
+      <Markdown text={streaming ? closeOpenMarkdown(message.text) : message.text} />
     </div>
   );
 
@@ -122,6 +127,26 @@ export function Reply({
         )}
         {recalled()}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The reply the model is still writing (docs/spec/streaming.md), drawn as the reply it becomes. It stays until the
+ * stored reply is on screen, which under the Mykonos choreography is when the cat is home.
+ */
+export function DraftReply({ family, posture, draft }: { family: Family; posture: Posture; draft: Draft }) {
+  const message: LocalMessage = {
+    messageId: `draft-${draft.answers.join("-")}`,
+    authoredAt: new Date().toISOString(),
+    text: draft.text,
+    role: "assistant",
+    answers: draft.answers,
+    status: "answered",
+  };
+  return (
+    <div data-draft-reply>
+      <Reply family={family} message={message} answered={[]} posture={posture} streaming={!draft.done} />
     </div>
   );
 }

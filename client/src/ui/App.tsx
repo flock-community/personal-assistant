@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
-import { BackendRejected, Unreachable, type AuditPage, type SessionId, type SessionSummary } from "../capture/port";
+import { followReplies } from "../capture/reply-stream";
+import { BackendRejected, Unreachable, type AuditPage, type ReplyStats, type SessionId, type SessionSummary } from "../capture/port";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
 import { Header, type BackendStatus } from "./Header";
@@ -12,7 +13,9 @@ import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { sessionLabel, sessionList } from "./sessions";
 import { loadTheme, saveTheme, themeFamily, type Theme } from "./theme";
-import { ColdOpen, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
+import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
+import { Meters } from "./Meters";
+import { applyReplyUpdate, showsDraft, type Draft } from "./streaming";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
 import { useReplyChoreography } from "./useReplyChoreography";
 import { CELL } from "./CatSprites";
@@ -73,6 +76,12 @@ export function App() {
   // Throwaway: a new session per cold open or close.
   const clientGroupRef = useRef(crypto.randomUUID());
   const sessionIdRef = useRef<SessionId | undefined>(undefined);
+  // The same id as state: the reply stream follows it (docs/spec/streaming.md).
+  const [streamedSession, setStreamedSession] = useState<SessionId | undefined>(undefined);
+  function setSessionId(id: SessionId | undefined) {
+    sessionIdRef.current = id;
+    setStreamedSession(id);
+  }
   const askedToPersist = useRef(false);
   // Counts openSession calls, so a late answer to an earlier open cannot replace a newer Session.
   const openCount = useRef(0);
@@ -91,6 +100,9 @@ export function App() {
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
+  // The reply the model is still writing, and the meters of the last reply of this Session.
+  const [draft, setDraft] = useState<Draft | undefined>(undefined);
+  const [stats, setStats] = useState<ReplyStats | undefined>(undefined);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
@@ -113,7 +125,7 @@ export function App() {
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
-  }, [visible, phase, theme]);
+  }, [visible, phase, theme, draft?.text]);
 
   // Which medallion the cat leaves: the last reply's, when it is on screen,
   // otherwise the header's (a long reply has scrolled it away, or there is
@@ -195,7 +207,7 @@ export function App() {
       const view = await transportRef.current.openSession(onboarding);
       if (ordinal !== openCount.current) return;
       setBackend({ kind: "reachable", at: formatClock(new Date()) });
-      sessionIdRef.current ??= view.sessionId;
+      if (!sessionIdRef.current) setSessionId(view.sessionId);
       setMessages((current) => mergeServerMessages(current, view.messages));
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
@@ -216,7 +228,9 @@ export function App() {
 
   function clearSession() {
     stopPolling();
-    sessionIdRef.current = undefined;
+    setSessionId(undefined);
+    setDraft(undefined);
+    setStats(undefined);
     clientGroupRef.current = crypto.randomUUID();
     setMessages([]);
     setThread(undefined);
@@ -248,7 +262,7 @@ export function App() {
     if (ordinal !== openCount.current) return;
     clearSession();
     setBackend({ kind: "reachable", at: formatClock(new Date()) });
-    sessionIdRef.current = view.sessionId;
+    setSessionId(view.sessionId);
     const merged = mergeServerMessages([], view.messages);
     setMessages(merged);
     setThread(view.thread);
@@ -266,7 +280,7 @@ export function App() {
     else if (receipts.length > 0) setBackend({ kind: "reachable", at: formatClock(new Date()) });
     const lastReceipt = receipts.at(-1);
     if (lastReceipt) {
-      sessionIdRef.current = lastReceipt.sessionId;
+      if (sessionIdRef.current !== lastReceipt.sessionId) setSessionId(lastReceipt.sessionId);
       startPolling();
       void refreshSessions();
     }
@@ -280,25 +294,40 @@ export function App() {
     );
   }
 
-  // Throwaway: polling stands in for a push channel until the real backend lands.
+  // The durable path: the stored reply arrives through GetSession, also when the reply stream never opens (ADR 0011).
+  // The stream's "done" polls at once, so a streamed reply does not wait for the next tick.
   function startPolling() {
     if (pollHandle.current) return;
-    pollHandle.current = setInterval(async () => {
-      const sessionId = sessionIdRef.current;
-      if (!sessionId || document.visibilityState !== "visible") return;
-      try {
-        const view = await transportRef.current.getSession(sessionId);
-        setBackend({ kind: "reachable", at: formatClock(new Date()) });
-        setMessages((current) => mergeServerMessages(current, view.messages));
-        setThread(view.thread);
-        setTitle(view.title);
-      } catch (error) {
-        if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-        else if (error instanceof BackendRejected) stopPolling();
-        else throw error;
-      }
-    }, POLL_INTERVAL_MS);
+    pollHandle.current = setInterval(() => void pollOnce(), POLL_INTERVAL_MS);
   }
+
+  async function pollOnce() {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId || document.visibilityState !== "visible") return;
+    try {
+      const view = await transportRef.current.getSession(sessionId);
+      if (sessionIdRef.current !== sessionId) return;
+      setBackend({ kind: "reachable", at: formatClock(new Date()) });
+      setMessages((current) => mergeServerMessages(current, view.messages));
+      setThread(view.thread);
+      setTitle(view.title);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) stopPolling();
+      else throw error;
+    }
+  }
+
+  // docs/spec/streaming.md: the reply shows while the model writes it.
+  useEffect(() => {
+    if (!streamedSession) return;
+    return followReplies(streamedSession, (update) => {
+      setDraft((current) => applyReplyUpdate(current, update));
+      if (update.kind !== "failed") setStats(update.stats);
+      if (update.kind === "done") void pollOnce();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streamedSession]);
 
   function stopPolling() {
     clearInterval(pollHandle.current);
@@ -593,12 +622,14 @@ export function App() {
                 ),
               )}
               <ReplyIndicator family={family} active={replyInProgress(messages, backend)} phase={phase} />
+              {showsDraft(draft, visible) && <DraftReply family={family} posture={posture} draft={draft} />}
             </div>
           )}
         </main>
       </div>
       <div ref={dockRef} className="relative z-10 flex-none">
         <div className={`space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden ${family === "mykonos" ? "pr-32" : "pr-4"}`}>
+          {stats && !pageOpen && <Meters stats={stats} />}
           {persistence !== "granted" && (
             <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
           )}

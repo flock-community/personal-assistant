@@ -3,6 +3,8 @@ package community.flock.personalassistant.application.service
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.PendingExtraction
+import community.flock.personalassistant.application.port.outbound.ReplyStats
+import community.flock.personalassistant.application.port.outbound.ReplyStreams
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.application.port.outbound.ThreadStore
@@ -77,6 +79,7 @@ class ReplyService(
     private val threads: ThreadStore,
     private val summaries: ThreadSummaryStore,
     private val consolidation: ConsolidationService,
+    private val streams: ReplyStreams,
     private val tokens: TokenCounter,
     private val clock: Clock,
     private val transactions: TransactionTemplate,
@@ -153,23 +156,36 @@ class ReplyService(
             droppedTurns,
         )
         val started = Instant.now()
-        val text = model.reply(context)
+        val answers = batch.map { it.id }
+        val meter = ReplyMeter(tokens.count(context.system) + context.messages.sumOf { tokens.count(it.text) }, budget.window)
+        val streamed =
+            try {
+                model.streamReply(context) { piece -> streams.delta(sessionId, answers, piece, meter.onPiece()) }
+            } catch (e: RuntimeException) {
+                streams.failed(sessionId, answers)
+                throw e
+            }
         val reply =
             AssistantMessage(
                 MessageId.mint(),
                 Instant.now(),
-                text,
-                batch.map { it.id },
+                streamed.text,
+                answers,
                 recalled.map { it.id },
             )
+        val stats = meter.done(streamed.promptTokens, streamed.completionTokens)
         log.debug(
-            "model replied session={} replyId={} replyTokens={} tookMs={}",
+            "model replied session={} replyId={} replyTokens={} promptTokens={} tokensPerSecond={} firstTokenMs={} tookMs={}",
             sessionId.value,
             reply.id.value,
-            tokens.count(text),
+            stats.completionTokens,
+            stats.promptTokens,
+            "%.1f".format(stats.tokensPerSecond),
+            meter.firstTokenAfter(started),
             Duration.between(started, reply.authoredAt).toMillis(),
         )
         sessions.appendReply(sessionId, reply)
+        streams.done(sessionId, reply, stats)
         extract(session, reply, context, verbatimTurns, shown, recalled, batch)
     }
 
@@ -514,4 +530,32 @@ class ReplyService(
             log.warn("Embedding {} Statements for session {} failed: {}; they are embedded at the next start", statements.size, session.id.value, e.javaClass.name)
             List(statements.size) { null }
         }
+}
+
+/**
+ * Counts one streamed reply for the meters (docs/spec/streaming.md). Until the model reports its own counts, the prompt
+ * is the estimate Context Assembly works with and each streamed piece counts as one token, which is what llama-server
+ * and oMLX send.
+ */
+private class ReplyMeter(private val estimatedPrompt: Int, private val window: Int) {
+    private var firstToken: Instant? = null
+    private var pieces = 0
+
+    fun onPiece(): ReplyStats {
+        val now = Instant.now()
+        if (firstToken == null) firstToken = now
+        pieces++
+        return stats(estimatedPrompt, pieces, now)
+    }
+
+    fun done(promptTokens: Int?, completionTokens: Int?): ReplyStats = stats(promptTokens ?: estimatedPrompt, completionTokens ?: pieces, Instant.now())
+
+    fun firstTokenAfter(started: Instant): Long? = firstToken?.let { Duration.between(started, it).toMillis() }
+
+    // One token has no rate yet: the time between tokens is what the rate measures.
+    private fun stats(prompt: Int, completion: Int, now: Instant): ReplyStats {
+        val seconds = firstToken?.let { Duration.between(it, now).toNanos() / 1e9 } ?: 0.0
+        val rate = if (completion > 1 && seconds > 0) (completion - 1) / seconds else 0.0
+        return ReplyStats(prompt, completion, window, rate)
+    }
 }

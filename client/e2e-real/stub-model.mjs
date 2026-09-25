@@ -21,7 +21,25 @@ createServer((req, res) => {
           title: `Titled: ${heard.split("Messages:\n[0] ")[1]?.split("\n")[0]}`,
         })
       : `heard: ${heard}`;
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content } }] }));
+    if (!request.stream) {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content } }] }));
+      return;
+    }
+    // A streamed reply, word by word as llama-server and oMLX send it, so the client shows it before it is stored.
+    res.setHeader("Content-Type", "text/event-stream");
+    const pieces = content.split(/(?= )/);
+    const send = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+    let i = 0;
+    const next = () => {
+      if (i < pieces.length) {
+        send({ choices: [{ index: 0, delta: { content: pieces[i++] } }] });
+        setTimeout(next, 150);
+        return;
+      }
+      send({ choices: [], usage: { prompt_tokens: 1200, completion_tokens: pieces.length } });
+      res.end("data: [DONE]\n\n");
+    };
+    next();
   });
 }).listen(18000, "127.0.0.1");
