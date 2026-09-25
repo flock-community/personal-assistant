@@ -8,3 +8,4 @@ Compare rows with the same cases: when recall-cases.json changes, the totals cha
 | Date | Commit | Search | Limit | Min score | Max distance | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Total |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-09-25 | 4ead9a3 | keyword | 50 | 0.0 | - | 6/7 (7.7) | 5/6 (5.7) | 2/6 (3.0) | 6/6 (1.5) | 1/6 (18.5) | 6/6 (1.7) | 2/6 (11.2) | - | 28/43 (7.0) |
+| 2026-09-25 | 85faa53 | keyword | 50 | 0.0 | - | 6/7 (7.7) | 5/6 (5.7) | 2/6 (3.0) | 6/6 (1.5) | 1/6 (18.5) | 6/6 (1.7) | 2/6 (11.2) | 1/1 (0.0) | 29/44 (6.9) |
