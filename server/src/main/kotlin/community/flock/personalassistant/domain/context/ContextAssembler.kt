@@ -65,11 +65,11 @@ object ContextAssembler {
     ): Context {
         require(tokens.count(framing) <= budget.framing) { "System Framing is over its cap of ${budget.framing} tokens" }
 
-        // Parts 2, 3, 4 and 6 render placeholders until PER-47, PER-48, PER-49 and PER-50 settle them.
+        // Parts 3, 4 and 6 render placeholders until PER-48, PER-49 and PER-50 settle them.
         val system =
             listOfNotNull(
                 framing,
-                section("Preferences:", preferences.map(::record), budget.preferences, tokens),
+                section("The user's preferences, one per line (date · provenance · statement):", preferences.map(::record), budget.preferences, tokens),
                 thread?.let { section("Active thread: ${it.name}", it.lexicon.map(::record), budget.thread, tokens) ?: "Active thread: ${it.name}" },
                 section("Facts the user stated earlier, one per line (date · provenance · statement):", recalled.map(::record), budget.recalled, tokens),
             ).joinToString("\n\n")

@@ -26,7 +26,13 @@ class ExtractionPlanTest : FunSpec({
     test("a Statement is paired with the Message its number names, trimmed") {
         val plan = reply(statements = listOf(ExtractedStatement(1, " I bought a canoe. "))).plan(listOf(first, second), known)
 
-        plan.save shouldContainExactly listOf(second to "I bought a canoe.")
+        plan.save shouldContainExactly listOf(second to ExtractedStatement(1, "I bought a canoe."))
+    }
+
+    test("a Statement keeps its preference mark") {
+        val plan = reply(statements = listOf(ExtractedStatement(0, "I usually speak Dutch.", preference = true))).plan(listOf(first), known)
+
+        plan.save shouldContainExactly listOf(first to ExtractedStatement(0, "I usually speak Dutch.", preference = true))
     }
 
     test("a Statement with a blank text or a number outside the batch is dropped") {

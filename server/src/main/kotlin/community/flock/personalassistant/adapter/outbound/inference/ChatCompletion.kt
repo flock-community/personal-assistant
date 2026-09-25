@@ -58,6 +58,7 @@ private fun arrayOf(items: Any) = mapOf("type" to "array", "items" to items)
 
 private val string = mapOf("type" to "string")
 private val integer = mapOf("type" to "integer")
+private val boolean = mapOf("type" to "boolean")
 
 val EXTRACTION_FORMAT =
     ResponseFormat(
@@ -70,7 +71,7 @@ val EXTRACTION_FORMAT =
                     objectOf(
                         "thread" to string,
                         "intent" to string,
-                        "statements" to arrayOf(objectOf("message" to integer, "text" to string)),
+                        "statements" to arrayOf(objectOf("message" to integer, "text" to string, "preference" to boolean)),
                         "supersedes" to arrayOf(integer),
                         "corrects" to arrayOf(objectOf("fact" to integer, "statement" to string)),
                     ),

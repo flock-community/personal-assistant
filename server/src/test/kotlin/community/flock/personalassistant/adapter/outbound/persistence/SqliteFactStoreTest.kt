@@ -3,6 +3,7 @@ package community.flock.personalassistant.adapter.outbound.persistence
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.Provenance
@@ -68,6 +69,17 @@ class SqliteFactStoreTest : FunSpec() {
             store.findCurrentByThread(thread.id, limit = 10) shouldBe listOf(new)
             store.findById(old.id)?.validTo shouldBe at
             store.findByMessages(listOf(old.messageId, new.messageId)).map { it.id } shouldBe listOf(old.id, new.id)
+        }
+
+        test("the current preferences are the preferences not superseded, newest first") {
+            val older = fact(statement = "I usually speak Dutch", part = ModelPart.PREFERENCE).also(store::save)
+            val newer = fact(statement = "Call me Jules", part = ModelPart.PREFERENCE, validFrom = Instant.parse("2026-03-01T00:00:00Z")).also(store::save)
+            val superseded = fact(statement = "Call me Julius", part = ModelPart.PREFERENCE).also(store::save)
+            store.save(fact(statement = "I bike to work"))
+
+            store.supersede(superseded.id, Instant.parse("2026-03-01T00:00:00Z"))
+
+            store.findCurrentPreferences() shouldBe listOf(newer, older)
         }
 
         test("embedding search skips facts without embedding") {
@@ -297,6 +309,7 @@ class SqliteFactStoreTest : FunSpec() {
         threadId: ThreadId? = null,
         validFrom: Instant = Instant.parse("2026-01-01T00:00:00Z"),
         messageId: MessageId = MessageId.mint(),
+        part: ModelPart? = null,
     ) = Fact(
         id = FactId.mint(),
         statement = statement,
@@ -307,6 +320,7 @@ class SqliteFactStoreTest : FunSpec() {
         threadId = threadId,
         messageId = messageId,
         embedding = embedding,
+        part = part,
     )
 
     private fun ftsRowCount(id: FactId): Int =

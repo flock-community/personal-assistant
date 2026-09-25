@@ -24,6 +24,9 @@ sealed interface Subject {
 
 enum class Provenance { ASSERTED, INFERRED, CONFIRMED }
 
+/** The durable part of the model of the user that a Fact belongs to, for the parts Context Assembly selects by part. */
+enum class ModelPart { PREFERENCE }
+
 data class Fact(
     val id: FactId,
     val statement: String,
@@ -35,6 +38,7 @@ data class Fact(
     val messageId: MessageId,
     // Slice 1 has no vector search, so an extracted Fact has no embedding.
     val embedding: FloatArray?,
+    val part: ModelPart? = null,
 ) {
 
     override fun equals(other: Any?): Boolean =
@@ -48,7 +52,8 @@ data class Fact(
                 validTo == other.validTo &&
                 threadId == other.threadId &&
                 messageId == other.messageId &&
-                embedding.contentEquals(other.embedding))
+                embedding.contentEquals(other.embedding) &&
+                part == other.part)
 
     override fun hashCode(): Int {
         var result = id.hashCode()
@@ -60,6 +65,7 @@ data class Fact(
         result = 31 * result + (threadId?.hashCode() ?: 0)
         result = 31 * result + messageId.hashCode()
         result = 31 * result + embedding.contentHashCode()
+        result = 31 * result + (part?.hashCode() ?: 0)
         return result
     }
 }
