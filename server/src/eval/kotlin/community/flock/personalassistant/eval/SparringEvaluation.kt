@@ -14,7 +14,6 @@ import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.core.spec.style.FunSpec
 import org.springframework.boot.builder.SpringApplicationBuilder
-import org.springframework.test.util.AopTestUtils
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.kotlinModule
 import tools.jackson.module.kotlin.readValue
@@ -111,7 +110,7 @@ class SparringEvaluation : FunSpec() {
                 val sessions = app.getBean(SessionRepository::class.java)
                 var errors = 0
                 val facts = app.getBean(FactStore::class.java)
-                val service = AopTestUtils.getTargetObject<ReplyService>(app.getBean(ReplyService::class.java))
+                val service = app.getBean(ReplyService::class.java)
 
                 // The later Session ends about now, so the System Framing's date and the Facts' dates are the gap apart.
                 val later = Instant.now().minus(Duration.ofMinutes(2L * case.turns.size + 10))
@@ -124,7 +123,7 @@ class SparringEvaluation : FunSpec() {
                         val batch = sessions.append(id, texts.mapIndexed { index, text -> UserMessage(MessageId.mint(), at.plusSeconds(index * 10L), text) })
                         val reply =
                             try {
-                                service.replyTo(id, batch)
+                                service.replyNow(id, batch)
                                 val stored = checkNotNull(sessions.find(id)).messages.last() as AssistantMessage
                                 Reply(stored.text, stored.recalled.mapNotNull(facts::findById))
                             } catch (e: RuntimeException) {

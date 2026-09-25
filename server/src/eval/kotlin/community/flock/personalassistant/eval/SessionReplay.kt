@@ -21,7 +21,6 @@ import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.test.util.AopTestUtils
 import org.sqlite.SQLiteDataSource
 import java.io.File
 import java.time.Clock
@@ -159,7 +158,7 @@ class SessionReplay : FunSpec() {
                 val facts = app.getBean(FactStore::class.java)
                 val jdbcClient = app.getBean(JdbcClient::class.java)
                 val tokens = app.getBean(TokenCounter::class.java)
-                val service = AopTestUtils.getTargetObject<ReplyService>(app.getBean(ReplyService::class.java))
+                val service = app.getBean(ReplyService::class.java)
 
                 // New ids: a snapshot copied after the Session opened already holds its first Messages.
                 val id = sessions.open(Session(SessionId.mint(), session.openedAt, null, emptyList()))
@@ -174,7 +173,7 @@ class SessionReplay : FunSpec() {
                     // A reply the model does not give, such as a prompt the engine refused for lack of memory, is recorded and the replay goes on.
                     val error =
                         try {
-                            service.replyTo(id, messages)
+                            service.replyNow(id, messages)
                             null
                         } catch (e: RuntimeException) {
                             e.javaClass.simpleName

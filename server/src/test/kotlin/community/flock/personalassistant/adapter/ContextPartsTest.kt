@@ -26,7 +26,6 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.springframework.boot.builder.SpringApplicationBuilder
-import org.springframework.test.util.AopTestUtils
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.net.InetSocketAddress
@@ -103,7 +102,7 @@ class ContextPartsTest : FunSpec() {
             app.getBean(SessionStateStore::class.java).save(sessionId, SessionState("Plan the visit", null, emptyList(), emptyList(), emptyList()))
             val batch = sessions.append(sessionId, listOf(UserMessage(MessageId.mint(), Instant.parse("2026-09-20T08:00:00Z"), "When do I visit Anouk in Lisbon?")))
 
-            AopTestUtils.getTargetObject<ReplyService>(app.getBean(ReplyService::class.java)).replyTo(sessionId, batch)
+            app.getBean(ReplyService::class.java).replyNow(sessionId, batch)
 
             val reply = checkNotNull(sessions.find(sessionId)).messages.last() as AssistantMessage
             val turns = requests.first()["messages"].values().toList()
