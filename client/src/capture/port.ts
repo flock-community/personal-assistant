@@ -57,6 +57,13 @@ export interface SessionView {
   messages: Message[];
 }
 
+/** One page of the Audit Export. Other pages link to it as `[[title]]`. */
+export interface AuditPage {
+  path: string;
+  title: string;
+  markdown: string;
+}
+
 /**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
@@ -86,4 +93,6 @@ export interface Transport {
   closeSession(id: SessionId): Promise<SessionView>;
   /** The Notebook's Session log, as markdown. */
   getNotebook(): Promise<string>;
+  /** Every page of the Audit Export. The first is the index. */
+  getAudit(): Promise<[AuditPage, ...AuditPage[]]>;
 }

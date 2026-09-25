@@ -15,6 +15,8 @@ export function SessionsPanel({
   onCloseSession,
   onToggleNotebook,
   notebookOpen,
+  onToggleAudit,
+  auditOpen,
   onStartOnboarding,
   className = "",
 }: {
@@ -23,6 +25,8 @@ export function SessionsPanel({
   onCloseSession?: () => void;
   onToggleNotebook: () => void;
   notebookOpen: boolean;
+  onToggleAudit: () => void;
+  auditOpen: boolean;
   onStartOnboarding: () => void;
   persistence: PersistenceState;
   pendingCount: number;
@@ -49,6 +53,9 @@ export function SessionsPanel({
         </button>
         <button type="button" aria-pressed={notebookOpen} onClick={onToggleNotebook} className="rounded-md border border-line px-3 py-1 text-ink">
           Notebook
+        </button>
+        <button type="button" aria-pressed={auditOpen} onClick={onToggleAudit} className="rounded-md border border-line px-3 py-1 text-ink">
+          Audit
         </button>
       </div>
       <p className="m-0 text-muted">Earlier sessions are in the Notebook.</p>

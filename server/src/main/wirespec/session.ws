@@ -65,6 +65,18 @@ type Notebook {
   markdown: String
 }
 
+/* One page of the Audit Export. title is the name other pages link to as [[title]] or [[title#heading]]. path places the page in an Obsidian vault. */
+type AuditPage {
+  path: String,
+  title: String,
+  markdown: String
+}
+
+/* Every page of the Audit Export, rendered from the store by templates on read. The first page is the index. */
+type AuditExport {
+  pages: AuditPage[]
+}
+
 type Problem {
   code: String,
   description: String?
@@ -99,4 +111,8 @@ endpoint CloseSession POST /sessions/{id: SessionId}/close -> {
 
 endpoint GetNotebook GET /notebook -> {
   200 -> Notebook
+}
+
+endpoint GetAudit GET /audit -> {
+  200 -> AuditExport
 }

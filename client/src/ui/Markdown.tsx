@@ -31,10 +31,11 @@ const components: Components = {
   td: ({ node: _, ...props }) => <td className="border border-line px-2 py-1" {...props} />,
 };
 
-export function Markdown({ text }: { text: string }) {
+/** [overrides] replaces the rendering of the elements it names, for example links that open a page in place. */
+export function Markdown({ text, components: overrides }: { text: string; components?: Components }) {
   return (
     <div className="space-y-3">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ ...components, ...overrides }}>
         {text}
       </ReactMarkdown>
     </div>

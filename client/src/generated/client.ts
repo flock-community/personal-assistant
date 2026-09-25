@@ -6,6 +6,7 @@ import {OpenSession} from "./endpoint/OpenSession"
 import {GetSession} from "./endpoint/GetSession"
 import {CloseSession} from "./endpoint/CloseSession"
 import {GetNotebook} from "./endpoint/GetNotebook"
+import {GetAudit} from "./endpoint/GetAudit"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -16,12 +17,14 @@ import {type AssistantMessage} from "./model/AssistantMessage"
 import {type SessionId} from "./model/SessionId"
 import {type ClientGroupRef} from "./model/ClientGroupRef"
 import {type Message} from "./model/Message"
+import {type AuditPage} from "./model/AuditPage"
 import {type SendMessages} from "./model/SendMessages"
 import {type SendMessagesReceipt} from "./model/SendMessagesReceipt"
 import {type Problem} from "./model/Problem"
 import {type OpenSessionRequest} from "./model/OpenSessionRequest"
 import {type Session} from "./model/Session"
 import {type Notebook} from "./model/Notebook"
+import {type AuditExport} from "./model/AuditExport"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -55,5 +58,11 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = GetNotebook.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetNotebook.client(serialization).from(rawResponse)
+  },
+  GetAudit: async () => {
+    const req = GetAudit.request()
+    const rawRequest = GetAudit.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetAudit.client(serialization).from(rawResponse)
   },
 })
