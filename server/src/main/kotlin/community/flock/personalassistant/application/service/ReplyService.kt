@@ -13,6 +13,7 @@ import community.flock.personalassistant.domain.context.ContextAssembler
 import community.flock.personalassistant.domain.context.MatchingThreads
 import community.flock.personalassistant.domain.context.OnboardingLength
 import community.flock.personalassistant.domain.context.SessionState
+import community.flock.personalassistant.domain.context.Place
 import community.flock.personalassistant.domain.context.SystemFraming
 import community.flock.personalassistant.domain.context.TokenCounter
 import community.flock.personalassistant.domain.extraction.ChunkPosition
@@ -65,6 +66,7 @@ class ReplyService(
     private val log = LoggerFactory.getLogger(javaClass)
     private val budget = Binder.get(environment).bind("context", Budget::class.java).get()
     private val onboardingLength = Binder.get(environment).bind("onboarding", OnboardingLength::class.java).get()
+    private val place = Binder.get(environment).bind("place", Place::class.java).get()
     private val recallSettings = Binder.get(environment).bind("context.recall", RecallSettings::class.java).get()
 
     @Async
@@ -145,7 +147,7 @@ class ReplyService(
         now: Instant,
     ) =
         ContextAssembler.assemble(
-            framing = SystemFraming.forSession(session, now, onboardingLength),
+            framing = SystemFraming.forSession(session, place, onboardingLength),
             preferences = preferences,
             threads = matchingThreads(session.threadId, lexicon, recalled),
             recalled = recalled,
@@ -154,6 +156,7 @@ class ReplyService(
             current = batch,
             budget = budget,
             tokens = tokens,
+            time = SystemFraming.time(now, place),
         )
 
     /**

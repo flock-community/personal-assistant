@@ -75,7 +75,7 @@ class ExtractionAtStartTest : FunSpec() {
             val turns = extractionRequests.single()["messages"].values().map { it["role"].asString() to it["content"].asString() }
             turns.map { it.first } shouldContainExactly listOf("system", "user", "assistant", "user")
             turns[0].second shouldContain "2026-09-01 · asserted · Anouk lives in Lisbon."
-            turns[1].second shouldBe question.text
+            turns[1].second shouldBe "Current time: 2026-09-20 11:00 (Europe/Athens)\n\n${question.text}"
             turns[2].second shouldBe reply.text
             turns[3].second shouldContain "Messages:\n[0] I visit Anouk in May"
             turns[3].second shouldContain "Known facts:\n[0] Anouk lives in Lisbon."

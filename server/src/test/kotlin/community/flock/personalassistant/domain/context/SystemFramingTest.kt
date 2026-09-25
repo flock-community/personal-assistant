@@ -7,6 +7,7 @@ import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
@@ -18,27 +19,28 @@ class SystemFramingTest : FunSpec({
     val opening = AssistantMessage(MessageId.mint(), at, "Hi, I'm Milo.", emptyList())
     val estimate = TokenCounter { (it.length * 2 + 6) / 7 }
     val length = OnboardingLength(userMessages = 8, minutes = 15)
+    val place = Place(location = "Mykonos", zone = "Europe/Athens")
 
     test("the System Framing names the assistant") {
-        val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(question)), at, length)
+        val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(question)), place, length)
 
         framing shouldStartWith "You are Milo, a personal assistant"
         framing shouldNotContain "{assistant name}"
     }
 
     test("an ordinary session gets no Onboarding instructions") {
-        SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(question)), at, length) shouldNotContain "This is the user's first session"
+        SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(question)), place, length) shouldNotContain "This is the user's first session"
     }
 
     test("a session the assistant opened gets the Onboarding instructions after the System Framing") {
-        val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(opening, question)), at, length)
+        val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(opening, question)), place, length)
 
         framing shouldContain "**Language.**"
         framing.substringAfter("**Language.**") shouldContain "This is the user's first session"
     }
 
     test("the framing with the Onboarding instructions stays under the 800-token cap of ADR 0012") {
-        val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(opening)), at, length)
+        val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(opening)), place, length)
 
         estimate.count(framing) shouldBeLessThanOrEqual 800
     }
@@ -48,7 +50,7 @@ class SystemFramingTest : FunSpec({
         val framing =
             SystemFraming.forSession(
                 Session(SessionId.mint(), opened, null, listOf(opening)),
-                now = Instant.parse("2026-09-24T13:40:12Z"),
+                place,
                 length = OnboardingLength(userMessages = 6, minutes = 20),
             )
 
@@ -57,10 +59,37 @@ class SystemFramingTest : FunSpec({
         framing shouldNotContain "{"
     }
 
-    test("the framing states where the user is and the time in that place, from the given instant") {
-        val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(question)), Instant.parse("2026-09-24T13:40:12Z"), length)
+    test("the framing states where the user is, from the configured place") {
+        val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(question)), Place("Utrecht", "Europe/Amsterdam"), length)
 
-        framing shouldContain "Mykonos"
-        framing shouldContain "2026-09-24 16:40"
+        framing shouldContain "The user is in Utrecht."
+        framing shouldNotContain "{"
+    }
+
+    test("the time is in the current Message, so the cached prefix is the same at two turns at different times") {
+        val session = Session(SessionId.mint(), at, null, listOf(opening, question))
+        val budget = Budget(16_000, 2_000, 800, 800, 800, 1_200, 800, 8, 8, 1_500, 2_000)
+
+        fun turnAt(now: String) =
+            ContextAssembler.assemble(
+                framing = SystemFraming.forSession(session, place, length),
+                preferences = emptyList(),
+                threads = MatchingThreads(null, emptyList(), emptyList()),
+                recalled = emptyList(),
+                history = listOf(opening),
+                sessionState = null,
+                current = listOf(question),
+                budget = budget,
+                tokens = estimate,
+                time = SystemFraming.time(Instant.parse(now), place),
+            )
+
+        val first = turnAt("2026-09-24T13:40:12Z")
+        val second = turnAt("2026-09-24T15:05:00Z")
+
+        second.system shouldBe first.system
+        second.messages.dropLast(1) shouldBe first.messages.dropLast(1)
+        first.messages.last().text shouldBe "Current time: 2026-09-24 16:40 (Europe/Athens)\n\nWhen do we move?"
+        second.messages.last().text shouldStartWith "Current time: 2026-09-24 18:05 (Europe/Athens)"
     }
 })

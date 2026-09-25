@@ -36,6 +36,9 @@ On a machine that runs only 8k, set smaller caps. On a machine that runs 32k, pa
 Parts 1 to 4 are the system message. Chat templates reject a system message after the first turn, so part 6 is a
 labelled block at the start of the first current Message. This keeps the order 5, 6, 7 and keeps parts 1 to 5 cached.
 
+The current time is a line before the part 6 block, such as `Current time: 2026-09-24 16:40 (Europe/Athens)`. Part 1
+holds no time, so it does not change between turns (ADR 0018). The time line has no cap. It is under 20 tokens.
+
 ## Turn window
 
 Part 5 may only start at a Message index that is a multiple of the drop block (default 8), counted from the start of the
@@ -132,5 +135,6 @@ window. An exact counter for each engine can replace it without changing the ass
 ## Configuration
 
 Window, reply reserve, caps, minimum turns, drop block, part 5 floor and chunk size are `context.*` values in
-`application.yml`. The backend refuses to start when part 7's limit is not positive or a chunk does not fit in
+`application.yml`. The location in the System Framing and the time zone of the time line are `place.location` and
+`place.zone` (ADR 0018). The backend refuses to start when part 7's limit is not positive or a chunk does not fit in
 it.

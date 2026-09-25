@@ -57,7 +57,8 @@ class ContextAssemblerTest : FunSpec({
         recalled: List<Fact> = emptyList(),
         sessionState: SessionState? = null,
         budget: Budget = budget(),
-    ) = ContextAssembler.assemble(framing, preferences, threads, recalled, history, sessionState, current, budget, chars)
+        time: String? = null,
+    ) = ContextAssembler.assemble(framing, preferences, threads, recalled, history, sessionState, current, budget, chars, time)
 
     context("the budget") {
         test("a chunk larger than part 7's limit is a configuration error") {
