@@ -61,15 +61,17 @@ test("shows the backend as unreachable and keeps the capture pending while it sl
 test("after a reload, shows a leftover capture as pending and sends it", async ({ page }) => {
   await page.goto("/");
   await backend(page, "asleep");
+  // Unreachable can come from another request, before the capture is sent. Its own failed send proves it is left behind.
+  const sendFailed = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/messages"));
   await send(page, "left behind");
+  await sendFailed;
   await expect(page.getByRole("banner").getByText("Unreachable")).toBeVisible();
-  // Unreachable can come from opening the Session, before the capture is written. Pending proves the write.
   await expect(page.getByRole("main").getByText("Pending", { exact: true })).toBeVisible();
 
   await backend(page, "reachable");
   await page.reload();
 
-  await expect(page.getByText("left behind")).toBeVisible();
+  await expect(page.getByRole("main").getByText("left behind")).toBeVisible();
   // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
 });
@@ -135,7 +137,7 @@ for (const name of ["Notebook", "Audit"] as const) {
     await page.goto("/");
     const composer = page.getByPlaceholder("Say the thing");
     await composer.fill("a draft");
-    const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name });
+    const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name, exact: true });
     await toggle.click();
     await expect(page.getByRole("article", { name })).toBeVisible();
     await expect(composer).toBeHidden();
@@ -151,18 +153,18 @@ for (const name of ["Notebook", "Audit"] as const) {
     await send(page, "in this session");
     await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
     const sessions = page.getByRole("navigation", { name: "Sessions" });
-    await sessions.getByRole("button", { name }).click();
+    await sessions.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("article", { name })).toBeVisible();
 
-    await sessions.getByRole("button", { name: /^Session / }).click();
+    await sessions.locator("[aria-current=true]").getByRole("button").click();
     await expect(page.getByRole("article", { name })).toHaveCount(0);
-    await expect(page.getByText("in this session")).toBeVisible();
+    await expect(page.getByRole("main").getByText("in this session")).toBeVisible();
 
     const posted = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/messages"));
     await send(page, "still this session");
     const body = (await posted).postDataJSON();
     expect(body.sessionId).toBeDefined();
-    await expect(page.getByText("in this session")).toBeVisible();
+    await expect(page.getByRole("main").getByText("in this session")).toBeVisible();
   });
 
   test(`after Close session, the New session entry leaves the ${name}, and the next message starts a new session`, async ({ page }) => {
@@ -171,11 +173,11 @@ for (const name of ["Notebook", "Audit"] as const) {
     await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
     const sessions = page.getByRole("navigation", { name: "Sessions" });
     await sessions.getByRole("button", { name: "Close session" }).click();
-    await expect(sessions.getByRole("button", { name: "New session" })).toBeVisible();
-    await sessions.getByRole("button", { name }).click();
+    await expect(sessions.locator("[aria-current=true]")).toHaveText("New session");
+    await sessions.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("article", { name })).toBeVisible();
 
-    await sessions.getByRole("button", { name: "New session" }).click();
+    await sessions.locator("[aria-current=true]").getByRole("button", { name: "New session" }).click();
     await expect(page.getByRole("article", { name })).toHaveCount(0);
 
     const posted = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/messages"));
@@ -183,8 +185,8 @@ for (const name of ["Notebook", "Audit"] as const) {
     const body = (await posted).postDataJSON();
     expect(body.sessionId).toBeUndefined();
     expect(body.clientGroupRef).toBeDefined();
-    await expect(page.getByText("a fresh start")).toBeVisible();
-    await expect(page.getByText("in the closed session")).toHaveCount(0);
+    await expect(page.getByRole("main").getByText("a fresh start")).toBeVisible();
+    await expect(page.getByRole("main").getByText("in the closed session")).toHaveCount(0);
   });
 
   test(`a cat that left before the ${name} opened is placed on the strip again once it closes`, async ({ page }) => {
@@ -193,7 +195,7 @@ for (const name of ["Notebook", "Audit"] as const) {
     const stored = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
     await send(page, "before reading");
     await stored;
-    const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name });
+    const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name, exact: true });
     await toggle.click();
     await expect(page.getByRole("article", { name })).toBeVisible();
 

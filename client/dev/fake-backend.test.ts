@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, createStore, getSession, openSession, postMessages } from "./fake-backend";
+import { REPLY_DELAY_MS, closeSession, createStore, getSession, listSessions, openSession, postMessages } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -107,5 +107,31 @@ describe("authoredAt ordering", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("listing sessions", () => {
+  it("lists the Sessions the user said something in, newest first, named after the first words of the first message", () => {
+    const store = createStore();
+    const send = (text: string, authoredAt: string) =>
+      postMessages(store, {
+        sessionId: undefined,
+        clientGroupRef: undefined,
+        messages: [{ role: "USER", messageId: crypto.randomUUID(), authoredAt, text }],
+      });
+    const older = send("Help me choose a new bike for commuting", "2026-09-23T10:00:00Z");
+    const newer = send("Plan the garden", "2026-09-24T10:00:00Z");
+    openSession(store, false);
+    openSession(store, true);
+    closeSession(store, older.status === 200 ? older.body.sessionId : "");
+
+    const listed = listSessions(store);
+
+    expect(listed.map(({ title, closedAt }) => ({ title, closed: closedAt !== undefined }))).toEqual([
+      { title: "Plan the garden", closed: false },
+      { title: "Help me choose a new", closed: true },
+    ]);
+    expect(listed[0]?.sessionId).toBe(newer.status === 200 ? newer.body.sessionId : "");
+    expect(getSession(store, listed[0]!.sessionId).body).toMatchObject({ title: "Plan the garden" });
   });
 });

@@ -9,5 +9,6 @@ export type Session = {
   "openedAt": Instant,
   "closedAt": Instant | undefined,
   "thread": string | undefined,
+  "title": string | undefined,
   "messages": Message[]
 }

@@ -177,4 +177,39 @@ describe("httpTransport", () => {
 
     await expect(httpTransport().getSession("missing")).rejects.toBeInstanceOf(BackendRejected);
   });
+
+  it("lists the sessions with GET /sessions, and carries a session's title", async () => {
+    const listed = [{ sessionId: "s2", openedAt: "2026-09-25T09:00:00Z", title: "Choosing a bike", thread: "Bikes" }];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(listed), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...listed[0], messages: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().listSessions()).toEqual(listed);
+    expect(fetchMock.mock.calls[0]).toEqual(["/sessions", expect.objectContaining({ method: "GET" })]);
+    expect((await httpTransport().getSession("s2")).title).toBe("Choosing a bike");
+  });
+
+  it("throws BackendRejected when a backend without the session list answers 404", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 404 })));
+
+    await expect(httpTransport().listSessions()).rejects.toBeInstanceOf(BackendRejected);
+  });
+
+  it("reads a field the backend sends as null as absent, so an open session is not taken for closed", async () => {
+    const wire = { sessionId: "s1", openedAt: "2026-09-25T09:00:00Z", closedAt: null, thread: null, title: null };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([wire]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...wire, messages: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const [listed] = await httpTransport().listSessions();
+    expect(listed?.closedAt).toBeUndefined();
+    expect(listed?.title).toBeUndefined();
+    expect(listed?.thread).toBeUndefined();
+    const view = await httpTransport().getSession("s1");
+    expect([view.closedAt, view.thread, view.title]).toEqual([undefined, undefined, undefined]);
+  });
 });

@@ -1,0 +1,35 @@
+/**
+ * What the Sessions panel lists, pulled out of SessionsPanel.tsx so it is
+ * testable without rendering React.
+ */
+
+import type { SessionId, SessionSummary } from "../capture/port";
+import { formatClock } from "./Transcript";
+
+export interface SessionListItem {
+  /** Absent for a new session the backend has not minted yet. */
+  sessionId?: SessionId;
+  label: string;
+  current: boolean;
+}
+
+/** The title Extraction gave the Session; until it has one, the Thread (or "Session") and the time [at]. */
+export function sessionLabel(session: { title?: string; thread?: string }, at: string): string {
+  return session.title ?? `${session.thread ?? "Session"} ${formatClock(at)}`;
+}
+
+/**
+ * The open Sessions, in the backend's order (newest first). Closed ones are in
+ * the Notebook. The current Session is always listed: one the backend leaves
+ * out, because the user has not said anything in it yet, comes first as new.
+ */
+export function sessionList(sessions: SessionSummary[], current: SessionId | undefined): SessionListItem[] {
+  const open = sessions
+    .filter((session) => session.closedAt === undefined)
+    .map((session) => ({
+      sessionId: session.sessionId,
+      label: sessionLabel(session, session.openedAt),
+      current: session.sessionId === current,
+    }));
+  return open.some((item) => item.current) ? open : [{ sessionId: current, label: "New session", current: true }, ...open];
+}

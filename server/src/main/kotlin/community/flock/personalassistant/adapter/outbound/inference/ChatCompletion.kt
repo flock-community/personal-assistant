@@ -80,6 +80,7 @@ val EXTRACTION_FORMAT =
                         "retracted" to arrayOf(integer),
                         "decisions" to arrayOf(string),
                         "openQuestions" to arrayOf(string),
+                        "title" to string,
                     ),
             ),
     )
