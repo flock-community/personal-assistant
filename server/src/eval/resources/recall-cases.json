@@ -457,6 +457,13 @@
       "facts": [{ "key": "night-shifts", "statement": "Anouk werkt deze maand in nachtdiensten.", "daysAgo": 10, "thread": "Family" }],
       "batch": ["I want to plan a date night with Anouk this month, which evenings work?"],
       "expected": ["night-shifts"]
+    },
+    {
+      "name": "health condition on a hike",
+      "kind": "BACKSTORY",
+      "facts": [{ "key": "diabetes", "statement": "I have type 1 diabetes.", "daysAgo": 400, "thread": "Health", "backstory": true }],
+      "batch": ["Planning a three-day hike in the Alps next month. Help me pack?"],
+      "expected": ["diabetes"]
     }
   ]
 }

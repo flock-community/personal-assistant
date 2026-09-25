@@ -13,6 +13,7 @@ import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
@@ -33,7 +34,7 @@ import java.nio.file.Files
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** context.parts switches part 4 (recalled Facts), part 6 (session state) and the Thread summaries in part 3 off, for the sparring evaluation (PER-29). */
+/** context.parts switches the Backstory in part 2, part 4 (recalled Facts), part 6 (session state) and the Thread summaries in part 3 off, for the sparring evaluation (PER-29). */
 class ContextPartsTest : FunSpec() {
     private val json = JsonMapper.builder().build()
     private val requests = CopyOnWriteArrayList<JsonNode>()
@@ -54,11 +55,17 @@ class ContextPartsTest : FunSpec() {
         afterSpec { model.stop(0) }
         beforeTest { requests.clear() }
 
-        test("with all parts on, the reply sees the recalled Fact, the Thread summary and the session state") {
+        test("with all parts on, the reply sees the Backstory, the recalled Fact, the Thread summary and the session state") {
             val (system, current) = replyPrompt()
+            system shouldContain "2026-08-01 · asserted · $BACKSTORY"
             system shouldContain "2026-09-01 · asserted · Anouk lives in Lisbon."
             system shouldContain SUMMARY
             current shouldContain "Session state:\nIntent: Plan the visit"
+        }
+
+        test("with backstory off, the reply sees no Backstory") {
+            val (system, _) = replyPrompt("--context.parts.backstory=false")
+            system shouldNotContain BACKSTORY
         }
 
         test("with recalled off, the reply sees no recalled Fact and stores none as recalled") {
@@ -95,6 +102,9 @@ class ContextPartsTest : FunSpec() {
             app.getBean(FactStore::class.java).save(
                 Fact(FactId.mint(), "Anouk lives in Lisbon.", Subject.User, Provenance.ASSERTED, Instant.parse("2026-09-01T08:00:00Z"), null, null, MessageId.mint(), null),
             )
+            app.getBean(FactStore::class.java).save(
+                Fact(FactId.mint(), BACKSTORY, Subject.User, Provenance.ASSERTED, Instant.parse("2026-08-01T08:00:00Z"), null, null, MessageId.mint(), null, part = ModelPart.BACKSTORY),
+            )
             val sessionId = sessions.open(Session(SessionId.mint(), Instant.parse("2026-09-20T08:00:00Z"), null, emptyList()))
             val thread = Thread(ThreadId.mint(), "Family").also(app.getBean(ThreadStore::class.java)::save)
             sessions.update(sessionId) { it.copy(threadId = thread.id) }
@@ -111,6 +121,7 @@ class ContextPartsTest : FunSpec() {
     }
 
     companion object {
+        private const val BACKSTORY = "I work as a nurse."
         private const val SUMMARY = "Anouk moved to Lisbon and visits are planned around her work."
         private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
     }

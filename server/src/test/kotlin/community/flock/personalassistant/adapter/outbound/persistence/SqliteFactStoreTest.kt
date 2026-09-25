@@ -83,6 +83,20 @@ class SqliteFactStoreTest : FunSpec() {
             store.findCurrentPreferences() shouldBe listOf(newer, older)
         }
 
+        test("the current Backstory is the Backstory not superseded, erased or inferred, newest first") {
+            val older = fact(statement = "I have type 1 diabetes", part = ModelPart.BACKSTORY).also(store::save)
+            val newer = fact(statement = "I work at Globex", part = ModelPart.BACKSTORY, validFrom = Instant.parse("2026-03-01T00:00:00Z")).also(store::save)
+            val superseded = fact(statement = "I work at Acme", part = ModelPart.BACKSTORY).also(store::save)
+            val erased = fact(statement = "I live in Utrecht", part = ModelPart.BACKSTORY).also(store::save)
+            store.save(fact(statement = "I seem to prefer mornings", provenance = Provenance.INFERRED, part = ModelPart.BACKSTORY))
+            store.save(fact(statement = "Call me Jules", part = ModelPart.PREFERENCE))
+
+            store.supersede(superseded.id, Instant.parse("2026-03-01T00:00:00Z"))
+            store.erase(erased.id)
+
+            store.findCurrentBackstory() shouldBe listOf(newer, older)
+        }
+
         test("the current terms of a thread are its terms not superseded, newest first") {
             val thread = Thread(ThreadId.mint(), "work ${UUID.randomUUID()}").also(threads::save)
             val other = Thread(ThreadId.mint(), "choir ${UUID.randomUUID()}").also(threads::save)

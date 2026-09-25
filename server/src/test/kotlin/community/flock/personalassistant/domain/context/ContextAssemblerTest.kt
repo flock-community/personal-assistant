@@ -20,13 +20,14 @@ class ContextAssemblerTest : FunSpec({
     // One character is one token, so budgets can be read off the test data.
     val chars = TokenCounter { it.length }
 
-    // Caps and reply sum to 130; part 5 gets window - 130 - tokens(part 7).
+    // Caps and reply sum to 130; part 5 gets window - 130 - tokens(part 7). The Backstory has no room unless a test gives it some.
     fun budget(window: Int = 1_000, minTurns: Int = 2, dropBlock: Int = 4, part5Floor: Int = 10, chunk: Int = 10) =
         Budget(
             window = window,
             reply = 10,
             framing = 20,
             preferences = 20,
+            backstory = 0,
             thread = 20,
             recalled = 30,
             sessionState = 30,
@@ -53,12 +54,13 @@ class ContextAssemblerTest : FunSpec({
         current: List<UserMessage> = listOf(user("now")),
         framing: String = "Be direct.",
         preferences: List<Fact> = emptyList(),
+        backstory: List<Fact> = emptyList(),
         threads: MatchingThreads = MatchingThreads(null, emptyList(), emptyList()),
         recalled: List<Fact> = emptyList(),
         sessionState: SessionState? = null,
         budget: Budget = budget(),
         time: String? = null,
-    ) = ContextAssembler.assemble(framing, preferences, threads, recalled, history, sessionState, current, budget, chars, time)
+    ) = ContextAssembler.assemble(framing, preferences, backstory, threads, recalled, history, sessionState, current, budget, chars, time)
 
     context("the budget") {
         test("a chunk larger than part 7's limit is a configuration error") {
@@ -85,9 +87,10 @@ class ContextAssemblerTest : FunSpec({
                 assemble(
                     framing = "F",
                     preferences = listOf(fact("Tea", "2026-08-14")),
+                    backstory = listOf(fact("Nurse", "2026-05-01")),
                     threads = MatchingThreads(thread("Move"), listOf(fact("Spot", "2026-07-01")), listOf(thread("Job"))),
                     recalled = listOf(fact("Moving", "2026-06-02", Provenance.INFERRED)),
-                    budget = budget().copy(preferences = 100, thread = 300, recalled = 200),
+                    budget = budget().copy(preferences = 100, backstory = 200, thread = 300, recalled = 200),
                 ).system
 
             system shouldBe
@@ -96,6 +99,9 @@ class ContextAssemblerTest : FunSpec({
 
                 The user's preferences, one per line (date · provenance · statement):
                 2026-08-14 · asserted · Tea
+
+                What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:
+                2026-05-01 · asserted · Nurse
 
                 The thread of this conversation:
                 - Move
@@ -153,6 +159,26 @@ class ContextAssemblerTest : FunSpec({
                 ).system
 
             system shouldBe "F\n\nThe user's preferences, one per line (date · provenance · statement):\n2026-08-14 · asserted · aa"
+        }
+
+        test("part 2 shows only the Preferences and the Backstory that fit their caps, so Recall can still find the others") {
+            // The Backstory header is 135, each record line 1 + 26 = 27; cap 189 holds the header and two records.
+            val preferences = listOf(fact("aa"), fact("bb"))
+            val backstory = listOf(fact("cc"), fact("dd"), fact("ee"))
+            val budget = budget().copy(preferences = 100, backstory = 189)
+
+            ContextAssembler.shownInPart2(preferences, backstory, budget, chars) shouldContainExactly listOf(preferences[0], backstory[0], backstory[1])
+            assemble(framing = "F", preferences = preferences, backstory = backstory, budget = budget).system shouldBe
+                """
+                F
+
+                The user's preferences, one per line (date · provenance · statement):
+                2026-08-14 · asserted · aa
+
+                What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:
+                2026-08-14 · asserted · cc
+                2026-08-14 · asserted · dd
+                """.trimIndent()
         }
     }
 

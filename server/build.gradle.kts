@@ -152,7 +152,7 @@ tasks.register<Test>("eval") {
 // The sparring evaluation (PER-29): a scripted earlier and later Session per case, run per variant against the model
 // 'make serve' serves. Appends one row per variant to src/eval/sparring-results.md. Not part of 'check'.
 tasks.register<Test>("evalSparring") {
-    description = "Runs the sparring evaluation. -Psparring.runs=N, -Psparring.case=<name part>, -Psparring.variants=full,no-state,no-recall,no-consolidation."
+    description = "Runs the sparring evaluation. -Psparring.runs=N, -Psparring.case=<name part>, -Psparring.variants=full,no-state,no-recall,no-consolidation,no-backstory."
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
@@ -161,7 +161,7 @@ tasks.register<Test>("evalSparring") {
     testLogging.showStandardStreams = true
     systemProperty("sparring.runs", providers.gradleProperty("sparring.runs").getOrElse("1"))
     systemProperty("sparring.case", providers.gradleProperty("sparring.case").getOrElse(""))
-    systemProperty("sparring.variants", providers.gradleProperty("sparring.variants").getOrElse("full,no-state,no-recall,no-consolidation"))
+    systemProperty("sparring.variants", providers.gradleProperty("sparring.variants").getOrElse("full,no-state,no-recall,no-consolidation,no-backstory"))
     systemProperty("sparring.history", file("src/eval/sparring-results.md").absolutePath)
     systemProperty("sparring.model", file("../.model").takeIf { it.isFile }?.readText()?.trim() ?: "")
     val linux = osName.contains("linux")
@@ -199,7 +199,7 @@ tasks.register<Test>("evalRecall") {
 tasks.register<Test>("replay") {
     description = "Replays a recorded Session per variant. -Preplay.snapshot=<store copied before the Session>, " +
         "-Preplay.session=<id> (default: the last one), -Preplay.recorded=<store> (default: the bootRun store), " +
-        "-Preplay.variants=full,no-state,no-recall,no-consolidation."
+        "-Preplay.variants=full,no-state,no-recall,no-consolidation,no-backstory."
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
@@ -213,7 +213,7 @@ tasks.register<Test>("replay") {
         providers.gradleProperty("replay.recorded").map { file(it).absolutePath }
             .getOrElse(layout.buildDirectory.file("personal-assistant.sqlite").get().asFile.absolutePath),
     )
-    systemProperty("replay.variants", providers.gradleProperty("replay.variants").getOrElse("full,no-state,no-recall,no-consolidation"))
+    systemProperty("replay.variants", providers.gradleProperty("replay.variants").getOrElse("full,no-state,no-recall,no-consolidation,no-backstory"))
     val linux = osName.contains("linux")
     systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
     if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }

@@ -115,6 +115,11 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .query { rs, _ -> rs.toFact() }
             .list()
 
+    override fun findCurrentBackstory(): List<Fact> =
+        jdbcClient.sql("SELECT * FROM facts WHERE part = 'BACKSTORY' AND provenance != 'INFERRED' AND valid_to IS NULL ORDER BY valid_from DESC")
+            .query { rs, _ -> rs.toFact() }
+            .list()
+
     override fun findCurrentTerms(threadId: ThreadId): List<Fact> =
         jdbcClient.sql("SELECT * FROM facts WHERE part = 'TERM' AND thread_id = :threadId AND valid_to IS NULL ORDER BY valid_from DESC")
             .param("threadId", threadId.value.toString())
