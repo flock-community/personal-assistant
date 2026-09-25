@@ -36,6 +36,15 @@ class NextSessionStateTest : FunSpec({
         state.constraints shouldContainExactly previous.constraints
     }
 
+    test("a curly apostrophe matches a straight one, both ways") {
+        val typed = UserMessage(MessageId.mint(), message.authoredAt, "I don't fly anymore, so no flights. It can\u2019t take more than a day.")
+        val state =
+            reply(constraints = listOf(ExtractedConstraint(0, "I don\u2019t fly anymore"), ExtractedConstraint(0, "It can't take more than a day")))
+                .nextSessionState(previous.copy(constraints = emptyList()), listOf(typed))
+
+        state.constraints shouldContainExactly listOf("I don\u2019t fly anymore", "It can't take more than a day")
+    }
+
     test("a constraint already current is not added twice") {
         val state = reply(constraints = listOf(ExtractedConstraint(0, "no e-bikes"), ExtractedConstraint(0, "No e-bikes"))).nextSessionState(previous.copy(constraints = listOf("No E-bikes")), listOf(message))
 

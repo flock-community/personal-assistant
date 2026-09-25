@@ -70,8 +70,8 @@ fun ExtractionReply.plan(batch: List<UserMessage>, knownFacts: List<Fact>): Extr
 }
 
 /**
- * The session state after this answer. Constraints are never rewritten: a new one is kept only when its text occurs
- * in its Message, ignoring case and spacing, and one leaves only when the answer names it as retracted. The removals
+ * The session state after this answer. Constraints are never rewritten: a new one is kept only when it [occursIn] its
+ * Message, and one leaves only when the answer names it as retracted. The removals
  * of earlier chunks of the same input are [carriedRemovals], so the reply after the input names them all.
  * A blank intent or language keeps the previous one.
  */
@@ -79,10 +79,8 @@ fun ExtractionReply.nextSessionState(previous: SessionState, batch: List<UserMes
     val removed = retracted.mapNotNull(previous.constraints::getOrNull).distinct()
     val remaining = previous.constraints - removed.toSet()
     val added =
-        constraints.mapNotNull { constraint ->
-            val text = constraint.text.trim()
-            text.takeIf { it.isNotEmpty() && batch.getOrNull(constraint.message)?.let { message -> normalized(message.text).contains(normalized(it)) } == true }
-        }.filter { new -> remaining.none { it.equals(new, ignoreCase = true) } }.distinctBy { it.lowercase() }
+        constraints.filter { it.occursIn(batch) }.map { it.text.trim() }
+            .filter { new -> remaining.none { it.equals(new, ignoreCase = true) } }.distinctBy { it.lowercase() }
     return SessionState(
         intent = intent.trim().ifEmpty { previous.intent },
         language = language.trim().ifEmpty { previous.language },
@@ -93,7 +91,17 @@ fun ExtractionReply.nextSessionState(previous: SessionState, batch: List<UserMes
     )
 }
 
-private fun normalized(text: String) = text.lowercase().replace(Regex("\\s+"), " ").trim().trimEnd('.', '!', '?')
+/**
+ * Whether the constraint is non-blank and its text occurs in the Message of [batch] its number names. Case, spacing,
+ * a final stop and the form of an apostrophe (a model may write ’ where the user typed ') do not count.
+ */
+fun ExtractedConstraint.occursIn(batch: List<UserMessage>): Boolean {
+    val message = batch.getOrNull(this.message) ?: return false
+    return text.isNotBlank() && normalized(message.text).contains(normalized(text))
+}
+
+private fun normalized(text: String) =
+    text.lowercase().replace(Regex("[\u2018\u2019\u02BC]"), "'").replace(Regex("\\s+"), " ").trim().trimEnd('.', '!', '?')
 
 object ExtractionPrompts {
     fun build(

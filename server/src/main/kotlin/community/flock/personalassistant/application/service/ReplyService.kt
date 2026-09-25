@@ -18,6 +18,7 @@ import community.flock.personalassistant.domain.context.TokenCounter
 import community.flock.personalassistant.domain.extraction.ChunkPosition
 import community.flock.personalassistant.domain.extraction.ExtractionPrompts
 import community.flock.personalassistant.domain.extraction.nextSessionState
+import community.flock.personalassistant.domain.extraction.occursIn
 import community.flock.personalassistant.domain.extraction.plan
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
@@ -242,13 +243,14 @@ class ReplyService(
                 return false
             }
         log.debug(
-            "extraction answered session={} tookMs={} statements={} supersedes={} corrects={} constraints={} retracted={}",
+            "extraction answered session={} tookMs={} statements={} supersedes={} corrects={} constraints={} constraintsNotInMessage={} retracted={}",
             session.id.value,
             Duration.between(started, Instant.now()).toMillis(),
             answer.statements.size,
             answer.supersedes.size,
             answer.corrects.size,
             answer.constraints.size,
+            answer.constraints.count { !it.occursIn(input) },
             answer.retracted.size,
         )
 
