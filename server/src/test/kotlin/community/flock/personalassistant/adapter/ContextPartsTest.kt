@@ -63,9 +63,9 @@ class ContextPartsTest : FunSpec() {
             current shouldContain "Session state:\nIntent: Plan the visit"
         }
 
-        test("with backstory off, the reply sees no Backstory") {
+        test("with backstory off, part 2 shows no Backstory, and Recall may still find the Fact") {
             val (system, _) = replyPrompt("--context.parts.backstory=false")
-            system shouldNotContain BACKSTORY
+            system shouldNotContain "What the user has told you about their life"
         }
 
         test("with recalled off, the reply sees no recalled Fact and stores none as recalled") {
