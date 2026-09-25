@@ -7,22 +7,13 @@ import { Markdown } from "./Markdown";
 /**
  * The Audit Export: every page the backend rendered, starting at the index.
  * A link opens the page it names; Back returns to the page before.
- * onOpen hears the title of each page it shows.
  */
-export function AuditView({
-  pages,
-  onOpen,
-}: {
-  pages: [AuditPage, ...AuditPage[]];
-  onOpen: (title: string) => void;
-}) {
+export function AuditView({ pages }: { pages: [AuditPage, ...AuditPage[]] }) {
   const [history, setHistory] = useState<AuditTarget[]>([{ title: pages[0].title }]);
   const articleRef = useRef<HTMLElement>(null);
   const titles = useMemo(() => new Set(pages.map((page) => page.title)), [pages]);
   const current = history[history.length - 1] ?? { title: pages[0].title };
   const page = pages.find((candidate) => candidate.title === current.title) ?? pages[0];
-
-  useLayoutEffect(() => onOpen(page.title), [page.title, onOpen]);
 
   useLayoutEffect(() => {
     const article = articleRef.current;

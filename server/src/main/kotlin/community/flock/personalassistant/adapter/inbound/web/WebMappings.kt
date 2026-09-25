@@ -8,7 +8,6 @@ import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
-import community.flock.personalassistant.domain.model.Page
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.UserMessage
@@ -17,8 +16,6 @@ import java.util.UUID
 import community.flock.personalassistant.api.model.AssistantMessage as AssistantMessageDto
 import community.flock.personalassistant.api.model.Instant as InstantDto
 import community.flock.personalassistant.api.model.Message as MessageDto
-import community.flock.personalassistant.api.model.Page as PageDto
-import community.flock.personalassistant.api.model.PageKind
 import community.flock.personalassistant.api.model.Role
 import community.flock.personalassistant.api.model.MessageId as MessageIdDto
 import community.flock.personalassistant.api.model.RecalledFact as RecalledFactDto
@@ -33,15 +30,7 @@ fun SendMessagesDto.toDomain() =
         sessionId = sessionId?.toDomain(),
         clientGroupRef = clientGroupRef?.let { ClientGroupRef(it.value) },
         messages = messages.map { it.toDomain() },
-        page = page?.toDomain(),
     )
-
-/** An Audit page without a title names no page. */
-fun PageDto.toDomain(): Page? =
-    when (kind) {
-        PageKind.NOTEBOOK -> Page.Notebook
-        PageKind.AUDIT -> title?.let(Page::Audit)
-    }
 
 fun UserMessageDto.toDomain() =
     UserMessage(

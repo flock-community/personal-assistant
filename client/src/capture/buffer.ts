@@ -5,7 +5,7 @@
  */
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { Capture, ClientGroupRef, MessageId, Page, SessionId } from "./port";
+import type { Capture, ClientGroupRef, MessageId, SessionId } from "./port";
 
 interface Schema extends DBSchema {
   pending: {
@@ -28,7 +28,6 @@ export interface CaptureOptions {
   now: () => string;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
-  page?: Page;
 }
 
 export class CaptureBuffer {
@@ -51,7 +50,6 @@ export class CaptureBuffer {
       text,
       sessionId: options.sessionId,
       clientGroupRef: options.clientGroupRef,
-      page: options.page,
     };
     const tx = this.db.transaction(PENDING_STORE, "readwrite");
     if ((await tx.store.count()) >= BUFFER_LIMIT) {

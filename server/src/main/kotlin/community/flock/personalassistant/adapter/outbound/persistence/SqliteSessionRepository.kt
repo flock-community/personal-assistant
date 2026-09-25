@@ -7,7 +7,6 @@ import community.flock.personalassistant.domain.model.ClientGroupRef
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
-import community.flock.personalassistant.domain.model.Page
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.ThreadId
@@ -35,7 +34,6 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
                     threadId = rs.getString("thread_id")?.let { ThreadId(UUID.fromString(it)) },
                     intent = rs.getString("intent"),
                     closedAt = rs.getObject("closed_at")?.let { decodeInstant(it as Long) },
-                    page = page(rs.getString("page_kind"), rs.getString("page_title")),
                 )
             }
             .optional()
@@ -69,16 +67,13 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
     override fun open(session: Session): SessionId {
         jdbcClient.sql(
             """
-            INSERT INTO sessions (id, opened_at, client_group_ref, page_kind, page_title)
-            VALUES (:id, :openedAt, :clientGroupRef, :pageKind, :pageTitle)
+            INSERT INTO sessions (id, opened_at, client_group_ref) VALUES (:id, :openedAt, :clientGroupRef)
             ON CONFLICT (client_group_ref) DO NOTHING
             """.trimIndent(),
         )
             .param("id", session.id.value)
             .param("openedAt", encodeInstant(session.openedAt))
             .param("clientGroupRef", session.clientGroupRef?.value)
-            .param("pageKind", session.page?.let(::pageKind))
-            .param("pageTitle", (session.page as? Page.Audit)?.title)
             .update()
 
         val ref = session.clientGroupRef ?: return session.id
@@ -135,18 +130,6 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
         jdbcClient.sql("DELETE FROM pending_extractions WHERE reply_id = :replyId")
             .param("replyId", replyId.value.toString())
             .update()
-    }
-
-    private fun pageKind(page: Page): String = when (page) {
-        Page.Notebook -> "NOTEBOOK"
-        is Page.Audit -> "AUDIT"
-    }
-
-    private fun page(kind: String?, title: String?): Page? = when (kind) {
-        null -> null
-        "NOTEBOOK" -> Page.Notebook
-        "AUDIT" -> Page.Audit(checkNotNull(title) { "An Audit page without a title" })
-        else -> error("Unknown page kind: $kind")
     }
 
     private fun role(message: Message): String = when (message) {

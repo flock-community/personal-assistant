@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
-import { BackendRejected, Unreachable, type AuditPage, type Page, type SessionId } from "../capture/port";
+import { BackendRejected, Unreachable, type AuditPage, type SessionId } from "../capture/port";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
 import { Header, type BackendStatus } from "./Header";
@@ -85,7 +85,6 @@ export function App() {
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
-  const [auditTitle, setAuditTitle] = useState<string | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
@@ -270,54 +269,26 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** The page on screen instead of the transcript, if any. */
-  function openPage(): Page | undefined {
-    if (audit !== undefined) return { kind: "audit", title: auditTitle ?? audit[0].title };
-    if (notebook !== undefined) return { kind: "notebook" };
-    return undefined;
-  }
-
-  /**
-   * Resolves true once the capture is in the buffer; false leaves the text with the user.
-   * Sent from the Notebook or the Audit, it starts a new Session whose replies are given that page.
-   * The Session on screen stays open, and its pending captures still reach it.
-   */
+  /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
   async function onCapture(text: string): Promise<boolean> {
     if (!askedToPersist.current) {
       askedToPersist.current = true;
       void persistenceState(navigator.storage).then(setPersistence);
     }
 
-    const page = openPage();
-    const sessionId = page ? undefined : sessionIdRef.current;
-    const groupRef = page ? crypto.randomUUID() : clientGroupRef.current;
     let capture;
     try {
       const buffer = await bufferReady;
       capture = await buffer.capture(text, {
         now: () => new Date().toISOString(),
-        sessionId,
-        clientGroupRef: sessionId ? undefined : groupRef,
-        page,
+        sessionId: sessionIdRef.current,
+        clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
       });
     } catch (error) {
       if (error instanceof BufferFull) setBufferFull(true);
       return false;
     }
     setBufferFull(false);
-
-    if (page) {
-      stopPolling();
-      // A late answer to the cold open's openSession must not claim the new Session.
-      openCount.current++;
-      sessionIdRef.current = undefined;
-      clientGroupRef.current = groupRef;
-      setMessages([]);
-      setThread(undefined);
-      setNotebook(undefined);
-      setAudit(undefined);
-      setViewError(undefined);
-    }
 
     // Sending brings the transcript back to the bottom, even from far up,
     // so the new utterance and the reply choreography under it are in view.
@@ -424,6 +395,8 @@ export function App() {
   // latency, or by pendingCount; composerHasText is emptiness, not content.
   const sessionHasUtterances = messages.length > 0;
   const isColdOpen = !sessionHasUtterances;
+  // The composer sits at mid-height only on the cold open itself, not under the Notebook or Audit.
+  const composerCentred = isColdOpen && !pageOpen;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
   const firstMessage = messages[0];
@@ -451,8 +424,8 @@ export function App() {
     if (!dock) return;
     const top = dock.getBoundingClientRect().top;
     const last = dockLast.current;
-    dockLast.current = { top, coldOpen: isColdOpen };
-    if (!last || last.coldOpen === isColdOpen || last.top === top) return;
+    dockLast.current = { top, coldOpen: composerCentred };
+    if (!last || last.coldOpen === composerCentred || last.top === top) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     dock.animate([{ transform: `translateY(${last.top - top}px)` }, { transform: "none" }], {
       duration: 300,
@@ -494,7 +467,7 @@ export function App() {
         sessionsOpen={sessionsOpen}
         onToggleSessions={() => setSessionsOpen((open) => !open)}
       />
-      <div className={`relative flex min-h-0 ${isColdOpen ? "flex-auto" : "flex-1"}`}>
+      <div className={`relative flex min-h-0 ${composerCentred ? "flex-auto" : "flex-1"}`}>
         {sessionsPanel(`hidden w-64 flex-none md:flex ${family === "terminal" ? "border-r border-line" : ""}`)}
         {family === "mykonos" &&
           (isColdOpen ? (
@@ -532,7 +505,7 @@ export function App() {
           className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
           {audit !== undefined ? (
-            <AuditView pages={audit} onOpen={setAuditTitle} />
+            <AuditView pages={audit} />
           ) : notebook !== undefined ? (
             <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
               <div className="leading-relaxed break-words text-ink">
@@ -584,7 +557,10 @@ export function App() {
             </p>
           )}
         </div>
-        <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+        {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
+        <div hidden={pageOpen}>
+          <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+        </div>
       </div>
       {/*
         At the cold open this spacer holds the composer at mid-height, under
@@ -597,7 +573,7 @@ export function App() {
       */}
       <div
         aria-hidden="true"
-        className={`min-h-0 grow-0 ${isColdOpen ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"} ${
+        className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"} ${
           family === "mykonos" ? "bg-crust" : ""
         }`}
       />

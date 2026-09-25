@@ -13,13 +13,6 @@ value class SessionId(val value: String) {
 @JvmInline
 value class ClientGroupRef(val value: String)
 
-/** A page the user reads outside a Session. */
-sealed interface Page {
-    data object Notebook : Page
-
-    data class Audit(val title: String) : Page
-}
-
 data class Session(
     val id: SessionId,
     val openedAt: Instant,
@@ -29,8 +22,6 @@ data class Session(
     // What the user wants now, as the last extraction pass stated it (ADR 0012 session state).
     val intent: String? = null,
     val closedAt: Instant? = null,
-    // The page the user sent the first batch from. Its replies are given the page (docs/spec/context-assembly.md).
-    val page: Page? = null,
 ) {
     val isClosed get() = closedAt != null
 

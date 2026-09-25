@@ -43,8 +43,6 @@ context:
   preferences: 800
   thread: 800
   recalled: 1200
-  # The page a Session was started from (the Notebook or an Audit page). A Session without one reserves nothing.
-  page: 1500
   session-state: 800
   min-turns: 8
   drop-block: 8

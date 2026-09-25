@@ -130,30 +130,23 @@ test("holds the reply until the cat is back in its medallion", async ({ page }) 
   await expect(stage).toHaveCount(0);
 });
 
-for (const [name, opened] of [
-  ["Notebook", { kind: "NOTEBOOK" }],
-  ["Audit", { kind: "AUDIT", title: "Index" }],
-] as const) {
-  test(`a message sent from the ${name} starts a new session that is given the page`, async ({ page }) => {
+for (const name of ["Notebook", "Audit"] as const) {
+  test(`the ${name} has no composer, and a draft is still there after it closes`, async ({ page }) => {
     await page.goto("/");
-    await send(page, "in the first session");
-    await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
-
-    await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name }).click();
+    const composer = page.getByPlaceholder("Say the thing");
+    await composer.fill("a draft");
+    const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name });
+    await toggle.click();
     await expect(page.getByRole("article", { name })).toBeVisible();
-    const posted = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/messages"));
-    await send(page, "about this page");
-    const body = (await posted).postDataJSON();
+    await expect(composer).toBeHidden();
+    await expect(page.getByRole("button", { name: "Send" })).toBeHidden();
 
-    expect(body.sessionId).toBeUndefined();
-    expect(body.clientGroupRef).toBeDefined();
-    expect(body.page).toEqual(opened);
-    await expect(page.getByRole("article", { name })).toHaveCount(0);
-    await expect(page.getByText("about this page")).toBeVisible();
-    await expect(page.getByText("in the first session")).toHaveCount(0);
+    await toggle.click();
+    await expect(composer).toBeVisible();
+    await expect(composer).toHaveValue("a draft");
   });
 
-  test(`the current session in the Sessions view leaves the ${name}, and the next message goes to it without the page`, async ({ page }) => {
+  test(`the current session in the Sessions view leaves the ${name}, and the next message goes to it`, async ({ page }) => {
     await page.goto("/");
     await send(page, "in this session");
     await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
@@ -169,11 +162,10 @@ for (const [name, opened] of [
     await send(page, "still this session");
     const body = (await posted).postDataJSON();
     expect(body.sessionId).toBeDefined();
-    expect(body.page).toBeUndefined();
     await expect(page.getByText("in this session")).toBeVisible();
   });
 
-  test(`after Close session, the New session entry leaves the ${name}, and the next message starts a new session without the page`, async ({ page }) => {
+  test(`after Close session, the New session entry leaves the ${name}, and the next message starts a new session`, async ({ page }) => {
     await page.goto("/");
     await send(page, "in the closed session");
     await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
@@ -191,7 +183,6 @@ for (const [name, opened] of [
     const body = (await posted).postDataJSON();
     expect(body.sessionId).toBeUndefined();
     expect(body.clientGroupRef).toBeDefined();
-    expect(body.page).toBeUndefined();
     await expect(page.getByText("a fresh start")).toBeVisible();
     await expect(page.getByText("in the closed session")).toHaveCount(0);
   });
