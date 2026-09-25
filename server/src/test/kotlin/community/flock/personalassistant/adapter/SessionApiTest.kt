@@ -141,7 +141,7 @@ class SessionApiTest : FunSpec() {
             post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:01:00Z", "Push back hard")))
 
             awaitMessages(sessionId, 5)
-            replyRequests().single { it.lastContent().endsWith("Push back hard") }.lastContent() shouldBe
+            replyRequests().single { it.lastContent().endsWith("Push back hard") }.lastContent().afterTime() shouldBe
                 "Session state:\nIntent: Talk it through\n" +
                 "Statements you recorded in this session:\n- Julius is his name.\n- Julius speaks Dutch.\n\nPush back hard"
         }
