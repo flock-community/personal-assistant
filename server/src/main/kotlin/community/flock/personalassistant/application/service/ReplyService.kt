@@ -358,14 +358,16 @@ class ReplyService(
 
     /**
      * Current Facts of any Thread that match the user's words in the batch and in part 5, best match first.
-     * The assistant's replies are not searched. Facts from the batch itself are not earlier Facts, and parts 2 and 3 already show the [shown] Facts.
+     * The assistant's replies are not searched. Facts from the batch and from part 5 are left out, because the model reads
+     * their Messages verbatim (ADR 0015), and parts 2 and 3 already show the [shown] Facts.
      */
     private fun recall(verbatimTurns: List<Message>, batch: List<UserMessage>, shown: List<Fact>): List<Fact> {
         val batchIds = batch.map { it.id }.toSet()
-        val earlierUserTurns = verbatimTurns.filterIsInstance<UserMessage>().filter { it.id !in batchIds }
-        val query = (earlierUserTurns + batch).joinToString("\n") { it.text }
+        val searched = verbatimTurns.filterIsInstance<UserMessage>().filter { it.id !in batchIds } + batch
+        val query = searched.joinToString("\n") { it.text }
+        val readVerbatim = searched.map { it.id }.toSet()
         val shownIds = shown.map { it.id }.toSet()
         return facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore)
-            .filter { it.messageId !in batchIds && it.id !in shownIds }
+            .filter { it.messageId !in readVerbatim && it.id !in shownIds }
     }
 }
