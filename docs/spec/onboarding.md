@@ -39,14 +39,14 @@ A product with more than one user decides per user whether to offer the control.
 | Patterns | Never asked. Patterns are only inferred |
 | Lexicon | Not asked. It grows per Thread over time |
 
-The asked items are the **must-haves**. While one is missing, it is an open question in session state (ADR 0012).
+The asked items are the **must-haves**. The model decides from the conversation whether they are covered. The open questions in session state (ADR 0012) do not track them.
 
 ## Flow
 
 1. **Opening Message.** Fixed text, shown as the first assistant Message. No model writes it.
 2. **The user replies.** The opening invites a long, dictated answer.
 3. **Conversation.** The model takes over, with the Onboarding instructions added to the System Framing. Each reply restates what the user said, then either asks the user to say more about it or moves to a missing must-have.
-4. **Read-back.** When the must-haves are covered, the assistant lists the Statements it extracted and asks the user to correct anything it got wrong. In each Onboarding reply, part 6 carries the current Statements from the Session's Messages (`context-assembly.md`). The model decides when the must-haves are covered. The list is one batch behind: Extraction of the latest Message runs after the reply (ADR 0015).
+4. **Read-back.** When the must-haves are covered, the assistant lists the Statements it extracted and asks the user to correct anything it got wrong. In each Onboarding reply, part 6 carries the current Statements from the Session's Messages (`context-assembly.md`). The model decides when the must-haves are covered. The list does not include Statements from the latest Message. Extraction of that Message runs after the reply (ADR 0015).
 5. **Close.** The assistant suggests stopping. The user closes the Session (ADR 0011).
 
 **Length.** Soft target: about 8 user Messages or 15 minutes. After that the assistant opens no new topics, but it follows the user if the user continues. Both numbers are configuration values (`onboarding.user-messages`, `onboarding.minutes`), filled into the instructions with the Session's start time.

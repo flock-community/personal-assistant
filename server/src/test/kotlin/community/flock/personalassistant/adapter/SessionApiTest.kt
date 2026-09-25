@@ -221,9 +221,9 @@ class SessionApiTest : FunSpec() {
             replyRequests().last().lastContent().afterTime() shouldBe "Back to the move"
         }
 
-        test("the session state a reply sees is the one the previous Extraction wrote") {
+        test("the session state a reply sees is the one the previous Extraction wrote, without Statements outside Onboarding") {
             val thread = "State ${UUID.randomUUID()}"
-            extractions["Plan the week"] = extraction(thread, emptyList())
+            extractions["Plan the week"] = extraction(thread, listOf("Quokka rota agreed."))
             val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:00Z", "Plan the week"))).body())["sessionId"].asString()
             awaitThread(a, thread)
 

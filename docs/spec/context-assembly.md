@@ -102,14 +102,15 @@ Decisions and open questions are sentences Extraction writes. Each Extraction re
 previous one.
 
 In Onboarding, part 6 also lists the current Statements extracted from the Session's Messages, for the Read-back
-(`onboarding.md`). The backend reads them from the store for each reply and does not store them in session state.
+(`onboarding.md`). The backend reads them from the store for each reply. Extraction does not write them.
 
 ### Cap
 
 Constraints must not be dropped silently, so part 6 does not cut them at its cap:
 
-- The intent, the language, the constraints, the constraints the user took back and the Onboarding Statements are always
-  in part 6, also when they pass the cap. A Statement left out of the Read-back cannot be corrected.
+- The intent, the language, the constraints and the constraints the user took back are always in part 6, also when they
+  pass the cap.
+- The Onboarding Statements are also always in part 6. A Statement left out of the Read-back cannot be corrected.
 - Decisions, then open questions, fill what the cap leaves, in order. The first line that does not fit ends part 6.
 - When the lines that are always present pass the cap, part 5 gives up the excess (see Window and budgets). The start
   of part 5 then moves for that turn, and the cached prefix is lost from that point.
