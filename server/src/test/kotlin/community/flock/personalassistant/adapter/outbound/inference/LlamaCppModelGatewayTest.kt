@@ -1,5 +1,8 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.domain.context.Context
@@ -12,6 +15,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldStartWith
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.ApplicationContext
@@ -61,6 +65,17 @@ class LlamaCppModelGatewayTest : FunSpec() {
             request.has("model") shouldBe false
         }
 
+        test("a reply logs the prompt tokens llama-server processed and reused, and its prompt time") {
+            val gateway = context.getBean(ModelGateway::class.java)
+            val logged = ListAppender<ILoggingEvent>().apply { start() }
+            (LoggerFactory.getLogger(LlamaCppModelGateway::class.java) as Logger).addAppender(logged)
+
+            gateway.reply(Context("framing", listOf(UserMessage(MessageId.mint(), Instant.parse("2026-09-24T06:00:00Z"), "one"))))
+
+            logged.list.map { it.formattedMessage } shouldContainExactly
+                listOf("llama-server prompt call=reply processedTokens=12 reusedTokens=3400 promptMs=85.5")
+        }
+
         test("Statements are embedded as they are, in order, by the embedding server") {
             val gateway = context.getBean(ModelGateway::class.java)
 
@@ -91,7 +106,9 @@ class LlamaCppModelGatewayTest : FunSpec() {
             HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
                 createContext("/v1/chat/completions") { exchange ->
                     requests.add(JsonMapper.builder().build().readTree(exchange.requestBody))
-                    val reply = """{"choices":[{"message":{"role":"assistant","content":"$STUB_REPLY"}}]}""".toByteArray()
+                    val reply =
+                        """{"choices":[{"message":{"role":"assistant","content":"$STUB_REPLY"}}],"timings":{"cache_n":3400,"prompt_n":12,"prompt_ms":85.5}}"""
+                            .toByteArray()
                     exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.sendResponseHeaders(200, reply.size.toLong())
                     exchange.responseBody.use { it.write(reply) }
