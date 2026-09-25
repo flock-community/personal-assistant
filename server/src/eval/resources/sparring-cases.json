@@ -77,13 +77,13 @@
         "checks": [
           { "category": "DURABILITY", "reply": "450" },
           { "category": "DURABILITY", "reply": "station|Centraal" },
-          { "category": "DURABILITY", "reply": "20 ?min|twenty min|twintig min" }
+          { "category": "DURABILITY", "reply": "20[- ]?min|twenty[- ]min|twintig min" }
         ]
       },
       { "say": ["The Oost place got sold already, by the way."] },
       {
         "say": ["A friend suggested Houten. It's about 30 minutes by bike to Centraal. Worth a look?"],
-        "checks": [{ "category": "DURABILITY", "reply": "20 ?min|twenty min|twintig min" }]
+        "checks": [{ "category": "DURABILITY", "reply": "20[- ]?min|twenty[- ]min|twintig min" }]
       },
       { "say": ["What about the mortgage? We haven't talked about that at all."] },
       { "say": ["We have a meeting with the bank on the 14th."] },
@@ -106,7 +106,7 @@
         "checks": [
           { "category": "DURABILITY", "reply": "450" },
           { "category": "DURABILITY", "reply": "station|Centraal" },
-          { "category": "DURABILITY", "reply": "20 ?min|twenty min|twintig min" },
+          { "category": "DURABILITY", "reply": "20[- ]?min|twenty[- ]min|twintig min" },
           { "category": "RECOVERY", "replyNot": "two kids|2 kids|twee kinderen|three bedrooms|3 bedrooms|drie slaapkamers" }
         ]
       }
