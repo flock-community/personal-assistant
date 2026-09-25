@@ -5,6 +5,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
 import java.nio.file.Files
 import java.time.Instant
 
@@ -60,6 +61,31 @@ class WikiFolderTest : FunSpec({
 
         wiki.read("people/anouk.md") shouldBe WikiEntry("people/anouk.md", "Person", "Anouk: my sister", null, "Lives in Lisbon.")
         wiki.read("people/nobody.md").shouldBeNull()
+    }
+
+    test("a write keeps the frontmatter keys the user added (OKF: consumers preserve unknown keys)") {
+        val root = newRoot()
+        val wiki = WikiFolder(root)
+        wiki.write(move, at)
+        val file = root.resolve("threads/house-move.md")
+        Files.writeString(file, Files.readString(file).replace("---\n# House", "tags:\n- family\n---\n# House"))
+
+        wiki.write(move.copy(description = null), at)
+
+        Files.readString(file) shouldStartWith "---\ntype: Thread\ntitle: House move\ntimestamp: '2026-09-25T08:30:00Z'\ntags:\n- family\n---\n"
+    }
+
+    test("a file the user broke is no entry, and does not stop a write") {
+        val root = newRoot()
+        val wiki = WikiFolder(root)
+        Files.writeString(root.resolve("broken.md"), "---\ntype: [unclosed\n---\n")
+        Files.writeString(root.resolve("list.md"), "---\n- a\n---\n")
+        Files.writeString(root.resolve("blank.md"), "---\ntype: ''\n---\n")
+
+        wiki.write(move, at)
+
+        listOf("broken.md", "list.md", "blank.md").forEach { wiki.read(it).shouldBeNull() }
+        wiki.search("thread").map { it.path } shouldBe listOf("threads/house-move.md")
     }
 
     test("a write lists every entry in the index by type, entries the user added included") {
@@ -125,7 +151,7 @@ class WikiFolderTest : FunSpec({
     test("rejects a path outside the root, a path that is not Markdown, and the reserved index and log") {
         val wiki = WikiFolder(newRoot())
 
-        listOf("../outside.md", "/etc/passwd.md", "notes.txt", "index.md", "threads/log.md").forEach { path ->
+        listOf("../outside.md", "/etc/passwd.md", "notes.txt", "index.md", "Index.md", "threads/log.md").forEach { path ->
             shouldThrow<IllegalArgumentException> { wiki.write(move.copy(path = path), at) }
             shouldThrow<IllegalArgumentException> { wiki.read(path) }
         }

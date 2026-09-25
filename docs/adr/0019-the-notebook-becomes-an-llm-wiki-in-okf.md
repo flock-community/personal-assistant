@@ -12,17 +12,17 @@
 
 ## Decision
 
-The assistant keeps a wiki: a folder of OKF concept documents that Obsidian opens as a vault. The configuration key `wiki.root` names the folder. The folder can be an existing vault. The backend creates the folder when it does not exist. The wiki replaces the Notebook and the Audit Export.
+The assistant keeps a Wiki: a folder of OKF concept documents that Obsidian opens as a vault. The configuration key `wiki.root` names the folder. The folder can be an existing vault. The backend creates the folder when it does not exist. The Wiki replaces the Notebook and the Audit Export.
 
 ## Why
 
-- The user can read and edit the wiki with any Markdown editor, and with Obsidian in particular.
+- The user can read and edit the Wiki with any Markdown editor, and with Obsidian in particular.
 - OKF is an open format. Other agents can read the same folder.
 - The index gives a search that reads one file. The search does not read each page.
 
 ## Rules
 
-- **Write.** A write replaces the file, rebuilds `index.md` from the frontmatter of all pages, and adds one line to `log.md`.
+- **Write.** A write replaces the file and keeps the frontmatter keys that the user added. It rebuilds `index.md` from the frontmatter of all pages, and adds one line to `log.md`.
 - **Read.** A file without a `type` in its frontmatter is not an entry.
 - **Search.** A search matches every word of the query against the type, title and description in `index.md`.
 - **Paths.** A path must stay under the root, end in `.md`, and must not be `index.md` or `log.md`.
@@ -32,12 +32,12 @@ The assistant keeps a wiki: a folder of OKF concept documents that Obsidian open
 
 - **Keep ADR 0008.** Rejected. The user cannot edit a projection.
 - **Obsidian-only format with `[[wikilinks]]`.** Rejected. Other tools do not read wikilinks. OKF links are standard Markdown links, and Obsidian reads them.
-- **Search in a SQLite full-text index.** Rejected for now. The index file is enough at the size of one user's wiki.
+- **Search in a SQLite full-text index.** Rejected for now. The index file is enough at the size of one user's Wiki.
 
 ## Consequences
 
 - This ADR supersedes ADR 0008 when the Notebook and the Audit Export are removed.
-- Until then, both exist. The wiki has an adapter and configuration, and no Fact reaches it yet.
+- Until then, both exist. The Wiki has an adapter and configuration, and no Fact reaches the Wiki yet.
 - A page that the user adds by hand appears in `index.md` after the next write.
-- The wiki is a second place that holds Personal Data. The Erase rule above must hold before Facts reach the wiki.
+- The Wiki is a second place that holds Personal Data. The Erase rule above must hold before Facts reach the Wiki.
 - A user edit to an entry that the backend derives from Facts is lost at the next write of that entry. Open this decision again when edits must flow back into Recall.

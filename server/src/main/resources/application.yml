@@ -24,7 +24,7 @@ onboarding:
   user-messages: 8
   minutes: 15
 
-# The LLM wiki (ADR 0019): a folder of OKF Markdown files, opened in Obsidian. Point it at an existing vault to link it.
+# The Wiki (ADR 0019): a folder of OKF Markdown files that Obsidian opens. root can name an existing vault. A missing folder is created.
 wiki:
   root: ${user.home}/personal-assistant-wiki
 
