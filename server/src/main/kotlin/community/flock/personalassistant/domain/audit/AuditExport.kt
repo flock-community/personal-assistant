@@ -9,6 +9,7 @@ import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
+import community.flock.personalassistant.domain.model.ThreadSummary
 import community.flock.personalassistant.domain.model.UserMessage
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -22,7 +23,7 @@ data class AuditPage(
 
 /**
  * The Audit Export: every Session, Thread and Subject as linked Markdown pages, rendered by templates on read.
- * It hides nothing, so inferred and superseded Facts render. The first page is the index.
+ * It hides nothing, so inferred and superseded Facts and the Thread summaries render. The first page is the index.
  */
 object AuditExport {
     private val DAY = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC)
@@ -33,8 +34,9 @@ object AuditExport {
         sessions: List<Session>,
         facts: List<Fact>,
         threads: Map<ThreadId, Thread>,
+        summaries: Map<ThreadId, ThreadSummary>,
     ): List<AuditPage> {
-        val pages = Pages(sessions.sortedBy { it.openedAt }, facts.sortedBy { it.validFrom }, threads)
+        val pages = Pages(sessions.sortedBy { it.openedAt }, facts.sortedBy { it.validFrom }, threads, summaries)
         return listOf(pages.index()) +
             pages.sessions.map { pages.sessionPage(it) } +
             pages.threads.map { pages.threadPage(it) } +
@@ -45,6 +47,7 @@ object AuditExport {
         val sessions: List<Session>,
         val facts: List<Fact>,
         private val threadById: Map<ThreadId, Thread>,
+        private val summaries: Map<ThreadId, ThreadSummary>,
     ) {
         val threads = threadById.values.sortedBy { it.name.lowercase() }
         val subjects = listOf(Subject.User) + facts.map { it.subject }.filterIsInstance<Subject.Relation>().distinct()
@@ -85,8 +88,16 @@ object AuditExport {
 
         fun threadPage(thread: Thread) =
             page(title(thread), "Threads/${title(thread)}.md") {
+                append("## Thread summary\n\n")
+                val summary = summaries[thread.id]
+                if (summary == null) {
+                    append("None.\n")
+                } else {
+                    append("${quote(summary.text)}\n\n")
+                    factList("Made from:", "Made from no Facts.", facts.filter { it.id in summary.madeFrom })
+                }
                 val (current, superseded) = facts.filter { it.threadId == thread.id }.partition { it.validTo == null }
-                append("## Current Facts\n\n")
+                append("\n## Current Facts\n\n")
                 factLines(current)
                 append("\n## Superseded Facts\n\n")
                 factLines(superseded)

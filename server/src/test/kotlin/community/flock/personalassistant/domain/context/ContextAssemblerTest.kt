@@ -110,6 +110,38 @@ class ContextAssemblerTest : FunSpec({
                 """.trimIndent()
         }
 
+        test("part 3 shows the current Thread's summary after its Lexicon, and each other matching Thread's summary under its name") {
+            val (move, job) = thread("Move") to thread("Job")
+            val summaries = mapOf(move.id to "We move in March.\nIn Utrecht.", job.id to "New job in May.")
+
+            assemble(framing = "F", threads = MatchingThreads(move, listOf(fact("Spot", "2026-07-01")), listOf(job), summaries), budget = budget().copy(thread = 300)).system shouldBe
+                """
+                F
+
+                The thread of this conversation:
+                - Move
+
+                Lexicon of Move, one term per line (date · provenance · statement):
+                2026-07-01 · asserted · Spot
+
+                Summary of Move:
+                We move in March.
+                In Utrecht.
+
+                Other threads that match this conversation:
+                - Job
+                  New job in May.
+                """.trimIndent()
+        }
+
+        test("the current Thread's summary gives way before its Lexicon") {
+            // The name and the Lexicon are 137; the summary block does not fit in 157.
+            val move = thread("Move")
+
+            assemble(framing = "F", threads = MatchingThreads(move, listOf(fact("Spot", "2026-07-01")), emptyList(), mapOf(move.id to "x".repeat(30))), budget = budget().copy(thread = 157))
+                .system shouldBe "F\n\nThe thread of this conversation:\n- Move\n\nLexicon of Move, one term per line (date · provenance · statement):\n2026-07-01 · asserted · Spot"
+        }
+
         test("a list part keeps records in order until its cap is reached") {
             // The header is 69, each record line is 1 + 26 = 27; cap 100 holds the header and one record.
             val system =

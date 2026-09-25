@@ -2,9 +2,11 @@ package community.flock.personalassistant.application.service
 
 import community.flock.personalassistant.application.port.inbound.SendMessagesCommand
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
+import community.flock.personalassistant.application.port.outbound.Consolidation
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
+import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
@@ -25,6 +27,8 @@ class SessionService(
     private val replyService: ReplyService,
     private val facts: FactStore,
     private val threads: ThreadStore,
+    private val consolidation: Consolidation,
+    private val summaries: ThreadSummaryStore,
 ) {
     fun get(id: SessionId): Session? = sessions.find(id)
 
@@ -59,8 +63,13 @@ class SessionService(
         return SendMessagesResult.Accepted(sessionId, command.messages.map { it.id })
     }
 
-    /** ADR 0011: only the user closes a Session. Closing twice keeps the first close time. */
-    fun close(id: SessionId): Session? = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now().truncatedTo(ChronoUnit.MICROS)) }
+    /** ADR 0011: only the user closes a Session. Closing twice keeps the first close time and consolidates once. */
+    fun close(id: SessionId): Session? {
+        val wasOpen = sessions.find(id)?.isClosed == false
+        val closed = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now().truncatedTo(ChronoUnit.MICROS)) } ?: return null
+        if (wasOpen) consolidation.consolidate(closed)
+        return closed
+    }
 
     fun notebook(): String {
         val all = sessions.all()
@@ -71,11 +80,12 @@ class SessionService(
         )
     }
 
-    /** The Audit Export: every Session, Thread and Subject as linked pages, inferred and superseded Facts included. */
+    /** The Audit Export: every Session, Thread and Subject as linked pages, inferred and superseded Facts and Thread summaries included. */
     fun audit(): List<AuditPage> {
         val all = sessions.all()
         val stored = facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } })
-        return AuditExport.render(all, stored, threads.all().associateBy { it.id })
+        val allThreads = threads.all()
+        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId })
             .also { log.debug("rendered audit export pages={} sessions={} facts={}", it.size, all.size, stored.size) }
     }
 

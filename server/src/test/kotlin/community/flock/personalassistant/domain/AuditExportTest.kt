@@ -13,11 +13,13 @@ import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
+import community.flock.personalassistant.domain.model.ThreadSummary
 import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
 import java.time.Instant
 import java.util.UUID
 
@@ -41,7 +43,9 @@ class AuditExportTest : FunSpec({
         )
     val second = Session(SessionId(uuid("bbbb0000").toString()), at(23), null, listOf(april, aprilReply), move.id)
 
-    fun render() = AuditExport.render(listOf(second, first), listOf(marchFact, aprilFact, dreadFact), mapOf(move.id to move))
+    val summary = ThreadSummary(move.id, "The move is planned for April.\nThe user dreads it.", listOf(dreadFact.id, aprilFact.id))
+
+    fun render() = AuditExport.render(listOf(second, first), listOf(marchFact, aprilFact, dreadFact), mapOf(move.id to move), mapOf(move.id to summary))
 
     fun List<AuditPage>.page(title: String) = single { it.title == title }
 
@@ -140,10 +144,20 @@ class AuditExportTest : FunSpec({
             """.trimIndent()
     }
 
-    test("a Thread page lists current Facts, then superseded Facts, then the Sessions that used it") {
+    test("a Thread page shows its Thread summary and the Facts it was made from, then current Facts, superseded Facts and the Sessions that used it") {
         render().page("Thread House move 7a7a").markdown shouldBe
             """
             # Thread House move 7a7a
+
+            ## Thread summary
+
+            > The move is planned for April.
+            > The user dreads it.
+
+            Made from:
+
+            - 2026-09-23 08:00 – current · asserted · The move is planned for April. · [[Session 2026-09-23 bbbb#User · 33333333]] · [[Thread House move 7a7a]]
+            - 2026-09-23 08:00 – current · **inferred** · The user dreads the move. · [[Session 2026-09-23 bbbb#User · 33333333]] · [[Thread House move 7a7a]]
 
             ## Current Facts
 
@@ -160,6 +174,11 @@ class AuditExportTest : FunSpec({
             - [[Session 2026-09-23 bbbb]]
 
             """.trimIndent()
+    }
+
+    test("a Thread page without a Thread summary says so") {
+        AuditExport.render(listOf(second, first), listOf(marchFact, aprilFact, dreadFact), mapOf(move.id to move), emptyMap())
+            .page("Thread House move 7a7a").markdown shouldStartWith "# Thread House move 7a7a\n\n## Thread summary\n\nNone.\n\n## Current Facts"
     }
 
     test("the user's page lists every Fact about the user by Thread, inferred and superseded ones included") {
@@ -192,7 +211,7 @@ class AuditExportTest : FunSpec({
         val relation = RelationId(uuid("5e5e0000"))
         val sister = Fact(FactId.mint(), "My sister lives in Utrecht.", Subject.Relation(relation), Provenance.ASSERTED, at(16), null, null, march.id, null)
 
-        val pages = AuditExport.render(listOf(first), listOf(sister), emptyMap())
+        val pages = AuditExport.render(listOf(first), listOf(sister), emptyMap(), emptyMap())
 
         pages.page("Relation 5e5e").markdown shouldBe
             """

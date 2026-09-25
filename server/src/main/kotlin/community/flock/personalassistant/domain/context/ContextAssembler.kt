@@ -3,6 +3,7 @@ package community.flock.personalassistant.domain.context
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.Thread
+import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -39,9 +40,15 @@ data class Budget(
 
 /**
  * Part 3 (ADR 0015): the Thread of the Session's last Extraction and its [lexicon], and the [others] that hold recalled
- * Facts, best match first. Under the cap the others give way first, then the Lexicon.
+ * Facts, best match first, each with its Thread summary when Consolidation wrote one. Under the cap the others give way
+ * first, then the summary of the current Thread, then the Lexicon.
  */
-data class MatchingThreads(val current: Thread?, val lexicon: List<Fact>, val others: List<Thread>)
+data class MatchingThreads(
+    val current: Thread?,
+    val lexicon: List<Fact>,
+    val others: List<Thread>,
+    val summaries: Map<ThreadId, String> = emptyMap(),
+)
 
 data class SessionState(
     val intent: String?,
@@ -126,11 +133,14 @@ object ContextAssembler {
 
     /** The blocks share the cap: their lines are kept in order until the first line that does not fit. A block without lines is left out. */
     private fun render(threads: MatchingThreads, cap: Int, tokens: TokenCounter): String? {
+        // A summary is a line of its own under the Thread's name, so a summary over the cap leaves the name.
+        fun entry(thread: Thread) = listOf("- ${thread.name}") + listOfNotNull(threads.summaries[thread.id]?.let { "  " + it.replace("\n", "\n  ") })
         val blocks =
             listOfNotNull(
                 threads.current?.let { "The thread of this conversation:" to listOf("- ${it.name}") },
                 threads.current?.let { "Lexicon of ${it.name}, one term per line (date · provenance · statement):" to threads.lexicon.map(::record) },
-                (if (threads.current == null) "Threads that match this conversation:" else "Other threads that match this conversation:") to threads.others.map { "- ${it.name}" },
+                threads.current?.let { "Summary of ${it.name}:" to listOfNotNull(threads.summaries[it.id]) },
+                (if (threads.current == null) "Threads that match this conversation:" else "Other threads that match this conversation:") to threads.others.flatMap(::entry),
             )
         var text = ""
         for ((header, lines) in blocks) {
