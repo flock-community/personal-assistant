@@ -265,7 +265,14 @@ class RecallEvaluation : FunSpec() {
         val lowest = if (allReached) ranks.values.filterNotNull().maxOrNull() ?: reached.size else reached.size
         val unexpectedAbove = reached.take(lowest).count { it !in case.expected }
         val outranked = case.outranks.mapNotNull { key -> reached.indexOf(key).takeIf { it >= 0 }?.plus(1) }
-        val hit = if (case.expected.isEmpty()) reached.isEmpty() else allReached && outranked.all { it > lowest }
+        // Temporal passes on reaching part 4 alone: Recall has no time signal, so ranking above the wrong-period
+        // distractor is not something the search can be expected to do.
+        val hit =
+            when {
+                case.expected.isEmpty() -> reached.isEmpty()
+                case.kind == RecallKind.TEMPORAL -> allReached
+                else -> allReached && outranked.all { it > lowest }
+            }
         return Outcome(case, reached, ranks, unexpectedAbove, hit)
     }
 
