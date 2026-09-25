@@ -82,6 +82,20 @@ class SqliteFactStoreTest : FunSpec() {
             store.findCurrentPreferences() shouldBe listOf(newer, older)
         }
 
+        test("the current terms of a thread are its terms not superseded, newest first") {
+            val thread = Thread(ThreadId.mint(), "work ${UUID.randomUUID()}").also(threads::save)
+            val other = Thread(ThreadId.mint(), "choir ${UUID.randomUUID()}").also(threads::save)
+            val older = fact(statement = "A PI is a program increment", threadId = thread.id, part = ModelPart.TERM).also(store::save)
+            val newer = fact(statement = "The PO is the product owner", threadId = thread.id, part = ModelPart.TERM, validFrom = Instant.parse("2026-03-01T00:00:00Z")).also(store::save)
+            val superseded = fact(statement = "A PI is a pull issue", threadId = thread.id, part = ModelPart.TERM).also(store::save)
+            store.save(fact(statement = "A tutti is the whole choir", threadId = other.id, part = ModelPart.TERM))
+            store.save(fact(statement = "Our PI ends on Friday", threadId = thread.id))
+
+            store.supersede(superseded.id, Instant.parse("2026-03-01T00:00:00Z"))
+
+            store.findCurrentTerms(thread.id) shouldBe listOf(newer, older)
+        }
+
         test("embedding search skips facts without embedding") {
             store.save(fact(embedding = null))
 

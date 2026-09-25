@@ -93,6 +93,12 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .query { rs, _ -> rs.toFact() }
             .list()
 
+    override fun findCurrentTerms(threadId: ThreadId): List<Fact> =
+        jdbcClient.sql("SELECT * FROM facts WHERE part = 'TERM' AND thread_id = :threadId AND valid_to IS NULL ORDER BY valid_from DESC")
+            .param("threadId", threadId.value.toString())
+            .query { rs, _ -> rs.toFact() }
+            .list()
+
     override fun findByMessages(messageIds: Collection<MessageId>): List<Fact> {
         if (messageIds.isEmpty()) return emptyList()
         return jdbcClient.sql("SELECT * FROM facts WHERE message_id IN (:messageIds) ORDER BY valid_from")

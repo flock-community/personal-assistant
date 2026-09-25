@@ -7,6 +7,8 @@ import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.Subject
+import community.flock.personalassistant.domain.model.Thread
+import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
@@ -38,6 +40,8 @@ class ContextAssemblerTest : FunSpec({
 
     fun user(text: String) = UserMessage(MessageId.mint(), at, text)
 
+    fun thread(name: String) = Thread(ThreadId.mint(), name)
+
     fun fact(statement: String, day: String = "2026-08-14", provenance: Provenance = Provenance.ASSERTED) =
         Fact(FactId.mint(), statement, Subject.User, provenance, Instant.parse("${day}T09:00:00Z"), null, null, MessageId.mint(), null)
 
@@ -49,11 +53,11 @@ class ContextAssemblerTest : FunSpec({
         current: List<UserMessage> = listOf(user("now")),
         framing: String = "Be direct.",
         preferences: List<Fact> = emptyList(),
-        thread: ActiveThread? = null,
+        threads: MatchingThreads = MatchingThreads(null, emptyList(), emptyList()),
         recalled: List<Fact> = emptyList(),
         sessionState: SessionState? = null,
         budget: Budget = budget(),
-    ) = ContextAssembler.assemble(framing, preferences, thread, recalled, history, sessionState, current, budget, chars)
+    ) = ContextAssembler.assemble(framing, preferences, threads, recalled, history, sessionState, current, budget, chars)
 
     context("the budget") {
         test("a chunk larger than part 7's limit is a configuration error") {
@@ -80,9 +84,9 @@ class ContextAssemblerTest : FunSpec({
                 assemble(
                     framing = "F",
                     preferences = listOf(fact("Tea", "2026-08-14")),
-                    thread = ActiveThread("Move", listOf(fact("Spot", "2026-07-01"))),
+                    threads = MatchingThreads(thread("Move"), listOf(fact("Spot", "2026-07-01")), listOf(thread("Job"))),
                     recalled = listOf(fact("Moving", "2026-06-02", Provenance.INFERRED)),
-                    budget = budget().copy(preferences = 100, thread = 100, recalled = 200),
+                    budget = budget().copy(preferences = 100, thread = 300, recalled = 200),
                 ).system
 
             system shouldBe
@@ -92,8 +96,14 @@ class ContextAssemblerTest : FunSpec({
                 The user's preferences, one per line (date · provenance · statement):
                 2026-08-14 · asserted · Tea
 
-                Active thread: Move
+                The thread of this conversation:
+                - Move
+
+                Lexicon of Move, one term per line (date · provenance · statement):
                 2026-07-01 · asserted · Spot
+
+                Other threads that match this conversation:
+                - Job
 
                 Facts the user stated earlier, one per line (date · provenance · statement):
                 2026-06-02 · inferred · Moving
@@ -110,6 +120,53 @@ class ContextAssemblerTest : FunSpec({
                 ).system
 
             system shouldBe "F\n\nThe user's preferences, one per line (date · provenance · statement):\n2026-08-14 · asserted · aa"
+        }
+    }
+
+    context("part 3 holds the matching Threads and the Lexicon") {
+        test("under the cap, the Thread of the last Extraction stays and its Lexicon gives way") {
+            // "The thread of this conversation:\n- Move" is 39; the Lexicon header and its first record take it to 97.
+            val system =
+                assemble(
+                    framing = "F",
+                    threads = MatchingThreads(thread("Move"), listOf(fact("aa")), emptyList()),
+                    budget = budget().copy(thread = 49),
+                ).system
+
+            system shouldBe "F\n\nThe thread of this conversation:\n- Move"
+        }
+
+        test("the lines are kept in order until the first that does not fit, so the other Threads give way before the Lexicon") {
+            // The current Thread and the first Term are 135. The second Term adds 75 and does not fit the cap of 195;
+            // the other Threads would add only 51, but come after it.
+            val system =
+                assemble(
+                    framing = "F",
+                    threads = MatchingThreads(thread("Move"), listOf(fact("aa"), fact("x".repeat(50))), listOf(thread("Job"))),
+                    budget = budget().copy(thread = 195),
+                ).system
+
+            system shouldBe
+                """
+                F
+
+                The thread of this conversation:
+                - Move
+
+                Lexicon of Move, one term per line (date · provenance · statement):
+                2026-08-14 · asserted · aa
+                """.trimIndent()
+        }
+
+        test("before the first Extraction of a Session, part 3 lists only the Threads of recalled Facts") {
+            val system =
+                assemble(
+                    framing = "F",
+                    threads = MatchingThreads(null, emptyList(), listOf(thread("Job"), thread("Bikes"))),
+                    budget = budget().copy(thread = 100),
+                ).system
+
+            system shouldBe "F\n\nThreads that match this conversation:\n- Job\n- Bikes"
         }
     }
 

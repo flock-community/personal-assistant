@@ -5,10 +5,10 @@ import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
-import community.flock.personalassistant.domain.context.ActiveThread
 import community.flock.personalassistant.domain.context.Budget
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.context.ContextAssembler
+import community.flock.personalassistant.domain.context.MatchingThreads
 import community.flock.personalassistant.domain.context.OnboardingLength
 import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.context.SystemFraming
@@ -65,8 +65,9 @@ class ReplyService(
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens)
         val preferences = facts.findCurrentPreferences()
-        val recalled = recall(verbatimTurns, batch, preferences)
-        val context = assemble(session, history, batch, preferences, recalled, clock.instant())
+        val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
+        val recalled = recall(verbatimTurns, batch, preferences + lexicon)
+        val context = assemble(session, history, batch, preferences, lexicon, recalled, clock.instant())
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
             "contacting model session={} answers={} turns={} recalled={} systemTokens={}",
@@ -94,13 +95,13 @@ class ReplyService(
             Duration.between(started, reply.authoredAt).toMillis(),
         )
         sessions.appendReply(sessionId, reply)
-        extract(session, reply, context, verbatimTurns, preferences, recalled, batch)
+        extract(session, reply, context, verbatimTurns, preferences + lexicon, recalled, batch)
     }
 
     /**
      * ADR 0015, Restart: runs the Extraction of each reply that has none, in the order of the replies, on the
      * conversation the reply had. Context Assembly is pure (ADR 0012), so the stored Messages and the Facts the reply
-     * recalled give the same prompt, apart from Facts erased or changed since. Part 2 holds the Preferences current now.
+     * recalled give the same prompt, apart from Facts erased or changed since. Parts 2 and 3 hold the Preferences and Lexicon current now.
      */
     @EventListener(ApplicationReadyEvent::class)
     fun runPendingExtractions() {
@@ -115,18 +116,19 @@ class ReplyService(
             val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
             val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens)
             val preferences = facts.findCurrentPreferences()
+            val lexicon = asOfReply.threadId?.let(facts::findCurrentTerms).orEmpty()
             val recalled = reply.recalled.mapNotNull(facts::findById)
-            val context = assemble(asOfReply, history, batch, preferences, recalled, reply.authoredAt)
-            extract(asOfReply, reply, context, verbatimTurns, preferences, recalled, batch)
+            val context = assemble(asOfReply, history, batch, preferences, lexicon, recalled, reply.authoredAt)
+            extract(asOfReply, reply, context, verbatimTurns, preferences + lexicon, recalled, batch)
         }
     }
 
-    // Part 3's Lexicon arrives with PER-48; session state beyond the intent with PER-50.
-    private fun assemble(session: Session, history: List<Message>, batch: List<UserMessage>, preferences: List<Fact>, recalled: List<Fact>, now: Instant) =
+    // Session state beyond the intent arrives with PER-50.
+    private fun assemble(session: Session, history: List<Message>, batch: List<UserMessage>, preferences: List<Fact>, lexicon: List<Fact>, recalled: List<Fact>, now: Instant) =
         ContextAssembler.assemble(
             framing = SystemFraming.forSession(session, now, onboardingLength),
             preferences = preferences,
-            thread = session.threadId?.let(threads::find)?.let { ActiveThread(it.name, emptyList()) },
+            threads = matchingThreads(session.threadId, lexicon, recalled),
             recalled = recalled,
             history = history,
             sessionState = session.intent?.let { SessionState(intent = it, language = null, constraints = emptyList(), decisions = emptyList(), openQuestions = emptyList()) },
@@ -146,11 +148,11 @@ class ReplyService(
         reply: AssistantMessage,
         context: Context,
         verbatimTurns: List<Message>,
-        preferences: List<Fact>,
+        shown: List<Fact>,
         recalled: List<Fact>,
         batch: List<UserMessage>,
     ) {
-        val knownFacts = (recalled + preferences + currentFactsOf(verbatimTurns)).distinctBy { it.id }
+        val knownFacts = (recalled + shown + currentFactsOf(verbatimTurns)).distinctBy { it.id }
         val prompt = ExtractionPrompts.build(context, reply.text, batch, threads.all(), session.threadId?.let(threads::find), knownFacts)
         log.debug(
             "extraction turn session={} replyId={} turns={} knownFacts={} recalled={} fromPart5={} instructionTokens={}",
@@ -219,7 +221,13 @@ class ReplyService(
                                 threadId = if (statement.preference) null else thread?.id,
                                 messageId = message.id,
                                 embedding = null,
-                                part = if (statement.preference) ModelPart.PREFERENCE else null,
+                                // A Term binds to a Thread; without one it is an ordinary Fact.
+                                part =
+                                    when {
+                                        statement.preference -> ModelPart.PREFERENCE
+                                        statement.term && thread != null -> ModelPart.TERM
+                                        else -> null
+                                    },
                             ).also(facts::save)
                         }
                     sessions.update(session.id) { it.copy(threadId = thread?.id, intent = answer.intent.ifBlank { it.intent }) }
@@ -245,6 +253,16 @@ class ReplyService(
     private fun currentFactsOf(verbatimTurns: List<Message>): List<Fact> =
         facts.findByMessages(verbatimTurns.filterIsInstance<UserMessage>().map { it.id }).filter { it.validTo == null }
 
+    /** Part 3: the Thread of the Session's last Extraction with its [lexicon], then the Threads of the [recalled] Facts, best match first. */
+    private fun matchingThreads(current: ThreadId?, lexicon: List<Fact>, recalled: List<Fact>): MatchingThreads {
+        val byId = threads.all().associateBy { it.id }
+        return MatchingThreads(
+            current = current?.let(byId::get),
+            lexicon = lexicon,
+            others = recalled.mapNotNull { it.threadId }.distinct().filter { it != current }.mapNotNull(byId::get),
+        )
+    }
+
     private fun threadNamed(name: String, known: List<Thread>): Thread? {
         val trimmed = name.trim().ifEmpty { return null }
         return known.find { it.name.equals(trimmed, ignoreCase = true) }
@@ -256,14 +274,14 @@ class ReplyService(
 
     /**
      * Current Facts of any Thread that match the user's words in the batch and in part 5, best match first.
-     * The assistant's replies are not searched. Facts from the batch itself are not earlier Facts, and part 2 already shows the [preferences].
+     * The assistant's replies are not searched. Facts from the batch itself are not earlier Facts, and parts 2 and 3 already show the [shown] Facts.
      */
-    private fun recall(verbatimTurns: List<Message>, batch: List<UserMessage>, preferences: List<Fact>): List<Fact> {
+    private fun recall(verbatimTurns: List<Message>, batch: List<UserMessage>, shown: List<Fact>): List<Fact> {
         val batchIds = batch.map { it.id }.toSet()
         val earlierUserTurns = verbatimTurns.filterIsInstance<UserMessage>().filter { it.id !in batchIds }
         val query = (earlierUserTurns + batch).joinToString("\n") { it.text }
-        val shown = preferences.map { it.id }.toSet()
+        val shownIds = shown.map { it.id }.toSet()
         return facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore)
-            .filter { it.messageId !in batchIds && it.id !in shown }
+            .filter { it.messageId !in batchIds && it.id !in shownIds }
     }
 }

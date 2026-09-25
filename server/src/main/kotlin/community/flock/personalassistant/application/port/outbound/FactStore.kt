@@ -28,6 +28,9 @@ interface FactStore {
     /** Returns the preferences that are true now, newest first. */
     fun findCurrentPreferences(): List<Fact>
 
+    /** Returns the Terms of the thread's Lexicon that are true now, newest first. */
+    fun findCurrentTerms(threadId: ThreadId): List<Fact>
+
     /** Returns the facts extracted from the messages, in any state. */
     fun findByMessages(messageIds: Collection<MessageId>): List<Fact>
 
