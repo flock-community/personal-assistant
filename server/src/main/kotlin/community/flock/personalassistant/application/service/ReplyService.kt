@@ -3,6 +3,7 @@ package community.flock.personalassistant.application.service
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.SessionRepository
+import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
@@ -14,7 +15,10 @@ import community.flock.personalassistant.domain.context.OnboardingLength
 import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.context.SystemFraming
 import community.flock.personalassistant.domain.context.TokenCounter
+import community.flock.personalassistant.domain.extraction.ChunkPosition
 import community.flock.personalassistant.domain.extraction.ExtractionPrompts
+import community.flock.personalassistant.domain.extraction.nextSessionState
+import community.flock.personalassistant.domain.extraction.occursIn
 import community.flock.personalassistant.domain.extraction.plan
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
@@ -47,6 +51,7 @@ data class RecallSettings(val limit: Int, val minScore: Double)
 @Service
 class ReplyService(
     private val sessions: SessionRepository,
+    private val sessionStates: SessionStateStore,
     private val model: ModelGateway,
     private val facts: FactStore,
     private val threads: ThreadStore,
@@ -66,11 +71,12 @@ class ReplyService(
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
         val session = sessions.find(sessionId) ?: return
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
-        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens)
+        val state = sessionStates.find(sessionId)
+        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
         val preferences = facts.findCurrentPreferences()
         val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
         val recalled = recall(verbatimTurns, batch, preferences + lexicon)
-        val context = assemble(session, history, batch, preferences, lexicon, recalled, clock.instant())
+        val context = assemble(session, history, state, batch, preferences, lexicon, recalled, clock.instant())
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
             "contacting model session={} answers={} turns={} recalled={} systemTokens={}",
@@ -104,47 +110,55 @@ class ReplyService(
     /**
      * ADR 0015, Restart: runs the Extraction of each reply that has none, in the order of the replies, on the
      * conversation the reply had. Context Assembly is pure (ADR 0012), so the stored Messages and the Facts the reply
-     * recalled give the same prompt, apart from Facts erased or changed since. Parts 2 and 3 hold the Preferences and Lexicon current now.
+     * recalled give the same prompt, apart from Facts erased or changed since. Parts 2 and 3 hold the Preferences and Lexicon current now,
+     * and part 6 the session state stored now. A long input continues after the chunks whose Extraction ran.
      */
     @EventListener(ApplicationReadyEvent::class)
     fun runPendingExtractions() {
         val pending = sessions.pendingExtractions()
         log.debug("pending extractions replyIds={}", pending.map { it.replyId.value })
-        for ((sessionId, replyId) in pending) {
+        for ((sessionId, replyId, chunksDone) in pending) {
             val session = checkNotNull(sessions.find(sessionId)) { "no session ${sessionId.value} for pending reply ${replyId.value}" }
             val index = session.messages.indexOfFirst { it.id == replyId }
             val reply = session.messages[index] as AssistantMessage
             val asOfReply = session.copy(messages = session.messages.take(index))
             val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
             val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
-            val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, batch, budget, tokens)
+            val state = sessionStates.find(sessionId)
+            val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
             val preferences = facts.findCurrentPreferences()
             val lexicon = asOfReply.threadId?.let(facts::findCurrentTerms).orEmpty()
             val recalled = reply.recalled.mapNotNull(facts::findById)
-            val context = assemble(asOfReply, history, batch, preferences, lexicon, recalled, reply.authoredAt)
-            extract(asOfReply, reply, context, verbatimTurns, preferences + lexicon, recalled, batch)
+            val context = assemble(asOfReply, history, state, batch, preferences, lexicon, recalled, reply.authoredAt)
+            extract(asOfReply, reply, context, verbatimTurns, preferences + lexicon, recalled, batch, chunksDone)
         }
     }
 
-    // Session state beyond the intent arrives with PER-50.
-    private fun assemble(session: Session, history: List<Message>, batch: List<UserMessage>, preferences: List<Fact>, lexicon: List<Fact>, recalled: List<Fact>, now: Instant) =
+    private fun assemble(
+        session: Session,
+        history: List<Message>,
+        state: SessionState?,
+        batch: List<UserMessage>,
+        preferences: List<Fact>,
+        lexicon: List<Fact>,
+        recalled: List<Fact>,
+        now: Instant,
+    ) =
         ContextAssembler.assemble(
             framing = SystemFraming.forSession(session, now, onboardingLength),
             preferences = preferences,
             threads = matchingThreads(session.threadId, lexicon, recalled),
             recalled = recalled,
             history = history,
-            sessionState = session.intent?.let { SessionState(intent = it, language = null, constraints = emptyList(), decisions = emptyList(), openQuestions = emptyList()) },
+            sessionState = state,
             current = batch,
             budget = budget,
             tokens = tokens,
         )
 
     /**
-     * The Extraction turn after the reply (ADR 0015): writes the Facts the batch states, supersedes and corrects
-     * the known Facts the prompt listed, and updates the Thread and intent of the Session. The writes and the end of
-     * the pending Extraction are one transaction, so a restart never runs an Extraction whose Facts are stored.
-     * Output that does not parse ends the pending Extraction and writes nothing; any other failure leaves it pending.
+     * The Extraction turns after the reply (ADR 0015): one for the batch, or one for each chunk of a long input, in
+     * order, starting after the [chunksDone] chunks a run before a restart completed. A run that fails leaves the rest pending.
      */
     private fun extract(
         session: Session,
@@ -154,13 +168,46 @@ class ReplyService(
         shown: List<Fact>,
         recalled: List<Fact>,
         batch: List<UserMessage>,
+        chunksDone: Int = 0,
     ) {
-        val knownFacts = (recalled + shown + currentFactsOf(verbatimTurns)).distinctBy { it.id }
-        val prompt = ExtractionPrompts.build(context, reply.text, batch, threads.all(), session.threadId?.let(threads::find), knownFacts)
+        val inputs = ContextAssembler.extractionInputs(batch, budget, tokens)
+        for (index in chunksDone until inputs.size) {
+            val chunk = if (inputs.size > 1) ChunkPosition(index + 1, inputs.size) else null
+            if (!extractOnce(session, reply, context, verbatimTurns, shown, recalled, inputs[index], chunk, last = index == inputs.lastIndex)) return
+        }
+    }
+
+    /**
+     * One Extraction turn: writes the Facts the [input] states, supersedes and corrects the known Facts the prompt
+     * listed, and updates the Thread and session state of the Session. The writes and the end of the pending
+     * Extraction, or of its chunk, are one transaction, so a restart never runs an Extraction whose Facts are stored.
+     * Output that does not parse ends the Extraction, or its chunk, and writes nothing; any other failure leaves it
+     * pending and returns false.
+     */
+    private fun extractOnce(
+        session: Session,
+        reply: AssistantMessage,
+        context: Context,
+        verbatimTurns: List<Message>,
+        shown: List<Fact>,
+        recalled: List<Fact>,
+        input: List<UserMessage>,
+        chunk: ChunkPosition?,
+        last: Boolean,
+    ): Boolean {
+        fun done() = if (last) sessions.extractionDone(reply.id) else sessions.chunkExtracted(reply.id)
+
+        // Earlier chunks of this Extraction changed the Thread, the state and the Facts of the input's Messages.
+        val threadId = checkNotNull(sessions.find(session.id)).threadId
+        val state = sessionStates.find(session.id) ?: SessionState.EMPTY
+        val knownFacts = (recalled + shown + currentFactsOf(verbatimTurns + input)).distinctBy { it.id }
+        val prompt = ExtractionPrompts.build(context, reply.text, input, threads.all(), threadId?.let(threads::find), knownFacts, state, chunk)
         log.debug(
-            "extraction turn session={} replyId={} turns={} knownFacts={} recalled={} fromPart5={} instructionTokens={}",
+            "extraction turn session={} replyId={} chunk={}/{} turns={} knownFacts={} recalled={} fromPart5={} instructionTokens={}",
             session.id.value,
             reply.id.value,
+            chunk?.number ?: 1,
+            chunk?.of ?: 1,
             context.messages.size + 2,
             knownFacts.size,
             recalled.size,
@@ -174,41 +221,47 @@ class ReplyService(
             } catch (e: UnparseableExtraction) {
                 // Only the type: the message can carry model output, and logs hold no Personal Data.
                 log.warn(
-                    "Extraction output did not parse for session {} reply {} batch {}: {}; marked done, nothing written",
+                    "Extraction output did not parse for session {} reply {} batch {} chunk {}: {}; marked done, nothing written",
                     session.id.value,
                     reply.id.value,
-                    batch.map { it.id.value },
+                    input.map { it.id.value },
+                    chunk?.number ?: 1,
                     e.cause?.javaClass?.name,
                 )
-                sessions.extractionDone(reply.id)
-                return
+                done()
+                return true
             } catch (e: RuntimeException) {
                 log.warn(
-                    "Extraction failed for session {} reply {} batch {} after {} ms: {}; it runs again at the next start",
+                    "Extraction failed for session {} reply {} batch {} chunk {} after {} ms: {}; it runs again at the next start",
                     session.id.value,
                     reply.id.value,
-                    batch.map { it.id.value },
+                    input.map { it.id.value },
+                    chunk?.number ?: 1,
                     Duration.between(started, Instant.now()).toMillis(),
                     e.javaClass.name,
                 )
-                return
+                return false
             }
         log.debug(
-            "extraction answered session={} tookMs={} statements={} supersedes={} corrects={}",
+            "extraction answered session={} tookMs={} statements={} supersedes={} corrects={} constraints={} constraintsNotInMessage={} retracted={}",
             session.id.value,
             Duration.between(started, Instant.now()).toMillis(),
             answer.statements.size,
             answer.supersedes.size,
             answer.corrects.size,
+            answer.constraints.size,
+            answer.constraints.count { !it.occursIn(input) },
+            answer.retracted.size,
         )
 
-        val plan = answer.plan(batch, prompt.knownFacts)
+        val plan = answer.plan(input, prompt.knownFacts)
+        val nextState = answer.nextSessionState(state, input, carriedRemovals = if (chunk != null && chunk.number > 1) state.removedConstraints else emptyList())
         val (thread, saved) =
             checkNotNull(
                 transactions.execute {
-                    val thread = threadNamed(answer.thread, threads.all()) ?: session.threadId?.let(threads::find)
+                    val thread = threadNamed(answer.thread, threads.all()) ?: threadId?.let(threads::find)
                     // One close time for the batch: the Supersede does not name the Message that caused it. Throwaway.
-                    val closedAt = batch.maxOf { it.authoredAt }
+                    val closedAt = input.maxOf { it.authoredAt }
                     plan.supersede.forEach { facts.supersede(it.id, closedAt) }
                     plan.correct.forEach { (fact, statement) -> facts.correct(fact.id, statement) }
                     // A summary made from a corrected Fact holds the old wording until it is written again (ADR 0014).
@@ -235,29 +288,37 @@ class ReplyService(
                                     },
                             ).also(facts::save)
                         }
-                    sessions.update(session.id) { it.copy(threadId = thread?.id, intent = answer.intent.ifBlank { it.intent }) }
-                    sessions.extractionDone(reply.id)
+                    sessions.update(session.id) { it.copy(threadId = thread?.id) }
+                    sessionStates.save(session.id, nextState)
+                    done()
                     thread to saved
                 },
             )
         if (plan.correct.isNotEmpty()) consolidation.writePendingSummariesInBackground()
         // Thread ids only: a Thread name is model-written text about the user's life.
         log.debug(
-            "extracted session={} saved={} superseded={} corrected={} dropped={} thread={}->{} tookMs={}",
+            "extracted session={} saved={} superseded={} corrected={} dropped={} thread={}->{} constraints={}->{} removedConstraints={} tookMs={}",
             session.id.value,
             saved.map { it.id.value },
             plan.supersede.map { it.id.value },
             plan.correct.map { it.first.id.value },
             answer.statements.size + answer.supersedes.size + answer.corrects.size - plan.save.size - plan.supersede.size - plan.correct.size,
-            session.threadId?.value,
+            threadId?.value,
             thread?.id?.value,
+            state.constraints.size,
+            nextState.constraints.size,
+            nextState.removedConstraints.size,
             Duration.between(started, Instant.now()).toMillis(),
         )
+        return true
     }
 
-    /** The current Facts from the user's Messages in part 5. Recall leaves them out, but Extraction may supersede or correct them. */
-    private fun currentFactsOf(verbatimTurns: List<Message>): List<Fact> =
-        facts.findByMessages(verbatimTurns.filterIsInstance<UserMessage>().map { it.id }).filter { it.validTo == null }
+    /**
+     * The current Facts from the user's [messages]: those in part 5, which Recall leaves out, and the input, whose earlier
+     * chunks an earlier Extraction run read. Extraction may supersede or correct them.
+     */
+    private fun currentFactsOf(messages: List<Message>): List<Fact> =
+        facts.findByMessages(messages.filterIsInstance<UserMessage>().map { it.id }.distinct()).filter { it.validTo == null }
 
     /**
      * Part 3: the Thread of the Session's last Extraction with its [lexicon], then the Threads of the [recalled] Facts,

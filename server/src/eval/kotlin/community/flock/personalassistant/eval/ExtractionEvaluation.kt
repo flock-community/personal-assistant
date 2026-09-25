@@ -2,8 +2,10 @@ package community.flock.personalassistant.eval
 
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
+import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.application.service.ReplyService
 import community.flock.personalassistant.application.service.SessionService
+import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.MessageId
@@ -30,6 +32,10 @@ import java.time.Instant
  * [apart]: no single Fact matches both patterns of a pair, so two things were not merged. [maxFacts]: at most this many Facts.
  * [preference]: each matches a current Fact stored as a Preference. [notPreference]: each matches a stored Fact, and no
  * Fact it matches is a Preference.
+ * Session state after the last turn (ADR 0012): [constraints] each match a constraint, [noConstraints] match none,
+ * [language] matches the language, [decisions] and [openQuestions] each match one of theirs. [lastReply] each match
+ * the last reply, for example the naming of a retracted constraint. Every case checks that each constraint occurs
+ * word for word in a Message of the user.
  */
 data class EvalCase(
     val name: String,
@@ -42,11 +48,17 @@ data class EvalCase(
     val maxFacts: Int? = null,
     val preference: List<String> = emptyList(),
     val notPreference: List<String> = emptyList(),
+    val constraints: List<String> = emptyList(),
+    val noConstraints: List<String> = emptyList(),
+    val language: String? = null,
+    val decisions: List<String> = emptyList(),
+    val openQuestions: List<String> = emptyList(),
+    val lastReply: List<String> = emptyList(),
 )
 
 private data class Check(val name: String, val passed: Boolean)
 
-private data class Run(val facts: List<Fact>, val checks: List<Check>)
+private data class Run(val facts: List<Fact>, val state: SessionState, val checks: List<Check>)
 
 /**
  * Runs each case of extraction-cases.json against the real model, on an empty store each time, and reports how often
@@ -59,6 +71,9 @@ class ExtractionEvaluation : FunSpec() {
 
     @Autowired
     private lateinit var facts: FactStore
+
+    @Autowired
+    private lateinit var sessionStates: SessionStateStore
 
     @Autowired
     private lateinit var replyService: ReplyService
@@ -94,8 +109,24 @@ class ExtractionEvaluation : FunSpec() {
             val batch = texts.mapIndexed { index, text -> UserMessage(MessageId.mint(), start.plusSeconds(turn * 600L + index * 10L), text) }
             service.replyTo(sessionId, sessions.append(sessionId, batch))
         }
-        val stored = facts.findByMessages(checkNotNull(sessions.find(sessionId)).messages.map { it.id })
-        return Run(stored, checks(case, stored))
+        val session = checkNotNull(sessions.find(sessionId))
+        val stored = facts.findByMessages(session.messages.map { it.id })
+        val state = sessionStates.find(sessionId) ?: SessionState.EMPTY
+        return Run(stored, state, checks(case, stored) + stateChecks(case, state, session))
+    }
+
+    private fun stateChecks(case: EvalCase, state: SessionState, session: Session): List<Check> {
+        fun matches(pattern: String, text: String?) = text != null && Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(text)
+        fun normalized(text: String) = text.lowercase().replace(Regex("\\s+"), " ").trim().trimEnd('.', '!', '?')
+        val userTexts = session.messages.filterIsInstance<UserMessage>().map { normalized(it.text) }
+        val lastReply = session.messages.filterIsInstance<AssistantMessage>().lastOrNull()?.text
+        return case.constraints.map { p -> Check("constraint /$p/", state.constraints.any { matches(p, it) }) } +
+            case.noConstraints.map { p -> Check("no constraint /$p/", state.constraints.none { matches(p, it) }) } +
+            listOfNotNull(case.language?.let { p -> Check("language /$p/", matches(p, state.language)) }) +
+            case.decisions.map { p -> Check("decision /$p/", state.decisions.any { matches(p, it) }) } +
+            case.openQuestions.map { p -> Check("open question /$p/", state.openQuestions.any { matches(p, it) }) } +
+            case.lastReply.map { p -> Check("last reply /$p/", matches(p, lastReply)) } +
+            Check("constraints word for word", state.constraints.all { constraint -> userTexts.any { it.contains(normalized(constraint)) } })
     }
 
     private fun checks(case: EvalCase, stored: List<Fact>): List<Check> {
@@ -128,11 +159,12 @@ class ExtractionEvaluation : FunSpec() {
                     run.facts.forEach {
                         append("- ${it.statement}${if (it.part == ModelPart.PREFERENCE) " (preference)" else ""}${if (it.validTo != null) " (closed)" else ""}\n")
                     }
+                    append("Session state: ${run.state}\n")
                 }
             }
         }
 
     private fun clearStore() {
-        listOf("pending_consolidations", "thread_summary_facts", "thread_summaries", "pending_extractions", "messages", "sessions", "facts", "facts_fts", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }
+        listOf("pending_consolidations", "thread_summary_facts", "thread_summaries", "pending_extractions", "session_states", "messages", "sessions", "facts", "facts_fts", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }
     }
 }

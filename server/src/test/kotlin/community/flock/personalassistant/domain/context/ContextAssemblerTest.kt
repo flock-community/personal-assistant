@@ -244,7 +244,7 @@ class ContextAssemblerTest : FunSpec({
             val history = turns(10)
             val now = user("now")
 
-            ContextAssembler.deriveVerbatimTurns(history, listOf(now), budget(window = 198), chars) shouldContainExactly history.drop(4)
+            ContextAssembler.deriveVerbatimTurns(history, null, listOf(now), budget(window = 198), chars) shouldContainExactly history.drop(4)
         }
     }
 
@@ -259,6 +259,39 @@ class ContextAssemblerTest : FunSpec({
             messages.map { it.text } shouldContainExactly
                 listOf("Session state:\nIntent: plan\nLanguage: nl\nConstraints:\n- no cars\nOpen questions:\n- when?\n\nhi", "there")
             messages.map { it.id } shouldContainExactly listOf(first.id, second.id)
+        }
+
+        val overCap = SessionState(intent = "plan", language = null, constraints = listOf("no cars", "under 800"), decisions = listOf("train"), openQuestions = listOf("when?"))
+
+        test("over the cap, constraints stay and decisions and open questions give way") {
+            // Cap 30. Intent and constraints take 62; no decision line fits.
+            assemble(sessionState = overCap).messages.single().text shouldBe "Session state:\nIntent: plan\nConstraints:\n- no cars\n- under 800\n\nnow"
+        }
+
+        test("under the cap, decisions and then open questions fill what is left, in order") {
+            // Cap 80: the 62 of intent and constraints, then "Decisions:" (11) fits and "- train" (8) does not.
+            assemble(sessionState = overCap, budget = budget().copy(sessionState = 80)).messages.single().text shouldBe
+                "Session state:\nIntent: plan\nConstraints:\n- no cars\n- under 800\nDecisions:\n\nnow"
+        }
+
+        test("part 6 over its cap takes the excess from part 5") {
+            // Part 5 budget: 198 - 130 - 3 = 65, less the 32 of part 6 over its cap of 30 is 33. From index 8 (20) the turns fit.
+            val history = turns(10)
+            val now = user("now")
+
+            assemble(history = history, current = listOf(now), sessionState = overCap, budget = budget(window = 198)).messages.dropLast(1) shouldContainExactly history.drop(8)
+            ContextAssembler.deriveVerbatimTurns(history, overCap, listOf(now), budget(window = 198), chars) shouldContainExactly history.drop(8)
+        }
+
+        test("a constraint the user took back is listed for the reply to name") {
+            val state = SessionState.EMPTY.copy(removedConstraints = listOf("no cars"))
+
+            assemble(sessionState = state, budget = budget().copy(sessionState = 200)).messages.single().text shouldBe
+                "Session state:\nConstraints the user took back. Name each one in your reply, so the user can correct it:\n- no cars\n\nnow"
+        }
+
+        test("an empty session state adds no block") {
+            assemble(sessionState = SessionState.EMPTY).messages.single().text shouldBe "now"
         }
     }
 
@@ -283,6 +316,22 @@ class ContextAssemblerTest : FunSpec({
 
             // Part 5 budget 20: the turn before (10) takes the floor of 10; chunk p1 (20) does not fit the remaining 10.
             messages.map { it.text } shouldContainExactly listOf(before.text) + paragraphs.drop(1)
+        }
+
+        test("Extraction reads a short input whole") {
+            val current = listOf(user("hi"), user("there"))
+
+            ContextAssembler.extractionInputs(current, budget(), chars) shouldContainExactly listOf(current)
+        }
+
+        test("Extraction reads a long input one chunk at a time, in order, each chunk with its Message's id") {
+            val paragraphs = (1..5).map { "p$it".padEnd(20, '.') }
+            val long = user(paragraphs.joinToString("\n\n"))
+
+            val inputs = ContextAssembler.extractionInputs(listOf(long), budget(window = 230, chunk = 25), chars)
+
+            inputs.map { input -> input.single().text } shouldContainExactly paragraphs
+            inputs.map { input -> input.single().id }.toSet() shouldBe setOf(long.id)
         }
 
         test("an assistant turn in history stays an assistant turn") {

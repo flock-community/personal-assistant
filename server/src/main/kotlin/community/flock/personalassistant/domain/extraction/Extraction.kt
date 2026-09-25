@@ -1,6 +1,7 @@
 package community.flock.personalassistant.domain.extraction
 
 import community.flock.personalassistant.domain.context.Context
+import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.UserMessage
@@ -26,12 +27,23 @@ data class ExtractionReply(
     val statements: List<ExtractedStatement>,
     val supersedes: List<Int>,
     val corrects: List<Correction>,
+    val language: String = "",
+    val constraints: List<ExtractedConstraint> = emptyList(),
+    val retracted: List<Int> = emptyList(),
+    val decisions: List<String> = emptyList(),
+    val openQuestions: List<String> = emptyList(),
 )
 
 /** [preference] marks a Statement of how the user wants the assistant to work with them; [term] one that says what a word means in the Thread. */
 data class ExtractedStatement(val message: Int, val text: String, val preference: Boolean = false, val term: Boolean = false)
 
 data class Correction(val fact: Int, val statement: String)
+
+/** A new constraint, copied word for word from the Message its number names. */
+data class ExtractedConstraint(val message: Int, val text: String)
+
+/** Which chunk of a long input an Extraction run reads (ADR 0015): [number] counts from 1. */
+data class ChunkPosition(val number: Int, val of: Int)
 
 /** The writes an Extraction answer asks for, with every number resolved to a Message of the batch or a known Fact. */
 data class ExtractionPlan(
@@ -57,6 +69,40 @@ fun ExtractionReply.plan(batch: List<UserMessage>, knownFacts: List<Fact>): Extr
     )
 }
 
+/**
+ * The session state after this answer. Constraints are never rewritten: a new one is kept only when it [occursIn] its
+ * Message, and one leaves only when the answer names it as retracted. The removals
+ * of earlier chunks of the same input are [carriedRemovals], so the reply after the input names them all.
+ * A blank intent or language keeps the previous one.
+ */
+fun ExtractionReply.nextSessionState(previous: SessionState, batch: List<UserMessage>, carriedRemovals: List<String> = emptyList()): SessionState {
+    val removed = retracted.mapNotNull(previous.constraints::getOrNull).distinct()
+    val remaining = previous.constraints - removed.toSet()
+    val added =
+        constraints.filter { it.occursIn(batch) }.map { it.text.trim() }
+            .filter { new -> remaining.none { it.equals(new, ignoreCase = true) } }.distinctBy { it.lowercase() }
+    return SessionState(
+        intent = intent.trim().ifEmpty { previous.intent },
+        language = language.trim().ifEmpty { previous.language },
+        constraints = remaining + added,
+        decisions = decisions.map { it.trim() }.filter { it.isNotEmpty() },
+        openQuestions = openQuestions.map { it.trim() }.filter { it.isNotEmpty() },
+        removedConstraints = carriedRemovals + removed,
+    )
+}
+
+/**
+ * Whether the constraint is non-blank and its text occurs in the Message of [batch] its number names. Case, spacing,
+ * a final stop and the form of an apostrophe (a model may write ’ where the user typed ') do not count.
+ */
+fun ExtractedConstraint.occursIn(batch: List<UserMessage>): Boolean {
+    val message = batch.getOrNull(this.message) ?: return false
+    return text.isNotBlank() && normalized(message.text).contains(normalized(text))
+}
+
+private fun normalized(text: String) =
+    text.lowercase().replace(Regex("[\u2018\u2019\u02BC]"), "'").replace(Regex("\\s+"), " ").trim().trimEnd('.', '!', '?')
+
 object ExtractionPrompts {
     fun build(
         conversation: Context,
@@ -65,12 +111,15 @@ object ExtractionPrompts {
         threads: List<Thread>,
         activeThread: Thread?,
         knownFacts: List<Fact>,
+        state: SessionState,
+        chunk: ChunkPosition? = null,
     ) = ExtractionPrompt(
         conversation = conversation,
         reply = reply,
         instruction =
             buildString {
                 append(INSTRUCTION)
+                chunk?.let { append("\n\nThe user sent one long input. Read only this part of it, part ${it.number} of ${it.of}.") }
                 append("\n\nMessages:\n")
                 batch.forEachIndexed { index, message -> append("[$index] ${message.text}\n") }
                 append("\nExisting threads:\n")
@@ -80,6 +129,15 @@ object ExtractionPrompts {
                 append("\nKnown facts:\n")
                 if (knownFacts.isEmpty()) append("(none)\n")
                 knownFacts.forEachIndexed { index, fact -> append("[$index] ${fact.statement}\n") }
+                append("\nCurrent constraints:\n")
+                if (state.constraints.isEmpty()) append("(none)\n")
+                state.constraints.forEachIndexed { index, constraint -> append("[$index] $constraint\n") }
+                append("\nCurrent decisions:\n")
+                if (state.decisions.isEmpty()) append("(none)\n")
+                state.decisions.forEach { append("- $it\n") }
+                append("\nCurrent open questions:\n")
+                if (state.openQuestions.isEmpty()) append("(none)\n")
+                state.openQuestions.forEach { append("- $it\n") }
             }.trimEnd(),
         knownFacts = knownFacts,
     )
@@ -89,11 +147,16 @@ object ExtractionPrompts {
         Stop the conversation here. The user does not see this turn. Read the user's messages listed below and return JSON.
         - thread: the strand of the user's life that the messages are about, for example "house move". Reuse the name of an existing thread when it fits. Keep the active thread unless the messages are clearly about something else. Otherwise give a short new name.
         - intent: one sentence that states what the user wants now in this Session.
+        - language: the language the user speaks in this Session, named in English, for example "Dutch".
         - statements: each thing the user states about their life, as one sentence that stands alone, with message set to the number of the message it comes from. Write in the first person, as the user would say it ("I bike to work"), and name anyone else ("Anouk lives in Lisbon"). One statement says one thing: a message that says two things gives two statements. Fix grammar and resolve words like "it" and "there". Add nothing that the message does not say. Write each statement in the language of its message; never translate. Leave out questions, small talk, and what only your reply said. Leave out what a known fact already states. Leave out a fix to the wording of a known fact; that is a correct. Set preference to true when the statement says how the user wants you to work with them: the language they usually speak, what to call them, what to call you, how hard to push back, how long your replies are. Otherwise set it to false. Set term to true when the statement says what a word, name or abbreviation means within the thread, such as the jargon of a workplace or a practice. Otherwise set it to false. Return an empty list when the messages state nothing.
         - supersedes: the numbers of the known facts that the messages contradict or replace, because something changed. When a fact you supersede also says something that still holds, add that part as a new statement. Return an empty list when there are none.
         - corrects: the known facts that the user says are wrong about what they said, for example a misheard name. Give the number of the fact and the whole statement rewritten. Change only the wording the user says is wrong. Every other change is a supersede. Return an empty list when there are none.
+        - constraints: each new rule or limit the user sets for this Session, such as a budget, a deadline, or something to avoid. Copy the words of the message exactly, with message set to the number of the message. Leave out the current constraints. Return an empty list when there are none.
+        - retracted: the numbers of the current constraints that the user takes back. Return an empty list when there are none.
+        - decisions: every decision the user has made in this Session: the current decisions that still stand, then the new ones. One sentence each. Leave out a decision the user reversed.
+        - openQuestions: every question of this Session that is still open: the current open questions not yet answered, then the new ones. One sentence each.
 
-        Examples, with thread and intent left out.
+        Examples, with thread, intent, language, constraints, retracted, decisions and openQuestions left out.
         Known facts: (none). Message [0]: "My sister Anouk lives in Lisbon and she has two kids."
         {"statements": [{"message": 0, "text": "Anouk is my sister.", "preference": false, "term": false}, {"message": 0, "text": "Anouk lives in Lisbon.", "preference": false, "term": false}, {"message": 0, "text": "Anouk has two kids.", "preference": false, "term": false}], "supersedes": [], "corrects": []}
         Known facts: [0] I started a new job at Acme and I bike there every day. [1] My manager is Pieter Janssen.
@@ -107,5 +170,11 @@ object ExtractionPrompts {
         Message [0]: "Rabobank, niet Rabobenk."
         {"statements": [], "supersedes": [], "corrects": [{"fact": 0, "statement": "Ik werk bij Rabobank."}, {"fact": 1, "statement": "Ik fiets elke dag naar Rabobank."}]}
         A misheard word is corrected in every known fact that holds it.
+
+        Examples of the session state, with the other fields left out.
+        Current constraints: (none). Message [0]: "Help me find a bike. It must cost less than 800 euros, and no e-bikes."
+        {"constraints": [{"message": 0, "text": "It must cost less than 800 euros"}, {"message": 0, "text": "no e-bikes"}], "retracted": []}
+        Current constraints: [0] It must cost less than 800 euros [1] no e-bikes. Message [0]: "Actually an e-bike is fine."
+        {"constraints": [], "retracted": [1]}
         """.trimIndent()
 }

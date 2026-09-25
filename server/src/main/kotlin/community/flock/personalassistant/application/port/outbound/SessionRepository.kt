@@ -6,8 +6,8 @@ import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 
-/** A reply whose Extraction has not run (ADR 0015, Restart). */
-data class PendingExtraction(val sessionId: SessionId, val replyId: MessageId)
+/** A reply whose Extraction has not run (ADR 0015, Restart). For a long input, [chunksDone] chunks have been extracted. */
+data class PendingExtraction(val sessionId: SessionId, val replyId: MessageId, val chunksDone: Int = 0)
 
 interface SessionRepository {
     fun find(id: SessionId): Session?
@@ -28,6 +28,9 @@ interface SessionRepository {
 
     /** The replies whose Extraction has not run, in the order they were appended. */
     fun pendingExtractions(): List<PendingExtraction>
+
+    /** Records that the Extraction of one more chunk of the reply's long input ran. */
+    fun chunkExtracted(replyId: MessageId)
 
     /** Records that the Extraction of the reply ran. */
     fun extractionDone(replyId: MessageId)

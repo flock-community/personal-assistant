@@ -2,6 +2,7 @@ package community.flock.personalassistant.domain
 
 import community.flock.personalassistant.domain.audit.AuditExport
 import community.flock.personalassistant.domain.audit.AuditPage
+import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
@@ -39,13 +40,20 @@ class AuditExportTest : FunSpec({
     val first =
         Session(
             SessionId(uuid("aaaa0000").toString()), at(16), null, listOf(march, closeReply), move.id,
-            intent = "Plan the move.", closedAt = at(16, 30),
+            closedAt = at(16, 30),
         )
     val second = Session(SessionId(uuid("bbbb0000").toString()), at(23), null, listOf(april, aprilReply), move.id)
 
     val summary = ThreadSummary(move.id, "The move is planned for April.\nThe user dreads it.", listOf(dreadFact.id, aprilFact.id))
 
-    fun render() = AuditExport.render(listOf(second, first), listOf(marchFact, aprilFact, dreadFact), mapOf(move.id to move), mapOf(move.id to summary))
+    fun render() =
+        AuditExport.render(
+            listOf(second, first),
+            listOf(marchFact, aprilFact, dreadFact),
+            mapOf(move.id to move),
+            mapOf(move.id to summary),
+            mapOf(first.id to SessionState.EMPTY.copy(intent = "Plan the move.")),
+        )
 
     fun List<AuditPage>.page(title: String) = single { it.title == title }
 

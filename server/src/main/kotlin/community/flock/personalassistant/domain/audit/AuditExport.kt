@@ -1,11 +1,13 @@
 package community.flock.personalassistant.domain.audit
 
+import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.Session
+import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
@@ -35,8 +37,9 @@ object AuditExport {
         facts: List<Fact>,
         threads: Map<ThreadId, Thread>,
         summaries: Map<ThreadId, ThreadSummary>,
+        sessionStates: Map<SessionId, SessionState> = emptyMap(),
     ): List<AuditPage> {
-        val pages = Pages(sessions.sortedBy { it.openedAt }, facts.sortedBy { it.validFrom }, threads, summaries)
+        val pages = Pages(sessions.sortedBy { it.openedAt }, facts.sortedBy { it.validFrom }, threads, summaries, sessionStates)
         return listOf(pages.index()) +
             pages.sessions.map { pages.sessionPage(it) } +
             pages.threads.map { pages.threadPage(it) } +
@@ -48,6 +51,7 @@ object AuditExport {
         val facts: List<Fact>,
         private val threadById: Map<ThreadId, Thread>,
         private val summaries: Map<ThreadId, ThreadSummary>,
+        private val sessionStates: Map<SessionId, SessionState>,
     ) {
         val threads = threadById.values.sortedBy { it.name.lowercase() }
         val subjects = listOf(Subject.User) + facts.map { it.subject }.filterIsInstance<Subject.Relation>().distinct()
@@ -76,7 +80,7 @@ object AuditExport {
                 append("Opened ${TIME.format(session.openedAt)}")
                 session.closedAt?.let { append(", closed ${TIME.format(it)}") }
                 append(".\n\nThread: ${threadLink(session.threadId)}\n")
-                session.intent?.let { append("\nIntent: $it\n") }
+                sessionStates[session.id]?.intent?.let { append("\nIntent: $it\n") }
                 session.messages.forEach { message ->
                     append("\n## ${heading(message)}\n\n${TIME.format(message.authoredAt)}\n\n${quote(message.text)}\n\n")
                     when (message) {
