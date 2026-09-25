@@ -52,3 +52,7 @@ context:
   recall:
     limit: 50
     min-score: 0.0
+  # Part 4 (recalled Facts) and part 6 (session state). Both on in use; the Session replay switches one off to compare.
+  parts:
+    recalled: true
+    session-state: true

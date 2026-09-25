@@ -48,6 +48,9 @@ import java.time.Instant
 /** How many Facts Recall hands to Context Assembly, and the full-text score a Fact needs to be one of them (ADR 0015). */
 data class RecallSettings(val limit: Int, val minScore: Double)
 
+/** The conditional parts of Context Assembly that are switched on. Both are on in use; the Session replay (PER-29) switches one off to compare. */
+data class ContextParts(val recalled: Boolean, val sessionState: Boolean)
+
 @Service
 class ReplyService(
     private val sessions: SessionRepository,
@@ -66,16 +69,17 @@ class ReplyService(
     private val budget = Binder.get(environment).bind("context", Budget::class.java).get()
     private val onboardingLength = Binder.get(environment).bind("onboarding", OnboardingLength::class.java).get()
     private val recallSettings = Binder.get(environment).bind("context.recall", RecallSettings::class.java).get()
+    private val parts = Binder.get(environment).bind("context.parts", ContextParts::class.java).get()
 
     @Async
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
         val session = sessions.find(sessionId) ?: return
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
-        val state = sessionStates.find(sessionId)
+        val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
         val preferences = facts.findCurrentPreferences()
         val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
-        val recalled = recall(verbatimTurns, batch, preferences + lexicon)
+        val recalled = if (parts.recalled) recall(verbatimTurns, batch, preferences + lexicon) else emptyList()
         val context = assemble(session, history, state, batch, preferences, lexicon, recalled, clock.instant())
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
@@ -124,7 +128,7 @@ class ReplyService(
             val asOfReply = session.copy(messages = session.messages.take(index))
             val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
             val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
-            val state = sessionStates.find(sessionId)
+            val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
             val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
             val preferences = facts.findCurrentPreferences()
             val lexicon = asOfReply.threadId?.let(facts::findCurrentTerms).orEmpty()
