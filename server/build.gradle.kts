@@ -132,10 +132,11 @@ tasks.register<Test>("eval") {
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
+    // Include, not exclude: an exclude pattern does not match Kotest's spec names, so every eval spec ran, in parallel
+    // against one store, and the ones this task does not configure failed on an unset system property.
     filter {
-        excludeTestsMatching("*.SessionReplay")
-        excludeTestsMatching("*.SparringEvaluation")
-        excludeTestsMatching("*.RecallEvaluation")
+        includeTestsMatching("*.ExtractionEvaluation")
+        includeTestsMatching("*.SessionStateEvaluation")
     }
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
@@ -171,6 +172,19 @@ tasks.register<Test>("evalSparring") {
     doFirst {
         if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
     }
+}
+
+// The prefix reuse measurement (PER-66): runs synthetic Sessions with a stub model and writes
+// build/reports/eval/prefix-reuse.md. Needs no model server. Not part of 'check'.
+tasks.register<Test>("prefixReuse") {
+    description = "Measures how much of each reply prompt the engine could reuse from the turn before. -PprefixReuse.variants=full,no-recall."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.PrefixReuse") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("prefix-reuse.variants", providers.gradleProperty("prefixReuse.variants").getOrElse("full,no-recall"))
 }
 
 // The Recall evaluation (PER-67): seeds synthetic Facts per case and reads which reach part 4, without the chat model.
