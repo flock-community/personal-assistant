@@ -62,7 +62,7 @@ Run each command in its own terminal, after `make serve`:
 
 ```
 cd server && ./gradlew bootRun    # backend on :8080, talks to oMLX (Mac) or llama-server (Linux)
-cd client && npm run dev          # client on :5173, proxies /messages, /sessions and /audit to :8080
+cd client && npm run dev          # client on :5173, proxies /messages, /sessions, /audit and /notebook to :8080
 ```
 
 `FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub model server.
