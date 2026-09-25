@@ -110,6 +110,33 @@ class ContextAssemblerTest : FunSpec({
                 """.trimIndent()
         }
 
+        test("part 3 shows the Thread summary of each matching Thread under its name") {
+            val (move, job) = thread("Move") to thread("Job")
+            val summaries = mapOf(move.id to "We move in March.\nIn Utrecht.", job.id to "New job in May.")
+
+            assemble(framing = "F", threads = MatchingThreads(move, emptyList(), listOf(job), summaries), budget = budget().copy(thread = 200)).system shouldBe
+                """
+                F
+
+                The thread of this conversation:
+                - Move
+                  We move in March.
+                  In Utrecht.
+
+                Other threads that match this conversation:
+                - Job
+                  New job in May.
+                """.trimIndent()
+        }
+
+        test("a Thread summary over the part 3 cap leaves the Thread name") {
+            // "The thread of this conversation:\n- Move" is 39; the summary line does not fit in 45.
+            val move = thread("Move")
+
+            assemble(framing = "F", threads = MatchingThreads(move, emptyList(), listOf(thread("Job")), mapOf(move.id to "x".repeat(30))), budget = budget().copy(thread = 45))
+                .system shouldBe "F\n\nThe thread of this conversation:\n- Move"
+        }
+
         test("a list part keeps records in order until its cap is reached") {
             // The header is 69, each record line is 1 + 26 = 27; cap 100 holds the header and one record.
             val system =

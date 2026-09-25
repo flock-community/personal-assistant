@@ -133,6 +133,6 @@ class ExtractionEvaluation : FunSpec() {
         }
 
     private fun clearStore() {
-        listOf("pending_extractions", "messages", "sessions", "facts", "facts_fts", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }
+        listOf("pending_consolidations", "thread_summary_facts", "thread_summaries", "pending_extractions", "messages", "sessions", "facts", "facts_fts", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }
     }
 }

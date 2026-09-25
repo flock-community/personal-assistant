@@ -43,6 +43,7 @@ class SqliteFactStoreTest : FunSpec() {
         extensions(SpringExtension())
 
         beforeTest {
+            jdbcClient.sql("DELETE FROM thread_summaries").update()
             jdbcClient.sql("DELETE FROM facts").update()
             jdbcClient.sql("DELETE FROM facts_fts").update()
         }

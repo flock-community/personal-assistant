@@ -4,6 +4,7 @@ import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
+import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
 import community.flock.personalassistant.domain.context.Budget
 import community.flock.personalassistant.domain.context.Context
@@ -49,6 +50,7 @@ class ReplyService(
     private val model: ModelGateway,
     private val facts: FactStore,
     private val threads: ThreadStore,
+    private val summaries: ThreadSummaryStore,
     private val tokens: TokenCounter,
     private val clock: Clock,
     private val transactions: TransactionTemplate,
@@ -253,13 +255,18 @@ class ReplyService(
     private fun currentFactsOf(verbatimTurns: List<Message>): List<Fact> =
         facts.findByMessages(verbatimTurns.filterIsInstance<UserMessage>().map { it.id }).filter { it.validTo == null }
 
-    /** Part 3: the Thread of the Session's last Extraction with its [lexicon], then the Threads of the [recalled] Facts, best match first. */
+    /**
+     * Part 3: the Thread of the Session's last Extraction with its [lexicon], then the Threads of the [recalled] Facts,
+     * best match first, each with its Thread summary.
+     */
     private fun matchingThreads(current: ThreadId?, lexicon: List<Fact>, recalled: List<Fact>): MatchingThreads {
         val byId = threads.all().associateBy { it.id }
+        val others = recalled.mapNotNull { it.threadId }.distinct().filter { it != current }.mapNotNull(byId::get)
         return MatchingThreads(
             current = current?.let(byId::get),
             lexicon = lexicon,
-            others = recalled.mapNotNull { it.threadId }.distinct().filter { it != current }.mapNotNull(byId::get),
+            others = others,
+            summaries = (listOfNotNull(current) + others.map { it.id }).mapNotNull(summaries::find).associate { it.threadId to it.text },
         )
     }
 

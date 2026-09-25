@@ -3,6 +3,7 @@ package community.flock.personalassistant.adapter.outbound.inference
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
+import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
@@ -103,6 +104,15 @@ fun RestClient.extraction(model: String?, prompt: ExtractionPrompt) =
             // Extraction is a copy task; thinking adds latency to every turn and no accuracy we measured.
             ChatTemplateKwargs(false),
             EXTRACTION_FORMAT,
+        ),
+    )
+
+fun RestClient.threadSummary(model: String?, prompt: ThreadSummaryPrompt) =
+    chatCompletion(
+        ChatCompletionRequest(
+            model,
+            listOf(ChatMessage("system", prompt.instruction), ChatMessage("user", prompt.facts)),
+            ChatTemplateKwargs(false),
         ),
     )
 

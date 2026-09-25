@@ -1,6 +1,7 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
@@ -29,6 +30,12 @@ class OmlxModelGateway(
         val response = restClient.extraction(properties.model, prompt)
         checkNoWarning(response.headers)
         return parseExtraction(response.body.firstContent("oMLX"))
+    }
+
+    override fun summarize(prompt: ThreadSummaryPrompt): String {
+        val response = restClient.threadSummary(properties.model, prompt)
+        checkNoWarning(response.headers)
+        return response.body.firstContent("oMLX")
     }
 
     // ADR 0005: a Warning header means oMLX fell back from schema enforcement to a prompt instruction.

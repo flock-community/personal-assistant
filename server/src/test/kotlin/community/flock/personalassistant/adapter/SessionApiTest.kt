@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import community.flock.personalassistant.adapter.outbound.inference.OmlxModelGateway
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompts
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.ModelPart
 import io.kotest.assertions.nondeterministic.eventually
@@ -222,7 +223,8 @@ class SessionApiTest : FunSpec() {
 
             awaitMessages(b, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("Anouk lives in Lisbon.")
             val system = replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Maybe Lisbon") }["messages"][0]["content"].asString()
-            system shouldContain "The thread of this conversation:\n- $travel\n\nOther threads that match this conversation:\n- $family\n\n"
+            // The close of session a writes a Thread summary for the family Thread in the background; it may follow the name.
+            system shouldContain "The thread of this conversation:\n- $travel\n\nOther threads that match this conversation:\n- $family\n"
         }
 
         test("the user's earlier Messages in the session take part in the search") {
@@ -435,7 +437,9 @@ class SessionApiTest : FunSpec() {
             ),
         )
 
-    private fun replyRequests() = omlxRequests.filter { !it.has("response_format") }
+    // A close writes Thread summaries in the background; those requests are not replies.
+    private fun replyRequests() =
+        omlxRequests.filter { !it.has("response_format") && !it["messages"][0]["content"].asString().startsWith(ThreadSummaryPrompts.INSTRUCTION_START) }
 
     private fun extractionRequests() = omlxRequests.filter { it.has("response_format") }
 

@@ -1,6 +1,7 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
@@ -25,4 +26,7 @@ class LlamaCppModelGateway(
 
     override fun extract(prompt: ExtractionPrompt): ExtractionReply =
         parseExtraction(restClient.extraction(null, prompt).body.firstContent("llama-server"))
+
+    override fun summarize(prompt: ThreadSummaryPrompt): String =
+        restClient.threadSummary(null, prompt).body.firstContent("llama-server")
 }
