@@ -67,6 +67,17 @@ cd client && npm run dev          # client on :5173, proxies /messages and /sess
 
 `FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub model server.
 
+### Installing on a phone
+
+The installed app needs HTTPS. Serve the build on the tailnet with a MagicDNS certificate:
+
+```
+cd client && npm run build && npm run preview   # build on :4173, proxies /messages and /sessions to :8080
+tailscale serve --bg 4173                        # https://<machine>.<tailnet>.ts.net
+```
+
+Enable HTTPS certificates for the tailnet in the Tailscale admin console first. Open the `ts.net` URL on the phone. Use "Add to Home Screen" in Safari, or "Install app" in Chrome. A service worker caches the app shell, so the app opens while the laptop sleeps.
+
 ## How this is being built
 
 **Decide before building.** Questions are worked one at a time on a wayfinding map in Linear, each resolved with its reasoning recorded. Decisions that are hard to reverse become ADRs.
