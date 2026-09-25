@@ -11,6 +11,7 @@ export type {Message} from './Message';
 export type {SendMessages} from './SendMessages';
 export type {SendMessagesReceipt} from './SendMessagesReceipt';
 export type {Session} from './Session';
+export type {SessionSummary} from './SessionSummary';
 export type {Notebook} from './Notebook';
 export type {AuditPage} from './AuditPage';
 export type {AuditExport} from './AuditExport';

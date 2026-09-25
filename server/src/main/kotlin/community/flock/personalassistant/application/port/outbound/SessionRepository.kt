@@ -5,12 +5,20 @@ import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
+import community.flock.personalassistant.domain.model.ThreadId
+import java.time.Instant
 
 /** A reply whose Extraction has not run (ADR 0015, Restart). For a long input, [chunksDone] chunks have been extracted. */
 data class PendingExtraction(val sessionId: SessionId, val replyId: MessageId, val chunksDone: Int = 0)
 
+/** A Session as the session list shows it, without its Messages. */
+data class ListedSession(val id: SessionId, val openedAt: Instant, val closedAt: Instant?, val threadId: ThreadId?, val title: String?)
+
 interface SessionRepository {
     fun find(id: SessionId): Session?
+
+    /** The Sessions with a Message from the user, newest first. */
+    fun listed(): List<ListedSession>
 
     /** Stores the session, unless a session with the same clientGroupRef exists. Returns the id of the stored session. */
     fun open(session: Session): SessionId

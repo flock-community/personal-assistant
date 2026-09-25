@@ -54,7 +54,18 @@ export interface SessionView {
   closedAt?: string;
   /** The Thread the backend assigned, once it has read a message. */
   thread?: string;
+  /** The name the first Extraction gave the Session. */
+  title?: string;
   messages: Message[];
+}
+
+/** A Session as the Sessions panel lists it. */
+export interface SessionSummary {
+  sessionId: SessionId;
+  openedAt: string;
+  closedAt?: string;
+  title?: string;
+  thread?: string;
 }
 
 /** One page of the Audit Export. Other pages link to it as `[[title]]`. */
@@ -89,6 +100,8 @@ export interface Transport {
   postMessages(batch: Batch): Promise<Receipt>;
   /** The user opens a Session (ADR 0011). An Onboarding Session starts with the assistant's opening Message. */
   openSession(onboarding: boolean): Promise<SessionView>;
+  /** Every Session the user said something in, open and closed, newest first. */
+  listSessions(): Promise<SessionSummary[]>;
   getSession(id: SessionId): Promise<SessionView>;
   closeSession(id: SessionId): Promise<SessionView>;
   /** The Notebook's Session log, as markdown. */

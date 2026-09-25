@@ -32,6 +32,7 @@ data class ExtractionReply(
     val retracted: List<Int> = emptyList(),
     val decisions: List<String> = emptyList(),
     val openQuestions: List<String> = emptyList(),
+    val title: String = "",
 )
 
 /** [preference] marks a Statement of how the user wants the assistant to work with them; [term] one that says what a word means in the Thread. */
@@ -91,6 +92,9 @@ fun ExtractionReply.nextSessionState(previous: SessionState, batch: List<UserMes
     )
 }
 
+/** The Session's title: the first Extraction that gives one names the Session, and no later one renames it. */
+fun ExtractionReply.nextTitle(previous: String?): String? = previous ?: title.trim().ifEmpty { null }
+
 /**
  * Whether the constraint is non-blank and its text occurs in the Message of [batch] its number names. Case, spacing,
  * a final stop and the form of an apostrophe (a model may write ’ where the user typed ') do not count.
@@ -147,6 +151,7 @@ object ExtractionPrompts {
         Stop the conversation here. The user does not see this turn. Read the user's messages listed below and return JSON.
         - thread: the strand of the user's life that the messages are about, for example "house move". Reuse the name of an existing thread when it fits. Keep the active thread unless the messages are clearly about something else. Otherwise give a short new name.
         - intent: one sentence that states what the user wants now in this Session.
+        - title: a name for this Session of at most five words, for what the user came to do, in the language of the user's messages, for example "Choosing a new bike".
         - language: the language the user speaks in this Session, named in English, for example "Dutch".
         - statements: each thing the user states about their life, as one sentence that stands alone, with message set to the number of the message it comes from. Write in the first person, as the user would say it ("I bike to work"), and name anyone else ("Anouk lives in Lisbon"). One statement says one thing: a message that says two things gives two statements. Fix grammar and resolve words like "it" and "there". Add nothing that the message does not say. Write each statement in the language of its message; never translate. Leave out questions, small talk, and what only your reply said. Leave out what a known fact already states. Leave out a fix to the wording of a known fact; that is a correct. Set preference to true when the statement says how the user wants you to work with them: the language they usually speak, what to call them, what to call you, how hard to push back, how long your replies are. Otherwise set it to false. Set term to true when the statement says what a word, name or abbreviation means within the thread, such as the jargon of a workplace or a practice. Otherwise set it to false. Return an empty list when the messages state nothing.
         - supersedes: the numbers of the known facts that the messages contradict or replace, because something changed. When a fact you supersede also says something that still holds, add that part as a new statement. Return an empty list when there are none.
@@ -156,7 +161,7 @@ object ExtractionPrompts {
         - decisions: every decision the user has made in this Session: the current decisions that still stand, then the new ones. One sentence each. Leave out a decision the user reversed.
         - openQuestions: every question of this Session that is still open: the current open questions not yet answered, then the new ones. One sentence each.
 
-        Examples, with thread, intent, language, constraints, retracted, decisions and openQuestions left out.
+        Examples, with thread, intent, title, language, constraints, retracted, decisions and openQuestions left out.
         Known facts: (none). Message [0]: "My sister Anouk lives in Lisbon and she has two kids."
         {"statements": [{"message": 0, "text": "Anouk is my sister.", "preference": false, "term": false}, {"message": 0, "text": "Anouk lives in Lisbon.", "preference": false, "term": false}, {"message": 0, "text": "Anouk has two kids.", "preference": false, "term": false}], "supersedes": [], "corrects": []}
         Known facts: [0] I started a new job at Acme and I bike there every day. [1] My manager is Pieter Janssen.

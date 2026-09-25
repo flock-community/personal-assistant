@@ -35,6 +35,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -132,6 +133,20 @@ class SessionApiTest : FunSpec() {
             prompt[2].second.afterTime() shouldBe "I'm Julius"
         }
 
+        test("an Onboarding reply carries the Statements extracted from the Session's Messages, for the Read-back") {
+            val sessionId = json.readTree(openSession(onboarding = true).body())["sessionId"].asString()
+            extractions["Call me Julius, I speak Dutch"] = extraction("", listOf("Julius is his name.", "Julius speaks Dutch."))
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "Call me Julius, I speak Dutch")))
+            eventually(5.seconds) { sessionStates.find(SessionId(sessionId)).shouldNotBeNull() }
+
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:01:00Z", "Push back hard")))
+
+            awaitMessages(sessionId, 5)
+            replyRequests().single { it.lastContent().endsWith("Push back hard") }.lastContent().afterTime() shouldBe
+                "Session state:\nIntent: Talk it through\n" +
+                "Statements you recorded in this session:\n- Julius is his name.\n- Julius speaks Dutch.\n\nPush back hard"
+        }
+
         test("a session the user opens without Onboarding is empty, also after an Onboarding session") {
             openSession(onboarding = true)
             val session = json.readTree(openSession(onboarding = false).body())
@@ -207,9 +222,9 @@ class SessionApiTest : FunSpec() {
             replyRequests().last().lastContent().afterTime() shouldBe "Back to the move"
         }
 
-        test("the session state a reply sees is the one the previous Extraction wrote") {
+        test("the session state a reply sees is the one the previous Extraction wrote, without Statements outside Onboarding") {
             val thread = "State ${UUID.randomUUID()}"
-            extractions["Plan the week"] = extraction(thread, emptyList())
+            extractions["Plan the week"] = extraction(thread, listOf("Quokka rota agreed."))
             val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:00Z", "Plan the week"))).body())["sessionId"].asString()
             awaitThread(a, thread)
 
@@ -562,6 +577,52 @@ class SessionApiTest : FunSpec() {
             json.readTree(response.body())["code"].asString() shouldBe "session-closed"
         }
 
+        test("the first Extraction names the Session, and a later one does not rename it") {
+            extractions["Help me choose a bike"] = extraction("Bikes", emptyList(), title = "Choosing a bike")
+            val sessionId = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "Help me choose a bike"))).body())["sessionId"].asString()
+            awaitThread(sessionId, "Bikes")["title"].asString() shouldBe "Choosing a bike"
+
+            extractions["And insurance?"] = extraction("Bikes", emptyList(), title = "Bike insurance")
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:05:00Z", "And insurance?")))
+            awaitMessages(sessionId, 4)
+            eventually(5.seconds) { sessionStates.find(SessionId(sessionId)).shouldNotBeNull().intent shouldBe "Talk it through" }
+
+            getSession(sessionId).second.shouldNotBeNull()["title"].asString() shouldBe "Choosing a bike"
+            extractionRequests().last()["response_format"]["json_schema"]["schema"]["required"].strings() shouldContain "title"
+        }
+
+        test("the Session list names each Session the user spoke in, newest first") {
+            val thread = "List ${UUID.randomUUID()}"
+            extractions["Plan the garden"] = extraction(thread, emptyList(), title = "Planning the garden")
+            val older = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), Instant.now().toString(), "Plan the garden"))).body())["sessionId"].asString()
+            awaitThread(older, thread)
+            close(older)
+            val newer = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), Instant.now().toString(), "Unnamed yet"))).body())["sessionId"].asString()
+            awaitMessages(newer, 2)
+            val silent = json.readTree(openSession(onboarding = false).body())["sessionId"].asString()
+            val onboarding = json.readTree(openSession(onboarding = true).body())["sessionId"].asString()
+
+            val listed = listSessions()
+
+            val ids = listed.values().map { it["sessionId"].asString() }
+            ids shouldNotContain silent
+            ids shouldNotContain onboarding
+            ids.take(2) shouldContainExactly listOf(newer, older)
+            listed[0]["title"].isNull shouldBe true
+            listed[0]["closedAt"].isNull shouldBe true
+            listed[1]["title"].asString() shouldBe "Planning the garden"
+            listed[1]["thread"].asString() shouldBe thread
+            listed[1]["closedAt"].isNull shouldBe false
+        }
+
+        test("the Audit Export shows the title of a Session") {
+            extractions["Sort out the attic"] = extraction("Attic ${UUID.randomUUID()}", emptyList(), title = "Sorting out the attic")
+            val sessionId = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "Sort out the attic"))).body())["sessionId"].asString()
+            eventually(5.seconds) { getSession(sessionId).second.shouldNotBeNull()["title"].isNull shouldBe false }
+
+            audit()["pages"].values().map { it["markdown"].asString() }.single { it.contains("Sort out the attic") } shouldContain "Title: Sorting out the attic"
+        }
+
         test("an unknown session is not found") {
             val (status, body) = getSession("no-such-session")
 
@@ -591,11 +652,13 @@ class SessionApiTest : FunSpec() {
         term: Boolean = false,
         constraints: List<Pair<Int, String>> = emptyList(),
         retracted: List<Int> = emptyList(),
+        title: String = "",
     ) =
         json.writeValueAsString(
             mapOf(
                 "thread" to thread,
                 "intent" to "Talk it through",
+                "title" to title,
                 "statements" to statements.map { mapOf("message" to message, "text" to it, "preference" to preference, "term" to term) },
                 "supersedes" to supersedes,
                 "corrects" to corrects.map { (fact, statement) -> mapOf("fact" to fact, "statement" to statement) },
@@ -626,6 +689,9 @@ class SessionApiTest : FunSpec() {
 
     private fun close(id: String): HttpResponse<String> =
         http.send(HttpRequest.newBuilder(URI("http://localhost:$port/sessions/$id/close")).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString())
+
+    private fun listSessions(): JsonNode =
+        json.readTree(http.send(HttpRequest.newBuilder(URI("http://localhost:$port/sessions")).build(), HttpResponse.BodyHandlers.ofString()).body())
 
     private fun notebook(): String =
         json.readTree(http.send(HttpRequest.newBuilder(URI("http://localhost:$port/notebook")).build(), HttpResponse.BodyHandlers.ofString()).body())["markdown"].asString()

@@ -51,13 +51,23 @@ type SendMessagesReceipt {
   accepted: MessageId[]
 }
 
-/* messages is ordered by authoredAt. thread is the name of the Thread the model assigned; absent until the first extraction. closedAt is set once the user closes the session (ADR 0011). */
+/* messages is ordered by authoredAt. thread is the name of the Thread the model assigned; absent until the first extraction. title is the name the first extraction gave the Session, never changed after. closedAt is set once the user closes the session (ADR 0011). */
 type Session {
   sessionId: SessionId,
   openedAt: Instant,
   closedAt: Instant?,
   thread: String?,
+  title: String?,
   messages: Message[]
+}
+
+/* A Session as the session list shows it: the fields of Session without its messages. */
+type SessionSummary {
+  sessionId: SessionId,
+  openedAt: Instant,
+  closedAt: Instant?,
+  thread: String?,
+  title: String?
 }
 
 /* The Session log page of the Notebook, rendered from Facts by a template (ADR 0008). */
@@ -96,6 +106,11 @@ type OpenSessionRequest {
 /* The user opens a Session (ADR 0011). A Session minted for a batch of captures never carries the opening Message. */
 endpoint OpenSession POST OpenSessionRequest /sessions -> {
   200 -> Session
+}
+
+/* Every Session with a Message from the user, open and closed, newest first. A Session the user has said nothing in is left out. */
+endpoint ListSessions GET /sessions -> {
+  200 -> SessionSummary[]
 }
 
 endpoint GetSession GET /sessions/{id: SessionId} -> {
