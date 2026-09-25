@@ -48,8 +48,11 @@ import java.time.Instant
 /** How many Facts Recall hands to Context Assembly, and the full-text score a Fact needs to be one of them (ADR 0015). */
 data class RecallSettings(val limit: Int, val minScore: Double)
 
-/** The conditional parts of Context Assembly that are switched on. Both are on in use; the Session replay (PER-29) switches one off to compare. */
-data class ContextParts(val recalled: Boolean, val sessionState: Boolean)
+/**
+ * The parts of Context Assembly that can be switched off: part 4 (recalled Facts), part 6 (session state) and the Thread
+ * summaries Consolidation writes for part 3. All are on in use; the sparring evaluation (PER-29) switches one off to compare.
+ */
+data class ContextParts(val recalled: Boolean, val sessionState: Boolean, val threadSummaries: Boolean)
 
 @Service
 class ReplyService(
@@ -335,7 +338,12 @@ class ReplyService(
             current = current?.let(byId::get),
             lexicon = lexicon,
             others = others,
-            summaries = (listOfNotNull(current) + others.map { it.id }).mapNotNull(summaries::find).associate { it.threadId to it.text },
+            summaries =
+                if (parts.threadSummaries) {
+                    (listOfNotNull(current) + others.map { it.id }).mapNotNull(summaries::find).associate { it.threadId to it.text }
+                } else {
+                    emptyMap()
+                },
         )
     }
 

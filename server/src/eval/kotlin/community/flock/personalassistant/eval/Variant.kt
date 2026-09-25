@@ -5,6 +5,7 @@ enum class Variant(val key: String, val args: List<String>) {
     FULL("full", emptyList()),
     NO_STATE("no-state", listOf("--context.parts.session-state=false")),
     NO_RECALL("no-recall", listOf("--context.parts.recalled=false")),
+    NO_CONSOLIDATION("no-consolidation", listOf("--context.parts.thread-summaries=false")),
     ;
 
     companion object {

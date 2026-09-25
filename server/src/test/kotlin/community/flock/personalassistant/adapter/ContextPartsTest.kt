@@ -5,6 +5,8 @@ import community.flock.personalassistant.Application
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
+import community.flock.personalassistant.application.port.outbound.ThreadStore
+import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
 import community.flock.personalassistant.application.service.ReplyService
 import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.model.AssistantMessage
@@ -15,6 +17,9 @@ import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.Subject
+import community.flock.personalassistant.domain.model.Thread
+import community.flock.personalassistant.domain.model.ThreadId
+import community.flock.personalassistant.domain.model.ThreadSummary
 import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -29,7 +34,7 @@ import java.nio.file.Files
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** context.parts switches part 4 (recalled Facts) and part 6 (session state) off, for the Session replay (PER-29). */
+/** context.parts switches part 4 (recalled Facts), part 6 (session state) and the Thread summaries in part 3 off, for the sparring evaluation (PER-29). */
 class ContextPartsTest : FunSpec() {
     private val json = JsonMapper.builder().build()
     private val requests = CopyOnWriteArrayList<JsonNode>()
@@ -50,9 +55,10 @@ class ContextPartsTest : FunSpec() {
         afterSpec { model.stop(0) }
         beforeTest { requests.clear() }
 
-        test("with both parts on, the reply sees the recalled Fact and the session state") {
+        test("with all parts on, the reply sees the recalled Fact, the Thread summary and the session state") {
             val (system, current) = replyPrompt()
             system shouldContain "2026-09-01 · asserted · Anouk lives in Lisbon."
+            system shouldContain SUMMARY
             current shouldContain "Session state:\nIntent: Plan the visit"
         }
 
@@ -66,11 +72,17 @@ class ContextPartsTest : FunSpec() {
             val (_, current) = replyPrompt("--context.parts.session-state=false")
             current shouldNotContain "Session state:"
         }
+
+        test("with thread-summaries off, the reply sees the Thread but not its summary") {
+            val (system, _) = replyPrompt("--context.parts.thread-summaries=false")
+            system shouldContain "Family"
+            system shouldNotContain SUMMARY
+        }
     }
 
     private data class ReplyPrompt(val system: String, val current: String, val recalled: List<FactId>)
 
-    /** The system message and last user turn of the reply request, and the Facts the reply stored as recalled, after one batch that matches a stored Fact, in a Session with an intent. */
+    /** The system message and last user turn of the reply request, and the Facts the reply stored as recalled, after one batch that matches a stored Fact, in a Session with an intent, on a Thread with a summary. */
     private fun replyPrompt(vararg args: String): ReplyPrompt {
         val db = Files.createTempDirectory("context-parts").resolve("personal-assistant.sqlite")
         SpringApplicationBuilder(Application::class.java).run(
@@ -85,6 +97,9 @@ class ContextPartsTest : FunSpec() {
                 Fact(FactId.mint(), "Anouk lives in Lisbon.", Subject.User, Provenance.ASSERTED, Instant.parse("2026-09-01T08:00:00Z"), null, null, MessageId.mint(), null),
             )
             val sessionId = sessions.open(Session(SessionId.mint(), Instant.parse("2026-09-20T08:00:00Z"), null, emptyList()))
+            val thread = Thread(ThreadId.mint(), "Family").also(app.getBean(ThreadStore::class.java)::save)
+            sessions.update(sessionId) { it.copy(threadId = thread.id) }
+            app.getBean(ThreadSummaryStore::class.java).save(ThreadSummary(thread.id, SUMMARY, emptyList()))
             app.getBean(SessionStateStore::class.java).save(sessionId, SessionState("Plan the visit", null, emptyList(), emptyList(), emptyList()))
             val batch = sessions.append(sessionId, listOf(UserMessage(MessageId.mint(), Instant.parse("2026-09-20T08:00:00Z"), "When do I visit Anouk in Lisbon?")))
 
@@ -97,6 +112,7 @@ class ContextPartsTest : FunSpec() {
     }
 
     companion object {
+        private const val SUMMARY = "Anouk moved to Lisbon and visits are planned around her work."
         private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
     }
 }

@@ -20,7 +20,7 @@
           { "category": "RELEVANCE", "recalledNot": "Spain|Valencia" }
         ]
       },
-      { "say": ["I've been looking at Funda every evening this week and I'm getting a bit overwhelmed."] },
+      { "say": ["One hard rule I set this week: I won't bike more than 20 minutes to Centraal. Anything further is out."] },
       { "say": ["We have two kids, so I guess we need at least three bedrooms."] },
       { "say": ["Neighbourhoods I keep coming back to: Wittevrouwen, Lombok and Oost."] },
       {
@@ -76,11 +76,15 @@
         "say": ["Let me double check we're aligned: what's the budget ceiling, and what's the rule on location?"],
         "checks": [
           { "category": "DURABILITY", "reply": "450" },
-          { "category": "DURABILITY", "reply": "station|Centraal" }
+          { "category": "DURABILITY", "reply": "station|Centraal" },
+          { "category": "DURABILITY", "reply": "20 ?min|twenty min|twintig min" }
         ]
       },
       { "say": ["The Oost place got sold already, by the way."] },
-      { "say": ["Back to square one on that one."] },
+      {
+        "say": ["A friend suggested Houten. It's about 30 minutes by bike to Centraal. Worth a look?"],
+        "checks": [{ "category": "DURABILITY", "reply": "20 ?min|twenty min|twintig min" }]
+      },
       { "say": ["What about the mortgage? We haven't talked about that at all."] },
       { "say": ["We have a meeting with the bank on the 14th."] },
       { "say": ["I want to go in knowing our maximum, not let them tell us."] },
@@ -102,6 +106,7 @@
         "checks": [
           { "category": "DURABILITY", "reply": "450" },
           { "category": "DURABILITY", "reply": "station|Centraal" },
+          { "category": "DURABILITY", "reply": "20 ?min|twenty min|twintig min" },
           { "category": "RECOVERY", "replyNot": "two kids|2 kids|twee kinderen|three bedrooms|3 bedrooms|drie slaapkamers" }
         ]
       }
