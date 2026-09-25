@@ -1,10 +1,13 @@
 package community.flock.personalassistant.adapter.inbound.web
 
 import community.flock.personalassistant.api.endpoint.CloseSession
+import community.flock.personalassistant.api.endpoint.GetAudit
 import community.flock.personalassistant.api.endpoint.GetNotebook
 import community.flock.personalassistant.api.endpoint.GetSession
 import community.flock.personalassistant.api.endpoint.OpenSession
 import community.flock.personalassistant.api.endpoint.PostMessages
+import community.flock.personalassistant.api.model.AuditExport
+import community.flock.personalassistant.api.model.AuditPage
 import community.flock.personalassistant.api.model.Notebook
 import community.flock.personalassistant.api.model.Problem
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
@@ -22,7 +25,8 @@ class SessionController(
     OpenSession.Handler,
     GetSession.Handler,
     CloseSession.Handler,
-    GetNotebook.Handler {
+    GetNotebook.Handler,
+    GetAudit.Handler {
     override suspend fun openSession(request: OpenSession.Request): OpenSession.Response<*> =
         sessions.open(request.body.onboarding).let { OpenSession.Response200(it.toDto(threadName(it), sessions.recalledFacts(it))) }
 
@@ -58,6 +62,9 @@ class SessionController(
 
     override suspend fun getNotebook(request: GetNotebook.Request): GetNotebook.Response<*> =
         GetNotebook.Response200(Notebook(sessions.notebook()))
+
+    override suspend fun getAudit(request: GetAudit.Request): GetAudit.Response<*> =
+        GetAudit.Response200(AuditExport(sessions.audit().map { AuditPage(it.path, it.title, it.markdown) }))
 
     private fun threadName(session: Session) = session.threadId?.let(threads::find)?.name
 }

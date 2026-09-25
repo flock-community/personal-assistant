@@ -22,7 +22,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = new URL("../src/generated", import.meta.url).pathname;
-const RUNTIME_VALUES = new Set(["PostMessages", "OpenSession", "GetSession", "CloseSession", "GetNotebook"]);
+const RUNTIME_VALUES = new Set(["PostMessages", "OpenSession", "GetSession", "CloseSession", "GetNotebook", "GetAudit"]);
 
 function typifyImports(source) {
   return source.replace(

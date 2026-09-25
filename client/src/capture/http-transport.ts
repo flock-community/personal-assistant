@@ -17,6 +17,7 @@ import type {
 import {
   BackendRejected,
   Unreachable,
+  type AuditPage,
   type Batch,
   type Receipt,
   type SessionId,
@@ -137,6 +138,12 @@ export function httpTransport(): Transport {
     async getNotebook(): Promise<string> {
       const response = await api.GetNotebook();
       return response.body.markdown;
+    },
+
+    async getAudit(): Promise<[AuditPage, ...AuditPage[]]> {
+      const [index, ...rest] = (await api.GetAudit()).body.pages;
+      if (!index) throw new Error("The Audit Export has no index page");
+      return [index, ...rest];
     },
   };
 }

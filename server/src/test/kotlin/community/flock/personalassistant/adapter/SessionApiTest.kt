@@ -229,6 +229,21 @@ class SessionApiTest : FunSpec() {
             notebook() shouldContain "- 2026-09-01: I start at Acme. (superseded 2026-09-02)"
         }
 
+        test("the Audit Export starts with the index and pairs an extracted Statement with its Message") {
+            val thread = "Boat ${UUID.randomUUID()}"
+            extractions["I sail on Sundays"] = extraction(thread, listOf("I sail on Sundays."))
+            val id = UUID.randomUUID().toString()
+            val a = json.readTree(post(sendMessages(null, null, message(id, "2026-09-03T08:00:00Z", "I sail on Sundays"))).body())["sessionId"].asString()
+            awaitMessages(a, 2)
+
+            val pages = audit()["pages"].values().toList()
+            pages.first()["title"].asString() shouldBe "Index"
+            val session = pages.single { it["title"].asString() == "Session 2026-09-03 ${a.take(4)}" }
+            session["path"].asString() shouldBe "Sessions/Session 2026-09-03 ${a.take(4)}.md"
+            session["markdown"].asString() shouldContain "> I sail on Sundays\n\nStatements:\n\n- 2026-09-03 08:00 – current · asserted · I sail on Sundays."
+            session["markdown"].asString() shouldContain "## User · ${id.take(8)}"
+        }
+
         test("a thread name is reused regardless of case") {
             val thread = "Garden ${UUID.randomUUID()}"
             extractions["Plant roses"] = extraction(thread, listOf("I plant roses."))
@@ -322,6 +337,9 @@ class SessionApiTest : FunSpec() {
 
     private fun notebook(): String =
         json.readTree(http.send(HttpRequest.newBuilder(URI("http://localhost:$port/notebook")).build(), HttpResponse.BodyHandlers.ofString()).body())["markdown"].asString()
+
+    private fun audit(): JsonNode =
+        json.readTree(http.send(HttpRequest.newBuilder(URI("http://localhost:$port/audit")).build(), HttpResponse.BodyHandlers.ofString()).body())
 
     private fun post(body: String): HttpResponse<String> =
         http.send(

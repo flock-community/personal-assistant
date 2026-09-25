@@ -10,5 +10,5 @@ const backend = process.env.BACKEND_URL ?? "http://localhost:8080";
 
 export default defineConfig({
   plugins: [tailwindcss(), react(), fake && fakeBackend()],
-  server: { proxy: fake ? undefined : { "/messages": backend, "/sessions": backend } },
+  server: { proxy: fake ? undefined : { "/messages": backend, "/sessions": backend, "/audit": backend } },
 });

@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
-import { BackendRejected, Unreachable, type SessionId } from "../capture/port";
+import { BackendRejected, Unreachable, type AuditPage, type SessionId } from "../capture/port";
+import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
 import { DevControls } from "./DevControls";
 import { Header, type BackendStatus } from "./Header";
@@ -37,6 +38,7 @@ export function App() {
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
+  const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
@@ -116,6 +118,7 @@ export function App() {
     setMessages([]);
     setThread(undefined);
     setNotebook(undefined);
+    setAudit(undefined);
     await openSession(true);
     setSessionsOpen(false);
   }
@@ -236,6 +239,21 @@ export function App() {
     }
     try {
       setNotebook(await transportRef.current.getNotebook());
+      setAudit(undefined);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else throw error;
+    }
+  }
+
+  async function onToggleAudit() {
+    if (audit !== undefined) {
+      setAudit(undefined);
+      return;
+    }
+    try {
+      setAudit(await transportRef.current.getAudit());
+      setNotebook(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else throw error;
@@ -291,6 +309,8 @@ export function App() {
       onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
       onToggleNotebook={() => void onToggleNotebook()}
       notebookOpen={notebook !== undefined}
+      onToggleAudit={() => void onToggleAudit()}
+      auditOpen={audit !== undefined}
       onStartOnboarding={() => void startOnboarding()}
       className={className}
     />
@@ -347,7 +367,9 @@ export function App() {
           onScroll={onTranscriptScroll}
           className="min-h-0 flex-1 overflow-y-auto"
         >
-          {notebook !== undefined ? (
+          {audit !== undefined ? (
+            <AuditView pages={audit} />
+          ) : notebook !== undefined ? (
             <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
               <div className="leading-relaxed break-words text-ink">
                 <Markdown text={notebook} />
