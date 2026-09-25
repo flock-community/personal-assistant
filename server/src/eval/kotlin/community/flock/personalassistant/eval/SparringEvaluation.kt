@@ -80,7 +80,8 @@ private data class Reply(val text: String, val recalled: List<Fact>, val error: 
  */
 class SparringEvaluation : FunSpec() {
     init {
-        test("sparring evaluation") {
+        // A full run takes hours of blocking model calls; the default timeout fails a complete run after it returns.
+        test("sparring evaluation").config(timeout = kotlin.time.Duration.INFINITE, invocationTimeout = kotlin.time.Duration.INFINITE) {
             val runs = System.getProperty("sparring.runs", "1").toInt()
             val only = System.getProperty("sparring.case")?.takeIf { it.isNotBlank() }
             val variants = Variant.parse(System.getProperty("sparring.variants", "full,no-state,no-recall,no-consolidation"))
