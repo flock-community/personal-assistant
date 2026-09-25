@@ -20,6 +20,7 @@ import community.flock.personalassistant.domain.context.TokenCounter
 import community.flock.personalassistant.domain.extraction.ChunkPosition
 import community.flock.personalassistant.domain.extraction.ExtractionPrompts
 import community.flock.personalassistant.domain.extraction.nextSessionState
+import community.flock.personalassistant.domain.extraction.nextTitle
 import community.flock.personalassistant.domain.extraction.occursIn
 import community.flock.personalassistant.domain.extraction.plan
 import community.flock.personalassistant.domain.model.AssistantMessage
@@ -374,7 +375,7 @@ class ReplyService(
                                     },
                             ).also(facts::save)
                         }
-                    sessions.update(session.id) { it.copy(threadId = thread?.id) }
+                    sessions.update(session.id) { it.copy(threadId = thread?.id, title = answer.nextTitle(it.title)) }
                     sessionStates.save(session.id, nextState)
                     done()
                     thread to saved

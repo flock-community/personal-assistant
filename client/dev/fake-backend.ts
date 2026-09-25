@@ -8,6 +8,7 @@ import type {
   OpenSessionRequest,
   Problem,
   Session,
+  SessionSummary,
   SendMessages,
   SendMessagesReceipt,
   UserMessage,
@@ -157,21 +158,30 @@ export function postMessages(store: Store, body: SendMessages): PostMessagesResu
   return { status: 200, body: { sessionId: session.sessionId, accepted } };
 }
 
+// The fake backend runs no Extraction, so the first five words of the first message stand in for the title it writes.
+function title(session: StoredSession): string | undefined {
+  const first = session.messages.find((message) => message.role === "USER");
+  return first?.text.split(/\s+/).slice(0, 5).join(" ");
+}
+
+function summary(session: StoredSession): SessionSummary {
+  return { sessionId: session.sessionId, openedAt: session.openedAt, closedAt: session.closedAt, thread: undefined, title: title(session) };
+}
+
 export function getSession(store: Store, sessionId: string): GetSessionResult {
   const session = store.sessions.get(sessionId);
   if (!session) {
     return { status: 404, body: problem("unknown-session") };
   }
-  return {
-    status: 200,
-    body: {
-      sessionId: session.sessionId,
-      openedAt: session.openedAt,
-      closedAt: session.closedAt,
-      thread: undefined,
-      messages: session.messages,
-    },
-  };
+  return { status: 200, body: { ...summary(session), messages: session.messages } };
+}
+
+/** Every Session with a message from the user, newest first. */
+export function listSessions(store: Store): SessionSummary[] {
+  return [...store.sessions.values()]
+    .filter((session) => session.messages.some((message) => message.role === "USER"))
+    .sort((a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime())
+    .map(summary);
 }
 
 // The same resource the Kotlin backend serves, so the fake and the real opening read alike.
@@ -193,7 +203,7 @@ export function openSession(store: Store, onboarding: boolean): Session {
       recalled: [],
     });
   }
-  return { sessionId: session.sessionId, openedAt: session.openedAt, closedAt: undefined, thread: undefined, messages: session.messages };
+  return { ...summary(session), messages: session.messages };
 }
 
 export function closeSession(store: Store, sessionId: string): GetSessionResult {
@@ -334,6 +344,12 @@ export function fakeBackend(): Plugin {
         }
         if (method === "POST" && isSessionsRoute) {
           void handleOpenSession(req, res);
+          return;
+        }
+        if (method === "GET" && isSessionsRoute) {
+          const listed = listSessions(store);
+          sendJson(res, 200, listed);
+          log({ method, path: url, status: 200, count: listed.length });
           return;
         }
         if (method === "GET" && isNotebookRoute) {

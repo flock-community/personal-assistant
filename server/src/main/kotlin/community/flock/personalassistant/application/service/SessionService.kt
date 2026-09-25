@@ -4,6 +4,7 @@ import community.flock.personalassistant.application.port.inbound.SendMessagesCo
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
 import community.flock.personalassistant.application.port.outbound.Consolidation
 import community.flock.personalassistant.application.port.outbound.FactStore
+import community.flock.personalassistant.application.port.outbound.ListedSession
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.application.port.outbound.ThreadStore
@@ -33,6 +34,9 @@ class SessionService(
     private val summaries: ThreadSummaryStore,
 ) {
     fun get(id: SessionId): Session? = sessions.find(id)
+
+    /** Every Session with a Message from the user, newest first. One the user has said nothing in is not listed. */
+    fun list(): List<ListedSession> = sessions.listed()
 
     /** The user opens a Session. An Onboarding Session starts with the opening Message. */
     fun open(onboarding: Boolean): Session {

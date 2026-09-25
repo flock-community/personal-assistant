@@ -4,6 +4,7 @@ import community.flock.personalassistant.api.endpoint.CloseSession
 import community.flock.personalassistant.api.endpoint.GetAudit
 import community.flock.personalassistant.api.endpoint.GetNotebook
 import community.flock.personalassistant.api.endpoint.GetSession
+import community.flock.personalassistant.api.endpoint.ListSessions
 import community.flock.personalassistant.api.endpoint.OpenSession
 import community.flock.personalassistant.api.endpoint.PostMessages
 import community.flock.personalassistant.api.model.AuditExport
@@ -23,6 +24,7 @@ class SessionController(
     private val threads: ThreadStore,
 ) : PostMessages.Handler,
     OpenSession.Handler,
+    ListSessions.Handler,
     GetSession.Handler,
     CloseSession.Handler,
     GetNotebook.Handler,
@@ -48,6 +50,11 @@ class SessionController(
             is SendMessagesResult.UnknownSession ->
                 PostMessages.Response400(Problem("unknown-session", "No session with id ${result.sessionId.value}"))
         }
+    }
+
+    override suspend fun listSessions(request: ListSessions.Request): ListSessions.Response<*> {
+        val names = threads.all().associate { it.id to it.name }
+        return ListSessions.Response200(sessions.list().map { it.toDto(it.threadId?.let(names::get)) })
     }
 
     override suspend fun getSession(request: GetSession.Request): GetSession.Response<*> =

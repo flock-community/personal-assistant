@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
-import { BackendRejected, Unreachable, type AuditPage, type SessionId } from "../capture/port";
+import { BackendRejected, Unreachable, type AuditPage, type SessionId, type SessionSummary } from "../capture/port";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
 import { Header, type BackendStatus } from "./Header";
@@ -10,6 +10,7 @@ import { Markdown } from "./Markdown";
 import { Vine } from "./Mykonos";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
+import { sessionLabel, sessionList } from "./sessions";
 import { loadTheme, saveTheme, themeFamily, type Theme } from "./theme";
 import { ColdOpen, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
@@ -18,6 +19,8 @@ import { CELL } from "./CatSprites";
 import { LAND_OVERHANG, RING } from "./ReplyStage";
 
 const POLL_INTERVAL_MS = 3000;
+// The title arrives with the first Extraction, after the reply that stops the poll.
+const SESSION_LIST_INTERVAL_MS = 15_000;
 
 type CatSource = "reply" | "header";
 
@@ -67,7 +70,7 @@ function placeCat(strip: DOMRect, medallion: DOMRect | undefined): CatPlacement 
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
   const transportRef = useRef(httpTransport());
-  // Throwaway: a new session per cold open or close, and no session list.
+  // Throwaway: a new session per cold open or close.
   const clientGroupRef = useRef(crypto.randomUUID());
   const sessionIdRef = useRef<SessionId | undefined>(undefined);
   const askedToPersist = useRef(false);
@@ -83,6 +86,8 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [thread, setThread] = useState<string | undefined>(undefined);
+  const [title, setTitle] = useState<string | undefined>(undefined);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
@@ -196,19 +201,61 @@ export function App() {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else throw error;
     }
+    void refreshSessions();
   }
 
-  // The user's action is the only Onboarding trigger. The Onboarding Session replaces the one on screen;
-  // captures still pending for the old one keep their own sessionId and reach it on the next drain.
-  async function startOnboarding() {
+  // A backend from before the session list rejects the request; the panel then lists only the current Session.
+  async function refreshSessions() {
+    try {
+      setSessions(await transportRef.current.listSessions());
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (!(error instanceof BackendRejected)) throw error;
+    }
+  }
+
+  function clearSession() {
     stopPolling();
     sessionIdRef.current = undefined;
+    clientGroupRef.current = crypto.randomUUID();
     setMessages([]);
     setThread(undefined);
+    setTitle(undefined);
     setNotebook(undefined);
     setAudit(undefined);
-    await openSession(true);
+  }
+
+  // The user's action is the only Onboarding trigger. The new Session replaces the one on screen, which stays open;
+  // captures still pending for the old one keep their own sessionId and reach it on the next drain.
+  async function startSession(onboarding: boolean) {
+    clearSession();
+    await openSession(onboarding);
     setSessionsOpen(false);
+  }
+
+  /** The user returns to an open Session. Only while nothing is pending: a capture belongs to the Session on screen. */
+  async function selectSession(sessionId: SessionId) {
+    const ordinal = ++openCount.current;
+    let view;
+    try {
+      view = await transportRef.current.getSession(sessionId);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) void refreshSessions();
+      else throw error;
+      return;
+    }
+    if (ordinal !== openCount.current) return;
+    clearSession();
+    setBackend({ kind: "reachable", at: formatClock(new Date()) });
+    sessionIdRef.current = view.sessionId;
+    const merged = mergeServerMessages([], view.messages);
+    setMessages(merged);
+    setThread(view.thread);
+    setTitle(view.title);
+    setSessionsOpen(false);
+    followTranscript.current = true;
+    if (awaitingReply(merged)) startPolling();
   }
 
   async function runDrain() {
@@ -221,6 +268,7 @@ export function App() {
     if (lastReceipt) {
       sessionIdRef.current = lastReceipt.sessionId;
       startPolling();
+      void refreshSessions();
     }
     const stillPending = new Set((await buffer.pending()).map((c) => c.messageId));
     setMessages((current) =>
@@ -243,6 +291,7 @@ export function App() {
         setBackend({ kind: "reachable", at: formatClock(new Date()) });
         setMessages((current) => mergeServerMessages(current, view.messages));
         setThread(view.thread);
+        setTitle(view.title);
       } catch (error) {
         if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
         else if (error instanceof BackendRejected) stopPolling();
@@ -261,6 +310,14 @@ export function App() {
   }, [messages]);
 
   useEffect(() => stopPolling, []);
+
+  useEffect(() => {
+    const handle = setInterval(() => {
+      if (document.visibilityState === "visible") void refreshSessions();
+    }, SESSION_LIST_INTERVAL_MS);
+    return () => clearInterval(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const onVisibilityChange = () => void runDrain();
@@ -318,11 +375,8 @@ export function App() {
       else throw error;
       return;
     }
-    stopPolling();
-    sessionIdRef.current = undefined;
-    clientGroupRef.current = crypto.randomUUID();
-    setMessages([]);
-    setThread(undefined);
+    clearSession();
+    void refreshSessions();
   }
 
   function onShowSession() {
@@ -400,8 +454,10 @@ export function App() {
   const posture = derivePosture(sessionHasUtterances, composerHasText);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
   const firstMessage = messages[0];
+  // The poll stops at the reply, before Extraction names the Session; the session list catches up.
+  const listed = sessions.find((session) => session.sessionId === sessionIdRef.current);
   const sessionTitle = firstMessage
-    ? `${thread ?? "Session"} ${formatClock(firstMessage.authoredAt)}`
+    ? sessionLabel({ title: title ?? listed?.title, thread: thread ?? listed?.thread }, firstMessage.authoredAt)
     : "New session";
   const byId = new Map(messages.map((message) => [message.messageId, message]));
   // While the cat is out on the strip it is missing from the last reply's
@@ -435,8 +491,10 @@ export function App() {
 
   const sessionsPanel = (className: string) => (
     <SessionsPanel
-      title={sessionTitle}
+      sessions={sessionList(sessions, sessionIdRef.current)}
       onShowSession={onShowSession}
+      onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
+      onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
       persistence={persistence}
       pendingCount={pendingCount}
       theme={theme}
@@ -447,7 +505,7 @@ export function App() {
       onToggleAudit={() => void onToggleAudit()}
       auditOpen={audit !== undefined}
       viewError={viewError}
-      onStartOnboarding={() => void startOnboarding()}
+      onStartOnboarding={() => void startSession(true)}
       className={className}
     />
   );

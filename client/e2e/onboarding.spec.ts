@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 function startOnboarding(page: import("@playwright/test").Page) {
-  return page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Start onboarding" }).click();
+  return page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Start onboarding", exact: true }).click();
 }
 
 test("a cold open is an ordinary empty session", async ({ page }) => {

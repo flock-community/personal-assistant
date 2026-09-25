@@ -20,6 +20,8 @@ data class Session(
     val messages: List<Message>,
     val threadId: ThreadId? = null,
     val closedAt: Instant? = null,
+    /** The name the first Extraction gave the Session. */
+    val title: String? = null,
 ) {
     val isClosed get() = closedAt != null
 

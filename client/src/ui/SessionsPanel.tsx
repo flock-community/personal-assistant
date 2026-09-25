@@ -1,4 +1,6 @@
 import type { PersistenceState } from "../capture/buffer";
+import type { SessionId } from "../capture/port";
+import type { SessionListItem } from "./sessions";
 import { ThemeControl } from "./ThemeControl";
 import type { Theme } from "./theme";
 
@@ -6,13 +8,12 @@ import type { Theme } from "./theme";
 const BUTTON =
   "cursor-pointer rounded-md border border-line bg-page px-3 py-2 text-ink enabled:hover:bg-crust aria-pressed:bg-crust aria-pressed:font-semibold disabled:cursor-default disabled:opacity-50";
 
-/**
- * The Sessions view. The client has no list-sessions contract yet, so it
- * lists the current session and says plainly that earlier ones are not.
- */
+/** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Notebook. */
 export function SessionsPanel({
-  title,
+  sessions,
   onShowSession,
+  onSelectSession,
+  onNewSession,
   persistence,
   pendingCount,
   theme,
@@ -26,9 +27,13 @@ export function SessionsPanel({
   onStartOnboarding,
   className = "",
 }: {
-  title: string;
+  sessions: SessionListItem[];
   /** Shows the current session in place of the Notebook or Audit, so the next message goes to it without a page. */
   onShowSession: () => void;
+  /** Absent while captures are pending: they belong to the Session on screen. */
+  onSelectSession?: (sessionId: SessionId) => void;
+  /** Absent while captures are pending, as [onSelectSession]. */
+  onNewSession?: () => void;
   /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
   onCloseSession?: () => void;
   onToggleNotebook: () => void;
@@ -46,19 +51,39 @@ export function SessionsPanel({
 }) {
   return (
     <nav aria-label="Sessions" className={`flex flex-col gap-4 bg-panel p-4 text-sm ${className}`}>
-      <h2 className="m-0 text-xs font-semibold tracking-wide text-muted uppercase">Sessions</h2>
-      <ul className="m-0 list-none p-0">
-        <li aria-current="true">
-          <button
-            type="button"
-            onClick={onShowSession}
-            className={`${BUTTON} w-full text-left`}
-          >
-            {title}
-          </button>
-        </li>
+      <h2 className="m-0 flex-none text-xs font-semibold tracking-wide text-muted uppercase">Sessions</h2>
+      {/* The list scrolls on its own, so a long one never pushes the controls below out of reach. */}
+      <ul className="m-0 flex min-h-0 shrink list-none flex-col gap-1 overflow-y-auto p-0">
+        {sessions.map(({ sessionId, label, current }) =>
+          current || !sessionId ? (
+            <li key={sessionId ?? "new"} aria-current="true">
+              <button type="button" onClick={onShowSession} className={`${BUTTON} w-full truncate text-left`}>
+                {label}
+              </button>
+            </li>
+          ) : (
+            <li key={sessionId}>
+              <button
+                type="button"
+                disabled={!onSelectSession}
+                onClick={() => onSelectSession?.(sessionId)}
+                className="w-full cursor-pointer truncate rounded-md border border-transparent px-3 py-2 text-left text-ink enabled:hover:bg-crust disabled:cursor-default disabled:opacity-50"
+              >
+                {label}
+              </button>
+            </li>
+          ),
+        )}
       </ul>
-      <div className="flex gap-2">
+      <div className="flex flex-none flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={!onNewSession}
+          onClick={onNewSession}
+          className={BUTTON}
+        >
+          New session
+        </button>
         <button
           type="button"
           disabled={!onCloseSession}
@@ -79,7 +104,7 @@ export function SessionsPanel({
           {viewError}
         </p>
       )}
-      <p className="m-0 text-muted">Earlier sessions are in the Notebook.</p>
+      <p className="m-0 text-muted">Closed sessions are in the Notebook.</p>
       <button
         type="button"
         onClick={onStartOnboarding}

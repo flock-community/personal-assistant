@@ -2,6 +2,7 @@ package community.flock.personalassistant.adapter.inbound.web
 
 import community.flock.personalassistant.application.port.inbound.SendMessagesCommand
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
+import community.flock.personalassistant.application.port.outbound.ListedSession
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
 import community.flock.personalassistant.domain.model.Fact
@@ -23,6 +24,7 @@ import community.flock.personalassistant.api.model.SendMessages as SendMessagesD
 import community.flock.personalassistant.api.model.SendMessagesReceipt as SendMessagesReceiptDto
 import community.flock.personalassistant.api.model.Session as SessionDto
 import community.flock.personalassistant.api.model.SessionId as SessionIdDto
+import community.flock.personalassistant.api.model.SessionSummary as SessionSummaryDto
 import community.flock.personalassistant.api.model.UserMessage as UserMessageDto
 
 fun SendMessagesDto.toDomain() =
@@ -55,7 +57,17 @@ fun Session.toDto(threadName: String?, facts: Map<FactId, Fact>) =
         openedAt = openedAt.toDto(),
         closedAt = closedAt?.toDto(),
         thread = threadName,
+        title = title,
         messages = messages.map { it.toDto(facts) },
+    )
+
+fun ListedSession.toDto(threadName: String?) =
+    SessionSummaryDto(
+        sessionId = id.toDto(),
+        openedAt = openedAt.toDto(),
+        closedAt = closedAt?.toDto(),
+        thread = threadName,
+        title = title,
     )
 
 fun Message.toDto(facts: Map<FactId, Fact>): MessageDto =

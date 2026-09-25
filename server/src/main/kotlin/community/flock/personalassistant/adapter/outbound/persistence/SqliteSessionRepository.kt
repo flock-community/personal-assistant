@@ -1,5 +1,6 @@
 package community.flock.personalassistant.adapter.outbound.persistence
 
+import community.flock.personalassistant.application.port.outbound.ListedSession
 import community.flock.personalassistant.application.port.outbound.PendingExtraction
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.domain.model.AssistantMessage
@@ -33,6 +34,7 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
                     messages = emptyList(),
                     threadId = rs.getString("thread_id")?.let { ThreadId(UUID.fromString(it)) },
                     closedAt = rs.getObject("closed_at")?.let { decodeInstant(it as Long) },
+                    title = rs.getString("title"),
                 )
             }
             .optional()
@@ -46,15 +48,35 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
     }
 
     @Transactional(readOnly = true)
+    override fun listed(): List<ListedSession> =
+        jdbcClient.sql(
+            """
+            SELECT * FROM sessions s WHERE EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')
+            ORDER BY s.opened_at DESC
+            """.trimIndent(),
+        )
+            .query { rs, _ ->
+                ListedSession(
+                    id = SessionId(rs.getString("id")),
+                    openedAt = decodeInstant(rs.getLong("opened_at")),
+                    closedAt = rs.getObject("closed_at")?.let { decodeInstant(it as Long) },
+                    threadId = rs.getString("thread_id")?.let { ThreadId(UUID.fromString(it)) },
+                    title = rs.getString("title"),
+                )
+            }
+            .list()
+
+    @Transactional(readOnly = true)
     override fun all(): List<Session> =
         jdbcClient.sql("SELECT id FROM sessions").query { rs, _ -> SessionId(rs.getString("id")) }.list().mapNotNull(::find)
 
-    /** Stores the thread and close time of the changed session. Messages change only through [append]. */
+    /** Stores the thread, title and close time of the changed session. Messages change only through [append]. */
     @Transactional
     override fun update(id: SessionId, change: (Session) -> Session): Session? {
         val changed = change(find(id) ?: return null)
-        jdbcClient.sql("UPDATE sessions SET thread_id = :threadId, closed_at = :closedAt WHERE id = :id")
+        jdbcClient.sql("UPDATE sessions SET thread_id = :threadId, closed_at = :closedAt, title = :title WHERE id = :id")
             .param("id", id.value)
+            .param("title", changed.title)
             .param("threadId", changed.threadId?.value?.toString())
             .param("closedAt", changed.closedAt?.let(::encodeInstant))
             .update()

@@ -80,6 +80,7 @@ object AuditExport {
                 append("Opened ${TIME.format(session.openedAt)}")
                 session.closedAt?.let { append(", closed ${TIME.format(it)}") }
                 append(".\n\nThread: ${threadLink(session.threadId)}\n")
+                session.title?.let { append("\nTitle: $it\n") }
                 sessionStates[session.id]?.intent?.let { append("\nIntent: $it\n") }
                 session.messages.forEach { message ->
                     append("\n## ${heading(message)}\n\n${TIME.format(message.authoredAt)}\n\n${quote(message.text)}\n\n")

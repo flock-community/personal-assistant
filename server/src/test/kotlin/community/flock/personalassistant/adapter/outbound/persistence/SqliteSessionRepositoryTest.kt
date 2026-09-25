@@ -1,5 +1,6 @@
 package community.flock.personalassistant.adapter.outbound.persistence
 
+import community.flock.personalassistant.application.port.outbound.ListedSession
 import community.flock.personalassistant.application.port.outbound.PendingExtraction
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
@@ -47,7 +48,7 @@ class SqliteSessionRepositoryTest : FunSpec() {
             repository.find(id)!!.messages shouldBe listOf(question, reply)
         }
 
-        test("stores the thread and close time, and the recalled Fact ids of a reply") {
+        test("stores the thread, title and close time, and the recalled Fact ids of a reply") {
             val thread = Thread(ThreadId.mint(), "move ${UUID.randomUUID()}").also(threads::save)
             val id = repository.open(session())
             val question = UserMessage(MessageId.mint(), Instant.parse("2026-09-16T10:00:00Z"), "When do we move?")
@@ -55,11 +56,12 @@ class SqliteSessionRepositoryTest : FunSpec() {
             repository.append(id, listOf(question, reply))
             val closedAt = Instant.parse("2026-09-16T10:30:00Z")
 
-            val updated = repository.update(id) { it.copy(threadId = thread.id, closedAt = closedAt) }
+            val updated = repository.update(id) { it.copy(threadId = thread.id, closedAt = closedAt, title = "Moving house") }
 
             repository.find(id) shouldBe updated
             updated!!.messages shouldBe listOf(question, reply)
             updated.closedAt shouldBe closedAt
+            updated.title shouldBe "Moving house"
             repository.all().map { it.id } shouldContain id
             repository.update(SessionId.mint()) { it }.shouldBeNull()
         }
@@ -93,6 +95,24 @@ class SqliteSessionRepositoryTest : FunSpec() {
 
             repository.append(id, listOf(message)) shouldBe listOf(message)
             repository.append(id, listOf(message, other)) shouldBe listOf(other)
+        }
+
+        test("lists the sessions with a message from the user, newest first, without their messages") {
+            val older = repository.open(Session(SessionId.mint(), Instant.parse("2099-03-01T10:00:00Z"), null, emptyList()))
+            val newer = repository.open(Session(SessionId.mint(), Instant.parse("2099-03-02T10:00:00Z"), null, emptyList()))
+            val onboarding = repository.open(Session(SessionId.mint(), Instant.parse("2099-03-03T10:00:00Z"), null, emptyList()))
+            repository.append(older, listOf(UserMessage(MessageId.mint(), Instant.parse("2099-03-01T10:00:00Z"), "Plan the garden")))
+            repository.update(older) { it.copy(title = "Planning the garden") }
+            repository.append(newer, listOf(UserMessage(MessageId.mint(), Instant.parse("2099-03-02T10:00:00Z"), "Choose a bike")))
+            repository.append(onboarding, listOf(AssistantMessage(MessageId.mint(), Instant.parse("2099-03-03T10:00:00Z"), "Hi", emptyList())))
+
+            val listed = repository.listed().filter { it.id in listOf(older, newer, onboarding) }
+
+            listed shouldBe
+                listOf(
+                    ListedSession(newer, Instant.parse("2099-03-02T10:00:00Z"), null, null, null),
+                    ListedSession(older, Instant.parse("2099-03-01T10:00:00Z"), null, null, "Planning the garden"),
+                )
         }
 
         test("appends nothing to an unknown session") {

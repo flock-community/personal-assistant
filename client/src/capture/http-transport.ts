@@ -12,6 +12,7 @@ import type {
   AssistantMessage,
   Message as WireMessage,
   Session as WireSession,
+  SessionSummary as WireSessionSummary,
   UserMessage,
 } from "../generated/model/index";
 import {
@@ -21,6 +22,7 @@ import {
   type Batch,
   type Receipt,
   type SessionId,
+  type SessionSummary,
   type SessionView,
   type Message,
   type Transport,
@@ -57,14 +59,19 @@ function toMessage(message: WireMessage): Message {
       };
 }
 
-function toSessionView(session: WireSession): SessionView {
+// The Kotlin backend sends an absent optional field as null, where the wire types say undefined.
+function toSessionSummary(session: WireSessionSummary): SessionSummary {
   return {
     sessionId: session.sessionId,
     openedAt: session.openedAt,
-    closedAt: session.closedAt,
-    thread: session.thread,
-    messages: session.messages.map(toMessage),
+    closedAt: session.closedAt ?? undefined,
+    thread: session.thread ?? undefined,
+    title: session.title ?? undefined,
   };
+}
+
+function toSessionView(session: WireSession): SessionView {
+  return { ...toSessionSummary(session), messages: session.messages.map(toMessage) };
 }
 
 function toUserMessage(message: Batch["messages"][number]): UserMessage {
@@ -136,6 +143,10 @@ export function httpTransport(): Transport {
     async openSession(onboarding: boolean): Promise<SessionView> {
       const response = await api.OpenSession({ body: { onboarding } });
       return toSessionView(response.body);
+    },
+
+    async listSessions(): Promise<SessionSummary[]> {
+      return (await answered(() => api.ListSessions())).body.map(toSessionSummary);
     },
 
     async getSession(id: SessionId): Promise<SessionView> {

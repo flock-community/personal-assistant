@@ -14,6 +14,10 @@ _Avoid_: Chat, brainstorming, consultation
 One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Only the user closes one; after a period without a Message from the user, the assistant processes it as if closed, and again after any later activity. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
 _Avoid_: Conversation, chat, thread
 
+**Session title**:
+The name the first Extraction gives a Session, for what the user came to do, so the user can find it again among the open ones. Written once and never renamed: unlike the Intent, it does not follow the Session as it moves on.
+_Avoid_: Subject, topic, label
+
 **System Framing**:
 The standing instructions present in every turn of every Session: who the assistant is, how it spars, how it reads recalled records, and when it discloses the evidence behind an Inference.
 _Avoid_: System prompt, persona, instructions

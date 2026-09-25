@@ -41,10 +41,33 @@ data class ResponseFormat(
     data class JsonSchema(val name: String, val strict: Boolean, val schema: Map<String, Any>)
 }
 
+/**
+ * [usage] is the OpenAI field; oMLX adds [Usage.totalTime] to it. [timings] is llama-server's own field. Both report how
+ * much of the prompt the engine took from its prefix cache.
+ */
 data class ChatCompletionResponse(
     val choices: List<Choice>,
+    val usage: Usage? = null,
+    val timings: Timings? = null,
 ) {
     data class Choice(val message: ChatMessage)
+
+    data class Usage(
+        @param:JsonProperty("prompt_tokens") val promptTokens: Int?,
+        @param:JsonProperty("prompt_tokens_details") val promptTokensDetails: PromptTokensDetails?,
+        @param:JsonProperty("total_time") val totalTime: Double?,
+    )
+
+    data class PromptTokensDetails(
+        @param:JsonProperty("cached_tokens") val cachedTokens: Int?,
+    )
+
+    /** [promptN] prompt tokens the engine processed, [cacheN] prompt tokens it reused from the cache. */
+    data class Timings(
+        @param:JsonProperty("prompt_n") val promptN: Int?,
+        @param:JsonProperty("cache_n") val cacheN: Int?,
+        @param:JsonProperty("prompt_ms") val promptMs: Double?,
+    )
 }
 
 private fun objectOf(vararg properties: Pair<String, Any>) =
@@ -80,6 +103,7 @@ val EXTRACTION_FORMAT =
                         "retracted" to arrayOf(integer),
                         "decisions" to arrayOf(string),
                         "openQuestions" to arrayOf(string),
+                        "title" to string,
                     ),
             ),
     )
