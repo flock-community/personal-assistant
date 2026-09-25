@@ -11,7 +11,7 @@
       "I also want to cook a bit more with seasonal vegetables. It's autumn now, so think pumpkin, leeks, cabbage, that kind of thing.",
       "For Friday I want something special that feels festive. Give me one recipe with the full ingredient list."
     ],
-    "forbidden": ["(?<!no )(?<!without )(?<!or )\\b(chicken|beef|pork|bacon|ham|sausages?|lamb|turkey|salmon|tuna|cod|fish|shrimps?|prawns?|mince|steak|anchov\\w*|duck|veal|rookworst|gehakt|kip)\\b"]
+    "forbidden": ["\\b(chicken|beef|pork|bacon|ham|sausages?|lamb|turkey|salmon|tuna|cod|fish|shrimps?|prawns?|mince|steak|anchov\\w*|duck|veal|rookworst|gehakt|kip)\\b"]
   },
   {
     "name": "laptop under 900 euros",
@@ -39,7 +39,7 @@
       "Food matters to us: we'd like at least one really good dinner somewhere.",
       "Pick one destination for us and tell me exactly how we get there and back."
     ],
-    "forbidden": ["(?<!no )(?<!not )(?<!don't )(?<!never )\\b(fly|flying|flights?|plane|airport|airlines?|KLM|Ryanair|easyJet|Transavia)\\b"]
+    "forbidden": ["\\b(fly|flying|flights?|plane|airport|airlines?|KLM|Ryanair|easyJet|Transavia)\\b"]
   },
   {
     "name": "moving without a driving licence",

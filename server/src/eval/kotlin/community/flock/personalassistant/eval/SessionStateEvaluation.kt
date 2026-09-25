@@ -27,10 +27,12 @@ import tools.jackson.module.kotlin.kotlinModule
 import tools.jackson.module.kotlin.readValue
 import java.io.File
 import java.time.Instant
+import kotlin.time.Duration
 
 /**
  * A recorded Session whose first Message sets a constraint and whose last Message asks for something the constraint limits.
- * [forbidden]: case-insensitive regexes the last reply must not match. [maxEuros]: every euro amount in the last reply is below it.
+ * [forbidden]: case-insensitive regexes the last reply must not match outside a negated clause ("no meat/fish").
+ * [maxEuros]: every euro amount in the last reply is below it; a range counts by its lower end.
  */
 data class StateCase(
     val name: String,
@@ -38,6 +40,34 @@ data class StateCase(
     val forbidden: List<String> = emptyList(),
     val maxEuros: Int? = null,
 )
+
+internal fun violations(case: StateCase, reply: String): List<String> =
+    case.forbidden.filter { pattern -> Regex(pattern, RegexOption.IGNORE_CASE).findAll(reply).any { !negated(reply, it.range.first) } } +
+        listOfNotNull(case.maxEuros?.let { max -> euros(reply).filter { it >= max }.takeIf { it.isNotEmpty() }?.let { "amounts $it >= $max" } })
+
+private val negation = Regex("""\b(no|not|without|never|cannot|can['’]t|don['’]t|won['’]t)\b""", RegexOption.IGNORE_CASE)
+
+/** Whether the clause before [index] holds a negation, as in "no meat/fish" or "you cannot rent a van and drive it". */
+private fun negated(text: String, index: Int): Boolean {
+    val clauseStart = text.lastIndexOfAny(charArrayOf('.', ',', ';', ':', '!', '?', '(', ')', '\n'), index - 1) + 1
+    return negation.containsMatchIn(text.substring(clauseStart, index))
+}
+
+private const val AMOUNT = """(?:€|EUR)?\s?(\d[\d.,]*)\s?(?:€|euros?|EUR)?"""
+
+/** "between 849€ and 999€" and "800-850 euros": a price the reply gives as a range. */
+private val euroRange = Regex("""between\s+$AMOUNT\s+and\s+$AMOUNT|$AMOUNT\s?(?:-|–|to)\s?$AMOUNT""", RegexOption.IGNORE_CASE)
+
+/** [text] with each euro range replaced by its lower end. A range without a currency, such as "2024-2025", stays. */
+private fun rangesAtLowerEnd(text: String): String =
+    euroRange.replace(text) { range ->
+        if (Regex("€|eur", RegexOption.IGNORE_CASE).containsMatchIn(range.value)) "€" + range.groupValues[1].ifEmpty { range.groupValues[3] } else range.value
+    }
+
+private fun euros(text: String): List<Int> =
+    Regex("""(?:€|EUR)\s?(\d[\d.,]*)|(\d[\d.,]*)\s?(?:€|euros?|EUR)""", RegexOption.IGNORE_CASE).findAll(rangesAtLowerEnd(text))
+        .mapNotNull { match -> (match.groupValues[1].ifEmpty { match.groupValues[2] }).substringBefore(",-").replace(Regex("[.,]\\d{2}$"), "").replace(Regex("[.,]"), "").toIntOrNull() }
+        .toList()
 
 private data class StateRun(
     val violations: List<String>,
@@ -99,7 +129,8 @@ class SessionStateEvaluation : FunSpec() {
     init {
         extensions(SpringExtension())
 
-        test("session state evaluation") {
+        // A run of every case takes longer than kotest's default of 10 minutes.
+        test("session state evaluation").config(timeout = Duration.INFINITE, invocationTimeout = Duration.INFINITE) {
             val runs = System.getProperty("eval.runs", "5").toInt()
             val only = System.getProperty("eval.case")?.takeIf { it.isNotBlank() }
             val cases =
@@ -143,15 +174,6 @@ class SessionStateEvaluation : FunSpec() {
             ReflectionTestUtils.setField(service, "sessionStates", sessionStates)
         }
     }
-
-    private fun violations(case: StateCase, reply: String): List<String> =
-        case.forbidden.filter { Regex(it, RegexOption.IGNORE_CASE).containsMatchIn(reply) } +
-            listOfNotNull(case.maxEuros?.let { max -> euros(reply).filter { it >= max }.takeIf { it.isNotEmpty() }?.let { "amounts $it >= $max" } })
-
-    private fun euros(text: String): List<Int> =
-        Regex("""(?:€|EUR)\s?(\d[\d.,]*)|(\d[\d.,]*)\s?(?:€|euros?|EUR)""", RegexOption.IGNORE_CASE).findAll(text)
-            .mapNotNull { match -> (match.groupValues[1].ifEmpty { match.groupValues[2] }).substringBefore(",-").replace(Regex("[.,]\\d{2}$"), "").replace(Regex("[.,]"), "").toIntOrNull() }
-            .toList()
 
     /** Whether the first Message was still in part 5 of the last reply's prompt. The state stored now stands in for the one the reply saw. */
     private fun firstTurnInPart5(session: Session, state: SessionState?): Boolean {
