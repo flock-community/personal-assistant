@@ -682,7 +682,8 @@
         { "key": "backpacking", "statement": "I spent a year backpacking through South America after finishing my degree.", "daysAgo": 500, "backstory": true }
       ],
       "batch": ["Thinking about backpacking through South America again, what was that trip like?"],
-      "expected": ["backpacking"]
+      "expected": ["backpacking"],
+      "cutByCap": true
     },
     {
       "name": "boiler budget, vague follow-up (English guard against batch-only search, ADR 0015)",

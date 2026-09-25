@@ -68,7 +68,8 @@ data class SeededFact(
 
 /**
  * The [history] Messages of the user, one turn each, are the Session before the [batch]. [expected]: the keys of the Facts
- * that must reach part 4, except for a Backstory case, where they must be shown in part 2 and not reach part 4.
+ * that must reach part 4, except for a Backstory case, where they must be shown in part 2 and not reach part 4, or, when
+ * [cutByCap] is set, cut from part 2 by its cap and reach part 4 through Recall instead (ADR 0019).
  * [outranks]: the keys of the Facts the expected ones must rank above, such as the one from the wrong period. An
  * Abstention case passes when nothing reaches part 4.
  */
@@ -80,6 +81,7 @@ data class RecallCase(
     val batch: List<String>,
     val expected: List<String> = emptyList(),
     val outranks: List<String> = emptyList(),
+    val cutByCap: Boolean = false,
 )
 
 /** The [background] Facts are in the store for every case; none of them answers a case. */
@@ -273,11 +275,14 @@ class RecallEvaluation : FunSpec() {
         // Temporal passes on reaching part 4 alone: Recall has no time signal, so ranking above the wrong-period
         // distractor is not something the search can be expected to do. Backstory expected Facts belong in part 2, not
         // part 4: ADR 0015's no-duplicates rule keeps a shown Fact out of Recall, so shown and not recalled is the pass.
+        // A cutByCap Backstory case is the opposite: its whole point is that the cap keeps the expected Fact out of
+        // part 2, so it must be absent from shown and reach part 4 through Recall instead (ADR 0019).
         val hit =
-            when (case.kind) {
-                RecallKind.ABSTENTION -> recalled.isEmpty()
-                RecallKind.BACKSTORY -> case.expected.all { it in shown } && case.expected.none { it in recalled }
-                RecallKind.TEMPORAL -> allReached
+            when {
+                case.kind == RecallKind.ABSTENTION -> recalled.isEmpty()
+                case.kind == RecallKind.BACKSTORY && case.cutByCap -> case.expected.none { it in shown } && case.expected.all { it in recalled }
+                case.kind == RecallKind.BACKSTORY -> case.expected.all { it in shown } && case.expected.none { it in recalled }
+                case.kind == RecallKind.TEMPORAL -> allReached
                 else -> allReached && outranked.all { it > lowest }
             }
         return Outcome(case, shown, recalled, ranks, unexpectedAbove, hit)
