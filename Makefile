@@ -80,7 +80,7 @@ VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VER
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d' | sort -u
 
-.PHONY: help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev
+.PHONY: help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev eval-sparring
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -224,6 +224,17 @@ dev: choose vec client/node_modules ## Run the model server, the backend (:8080)
 	(cd server && ./gradlew bootRun) & \
 	(cd client && npm run dev) & \
 	wait
+
+# Serves the model when nothing answers on MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab
+# line `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Commit the appended rows.
+eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/eval/sparring-results.md
+	@trap 'kill 0' EXIT; \
+	if ! curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null; then \
+	  (make serve >/dev/null 2>&1) & \
+	  for i in $$(seq 120); do curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null && break; sleep 5; done; \
+	  curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
+	fi; \
+	cd server && ./gradlew evalSparring
 
 client/node_modules: client/package-lock.json
 	cd client && npm ci

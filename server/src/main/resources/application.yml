@@ -52,3 +52,9 @@ context:
   recall:
     limit: 50
     min-score: 0.0
+  # Part 4 (recalled Facts), part 6 (session state) and the Thread summaries in part 3. All on in use; the sparring
+  # evaluation switches one off to compare.
+  parts:
+    recalled: true
+    session-state: true
+    thread-summaries: true

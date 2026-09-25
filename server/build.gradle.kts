@@ -131,6 +131,10 @@ tasks.register<Test>("eval") {
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
+    filter {
+        excludeTestsMatching("*.SessionReplay")
+        excludeTestsMatching("*.SparringEvaluation")
+    }
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
     val evalDbFile = layout.buildDirectory.file("eval-db/personal-assistant.sqlite").get().asFile
@@ -141,5 +145,56 @@ tasks.register<Test>("eval") {
     doFirst {
         if (!file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
         evalDbFile.parentFile.mkdirs()
+    }
+}
+
+// The sparring evaluation (PER-29): a scripted earlier and later Session per case, run per variant against the model
+// 'make serve' serves. Appends one row per variant to src/eval/sparring-results.md. Not part of 'check'.
+tasks.register<Test>("evalSparring") {
+    description = "Runs the sparring evaluation. -Psparring.runs=N, -Psparring.case=<name part>, -Psparring.variants=full,no-state,no-recall,no-consolidation."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.SparringEvaluation") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("sparring.runs", providers.gradleProperty("sparring.runs").getOrElse("1"))
+    systemProperty("sparring.case", providers.gradleProperty("sparring.case").getOrElse(""))
+    systemProperty("sparring.variants", providers.gradleProperty("sparring.variants").getOrElse("full,no-state,no-recall,no-consolidation"))
+    systemProperty("sparring.history", file("src/eval/sparring-results.md").absolutePath)
+    systemProperty("sparring.model", file("../.model").takeIf { it.isFile }?.readText()?.trim() ?: "")
+    val linux = osName.contains("linux")
+    systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
+    if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
+    }
+}
+
+// The Session replay (PER-29, throwaway): replays a recorded Session once per variant against the model 'make serve'
+// serves, and writes build/replay/<session>/report.md. Paths are relative to server/. Not part of 'check'.
+tasks.register<Test>("replay") {
+    description = "Replays a recorded Session per variant. -Preplay.snapshot=<store copied before the Session>, " +
+        "-Preplay.session=<id> (default: the last one), -Preplay.recorded=<store> (default: the bootRun store), " +
+        "-Preplay.variants=full,no-state,no-recall,no-consolidation."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.SessionReplay") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("replay.snapshot", providers.gradleProperty("replay.snapshot").map { file(it).absolutePath }.getOrElse(""))
+    systemProperty("replay.session", providers.gradleProperty("replay.session").getOrElse(""))
+    systemProperty(
+        "replay.recorded",
+        providers.gradleProperty("replay.recorded").map { file(it).absolutePath }
+            .getOrElse(layout.buildDirectory.file("personal-assistant.sqlite").get().asFile.absolutePath),
+    )
+    systemProperty("replay.variants", providers.gradleProperty("replay.variants").getOrElse("full,no-state,no-recall,no-consolidation"))
+    val linux = osName.contains("linux")
+    systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
+    if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
     }
 }
