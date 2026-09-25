@@ -23,3 +23,13 @@ Compare rows with the same cases: when recall-cases.json changes, the totals cha
 | 2026-09-25 | d6b9212-dirty | keyword | 15 | 2 | - | 10/13 (4.5) | 5/6 (0.8) | 6/6 (3.0) | 6/6 (1.5) | 2/8 (5.9) | 6/6 (1.7) | 1/6 (5.0) | - | 36/51 (3.5) |
 | 2026-09-25 | 8639d79-dirty | keyword | 50 | 0.0 | - | 15/16 (7.1, max 36) | 5/6 (6.7, max 30) | 6/6 (4.0, max 13) | 6/6 (2.5, max 6) | 0/8 (24.6, max 40) | 6/6 (2.7, max 4) | 2/6 (12.2, max 32) | 1/1 (1.0, max 1) | 41/55 (8.7, max 40) |
 | 2026-09-25 | 8639d79-dirty | keyword | 15 | 2 | - | 13/16 (4.6, max 14) | 5/6 (1.8, max 3) | 6/6 (4.0, max 13) | 6/6 (2.5, max 6) | 0/8 (6.9, max 16) | 6/6 (2.7, max 4) | 1/6 (6.0, max 12) | 1/1 (1.0, max 1) | 38/55 (4.2, max 16) |
+
+Below (PER-83): `reached()` was split into `shown` (part 2 Backstory) and `recalled` (part 4), and recall-cases.json's
+background Facts were relabelled Backstory by CONTEXT.md's definition. Recall excludes only Facts actually shown in
+part 2, so relabelling a Fact Backstory changes what every case's `recalled` can contain. Rows below are not
+comparable with the rows above.
+
+| Date | Commit | Search | Limit | Min score | Max distance | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Total |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-09-25 | a7876fe-dirty | keyword | 50 | 0.0 | - | 15/16 (4.8, max 26) | 5/6 (4.7, max 23) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 1/8 (17.4, max 28) | 6/6 (1.3, max 3) | 2/6 (9.0, max 25) | 1/2 (10.5, max 21) | 42/56 (6.2, max 28) |
+| 2026-09-25 | a7876fe-dirty | keyword | 15 | 2 | - | 13/16 (3.1, max 11) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 2/8 (5.0, max 13) | 6/6 (1.3, max 3) | 1/6 (4.0, max 9) | 1/2 (1.5, max 3) | 40/56 (2.7, max 13) |
