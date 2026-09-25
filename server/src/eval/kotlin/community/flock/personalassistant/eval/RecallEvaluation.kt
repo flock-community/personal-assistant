@@ -71,7 +71,7 @@ data class SeededFact(
  * that must reach part 4, except for a Backstory case, where they must be shown in part 2 and not reach part 4, or, when
  * [cutByCap] is set, cut from part 2 by its cap and reach part 4 through Recall instead (ADR 0019).
  * [outranks]: the keys of the Facts the expected ones must rank above, such as the one from the wrong period. An
- * Abstention case passes when nothing reaches part 4.
+ * Abstention case passes when part 4 holds at most 3 unexpected Facts (max per case, not mean).
  */
 data class RecallCase(
     val name: String,
@@ -279,7 +279,9 @@ class RecallEvaluation : FunSpec() {
         // part 2, so it must be absent from shown and reach part 4 through Recall instead (ADR 0019).
         val hit =
             when {
-                case.kind == RecallKind.ABSTENTION -> recalled.isEmpty()
+                // Under ADR 0015's window, an Abstention case's part 4 is never empty by construction (it searches
+                // conversation turns on purpose), so the approved criterion caps unexpected Facts instead of requiring none.
+                case.kind == RecallKind.ABSTENTION -> unexpectedAbove <= 3
                 case.kind == RecallKind.BACKSTORY && case.cutByCap -> case.expected.none { it in shown } && case.expected.all { it in recalled }
                 case.kind == RecallKind.BACKSTORY -> case.expected.all { it in shown } && case.expected.none { it in recalled }
                 case.kind == RecallKind.TEMPORAL -> allReached
