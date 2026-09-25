@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import type {
   AssistantMessage,
+  AuditPage,
   Message,
   OpenSessionRequest,
   Problem,
@@ -71,6 +72,30 @@ function earliestAuthoredAt(messages: UserMessage[]): string {
 
 function beforeBatch(messages: UserMessage[]): string {
   return new Date(new Date(earliestAuthoredAt(messages)).getTime() - 1000).toISOString();
+}
+
+// The fake backend extracts no Facts and has no Threads, so its Audit Export is the index and one page per Session.
+export function auditPages(store: Store): AuditPage[] {
+  const sessions = [...store.sessions.values()];
+  const title = (session: StoredSession) => `Session ${session.openedAt.slice(0, 10)} ${session.sessionId}`;
+  const index = [
+    "# Index",
+    `## Sessions (${sessions.length})`,
+    sessions.map((session) => `- [[${title(session)}]] · No thread · Messages: ${session.messages.length}`).join("\n"),
+  ];
+  return [
+    { path: "Index.md", title: "Index", markdown: index.join("\n\n") },
+    ...sessions.map((session) => ({
+      path: `Sessions/${title(session)}.md`,
+      title: title(session),
+      markdown: [
+        `# ${title(session)}`,
+        ...session.messages.map(
+          (message) => `## ${message.role === "USER" ? "User" : "Assistant"} · ${message.messageId.slice(0, 8)}\n\n> ${message.text}`,
+        ),
+      ].join("\n\n"),
+    })),
+  ];
 }
 
 function mintSession(store: Store, openedAt: string): StoredSession {
@@ -288,8 +313,9 @@ export function fakeBackend(): Plugin {
         const sessionMatch = /^\/sessions\/([^/]+)(\/close)?$/.exec(url);
         const isMessagesRoute = url === "/messages";
         const isNotebookRoute = url === "/notebook";
+        const isAuditRoute = url === "/audit";
         const isSessionsRoute = url === "/sessions";
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute) {
           next();
           return;
         }
@@ -314,6 +340,11 @@ export function fakeBackend(): Plugin {
           // The fake backend extracts no Facts, so its Notebook lists Sessions only.
           const lines = [...store.sessions.values()].map((session) => `## ${session.openedAt.slice(0, 10)} · No thread`);
           sendJson(res, 200, { markdown: ["# Session log", ...lines].join("\n\n") });
+          log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "GET" && isAuditRoute) {
+          sendJson(res, 200, { pages: auditPages(store) });
           log({ method, path: url, status: 200 });
           return;
         }

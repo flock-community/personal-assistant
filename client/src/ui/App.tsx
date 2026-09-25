@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
-import { BackendRejected, Unreachable, type SessionId } from "../capture/port";
+import { BackendRejected, Unreachable, type AuditPage, type SessionId } from "../capture/port";
+import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
 import { Header, type BackendStatus } from "./Header";
 import { Markdown } from "./Markdown";
@@ -83,6 +84,8 @@ export function App() {
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
+  const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
+  const [viewError, setViewError] = useState<string | undefined>(undefined);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
@@ -111,11 +114,11 @@ export function App() {
   // otherwise the header's (a long reply has scrolled it away, or there is
   // no reply yet). Decided once per departure, after the pin above so it
   // sees the final scroll, and before paint so the fall starts in place.
-  // The open Notebook unmounts the strip: then the decision waits until the
+  // The open Notebook or Audit unmounts the strip: then the decision waits until the
   // strip is back, and a strip remounted mid-trip gets the same placement.
   const [catSource, setCatSource] = useState<CatSource>("reply");
   const placement = useRef<CatPlacement | undefined>(undefined);
-  const notebookOpen = notebook !== undefined;
+  const pageOpen = notebook !== undefined || audit !== undefined;
   useLayoutEffect(() => {
     if (phase === "home") {
       placement.current = undefined;
@@ -136,7 +139,7 @@ export function App() {
     stage.style.setProperty("--x-land", `${cellLeft}px`);
     drop.style.setProperty("--land-x", `${land.x}px`);
     drop.style.setProperty("--land-y", `${land.y}px`);
-  }, [phase, notebookOpen]);
+  }, [phase, pageOpen]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;
@@ -203,6 +206,7 @@ export function App() {
     setMessages([]);
     setThread(undefined);
     setNotebook(undefined);
+    setAudit(undefined);
     await openSession(true);
     setSessionsOpen(false);
   }
@@ -322,14 +326,33 @@ export function App() {
   }
 
   async function onToggleNotebook() {
+    setViewError(undefined);
     if (notebook !== undefined) {
       setNotebook(undefined);
       return;
     }
     try {
       setNotebook(await transportRef.current.getNotebook());
+      setAudit(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) setViewError(`The backend did not return the Notebook: ${error.message}`);
+      else throw error;
+    }
+  }
+
+  async function onToggleAudit() {
+    setViewError(undefined);
+    if (audit !== undefined) {
+      setAudit(undefined);
+      return;
+    }
+    try {
+      setAudit(await transportRef.current.getAudit());
+      setNotebook(undefined);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) setViewError(`The backend did not return the Audit: ${error.message}`);
       else throw error;
     }
   }
@@ -411,6 +434,9 @@ export function App() {
       onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
       onToggleNotebook={() => void onToggleNotebook()}
       notebookOpen={notebook !== undefined}
+      onToggleAudit={() => void onToggleAudit()}
+      auditOpen={audit !== undefined}
+      viewError={viewError}
       onStartOnboarding={() => void startOnboarding()}
       className={className}
     />
@@ -468,7 +494,9 @@ export function App() {
           onScroll={onTranscriptScroll}
           className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
-          {notebook !== undefined ? (
+          {audit !== undefined ? (
+            <AuditView pages={audit} />
+          ) : notebook !== undefined ? (
             <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
               <div className="leading-relaxed break-words text-ink">
                 <Markdown text={notebook} />

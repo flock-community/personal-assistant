@@ -11,6 +11,8 @@ import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
+import community.flock.personalassistant.domain.audit.AuditExport
+import community.flock.personalassistant.domain.audit.AuditPage
 import community.flock.personalassistant.domain.notebook.SessionLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -67,6 +69,14 @@ class SessionService(
             facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } }),
             threads.all().associateBy { it.id },
         )
+    }
+
+    /** The Audit Export: every Session, Thread and Subject as linked pages, inferred and superseded Facts included. */
+    fun audit(): List<AuditPage> {
+        val all = sessions.all()
+        val stored = facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } })
+        return AuditExport.render(all, stored, threads.all().associateBy { it.id })
+            .also { log.debug("rendered audit export pages={} sessions={} facts={}", it.size, all.size, stored.size) }
     }
 
     private fun open(command: SendMessagesCommand): SessionId {

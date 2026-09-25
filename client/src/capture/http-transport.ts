@@ -17,6 +17,7 @@ import type {
 import {
   BackendRejected,
   Unreachable,
+  type AuditPage,
   type Batch,
   type Receipt,
   type SessionId,
@@ -101,6 +102,21 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
 
 const api = wirespecClient(serialization, send);
 
+/**
+ * The generated client throws a plain Error on a status the contract does not
+ * declare, and JSON.parse throws on a body that is not JSON. Both mean the
+ * backend answered, but not with this endpoint: a build from before it
+ * existed, or a dev server that does not proxy the route.
+ */
+async function answered<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof Unreachable || error instanceof BackendRejected) throw error;
+    throw new BackendRejected("unexpected-response", error instanceof Error ? error.message : String(error));
+  }
+}
+
 export function httpTransport(): Transport {
   return {
     async postMessages(batch: Batch): Promise<Receipt> {
@@ -135,8 +151,14 @@ export function httpTransport(): Transport {
     },
 
     async getNotebook(): Promise<string> {
-      const response = await api.GetNotebook();
+      const response = await answered(() => api.GetNotebook());
       return response.body.markdown;
+    },
+
+    async getAudit(): Promise<[AuditPage, ...AuditPage[]]> {
+      const [index, ...rest] = (await answered(() => api.GetAudit())).body.pages;
+      if (!index) throw new Error("The Audit Export has no index page");
+      return [index, ...rest];
     },
   };
 }
