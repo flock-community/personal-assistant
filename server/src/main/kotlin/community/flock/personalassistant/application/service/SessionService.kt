@@ -6,6 +6,7 @@ import community.flock.personalassistant.application.port.outbound.Consolidation
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
+import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
@@ -27,6 +28,7 @@ class SessionService(
     private val facts: FactStore,
     private val threads: ThreadStore,
     private val consolidation: Consolidation,
+    private val summaries: ThreadSummaryStore,
 ) {
     fun get(id: SessionId): Session? = sessions.find(id)
 
@@ -78,11 +80,12 @@ class SessionService(
         )
     }
 
-    /** The Audit Export: every Session, Thread and Subject as linked pages, inferred and superseded Facts included. */
+    /** The Audit Export: every Session, Thread and Subject as linked pages, inferred and superseded Facts and Thread summaries included. */
     fun audit(): List<AuditPage> {
         val all = sessions.all()
         val stored = facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } })
-        return AuditExport.render(all, stored, threads.all().associateBy { it.id })
+        val allThreads = threads.all()
+        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId })
             .also { log.debug("rendered audit export pages={} sessions={} facts={}", it.size, all.size, stored.size) }
     }
 

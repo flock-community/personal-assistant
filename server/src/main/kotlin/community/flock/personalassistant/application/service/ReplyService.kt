@@ -210,6 +210,8 @@ class ReplyService(
                     val closedAt = batch.maxOf { it.authoredAt }
                     plan.supersede.forEach { facts.supersede(it.id, closedAt) }
                     plan.correct.forEach { (fact, statement) -> facts.correct(fact.id, statement) }
+                    // A summary made from a corrected Fact holds the old wording until it is written again (ADR 0014).
+                    summaries.markPending(plan.correct.flatMap { (fact, _) -> summaries.threadsMadeFrom(fact.id) }.distinct())
                     val saved =
                         plan.save.map { (message, statement) ->
                             Fact(

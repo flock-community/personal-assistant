@@ -13,6 +13,9 @@ interface ThreadSummaryStore {
     /** Destroys the summary of the Thread. Does nothing when it has none. */
     fun erase(threadId: ThreadId)
 
+    /** The Threads whose summary was made from the Fact. */
+    fun threadsMadeFrom(factId: FactId): List<ThreadId>
+
     /** Destroys every summary made from the Fact and returns their Threads (ADR 0001). */
     fun eraseMadeFrom(factId: FactId): List<ThreadId>
 

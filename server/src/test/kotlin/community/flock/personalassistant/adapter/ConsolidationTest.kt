@@ -49,6 +49,9 @@ class ConsolidationTest : FunSpec() {
     @Volatile
     private var summaryStatus = 200
 
+    @Volatile
+    private var extraction = NO_FACTS
+
     private val model =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/v1/chat/completions") { exchange ->
@@ -56,7 +59,7 @@ class ConsolidationTest : FunSpec() {
                 val (status, content) =
                     when {
                         request.isSummary() -> summaryStatus to "Summary of: ${request["messages"][1]["content"].asString()}"
-                        request.has("response_format") -> 200 to """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
+                        request.has("response_format") -> 200 to extraction
                         else -> 200 to "stub reply"
                     }
                 val body =
@@ -73,6 +76,7 @@ class ConsolidationTest : FunSpec() {
         beforeTest {
             requests.clear()
             summaryStatus = 200
+            extraction = NO_FACTS
         }
 
         test("closing a Session writes the summary of its Thread from the Thread's current Facts but its Terms, and the next reply shows it in part 3") {
@@ -127,6 +131,25 @@ class ConsolidationTest : FunSpec() {
 
                 app.getBean(ThreadSummaryStore::class.java).find(thread.id).shouldBeNull()
                 app.getBean(ThreadSummaryStore::class.java).pending().shouldBeEmpty()
+            }
+        }
+
+        test("a Correct marks the summary made from the corrected Fact as pending, and the next close writes it with the new wording") {
+            start(newDb()).use { app ->
+                val thread = thread(app, "Work")
+                val misheard = fact(app, "I work at Rabobenk.", thread)
+                app.getBean(SessionService::class.java).close(session(app, thread))
+                awaitSummary(app, thread)
+
+                extraction = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[{"fact":0,"statement":"I work at Rabobank."}]}"""
+                val next = session(app, thread)
+                app.getBean(SessionService::class.java).send(SendMessagesCommand(next, null, listOf(UserMessage(MessageId.mint(), Instant.parse("2026-09-20T08:00:00Z"), "Rabobenk should be Rabobank"))))
+                eventually(5.seconds) { app.getBean(FactStore::class.java).findById(misheard.id).shouldNotBeNull().statement shouldBe "I work at Rabobank." }
+                app.getBean(ThreadSummaryStore::class.java).pending() shouldContainExactly listOf(thread.id)
+
+                app.getBean(SessionService::class.java).close(next)
+                eventually(5.seconds) { app.getBean(ThreadSummaryStore::class.java).find(thread.id).shouldNotBeNull().text shouldContain "I work at Rabobank." }
+                app.getBean(ThreadSummaryStore::class.java).find(thread.id).shouldNotBeNull().text shouldNotContain "Rabobenk"
             }
         }
 
@@ -185,4 +208,8 @@ class ConsolidationTest : FunSpec() {
             "--omlx.base-url=http://127.0.0.1:${model.address.port}",
             "--omlx.model=test-model",
         )
+
+    companion object {
+        private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
+    }
 }

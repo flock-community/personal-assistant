@@ -47,16 +47,14 @@ class SqliteThreadSummaryStore(private val jdbcClient: JdbcClient) : ThreadSumma
         jdbcClient.sql("DELETE FROM thread_summaries WHERE thread_id = :threadId").param("threadId", threadId.value.toString()).update()
     }
 
+    override fun threadsMadeFrom(factId: FactId): List<ThreadId> =
+        jdbcClient.sql("SELECT thread_id FROM thread_summary_facts WHERE fact_id = :factId")
+            .param("factId", factId.value.toString())
+            .query { rs, _ -> ThreadId(UUID.fromString(rs.getString("thread_id"))) }
+            .list()
+
     @Transactional
-    override fun eraseMadeFrom(factId: FactId): List<ThreadId> {
-        val threadIds =
-            jdbcClient.sql("SELECT thread_id FROM thread_summary_facts WHERE fact_id = :factId")
-                .param("factId", factId.value.toString())
-                .query { rs, _ -> ThreadId(UUID.fromString(rs.getString("thread_id"))) }
-                .list()
-        threadIds.forEach(::erase)
-        return threadIds
-    }
+    override fun eraseMadeFrom(factId: FactId): List<ThreadId> = threadsMadeFrom(factId).onEach(::erase)
 
     override fun markPending(threadIds: Collection<ThreadId>) {
         threadIds.forEach { threadId ->
