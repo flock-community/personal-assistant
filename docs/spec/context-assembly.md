@@ -26,7 +26,8 @@ default is 16k, of which 2,000 tokens are reserved for the reply.
 
 Parts 1 to 4 and 6 have fixed caps. Part 5 gets the window minus the reply reserve, minus those caps, minus the size of
 part 7. It uses the caps rather than the actual sizes of parts 1 to 4 and 6, so the start of part 5 does not move when
-those parts change size.
+those parts change size. The one exception is part 6 over its cap (see Session state): part 5 then also gives up the
+tokens part 6 uses beyond its cap, so the prompt stays inside the window.
 
 On a machine that runs only 8k, set smaller caps. On a machine that runs 32k, part 5 holds about 25,000 tokens.
 
@@ -89,8 +90,23 @@ first time it enters part 4, so the user can correct it.
 
 Fields: intent, language, constraints, decisions, open questions. Extraction updates them after each reply (ADR 0015).
 
-User constraints are copied verbatim. When Extraction finds that the user retracted a constraint, it removes
-the constraint, and the next reply names the removal so the user can correct it.
+User constraints are copied verbatim. The backend keeps a new constraint only when the Message it came from contains
+its text, ignoring case, spacing and a final full stop. A constraint leaves the session state only when Extraction names
+it as retracted by the user. The next reply then sees it in a list of constraints the user took back, and names the
+removal so the user can correct it.
+
+Decisions and open questions are sentences Extraction writes. Each Extraction returns the whole list, which replaces the
+previous one.
+
+### Cap
+
+Constraints must not be dropped silently, so part 6 does not cut them at its cap:
+
+- The intent, the language, the constraints and the constraints the user took back are always in part 6, also when they
+  pass the cap.
+- Decisions, then open questions, fill what the cap leaves, in order. The first line that does not fit ends part 6.
+- When the lines that are always present pass the cap, part 5 gives up the excess (see Window and budgets). The start
+  of part 5 then moves for that turn, and the cached prefix is lost from that point.
 
 The user's usual language is a Preference (part 2). A Session can be in another language, so part 6 names the one in
 use.
