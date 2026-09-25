@@ -2,6 +2,7 @@ package community.flock.personalassistant.domain.context
 
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Message
+import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.UserMessage
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -36,7 +37,11 @@ data class Budget(
     fun part5(part7: Int) = window - fixed - part7
 }
 
-data class ActiveThread(val name: String, val lexicon: List<Fact>)
+/**
+ * Part 3 (ADR 0015): the Thread of the Session's last Extraction and its [lexicon], and the [others] that hold recalled
+ * Facts, best match first. Under the cap the others give way first, then the Lexicon.
+ */
+data class MatchingThreads(val current: Thread?, val lexicon: List<Fact>, val others: List<Thread>)
 
 data class SessionState(
     val intent: String?,
@@ -55,7 +60,7 @@ object ContextAssembler {
     fun assemble(
         framing: String,
         preferences: List<Fact>,
-        thread: ActiveThread?,
+        threads: MatchingThreads,
         recalled: List<Fact>,
         history: List<Message>,
         sessionState: SessionState?,
@@ -65,12 +70,12 @@ object ContextAssembler {
     ): Context {
         require(tokens.count(framing) <= budget.framing) { "System Framing is over its cap of ${budget.framing} tokens" }
 
-        // Parts 3, 4 and 6 render placeholders until PER-48, PER-49 and PER-50 settle them.
+        // Parts 4 and 6 render placeholders until PER-49 and PER-50 settle them.
         val system =
             listOfNotNull(
                 framing,
                 section("The user's preferences, one per line (date · provenance · statement):", preferences.map(::record), budget.preferences, tokens),
-                thread?.let { section("Active thread: ${it.name}", it.lexicon.map(::record), budget.thread, tokens) ?: "Active thread: ${it.name}" },
+                render(threads, budget.thread, tokens),
                 section("Facts the user stated earlier, one per line (date · provenance · statement):", recalled.map(::record), budget.recalled, tokens),
             ).joinToString("\n\n")
 
@@ -117,6 +122,30 @@ object ContextAssembler {
         var start = (0..candidates.size step budget.dropBlock).firstOrNull(::fits) ?: candidates.size
         while (candidates.size - start < budget.minTurns && start > 0 && fits(start - 1)) start--
         return candidates.drop(start)
+    }
+
+    /** The blocks share the cap: their lines are kept in order until the first line that does not fit. A block without lines is left out. */
+    private fun render(threads: MatchingThreads, cap: Int, tokens: TokenCounter): String? {
+        val blocks =
+            listOfNotNull(
+                threads.current?.let { "The thread of this conversation:" to listOf("- ${it.name}") },
+                threads.current?.let { "Lexicon of ${it.name}, one term per line (date · provenance · statement):" to threads.lexicon.map(::record) },
+                (if (threads.current == null) "Threads that match this conversation:" else "Other threads that match this conversation:") to threads.others.map { "- ${it.name}" },
+            )
+        var text = ""
+        for ((header, lines) in blocks) {
+            for ((index, line) in lines.withIndex()) {
+                val next =
+                    when {
+                        index > 0 -> "$text\n$line"
+                        text.isEmpty() -> "$header\n$line"
+                        else -> "$text\n\n$header\n$line"
+                    }
+                if (tokens.count(next) > cap) return text.ifEmpty { null }
+                text = next
+            }
+        }
+        return text.ifEmpty { null }
     }
 
     private fun render(state: SessionState, cap: Int, tokens: TokenCounter): String? {

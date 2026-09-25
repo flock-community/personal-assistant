@@ -4,11 +4,14 @@ import com.sun.net.httpserver.HttpServer
 import community.flock.personalassistant.adapter.outbound.inference.OmlxModelGateway
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.ModelPart
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -211,12 +214,15 @@ class SessionApiTest : FunSpec() {
             awaitThread(a, family)
             close(a)
 
-            extractions["Plan a trip"] = extraction("Travel ${UUID.randomUUID()}", emptyList())
+            val travel = "Travel ${UUID.randomUUID()}"
+            extractions["Plan a trip"] = extraction(travel, emptyList())
             val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-09T08:00:00Z", "Plan a trip"))).body())["sessionId"].asString()
-            awaitMessages(b, 2)
+            awaitThread(b, travel)
             post(sendMessages("\"$b\"", null, message(UUID.randomUUID().toString(), "2026-09-09T08:01:00Z", "Maybe Lisbon")))
 
             awaitMessages(b, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("Anouk lives in Lisbon.")
+            val system = replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Maybe Lisbon") }["messages"][0]["content"].asString()
+            system shouldContain "The thread of this conversation:\n- $travel\n\nOther threads that match this conversation:\n- $family\n\n"
         }
 
         test("the user's earlier Messages in the session take part in the search") {
@@ -351,6 +357,35 @@ class SessionApiTest : FunSpec() {
             instruction["messages"].values().last()["content"].asString().substringAfter("Known facts:") shouldContain "I want to be called Jules."
         }
 
+        test("a Term is bound to the Thread of its Extraction, shows in part 3 of the next reply, is not recalled there, and is a known Fact to Extraction") {
+            val thread = "Work ${UUID.randomUUID()}"
+            val id = UUID.randomUUID().toString()
+            extractions["At work a PI is a program increment"] = extraction(thread, listOf("At work, a PI is a program increment."), term = true)
+            val a = json.readTree(post(sendMessages(null, null, message(id, "2026-09-04T08:00:00Z", "At work a PI is a program increment"))).body())["sessionId"].asString()
+            awaitThread(a, thread)
+            val term = facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single()
+            term.part shouldBe ModelPart.TERM
+            facts.findCurrentTerms(term.threadId.shouldNotBeNull()) shouldContainExactly listOf(term)
+
+            val text = "When does the PI end ${UUID.randomUUID()}"
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-04T08:01:00Z", text)))
+
+            awaitMessages(a, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldNotContain "At work, a PI is a program increment."
+            val system = replyRequests().single { it["messages"].values().last()["content"].asString().endsWith(text) }["messages"][0]["content"].asString()
+            system shouldContain "The thread of this conversation:\n- $thread\n\nLexicon of $thread, one term per line (date · provenance · statement):\n2026-09-04 · asserted · At work, a PI is a program increment."
+            val instruction = eventually(5.seconds) { extractionRequests().single { it["messages"].values().last()["content"].asString().contains("[0] $text") } }
+            instruction["messages"].values().last()["content"].asString().substringAfter("Known facts:") shouldContain "At work, a PI is a program increment."
+        }
+
+        test("a Term without a Thread is stored as an ordinary Fact") {
+            val id = UUID.randomUUID().toString()
+            extractions["A tutti is the whole choir"] = extraction("", listOf("A tutti is the whole choir."), term = true)
+            post(sendMessages(null, null, message(id, "2026-09-05T08:00:00Z", "A tutti is the whole choir")))
+
+            val stored = eventually(5.seconds) { facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single() }
+            stored.part.shouldBeNull()
+        }
+
         test("a clientGroupRef of a closed session takes no new messages") {
             val ref = "\"group-${UUID.randomUUID()}\""
             val a = json.readTree(post(sendMessages(null, ref, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "x"))).body())["sessionId"].asString()
@@ -389,12 +424,12 @@ class SessionApiTest : FunSpec() {
     private fun sendMessages(sessionId: String?, clientGroupRef: String?, vararg messages: String) =
         """{"sessionId":$sessionId,"clientGroupRef":$clientGroupRef,"messages":[${messages.joinToString(",")}]}"""
 
-    private fun extraction(thread: String, statements: List<String>, supersedes: List<Int> = emptyList(), corrects: List<Pair<Int, String>> = emptyList(), message: Int = 0, preference: Boolean = false) =
+    private fun extraction(thread: String, statements: List<String>, supersedes: List<Int> = emptyList(), corrects: List<Pair<Int, String>> = emptyList(), message: Int = 0, preference: Boolean = false, term: Boolean = false) =
         json.writeValueAsString(
             mapOf(
                 "thread" to thread,
                 "intent" to "Talk it through",
-                "statements" to statements.map { mapOf("message" to message, "text" to it, "preference" to preference) },
+                "statements" to statements.map { mapOf("message" to message, "text" to it, "preference" to preference, "term" to term) },
                 "supersedes" to supersedes,
                 "corrects" to corrects.map { (fact, statement) -> mapOf("fact" to fact, "statement" to statement) },
             ),
