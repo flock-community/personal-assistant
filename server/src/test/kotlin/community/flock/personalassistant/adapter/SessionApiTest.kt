@@ -286,12 +286,44 @@ class SessionApiTest : FunSpec() {
             awaitMessages(b, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("Gerrit fixes bikes.")
         }
 
+        test("a Fact from a Message in part 5 is not recalled; a Fact from another Session is") {
+            val family = "Family ${UUID.randomUUID()}"
+            extractions["Ysolde moved to Porto"] = extraction(family, listOf("Ysolde lives in Porto."))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Ysolde moved to Porto"))).body())["sessionId"].asString()
+            awaitThread(a, family)
+            close(a)
+
+            extractions["Ysolde visits in June"] = extraction(family, listOf("Ysolde visits in June."))
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-09T08:00:00Z", "Ysolde visits in June"))).body())["sessionId"].asString()
+            awaitThread(b, family)
+            post(sendMessages("\"$b\"", null, message(UUID.randomUUID().toString(), "2026-09-09T08:01:00Z", "Where does Ysolde stay?")))
+
+            val recalled = awaitMessages(b, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() }
+            recalled shouldContain "Ysolde lives in Porto."
+            recalled shouldNotContain "Ysolde visits in June."
+        }
+
+        test("a Fact from a Message that has left part 5 is recalled") {
+            val thread = "Clocks ${UUID.randomUUID()}"
+            // Two Messages of about 7,000 tokens each do not fit part 5 together, so the first one leaves it.
+            val first = "Bartholomeus repairs clocks. " + "filler ".repeat(3400)
+            extractions[first] = extraction(thread, listOf("Bartholomeus repairs clocks."))
+            val c = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-04T08:00:00Z", first))).body())["sessionId"].asString()
+            awaitThread(c, thread)
+            post(sendMessages("\"$c\"", null, message(UUID.randomUUID().toString(), "2026-09-04T08:01:00Z", "More " + "filler ".repeat(3400))))
+            awaitMessages(c, 4)
+            post(sendMessages("\"$c\"", null, message(UUID.randomUUID().toString(), "2026-09-04T08:02:00Z", "Ask Bartholomeus")))
+
+            awaitMessages(c, 6)["messages"][5]["recalled"].values().map { it["statement"].asString() } shouldContain "Bartholomeus repairs clocks."
+            replyRequests().last()["messages"].values().drop(1).none { it["content"].asString() == first } shouldBe true
+        }
+
         test("a superseded Fact is not recalled; its successor is") {
             val thread = "Job ${UUID.randomUUID()}"
             extractions["I start at Acme"] = extraction(thread, listOf("I start at Acme."))
             val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-01T08:00:00Z", "I start at Acme"))).body())["sessionId"].asString()
             awaitThread(a, thread)
-            extractions["Not Acme, Globex"] = extraction(thread, listOf("I start at Globex."), supersedes = listOf(0))
+            extractionsFor["Not Acme, Globex"] = { extraction(thread, listOf("I start at Globex."), supersedes = listOf(knownFact(it, "I start at Acme."))) }
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Not Acme, Globex")))
             awaitNotebook("- 2026-09-01: I start at Acme. (superseded 2026-09-02)")
             close(a)
@@ -345,7 +377,7 @@ class SessionApiTest : FunSpec() {
             awaitThread(a, thread)
             facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single().embedding shouldBe floatArrayOf(0f, -1f, 0f)
 
-            extractions["Initech, with ch"] = extraction(thread, emptyList(), corrects = listOf(0 to "I joined Initech."))
+            extractionsFor["Initech, with ch"] = { extraction(thread, emptyList(), corrects = listOf(knownFact(it, "I joined Initek.") to "I joined Initech.")) }
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-07-01T08:01:00Z", "Initech, with ch")))
 
             awaitNotebook("- 2026-07-01: I joined Initech.\n")
@@ -388,7 +420,7 @@ class SessionApiTest : FunSpec() {
 
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Also a bike")))
 
-            awaitMessages(a, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContain "I drive a Volvo."
+            awaitMessages(a, 4)
             awaitNotebook("I ride a bike.") shouldContain "- 2026-09-01: I drive a Volvo.\n"
         }
 
@@ -420,7 +452,7 @@ class SessionApiTest : FunSpec() {
             extractions["I joined Akme"] = extraction(thread, listOf("I joined Akme."))
             val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-07-01T08:00:00Z", "I joined Akme"))).body())["sessionId"].asString()
             awaitThread(a, thread)
-            extractions["Acme, with a c"] = extraction(thread, emptyList(), corrects = listOf(0 to "I joined Acme."))
+            extractionsFor["Acme, with a c"] = { extraction(thread, emptyList(), corrects = listOf(knownFact(it, "I joined Akme.") to "I joined Acme.")) }
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-07-01T08:01:00Z", "Acme, with a c")))
 
             val notebook = awaitNotebook("- 2026-07-01: I joined Acme.\n")
@@ -546,6 +578,10 @@ class SessionApiTest : FunSpec() {
             ),
         )
 
+    /** The number the Extraction instruction gives the known Fact with [statement]. Recall decides the numbering. */
+    private fun knownFact(instruction: String, statement: String): Int =
+        instruction.substringAfter("Known facts:\n").lines().first { it.endsWith("] $statement") }.substringAfter("[").substringBefore("]").toInt()
+
     // A close writes Thread summaries in the background; those requests are not replies.
     private fun replyRequests() =
         omlxRequests.filter { !it.has("response_format") && !it["messages"][0]["content"].asString().startsWith(ThreadSummaryPrompts.INSTRUCTION_START) }
@@ -606,6 +642,8 @@ class SessionApiTest : FunSpec() {
 
         // Extraction reply per message text; a message without an entry states nothing.
         private val extractions = ConcurrentHashMap<String, String>()
+        // Extraction reply per message text, built from the instruction, for a reply that names a known Fact by its number.
+        private val extractionsFor = ConcurrentHashMap<String, (String) -> String>()
         private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
 
         // Embedding per Statement or query text (ADR 0017). Other Statements and other queries get vectors a
@@ -647,7 +685,8 @@ class SessionApiTest : FunSpec() {
                     val content =
                         if (request.has("response_format")) {
                             val instruction = request["messages"].values().last()["content"].asString()
-                            extractions[instruction.substringAfter("Messages:\n[0] ").substringBefore("\n")] ?: NO_FACTS
+                            val text = instruction.substringAfter("Messages:\n[0] ").substringBefore("\n")
+                            extractionsFor[text]?.invoke(instruction) ?: extractions[text] ?: NO_FACTS
                         } else {
                             STUB_REPLY
                         }

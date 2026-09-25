@@ -52,6 +52,12 @@ import java.time.Instant
  */
 data class RecallSettings(val limit: Int, val minScore: Double, val maxDistance: Double)
 
+/**
+ * The parts of Context Assembly that can be switched off: part 4 (recalled Facts), part 6 (session state) and the Thread
+ * summaries Consolidation writes for part 3. All are on in use; the sparring evaluation (PER-29) switches one off to compare.
+ */
+data class ContextParts(val recalled: Boolean, val sessionState: Boolean, val threadSummaries: Boolean)
+
 @Service
 class ReplyService(
     private val sessions: SessionRepository,
@@ -70,16 +76,17 @@ class ReplyService(
     private val budget = Binder.get(environment).bind("context", Budget::class.java).get()
     private val onboardingLength = Binder.get(environment).bind("onboarding", OnboardingLength::class.java).get()
     private val recallSettings = Binder.get(environment).bind("context.recall", RecallSettings::class.java).get()
+    private val parts = Binder.get(environment).bind("context.parts", ContextParts::class.java).get()
 
     @Async
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
         val session = sessions.find(sessionId) ?: return
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
-        val state = sessionStates.find(sessionId)
+        val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
         val preferences = facts.findCurrentPreferences()
         val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
-        val recalled = recall(verbatimTurns, batch, preferences + lexicon)
+        val recalled = if (parts.recalled) recall(verbatimTurns, batch, preferences + lexicon) else emptyList()
         val context = assemble(session, history, state, batch, preferences, lexicon, recalled, clock.instant())
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
@@ -128,7 +135,7 @@ class ReplyService(
             val asOfReply = session.copy(messages = session.messages.take(index))
             val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
             val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
-            val state = sessionStates.find(sessionId)
+            val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
             val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
             val preferences = facts.findCurrentPreferences()
             val lexicon = asOfReply.threadId?.let(facts::findCurrentTerms).orEmpty()
@@ -340,7 +347,12 @@ class ReplyService(
             current = current?.let(byId::get),
             lexicon = lexicon,
             others = others,
-            summaries = (listOfNotNull(current) + others.map { it.id }).mapNotNull(summaries::find).associate { it.threadId to it.text },
+            summaries =
+                if (parts.threadSummaries) {
+                    (listOfNotNull(current) + others.map { it.id }).mapNotNull(summaries::find).associate { it.threadId to it.text }
+                } else {
+                    emptyMap()
+                },
         )
     }
 
@@ -356,14 +368,16 @@ class ReplyService(
     /**
      * Current Facts of any Thread that match the user's words in the batch and in part 5, best match first: the
      * keyword and the vector search merged by rank (ADR 0017). Without the embedding model, the keyword search alone.
-     * The assistant's replies are not searched. Facts from the batch itself are not earlier Facts, and parts 2 and 3 already show the [shown] Facts.
+     * The assistant's replies are not searched. Facts from the batch and from part 5 are left out, because the model reads
+     * their Messages verbatim (ADR 0015), and parts 2 and 3 already show the [shown] Facts.
      */
     private fun recall(verbatimTurns: List<Message>, batch: List<UserMessage>, shown: List<Fact>): List<Fact> {
         val batchIds = batch.map { it.id }.toSet()
-        val earlierUserTurns = verbatimTurns.filterIsInstance<UserMessage>().filter { it.id !in batchIds }
-        val query = (earlierUserTurns + batch).joinToString("\n") { it.text }
+        val searched = verbatimTurns.filterIsInstance<UserMessage>().filter { it.id !in batchIds } + batch
+        val query = searched.joinToString("\n") { it.text }
+        val readVerbatim = searched.map { it.id }.toSet()
         val shownIds = shown.map { it.id }.toSet()
-        val earlier = { fact: Fact -> fact.messageId !in batchIds && fact.id !in shownIds }
+        val earlier = { fact: Fact -> fact.messageId !in readVerbatim && fact.id !in shownIds }
         val byKeyword = facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore).filter(earlier)
         val byEmbedding = embedQuery(query)?.let { facts.searchByEmbedding(it, recallSettings.limit, recallSettings.maxDistance) }.orEmpty().filter(earlier)
         return fuse(listOf(byKeyword, byEmbedding), recallSettings.limit)
