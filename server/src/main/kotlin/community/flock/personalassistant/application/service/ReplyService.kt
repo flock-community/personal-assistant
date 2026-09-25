@@ -128,11 +128,12 @@ class ReplyService(
         val session = sessions.find(sessionId) ?: return
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
         val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
-        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
+        val readBack = readBack(session, history)
+        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens, readBack)
         val preferences = facts.findCurrentPreferences()
         val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
         val recalled = if (parts.recalled) recall(verbatimTurns, batch, preferences + lexicon) else emptyList()
-        val context = assemble(session, history, state, batch, preferences, lexicon, recalled, clock.instant())
+        val context = assemble(session, history, state, readBack, batch, preferences, lexicon, recalled, clock.instant())
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
             "contacting model session={} answers={} turns={} recalled={} systemTokens={}",
@@ -182,8 +183,8 @@ class ReplyService(
     /**
      * Runs the Extraction of the reply on the conversation the reply had. Context Assembly is pure (ADR 0012), so the
      * stored Messages and the Facts the reply recalled give the same prompt, apart from Facts erased or changed since.
-     * Parts 2 and 3 hold the Preferences and Lexicon current now, and part 6 the session state stored now. A long input
-     * continues after the chunks whose Extraction ran.
+     * Parts 2 and 3 hold the Preferences and Lexicon current now, and part 6 the session state stored now and the Read-back
+     * Statements current now. A long input continues after the chunks whose Extraction ran.
      */
     private fun runPendingExtraction(pending: PendingExtraction) {
         val (sessionId, replyId, chunksDone) = pending
@@ -194,11 +195,12 @@ class ReplyService(
         val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
         val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
         val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
-        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens)
+        val readBack = readBack(asOfReply, history)
+        val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens, readBack)
         val preferences = facts.findCurrentPreferences()
         val lexicon = asOfReply.threadId?.let(facts::findCurrentTerms).orEmpty()
         val recalled = reply.recalled.mapNotNull(facts::findById)
-        val context = assemble(asOfReply, history, state, batch, preferences, lexicon, recalled, reply.authoredAt)
+        val context = assemble(asOfReply, history, state, readBack, batch, preferences, lexicon, recalled, reply.authoredAt)
         extract(asOfReply, reply, context, verbatimTurns, preferences + lexicon, recalled, batch, chunksDone)
     }
 
@@ -206,6 +208,7 @@ class ReplyService(
         session: Session,
         history: List<Message>,
         state: SessionState?,
+        readBack: List<String>,
         batch: List<UserMessage>,
         preferences: List<Fact>,
         lexicon: List<Fact>,
@@ -223,6 +226,7 @@ class ReplyService(
             budget = budget,
             tokens = tokens,
             time = SystemFraming.timeLine(now, place),
+            readBack = readBack,
         )
 
     /**
@@ -386,6 +390,13 @@ class ReplyService(
         )
         return true
     }
+
+    /**
+     * In Onboarding, part 6 carries the current Statements from the [history] Messages, without Inferences. The reply
+     * lists them in the Read-back when the must-haves are covered; the model decides when that is (docs/spec/onboarding.md).
+     */
+    private fun readBack(session: Session, history: List<Message>): List<String> =
+        if (!session.isOnboarding) emptyList() else currentFactsOf(history).filter { it.provenance != Provenance.INFERRED }.map { it.statement }
 
     /**
      * The current Facts from the user's [messages]: those in part 5, which Recall leaves out, and the input, whose earlier

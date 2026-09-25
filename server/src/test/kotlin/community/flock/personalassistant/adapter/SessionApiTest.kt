@@ -132,6 +132,20 @@ class SessionApiTest : FunSpec() {
             prompt[2].second.afterTime() shouldBe "I'm Julius"
         }
 
+        test("an Onboarding reply carries the Statements extracted from the Session's Messages, for the Read-back") {
+            val sessionId = json.readTree(openSession(onboarding = true).body())["sessionId"].asString()
+            extractions["Call me Julius, I speak Dutch"] = extraction("", listOf("Julius is his name.", "Julius speaks Dutch."))
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:00:00Z", "Call me Julius, I speak Dutch")))
+            eventually(5.seconds) { sessionStates.find(SessionId(sessionId)).shouldNotBeNull() }
+
+            post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:01:00Z", "Push back hard")))
+
+            awaitMessages(sessionId, 5)
+            replyRequests().single { it.lastContent().endsWith("Push back hard") }.lastContent().afterTime() shouldBe
+                "Session state:\nIntent: Talk it through\n" +
+                "Statements you recorded in this session:\n- Julius is his name.\n- Julius speaks Dutch.\n\nPush back hard"
+        }
+
         test("a session the user opens without Onboarding is empty, also after an Onboarding session") {
             openSession(onboarding = true)
             val session = json.readTree(openSession(onboarding = false).body())
@@ -207,9 +221,9 @@ class SessionApiTest : FunSpec() {
             replyRequests().last().lastContent().afterTime() shouldBe "Back to the move"
         }
 
-        test("the session state a reply sees is the one the previous Extraction wrote") {
+        test("the session state a reply sees is the one the previous Extraction wrote, without Statements outside Onboarding") {
             val thread = "State ${UUID.randomUUID()}"
-            extractions["Plan the week"] = extraction(thread, emptyList())
+            extractions["Plan the week"] = extraction(thread, listOf("Quokka rota agreed."))
             val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:00Z", "Plan the week"))).body())["sessionId"].asString()
             awaitThread(a, thread)
 
