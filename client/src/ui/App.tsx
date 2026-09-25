@@ -325,6 +325,13 @@ export function App() {
     setThread(undefined);
   }
 
+  function onShowSession() {
+    setNotebook(undefined);
+    setAudit(undefined);
+    setViewError(undefined);
+    setSessionsOpen(false);
+  }
+
   async function onToggleNotebook() {
     setViewError(undefined);
     if (notebook !== undefined) {
@@ -388,6 +395,8 @@ export function App() {
   // latency, or by pendingCount; composerHasText is emptiness, not content.
   const sessionHasUtterances = messages.length > 0;
   const isColdOpen = !sessionHasUtterances;
+  // The composer sits at mid-height only on the cold open itself, not under the Notebook or Audit.
+  const composerCentred = isColdOpen && !pageOpen;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
   const firstMessage = messages[0];
@@ -415,8 +424,8 @@ export function App() {
     if (!dock) return;
     const top = dock.getBoundingClientRect().top;
     const last = dockLast.current;
-    dockLast.current = { top, coldOpen: isColdOpen };
-    if (!last || last.coldOpen === isColdOpen || last.top === top) return;
+    dockLast.current = { top, coldOpen: composerCentred };
+    if (!last || last.coldOpen === composerCentred || last.top === top) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     dock.animate([{ transform: `translateY(${last.top - top}px)` }, { transform: "none" }], {
       duration: 300,
@@ -427,6 +436,7 @@ export function App() {
   const sessionsPanel = (className: string) => (
     <SessionsPanel
       title={sessionTitle}
+      onShowSession={onShowSession}
       persistence={persistence}
       pendingCount={pendingCount}
       theme={theme}
@@ -457,7 +467,7 @@ export function App() {
         sessionsOpen={sessionsOpen}
         onToggleSessions={() => setSessionsOpen((open) => !open)}
       />
-      <div className={`relative flex min-h-0 ${isColdOpen ? "flex-auto" : "flex-1"}`}>
+      <div className={`relative flex min-h-0 ${composerCentred ? "flex-auto" : "flex-1"}`}>
         {sessionsPanel(`hidden w-64 flex-none md:flex ${family === "terminal" ? "border-r border-line" : ""}`)}
         {family === "mykonos" &&
           (isColdOpen ? (
@@ -547,7 +557,10 @@ export function App() {
             </p>
           )}
         </div>
-        <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+        {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
+        <div hidden={pageOpen}>
+          <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+        </div>
       </div>
       {/*
         At the cold open this spacer holds the composer at mid-height, under
@@ -560,7 +573,7 @@ export function App() {
       */}
       <div
         aria-hidden="true"
-        className={`min-h-0 grow-0 ${isColdOpen ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"} ${
+        className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"} ${
           family === "mykonos" ? "bg-crust" : ""
         }`}
       />

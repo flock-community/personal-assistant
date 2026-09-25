@@ -130,41 +130,80 @@ test("holds the reply until the cat is back in its medallion", async ({ page }) 
   await expect(stage).toHaveCount(0);
 });
 
-test("a cat that left while the Notebook was open is placed on the strip once the Notebook closes", async ({ page }) => {
-  await page.goto("/");
-  await replyDelay(page, 6000);
-  const notebook = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Notebook" });
-  await notebook.click();
-  await expect(page.getByRole("article", { name: "Notebook" })).toBeVisible();
-  const stored = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
-  await send(page, "while reading");
-  await stored;
-  await expect(page.getByText(/\d+ pending/)).toHaveCount(0);
+for (const name of ["Notebook", "Audit"] as const) {
+  test(`the ${name} has no composer, and a draft is still there after it closes`, async ({ page }) => {
+    await page.goto("/");
+    const composer = page.getByPlaceholder("Say the thing");
+    await composer.fill("a draft");
+    const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name });
+    await toggle.click();
+    await expect(page.getByRole("article", { name })).toBeVisible();
+    await expect(composer).toBeHidden();
+    await expect(page.getByRole("button", { name: "Send" })).toBeHidden();
 
-  await notebook.click();
-  const stage = page.locator("[data-reply-stage]");
-  await expect(stage).toHaveCount(1);
-  expect(await stage.evaluate((element) => element.style.getPropertyValue("--x-land"))).not.toBe("");
-  expect(await page.locator("[data-cat-drop]").evaluate((element) => element.style.getPropertyValue("--land-y"))).not.toBe("");
-});
+    await toggle.click();
+    await expect(composer).toBeVisible();
+    await expect(composer).toHaveValue("a draft");
+  });
 
-test("a cat that left while the Audit was open is placed on the strip once the Audit closes", async ({ page }) => {
-  await page.goto("/");
-  await replyDelay(page, 6000);
-  const audit = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Audit" });
-  await audit.click();
-  await expect(page.getByRole("article", { name: "Audit" })).toBeVisible();
-  const stored = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
-  await send(page, "while auditing");
-  await stored;
-  await expect(page.getByText(/\d+ pending/)).toHaveCount(0);
+  test(`the current session in the Sessions view leaves the ${name}, and the next message goes to it`, async ({ page }) => {
+    await page.goto("/");
+    await send(page, "in this session");
+    await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
+    const sessions = page.getByRole("navigation", { name: "Sessions" });
+    await sessions.getByRole("button", { name }).click();
+    await expect(page.getByRole("article", { name })).toBeVisible();
 
-  await audit.click();
-  const stage = page.locator("[data-reply-stage]");
-  await expect(stage).toHaveCount(1);
-  expect(await stage.evaluate((element) => element.style.getPropertyValue("--x-land"))).not.toBe("");
-  expect(await page.locator("[data-cat-drop]").evaluate((element) => element.style.getPropertyValue("--land-y"))).not.toBe("");
-});
+    await sessions.getByRole("button", { name: /^Session / }).click();
+    await expect(page.getByRole("article", { name })).toHaveCount(0);
+    await expect(page.getByText("in this session")).toBeVisible();
+
+    const posted = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/messages"));
+    await send(page, "still this session");
+    const body = (await posted).postDataJSON();
+    expect(body.sessionId).toBeDefined();
+    await expect(page.getByText("in this session")).toBeVisible();
+  });
+
+  test(`after Close session, the New session entry leaves the ${name}, and the next message starts a new session`, async ({ page }) => {
+    await page.goto("/");
+    await send(page, "in the closed session");
+    await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
+    const sessions = page.getByRole("navigation", { name: "Sessions" });
+    await sessions.getByRole("button", { name: "Close session" }).click();
+    await expect(sessions.getByRole("button", { name: "New session" })).toBeVisible();
+    await sessions.getByRole("button", { name }).click();
+    await expect(page.getByRole("article", { name })).toBeVisible();
+
+    await sessions.getByRole("button", { name: "New session" }).click();
+    await expect(page.getByRole("article", { name })).toHaveCount(0);
+
+    const posted = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/messages"));
+    await send(page, "a fresh start");
+    const body = (await posted).postDataJSON();
+    expect(body.sessionId).toBeUndefined();
+    expect(body.clientGroupRef).toBeDefined();
+    await expect(page.getByText("a fresh start")).toBeVisible();
+    await expect(page.getByText("in the closed session")).toHaveCount(0);
+  });
+
+  test(`a cat that left before the ${name} opened is placed on the strip again once it closes`, async ({ page }) => {
+    await page.goto("/");
+    await replyDelay(page, 6000);
+    const stored = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
+    await send(page, "before reading");
+    await stored;
+    const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name });
+    await toggle.click();
+    await expect(page.getByRole("article", { name })).toBeVisible();
+
+    await toggle.click();
+    const stage = page.locator("[data-reply-stage]");
+    await expect(stage).toHaveCount(1);
+    expect(await stage.evaluate((element) => element.style.getPropertyValue("--x-land"))).not.toBe("");
+    expect(await page.locator("[data-cat-drop]").evaluate((element) => element.style.getPropertyValue("--land-y"))).not.toBe("");
+  });
+}
 
 test("under reduced motion the cat is drawn already watching and holds nothing", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
