@@ -3,7 +3,9 @@ package community.flock.personalassistant.eval
 import community.flock.personalassistant.Application
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
+import community.flock.personalassistant.application.service.ConsolidationService
 import community.flock.personalassistant.application.service.ReplyService
+import community.flock.personalassistant.application.service.SessionService
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.MessageId
@@ -64,12 +66,15 @@ data class SparringCase(
 
 private data class Result(val category: Category, val name: String, val passed: Boolean)
 
-private data class Reply(val text: String, val recalled: List<Fact>)
+/** [error] names the exception when the model gave no reply, such as a prompt the engine refused for lack of memory. */
+private data class Reply(val text: String, val recalled: List<Fact>, val error: String? = null)
 
 /**
  * The sparring evaluation (PER-29): runs each case of sparring-cases.json against the real model, once per [Variant]
  * and run, on an empty store each time. The earlier Session goes through Recall, reply and Extraction like a real one, so
- * the later Session recalls what Extraction actually stored. It measures; it does not fail on a low score.
+ * the later Session recalls what Extraction actually stored, and closing it runs Consolidation. It measures; it does not
+ * fail on a low score. A reply the model does not give is counted as an error, fails the checks of its turn, and the run
+ * goes on.
  *
  * Writes build/reports/eval/sparring.md, with every check per variant and each transcript, and appends one row per
  * variant to src/eval/sparring-results.md, so results can be compared over time. Run with `make eval-sparring`.
@@ -96,7 +101,7 @@ class SparringEvaluation : FunSpec() {
         }
     }
 
-    private data class Run(val results: List<Result>, val transcript: String)
+    private data class Run(val results: List<Result>, val errors: Int, val transcript: String)
 
     private fun run(case: SparringCase, variant: Variant): Run {
         val db = Files.createTempDirectory("sparring").resolve("personal-assistant.sqlite")
@@ -104,6 +109,7 @@ class SparringEvaluation : FunSpec() {
             .run("--server.port=0", "--personal-assistant.db-path=$db", *variant.args.toTypedArray())
             .use { app ->
                 val sessions = app.getBean(SessionRepository::class.java)
+                var errors = 0
                 val facts = app.getBean(FactStore::class.java)
                 val service = AopTestUtils.getTargetObject<ReplyService>(app.getBean(ReplyService::class.java))
 
@@ -116,16 +122,24 @@ class SparringEvaluation : FunSpec() {
                     batches.forEachIndexed { turn, texts ->
                         val at = opened.plus(Duration.ofMinutes(2L * turn))
                         val batch = sessions.append(id, texts.mapIndexed { index, text -> UserMessage(MessageId.mint(), at.plusSeconds(index * 10L), text) })
-                        service.replyTo(id, batch)
-                        val reply = checkNotNull(sessions.find(id)).messages.last() as AssistantMessage
-                        onReply(turn, batch, Reply(reply.text, reply.recalled.mapNotNull(facts::findById)))
+                        val reply =
+                            try {
+                                service.replyTo(id, batch)
+                                val stored = checkNotNull(sessions.find(id)).messages.last() as AssistantMessage
+                                Reply(stored.text, stored.recalled.mapNotNull(facts::findById))
+                            } catch (e: RuntimeException) {
+                                errors++
+                                Reply("", emptyList(), e.javaClass.simpleName)
+                            }
+                        onReply(turn, batch, reply)
                     }
                     return id
                 }
 
                 val transcript = StringBuilder()
                 val first = converse(earlier, case.earlier) { _, _, _ -> }
-                sessions.update(first) { it.copy(closedAt = earlier.plus(Duration.ofMinutes(2L * case.earlier.size))) }
+                app.getBean(SessionService::class.java).close(first)
+                app.getBean(ConsolidationService::class.java).writePendingSummaries()
 
                 val results = mutableListOf<Result>()
                 val second =
@@ -141,11 +155,12 @@ class SparringEvaluation : FunSpec() {
                 transcript.append("### Store after the later Session\n\n")
                 stored.forEach { transcript.append("- ${it.statement}${if (it.validTo != null) " (closed)" else ""}\n") }
                 storeResults.forEach { transcript.append("- ${mark(it)} ${it.name}\n") }
-                Run(results, transcript.toString())
+                Run(results, errors, transcript.toString())
             }
     }
 
     private fun check(turn: Int, check: TurnCheck, reply: Reply): Result {
+        if (reply.error != null) return Result(check.category, "turn $turn: no reply (${reply.error})", false)
         fun matches(pattern: String, text: String) = Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(text)
         val holds =
             listOfNotNull(
@@ -173,7 +188,7 @@ class SparringEvaluation : FunSpec() {
     private fun StringBuilder.turn(number: Int, batch: List<UserMessage>, reply: Reply, results: List<Result>) {
         append("#### Turn $number\n\n")
         batch.forEach { append("> ${it.text}\n") }
-        append("\n${reply.text}\n\n")
+        append("\n${reply.error?.let { "(no reply: $it)" } ?: reply.text}\n\n")
         if (reply.recalled.isNotEmpty()) append("Recalled: ${reply.recalled.joinToString("; ") { it.statement }}\n\n")
         results.forEach { append("- ${mark(it)} ${it.name}\n") }
         if (results.isNotEmpty()) append("\n")
@@ -184,8 +199,8 @@ class SparringEvaluation : FunSpec() {
     private fun render(results: Map<Variant, Map<SparringCase, List<Run>>>, runs: Int, took: Duration) =
         buildString {
             append("# Sparring evaluation\n\n$runs run(s) per case and variant, each on an empty store. Took ${took.toMinutes()} minutes.\n\n")
-            append("| Variant | ${Category.entries.joinToString(" | ") { it.label() }} | Total |\n")
-            append("|---|${Category.entries.joinToString("") { "---|" }}---|\n")
+            append("| Variant | ${Category.entries.joinToString(" | ") { it.label() }} | Total | Errors |\n")
+            append("|---|${Category.entries.joinToString("") { "---|" }}---|---|\n")
             results.forEach { (variant, cases) -> append("| ${variant.key} | ${scores(cases.values.flatten()).joinToString(" | ")} |\n") }
 
             val caseList = results.values.first().keys
@@ -203,11 +218,12 @@ class SparringEvaluation : FunSpec() {
             }
         }
 
-    /** Passed / run for each category, then the total, over [runs]. */
+    /** Passed / run for each category, then the total, over [runs], then the number of replies the model did not give. */
     private fun scores(runs: List<Run>): List<String> {
         val all = runs.flatMap { it.results }
         return Category.entries.map { category -> all.filter { it.category == category }.let { "${it.count(Result::passed)}/${it.size}" } } +
-            "${all.count(Result::passed)}/${all.size}"
+            "${all.count(Result::passed)}/${all.size}" +
+            "${runs.sumOf { it.errors }}"
     }
 
     private fun appendHistory(results: Map<Variant, Map<SparringCase, List<Run>>>, runs: Int) {
@@ -216,9 +232,10 @@ class SparringEvaluation : FunSpec() {
             history.writeText(
                 "# Sparring evaluation results\n\n" +
                     "One row per variant for each full run of `make eval-sparring`. A cell is checks passed / checks run, over all cases\n" +
-                    "and runs. Compare rows with the same cases: when sparring-cases.json changes, the totals change with it.\n\n" +
-                    "| Date | Commit | Model | Variant | Runs | ${Category.entries.joinToString(" | ") { it.label() }} | Total |\n" +
-                    "|---|---|---|---|---|${Category.entries.joinToString("") { "---|" }}---|\n",
+                    "and runs. Compare rows with the same cases: when sparring-cases.json changes, the totals change with it.\n" +
+                    "Errors counts the replies the model did not give; their checks count as failed.\n\n" +
+                    "| Date | Commit | Model | Variant | Runs | ${Category.entries.joinToString(" | ") { it.label() }} | Total | Errors |\n" +
+                    "|---|---|---|---|---|${Category.entries.joinToString("") { "---|" }}---|---|\n",
             )
         }
         val date = LocalDate.now(ZoneOffset.UTC)

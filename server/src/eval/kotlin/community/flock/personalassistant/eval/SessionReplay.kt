@@ -138,7 +138,10 @@ class SessionReplay : FunSpec() {
             when (bean) {
                 is ModelGateway ->
                     object : ModelGateway by bean {
-                        override fun reply(context: Context) = bean.reply(context).also { lastReply = context }
+                        override fun reply(context: Context): String {
+                            lastReply = context
+                            return bean.reply(context)
+                        }
                     }
                 is Clock -> clock
                 else -> bean
@@ -167,31 +170,41 @@ class SessionReplay : FunSpec() {
                     val history = checkNotNull(sessions.find(id)).messages
                     val messages = sessions.append(id, batch.messages.map { it.copy(id = MessageId.mint()) })
                     recorder.now = batch.reply.authoredAt
-                    service.replyTo(id, messages)
+                    recorder.lastReply = null
+                    // A reply the model does not give, such as a prompt the engine refused for lack of memory, is recorded and the replay goes on.
+                    val error =
+                        try {
+                            service.replyTo(id, messages)
+                            null
+                        } catch (e: RuntimeException) {
+                            e.javaClass.simpleName
+                        }
 
-                    val reply = checkNotNull(sessions.find(id)).messages.last() as AssistantMessage
-                    val context = checkNotNull(recorder.lastReply)
-                    val recalled = reply.recalled.mapNotNull(facts::findById)
+                    val reply = if (error == null) checkNotNull(sessions.find(id)).messages.last() as AssistantMessage else null
+                    val context = recorder.lastReply
+                    val recalled = reply?.recalled.orEmpty().mapNotNull(facts::findById)
                     val batchIds = messages.map { it.id }.toSet()
-                    val (current, part5) = context.messages.partition { it.id in batchIds }
-                    val state = current.first().text.takeIf { it.startsWith("Session state:") }?.substringBefore("\n\n")
-                    val part4Lines = context.system.lines().filter { line -> recalled.any { line.endsWith(" · ${it.statement}") } }
+                    val (current, part5) = context?.messages.orEmpty().partition { it.id in batchIds }
+                    val state = current.firstOrNull()?.text?.takeIf { it.startsWith("Session state:") }?.substringBefore("\n\n")
+                    val part4Lines = context?.system.orEmpty().lines().filter { line -> recalled.any { line.endsWith(" · ${it.statement}") } }
                     val closedAt = messages.maxOf { it.authoredAt }
                     onTurn(
                         Turn(
-                            reply = reply.text,
+                            reply = reply?.text ?: "(no reply: $error)",
                             recalled = recalled,
                             prompt =
-                                PromptSize(
-                                    system = tokens.count(context.system),
-                                    part4 = part4Lines.sumOf(tokens::count),
-                                    part4Shown = part4Lines.size,
-                                    part5Turns = part5.size,
-                                    part5 = part5.sumOf { tokens.count(it.text) },
-                                    dropped = history.size - part5.size,
-                                    part6 = state?.let(tokens::count) ?: 0,
-                                    current = current.sumOf { tokens.count(it.text) } - (state?.let(tokens::count) ?: 0),
-                                ),
+                                context?.let {
+                                    PromptSize(
+                                        system = tokens.count(it.system),
+                                        part4 = part4Lines.sumOf(tokens::count),
+                                        part4Shown = part4Lines.size,
+                                        part5Turns = part5.size,
+                                        part5 = part5.sumOf { message -> tokens.count(message.text) },
+                                        dropped = history.size - part5.size,
+                                        part6 = state?.let(tokens::count) ?: 0,
+                                        current = current.sumOf { message -> tokens.count(message.text) } - (state?.let(tokens::count) ?: 0),
+                                    )
+                                },
                             sessionState = state,
                             extracted = facts.findByMessages(batchIds),
                             superseded = allFacts(jdbcClient, facts).filter { it.validTo == closedAt },
@@ -220,7 +233,7 @@ class SessionReplay : FunSpec() {
             append("Snapshot `${snapshot.absolutePath}`. Written ${TIME.format(Instant.now())}.\n\n")
             append("Replayed Messages answer the recorded replies, not the replayed ones. Token counts are the backend's estimate.\n\n")
 
-            val replayed = turns.filterValues { list -> list.any { it.prompt != null } }
+            val replayed = turns.filterKeys { it != "recorded" }
             if (replayed.isNotEmpty()) {
                 append("| Turn | ${replayed.keys.joinToString(" | ") { "$it: recalled / shown · part 5 turns · dropped · prompt tokens" }} |\n")
                 append("|---|${replayed.keys.joinToString("") { "---|" }}\n")
@@ -229,8 +242,8 @@ class SessionReplay : FunSpec() {
                     append(
                         replayed.values.joinToString(" | ") { list ->
                             list.getOrNull(index)?.let { turn ->
-                                val p = checkNotNull(turn.prompt)
-                                "${turn.recalled.size} / ${p.part4Shown} · ${p.part5Turns} · ${p.dropped} · ${p.system + p.part5 + p.part6 + p.current}"
+                                turn.prompt?.let { p -> "${turn.recalled.size} / ${p.part4Shown} · ${p.part5Turns} · ${p.dropped} · ${p.system + p.part5 + p.part6 + p.current}" }
+                                    ?: turn.reply
                             } ?: ""
                         },
                     )
