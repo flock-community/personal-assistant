@@ -22,7 +22,8 @@ object RelationPages {
         return buildString {
             append("# Relations\n")
             groups.map { group -> relations.filter { it.id in group }.sortedBy { it.name.lowercase() } }.sortedBy { it.first().name.lowercase() }.forEach { group ->
-                append("\n## ${group.joinToString(" · ") { it.name }}\n\n")
+                // A name is written by the model; a line break in it would end the heading.
+                append("\n## ${group.joinToString(" · ") { it.name.replace(Regex("\\s+"), " ") }}\n\n")
                 shown.filter { fact -> fact.relations.any { id -> group.any { it.id == id } } }.forEach { fact ->
                     append("- ${DAY.format(fact.validFrom)}: ${fact.statement}")
                     fact.validTo?.let { append(" (superseded ${DAY.format(it)})") }

@@ -128,7 +128,7 @@ object AuditExport {
             }
 
         /** A link Fact is about both Relations it joins. */
-        private fun Fact.isAbout(subject: Subject) = this.subject == subject || (subject is Subject.Relation && linkedTo == subject.id)
+        private fun Fact.isAbout(subject: Subject) = this.subject == subject || (subject is Subject.Relation && subject.id in this.relations)
 
         private fun title(subject: Subject) =
             when (subject) {
