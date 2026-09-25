@@ -19,8 +19,17 @@ interface FactStore {
      */
     fun searchByKeyword(query: String, limit: Int, minScore: Double = 0.0): List<Fact>
 
-    /** Returns at most [limit] facts, that have an embedding, ordered by cosine distance of their embedding to [embedding], closest first. */
-    fun searchByEmbedding(embedding: FloatArray, limit: Int): List<Fact>
+    /**
+     * Returns at most [limit] current facts that have an embedding, closest to [embedding] by cosine distance first.
+     * The search leaves out a fact further than [maxDistance].
+     */
+    fun searchByEmbedding(embedding: FloatArray, limit: Int, maxDistance: Double): List<Fact>
+
+    /** Returns at most [limit] current facts that have no embedding. */
+    fun findCurrentWithoutEmbedding(limit: Int): List<Fact>
+
+    /** Stores the embedding of the fact's statement. Does nothing when the id is unknown. */
+    fun setEmbedding(id: FactId, embedding: FloatArray)
 
     /** Returns at most [limit] facts of the thread that are true now, newest first. */
     fun findCurrentByThread(threadId: ThreadId, limit: Int): List<Fact>
@@ -39,9 +48,10 @@ interface FactStore {
 
     /**
      * Replaces the statement of the fact and its full-text entry; the old text is not kept (ADR 0014).
-     * Clears the embedding, which described the old text. Does nothing when the id is unknown.
+     * Replaces the embedding, which described the old text, with [embedding] of the new one, or clears it when that is null.
+     * Does nothing when the id is unknown.
      */
-    fun correct(id: FactId, statement: String)
+    fun correct(id: FactId, statement: String, embedding: FloatArray?)
 
     /** Destroys the fact, its full-text index entry and its embedding. Does nothing when the id is unknown. */
     fun erase(id: FactId)

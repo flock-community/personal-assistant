@@ -34,6 +34,7 @@ import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.recall.fuse
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.context.properties.bind.Binder
@@ -46,8 +47,11 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 
-/** How many Facts Recall hands to Context Assembly, and the full-text score a Fact needs to be one of them (ADR 0015). */
-data class RecallSettings(val limit: Int, val minScore: Double)
+/**
+ * How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), and the
+ * cosine distance a vector match may not exceed (ADR 0017).
+ */
+data class RecallSettings(val limit: Int, val minScore: Double, val maxDistance: Double)
 
 /**
  * The parts of Context Assembly that can be switched off: part 4 (recalled Facts), part 6 (session state) and the Thread
@@ -266,6 +270,10 @@ class ReplyService(
 
         val plan = answer.plan(input, prompt.knownFacts)
         val nextState = answer.nextSessionState(state, input, carriedRemovals = if (chunk != null && chunk.number > 1) state.removedConstraints else emptyList())
+        // A model call stays outside the transaction. When it fails, the Facts have no embedding (ADR 0017).
+        val (saveEmbeddings, correctEmbeddings) =
+            embedStatements(session, plan.save.map { (_, statement) -> statement.text } + plan.correct.map { (_, statement) -> statement })
+                .let { it.take(plan.save.size) to it.drop(plan.save.size) }
         val (thread, saved) =
             checkNotNull(
                 transactions.execute {
@@ -273,11 +281,12 @@ class ReplyService(
                     // One close time for the batch: the Supersede does not name the Message that caused it. Throwaway.
                     val closedAt = input.maxOf { it.authoredAt }
                     plan.supersede.forEach { facts.supersede(it.id, closedAt) }
-                    plan.correct.forEach { (fact, statement) -> facts.correct(fact.id, statement) }
+                    plan.correct.zip(correctEmbeddings).forEach { (correct, embedding) -> facts.correct(correct.first.id, correct.second, embedding) }
                     // A summary made from a corrected Fact holds the old wording until it is written again (ADR 0014).
                     summaries.markPending(plan.correct.flatMap { (fact, _) -> summaries.threadsMadeFrom(fact.id) }.distinct())
                     val saved =
-                        plan.save.map { (message, statement) ->
+                        plan.save.zip(saveEmbeddings).map { (save, embedding) ->
+                            val (message, statement) = save
                             Fact(
                                 id = FactId.mint(),
                                 statement = statement.text,
@@ -288,7 +297,7 @@ class ReplyService(
                                 // A Preference is durable and holds outside any Thread.
                                 threadId = if (statement.preference) null else thread?.id,
                                 messageId = message.id,
-                                embedding = null,
+                                embedding = embedding,
                                 // A Term binds to a Thread; without one it is an ordinary Fact.
                                 part =
                                     when {
@@ -360,7 +369,8 @@ class ReplyService(
     }
 
     /**
-     * Current Facts of any Thread that match the user's words in the batch and in part 5, best match first.
+     * Current Facts of any Thread that match the user's words in the batch and in part 5, best match first: the
+     * keyword and the vector search merged by rank (ADR 0017). Without the embedding model, the keyword search alone.
      * The assistant's replies are not searched. Facts from the batch and from part 5 are left out, because the model reads
      * their Messages verbatim (ADR 0015), and parts 2 and 3 already show the [shown] Facts.
      */
@@ -370,7 +380,28 @@ class ReplyService(
         val query = searched.joinToString("\n") { it.text }
         val readVerbatim = searched.map { it.id }.toSet()
         val shownIds = shown.map { it.id }.toSet()
-        return facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore)
-            .filter { it.messageId !in readVerbatim && it.id !in shownIds }
+        val earlier = { fact: Fact -> fact.messageId !in readVerbatim && fact.id !in shownIds }
+        val byKeyword = facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore).filter(earlier)
+        val byEmbedding = embedQuery(query)?.let { facts.searchByEmbedding(it, recallSettings.limit, recallSettings.maxDistance) }.orEmpty().filter(earlier)
+        return fuse(listOf(byKeyword, byEmbedding), recallSettings.limit)
     }
+
+    private fun embedQuery(query: String): FloatArray? {
+        if (query.isBlank()) return null
+        return try {
+            model.embedQuery(query)
+        } catch (e: RuntimeException) {
+            log.warn("Embedding the Recall query failed: {}; Recall uses the keyword search only", e.javaClass.name)
+            null
+        }
+    }
+
+    /** The embedding of each Statement, in order, or a null for each when the embedding model does not answer. */
+    private fun embedStatements(session: Session, statements: List<String>): List<FloatArray?> =
+        try {
+            model.embedStatements(statements)
+        } catch (e: RuntimeException) {
+            log.warn("Embedding {} Statements for session {} failed: {}; they are embedded at the next start", statements.size, session.id.value, e.javaClass.name)
+            List(statements.size) { null }
+        }
 }
