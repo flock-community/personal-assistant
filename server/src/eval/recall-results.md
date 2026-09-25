@@ -1,8 +1,10 @@
 # Recall evaluation results
 
 One row per search and setting for each full run of `./gradlew evalRecall`. A cell is cases passed / cases, over
-all cases of the kind, then in parentheses the mean number of unexpected Facts ranked above the expected ones: for
-a case whose expected Facts did not all reach part 4, and for Abstention, that is everything in part 4.
+all cases of the kind, then in parentheses the mean and the max number of unexpected Facts ranked above the
+expected ones, e.g. "2/8 (5.9, max 15)": for a case whose expected Facts did not all reach part 4, and for
+Abstention, that is everything in part 4. The max is over the same cases as the mean; a mean hides one bad
+case, a max cannot.
 Compare rows with the same cases: when recall-cases.json changes, the totals change with it.
 
 | Date | Commit | Search | Limit | Min score | Max distance | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Total |
@@ -19,3 +21,5 @@ Compare rows with the same cases: when recall-cases.json changes, the totals cha
 | 2026-09-25 | fdf5cf0-dirty | keyword | 15 | 3 | - | 5/7 (0.9) | 3/6 (0.7) | 5/6 (1.8) | 4/6 (1.2) | 3/6 (1.3) | 6/6 (1.7) | 0/6 (2.7) | - | 26/43 (1.4) |
 | 2026-09-25 | d6b9212-dirty | keyword | 50 | 0 | - | 12/13 (7.5) | 5/6 (5.7) | 6/6 (3.0) | 6/6 (1.5) | 1/8 (23.6) | 6/6 (1.7) | 2/6 (11.2) | - | 38/51 (8.3) |
 | 2026-09-25 | d6b9212-dirty | keyword | 15 | 2 | - | 10/13 (4.5) | 5/6 (0.8) | 6/6 (3.0) | 6/6 (1.5) | 2/8 (5.9) | 6/6 (1.7) | 1/6 (5.0) | - | 36/51 (3.5) |
+| 2026-09-25 | 8639d79-dirty | keyword | 50 | 0.0 | - | 15/16 (7.1, max 36) | 5/6 (6.7, max 30) | 6/6 (4.0, max 13) | 6/6 (2.5, max 6) | 0/8 (24.6, max 40) | 6/6 (2.7, max 4) | 2/6 (12.2, max 32) | 1/1 (1.0, max 1) | 41/55 (8.7, max 40) |
+| 2026-09-25 | 8639d79-dirty | keyword | 15 | 2 | - | 13/16 (4.6, max 14) | 5/6 (1.8, max 3) | 6/6 (4.0, max 13) | 6/6 (2.5, max 6) | 0/8 (6.9, max 16) | 6/6 (2.7, max 4) | 1/6 (6.0, max 12) | 1/1 (1.0, max 1) | 38/55 (4.2, max 16) |
