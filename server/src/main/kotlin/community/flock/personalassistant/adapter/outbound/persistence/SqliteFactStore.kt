@@ -4,6 +4,7 @@ import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.Provenance
 import community.flock.personalassistant.domain.model.RelationId
@@ -24,8 +25,8 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
     override fun save(fact: Fact) {
         jdbcClient.sql(
             """
-            INSERT INTO facts (id, statement, subject_type, subject_id, provenance, valid_from, valid_to, thread_id, message_id, embedding)
-            VALUES (:id, :statement, :subjectType, :subjectId, :provenance, :validFrom, :validTo, :threadId, :messageId, :embedding)
+            INSERT INTO facts (id, statement, subject_type, subject_id, provenance, valid_from, valid_to, thread_id, message_id, embedding, part)
+            VALUES (:id, :statement, :subjectType, :subjectId, :provenance, :validFrom, :validTo, :threadId, :messageId, :embedding, :part)
             """.trimIndent(),
         )
             .param("id", fact.id.value.toString())
@@ -38,6 +39,7 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
             .param("threadId", fact.threadId?.value?.toString())
             .param("messageId", fact.messageId.value.toString())
             .param("embedding", fact.embedding?.let(::encodeEmbedding))
+            .param("part", fact.part?.name)
             .update()
 
         jdbcClient.sql("INSERT INTO facts_fts (id, statement) VALUES (:id, :statement)")
@@ -83,6 +85,11 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
         jdbcClient.sql("SELECT * FROM facts WHERE thread_id = :threadId AND valid_to IS NULL ORDER BY valid_from DESC LIMIT :limit")
             .param("threadId", threadId.value.toString())
             .param("limit", limit)
+            .query { rs, _ -> rs.toFact() }
+            .list()
+
+    override fun findCurrentPreferences(): List<Fact> =
+        jdbcClient.sql("SELECT * FROM facts WHERE part = 'PREFERENCE' AND valid_to IS NULL ORDER BY valid_from DESC")
             .query { rs, _ -> rs.toFact() }
             .list()
 
@@ -168,5 +175,6 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
         threadId = getString("thread_id")?.let { ThreadId(UUID.fromString(it)) },
         messageId = MessageId(UUID.fromString(getString("message_id"))),
         embedding = getBytes("embedding")?.let(::decodeEmbedding),
+        part = getString("part")?.let(ModelPart::valueOf),
     )
 }

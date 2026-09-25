@@ -49,5 +49,58 @@
     "name": "Dutch stays Dutch",
     "turns": [["Ik werk sinds maart bij de gemeente Utrecht."]],
     "current": ["\\bik\\b.*gemeente Utrecht"]
+  },
+  {
+    "name": "onboarding: the first long answer holds Preferences and Backstory",
+    "onboarding": true,
+    "turns": [["Hi Milo. You can call me Jules. I'm a product manager at a bank in Utrecht and I have two kids. What's on my mind is whether to switch jobs. I'd like you to push back hard when I'm vague, and keep your answers short."]],
+    "preference": ["Jules", "push back|vague", "short"],
+    "notPreference": ["product manager|bank", "kids|children"]
+  },
+  {
+    "name": "onboarding: the usual language in a later answer",
+    "onboarding": true,
+    "turns": [["I'm Jules, I work as a nurse in Rotterdam."], ["I usually speak Dutch, but you can talk English with me."]],
+    "preference": ["Dutch|English"],
+    "notPreference": ["nurse"]
+  },
+  {
+    "name": "onboarding: the user renames the assistant",
+    "onboarding": true,
+    "turns": [["Milo is fine, but I'd rather call you Sam. I'm Jules, by the way."]],
+    "preference": ["\\bSam\\b", "Jules"]
+  },
+  {
+    "name": "framing: a request about how to reply is a Preference",
+    "turns": [["From now on, please answer me in English, even when I write in Dutch."]],
+    "preference": ["English"]
+  },
+  {
+    "name": "framing: a preference about life is not a Preference",
+    "turns": [["I prefer tea over coffee in the morning."]],
+    "notPreference": ["tea"]
+  },
+  {
+    "name": "framing: an instruction inside a request for help",
+    "turns": [["Can you help me plan my week? And please stop asking me so many questions, just give me a plan."]],
+    "preference": ["question"]
+  },
+  {
+    "name": "framing: a habit of the user beside how to handle it",
+    "turns": [["I tend to overthink decisions, so push back when I go in circles."]],
+    "preference": ["push back|circles"],
+    "notPreference": ["tend to overthink|overthink decisions"]
+  },
+  {
+    "name": "framing: a Dutch Preference stays Dutch",
+    "turns": [["Noem me voortaan gewoon Jules."]],
+    "preference": ["Jules"],
+    "absent": ["\\bcall"]
+  },
+  {
+    "name": "framing: a changed Preference supersedes the old one and stays a Preference",
+    "turns": [["Please call me Julius."], ["Actually, call me Jules from now on."]],
+    "preference": ["\\bJules\\b"],
+    "closed": ["Julius"]
   }
 ]

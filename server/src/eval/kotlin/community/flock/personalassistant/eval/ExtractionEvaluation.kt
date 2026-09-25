@@ -3,8 +3,11 @@ package community.flock.personalassistant.eval
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.service.ReplyService
+import community.flock.personalassistant.application.service.SessionService
+import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.UserMessage
@@ -22,17 +25,23 @@ import java.time.Instant
 
 /**
  * A recorded conversation and what the store must hold after it. Each pattern is a case-insensitive regex over Statements.
+ * [onboarding]: the Session starts with the Onboarding opening Message, so the reply gets the Onboarding instructions.
  * [current]: each matches a current Fact. [closed]: each matches a superseded Fact. [absent]: none matches any Fact.
  * [apart]: no single Fact matches both patterns of a pair, so two things were not merged. [maxFacts]: at most this many Facts.
+ * [preference]: each matches a current Fact stored as a Preference. [notPreference]: each matches a stored Fact, and no
+ * Fact it matches is a Preference.
  */
 data class EvalCase(
     val name: String,
     val turns: List<List<String>>,
+    val onboarding: Boolean = false,
     val current: List<String> = emptyList(),
     val closed: List<String> = emptyList(),
     val absent: List<String> = emptyList(),
     val apart: List<List<String>> = emptyList(),
     val maxFacts: Int? = null,
+    val preference: List<String> = emptyList(),
+    val notPreference: List<String> = emptyList(),
 )
 
 private data class Check(val name: String, val passed: Boolean)
@@ -80,6 +89,7 @@ class ExtractionEvaluation : FunSpec() {
         clearStore()
         val start = Instant.parse("2026-09-01T08:00:00Z")
         val sessionId = sessions.open(Session(SessionId.mint(), start, null, emptyList()))
+        if (case.onboarding) sessions.append(sessionId, listOf(AssistantMessage(MessageId.mint(), start, SessionService.OPENING_MESSAGE, emptyList())))
         case.turns.forEachIndexed { turn, texts ->
             val batch = texts.mapIndexed { index, text -> UserMessage(MessageId.mint(), start.plusSeconds(turn * 600L + index * 10L), text) }
             service.replyTo(sessionId, sessions.append(sessionId, batch))
@@ -97,6 +107,11 @@ class ExtractionEvaluation : FunSpec() {
             case.absent.map { p -> Check("absent /$p/", stored.none { matches(p, it) }) } +
             case.apart.map { (a, b) -> Check("apart /$a/ /$b/", stored.none { matches(a, it) && matches(b, it) }) } +
             listOfNotNull(case.maxFacts?.let { Check("at most $it facts", stored.size <= it) }) +
+            case.preference.map { p -> Check("preference /$p/", current.any { matches(p, it) && it.part == ModelPart.PREFERENCE }) } +
+            case.notPreference.map { p ->
+                val matched = stored.filter { matches(p, it) }
+                Check("not preference /$p/", matched.isNotEmpty() && matched.none { it.part == ModelPart.PREFERENCE })
+            } +
             Check("first person", stored.none { matches("""\bthe user\b|\bde gebruiker\b""", it) })
     }
 
@@ -110,12 +125,14 @@ class ExtractionEvaluation : FunSpec() {
                 }
                 caseRuns.withIndex().filter { (_, run) -> run.checks.any { !it.passed } }.forEach { (index, run) ->
                     append("\nRun ${index + 1} failed ${run.checks.filter { !it.passed }.joinToString { it.name }}. Facts:\n")
-                    run.facts.forEach { append("- ${it.statement}${if (it.validTo != null) " (closed)" else ""}\n") }
+                    run.facts.forEach {
+                        append("- ${it.statement}${if (it.part == ModelPart.PREFERENCE) " (preference)" else ""}${if (it.validTo != null) " (closed)" else ""}\n")
+                    }
                 }
             }
         }
 
     private fun clearStore() {
-        listOf("messages", "sessions", "facts", "facts_fts", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }
+        listOf("pending_extractions", "messages", "sessions", "facts", "facts_fts", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }
     }
 }

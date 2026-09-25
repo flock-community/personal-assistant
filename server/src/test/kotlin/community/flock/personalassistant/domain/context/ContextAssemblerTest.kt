@@ -89,7 +89,7 @@ class ContextAssemblerTest : FunSpec({
                 """
                 F
 
-                Preferences:
+                The user's preferences, one per line (date · provenance · statement):
                 2026-08-14 · asserted · Tea
 
                 Active thread: Move
@@ -101,15 +101,15 @@ class ContextAssemblerTest : FunSpec({
         }
 
         test("a list part keeps records in order until its cap is reached") {
-            // "Preferences:" is 12, each record line is 1 + 26 = 27; cap 40 holds the header and one record.
+            // The header is 69, each record line is 1 + 26 = 27; cap 100 holds the header and one record.
             val system =
                 assemble(
                     framing = "F",
                     preferences = listOf(fact("aa"), fact("bb")),
-                    budget = budget().copy(preferences = 40),
+                    budget = budget().copy(preferences = 100),
                 ).system
 
-            system shouldBe "F\n\nPreferences:\n2026-08-14 · asserted · aa"
+            system shouldBe "F\n\nThe user's preferences, one per line (date · provenance · statement):\n2026-08-14 · asserted · aa"
         }
     }
 

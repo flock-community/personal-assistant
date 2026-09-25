@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS facts (
     thread_id TEXT REFERENCES threads (id),
     message_id TEXT NOT NULL,
     embedding BLOB,
+    -- The durable part of the model of the user that Context Assembly selects by part: PREFERENCE, or NULL.
+    part TEXT,
     CHECK ((subject_type = 'USER') = (subject_id IS NULL)),
     -- Threat model requirement 10: no inferred fact about anyone but the user.
     CHECK (provenance <> 'INFERRED' OR subject_type = 'USER')

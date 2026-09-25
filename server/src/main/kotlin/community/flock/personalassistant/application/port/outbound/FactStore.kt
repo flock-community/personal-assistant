@@ -25,6 +25,9 @@ interface FactStore {
     /** Returns at most [limit] facts of the thread that are true now, newest first. */
     fun findCurrentByThread(threadId: ThreadId, limit: Int): List<Fact>
 
+    /** Returns the preferences that are true now, newest first. */
+    fun findCurrentPreferences(): List<Fact>
+
     /** Returns the facts extracted from the messages, in any state. */
     fun findByMessages(messageIds: Collection<MessageId>): List<Fact>
 
