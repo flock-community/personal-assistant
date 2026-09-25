@@ -1,8 +1,13 @@
 package community.flock.personalassistant.application.port.outbound
 
+import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Message
+import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
+
+/** A reply whose Extraction has not run (ADR 0015, Restart). */
+data class PendingExtraction(val sessionId: SessionId, val replyId: MessageId)
 
 interface SessionRepository {
     fun find(id: SessionId): Session?
@@ -17,4 +22,13 @@ interface SessionRepository {
     fun update(id: SessionId, change: (Session) -> Session): Session?
 
     fun <M : Message> append(sessionId: SessionId, messages: List<M>): List<M>
+
+    /** Appends the reply and records its Extraction as pending, in one write. */
+    fun appendReply(sessionId: SessionId, reply: AssistantMessage)
+
+    /** The replies whose Extraction has not run, in the order they were appended. */
+    fun pendingExtractions(): List<PendingExtraction>
+
+    /** Records that the Extraction of the reply ran. */
+    fun extractionDone(replyId: MessageId)
 }

@@ -1,5 +1,6 @@
 package community.flock.personalassistant.adapter.outbound.persistence
 
+import community.flock.personalassistant.application.port.outbound.PendingExtraction
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
@@ -103,6 +104,32 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
                 .param("recalled", (message as? AssistantMessage)?.recalled?.joinToString(" ") { it.value.toString() })
                 .update() == 1
         }
+    }
+
+    @Transactional
+    override fun appendReply(sessionId: SessionId, reply: AssistantMessage) {
+        if (append(sessionId, listOf(reply)).isEmpty()) return
+        jdbcClient.sql("INSERT INTO pending_extractions (reply_id) VALUES (:replyId)")
+            .param("replyId", reply.id.value.toString())
+            .update()
+    }
+
+    @Transactional(readOnly = true)
+    override fun pendingExtractions(): List<PendingExtraction> =
+        jdbcClient.sql(
+            """
+            SELECT m.session_id, m.id FROM pending_extractions p JOIN messages m ON m.id = p.reply_id
+            ORDER BY m.rowid
+            """.trimIndent(),
+        )
+            .query { rs, _ -> PendingExtraction(SessionId(rs.getString("session_id")), MessageId(UUID.fromString(rs.getString("id")))) }
+            .list()
+
+    @Transactional
+    override fun extractionDone(replyId: MessageId) {
+        jdbcClient.sql("DELETE FROM pending_extractions WHERE reply_id = :replyId")
+            .param("replyId", replyId.value.toString())
+            .update()
     }
 
     private fun role(message: Message): String = when (message) {

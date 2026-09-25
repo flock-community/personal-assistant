@@ -53,3 +53,8 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 CREATE INDEX IF NOT EXISTS messages_session_id ON messages (session_id);
+
+-- Replies whose Extraction has not run (ADR 0015, Restart). Written with the reply, deleted with the Extraction's writes.
+CREATE TABLE IF NOT EXISTS pending_extractions (
+    reply_id TEXT PRIMARY KEY REFERENCES messages (id)
+);
