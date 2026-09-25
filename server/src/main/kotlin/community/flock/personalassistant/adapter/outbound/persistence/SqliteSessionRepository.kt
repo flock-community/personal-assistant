@@ -32,7 +32,6 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
                     clientGroupRef = rs.getString("client_group_ref")?.let(::ClientGroupRef),
                     messages = emptyList(),
                     threadId = rs.getString("thread_id")?.let { ThreadId(UUID.fromString(it)) },
-                    intent = rs.getString("intent"),
                     closedAt = rs.getObject("closed_at")?.let { decodeInstant(it as Long) },
                 )
             }
@@ -50,14 +49,13 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
     override fun all(): List<Session> =
         jdbcClient.sql("SELECT id FROM sessions").query { rs, _ -> SessionId(rs.getString("id")) }.list().mapNotNull(::find)
 
-    /** Stores the thread, intent and close time of the changed session. Messages change only through [append]. */
+    /** Stores the thread and close time of the changed session. Messages change only through [append]. */
     @Transactional
     override fun update(id: SessionId, change: (Session) -> Session): Session? {
         val changed = change(find(id) ?: return null)
-        jdbcClient.sql("UPDATE sessions SET thread_id = :threadId, intent = :intent, closed_at = :closedAt WHERE id = :id")
+        jdbcClient.sql("UPDATE sessions SET thread_id = :threadId, closed_at = :closedAt WHERE id = :id")
             .param("id", id.value)
             .param("threadId", changed.threadId?.value?.toString())
-            .param("intent", changed.intent)
             .param("closedAt", changed.closedAt?.let(::encodeInstant))
             .update()
         return changed
@@ -118,12 +116,19 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
     override fun pendingExtractions(): List<PendingExtraction> =
         jdbcClient.sql(
             """
-            SELECT m.session_id, m.id FROM pending_extractions p JOIN messages m ON m.id = p.reply_id
+            SELECT m.session_id, m.id, p.chunks_done FROM pending_extractions p JOIN messages m ON m.id = p.reply_id
             ORDER BY m.rowid
             """.trimIndent(),
         )
-            .query { rs, _ -> PendingExtraction(SessionId(rs.getString("session_id")), MessageId(UUID.fromString(rs.getString("id")))) }
+            .query { rs, _ -> PendingExtraction(SessionId(rs.getString("session_id")), MessageId(UUID.fromString(rs.getString("id"))), rs.getInt("chunks_done")) }
             .list()
+
+    @Transactional
+    override fun chunkExtracted(replyId: MessageId) {
+        jdbcClient.sql("UPDATE pending_extractions SET chunks_done = chunks_done + 1 WHERE reply_id = :replyId")
+            .param("replyId", replyId.value.toString())
+            .update()
+    }
 
     @Transactional
     override fun extractionDone(replyId: MessageId) {

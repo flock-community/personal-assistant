@@ -1,5 +1,6 @@
 package community.flock.personalassistant.adapter.outbound.persistence
 
+import community.flock.personalassistant.application.port.outbound.PendingExtraction
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
 import community.flock.personalassistant.domain.model.FactId
@@ -46,7 +47,7 @@ class SqliteSessionRepositoryTest : FunSpec() {
             repository.find(id)!!.messages shouldBe listOf(question, reply)
         }
 
-        test("stores the thread, intent and close time, and the recalled Fact ids of a reply") {
+        test("stores the thread and close time, and the recalled Fact ids of a reply") {
             val thread = Thread(ThreadId.mint(), "move ${UUID.randomUUID()}").also(threads::save)
             val id = repository.open(session())
             val question = UserMessage(MessageId.mint(), Instant.parse("2026-09-16T10:00:00Z"), "When do we move?")
@@ -54,13 +55,28 @@ class SqliteSessionRepositoryTest : FunSpec() {
             repository.append(id, listOf(question, reply))
             val closedAt = Instant.parse("2026-09-16T10:30:00Z")
 
-            val updated = repository.update(id) { it.copy(threadId = thread.id, intent = "Pick a date", closedAt = closedAt) }
+            val updated = repository.update(id) { it.copy(threadId = thread.id, closedAt = closedAt) }
 
             repository.find(id) shouldBe updated
             updated!!.messages shouldBe listOf(question, reply)
             updated.closedAt shouldBe closedAt
             repository.all().map { it.id } shouldContain id
             repository.update(SessionId.mint()) { it }.shouldBeNull()
+        }
+
+        test("a pending Extraction counts the chunks of a long input whose Extraction ran") {
+            val id = repository.open(session())
+            val question = UserMessage(MessageId.mint(), Instant.parse("2026-09-16T10:00:00Z"), "A long story")
+            val reply = AssistantMessage(MessageId.mint(), Instant.parse("2026-09-16T10:00:05Z"), "Go on.", listOf(question.id))
+            repository.append(id, listOf(question))
+            repository.appendReply(id, reply)
+
+            repository.chunkExtracted(reply.id)
+            repository.chunkExtracted(reply.id)
+
+            repository.pendingExtractions().single { it.replyId == reply.id } shouldBe PendingExtraction(id, reply.id, chunksDone = 2)
+            repository.extractionDone(reply.id)
+            repository.pendingExtractions().none { it.replyId == reply.id } shouldBe true
         }
 
         test("a second session with the same clientGroupRef returns the first session") {

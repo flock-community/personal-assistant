@@ -101,6 +101,25 @@ class ExtractionAtStartTest : FunSpec() {
             turns[3] shouldContain "Known facts:\n[0] I want to be called Jules."
         }
 
+        test("a long input continues after the chunks whose Extraction ran before the restart") {
+            val db = newDb()
+            // Six paragraphs of 1,715 estimated tokens: over part 7's limit, so Extraction reads them as six chunks.
+            val paragraphs = (1..6).map { "Paragraph $it ".padEnd(6_000, 'w') }
+            start(db).use { app ->
+                val (_, reply) = storeReplyWithoutExtraction(app, paragraphs.joinToString("\n\n"))
+                repeat(4) { app.getBean(SessionRepository::class.java).chunkExtracted(reply.id) }
+            }
+
+            start(db).use { app -> app.getBean(SessionRepository::class.java).pendingExtractions().shouldBeEmpty() }
+
+            val instructions = extractionRequests.map { it["messages"].values().last()["content"].asString() }
+            instructions.size shouldBe 2
+            instructions[0] shouldContain "part 5 of 6"
+            instructions[0] shouldContain "Messages:\n[0] ${paragraphs[4]}"
+            instructions[1] shouldContain "part 6 of 6"
+            instructions[1] shouldContain "Messages:\n[0] ${paragraphs[5]}"
+        }
+
         test("output that does not parse marks the Extraction done and writes nothing") {
             val db = newDb()
             val (question, _) = start(db).use { app -> storeReplyWithoutExtraction(app, "Garbled at start") }

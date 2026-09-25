@@ -75,6 +75,11 @@ val EXTRACTION_FORMAT =
                         "statements" to arrayOf(objectOf("message" to integer, "text" to string, "preference" to boolean, "term" to boolean)),
                         "supersedes" to arrayOf(integer),
                         "corrects" to arrayOf(objectOf("fact" to integer, "statement" to string)),
+                        "language" to string,
+                        "constraints" to arrayOf(objectOf("message" to integer, "text" to string)),
+                        "retracted" to arrayOf(integer),
+                        "decisions" to arrayOf(string),
+                        "openQuestions" to arrayOf(string),
                     ),
             ),
     )

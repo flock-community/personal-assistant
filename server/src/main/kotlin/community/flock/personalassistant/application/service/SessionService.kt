@@ -5,6 +5,7 @@ import community.flock.personalassistant.application.port.inbound.SendMessagesRe
 import community.flock.personalassistant.application.port.outbound.Consolidation
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
+import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
 import community.flock.personalassistant.domain.model.AssistantMessage
@@ -24,6 +25,7 @@ import java.time.temporal.ChronoUnit
 @Service
 class SessionService(
     private val sessions: SessionRepository,
+    private val sessionStates: SessionStateStore,
     private val replyService: ReplyService,
     private val facts: FactStore,
     private val threads: ThreadStore,
@@ -85,7 +87,8 @@ class SessionService(
         val all = sessions.all()
         val stored = facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } })
         val allThreads = threads.all()
-        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId })
+        val states = all.mapNotNull { session -> sessionStates.find(session.id)?.let { session.id to it } }.toMap()
+        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId }, states)
             .also { log.debug("rendered audit export pages={} sessions={} facts={}", it.size, all.size, stored.size) }
     }
 

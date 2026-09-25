@@ -50,13 +50,19 @@ data class MatchingThreads(
     val summaries: Map<ThreadId, String> = emptyMap(),
 )
 
+/** Part 6. [removedConstraints] are the constraints the user retracted in the batch the last Extraction read; the next reply names each removal. */
 data class SessionState(
     val intent: String?,
     val language: String?,
     val constraints: List<String>,
     val decisions: List<String>,
     val openQuestions: List<String>,
-)
+    val removedConstraints: List<String> = emptyList(),
+) {
+    companion object {
+        val EMPTY = SessionState(null, null, emptyList(), emptyList(), emptyList())
+    }
+}
 
 /** [system] is parts 1 to 4. Chat templates accept a system message only before the first turn. */
 data class Context(val system: String, val messages: List<Message>)
@@ -77,7 +83,7 @@ object ContextAssembler {
     ): Context {
         require(tokens.count(framing) <= budget.framing) { "System Framing is over its cap of ${budget.framing} tokens" }
 
-        // Parts 4 and 6 render placeholders until PER-49 and PER-50 settle them.
+        // Part 4 renders a placeholder until PER-49 settles it.
         val system =
             listOfNotNull(
                 framing,
@@ -86,7 +92,7 @@ object ContextAssembler {
                 section("Facts the user stated earlier, one per line (date · provenance · statement):", recalled.map(::record), budget.recalled, tokens),
             ).joinToString("\n\n")
 
-        val part5 = deriveVerbatimTurns(history, current, budget, tokens)
+        val part5 = deriveVerbatimTurns(history, sessionState, current, budget, tokens)
         val part7 = splitCurrent(current, budget, tokens).second
         val state = sessionState?.let { render(it, budget.sessionState, tokens) }
         val first = part7.first().let { if (state == null) it else it.copy(text = "$state\n\n${it.text}") }
@@ -94,23 +100,37 @@ object ContextAssembler {
         return Context(system, part5 + first + part7.drop(1))
     }
 
-    /** Part 5: the turns of [history], and the chunks of a long [current] input that part 7 has no room for. Recall searches these before assembly (ADR 0015). */
-    fun deriveVerbatimTurns(history: List<Message>, current: List<UserMessage>, budget: Budget, tokens: TokenCounter): List<Message> {
+    /**
+     * Part 5: the turns of [history], and the chunks of a long [current] input that part 7 has no room for. Recall searches these before assembly (ADR 0015).
+     * Part 6 over its cap takes the excess from part 5, because its constraints are never left out.
+     */
+    fun deriveVerbatimTurns(history: List<Message>, sessionState: SessionState?, current: List<UserMessage>, budget: Budget, tokens: TokenCounter): List<Message> {
         val (earlier, part7) = splitCurrent(current, budget, tokens)
-        return part5(history, earlier, budget.part5(part7.sumOf { tokens.count(it.text) }), budget, tokens)
+        val part6Excess = sessionState?.let { render(it, budget.sessionState, tokens) }?.let { tokens.count(it) - budget.sessionState } ?: 0
+        return part5(history, earlier, budget.part5(part7.sumOf { tokens.count(it.text) }) - maxOf(0, part6Excess), budget, tokens)
     }
+
+    /** What each Extraction run reads (ADR 0015): the whole [current] input, or one chunk per run when it is over part 7's limit. */
+    fun extractionInputs(current: List<UserMessage>, budget: Budget, tokens: TokenCounter): List<List<UserMessage>> =
+        if (isLong(current, budget, tokens)) chunks(current, budget, tokens).map(::listOf) else listOf(current)
 
     private fun record(fact: Fact) = "${DAY.format(fact.validFrom)} · ${fact.provenance.name.lowercase()} · ${fact.statement}"
 
     /** An input over part 7's limit becomes chunks; the last chunks that fit are part 7, the earlier ones go to part 5. */
     private fun splitCurrent(current: List<UserMessage>, budget: Budget, tokens: TokenCounter): Pair<List<UserMessage>, List<UserMessage>> {
-        if (current.sumOf { tokens.count(it.text) } <= budget.part7Limit) return emptyList<UserMessage>() to current
+        if (!isLong(current, budget, tokens)) return emptyList<UserMessage>() to current
 
-        val chunks = current.flatMap { message -> split(message.text, budget.chunk, tokens).map { message.copy(text = it) } }
+        val chunks = chunks(current, budget, tokens)
         var size = 0
         val part7 = chunks.asReversed().takeWhile { size += tokens.count(it.text); size <= budget.part7Limit }.asReversed()
         return chunks.dropLast(part7.size) to part7
     }
+
+    private fun isLong(current: List<UserMessage>, budget: Budget, tokens: TokenCounter) = current.sumOf { tokens.count(it.text) } > budget.part7Limit
+
+    /** Each chunk keeps the id and time of the Message it comes from. */
+    private fun chunks(current: List<UserMessage>, budget: Budget, tokens: TokenCounter) =
+        current.flatMap { message -> split(message.text, budget.chunk, tokens).map { message.copy(text = it) } }
 
     /** Beside a long input, the turns before it keep the part 5 floor; the earlier chunks that fit the rest follow them. */
     private fun part5(history: List<Message>, earlier: List<UserMessage>, limit: Int, budget: Budget, tokens: TokenCounter): List<Message> {
@@ -158,15 +178,20 @@ object ContextAssembler {
         return text.ifEmpty { null }
     }
 
+    /**
+     * Intent, language and constraints are always rendered, also past [cap]: a constraint is never left out.
+     * Decisions, then open questions, fill what the cap leaves, in order.
+     */
     private fun render(state: SessionState, cap: Int, tokens: TokenCounter): String? {
         fun list(header: String, items: List<String>) = if (items.isEmpty()) emptyList() else listOf(header) + items.map { "- $it" }
 
-        val lines =
+        val kept =
             listOfNotNull(state.intent?.let { "Intent: $it" }, state.language?.let { "Language: $it" }) +
                 list("Constraints:", state.constraints) +
-                list("Decisions:", state.decisions) +
-                list("Open questions:", state.openQuestions)
-        return section("Session state:", lines, cap, tokens)
+                list("Constraints the user took back. Name each one in your reply, so the user can correct it:", state.removedConstraints)
+        val header = (listOf("Session state:") + kept).joinToString("\n")
+        return section(header, list("Decisions:", state.decisions) + list("Open questions:", state.openQuestions), cap, tokens)
+            ?: header.takeIf { kept.isNotEmpty() }
     }
 
     /** The header and the lines that fit under [cap], in order; null when no line fits. */

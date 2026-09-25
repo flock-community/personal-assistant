@@ -19,8 +19,6 @@ data class Session(
     val clientGroupRef: ClientGroupRef?,
     val messages: List<Message>,
     val threadId: ThreadId? = null,
-    // What the user wants now, as the last extraction pass stated it (ADR 0012 session state).
-    val intent: String? = null,
     val closedAt: Instant? = null,
 ) {
     val isClosed get() = closedAt != null

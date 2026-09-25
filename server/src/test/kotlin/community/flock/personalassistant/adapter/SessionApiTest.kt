@@ -4,9 +4,12 @@ import com.sun.net.httpserver.HttpServer
 import community.flock.personalassistant.adapter.outbound.inference.OmlxModelGateway
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.SessionRepository
+import community.flock.personalassistant.application.port.outbound.SessionStateStore
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompts
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.ModelPart
+import community.flock.personalassistant.domain.model.SessionId
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -47,6 +50,12 @@ class SessionApiTest : FunSpec() {
 
     @Autowired
     private lateinit var facts: FactStore
+
+    @Autowired
+    private lateinit var sessionStates: SessionStateStore
+
+    @Autowired
+    private lateinit var sessions: SessionRepository
 
     private val http = HttpClient.newHttpClient()
     private val json = JsonMapper.builder().build()
@@ -206,6 +215,42 @@ class SessionApiTest : FunSpec() {
             awaitMessages(a, 4)
             replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Monday first") }["messages"].values().last()["content"].asString() shouldBe
                 "Session state:\nIntent: Talk it through\n\nMonday first"
+        }
+
+        test("a constraint the user took back leaves the session state, and the next reply is asked to name it") {
+            extractions["Plan a trip. No flights, please."] = extraction("", emptyList(), constraints = listOf(0 to "No flights"))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:00Z", "Plan a trip. No flights, please."))).body())["sessionId"].asString()
+            eventually(5.seconds) { sessionStates.find(SessionId(a)).shouldNotBeNull().constraints shouldContainExactly listOf("No flights") }
+
+            extractions["Flying is fine after all"] = extraction("", emptyList(), retracted = listOf(0))
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:01:00Z", "Flying is fine after all")))
+            eventually(5.seconds) { sessionStates.find(SessionId(a)).shouldNotBeNull().removedConstraints shouldContainExactly listOf("No flights") }
+            extractionRequests().single { it["messages"].values().last()["content"].asString().contains("[0] Flying is fine after all") }["messages"].values().last()["content"].asString() shouldContain
+                "Current constraints:\n[0] No flights\n"
+
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:02:00Z", "Where to?")))
+            awaitMessages(a, 6)
+            replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Where to?") }["messages"].values().last()["content"].asString() shouldBe
+                "Session state:\nIntent: Talk it through\nConstraints the user took back. Name each one in your reply, so the user can correct it:\n- No flights\n\nWhere to?"
+        }
+
+        test("a long input gets one reply, and one Extraction per chunk in order, each continuing the reply's conversation") {
+            // Six paragraphs of 1,715 estimated tokens: each is a chunk of at most 2,000, and together they pass part 7's limit of 8,100.
+            val paragraphs = (1..6).map { "Paragraph $it ${UUID.randomUUID()} ".padEnd(6_000, 'w') }
+            val statement = "Chunked ${UUID.randomUUID()}"
+            extractions[paragraphs[1]] = extraction("", listOf(statement))
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-23T08:00:00Z", paragraphs.joinToString("\\n\\n")))).body())["sessionId"].asString()
+
+            val session = awaitMessages(a, 2)
+            val longId = UUID.fromString(session["messages"][0]["messageId"].asString())
+            awaitNotebook(statement)
+            val requests = eventually(5.seconds) { extractionRequests().filter { request -> paragraphs.any { request.lastContent().contains("[0] $it") } }.also { it.size shouldBe 6 } }
+            requests.map { request -> paragraphs.indexOfFirst { request.lastContent().contains("Messages:\n[0] $it") } } shouldContainExactly (0..5).toList()
+            requests.forEachIndexed { index, request -> request.lastContent() shouldContain "part ${index + 1} of 6" }
+            val reply = replyRequests().single { request -> request["messages"].values().any { it["content"].asString().endsWith(paragraphs.last()) } }
+            requests.map { request -> request["messages"].values().toList().dropLast(2) }.toSet() shouldBe setOf(reply["messages"].values().toList())
+            facts.findByMessages(listOf(MessageId(longId))).map { it.statement } shouldContainExactly listOf(statement)
+            sessions.pendingExtractions().none { it.sessionId == SessionId(a) } shouldBe true
         }
 
         test("a Fact from another thread is recalled when the user's words match it") {
@@ -420,13 +465,25 @@ class SessionApiTest : FunSpec() {
 
     private fun JsonNode.strings(): List<String> = values().map { it.asString() }
 
+    private fun JsonNode.lastContent(): String = this["messages"].values().last()["content"].asString()
+
     private fun message(id: String, authoredAt: String, text: String) =
         """{"role":"USER","messageId":"$id","authoredAt":"$authoredAt","text":"$text"}"""
 
     private fun sendMessages(sessionId: String?, clientGroupRef: String?, vararg messages: String) =
         """{"sessionId":$sessionId,"clientGroupRef":$clientGroupRef,"messages":[${messages.joinToString(",")}]}"""
 
-    private fun extraction(thread: String, statements: List<String>, supersedes: List<Int> = emptyList(), corrects: List<Pair<Int, String>> = emptyList(), message: Int = 0, preference: Boolean = false, term: Boolean = false) =
+    private fun extraction(
+        thread: String,
+        statements: List<String>,
+        supersedes: List<Int> = emptyList(),
+        corrects: List<Pair<Int, String>> = emptyList(),
+        message: Int = 0,
+        preference: Boolean = false,
+        term: Boolean = false,
+        constraints: List<Pair<Int, String>> = emptyList(),
+        retracted: List<Int> = emptyList(),
+    ) =
         json.writeValueAsString(
             mapOf(
                 "thread" to thread,
@@ -434,6 +491,8 @@ class SessionApiTest : FunSpec() {
                 "statements" to statements.map { mapOf("message" to message, "text" to it, "preference" to preference, "term" to term) },
                 "supersedes" to supersedes,
                 "corrects" to corrects.map { (fact, statement) -> mapOf("fact" to fact, "statement" to statement) },
+                "constraints" to constraints.map { (index, text) -> mapOf("message" to index, "text" to text) },
+                "retracted" to retracted,
             ),
         )
 
