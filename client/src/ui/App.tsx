@@ -114,11 +114,11 @@ export function App() {
   // otherwise the header's (a long reply has scrolled it away, or there is
   // no reply yet). Decided once per departure, after the pin above so it
   // sees the final scroll, and before paint so the fall starts in place.
-  // The open Notebook unmounts the strip: then the decision waits until the
+  // The open Notebook or Audit unmounts the strip: then the decision waits until the
   // strip is back, and a strip remounted mid-trip gets the same placement.
   const [catSource, setCatSource] = useState<CatSource>("reply");
   const placement = useRef<CatPlacement | undefined>(undefined);
-  const notebookOpen = notebook !== undefined;
+  const pageOpen = notebook !== undefined || audit !== undefined;
   useLayoutEffect(() => {
     if (phase === "home") {
       placement.current = undefined;
@@ -139,7 +139,7 @@ export function App() {
     stage.style.setProperty("--x-land", `${cellLeft}px`);
     drop.style.setProperty("--land-x", `${land.x}px`);
     drop.style.setProperty("--land-y", `${land.y}px`);
-  }, [phase, notebookOpen]);
+  }, [phase, pageOpen]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;

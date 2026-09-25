@@ -148,6 +148,24 @@ test("a cat that left while the Notebook was open is placed on the strip once th
   expect(await page.locator("[data-cat-drop]").evaluate((element) => element.style.getPropertyValue("--land-y"))).not.toBe("");
 });
 
+test("a cat that left while the Audit was open is placed on the strip once the Audit closes", async ({ page }) => {
+  await page.goto("/");
+  await replyDelay(page, 6000);
+  const audit = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Audit" });
+  await audit.click();
+  await expect(page.getByRole("article", { name: "Audit" })).toBeVisible();
+  const stored = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
+  await send(page, "while auditing");
+  await stored;
+  await expect(page.getByText(/\d+ pending/)).toHaveCount(0);
+
+  await audit.click();
+  const stage = page.locator("[data-reply-stage]");
+  await expect(stage).toHaveCount(1);
+  expect(await stage.evaluate((element) => element.style.getPropertyValue("--x-land"))).not.toBe("");
+  expect(await page.locator("[data-cat-drop]").evaluate((element) => element.style.getPropertyValue("--land-y"))).not.toBe("");
+});
+
 test("under reduced motion the cat is drawn already watching and holds nothing", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");

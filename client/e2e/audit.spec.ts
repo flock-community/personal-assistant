@@ -3,9 +3,10 @@ import { expect, test } from "@playwright/test";
 test("the Audit opens at the index, follows a link to a Session page and goes back", async ({ page }) => {
   const text = `audit ${crypto.randomUUID()}`;
   await page.goto("/");
+  const stored = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
   await page.getByPlaceholder("Say the thing").fill(text);
   await page.getByRole("button", { name: "Send" }).click();
-  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 10_000 });
+  await stored;
 
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Audit" }).click();
   const audit = page.getByRole("article", { name: "Audit" });
