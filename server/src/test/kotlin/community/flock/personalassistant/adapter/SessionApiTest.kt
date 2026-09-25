@@ -85,11 +85,13 @@ class SessionApiTest : FunSpec() {
             session["messages"].values().map { it["role"].asString() } shouldContainExactly listOf("USER", "USER", "ASSISTANT")
             session["messages"][2]["answers"].strings() shouldContainExactly listOf(first, second)
             val replyRequest = replyRequests().last()
-            replyRequest["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString() } shouldContainExactly
+            replyRequest["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString().afterTime() } shouldContainExactly
                 listOf("user" to "one", "user" to "two")
+            replyRequest["messages"][1]["content"].asString() shouldStartWith "Current time: 20"
             replyRequest["messages"][0]["role"].asString() shouldBe "system"
             replyRequest["messages"][0]["content"].asString() shouldStartWith "You are Milo, a personal assistant"
-            replyRequest["messages"][0]["content"].asString() shouldContain "The user is in Mykonos. The time there is 20"
+            replyRequest["messages"][0]["content"].asString() shouldContain "The user is in Mykonos."
+            replyRequest["messages"][0]["content"].asString() shouldNotContain "Current time"
             replyRequest["model"].asString() shouldBe "test-model"
             replyRequest["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
         }
@@ -101,7 +103,7 @@ class SessionApiTest : FunSpec() {
             post(sendMessages("\"$sessionId\"", null, message(UUID.randomUUID().toString(), "2026-09-23T06:05:00Z", "second")))
             awaitMessages(sessionId, 4)
 
-            replyRequests().last()["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString() } shouldContainExactly
+            replyRequests().last()["messages"].values().drop(1).map { it["role"].asString() to it["content"].asString().afterTime() } shouldContainExactly
                 listOf("user" to "first", "assistant" to STUB_REPLY, "user" to "second")
         }
 
@@ -126,7 +128,7 @@ class SessionApiTest : FunSpec() {
             prompt.map { it.first } shouldContainExactly listOf("system", "assistant", "user")
             prompt[0].second shouldContain "This is the user's first session"
             prompt[1].second shouldStartWith "Hi, I'm Milo."
-            prompt[2].second shouldBe "I'm Julius"
+            prompt[2].second.afterTime() shouldBe "I'm Julius"
         }
 
         test("a session the user opens without Onboarding is empty, also after an Onboarding session") {
@@ -201,7 +203,7 @@ class SessionApiTest : FunSpec() {
             val reply = awaitMessages(b, 2)["messages"][1]
             reply["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("The move is planned for March.")
             replyRequests().last()["messages"][0]["content"].asString() shouldContain "2026-09-16 · asserted · The move is planned for March."
-            replyRequests().last()["messages"].values().last()["content"].asString() shouldBe "Back to the move"
+            replyRequests().last().lastContent().afterTime() shouldBe "Back to the move"
         }
 
         test("the session state a reply sees is the one the previous Extraction wrote") {
@@ -213,7 +215,7 @@ class SessionApiTest : FunSpec() {
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:01:00Z", "Monday first")))
 
             awaitMessages(a, 4)
-            replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Monday first") }["messages"].values().last()["content"].asString() shouldBe
+            replyRequests().single { it.lastContent().endsWith("Monday first") }.lastContent().afterTime() shouldBe
                 "Session state:\nIntent: Talk it through\n\nMonday first"
         }
 
@@ -230,7 +232,7 @@ class SessionApiTest : FunSpec() {
 
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:02:00Z", "Where to?")))
             awaitMessages(a, 6)
-            replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Where to?") }["messages"].values().last()["content"].asString() shouldBe
+            replyRequests().single { it.lastContent().endsWith("Where to?") }.lastContent().afterTime() shouldBe
                 "Session state:\nIntent: Talk it through\nConstraints the user took back. Name each one in your reply, so the user can correct it:\n- No flights\n\nWhere to?"
         }
 
@@ -430,7 +432,7 @@ class SessionApiTest : FunSpec() {
             val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-10T08:00:00Z", text))).body())["sessionId"].asString()
 
             awaitMessages(b, 2)["messages"][1]["recalled"].size() shouldBe 0
-            val system = replyRequests().single { it["messages"].values().last()["content"].asString() == text }["messages"][0]["content"].asString()
+            val system = replyRequests().single { it.lastContent().afterTime() == text }["messages"][0]["content"].asString()
             system shouldContain "The user's preferences, one per line (date · provenance · statement):\n2026-09-03 · asserted · I want to be called Jules."
             val instruction = eventually(5.seconds) { extractionRequests().single { it["messages"].values().last()["content"].asString().contains("[0] $text") } }
             instruction["messages"].values().last()["content"].asString().substringAfter("Known facts:") shouldContain "I want to be called Jules."
@@ -498,6 +500,9 @@ class SessionApiTest : FunSpec() {
     private fun JsonNode.strings(): List<String> = values().map { it.asString() }
 
     private fun JsonNode.lastContent(): String = this["messages"].values().last()["content"].asString()
+
+    /** The text of a current Message after the time line that leads it (ADR 0018); other text as it is. */
+    private fun String.afterTime(): String = if (startsWith("Current time: ")) substringAfter("\n\n") else this
 
     private fun message(id: String, authoredAt: String, text: String) =
         """{"role":"USER","messageId":"$id","authoredAt":"$authoredAt","text":"$text"}"""

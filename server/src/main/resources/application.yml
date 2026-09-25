@@ -24,6 +24,11 @@ onboarding:
   user-messages: 8
   minutes: 15
 
+# Where the user is (ADR 0018): the framing names the location; the time line in the current Message uses the zone.
+place:
+  location: Mykonos
+  zone: Europe/Athens
+
 # Debug lines carry ids, counts and timings only (threat model, logging requirement 1).
 logging:
   level:

@@ -80,6 +80,7 @@ object ContextAssembler {
         current: List<UserMessage>,
         budget: Budget,
         tokens: TokenCounter,
+        time: String?,
     ): Context {
         require(tokens.count(framing) <= budget.framing) { "System Framing is over its cap of ${budget.framing} tokens" }
 
@@ -95,7 +96,8 @@ object ContextAssembler {
         val part5 = deriveVerbatimTurns(history, sessionState, current, budget, tokens)
         val part7 = splitCurrent(current, budget, tokens).second
         val state = sessionState?.let { render(it, budget.sessionState, tokens) }
-        val first = part7.first().let { if (state == null) it else it.copy(text = "$state\n\n${it.text}") }
+        // The time line and part 6 lead the first current Message, after the cached prefix (ADR 0018).
+        val first = part7.first().let { it.copy(text = listOfNotNull(time, state, it.text).joinToString("\n\n")) }
 
         return Context(system, part5 + first + part7.drop(1))
     }
