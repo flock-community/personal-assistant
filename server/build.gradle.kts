@@ -131,11 +131,11 @@ tasks.register<Test>("eval") {
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
+    // Include, not exclude: an exclude pattern does not match Kotest's spec names, so every eval spec ran, in parallel
+    // against one store, and the ones this task does not configure failed on an unset system property.
     filter {
-        excludeTestsMatching("*.SessionReplay")
-        excludeTestsMatching("*.SparringEvaluation")
-        excludeTestsMatching("*.PrefixReuse")
-        excludeTestsMatching("*.RecallEvaluation")
+        includeTestsMatching("*.ExtractionEvaluation")
+        includeTestsMatching("*.SessionStateEvaluation")
     }
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
