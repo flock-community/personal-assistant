@@ -35,3 +35,23 @@ comparable with the rows above.
 | 2026-09-25 | a7876fe-dirty | keyword | 15 | 2 | - | 13/16 (3.1, max 11) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 2/8 (5.0, max 13) | 6/6 (1.3, max 3) | 1/6 (4.0, max 9) | 1/2 (1.5, max 3) | 40/56 (2.7, max 13) |
 | 2026-09-25 | 8ffe66d-dirty | keyword | 15 | 2 | - | 13/16 (3.1, max 12) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 2/8 (5.6, max 15) | 6/6 (0.8, max 2) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 41/56 (2.8, max 15) |
 | 2026-09-25 | 8ffe66d-dirty | keyword | 50 | 0.0 | - | 15/16 (4.6, max 26) | 5/6 (4.7, max 23) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 1/8 (17.3, max 28) | 6/6 (1.8, max 4) | 2/6 (9.0, max 25) | 2/2 (10.5, max 21) | 43/56 (6.2, max 28) |
+
+Below (PER-83): ABSTENTION now passes when part 4 holds at most 3 unexpected Facts (max per case, not mean),
+rather than requiring part 4 empty. ADR 0015's window deliberately searches conversation turns, so a history
+Abstention case's part 4 is never empty by construction; the old criterion was unreachable. Rows above and below
+this line are not comparable on the Abstention column. This section also adds a Window limit column: it caps the
+window lists' search candidates separately from Limit, which still bounds the batch lists and the fused result;
+rows above ran with no window limit (window lists used the same cap as Limit).
+
+| Date | Commit | Search | Limit | Min score | Max distance | Window limit | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Total |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-09-25 | 52e9576-dirty | keyword | 15 | 2 | - | 3 | 11/16 (2.7, max 11) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 4/8 (3.6, max 7) | 6/6 (0.5, max 1) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 41/56 (2.3, max 11) |
+| 2026-09-25 | 52e9576-dirty | keyword | 15 | 2 | - | 5 | 12/16 (2.9, max 11) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 4/8 (4.0, max 9) | 6/6 (0.7, max 1) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 42/56 (2.4, max 11) |
+| 2026-09-25 | 52e9576-dirty | keyword | 15 | 2 | - | 10 | 12/16 (3.0, max 12) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 4/8 (5.1, max 13) | 6/6 (0.8, max 2) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 42/56 (2.7, max 13) |
+
+None of the three satisfies the ticket's constraints: at window-limit 3, the electrician quote and Mila's room colour
+Abstention cases still hold 6 and 7 unexpected Facts (bar: at most 3), and physio drops out of part 4 entirely (bar:
+rank <= 3). At window-limit 5 and 10, physio reaches rank 5 (bar: rank <= 3), and both Abstention cases stay above 3
+unexpected (7/9 at 5, 12/13 at 10). Most of the noise comes from the batch list, which window-limit does not touch.
+`application.yml` is left without a `window-limit` override, so `RecallSettings.windowLimit` falls back to `limit`
+(no behaviour change) pending that design decision.
