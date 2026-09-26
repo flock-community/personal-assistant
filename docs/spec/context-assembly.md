@@ -98,6 +98,15 @@ Recall does not search the Messages that have left part 5. A subject named only 
 window is no longer found by keyword (ADR 0015 amendment). Recall does not weight by age within a query; that is a
 later decision.
 
+Recall runs with `context.recall.min-score` at 0.0 and `limit` at 50. A sweep on a 43-Fact synthetic evaluation corpus
+(PER-73) favoured min-score 2 with limit 15, and min-score 2 was approved — but it is not applied. An absolute bm25
+score floor is wrong in kind for a store that starts empty, not merely in value: idf moves by roughly 4 nats between a
+3-Fact and a 500-Fact store, so no single number serves both, and a floor tuned on a large store silently returns
+nothing for a perfect unique-word match on a small one. Seven tests against stores of one to three Facts fail with
+min-score 2 set. Both values must be re-swept after PER-88 (the `toFtsMatchQuery` fix) and PER-79 (the tokenizer
+change), each of which changes every bm25 score. PER-88 also re-measures whether any floor is needed at all, once
+stopwords and punctuation no longer inflate scores.
+
 ## Presentation
 
 The model sees neutral records: `2026-08-14 · asserted · <Statement>`. Only currently valid Facts, no confidence score,
