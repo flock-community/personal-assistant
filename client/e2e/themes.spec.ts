@@ -19,8 +19,13 @@ async function send(page: Page, text: string) {
   await page.getByRole("button", { name: "Send" }).click();
 }
 
+/** Mykonos keeps its chrome in the header; Terminal in the status line along the bottom. */
+function chrome(page: Page) {
+  return page.getByRole("banner").or(page.getByRole("contentinfo"));
+}
+
 async function pickTheme(page: Page, label: string) {
-  await page.getByRole("banner").getByRole("button", { name: /^Theme/ }).click();
+  await chrome(page).getByRole("button", { name: /^Theme/ }).click();
   await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: label, exact: true }).click();
 }
 
@@ -63,7 +68,7 @@ test("keeps a chosen theme after a reload", async ({ page }) => {
     expect(await theme(page)).toBe(value);
     await page.reload();
     expect(await theme(page)).toBe(value);
-    await page.getByRole("banner").getByRole("button", { name: /^Theme/ }).click();
+    await chrome(page).getByRole("button", { name: /^Theme/ }).click();
     await expect(
       page.getByRole("group", { name: "Theme" }).getByRole("button", { name: label, exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
@@ -84,7 +89,7 @@ for (const { value, label } of THEMES) {
     await backend(page, "asleep");
     await send(page, "while asleep");
 
-    await expect(page.getByRole("banner").getByText(/unreachable/i)).toBeVisible();
+    await expect(chrome(page).getByText(/unreachable/i)).toBeVisible();
     await expect(page.getByRole("main").getByText("Pending", { exact: true })).toBeVisible();
 
     await backend(page, "reachable");
@@ -103,7 +108,7 @@ test("the document never scrolls and the composer sits on the bottom edge", asyn
   await expect.poll(() => composerBottom(page)).toBe(PHONE_HEIGHT);
 });
 
-for (const { value, label } of THEMES) {
+for (const { value, label } of THEMES.slice(0, 1)) {
   test(`${label}: the composer starts at mid-height and moves to the bottom edge after the first utterance`, async ({ page }) => {
     await page.addInitScript((stored) => localStorage.setItem("theme", stored), value);
     await page.goto("/");
@@ -116,6 +121,17 @@ for (const { value, label } of THEMES) {
     await send(page, "first utterance");
     await expect.poll(() => composerBottom(page)).toBe(PHONE_HEIGHT);
     await expect(page.getByPlaceholder("Say the thing")).toBeFocused();
+  });
+}
+
+for (const { value, label } of THEMES.slice(1)) {
+  test(`${label}: the composer sits above the status line from the cold open on`, async ({ page }) => {
+    await page.addInitScript((stored) => localStorage.setItem("theme", stored), value);
+    await page.goto("/");
+    const status = await page.getByRole("contentinfo").boundingBox();
+    if (!status) throw new Error("Status line is not visible");
+    expect(status.y + status.height).toBe(PHONE_HEIGHT);
+    expect(await composerBottom(page)).toBeCloseTo(status.y, 0);
   });
 }
 

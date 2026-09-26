@@ -1,3 +1,4 @@
+import type { PersistenceState } from "../capture/buffer";
 import { CatMedallion } from "./Cat";
 import { Plate } from "./Plate";
 import type { Posture } from "./posture";
@@ -87,31 +88,45 @@ function MykonosHeader({
   );
 }
 
-function TabBar({ title, backend, pendingCount, theme, onThemeChange, sessionsOpen, onToggleSessions }: HeaderProps) {
-  const state =
-    backend.kind === "unreachable" ? "unreachable" : backend.kind === "reachable" ? `reachable ${backend.at}` : undefined;
+function TabBar({ title, sessionsOpen, onToggleSessions }: HeaderProps) {
   return (
     <header className="flex flex-none items-stretch gap-1 bg-crust text-sm sm:gap-2 sm:pr-2">
       <h1 className="m-0 min-w-0 truncate border-t-2 border-accent bg-page px-3 py-2.5 text-sm font-normal text-ink">
         <span className="hidden text-muted sm:inline">1:&nbsp;</span>
         {title}
       </h1>
-      <div className="flex shrink-0 grow items-center justify-end gap-3 whitespace-nowrap text-muted">
-        {state && (
-          <span>
-            <span className="hidden sm:inline">backend is </span>
-            {state}
-          </span>
-        )}
-        {pendingCount > 0 && (
-          <span className="text-pending">
-            {pendingCount}
-            <span className="hidden sm:inline"> pending</span>
-          </span>
-        )}
-      </div>
+      <div className="grow" />
       <SessionsToggle open={sessionsOpen} onToggle={onToggleSessions} />
-      <ThemeControl theme={theme} onChange={onThemeChange} />
     </header>
+  );
+}
+
+/** Terminal: a tmux-style line along the bottom edge. It holds what the tab bar and the notices above the composer used to. */
+export function StatusLine({
+  backend,
+  pendingCount,
+  persistence,
+  theme,
+  onThemeChange,
+}: Pick<HeaderProps, "backend" | "pendingCount" | "theme" | "onThemeChange"> & { persistence: PersistenceState }) {
+  const state =
+    backend.kind === "unreachable" ? "unreachable" : backend.kind === "reachable" ? `reachable ${backend.at}` : undefined;
+  return (
+    <footer className="flex flex-none items-center gap-4 border-t border-line bg-panel pl-3 text-xs whitespace-nowrap text-muted">
+      {state && (
+        <span className={backend.kind === "unreachable" ? "text-pending" : ""}>
+          <span className="hidden sm:inline">backend </span>
+          {state}
+        </span>
+      )}
+      <span className={pendingCount > 0 ? "text-pending" : ""}>{pendingCount} pending</span>
+      {persistence !== "granted" && (
+        <span className="hidden truncate sm:inline" title="The browser may evict pending captures.">
+          storage not persisted
+        </span>
+      )}
+      <span className="grow" />
+      <ThemeControl theme={theme} onChange={onThemeChange} openUp />
+    </footer>
   );
 }

@@ -1,12 +1,10 @@
 import { useId, useState } from "react";
-import type { PersistenceState } from "../capture/buffer";
 import type { RecalledFact } from "../capture/port";
 import { CatGlyph, CatMedallion, ColdOpenScene } from "./Cat";
 import { Markdown } from "./Markdown";
 import { Plate } from "./Plate";
 import { ReplyStage } from "./ReplyStage";
 import type { Phase } from "./choreography";
-import type { BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
 import type { Posture } from "./posture";
 import type { ThemeFamily as Family } from "./theme";
@@ -172,41 +170,15 @@ function RecalledList({ id, facts, hidden, className }: { id: string; facts: Rec
 export function ColdOpen({
   family,
   posture,
-  backend,
-  persistence,
-  pendingCount,
 }: {
   family: Family;
   posture: Posture;
-  backend: BackendStatus;
-  persistence: PersistenceState;
-  pendingCount: number;
 }) {
   if (family === "terminal") {
-    const backendLine =
-      backend.kind === "unreachable" ? "unreachable" : backend.kind === "reachable" ? `reachable ${backend.at}` : "not contacted yet";
     return (
-      <div className="mt-auto flex flex-col gap-1 p-4 text-ink">
-        <div className="mb-3 flex items-end gap-3">
-          <CatGlyph posture={posture} className="h-20 w-20" />
-          <span className="text-sm text-muted">{posture.toLowerCase()}</span>
-        </div>
-        <p className="m-0">
-          <span className="text-muted">storage </span>
-          {persistence === "granted" ? "persisted" : "not persisted"}
-        </p>
-        <p className="m-0">
-          <span className="text-muted">backend </span>
-          {backendLine}
-        </p>
-        <p className="m-0">
-          <span className="text-muted">pending </span>
-          <span className={pendingCount > 0 ? "text-pending" : ""}>{pendingCount}</span>
-        </p>
-        <p className="m-0 mt-3">
-          <span className="text-accent">❯</span> say the thing
-          <span aria-hidden="true" className="cursor-blink ml-1 inline-block h-[1.1em] w-[0.6em] translate-y-[0.2em] bg-ink" />
-        </p>
+      <div className="mt-auto flex items-end gap-3 p-4">
+        <CatGlyph posture={posture} className="h-20 w-20" />
+        <span className="text-sm text-muted">{posture.toLowerCase()}</span>
       </div>
     );
   }

@@ -4,11 +4,14 @@ import type { ThemeFamily } from "./theme";
 
 export function Composer({
   family,
+  ledge = true,
   onCapture,
   autoFocus,
   onHasTextChange,
 }: {
   family: ThemeFamily;
+  /** Mykonos: the stone band under the field. Off at the cold open. */
+  ledge?: boolean;
   /** Resolves true once the text is captured; the field clears only then. */
   onCapture: (text: string) => Promise<boolean>;
   autoFocus: boolean;
@@ -86,22 +89,24 @@ export function Composer({
 
   if (family === "terminal") {
     return (
-      <form aria-label="Composer" onSubmit={onSubmit} className="flex flex-none items-start gap-2 border-t border-line px-3 py-2">
-        <span aria-hidden="true" className="py-2.5 text-accent">
-          ❯
-        </span>
-        <div className="min-w-0 flex-1 rounded-sm focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">{field}</div>
-        <span aria-hidden="true" className="hidden py-3 text-xs whitespace-pre text-muted md:inline">
+      <form aria-label="Composer" onSubmit={onSubmit} className="flex-none px-4 pb-2">
+        <div className="mx-auto flex max-w-[70ch] items-start gap-2 rounded-sm border border-line bg-panel px-2 py-1 focus-within:border-accent">
+          <span aria-hidden="true" className="py-2.5 text-accent">
+            ❯
+          </span>
+          <div className="min-w-0 flex-1">{field}</div>
+          {send}
+        </div>
+        <p aria-hidden="true" className="mx-auto mt-1 mb-0 hidden max-w-[70ch] text-xs whitespace-pre text-muted md:block">
           ⏎ send  ⇧⏎ newline
-        </span>
-        {send}
+        </p>
       </form>
     );
   }
 
-  // The composer sits on a stone-coloured band. The stray cat sits on top of the band.
+  // The composer sits on a stone-coloured band, except at the cold open, where it rests on the wall itself. The stray cat sits on top of the band.
   return (
-    <form aria-label="Composer" onSubmit={onSubmit} className="relative flex-none bg-crust px-3 pt-4 pb-3">
+    <form aria-label="Composer" onSubmit={onSubmit} className={`relative flex-none px-3 pt-4 pb-3 ${ledge ? "bg-crust" : ""}`}>
       <StrayCat className="absolute right-8 bottom-full h-9" />
       <div className="mx-auto flex max-w-[70ch] items-end gap-2 rounded-[1.75rem] border border-accent bg-page py-1.5 pr-1.5 pl-4 shadow-[0_1px_2px_rgba(27,29,33,0.06)] transition-shadow focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_28%,transparent)]">
         <div className="min-w-0 flex-1">{field}</div>

@@ -1,4 +1,3 @@
-import type { PersistenceState } from "../capture/buffer";
 import type { SessionId } from "../capture/port";
 import type { SessionListItem } from "./sessions";
 import { ThemeControl } from "./ThemeControl";
@@ -6,7 +5,7 @@ import type { Theme } from "./theme";
 
 /** Every button in the panel: the same frame, ground and hover. A pressed toggle keeps the hover ground. */
 const BUTTON =
-  "cursor-pointer rounded-md border border-line bg-page px-3 py-2 text-ink enabled:hover:bg-crust aria-pressed:bg-crust aria-pressed:font-semibold disabled:cursor-default disabled:opacity-50";
+  "w-full cursor-pointer truncate rounded-md px-3 py-2 text-left text-ink enabled:hover:bg-crust aria-pressed:bg-crust aria-pressed:font-semibold disabled:cursor-default disabled:opacity-50";
 
 /** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Notebook. */
 export function SessionsPanel({
@@ -14,8 +13,6 @@ export function SessionsPanel({
   onShowSession,
   onSelectSession,
   onNewSession,
-  persistence,
-  pendingCount,
   theme,
   onThemeChange,
   onCloseSession,
@@ -43,8 +40,6 @@ export function SessionsPanel({
   /** Why the Notebook or Audit the user asked for did not open. */
   viewError?: string;
   onStartOnboarding: () => void;
-  persistence: PersistenceState;
-  pendingCount: number;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
   className?: string;
@@ -57,7 +52,7 @@ export function SessionsPanel({
         {sessions.map(({ sessionId, label, current }) =>
           current || !sessionId ? (
             <li key={sessionId ?? "new"} aria-current="true">
-              <button type="button" onClick={onShowSession} className={`${BUTTON} w-full truncate text-left`}>
+              <button type="button" onClick={onShowSession} className={`${BUTTON} bg-crust font-semibold`}>
                 {label}
               </button>
             </li>
@@ -67,7 +62,7 @@ export function SessionsPanel({
                 type="button"
                 disabled={!onSelectSession}
                 onClick={() => onSelectSession?.(sessionId)}
-                className="w-full cursor-pointer truncate rounded-md border border-transparent px-3 py-2 text-left text-ink enabled:hover:bg-crust disabled:cursor-default disabled:opacity-50"
+                className={BUTTON}
               >
                 {label}
               </button>
@@ -75,7 +70,7 @@ export function SessionsPanel({
           ),
         )}
       </ul>
-      <div className="flex flex-none flex-wrap gap-2">
+      <div className="flex flex-none flex-col border-t border-line pt-2">
         <button
           type="button"
           disabled={!onNewSession}
@@ -104,21 +99,12 @@ export function SessionsPanel({
           {viewError}
         </p>
       )}
-      <p className="m-0 text-muted">Closed sessions are in the Notebook.</p>
-      <button
-        type="button"
-        onClick={onStartOnboarding}
-        className={`${BUTTON} text-left`}
-      >
+      <p className="m-0 px-3 text-muted">Closed sessions are in the Notebook.</p>
+      <button type="button" onClick={onStartOnboarding} className={BUTTON}>
         Start onboarding
       </button>
-      <dl className="m-0 mt-auto grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-muted">
-        <dt>Storage</dt>
-        <dd className="m-0 text-ink">{persistence === "granted" ? "Persisted" : "Not persisted"}</dd>
-        <dt>Pending</dt>
-        <dd className="m-0 text-ink">{pendingCount}</dd>
-      </dl>
-      <div className="border-t border-line pt-2">
+      {/* Storage and pending live in the notices above the composer (Mykonos) or the status line (Terminal). */}
+      <div className="mt-auto border-t border-line pt-2">
         <ThemeControl theme={theme} onChange={onThemeChange} openUp />
       </div>
     </nav>

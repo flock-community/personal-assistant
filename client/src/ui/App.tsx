@@ -5,7 +5,7 @@ import { httpTransport } from "../capture/http-transport";
 import { BackendRejected, Unreachable, type AuditPage, type SessionId, type SessionSummary } from "../capture/port";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
-import { Header, type BackendStatus } from "./Header";
+import { Header, StatusLine, type BackendStatus } from "./Header";
 import { Markdown } from "./Markdown";
 import { Vine } from "./Mykonos";
 import { SessionsPanel } from "./SessionsPanel";
@@ -449,8 +449,9 @@ export function App() {
   // latency, or by pendingCount; composerHasText is emptiness, not content.
   const sessionHasUtterances = messages.length > 0;
   const isColdOpen = !sessionHasUtterances;
-  // The composer sits at mid-height only on the cold open itself, not under the Notebook or Audit.
-  const composerCentred = isColdOpen && !pageOpen;
+  // Mykonos only: the composer sits at mid-height on the cold open itself, not under the Notebook or Audit.
+  // Terminal keeps it on the bottom edge throughout, like a shell prompt.
+  const composerCentred = isColdOpen && !pageOpen && family === "mykonos";
   const posture = derivePosture(sessionHasUtterances, composerHasText);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
   const firstMessage = messages[0];
@@ -495,8 +496,6 @@ export function App() {
       onShowSession={onShowSession}
       onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
       onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
-      persistence={persistence}
-      pendingCount={pendingCount}
       theme={theme}
       onThemeChange={setTheme}
       onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
@@ -508,6 +507,32 @@ export function App() {
       onStartOnboarding={() => void startSession(true)}
       className={className}
     />
+  );
+
+  const dock = (
+  <div ref={dockRef} className="relative z-10 flex-none">
+    <div className={`space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden mx-auto w-full max-w-[70ch] pr-4 ${family === "mykonos" ? "text-center" : ""}`}>
+      {family === "mykonos" && persistence !== "granted" && (
+        <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
+      )}
+      {bufferFull && (
+        <p role="alert" className="m-0 font-semibold text-ink">
+          Buffer full. Nothing new is captured until the backend takes the pending captures.
+        </p>
+      )}
+      {family === "mykonos" && (backend.kind === "unreachable" || pendingCount > 0) && (
+        <p className="m-0">
+          {backend.kind === "unreachable" && "Backend unreachable"}
+          {backend.kind === "unreachable" && pendingCount > 0 && " · "}
+          {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
+        </p>
+      )}
+    </div>
+    {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
+    <div hidden={pageOpen}>
+      <Composer family={family} ledge={!composerCentred} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+    </div>
+  </div>
   );
 
   return (
@@ -557,69 +582,60 @@ export function App() {
             </>
           ))}
         {sessionsOpen && sessionsPanel("absolute inset-0 z-20 md:hidden")}
-        <main
-          ref={transcriptRef}
-          onScroll={onTranscriptScroll}
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto"
-        >
-          {audit !== undefined ? (
-            <AuditView pages={audit} />
-          ) : notebook !== undefined ? (
-            <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
-              <div className="leading-relaxed break-words text-ink">
-                <Markdown text={notebook} />
+        {/* Terminal: the composer belongs to the transcript column, not the Sessions panel beside it. */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <main
+            ref={transcriptRef}
+            onScroll={onTranscriptScroll}
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+          >
+            {audit !== undefined ? (
+              <AuditView pages={audit} />
+            ) : notebook !== undefined ? (
+              <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
+                <div className="leading-relaxed break-words text-ink">
+                  <Markdown text={notebook} />
+                </div>
+              </article>
+            ) : isColdOpen ? (
+              <ColdOpen family={family} posture={posture} />
+            ) : (
+              <div
+                className={`mx-auto flex w-full max-w-[70ch] flex-col p-4 ${
+                  family === "terminal" ? "gap-3" : "gap-5 pr-10 md:pr-4 md:pl-6"
+                }`}
+              >
+                {visible.map((message) =>
+                  message.role === "assistant" ? (
+                    <Reply
+                      key={message.messageId}
+                      family={family}
+                      message={message}
+                      posture={posture}
+                      answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
+                      departed={message.messageId === departedReplyId}
+                    />
+                  ) : (
+                    <Utterance key={message.messageId} family={family} message={message} />
+                  ),
+                )}
+                <ReplyIndicator family={family} active={replyInProgress(messages, backend)} phase={phase} />
               </div>
-            </article>
-          ) : isColdOpen ? (
-            <ColdOpen family={family} posture={posture} backend={backend} persistence={persistence} pendingCount={pendingCount} />
-          ) : (
-            <div
-              className={`mx-auto flex w-full max-w-[70ch] flex-col p-4 ${
-                family === "terminal" ? "gap-3" : "gap-5 pr-10 md:pr-4 md:pl-6"
-              }`}
-            >
-              {visible.map((message) =>
-                message.role === "assistant" ? (
-                  <Reply
-                    key={message.messageId}
-                    family={family}
-                    message={message}
-                    posture={posture}
-                    answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
-                    departed={message.messageId === departedReplyId}
-                  />
-                ) : (
-                  <Utterance key={message.messageId} family={family} message={message} />
-                ),
-              )}
-              <ReplyIndicator family={family} active={replyInProgress(messages, backend)} phase={phase} />
-            </div>
-          )}
-        </main>
-      </div>
-      <div ref={dockRef} className="relative z-10 flex-none">
-        <div className={`space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden ${family === "mykonos" ? "pr-32" : "pr-4"}`}>
-          {persistence !== "granted" && (
-            <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
-          )}
-          {bufferFull && (
-            <p role="alert" className="m-0 font-semibold text-ink">
-              Buffer full. Nothing new is captured until the backend takes the pending captures.
-            </p>
-          )}
-          {(backend.kind === "unreachable" || pendingCount > 0) && (
-            <p className="m-0">
-              {backend.kind === "unreachable" && "Backend unreachable"}
-              {backend.kind === "unreachable" && pendingCount > 0 && " · "}
-              {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
-            </p>
-          )}
-        </div>
-        {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
-        <div hidden={pageOpen}>
-          <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+            )}
+          </main>
+          {family === "terminal" && dock}
         </div>
       </div>
+      {family === "mykonos" && dock}
+      {family === "terminal" && (
+        <StatusLine
+          backend={backend}
+          pendingCount={pendingCount}
+          persistence={persistence}
+          theme={theme}
+          onThemeChange={setTheme}
+        />
+      )}
       {/*
         At the cold open this spacer holds the composer at mid-height, under
         the cold-open content. When the content and the spacer do not both
@@ -631,9 +647,8 @@ export function App() {
       */}
       <div
         aria-hidden="true"
-        className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"} ${
-          family === "mykonos" ? "bg-crust" : ""
-        }`}
+        // Plaster, not stone: the ledge is the composer's own band, so the wall carries on below it.
+        className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"}`}
       />
     </div>
   );
