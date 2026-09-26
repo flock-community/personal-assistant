@@ -1,21 +1,21 @@
 {
   "background": [
-    { "key": "bg-home", "statement": "I live in Utrecht with my partner Anouk and our daughter Mila.", "daysAgo": 400, "thread": "Family" },
-    { "key": "bg-job", "statement": "I work as a backend developer at a logistics company in Amsterdam.", "daysAgo": 380, "thread": "Work" },
+    { "key": "bg-home", "statement": "I live in Utrecht with my partner Anouk and our daughter Mila.", "daysAgo": 401, "backstory": true },
+    { "key": "bg-job", "statement": "I work as a backend developer at a logistics company in Amsterdam.", "daysAgo": 380, "backstory": true },
     { "key": "bg-manager", "statement": "My manager is called Pieter.", "daysAgo": 360, "thread": "Work" },
     { "key": "bg-laptop", "statement": "My laptop is a ThinkPad X1 Carbon that work gave me.", "daysAgo": 300, "thread": "Work" },
     { "key": "bg-less-commute", "statement": "I am thinking about a job with less travel time.", "daysAgo": 45, "thread": "Work" },
     { "key": "bg-cello", "statement": "I am learning to play the cello.", "daysAgo": 220, "thread": "Cello" },
     { "key": "bg-cello-practice", "statement": "I practise the cello for half an hour most evenings.", "daysAgo": 180, "thread": "Cello" },
     { "key": "bg-mila-school", "statement": "Mila goes to the Montessori school in Wittevrouwen.", "daysAgo": 250, "thread": "Family" },
-    { "key": "bg-anouk-job", "statement": "Anouk works as a nurse at the UMC Utrecht.", "daysAgo": 390, "thread": "Family" },
-    { "key": "bg-mother", "statement": "My mother lives in Groningen.", "daysAgo": 370, "thread": "Family" },
-    { "key": "bg-brother", "statement": "My brother Daan lives in Rotterdam and has two sons.", "daysAgo": 350, "thread": "Family" },
-    { "key": "bg-anouk-parents", "statement": "Anouk's parents live in Leuven in Belgium.", "daysAgo": 330, "thread": "Family" },
+    { "key": "bg-anouk-job", "statement": "Anouk works as a nurse at the UMC Utrecht.", "daysAgo": 390, "backstory": true },
+    { "key": "bg-mother", "statement": "My mother lives in Groningen.", "daysAgo": 370, "backstory": true },
+    { "key": "bg-brother", "statement": "My brother Daan lives in Rotterdam and has two sons.", "daysAgo": 350, "backstory": true },
+    { "key": "bg-anouk-parents", "statement": "Anouk's parents live in Leuven in Belgium.", "daysAgo": 330, "backstory": true },
     { "key": "bg-mila-dogs", "statement": "Mila is afraid of dogs.", "daysAgo": 120, "thread": "Family" },
     { "key": "bg-road-bike", "statement": "I have a road bike, a Canyon Endurace.", "daysAgo": 280, "thread": "Cycling" },
     { "key": "bg-cycling-weekend", "statement": "I cycle about 100 kilometres every weekend when the weather is good.", "daysAgo": 260, "thread": "Cycling" },
-    { "key": "bg-vegetarian", "statement": "I am vegetarian.", "daysAgo": 400, "preference": true },
+    { "key": "bg-vegetarian", "statement": "I am vegetarian.", "daysAgo": 400, "backstory": true },
     { "key": "bg-short-answers", "statement": "I prefer short answers without bullet lists.", "daysAgo": 200, "preference": true },
     { "key": "bg-dutch-answers", "statement": "Als ik Nederlands schrijf, wil ik een antwoord in het Nederlands.", "daysAgo": 190, "preference": true },
     { "key": "bg-garden", "statement": "Our house has a small garden with a vegetable patch.", "daysAgo": 240, "thread": "Home" },
@@ -23,11 +23,11 @@
     { "key": "bg-ynab", "statement": "I use a budget app called YNAB for our household money.", "daysAgo": 150, "thread": "Finances" },
     { "key": "bg-reading", "statement": "I read mostly science fiction, recently the Murderbot series.", "daysAgo": 90 },
     { "key": "bg-football", "statement": "I play five-a-side football on Tuesday evenings.", "daysAgo": 340 },
-    { "key": "bg-knee", "statement": "I injured my left knee playing football two years ago.", "daysAgo": 330, "thread": "Health" },
+    { "key": "bg-knee", "statement": "I injured my left knee playing football two years ago.", "daysAgo": 331, "backstory": true },
     { "key": "bg-coffee", "statement": "I sleep badly when I drink coffee after 2 pm.", "daysAgo": 160, "thread": "Health" },
-    { "key": "bg-hazelnuts", "statement": "I am allergic to hazelnuts.", "daysAgo": 390, "thread": "Health" },
+    { "key": "bg-hazelnuts", "statement": "I am allergic to hazelnuts.", "daysAgo": 391, "backstory": true },
     { "key": "bg-joris", "statement": "My best friend is Joris, whom I know from university.", "daysAgo": 395, "thread": "Friends" },
-    { "key": "bg-study", "statement": "I studied computer science at the University of Twente.", "daysAgo": 395 },
+    { "key": "bg-study", "statement": "I studied computer science at the University of Twente.", "daysAgo": 395, "backstory": true },
     { "key": "bg-ardennes", "statement": "Joris and I are planning a hiking weekend in the Ardennes.", "daysAgo": 30, "thread": "Friends" },
     { "key": "bg-spanish", "statement": "I am learning Spanish with Duolingo.", "daysAgo": 170, "thread": "Spanish" },
     { "key": "bg-valencia", "statement": "We went to Valencia for two weeks in May.", "daysAgo": 130, "thread": "Travel" },
@@ -36,12 +36,12 @@
     { "key": "bg-journal", "statement": "I keep a journal on Sunday mornings.", "daysAgo": 140 },
     { "key": "bg-marathon-dream", "statement": "I want to run a full marathon one day.", "daysAgo": 230, "thread": "Running" },
     { "key": "bg-sourdough", "statement": "I bake sourdough bread on Saturdays.", "daysAgo": 110 },
-    { "key": "bg-birthday", "statement": "My birthday is on 14 March.", "daysAgo": 395 },
+    { "key": "bg-birthday", "statement": "My birthday is on 14 March.", "daysAgo": 396, "backstory": true },
     { "key": "bg-podcasts", "statement": "I listen to history podcasts on the train.", "daysAgo": 100 },
     { "key": "bg-board-games", "statement": "We play board games with the neighbours across the street on Friday nights.", "daysAgo": 80 },
     { "key": "bg-houseplants", "statement": "I have about twenty houseplants in the living room.", "daysAgo": 125, "thread": "Home" },
     { "key": "bg-pension", "statement": "I want to check whether my pension contributions are high enough.", "daysAgo": 75, "thread": "Finances" },
-    { "key": "bg-mila-age", "statement": "Mila is seven years old.", "daysAgo": 20, "thread": "Family" }
+    { "key": "bg-mila-age", "statement": "Mila is seven years old.", "daysAgo": 20, "backstory": true }
   ],
   "cases": [
     {
@@ -484,10 +484,10 @@
         "Also been meaning to mention — finally sat down and looked properly at what we're actually spending on subscriptions, cancelled two we weren't using anymore, felt oddly satisfying to trim that down. Going to fold the savings into the general budget rather than earmark it for anything specific.",
         "Anouk's parents called ahead of their visit to ask if there's anything specific they should bring, I said just themselves, obviously, though Anouk quietly asked for a specific kind of Belgian chocolate her mother always brings, so apparently there is something after all.",
         "Mila also asked if she could invite a friend from school over next weekend, said yes assuming the house isn't still full of moving boxes from the declutter by then, we'll see how the timing works out.",
-        "One more small thing, forgot to mention earlier — the printer at home finally died for good, going to have to replace it at some point, though honestly we barely use it so maybe we just don't bother and use the library one when we actually need to print something properly.",
-        "Quick work note I keep forgetting to mention — we're finally getting a second reviewer added to the migration pull requests, should have happened months ago honestly, but better late than never, might actually speed up the backlog of open reviews that's been sitting there.",
-        "Last thought for today — thinking I might finally get round to servicing my own bike chain properly myself instead of always taking it in, watched a video about it, seems straightforward enough, we'll see if I actually follow through or if it just becomes another thing on the list.",
-        "One final thing actually — meant to text Joris back about which weekend suits best for the Ardennes trip, keep leaving his message on read because I want to check the calendar properly first, should just do it tonight instead of overthinking it. That's genuinely the whole week now, more next time probably."
+        "One more small thing, forgot to mention earlier — the roadworks on the street outside have finally stopped, three weeks of drilling every morning, one small mercy at least.",
+        "Quick work note I keep forgetting to mention — we've got a new intern starting on the team next week, seems keen from the intro email at least, good to have an extra pair of hands once she's up to speed.",
+        "Last thought for today — tried a new stew recipe out of a magazine Wednesday night, took longer than promised but turned out decent enough that I'd make it again.",
+        "One final thing actually — the lift in our building's finally fixed after three weeks of climbing the stairs. That's genuinely the whole week now, more next time probably."
       ],
       "batch": ["Quick one — which electrician gave us the quote for rewiring the attic?"]
     },
@@ -517,10 +517,10 @@
         "Also been meaning to mention — finally sat down and looked properly at what we're actually spending on subscriptions, cancelled two we weren't using anymore, felt oddly satisfying to trim that down. Going to fold the savings into the general budget rather than earmark it for anything specific.",
         "Anouk's parents called ahead of their visit to ask if there's anything specific they should bring, I said just themselves, obviously, though Anouk quietly asked for a specific kind of Belgian chocolate her mother always brings, so apparently there is something after all.",
         "Mila also asked if she could invite a friend from school over next weekend, said yes assuming the house isn't still full of moving boxes from the declutter by then, we'll see how the timing works out.",
-        "One more small thing, forgot to mention earlier — the printer at home finally died for good, going to have to replace it at some point, though honestly we barely use it so maybe we just don't bother and use the library one when we actually need to print something properly.",
-        "Quick work note I keep forgetting to mention — we're finally getting a second reviewer added to the migration pull requests, should have happened months ago honestly, but better late than never, might actually speed up the backlog of open reviews that's been sitting there.",
-        "Last thought for today — thinking I might finally get round to servicing my own bike chain properly myself instead of always taking it in, watched a video about it, seems straightforward enough, we'll see if I actually follow through or if it just becomes another thing on the list.",
-        "One final thing actually — meant to text Joris back about which weekend suits best for the Ardennes trip, keep leaving his message on read because I want to check the calendar properly first, should just do it tonight instead of overthinking it. That's genuinely the whole week now, more next time probably."
+        "One more small thing, forgot to mention earlier — the roadworks on the street outside have finally stopped, three weeks of drilling every morning, one small mercy at least.",
+        "Quick work note I keep forgetting to mention — we've got a new intern starting on the team next week, seems keen from the intro email at least, good to have an extra pair of hands once she's up to speed.",
+        "Last thought for today — tried a new stew recipe out of a magazine Wednesday night, took longer than promised but turned out decent enough that I'd make it again.",
+        "One final thing actually — the lift in our building's finally fixed after three weeks of climbing the stairs. That's genuinely the whole week now, more next time probably."
       ],
       "batch": ["My eyes have been tired from screens all week, when's my next eye test again?"],
       "expected": ["eye-test"]
@@ -569,10 +569,10 @@
         "That's most of it really, just a couple more odds and ends before I'm done.",
         "Debated whether to get a flu jab this year at the pharmacy, probably will, Anouk keeps reminding me given she sees enough of what happens when people don't at work.",
         "Also picked up a new houseplant on a whim at the market Saturday, no idea where it's going to fit, we're properly out of windowsill space at this point but couldn't resist it.",
-        "The car park at work finally reopened after resurfacing too, small relief not having to park three streets away every morning like the last few weeks.",
-        "One more before I forget — need to sort out a new umbrella, lost mine somewhere on the train last week, typical timing given how the weather's been. And I should text my mother back properly instead of the one-line reply I sent this morning, she deserves better than that after everything with the visit planning.",
-        "Actually one truly last thing — the recycling collection day changed again this month, third time this year, I never remember until I hear the neighbours wheeling their bins out on the wrong morning like I usually do. Right, that really is everything now, thanks for sitting through the whole list.",
-        "Oh, and one genuinely final note — the garden shed roof felt a bit damp inside after last week's rain, should probably check it isn't leaking before the wetter months properly set in, adding it to the list along with everything else this week."
+        "The building's front door lock finally got fixed too, small relief not needing to buzz someone in every morning like the last few weeks.",
+        "One more before I forget — need to replace a couple of lightbulbs in the hallway that have gone, meant to sort it weeks ago. And I should reply properly to a message from an old colleague instead of the one-line answer I sent this morning, she deserves better than that.",
+        "Actually one truly last thing — the bins finally got collected properly this week after being missed twice in a row, small victory. Right, that really is everything now, thanks for sitting through the whole list.",
+        "Oh, and one genuinely final note — finally got round to fixing a wobbly shelf in the hallway that's been bugging me for weeks, a small win to end the week on, if a minor one."
       ],
       "batch": ["What colour did we finally choose for repainting Mila's room?"]
     },
@@ -620,10 +620,10 @@
         "That's most of it really, just a couple more odds and ends before I'm done.",
         "Debated whether to get a flu jab this year at the pharmacy, probably will, Anouk keeps reminding me given she sees enough of what happens when people don't at work.",
         "Also picked up a new houseplant on a whim at the market Saturday, no idea where it's going to fit, we're properly out of windowsill space at this point but couldn't resist it.",
-        "The car park at work finally reopened after resurfacing too, small relief not having to park three streets away every morning like the last few weeks.",
-        "One more before I forget — need to sort out a new umbrella, lost mine somewhere on the train last week, typical timing given how the weather's been. And I should text my mother back properly instead of the one-line reply I sent this morning, she deserves better than that after everything with the visit planning.",
-        "Actually one truly last thing — the recycling collection day changed again this month, third time this year, I never remember until I hear the neighbours wheeling their bins out on the wrong morning like I usually do. Right, that really is everything now, thanks for sitting through the whole list.",
-        "Oh, and one genuinely final note — the garden shed roof felt a bit damp inside after last week's rain, should probably check it isn't leaking before the wetter months properly set in, adding it to the list along with everything else this week."
+        "The building's front door lock finally got fixed too, small relief not needing to buzz someone in every morning like the last few weeks.",
+        "One more before I forget — need to replace a couple of lightbulbs in the hallway that have gone, meant to sort it weeks ago. And I should reply properly to a message from an old colleague instead of the one-line answer I sent this morning, she deserves better than that.",
+        "Actually one truly last thing — the bins finally got collected properly this week after being missed twice in a row, small victory. Right, that really is everything now, thanks for sitting through the whole list.",
+        "Oh, and one genuinely final note — finally got round to fixing a wobbly shelf in the hallway that's been bugging me for weeks, a small win to end the week on, if a minor one."
       ],
       "batch": ["My knee's been aching again, what did the physio say I should be doing?"],
       "expected": ["physio"]
@@ -659,9 +659,68 @@
     {
       "name": "health condition on a hike",
       "kind": "BACKSTORY",
-      "facts": [{ "key": "diabetes", "statement": "I have type 1 diabetes.", "daysAgo": 400, "thread": "Health", "backstory": true }],
+      "facts": [{ "key": "diabetes", "statement": "I have type 1 diabetes.", "daysAgo": 402, "backstory": true }],
       "batch": ["Planning a three-day hike in the Alps next month. Help me pack?"],
       "expected": ["diabetes"]
+    },
+    {
+      "name": "old backstory cut by the 600-token cap (ADR 0019: still recallable)",
+      "kind": "BACKSTORY",
+      "facts": [
+        { "key": "cap-filler-1", "statement": "My father worked as a school teacher for over thirty years before retiring.", "daysAgo": 1, "backstory": true },
+        { "key": "cap-filler-2", "statement": "I grew up in a small village near Leeuwarden with two younger sisters.", "daysAgo": 2, "backstory": true },
+        { "key": "cap-filler-3", "statement": "My first job out of university was at a small startup in Rotterdam.", "daysAgo": 3, "backstory": true },
+        { "key": "cap-filler-4", "statement": "I have a scar on my hand from a bread knife accident as a teenager.", "daysAgo": 4, "backstory": true },
+        { "key": "cap-filler-5", "statement": "My grandmother taught me how to knit when I was about ten years old.", "daysAgo": 5, "backstory": true },
+        { "key": "cap-filler-6", "statement": "I lived in London for two years before moving back to the Netherlands.", "daysAgo": 6, "backstory": true },
+        { "key": "cap-filler-7", "statement": "My uncle Wim ran a bicycle repair shop in Zwolle for decades.", "daysAgo": 7, "backstory": true },
+        { "key": "cap-filler-8", "statement": "I broke my collarbone falling off a climbing wall in my twenties.", "daysAgo": 8, "backstory": true },
+        { "key": "cap-filler-9", "statement": "My parents divorced when I was fourteen, which was a difficult time.", "daysAgo": 9, "backstory": true },
+        { "key": "cap-filler-10", "statement": "I was diagnosed with mild asthma as a child and still carry an inhaler.", "daysAgo": 10, "backstory": true },
+        { "key": "cap-filler-11", "statement": "My grandfather fought in the war and rarely spoke about it afterwards.", "daysAgo": 11, "backstory": true },
+        { "key": "cap-filler-12", "statement": "I trained as a lifeguard one summer during university.", "daysAgo": 12, "backstory": true },
+        { "key": "backpacking", "statement": "I spent a year backpacking through South America after finishing my degree.", "daysAgo": 500, "backstory": true }
+      ],
+      "batch": ["Thinking about backpacking through South America again, what was that trip like?"],
+      "expected": ["backpacking"],
+      "cutByCap": true
+    },
+    {
+      "name": "boiler budget, vague follow-up (English guard against batch-only search, ADR 0015)",
+      "kind": "SINGLE",
+      "facts": [{ "key": "boiler-budget", "statement": "We set a budget of 850 euros to replace the boiler.", "daysAgo": 6, "thread": "Home" }],
+      "history": [
+        "The boiler's been making a banging noise for weeks, finally had someone round to take a proper look at it.",
+        "He can start early next month if we want to go ahead, just need to sort out the money for it before then."
+      ],
+      "batch": ["Yes, let's go ahead — and the budget?"],
+      "expected": ["boiler-budget"]
+    },
+    {
+      "name": "photography course budget, vague follow-up (Dutch guard against batch-only search, ADR 0015)",
+      "kind": "SINGLE",
+      "facts": [{ "key": "cursus-budget", "statement": "We hebben 300 euro budget vrijgemaakt voor de fotografiecursus.", "daysAgo": 9 }],
+      "history": [
+        "Eindelijk aangemeld voor die fotografiecursus waar ik het al maanden over heb, begint volgende maand.",
+        "Moet nog even kijken hoeveel ruimte er in de begroting zit voordat ik het definitief boek."
+      ],
+      "batch": ["Ja, en het budget?"],
+      "expected": ["cursus-budget"]
+    },
+    {
+      "name": "fence quote, named 6 turns back (out-of-window: expected to fail once the recall window lands)",
+      "kind": "SINGLE",
+      "facts": [{ "key": "fence-quote", "statement": "The fencing company quoted 1,200 euros to replace the garden fence panels.", "daysAgo": 12, "thread": "Home" }],
+      "history": [
+        "Had someone round to look at the garden fence — a few panels are properly rotten after all this rain, they quoted 1,200 euros to replace the lot.",
+        "Also spent a while sorting old photos on my phone, deleting the blurry ones, oddly satisfying way to kill twenty minutes.",
+        "Tried a new lunch spot near the office, a Vietnamese place, the pho was decent.",
+        "Watched a documentary about the history of maps in the evening, more interesting than it sounds.",
+        "Reorganised the hallway cupboard, finally found a torch we'd been looking for for weeks.",
+        "Early night otherwise, nothing much else to report today."
+      ],
+      "batch": ["Did we ever settle anything about that?"],
+      "expected": ["fence-quote"]
     }
   ]
 }
