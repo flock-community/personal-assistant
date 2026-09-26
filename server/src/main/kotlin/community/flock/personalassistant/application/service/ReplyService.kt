@@ -37,6 +37,7 @@ import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
 import community.flock.personalassistant.domain.recall.fuse
+import community.flock.personalassistant.domain.recall.recallQueries
 import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.SmartInitializingSingleton
@@ -54,10 +55,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), and the
- * cosine distance a vector match may not exceed (ADR 0017).
+ * How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), the
+ * cosine distance a vector match may not exceed (ADR 0017), how many of the user's last turns before the batch
+ * form the window query, and how many candidates each window list may return before fusion, separate from [limit],
+ * which still bounds the batch lists and the fused result (ADR 0015 amendment).
  */
-data class RecallSettings(val limit: Int, val minScore: Double, val maxDistance: Double)
+data class RecallSettings(val limit: Int, val minScore: Double, val maxDistance: Double, val windowTurns: Int = 4, val windowLimit: Int = limit)
 
 /**
  * The parts of Context Assembly that can be switched off: the Backstory in part 2, part 4 (recalled Facts), part 6
@@ -446,22 +449,33 @@ class ReplyService(
     }
 
     /**
-     * Current Facts of any Thread that match the user's words in the batch and in part 5, best match first: the
-     * keyword and the vector search merged by rank (ADR 0017). Without the embedding model, the keyword search alone.
-     * The assistant's replies are not searched. Facts from the batch and from part 5 are left out, because the model reads
-     * their Messages verbatim (ADR 0015), and parts 2 and 3 already show the [shown] Facts. A Preference or Backstory that
-     * part 2 has no room for is not shown, so it can be recalled (ADR 0019).
+     * Current Facts of any Thread that match the user's words, best match first: the batch and the window (the last
+     * [RecallSettings.windowTurns] user turns of part 5, excluding the batch) each searched by keyword and by vector,
+     * the four ranked lists merged by rank in that order, batch first (ADR 0015 amendment, ADR 0017). The window lists
+     * are each capped at [RecallSettings.windowLimit] candidates, separate from [RecallSettings.limit], which still
+     * caps the batch lists and the fused result. Without the embedding model, the two keyword searches alone. The
+     * assistant's replies are not searched. Facts from the batch and from part 5 are left out, because the model reads
+     * their Messages verbatim (ADR 0015), and parts 2 and 3 already show the [shown] Facts. A Preference or Backstory
+     * that part 2 has no room for is not shown, so it can be recalled (ADR 0019).
      */
     private fun recall(verbatimTurns: List<Message>, batch: List<UserMessage>, shown: List<Fact>): List<Fact> {
+        val (batchQuery, windowQuery) = recallQueries(verbatimTurns, batch, recallSettings.windowTurns)
         val batchIds = batch.map { it.id }.toSet()
         val searched = verbatimTurns.filterIsInstance<UserMessage>().filter { it.id !in batchIds } + batch
-        val query = searched.joinToString("\n") { it.text }
         val readVerbatim = searched.map { it.id }.toSet()
         val shownIds = shown.map { it.id }.toSet()
         val earlier = { fact: Fact -> fact.messageId !in readVerbatim && fact.id !in shownIds }
-        val byKeyword = facts.searchByKeyword(query, recallSettings.limit, recallSettings.minScore).filter(earlier)
-        val byEmbedding = embedQuery(query)?.let { facts.searchByEmbedding(it, recallSettings.limit, recallSettings.maxDistance) }.orEmpty().filter(earlier)
-        return fuse(listOf(byKeyword, byEmbedding), recallSettings.limit)
+        fun keyword(query: String, limit: Int) = facts.searchByKeyword(query, limit, recallSettings.minScore).filter(earlier)
+        fun vector(query: String, limit: Int) = embedQuery(query)?.let { facts.searchByEmbedding(it, limit, recallSettings.maxDistance) }.orEmpty().filter(earlier)
+        return fuse(
+            listOf(
+                keyword(batchQuery, recallSettings.limit),
+                vector(batchQuery, recallSettings.limit),
+                keyword(windowQuery, recallSettings.windowLimit),
+                vector(windowQuery, recallSettings.windowLimit),
+            ),
+            recallSettings.limit,
+        )
     }
 
     private fun embedQuery(query: String): FloatArray? {

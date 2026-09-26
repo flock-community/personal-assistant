@@ -191,14 +191,14 @@ tasks.register<Test>("prefixReuse") {
 // sweep is one command. Appends one row per run to src/eval/recall-results.md. Not part of 'check'.
 tasks.register<Test>("evalRecall") {
     description = "Runs the Recall evaluation. -Precall.case=<name part>, -Precall.search=keyword,hybrid, " +
-        "-Precall.limit=N,..., -Precall.min-score=S,..., -Precall.max-distance=D,... (default: application.yml)."
+        "-Precall.limit=N,..., -Precall.min-score=S,..., -Precall.max-distance=D,..., -Precall.window-limit=N,... (default: application.yml)."
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
     filter { includeTestsMatching("*.RecallEvaluation") }
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
-    listOf("case", "search", "limit", "min-score", "max-distance").forEach { name ->
+    listOf("case", "search", "limit", "min-score", "max-distance", "window-limit").forEach { name ->
         providers.gradleProperty("recall.$name").orNull?.let { systemProperty("recall.$name", it) }
     }
     systemProperty("recall.history", file("src/eval/recall-results.md").absolutePath)
