@@ -79,7 +79,9 @@ EMBED_PORT    ?= 8001
 
 # llama-server tuning for the desktop: RTX 4070 12 GB, Ryzen 7 7800X3D (8 cores), 32 GB RAM.
 # ponytail: every expert layer on the CPU is safe on 12 GB; lower LLAMA_N_CPU_MOE until VRAM is full for speed.
-LLAMA_N_CPU_MOE ?= 99
+# Measured on the 4070: 28 fills 10.4 GB and writes 62 tok/s instead of 48; 24 does not load.
+CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M := 28
+LLAMA_N_CPU_MOE ?= $(or $(CPU_MOE_$(MODEL)),99)
 LLAMA_CTX       ?= 32768
 LLAMA_KV_TYPE   ?= q8_0
 LLAMA_THREADS   ?= 8
