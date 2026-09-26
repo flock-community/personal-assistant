@@ -97,8 +97,8 @@ export function Composer({
           <div className="min-w-0 flex-1">{field}</div>
           {send}
         </div>
-        <p aria-hidden="true" className="mx-auto mt-1 mb-0 hidden max-w-[70ch] text-xs whitespace-pre text-muted md:block">
-          ⏎ send  ⇧⏎ newline
+        <p aria-hidden="true" className="mx-auto mt-1 mb-0 hidden max-w-[70ch] text-muted md:block">
+          <span className="text-xs whitespace-pre">⏎ send  ⇧⏎ newline</span>
         </p>
       </form>
     );
