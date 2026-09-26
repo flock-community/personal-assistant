@@ -12,6 +12,13 @@ different port (e.g. 8099) against a throwaway SQLite file.
 The oMLX model server on **port 8000** is shared and free to reuse — never start a second one, never
 stop the user's.
 
+## The model server needs an API key
+
+The model server requires `Authorization: Bearer <key>`. Export `OMLX_API_KEY` (and `LLAMA_API_KEY`
+on the llama.cpp desktop) in your shell before starting or talking to it — the backend reads it from
+that environment variable, and nothing on disk holds it. Without it, calls to the model server fail
+with 401 and Extraction and Recall degrade or fail.
+
 ## Local `main` is often stale
 
 `git fetch origin` before creating the worktree, and branch it from `origin/main`, not local `main` — local `main`
