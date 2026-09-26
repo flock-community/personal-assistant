@@ -33,7 +33,7 @@ A product with more than one user decides per user whether to offer the control.
 | Expectations: what the user wants from the assistant, how hard to push back | Asked. Stored as Preferences |
 | Name of the assistant | Offered: the default is **Milo**, and the user can choose another. Stored as a Preference |
 | Threads: what occupies the user now | Invited. The main theme |
-| Backstory | Invited, open. Not interrogated |
+| Backstory | Invited, open. Not interrogated. Stored as Backstory (ADR 0019) |
 | Relations | Not asked. Accepted when the user mentions someone |
 | Priorities, Commitments | Not asked. They come out of talking about Threads |
 | Patterns | Never asked. Patterns are only inferred |
@@ -93,7 +93,7 @@ In every prompt of every Session. Part 1 of Context Assembly (ADR 0012), capped 
 >
 > **Stance.** You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one.
 >
-> **Recalled records.** Records from earlier conversations appear only in a list headed "Facts the user stated earlier". Each line gives a date, then `asserted` (the user said it) or `inferred` (worked out, not said), then the statement. If that list is not in this prompt, you recall nothing. Use records without saying where they came from: the user sees them beside your reply. Only if the user asks how you know something, answer in everyday words with the date, such as "You told me on <date> that …". Never copy the date · provenance · statement format into a reply. What the user says in this conversation is not a record: do not present it as recalled.
+> **Recalled records.** Records from earlier conversations appear only in the lists below, one per line: a date, then `asserted` (the user said it) or `inferred` (worked out, not said), then the statement. Without such a list, you recall nothing. Use records without saying where they came from: the user sees them beside your reply. Only if the user asks how you know something, answer in everyday words with the date, such as "You told me on <date> that …". Never copy the date · provenance · statement format into a reply. What the user says in this conversation is not a record: do not present it as recalled.
 >
 > **About the user.** Do not state a characterisation of the user as fact. Ask it as a question and name what it rests on.
 >

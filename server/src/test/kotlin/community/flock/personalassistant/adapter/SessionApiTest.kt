@@ -6,6 +6,7 @@ import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
+import community.flock.personalassistant.application.service.EraseService
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompts
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.ModelPart
@@ -526,6 +527,39 @@ class SessionApiTest : FunSpec() {
             instruction["messages"].values().last()["content"].asString().substringAfter("Known facts:") shouldContain "I want to be called Jules."
         }
 
+        test("Backstory has no Thread, shows in part 2 of a later reply, is not recalled there, and Correct, Supersede and Erase change what the next reply sees") {
+            val thread = "Work ${UUID.randomUUID()}"
+            val header = "What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:"
+            extractions["I work at Akme"] = extraction(thread, listOf("I work at Akme."), backstory = true)
+            val a = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-05T08:00:00Z", "I work at Akme"))).body())["sessionId"].asString()
+            awaitThread(a, thread)
+            val akme = facts.findCurrentBackstory().single { it.statement == "I work at Akme." }
+            akme.part shouldBe ModelPart.BACKSTORY
+            akme.threadId.shouldBeNull()
+
+            extractionsFor["Acme, with a c"] = { extraction(thread, emptyList(), corrects = listOf(knownFact(it, "I work at Akme.") to "I work at Acme.")) }
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-05T08:01:00Z", "Acme, with a c")))
+            eventually(5.seconds) { facts.findCurrentBackstory().map { it.statement } shouldContain "I work at Acme." }
+            extractionsFor["I left Acme for Globex"] = { extraction(thread, listOf("I work at Globex."), supersedes = listOf(knownFact(it, "I work at Acme.")), backstory = true) }
+            post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-06T08:00:00Z", "I left Acme for Globex")))
+            val globex = eventually(5.seconds) { facts.findCurrentBackstory().single { it.statement == "I work at Globex." } }
+            close(a)
+
+            val text = "Hello ${UUID.randomUUID()}"
+            val b = json.readTree(post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-09-12T08:00:00Z", text))).body())["sessionId"].asString()
+            awaitMessages(b, 2)["messages"][1]["recalled"].values().map { it["statement"].asString() } shouldNotContain "I work at Globex."
+            val system = replyRequests().single { it.lastContent().afterTime() == text }["messages"][0]["content"].asString()
+            system shouldContain "$header\n2026-09-06 · asserted · I work at Globex."
+            system shouldNotContain "Akme"
+            system shouldNotContain "I work at Acme."
+
+            context.getBean(EraseService::class.java).erase(globex.id)
+            val after = "Hello again ${UUID.randomUUID()}"
+            post(sendMessages("\"$b\"", null, message(UUID.randomUUID().toString(), "2026-09-12T08:01:00Z", after)))
+            awaitMessages(b, 4)
+            replyRequests().single { it.lastContent().afterTime() == after }["messages"][0]["content"].asString() shouldNotContain "Globex"
+        }
+
         test("a Term is bound to the Thread of its Extraction, shows in part 3 of the next reply, is not recalled there, and is a known Fact to Extraction") {
             val thread = "Work ${UUID.randomUUID()}"
             val id = UUID.randomUUID().toString()
@@ -650,6 +684,7 @@ class SessionApiTest : FunSpec() {
         message: Int = 0,
         preference: Boolean = false,
         term: Boolean = false,
+        backstory: Boolean = false,
         constraints: List<Pair<Int, String>> = emptyList(),
         retracted: List<Int> = emptyList(),
         title: String = "",
@@ -659,7 +694,7 @@ class SessionApiTest : FunSpec() {
                 "thread" to thread,
                 "intent" to "Talk it through",
                 "title" to title,
-                "statements" to statements.map { mapOf("message" to message, "text" to it, "preference" to preference, "term" to term) },
+                "statements" to statements.map { mapOf("message" to message, "text" to it, "preference" to preference, "term" to term, "backstory" to backstory) },
                 "supersedes" to supersedes,
                 "corrects" to corrects.map { (fact, statement) -> mapOf("fact" to fact, "statement" to statement) },
                 "constraints" to constraints.map { (index, text) -> mapOf("message" to index, "text" to text) },

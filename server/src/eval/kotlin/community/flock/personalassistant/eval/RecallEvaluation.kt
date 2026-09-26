@@ -49,11 +49,12 @@ enum class RecallKind(val label: String) {
     ABSTENTION("Abstention"),
     TOPIC_SHIFT("Topic shift"),
     CROSS_LANGUAGE("Cross-language"),
+    BACKSTORY("Backstory"),
 }
 
 /**
  * A Fact seeded into the store, stated [daysAgo] days before the batch. [thread] names its Thread, [preference] makes it
- * a Preference, and [supersededDaysAgo] closes it that many days before the batch.
+ * a Preference, [backstory] makes it Backstory, and [supersededDaysAgo] closes it that many days before the batch.
  */
 data class SeededFact(
     val key: String,
@@ -61,13 +62,16 @@ data class SeededFact(
     val daysAgo: Long,
     val thread: String? = null,
     val preference: Boolean = false,
+    val backstory: Boolean = false,
     val supersededDaysAgo: Long? = null,
 )
 
 /**
  * The [history] Messages of the user, one turn each, are the Session before the [batch]. [expected]: the keys of the Facts
- * that must reach part 4. [outranks]: the keys of the Facts the expected ones must rank above, such as the one from the
- * wrong period. A case without [expected] passes when nothing reaches part 4.
+ * that must reach part 4, except for a Backstory case, where they must be shown in part 2 and not reach part 4, or, when
+ * [cutByCap] is set, cut from part 2 by its cap and reach part 4 through Recall instead (ADR 0019).
+ * [outranks]: the keys of the Facts the expected ones must rank above, such as the one from the wrong period. An
+ * Abstention case passes when part 4 holds at most 3 unexpected Facts (max per case, not mean).
  */
 data class RecallCase(
     val name: String,
@@ -77,24 +81,26 @@ data class RecallCase(
     val batch: List<String>,
     val expected: List<String> = emptyList(),
     val outranks: List<String> = emptyList(),
+    val cutByCap: Boolean = false,
 )
 
 /** The [background] Facts are in the store for every case; none of them answers a case. */
 data class RecallCases(val background: List<SeededFact>, val cases: List<RecallCase>)
 
 /**
- * What reached part 4 for a case, best first. [ranks] holds the rank of each expected Fact, or null when it did not
- * reach part 4. [unexpectedAbove] counts the other Facts ranked above the lowest expected one, or all of part 4 when an
- * expected Fact did not reach it.
+ * [shown] is the part 2 Backstory list, [recalled] is part 4, both best first. [ranks] holds the rank of each expected
+ * Fact within [recalled], or null when it is not there. [unexpectedAbove] counts the other Facts of [recalled] ranked
+ * above the lowest expected one, or all of [recalled] when an expected Fact did not reach it. Neither is computed for
+ * Backstory, whose pass rule reads [shown] and [recalled] directly.
  */
-private data class Outcome(val case: RecallCase, val reached: List<String>, val ranks: Map<String, Int?>, val unexpectedAbove: Int, val hit: Boolean)
+private data class Outcome(val case: RecallCase, val shown: List<String>, val recalled: List<String>, val ranks: Map<String, Int?>, val unexpectedAbove: Int, val hit: Boolean)
 
 private enum class Search(val key: String, val label: String) {
     KEYWORD("keyword", "keyword"),
     HYBRID("hybrid", "keyword+vector"),
 }
 
-private data class Settings(val search: Search, val limit: String?, val minScore: String?, val maxDistance: String?)
+private data class Settings(val search: Search, val limit: String?, val minScore: String?, val maxDistance: String?, val windowLimit: String?)
 
 /**
  * Stands in for the model. It holds the Context of the reply and throws, so the reply and its Extraction never run.
@@ -122,8 +128,9 @@ private class CapturingGateway : ModelGateway {
 
 /**
  * The Recall evaluation (PER-67): seeds the store with the Facts of each case of recall-cases.json, runs the real
- * Recall and Context Assembly for its batch, and reads which Facts reached part 4, and at what rank. No chat model:
- * the model gateway takes the assembled Context and stops before the reply. Runs once per search and setting given.
+ * Recall and Context Assembly for its batch, and reads which Facts were shown in part 2 (Backstory) and which reached
+ * part 4, and at what rank. No chat model: the model gateway takes the assembled Context and stops before the reply.
+ * Runs once per search and setting given.
  * It measures; it does not fail on a low score.
  *
  * Writes build/reports/eval/recall.md with every case per run, and appends one row per run to
@@ -144,9 +151,11 @@ class RecallEvaluation : FunSpec() {
                 searches.flatMap { search ->
                     values("recall.limit").flatMap { limit ->
                         values("recall.min-score").flatMap { minScore ->
-                            // The keyword search has no distance, so a sweep over it runs once.
-                            val distances = if (search == Search.HYBRID) values("recall.max-distance") else listOf(null)
-                            distances.map { Settings(search, limit, minScore, it) }
+                            values("recall.window-limit").flatMap { windowLimit ->
+                                // The keyword search has no distance, so a sweep over it runs once.
+                                val distances = if (search == Search.HYBRID) values("recall.max-distance") else listOf(null)
+                                distances.map { Settings(search, limit, minScore, it, windowLimit) }
+                            }
                         }
                     }
                 }
@@ -160,7 +169,7 @@ class RecallEvaluation : FunSpec() {
         }
     }
 
-    private data class Run(val search: Search, val limit: String, val minScore: String, val maxDistance: String, val outcomes: List<Outcome>)
+    private data class Run(val search: Search, val limit: String, val minScore: String, val maxDistance: String, val windowLimit: String, val outcomes: List<Outcome>)
 
     /** Null when the search uses vectors and the embedding model does not answer. */
     private fun run(settings: Settings, background: List<SeededFact>, cases: List<RecallCase>): Run? {
@@ -171,6 +180,7 @@ class RecallEvaluation : FunSpec() {
                 settings.limit?.let { "--context.recall.limit=$it" },
                 settings.minScore?.let { "--context.recall.min-score=$it" },
                 settings.maxDistance?.let { "--context.recall.max-distance=$it" },
+                settings.windowLimit?.let { "--context.recall.window-limit=$it" },
             )
         return SpringApplicationBuilder(Application::class.java)
             .initializers(
@@ -198,6 +208,7 @@ class RecallEvaluation : FunSpec() {
                     environment.getProperty("context.recall.limit").orEmpty(),
                     environment.getProperty("context.recall.min-score").orEmpty(),
                     if (settings.search == Search.HYBRID) environment.getProperty("context.recall.max-distance").orEmpty() else "-",
+                    environment.getProperty("context.recall.window-limit").orEmpty(),
                     outcomes,
                 )
             }
@@ -236,7 +247,12 @@ class RecallEvaluation : FunSpec() {
                     threadId = seed.thread?.let(threadIds::getValue),
                     messageId = MessageId.mint(),
                     embedding = embeddings[seed.statement],
-                    part = if (seed.preference) ModelPart.PREFERENCE else null,
+                    part =
+                        when {
+                            seed.preference -> ModelPart.PREFERENCE
+                            seed.backstory -> ModelPart.BACKSTORY
+                            else -> null
+                        },
                 ),
             )
         }
@@ -252,30 +268,54 @@ class RecallEvaluation : FunSpec() {
         } catch (_: CapturingGateway.Captured) {
         }
 
-        val reached = part4(checkNotNull(gateway.context).system).map { keyOf[it] ?: "?$it" }
-        val ranks = case.expected.associateWith { key -> reached.indexOf(key).takeIf { it >= 0 }?.plus(1) }
+        val (shownStatements, recalledStatements) = shownAndRecalled(checkNotNull(gateway.context).system)
+        val shown = shownStatements.map { keyOf[it] ?: "?$it" }
+        val recalled = recalledStatements.map { keyOf[it] ?: "?$it" }
+        val ranks = case.expected.associateWith { key -> recalled.indexOf(key).takeIf { it >= 0 }?.plus(1) }
         val allReached = ranks.values.all { it != null }
-        val lowest = if (allReached) ranks.values.filterNotNull().maxOrNull() ?: reached.size else reached.size
-        val unexpectedAbove = reached.take(lowest).count { it !in case.expected }
-        val outranked = case.outranks.mapNotNull { key -> reached.indexOf(key).takeIf { it >= 0 }?.plus(1) }
-        val hit = if (case.expected.isEmpty()) reached.isEmpty() else allReached && outranked.all { it > lowest }
-        return Outcome(case, reached, ranks, unexpectedAbove, hit)
+        val lowest = if (allReached) ranks.values.filterNotNull().maxOrNull() ?: recalled.size else recalled.size
+        val unexpectedAbove = recalled.take(lowest).count { it !in case.expected }
+        val outranked = case.outranks.mapNotNull { key -> recalled.indexOf(key).takeIf { it >= 0 }?.plus(1) }
+        // Temporal passes on reaching part 4 alone: Recall has no time signal, so ranking above the wrong-period
+        // distractor is not something the search can be expected to do. Backstory expected Facts belong in part 2, not
+        // part 4: ADR 0015's no-duplicates rule keeps a shown Fact out of Recall, so shown and not recalled is the pass.
+        // A cutByCap Backstory case is the opposite: its whole point is that the cap keeps the expected Fact out of
+        // part 2, so it must be absent from shown and reach part 4 through Recall instead (ADR 0019).
+        val hit =
+            when {
+                // Under ADR 0015's window, an Abstention case's part 4 is never empty by construction (it searches
+                // conversation turns on purpose), so the approved criterion caps unexpected Facts instead of requiring none.
+                case.kind == RecallKind.ABSTENTION -> unexpectedAbove <= 3
+                case.kind == RecallKind.BACKSTORY && case.cutByCap -> case.expected.none { it in shown } && case.expected.all { it in recalled }
+                case.kind == RecallKind.BACKSTORY -> case.expected.all { it in shown } && case.expected.none { it in recalled }
+                case.kind == RecallKind.TEMPORAL -> allReached
+                else -> allReached && outranked.all { it > lowest }
+            }
+        return Outcome(case, shown, recalled, ranks, unexpectedAbove, hit)
     }
 
-    /** The Statements of part 4, in order. Part 4 is the last part of the system text; each line is "date · provenance · statement". */
-    private fun part4(system: String): List<String> {
-        val header = "Facts the user stated earlier, one per line (date · provenance · statement):\n"
-        val start = system.indexOf(header).takeIf { it >= 0 } ?: return emptyList()
-        return system.substring(start + header.length).lines().map { it.split(" · ", limit = 3)[2] }
+    /**
+     * The Statements shown in part 2 (Backstory) and those recalled into part 4, each in order. A Backstory Fact is in
+     * every prompt, so it reaches the reply without Recall (ADR 0019). Each line is "date · provenance · statement".
+     */
+    private fun shownAndRecalled(system: String): Pair<List<String>, List<String>> {
+        fun statements(header: String, lines: (String) -> List<String>): List<String> {
+            val start = system.indexOf(header).takeIf { it >= 0 } ?: return emptyList()
+            return lines(system.substring(start + header.length)).map { it.split(" · ", limit = 3)[2] }
+        }
+        val shown = statements("What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:\n") { it.substringBefore("\n\n").lines() }
+        // Part 4 is the last part of the system text.
+        val recalled = statements("Facts the user stated earlier, one per line (date · provenance · statement):\n") { it.lines() }
+        return shown to recalled
     }
 
     private fun Run.label() =
-        "${search.label}, limit $limit, min-score $minScore" + if (search == Search.HYBRID) ", max-distance $maxDistance" else ""
+        "${search.label}, limit $limit, min-score $minScore, window-limit $windowLimit" + if (search == Search.HYBRID) ", max-distance $maxDistance" else ""
 
     private fun render(runs: List<Run>) =
         buildString {
             append("# Recall evaluation\n\n")
-            append("A cell is cases passed / cases, then in parentheses the mean number of unexpected Facts ranked above the expected ones.\n\n")
+            append("A cell is cases passed / cases, then in parentheses the mean and the max number of unexpected Facts ranked above the expected ones, e.g. \"2/8 (5.9, max 15)\": a mean hides one bad case, a max cannot.\n\n")
             append("| Run | ${RecallKind.entries.joinToString(" | ") { it.label }} | Total |\n")
             append("|---|${RecallKind.entries.joinToString("") { "---|" }}---|\n")
             runs.forEach { append("| ${it.label()} | ${scores(it.outcomes).joinToString(" | ")} |\n") }
@@ -285,18 +325,24 @@ class RecallEvaluation : FunSpec() {
                     append("\n### ${kind.label}\n\n| Case | Passed | Expected: rank | Reached part 4 | Unexpected above |\n|---|---|---|---|---|\n")
                     outcomes.forEach { outcome ->
                         val ranks = outcome.ranks.entries.joinToString(", ") { (key, rank) -> "$key: ${rank ?: "-"}" }.ifEmpty { "-" }
-                        append("| ${outcome.case.name} | ${if (outcome.hit) "pass" else "FAIL"} | $ranks | ${outcome.reached.size} | ${outcome.unexpectedAbove} |\n")
+                        append("| ${outcome.case.name} | ${if (outcome.hit) "pass" else "FAIL"} | $ranks | ${outcome.recalled.size} | ${outcome.unexpectedAbove} |\n")
                     }
                     outcomes.filter { !it.hit }.forEach { outcome ->
-                        append("\n${outcome.case.name}, part 4 in order: ${outcome.reached.joinToString(", ").ifEmpty { "(empty)" }}\n")
+                        append("\n${outcome.case.name}, part 4 in order: ${outcome.recalled.joinToString(", ").ifEmpty { "(empty)" }}\n")
+                        if (kind == RecallKind.BACKSTORY) append("${outcome.case.name}, part 2 Backstory shown: ${outcome.shown.joinToString(", ").ifEmpty { "(empty)" }}\n")
                     }
                 }
             }
         }
 
-    /** Per kind, then over all cases: passed / cases, and the mean number of unexpected Facts above the expected ones. */
+    /** Per kind, then over all cases: passed / cases, and the mean and max number of unexpected Facts above the expected ones. */
     private fun scores(outcomes: List<Outcome>): List<String> {
-        fun score(of: List<Outcome>) = if (of.isEmpty()) "-" else "${of.count { it.hit }}/${of.size} (${"%.1f".format(Locale.ROOT, of.map { it.unexpectedAbove }.average())})"
+        fun score(of: List<Outcome>) =
+            if (of.isEmpty()) {
+                "-"
+            } else {
+                "${of.count { it.hit }}/${of.size} (${"%.1f".format(Locale.ROOT, of.map { it.unexpectedAbove }.average())}, max ${of.maxOf { it.unexpectedAbove }})"
+            }
         return RecallKind.entries.map { kind -> score(outcomes.filter { it.case.kind == kind }) } + score(outcomes)
     }
 
@@ -306,16 +352,20 @@ class RecallEvaluation : FunSpec() {
             history.writeText(
                 "# Recall evaluation results\n\n" +
                     "One row per search and setting for each full run of `./gradlew evalRecall`. A cell is cases passed / cases, over\n" +
-                    "all cases of the kind, then in parentheses the mean number of unexpected Facts ranked above the expected ones: for\n" +
-                    "a case whose expected Facts did not all reach part 4, and for Abstention, that is everything in part 4.\n" +
+                    "all cases of the kind, then in parentheses the mean and the max number of unexpected Facts ranked above the\n" +
+                    "expected ones, e.g. \"2/8 (5.9, max 15)\": for a case whose expected Facts did not all reach part 4, and for\n" +
+                    "Abstention, that is everything in part 4. The max is over the same cases as the mean; a mean hides one bad\n" +
+                    "case, a max cannot.\n" +
                     "Compare rows with the same cases: when recall-cases.json changes, the totals change with it.\n\n" +
-                    "| Date | Commit | Search | Limit | Min score | Max distance | ${RecallKind.entries.joinToString(" | ") { it.label }} | Total |\n" +
-                    "|---|---|---|---|---|---|${RecallKind.entries.joinToString("") { "---|" }}---|\n",
+                    "| Date | Commit | Search | Limit | Min score | Max distance | Window limit | ${RecallKind.entries.joinToString(" | ") { it.label }} | Total |\n" +
+                    "|---|---|---|---|---|---|---|${RecallKind.entries.joinToString("") { "---|" }}---|\n",
             )
         }
         val date = LocalDate.now(ZoneOffset.UTC)
         runs.forEach { run ->
-            history.appendText("| $date | ${commit()} | ${run.search.label} | ${run.limit} | ${run.minScore} | ${run.maxDistance} | ${scores(run.outcomes).joinToString(" | ")} |\n")
+            history.appendText(
+                "| $date | ${commit()} | ${run.search.label} | ${run.limit} | ${run.minScore} | ${run.maxDistance} | ${run.windowLimit} | ${scores(run.outcomes).joinToString(" | ")} |\n",
+            )
         }
         println("Appended to ${history.absolutePath}")
     }

@@ -18,6 +18,7 @@ data class Budget(
     val reply: Int,
     val framing: Int,
     val preferences: Int,
+    val backstory: Int,
     val thread: Int,
     val recalled: Int,
     val sessionState: Int,
@@ -31,7 +32,7 @@ data class Budget(
         require(chunk <= part7Limit) { "A chunk of $chunk tokens does not fit part 7's limit of $part7Limit" }
     }
 
-    private val fixed get() = reply + framing + preferences + thread + recalled + sessionState
+    private val fixed get() = reply + framing + preferences + backstory + thread + recalled + sessionState
 
     val part7Limit get() = window - fixed - part5Floor
 
@@ -69,10 +70,13 @@ data class Context(val system: String, val messages: List<Message>)
 
 object ContextAssembler {
     private val DAY = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC)
+    private const val PREFERENCES = "The user's preferences, one per line (date · provenance · statement):"
+    private const val BACKSTORY = "What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:"
 
     fun assemble(
         framing: String,
         preferences: List<Fact>,
+        backstory: List<Fact>,
         threads: MatchingThreads,
         recalled: List<Fact>,
         history: List<Message>,
@@ -89,7 +93,8 @@ object ContextAssembler {
         val system =
             listOfNotNull(
                 framing,
-                section("The user's preferences, one per line (date · provenance · statement):", preferences.map(::record), budget.preferences, tokens),
+                section(PREFERENCES, preferences.map(::record), budget.preferences, tokens),
+                section(BACKSTORY, backstory.map(::record), budget.backstory, tokens),
                 render(threads, budget.thread, tokens),
                 section("Facts the user stated earlier, one per line (date · provenance · statement):", recalled.map(::record), budget.recalled, tokens),
             ).joinToString("\n\n")
@@ -120,6 +125,14 @@ object ContextAssembler {
         val part6Excess = sessionState?.let { render(it, readBack, budget.sessionState, tokens) }?.let { tokens.count(it) - budget.sessionState } ?: 0
         return part5(history, earlier, budget.part5(part7.sumOf { tokens.count(it.text) }) - maxOf(0, part6Excess), budget, tokens)
     }
+
+    /**
+     * The Facts part 2 renders: the Preferences and the Backstory, each newest first, until the first that does not fit
+     * its cap. Recall leaves out only these, so a Fact the cap leaves out can still be recalled (ADR 0019).
+     */
+    fun shownInPart2(preferences: List<Fact>, backstory: List<Fact>, budget: Budget, tokens: TokenCounter): List<Fact> =
+        preferences.take(fitting(PREFERENCES, preferences.map(::record), budget.preferences, tokens)) +
+            backstory.take(fitting(BACKSTORY, backstory.map(::record), budget.backstory, tokens))
 
     /** What each Extraction run reads (ADR 0015): the whole [current] input, or one chunk per run when it is over part 7's limit. */
     fun extractionInputs(current: List<UserMessage>, budget: Budget, tokens: TokenCounter): List<List<UserMessage>> =
@@ -209,12 +222,17 @@ object ContextAssembler {
 
     /** The header and the lines that fit under [cap], in order; null when no line fits. */
     private fun section(header: String, lines: List<String>, cap: Int, tokens: TokenCounter): String? {
+        val fit = fitting(header, lines, cap, tokens)
+        return if (fit == 0) null else (listOf(header) + lines.take(fit)).joinToString("\n")
+    }
+
+    /** How many of the [lines], in order, fit under [cap] below the [header]. */
+    private fun fitting(header: String, lines: List<String>, cap: Int, tokens: TokenCounter): Int {
         var text = header
-        for (line in lines) {
-            val next = "$text\n$line"
-            if (tokens.count(next) > cap) break
-            text = next
+        for ((index, line) in lines.withIndex()) {
+            text = "$text\n$line"
+            if (tokens.count(text) > cap) return index
         }
-        return text.takeIf { it != header }
+        return lines.size
     }
 }

@@ -72,3 +72,8 @@ Extraction runs as a second turn after the reply, so the reply no longer waits f
 
 ADR 0018 adds one rule to the chat message shape. The current time is a line at the start of the first current Message,
 before the part 6 block. The System Framing holds no value that changes between turns.
+
+## Amendment: Backstory (ADR 0019)
+
+ADR 0019 opens part 2 again. Part 2 holds the Preferences and then the Backstory, each with its own cap. Recall leaves
+out only the Facts that part 2 shows. The consequence "Backstory is absent unless recall finds it" no longer holds.

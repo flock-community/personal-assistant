@@ -10,10 +10,10 @@ Every prompt has seven parts, in this order.
 | # | Part                          | Presence                         | Budget at 16k              |
 |---|-------------------------------|----------------------------------|----------------------------|
 | 1 | System framing                | always                           | 800                        |
-| 2 | Preferences, newest first     | always                           | 800                        |
+| 2 | Preferences, then Backstory   | always                           | 800, then 600              |
 | 3 | Matching Threads and Lexicon  | when a Thread matches            | 800                        |
 | 4 | Recalled prior conclusions    | when recall finds Facts          | 1,200                      |
-| 5 | Verbatim turns                | always                           | the remainder, about 9,500 |
+| 5 | Verbatim turns                | always                           | the remainder, about 8,900 |
 | 6 | Session state                 | always                           | 800                        |
 | 7 | Current Message               | always, in chunks over its limit | up to its limit            |
 
@@ -29,7 +29,7 @@ part 7. It uses the caps rather than the actual sizes of parts 1 to 4 and 6, so 
 those parts change size. The one exception is part 6 over its cap (see Session state): part 5 then also gives up the
 tokens part 6 uses beyond its cap, so the prompt stays inside the window.
 
-On a machine that runs only 8k, set smaller caps. On a machine that runs 32k, part 5 holds about 25,000 tokens.
+On a machine that runs only 8k, set smaller caps. On a machine that runs 32k, part 5 holds about 24,400 tokens.
 
 ## Chat messages
 
@@ -38,6 +38,14 @@ labelled block at the start of the first current Message. This keeps the order 5
 
 The current time is a line before the part 6 block, such as `Current time: 2026-09-24 16:40 (Europe/Athens)`. Part 1
 holds no time, so it does not change between turns (ADR 0018). The time line has no cap. It is under 20 tokens.
+
+## Preferences and Backstory
+
+Part 2 holds two lists: the Preferences, then the Backstory (ADR 0019). Each list is newest first and has its own cap.
+A list keeps its Facts in order until the first one that does not fit. Backstory holds only current Facts with provenance
+`asserted` or `confirmed`. The Backstory header tells the model to use the list and not to recite it.
+
+A Fact that its cap cuts is not shown, and Recall can find it like any other Fact.
 
 ## Turn window
 
@@ -69,19 +77,26 @@ run follows the reply in the same conversation and carries one chunk and its pos
 
 Recall fires before every reply (ADR 0015). The backend runs it; the model does not choose what to search.
 
-- **Search text.** The current batch and the user's Messages in part 5. The assistant's replies are left out. The part 5
-  turns are computed first; they do not depend on what Recall returns.
-- **Search target.** All currently valid Statements, across all Threads. v0 scores by full-text match, every word
-  weighted the same. Embedding similarity can replace the score later.
-- **Left out.** Facts that part 2 or part 3 already show, and Facts whose source Message is in part 5 or in the current
+- **Search text.** Two queries, each searched by keyword and by vector: the current batch, and the last
+  `context.recall.window-turns` user turns of part 5 before the batch (default 4). The assistant's replies are left
+  out, and so are turns older than the window. The part 5 turns are computed first; they do not depend on what Recall
+  returns. The four ranked lists are merged by RRF in the order batch keyword, batch vector, window keyword, window
+  vector, so ties favour the batch (ADR 0015 amendment). The vector query embeds the batch, and the window, each on
+  its own.
+- **Search target.** All currently valid Statements, across all Threads. A keyword match scores by full-text match,
+  every word weighted the same; a vector match scores by cosine distance (ADR 0017).
+- **Left out.** Facts that part 2 or part 3 already show (not the ones their caps cut), and Facts whose source Message is in part 5 or in the current
   batch: the model reads that Message verbatim. The rule matches Message ids, so a Fact from another Session is never
   left out.
 - **Matching Threads.** The Threads that hold the highest-scoring Facts, and the Thread of the Session's last
   Extraction. Part 3 shows each matching Thread's Thread summary, or its name until Consolidation writes summaries, and
   the Lexicon of the Thread of the last Extraction only.
-- **Balance.** The part 3 and part 4 caps and a minimum score, all configuration.
+- **Balance.** The part 3 and part 4 caps, a minimum score and the window size, all configuration. Every list shares
+  the same cap and minimum score for now.
 
-Recall does not search the Messages that have left part 5, and does not weight by age. Both are later decisions.
+Recall does not search the Messages that have left part 5. A subject named only in a part 5 turn older than the
+window is no longer found by keyword (ADR 0015 amendment). Recall does not weight by age within a query; that is a
+later decision.
 
 ## Presentation
 
@@ -138,7 +153,7 @@ window. An exact counter for each engine can replace it without changing the ass
 
 ## Configuration
 
-Window, reply reserve, caps, minimum turns, drop block, part 5 floor and chunk size are `context.*` values in
+Window, reply reserve, caps (the Backstory cap is `context.backstory`), minimum turns, drop block, part 5 floor and chunk size are `context.*` values in
 `application.yml`. The location in the System Framing and the time zone of the time line are `place.location` and
 `place.zone` (ADR 0018). The backend refuses to start when part 7's limit is not positive or a chunk does not fit in
 it.

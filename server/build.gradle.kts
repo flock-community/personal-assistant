@@ -131,10 +131,11 @@ tasks.register<Test>("eval") {
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
+    // Include, not exclude: an exclude pattern does not match Kotest's spec names, so every eval spec ran, in parallel
+    // against one store, and the ones this task does not configure failed on an unset system property.
     filter {
-        excludeTestsMatching("*.SessionReplay")
-        excludeTestsMatching("*.SparringEvaluation")
-        excludeTestsMatching("*.RecallEvaluation")
+        includeTestsMatching("*.ExtractionEvaluation")
+        includeTestsMatching("*.SessionStateEvaluation")
     }
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
@@ -152,7 +153,7 @@ tasks.register<Test>("eval") {
 // The sparring evaluation (PER-29): a scripted earlier and later Session per case, run per variant against the model
 // 'make serve' serves. Appends one row per variant to src/eval/sparring-results.md. Not part of 'check'.
 tasks.register<Test>("evalSparring") {
-    description = "Runs the sparring evaluation. -Psparring.runs=N, -Psparring.case=<name part>, -Psparring.variants=full,no-state,no-recall,no-consolidation."
+    description = "Runs the sparring evaluation. -Psparring.runs=N, -Psparring.case=<name part>, -Psparring.variants=full,no-state,no-recall,no-consolidation,no-backstory."
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
@@ -161,7 +162,7 @@ tasks.register<Test>("evalSparring") {
     testLogging.showStandardStreams = true
     systemProperty("sparring.runs", providers.gradleProperty("sparring.runs").getOrElse("1"))
     systemProperty("sparring.case", providers.gradleProperty("sparring.case").getOrElse(""))
-    systemProperty("sparring.variants", providers.gradleProperty("sparring.variants").getOrElse("full,no-state,no-recall,no-consolidation"))
+    systemProperty("sparring.variants", providers.gradleProperty("sparring.variants").getOrElse("full,no-state,no-recall,no-consolidation,no-backstory"))
     systemProperty("sparring.history", file("src/eval/sparring-results.md").absolutePath)
     systemProperty("sparring.model", file("../.model").takeIf { it.isFile }?.readText()?.trim() ?: "")
     val linux = osName.contains("linux")
@@ -172,19 +173,32 @@ tasks.register<Test>("evalSparring") {
     }
 }
 
+// The prefix reuse measurement (PER-66): runs synthetic Sessions with a stub model and writes
+// build/reports/eval/prefix-reuse.md. Needs no model server. Not part of 'check'.
+tasks.register<Test>("prefixReuse") {
+    description = "Measures how much of each reply prompt the engine could reuse from the turn before. -PprefixReuse.variants=full,no-recall."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.PrefixReuse") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("prefix-reuse.variants", providers.gradleProperty("prefixReuse.variants").getOrElse("full,no-recall"))
+}
+
 // The Recall evaluation (PER-67): seeds synthetic Facts per case and reads which reach part 4, without the chat model.
 // Runs keyword-only, and keyword+vector when the embedding model answers. Each setting takes a comma-separated list, so a
 // sweep is one command. Appends one row per run to src/eval/recall-results.md. Not part of 'check'.
 tasks.register<Test>("evalRecall") {
     description = "Runs the Recall evaluation. -Precall.case=<name part>, -Precall.search=keyword,hybrid, " +
-        "-Precall.limit=N,..., -Precall.min-score=S,..., -Precall.max-distance=D,... (default: application.yml)."
+        "-Precall.limit=N,..., -Precall.min-score=S,..., -Precall.max-distance=D,..., -Precall.window-limit=N,... (default: application.yml)."
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
     filter { includeTestsMatching("*.RecallEvaluation") }
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
-    listOf("case", "search", "limit", "min-score", "max-distance").forEach { name ->
+    listOf("case", "search", "limit", "min-score", "max-distance", "window-limit").forEach { name ->
         providers.gradleProperty("recall.$name").orNull?.let { systemProperty("recall.$name", it) }
     }
     systemProperty("recall.history", file("src/eval/recall-results.md").absolutePath)
@@ -199,7 +213,7 @@ tasks.register<Test>("evalRecall") {
 tasks.register<Test>("replay") {
     description = "Replays a recorded Session per variant. -Preplay.snapshot=<store copied before the Session>, " +
         "-Preplay.session=<id> (default: the last one), -Preplay.recorded=<store> (default: the bootRun store), " +
-        "-Preplay.variants=full,no-state,no-recall,no-consolidation."
+        "-Preplay.variants=full,no-state,no-recall,no-consolidation,no-backstory."
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
@@ -213,7 +227,7 @@ tasks.register<Test>("replay") {
         providers.gradleProperty("replay.recorded").map { file(it).absolutePath }
             .getOrElse(layout.buildDirectory.file("personal-assistant.sqlite").get().asFile.absolutePath),
     )
-    systemProperty("replay.variants", providers.gradleProperty("replay.variants").getOrElse("full,no-state,no-recall,no-consolidation"))
+    systemProperty("replay.variants", providers.gradleProperty("replay.variants").getOrElse("full,no-state,no-recall,no-consolidation,no-backstory"))
     val linux = osName.contains("linux")
     systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
     if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
