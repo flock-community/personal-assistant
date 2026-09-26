@@ -20,8 +20,8 @@ class LlamaCppModelGateway(
     private val properties: LlamaCppProperties,
     restClientBuilder: RestClient.Builder,
 ) : ModelGateway {
-    private val restClient = restClientBuilder.clone().baseUrl(properties.baseUrl).build()
-    private val embeddingClient = restClientBuilder.embeddingClient(properties.embeddingBaseUrl)
+    private val restClient = restClientBuilder.clone().baseUrl(properties.baseUrl).authorized(properties.apiKey).build()
+    private val embeddingClient = restClientBuilder.embeddingClient(properties.embeddingBaseUrl, properties.apiKey)
 
     private val log = LoggerFactory.getLogger(javaClass)
 

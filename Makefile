@@ -254,12 +254,13 @@ dev: choose vec client/node_modules ## Run the model server, the backend (:8080)
 
 # Serves the model when nothing answers on MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab
 # line `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Commit the appended rows.
+# Sends OMLX_API_KEY as a Bearer header when set, so the health check isn't read as "nothing listening" by an authenticated server.
 eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/eval/sparring-results.md
 	@trap 'kill 0' EXIT; \
-	if ! curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null; then \
+	if ! curl -sf $${OMLX_API_KEY:+-H "Authorization: Bearer $$OMLX_API_KEY"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null; then \
 	  (make serve >/dev/null 2>&1) & \
-	  for i in $$(seq 120); do curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null && break; sleep 5; done; \
-	  curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
+	  for i in $$(seq 120); do curl -sf $${OMLX_API_KEY:+-H "Authorization: Bearer $$OMLX_API_KEY"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null && break; sleep 5; done; \
+	  curl -sf $${OMLX_API_KEY:+-H "Authorization: Bearer $$OMLX_API_KEY"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
 	fi; \
 	cd server && ./gradlew evalSparring
 
