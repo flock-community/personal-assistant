@@ -128,32 +128,39 @@ export function StrayCat({ className = "" }: { className?: string }) {
   );
 }
 
-const SAIL_ANGLES = [0, 90, 180, 270];
+const SAIL_COUNT = 12;
+const SAIL_RADIUS = 28;
+const SAIL_ANGLES = Array.from({ length: SAIL_COUNT }, (_, i) => (360 / SAIL_COUNT) * i);
+// The rope that ties the spoke tips together, as a closed polygon around the hub.
+const RIM = SAIL_ANGLES.map((angle) => {
+  const radians = (angle * Math.PI) / 180;
+  return `${(SAIL_RADIUS * Math.sin(radians)).toFixed(2)},${(-SAIL_RADIUS * Math.cos(radians)).toFixed(2)}`;
+}).join(" ");
 
 /**
- * A Mykonos windmill, reduced to its sails: four canvas blades on a hub,
- * held up by a thin mast. No tower, so the sails carry the picture. The
- * wheel turns in gusts while the assistant replies. Under reduced motion it
- * stands still.
+ * A Mykonos windmill's wheel on its own, without the tower or the thatched
+ * cap: twelve thin spokes on a rope rim, each with a small canvas sail
+ * reefed at its tip.
+ * The wheel turns in gusts while the assistant replies. Under reduced motion
+ * it stands still.
  */
 export function Windmill({ className = "" }: { className?: string }) {
   const keyline = "var(--color-cat-keyline)";
+  const wood = "#8a6a48";
   const canvas = "#f6f1e7";
   return (
     <svg viewBox="0 0 64 64" aria-hidden="true" className={className}>
       <g stroke={keyline} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round">
-        <line x1="34" y1="29" x2="34" y2="63" strokeWidth="1.2" />
         <g transform="translate(34 29)">
           <g className="windmill-sails">
+            <polygon points={RIM} fill="none" stroke={wood} strokeWidth="0.5" />
             {SAIL_ANGLES.map((angle) => (
-              <path
-                key={angle}
-                transform={`rotate(${angle})`}
-                d="M0,-3 C-1,-12 1,-22 3,-27 C8,-25 10,-16 7,-6 Z"
-                fill={canvas}
-              />
+              <g key={angle} transform={`rotate(${angle})`}>
+                <line x1="0" y1="0" x2="0" y2={-SAIL_RADIUS} stroke={wood} strokeWidth="0.9" />
+                <path d="M0,-27 L0,-18 Q4,-21 7,-25 Z" fill={canvas} strokeWidth="0.6" />
+              </g>
             ))}
-            <circle r="3" fill={keyline} />
+            <circle r="2.5" fill={keyline} />
           </g>
         </g>
       </g>
