@@ -92,18 +92,21 @@ val EXTRACTION_FORMAT =
                 name = "extraction",
                 strict = true,
                 schema =
+                    // Field order is generation order under strict schema enforcement (ADR 0005): language must
+                    // precede statements so the model commits to the source language before writing them, matching
+                    // the order the instruction itself documents.
                     objectOf(
                         "thread" to string,
                         "intent" to string,
-                        "statements" to arrayOf(objectOf("message" to integer, "text" to string, "preference" to boolean, "term" to boolean)),
+                        "title" to string,
+                        "language" to string,
+                        "statements" to arrayOf(objectOf("message" to integer, "text" to string, "preference" to boolean, "term" to boolean, "backstory" to boolean)),
                         "supersedes" to arrayOf(integer),
                         "corrects" to arrayOf(objectOf("fact" to integer, "statement" to string)),
-                        "language" to string,
                         "constraints" to arrayOf(objectOf("message" to integer, "text" to string)),
                         "retracted" to arrayOf(integer),
                         "decisions" to arrayOf(string),
                         "openQuestions" to arrayOf(string),
-                        "title" to string,
                     ),
             ),
     )

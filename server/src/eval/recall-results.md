@@ -1,10 +1,57 @@
 # Recall evaluation results
 
 One row per search and setting for each full run of `./gradlew evalRecall`. A cell is cases passed / cases, over
-all cases of the kind, then in parentheses the mean number of unexpected Facts ranked above the expected ones: for
-a case whose expected Facts did not all reach part 4, and for Abstention, that is everything in part 4.
+all cases of the kind, then in parentheses the mean and the max number of unexpected Facts ranked above the
+expected ones, e.g. "2/8 (5.9, max 15)": for a case whose expected Facts did not all reach part 4, and for
+Abstention, that is everything in part 4. The max is over the same cases as the mean; a mean hides one bad
+case, a max cannot.
 Compare rows with the same cases: when recall-cases.json changes, the totals change with it.
 
-| Date | Commit | Search | Limit | Min score | Max distance | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Total |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-09-25 | 4ead9a3 | keyword | 50 | 0.0 | - | 6/7 (7.7) | 5/6 (5.7) | 2/6 (3.0) | 6/6 (1.5) | 1/6 (18.5) | 6/6 (1.7) | 2/6 (11.2) | 28/43 (7.0) |
+| Date | Commit | Search | Limit | Min score | Max distance | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Total |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-09-25 | 4ead9a3 | keyword | 50 | 0.0 | - | 6/7 (7.7) | 5/6 (5.7) | 2/6 (3.0) | 6/6 (1.5) | 1/6 (18.5) | 6/6 (1.7) | 2/6 (11.2) | - | 28/43 (7.0) |
+| 2026-09-25 | 85faa53 | keyword | 50 | 0.0 | - | 6/7 (7.7) | 5/6 (5.7) | 2/6 (3.0) | 6/6 (1.5) | 1/6 (18.5) | 6/6 (1.7) | 2/6 (11.2) | 1/1 (0.0) | 29/44 (6.9) |
+| 2026-09-25 | fdf5cf0-dirty | keyword | 50 | 0.0 | - | 6/7 (7.7) | 5/6 (5.7) | 6/6 (3.0) | 6/6 (1.5) | 1/6 (18.5) | 6/6 (1.7) | 2/6 (11.2) | - | 32/43 (7.0) |
+| 2026-09-25 | fdf5cf0-dirty | keyword | 15 | 0 | - | 5/7 (4.3) | 5/6 (3.0) | 6/6 (3.0) | 6/6 (1.5) | 1/6 (11.7) | 6/6 (1.7) | 2/6 (7.5) | - | 31/43 (4.7) |
+| 2026-09-25 | fdf5cf0-dirty | keyword | 50 | 1 | - | 6/7 (5.7) | 5/6 (1.0) | 6/6 (3.0) | 6/6 (1.5) | 1/6 (10.8) | 6/6 (1.7) | 2/6 (6.5) | - | 32/43 (4.3) |
+| 2026-09-25 | fdf5cf0-dirty | keyword | 50 | 2 | - | 5/7 (2.6) | 5/6 (0.8) | 6/6 (3.0) | 6/6 (1.5) | 2/6 (2.8) | 6/6 (1.7) | 1/6 (5.0) | - | 31/43 (2.5) |
+| 2026-09-25 | fdf5cf0-dirty | keyword | 50 | 3 | - | 5/7 (0.9) | 3/6 (0.7) | 5/6 (1.8) | 4/6 (1.2) | 3/6 (1.3) | 6/6 (1.7) | 0/6 (2.7) | - | 26/43 (1.4) |
+| 2026-09-25 | fdf5cf0-dirty | keyword | 15 | 1 | - | 5/7 (4.3) | 5/6 (1.0) | 6/6 (3.0) | 6/6 (1.5) | 1/6 (10.3) | 6/6 (1.7) | 2/6 (6.5) | - | 31/43 (4.0) |
+| 2026-09-25 | fdf5cf0-dirty | keyword | 15 | 2 | - | 5/7 (2.6) | 5/6 (0.8) | 6/6 (3.0) | 6/6 (1.5) | 2/6 (2.8) | 6/6 (1.7) | 1/6 (5.0) | - | 31/43 (2.5) |
+| 2026-09-25 | fdf5cf0-dirty | keyword | 15 | 3 | - | 5/7 (0.9) | 3/6 (0.7) | 5/6 (1.8) | 4/6 (1.2) | 3/6 (1.3) | 6/6 (1.7) | 0/6 (2.7) | - | 26/43 (1.4) |
+| 2026-09-25 | d6b9212-dirty | keyword | 50 | 0 | - | 12/13 (7.5) | 5/6 (5.7) | 6/6 (3.0) | 6/6 (1.5) | 1/8 (23.6) | 6/6 (1.7) | 2/6 (11.2) | - | 38/51 (8.3) |
+| 2026-09-25 | d6b9212-dirty | keyword | 15 | 2 | - | 10/13 (4.5) | 5/6 (0.8) | 6/6 (3.0) | 6/6 (1.5) | 2/8 (5.9) | 6/6 (1.7) | 1/6 (5.0) | - | 36/51 (3.5) |
+| 2026-09-25 | 8639d79-dirty | keyword | 50 | 0.0 | - | 15/16 (7.1, max 36) | 5/6 (6.7, max 30) | 6/6 (4.0, max 13) | 6/6 (2.5, max 6) | 0/8 (24.6, max 40) | 6/6 (2.7, max 4) | 2/6 (12.2, max 32) | 1/1 (1.0, max 1) | 41/55 (8.7, max 40) |
+| 2026-09-25 | 8639d79-dirty | keyword | 15 | 2 | - | 13/16 (4.6, max 14) | 5/6 (1.8, max 3) | 6/6 (4.0, max 13) | 6/6 (2.5, max 6) | 0/8 (6.9, max 16) | 6/6 (2.7, max 4) | 1/6 (6.0, max 12) | 1/1 (1.0, max 1) | 38/55 (4.2, max 16) |
+
+Below (PER-83): `reached()` was split into `shown` (part 2 Backstory) and `recalled` (part 4), and recall-cases.json's
+background Facts were relabelled Backstory by CONTEXT.md's definition. Recall excludes only Facts actually shown in
+part 2, so relabelling a Fact Backstory changes what every case's `recalled` can contain. Rows below are not
+comparable with the rows above.
+
+| Date | Commit | Search | Limit | Min score | Max distance | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Total |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-09-25 | a7876fe-dirty | keyword | 50 | 0.0 | - | 15/16 (4.8, max 26) | 5/6 (4.7, max 23) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 1/8 (17.4, max 28) | 6/6 (1.3, max 3) | 2/6 (9.0, max 25) | 1/2 (10.5, max 21) | 42/56 (6.2, max 28) |
+| 2026-09-25 | a7876fe-dirty | keyword | 15 | 2 | - | 13/16 (3.1, max 11) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 2/8 (5.0, max 13) | 6/6 (1.3, max 3) | 1/6 (4.0, max 9) | 1/2 (1.5, max 3) | 40/56 (2.7, max 13) |
+| 2026-09-25 | 8ffe66d-dirty | keyword | 15 | 2 | - | 13/16 (3.1, max 12) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 2/8 (5.6, max 15) | 6/6 (0.8, max 2) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 41/56 (2.8, max 15) |
+| 2026-09-25 | 8ffe66d-dirty | keyword | 50 | 0.0 | - | 15/16 (4.6, max 26) | 5/6 (4.7, max 23) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 1/8 (17.3, max 28) | 6/6 (1.8, max 4) | 2/6 (9.0, max 25) | 2/2 (10.5, max 21) | 43/56 (6.2, max 28) |
+
+Below (PER-83): ABSTENTION now passes when part 4 holds at most 3 unexpected Facts (max per case, not mean),
+rather than requiring part 4 empty. ADR 0015's window deliberately searches conversation turns, so a history
+Abstention case's part 4 is never empty by construction; the old criterion was unreachable. Rows above and below
+this line are not comparable on the Abstention column. This section also adds a Window limit column: it caps the
+window lists' search candidates separately from Limit, which still bounds the batch lists and the fused result;
+rows above ran with no window limit (window lists used the same cap as Limit).
+
+| Date | Commit | Search | Limit | Min score | Max distance | Window limit | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Total |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-09-25 | 52e9576-dirty | keyword | 15 | 2 | - | 3 | 11/16 (2.7, max 11) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 4/8 (3.6, max 7) | 6/6 (0.5, max 1) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 41/56 (2.3, max 11) |
+| 2026-09-25 | 52e9576-dirty | keyword | 15 | 2 | - | 5 | 12/16 (2.9, max 11) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 4/8 (4.0, max 9) | 6/6 (0.7, max 1) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 42/56 (2.4, max 11) |
+| 2026-09-25 | 52e9576-dirty | keyword | 15 | 2 | - | 10 | 12/16 (3.0, max 12) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 4/8 (5.1, max 13) | 6/6 (0.8, max 2) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 42/56 (2.7, max 13) |
+
+None of the three satisfies the ticket's constraints: at window-limit 3, the electrician quote and Mila's room colour
+Abstention cases still hold 6 and 7 unexpected Facts (bar: at most 3), and physio drops out of part 4 entirely (bar:
+rank <= 3). At window-limit 5 and 10, physio reaches rank 5 (bar: rank <= 3), and both Abstention cases stay above 3
+unexpected (7/9 at 5, 12/13 at 10). Most of the noise comes from the batch list, which window-limit does not touch.
+`application.yml` is left without a `window-limit` override, so `RecallSettings.windowLimit` falls back to `limit`
+(no behaviour change) pending that design decision.

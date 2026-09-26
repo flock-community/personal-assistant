@@ -49,6 +49,7 @@ context:
   reply: 2000
   framing: 800
   preferences: 800
+  backstory: 600
   thread: 800
   recalled: 1200
   session-state: 800
@@ -56,16 +57,22 @@ context:
   drop-block: 8
   part5-floor: 1500
   chunk: 2000
-  # Recall (ADR 0015, ADR 0017): at most limit Facts, merged from a keyword and a vector search.
+  # Recall (ADR 0015, ADR 0017): at most limit Facts, merged from a batch and a window query, each keyword and vector.
   # A keyword match needs a full-text (bm25) score of at least min-score; 0 keeps every match.
   # A vector match needs a cosine distance of at most max-distance. The value is a guess: calibrate it on recorded Sessions.
+  # window-turns is how many of the user's last turns before the batch form the window query (ADR 0015 amendment).
+  # window-limit caps candidates from the window lists only, before fusion; the batch lists still use limit (ADR 0015
+  # amendment). Unset here: no swept value cleared both the history-Abstention and physio bars (src/eval/recall-results.md),
+  # so it falls back to limit, i.e. no extra restriction, pending that decision.
   recall:
     limit: 50
     min-score: 0.0
     max-distance: 0.55
-  # Part 4 (recalled Facts), part 6 (session state) and the Thread summaries in part 3. All on in use; the sparring
-  # evaluation switches one off to compare.
+    window-turns: 4
+  # The Backstory in part 2, part 4 (recalled Facts), part 6 (session state) and the Thread summaries in part 3. All on
+  # in use; the sparring evaluation switches one off to compare.
   parts:
+    backstory: true
     recalled: true
     session-state: true
     thread-summaries: true

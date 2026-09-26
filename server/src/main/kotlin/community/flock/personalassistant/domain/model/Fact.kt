@@ -25,7 +25,7 @@ sealed interface Subject {
 enum class Provenance { ASSERTED, INFERRED, CONFIRMED }
 
 /** The durable part of the model of the user that a Fact belongs to, for the parts Context Assembly selects by part. */
-enum class ModelPart { PREFERENCE, TERM }
+enum class ModelPart { PREFERENCE, BACKSTORY, TERM }
 
 data class Fact(
     val id: FactId,

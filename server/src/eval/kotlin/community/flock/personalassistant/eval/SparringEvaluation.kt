@@ -84,7 +84,7 @@ class SparringEvaluation : FunSpec() {
         test("sparring evaluation").config(timeout = kotlin.time.Duration.INFINITE, invocationTimeout = kotlin.time.Duration.INFINITE) {
             val runs = System.getProperty("sparring.runs", "1").toInt()
             val only = System.getProperty("sparring.case")?.takeIf { it.isNotBlank() }
-            val variants = Variant.parse(System.getProperty("sparring.variants", "full,no-state,no-recall,no-consolidation"))
+            val variants = Variant.parse(System.getProperty("sparring.variants", "full,no-state,no-recall,no-consolidation,no-backstory"))
             val cases =
                 JsonMapper.builder().addModule(kotlinModule()).build()
                     .readValue<List<SparringCase>>(checkNotNull(javaClass.classLoader.getResourceAsStream("sparring-cases.json")))
