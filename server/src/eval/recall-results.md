@@ -55,3 +55,4 @@ rank <= 3). At window-limit 5 and 10, physio reaches rank 5 (bar: rank <= 3), an
 unexpected (7/9 at 5, 12/13 at 10). Most of the noise comes from the batch list, which window-limit does not touch.
 `application.yml` is left without a `window-limit` override, so `RecallSettings.windowLimit` falls back to `limit`
 (no behaviour change) pending that design decision.
+| 2026-09-26 | 689da93-dirty | keyword | 15 | 2 | - | 10 | 12/16 (3.0, max 12) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 4/8 (5.1, max 13) | 6/6 (0.8, max 2) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 42/56 (2.7, max 13) |

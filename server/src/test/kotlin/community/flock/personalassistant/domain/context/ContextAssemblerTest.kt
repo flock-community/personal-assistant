@@ -73,7 +73,7 @@ class ContextAssemblerTest : FunSpec({
         }
     }
 
-    context("parts 1 to 4 form the system text") {
+    context("parts 1 and 2 form the system text") {
         test("with only framing, the system text is the framing") {
             assemble(framing = "Be direct.").system shouldBe "Be direct."
         }
@@ -82,8 +82,8 @@ class ContextAssemblerTest : FunSpec({
             shouldThrow<IllegalArgumentException> { assemble(framing = "x".repeat(21)) }
         }
 
-        test("parts 1 to 4 appear in ADR order, facts as dated records with provenance") {
-            val system =
+        test("parts 3 and 4 do not appear in the system text; they lead the first current Message, facts as dated records with provenance") {
+            val context =
                 assemble(
                     framing = "F",
                     preferences = listOf(fact("Tea", "2026-08-14")),
@@ -91,9 +91,9 @@ class ContextAssemblerTest : FunSpec({
                     threads = MatchingThreads(thread("Move"), listOf(fact("Spot", "2026-07-01")), listOf(thread("Job"))),
                     recalled = listOf(fact("Moving", "2026-06-02", Provenance.INFERRED)),
                     budget = budget().copy(preferences = 100, backstory = 200, thread = 300, recalled = 200),
-                ).system
+                )
 
-            system shouldBe
+            context.system shouldBe
                 """
                 F
 
@@ -102,7 +102,9 @@ class ContextAssemblerTest : FunSpec({
 
                 What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:
                 2026-05-01 · asserted · Nurse
-
+                """.trimIndent()
+            context.messages.single().text shouldBe
+                """
                 The thread of this conversation:
                 - Move
 
@@ -114,6 +116,8 @@ class ContextAssemblerTest : FunSpec({
 
                 Facts the user stated earlier, one per line (date · provenance · statement):
                 2026-06-02 · inferred · Moving
+
+                now
                 """.trimIndent()
         }
 
@@ -121,10 +125,8 @@ class ContextAssemblerTest : FunSpec({
             val (move, job) = thread("Move") to thread("Job")
             val summaries = mapOf(move.id to "We move in March.\nIn Utrecht.", job.id to "New job in May.")
 
-            assemble(framing = "F", threads = MatchingThreads(move, listOf(fact("Spot", "2026-07-01")), listOf(job), summaries), budget = budget().copy(thread = 300)).system shouldBe
+            assemble(framing = "F", threads = MatchingThreads(move, listOf(fact("Spot", "2026-07-01")), listOf(job), summaries), budget = budget().copy(thread = 300)).messages.single().text shouldBe
                 """
-                F
-
                 The thread of this conversation:
                 - Move
 
@@ -138,6 +140,8 @@ class ContextAssemblerTest : FunSpec({
                 Other threads that match this conversation:
                 - Job
                   New job in May.
+
+                now
                 """.trimIndent()
         }
 
@@ -146,7 +150,7 @@ class ContextAssemblerTest : FunSpec({
             val move = thread("Move")
 
             assemble(framing = "F", threads = MatchingThreads(move, listOf(fact("Spot", "2026-07-01")), emptyList(), mapOf(move.id to "x".repeat(30))), budget = budget().copy(thread = 157))
-                .system shouldBe "F\n\nThe thread of this conversation:\n- Move\n\nLexicon of Move, one term per line (date · provenance · statement):\n2026-07-01 · asserted · Spot"
+                .messages.single().text shouldBe "The thread of this conversation:\n- Move\n\nLexicon of Move, one term per line (date · provenance · statement):\n2026-07-01 · asserted · Spot\n\nnow"
         }
 
         test("a list part keeps records in order until its cap is reached") {
@@ -185,47 +189,78 @@ class ContextAssemblerTest : FunSpec({
     context("part 3 holds the matching Threads and the Lexicon") {
         test("under the cap, the Thread of the last Extraction stays and its Lexicon gives way") {
             // "The thread of this conversation:\n- Move" is 39; the Lexicon header and its first record take it to 97.
-            val system =
+            val text =
                 assemble(
                     framing = "F",
                     threads = MatchingThreads(thread("Move"), listOf(fact("aa")), emptyList()),
                     budget = budget().copy(thread = 49),
-                ).system
+                ).messages.single().text
 
-            system shouldBe "F\n\nThe thread of this conversation:\n- Move"
+            text shouldBe "The thread of this conversation:\n- Move\n\nnow"
         }
 
         test("the lines are kept in order until the first that does not fit, so the other Threads give way before the Lexicon") {
             // The current Thread and the first Term are 135. The second Term adds 75 and does not fit the cap of 195;
             // the other Threads would add only 51, but come after it.
-            val system =
+            val text =
                 assemble(
                     framing = "F",
                     threads = MatchingThreads(thread("Move"), listOf(fact("aa"), fact("x".repeat(50))), listOf(thread("Job"))),
                     budget = budget().copy(thread = 195),
-                ).system
+                ).messages.single().text
 
-            system shouldBe
+            text shouldBe
                 """
-                F
-
                 The thread of this conversation:
                 - Move
 
                 Lexicon of Move, one term per line (date · provenance · statement):
                 2026-08-14 · asserted · aa
+
+                now
                 """.trimIndent()
         }
 
         test("before the first Extraction of a Session, part 3 lists only the Threads of recalled Facts") {
-            val system =
+            val text =
                 assemble(
                     framing = "F",
                     threads = MatchingThreads(null, emptyList(), listOf(thread("Job"), thread("Bikes"))),
                     budget = budget().copy(thread = 100),
-                ).system
+                ).messages.single().text
 
-            system shouldBe "F\n\nThreads that match this conversation:\n- Job\n- Bikes"
+            text shouldBe "Threads that match this conversation:\n- Job\n- Bikes\n\nnow"
+        }
+    }
+
+    context("parts 3, 4 and 6 lead the first current Message (PER-74)") {
+        test("the system text holds parts 1 and 2 only; the first current Message starts with the time line, then part 3, then part 4, then part 6, then the user text") {
+            val context =
+                assemble(
+                    framing = "F",
+                    threads = MatchingThreads(thread("Move"), emptyList(), emptyList()),
+                    recalled = listOf(fact("Moving", "2026-06-02", Provenance.INFERRED)),
+                    sessionState = SessionState.EMPTY.copy(intent = "plan"),
+                    time = "Current time: 16:40",
+                    budget = budget().copy(thread = 100, recalled = 150, sessionState = 100),
+                )
+
+            context.system shouldBe "F"
+            context.messages.single().text shouldBe
+                """
+                Current time: 16:40
+
+                The thread of this conversation:
+                - Move
+
+                Facts the user stated earlier, one per line (date · provenance · statement):
+                2026-06-02 · inferred · Moving
+
+                Session state:
+                Intent: plan
+
+                now
+                """.trimIndent()
         }
     }
 
