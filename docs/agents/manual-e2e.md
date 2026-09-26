@@ -12,6 +12,11 @@ different port (e.g. 8099) against a throwaway SQLite file.
 The oMLX model server on **port 8000** is shared and free to reuse — never start a second one, never
 stop the user's.
 
+## Local `main` is often stale
+
+`git fetch origin` before creating the worktree, and branch it from `origin/main`, not local `main` — local `main`
+lags behind merged PRs.
+
 ## A worktree needs two gitignored files
 
 `vendor/sqlite-vec/darwin-arm64/vec0.dylib` (the sqlite-vec extension) and `.model` (the model choice
