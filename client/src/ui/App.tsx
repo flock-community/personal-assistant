@@ -510,29 +510,35 @@ export function App() {
   );
 
   const dock = (
-  <div ref={dockRef} className="relative z-10 flex-none">
-    <div className={`space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden mx-auto w-full max-w-[70ch] pr-4 ${family === "mykonos" ? "text-center" : ""}`}>
-      {family === "mykonos" && persistence !== "granted" && (
-        <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
-      )}
-      {bufferFull && (
-        <p role="alert" className="m-0 font-semibold text-ink">
-          Buffer full. Nothing new is captured until the backend takes the pending captures.
-        </p>
-      )}
-      {family === "mykonos" && (backend.kind === "unreachable" || pendingCount > 0) && (
-        <p className="m-0">
-          {backend.kind === "unreachable" && "Backend unreachable"}
-          {backend.kind === "unreachable" && pendingCount > 0 && " · "}
-          {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
-        </p>
-      )}
+    <div ref={dockRef} className="relative z-10 flex-none">
+      <div className={`space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden mx-auto w-full max-w-[70ch] pr-4 ${family === "mykonos" ? "text-center" : ""}`}>
+        {family === "mykonos" && persistence !== "granted" && (
+          <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
+        )}
+        {bufferFull && (
+          <p role="alert" className="m-0 font-semibold text-ink">
+            Buffer full. Nothing new is captured until the backend takes the pending captures.
+          </p>
+        )}
+        {family === "mykonos" && (backend.kind === "unreachable" || pendingCount > 0) && (
+          <p className="m-0">
+            {backend.kind === "unreachable" && "Backend unreachable"}
+            {backend.kind === "unreachable" && pendingCount > 0 && " · "}
+            {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
+          </p>
+        )}
+      </div>
+      {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
+      <div hidden={pageOpen}>
+        <Composer
+            family={family}
+            ledge={!composerCentred}
+            onCapture={onCapture}
+            autoFocus={isColdOpen}
+            onHasTextChange={setComposerHasText}
+          />
+      </div>
     </div>
-    {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
-    <div hidden={pageOpen}>
-      <Composer family={family} ledge={!composerCentred} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
-    </div>
-  </div>
   );
 
   return (
