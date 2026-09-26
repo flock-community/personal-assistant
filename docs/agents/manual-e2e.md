@@ -41,9 +41,11 @@ cp /Users/julius.van.dis/IdeaProjects/Flock/personal-assistant/.model "$WT/.mode
 
 `server/build.gradle.kts`'s `bootRun` task hardcodes `personal-assistant.db-path` and
 `personal-assistant.sqlite-vec-path` as Gradle-configured system properties, which command-line
-arguments override (Spring Boot's command-line property source outranks system properties). Pass
-`--server.port` and `--personal-assistant.db-path` through `--args` to `gradlew bootRun`, and run it
-backgrounded with output to a log file — `bootRun` never returns on its own:
+arguments override (Spring Boot's command-line property source outranks system properties).
+`server.port` isn't set there at all — Spring Boot's own default of 8080 is what collides with the
+user's backend. Pass `--server.port` and `--personal-assistant.db-path` through `--args` to
+`gradlew bootRun`, and run it backgrounded with output to a log file — `bootRun` never returns on
+its own:
 
 ```bash
 DB=<scratch dir>/personal-assistant.sqlite   # e.g. under your scratchpad, never in the repo
