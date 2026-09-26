@@ -3,7 +3,6 @@ import type { RecalledFact } from "../capture/port";
 import { CatGlyph, CatMedallion, ColdOpenScene } from "./Cat";
 import { Markdown } from "./Markdown";
 import { Plate } from "./Plate";
-import { ReplyStage } from "./ReplyStage";
 import type { Phase } from "./choreography";
 import type { LocalMessage } from "./messages";
 import type { Posture } from "./posture";
@@ -217,9 +216,7 @@ export function ReplyIndicator({ family, active, phase }: { family: Family; acti
               <span className="text-accent">assistant</span> replying
               <span className="cursor-blink ml-1 inline-block h-[1.1em] w-[0.6em] translate-y-[0.2em] bg-muted" />
             </p>
-          ) : (
-            phase !== "home" && <ReplyStage phase={phase} />
-          )}
+          ) : null}
         </>
       )}
     </div>

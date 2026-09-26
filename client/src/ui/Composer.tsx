@@ -5,6 +5,7 @@ import type { ThemeFamily } from "./theme";
 export function Composer({
   family,
   ledge = true,
+  strayCat = true,
   onCapture,
   autoFocus,
   onHasTextChange,
@@ -12,6 +13,8 @@ export function Composer({
   family: ThemeFamily;
   /** Mykonos: the stone band under the field. Off at the cold open. */
   ledge?: boolean;
+  /** Mykonos: off while the reply choreography's cat is out on the ledge. */
+  strayCat?: boolean;
   /** Resolves true once the text is captured; the field clears only then. */
   onCapture: (text: string) => Promise<boolean>;
   autoFocus: boolean;
@@ -107,7 +110,7 @@ export function Composer({
   // The composer sits on a stone-coloured band, except at the cold open, where it rests on the wall itself. The stray cat sits on top of the band.
   return (
     <form aria-label="Composer" onSubmit={onSubmit} className={`relative flex-none px-3 pt-4 pb-3 ${ledge ? "bg-crust" : ""}`}>
-      <StrayCat className="absolute right-8 bottom-full h-9" />
+      {strayCat && <StrayCat className="absolute right-8 bottom-full h-9" />}
       <div className="mx-auto flex max-w-[70ch] items-end gap-2 rounded-[1.75rem] border border-accent bg-page py-1.5 pr-1.5 pl-4 shadow-[0_1px_2px_rgba(27,29,33,0.06)] transition-shadow focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_28%,transparent)]">
         <div className="min-w-0 flex-1">{field}</div>
         {send}

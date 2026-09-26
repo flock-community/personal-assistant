@@ -266,20 +266,20 @@ body {
   /* Where it lands, straight below the medallion it left (App.tsx sets it). */
   --x-land: 60px;
   /* Where it stops to ready its pounce: straight below the ring, so it jumps straight up. */
-  --x-ready: calc(var(--ring) / 2 - var(--cell-w) / 2);
+  --x-ready: calc(var(--ring) / 2 - var(--cell-w) / 2 + var(--ring-dx, 0px));
   /* The windmill stands to the right of the seated cat, a little further
      back and higher, its wheel's bottom at the cat's ear tips. */
   --x-mill: calc(var(--x-stop) + 36px);
   --y-mill: 23px;
   /* The camera pull-back: the world at rest, and the extra size the
      windmill has when it first looms into view. */
-  --far-scale: 0.5;
+  --far-scale: 0.8;
   --mill-near-scale: 1.5;
   /* The cat at home, curled inside the ring. */
   --ring-scale: 0.4;
   /* The ring's centre relative to the cat's cell, which stands on the strip's 6rem floor. */
-  --x-ring: calc(var(--ring) / 2 - var(--cell-w) / 2);
-  --y-ring: calc(var(--ring) / 2 - 6rem + var(--cell-h) / 2);
+  --x-ring: calc(var(--ring) / 2 - var(--cell-w) / 2 + var(--ring-dx, 0px));
+  --y-ring: calc(var(--ring) / 2 - 6rem + var(--cell-h) / 2 + var(--ring-dy, 0px));
 }
 
 /* ---- The two drawings ---------------------------------------------------- */
@@ -1215,8 +1215,9 @@ body {
   transform-origin: 50% 0;
 }
 
+/* App.tsx moves this window with the ring as --enter-clip; the fallback is the ring at the stage's top left. */
 [data-phase="entering"] .world {
-  clip-path: path(evenodd, "M-4000,18 L4000,18 L4000,4000 L-4000,4000 Z M0,18 A18,18 0 0 0 36,18 Z");
+  clip-path: var(--enter-clip, path(evenodd, "M-4000,18 L4000,18 L4000,4000 L-4000,4000 Z M0,18 A18,18 0 0 0 36,18 Z"));
 }
 
 [data-phase="entering"] .cat {
@@ -1303,6 +1304,13 @@ body {
 
 [data-phase="entering"] .ring-portrait {
   animation: portrait-rise var(--enter-ms) both;
+}
+
+/* The ring and the gripping paws stand over the new reply's medallion (App.tsx sets --ring-dx/--ring-dy). */
+.reply-stage .ring,
+.reply-stage .grip {
+  left: var(--ring-dx, 0px);
+  top: var(--ring-dy, 0px);
 }
 
 /* The ring pops in for the trip home, and gives as the cat lands in it. */

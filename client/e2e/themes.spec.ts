@@ -43,6 +43,13 @@ async function composerBox(page: Page) {
   return box;
 }
 
+/** The dock: the composer, and in Mykonos the notices under it. */
+async function dockBottom(page: Page) {
+  return page
+    .getByRole("form", { name: "Composer" })
+    .evaluate((form) => form.parentElement!.parentElement!.getBoundingClientRect().bottom);
+}
+
 async function composerBottom(page: Page) {
   const box = await composerBox(page);
   return box.y + box.height;
@@ -105,7 +112,7 @@ test("the document never scrolls and the composer sits on the bottom edge", asyn
   await page.evaluate(() => window.scrollTo(0, 1000));
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   // The composer moves down from mid-height with a transition.
-  await expect.poll(() => composerBottom(page)).toBe(PHONE_HEIGHT);
+  await expect.poll(() => dockBottom(page)).toBe(PHONE_HEIGHT);
 });
 
 for (const { value, label } of THEMES.slice(0, 1)) {
@@ -119,7 +126,7 @@ for (const { value, label } of THEMES.slice(0, 1)) {
     expect(middle).toBeLessThan(PHONE_HEIGHT * 0.6);
 
     await send(page, "first utterance");
-    await expect.poll(() => composerBottom(page)).toBe(PHONE_HEIGHT);
+    await expect.poll(() => dockBottom(page)).toBe(PHONE_HEIGHT);
     await expect(page.getByPlaceholder("Say the thing")).toBeFocused();
   });
 }

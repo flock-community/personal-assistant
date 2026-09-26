@@ -110,8 +110,9 @@ test("shows the assistant is replying until the reply renders", async ({ page })
   await page.goto("/");
   await send(page, "are you there");
 
+  // Mykonos draws the cat on the composer's ledge; the status itself is screen-reader text.
   const indicator = page.getByRole("status").filter({ hasText: "Assistant is replying" });
-  await expect(indicator).toBeVisible();
+  await expect(indicator).toHaveCount(1);
   // A reply this quick may land before the cat sits, so no phase is asserted here.
   await expect(page.locator("[data-reply-stage]")).toBeVisible();
   // The cat carries the reply home: out, a sit at the windmill, and back (about 10s).

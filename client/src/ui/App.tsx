@@ -16,7 +16,7 @@ import { ColdOpen, formatClock, Reply, ReplyIndicator, Utterance } from "./Trans
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
 import { useReplyChoreography } from "./useReplyChoreography";
 import { CELL } from "./CatSprites";
-import { LAND_OVERHANG, RING } from "./ReplyStage";
+import { LAND_OVERHANG, RING, ReplyStage } from "./ReplyStage";
 
 const POLL_INTERVAL_MS = 3000;
 // The title arrives with the first Extraction, after the reply that stops the poll.
@@ -144,6 +144,26 @@ export function App() {
     stage.style.setProperty("--x-land", `${cellLeft}px`);
     drop.style.setProperty("--land-x", `${land.x}px`);
     drop.style.setProperty("--land-y", `${land.y}px`);
+  }, [phase, pageOpen]);
+
+  // Home: the stage's ring stands where the new reply's medallion will be, laid out unseen in the transcript,
+  // and the cat leaps up from the ledge into it. Measured after the pin above has scrolled the reply into view.
+  useLayoutEffect(() => {
+    const stage = document.querySelector<HTMLElement>("[data-reply-stage]");
+    const target = document.querySelector("[data-incoming] [data-cat-medallion]");
+    if (!stage || !target) return;
+    const from = stage.getBoundingClientRect();
+    const to = target.getBoundingClientRect();
+    const dx = to.left - from.left;
+    const dy = to.top - from.top;
+    stage.style.setProperty("--ring-dx", `${dx}px`);
+    stage.style.setProperty("--ring-dy", `${dy}px`);
+    // app.css's entering window, moved with the ring: path() takes no custom properties.
+    const [x, y] = [dx, dy + RING / 2];
+    stage.style.setProperty(
+      "--enter-clip",
+      `path(evenodd, "M-4000,${y} L4000,${y} L4000,4000 L-4000,4000 Z M${x},${y} A18,18 0 0 0 ${x + RING},${y} Z")`,
+    );
   }, [phase, pageOpen]);
 
   function onTranscriptScroll() {
@@ -465,6 +485,10 @@ export function App() {
   // medallion, which is where it jumped out. It lands in the new reply's.
   const lastReply = [...visible].reverse().find((message) => message.role === "assistant");
   const catAway = phase !== "home";
+  const homeward = phase === "running-back" || phase === "readying" || phase === "entering";
+  const incoming = homeward
+    ? messages.filter((message) => message.role === "assistant" && !visible.includes(message))
+    : [];
   const departedReplyId = catAway && catSource === "reply" ? lastReply?.messageId : undefined;
 
   /*
@@ -510,8 +534,13 @@ export function App() {
   );
 
   const dock = (
-    <div ref={dockRef} className="relative z-10 flex-none">
-      <div className={`space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden mx-auto w-full max-w-[70ch] pr-4 ${family === "mykonos" ? "text-center" : ""}`}>
+    <div ref={dockRef} className="relative z-10 flex flex-none flex-col">
+      {/* Mykonos: the notices go under the composer, so the ledge above it is free for the reply choreography. */}
+      <div
+        className={`w-full space-y-1 px-4 pb-1 text-sm text-muted empty:hidden ${
+          family === "mykonos" ? `order-last text-center ${composerCentred ? "" : "bg-crust"}` : "mx-auto max-w-[70ch]"
+        }`}
+      >
         {family === "mykonos" && persistence !== "granted" && (
           <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
         )}
@@ -529,14 +558,21 @@ export function App() {
         )}
       </div>
       {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
-      <div hidden={pageOpen}>
+      <div hidden={pageOpen} className="relative">
+        {/* Mykonos: the reply choreography plays on the composer's ledge, not in the transcript. */}
+        {family === "mykonos" && phase !== "home" && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-full z-10 mx-auto max-w-[70ch] px-4">
+            <ReplyStage phase={phase} />
+          </div>
+        )}
         <Composer
-            family={family}
-            ledge={!composerCentred}
-            onCapture={onCapture}
-            autoFocus={isColdOpen}
-            onHasTextChange={setComposerHasText}
-          />
+          family={family}
+          ledge={!composerCentred}
+          strayCat={phase === "home"}
+          onCapture={onCapture}
+          autoFocus={isColdOpen}
+          onHasTextChange={setComposerHasText}
+        />
       </div>
     </div>
   );
@@ -625,6 +661,15 @@ export function App() {
                     <Utterance key={message.messageId} family={family} message={message} />
                   ),
                 )}
+                {/*
+                  On the way home the cat leaps into the new reply's medallion, so the reply is laid out, unseen,
+                  for App to measure. It shows once the cat is in.
+                */}
+                {incoming.map((message) => (
+                  <div key={message.messageId} data-incoming className="invisible" aria-hidden="true">
+                    <Reply family={family} message={message} posture={posture} answered={[]} />
+                  </div>
+                ))}
                 <ReplyIndicator family={family} active={replyInProgress(messages, backend)} phase={phase} />
               </div>
             )}
