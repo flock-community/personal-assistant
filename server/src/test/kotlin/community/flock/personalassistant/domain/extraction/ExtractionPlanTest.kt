@@ -35,6 +35,14 @@ class ExtractionPlanTest : FunSpec({
         plan.save shouldContainExactly listOf(first to ExtractedStatement(0, "I usually speak Dutch.", preference = true))
     }
 
+    test("a Statement's text passes through in the language it was written, never translated") {
+        val plan =
+            reply(statements = listOf(ExtractedStatement(0, "Ik wil voortaan Jules genoemd worden.", preference = true), ExtractedStatement(1, "I bike to work.")))
+                .plan(listOf(first, second), known)
+
+        plan.save.map { it.second.text } shouldContainExactly listOf("Ik wil voortaan Jules genoemd worden.", "I bike to work.")
+    }
+
     test("a Statement with a blank text or a number outside the batch is dropped") {
         val plan = reply(statements = listOf(ExtractedStatement(0, " "), ExtractedStatement(2, "I bought a canoe."))).plan(listOf(first, second), known)
 
