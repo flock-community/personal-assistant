@@ -178,16 +178,6 @@ class SqliteFactStore(private val jdbcClient: JdbcClient) : FactStore {
         else -> error("Unknown subject type: $type")
     }
 
-    // Each whitespace-separated token is quoted as an FTS5 string so punctuation and
-    // reserved words (AND, NOT, column filters, unbalanced quotes) are matched literally.
-    // The tokens are joined with OR: the query is the text of a user Message, and a Fact matches on any shared word.
-    private fun toFtsMatchQuery(query: String): String? {
-        val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        if (tokens.isEmpty()) return null
-        return tokens.joinToString(" OR ") { "\"${it.replace("\"", "\"\"")}\"" }
-    }
-
-
     private fun encodeEmbedding(embedding: FloatArray): ByteArray {
         val buffer = ByteBuffer.allocate(embedding.size * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         embedding.forEach(buffer::putFloat)
