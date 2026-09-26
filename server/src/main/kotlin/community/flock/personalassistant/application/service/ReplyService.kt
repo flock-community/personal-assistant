@@ -163,9 +163,9 @@ class ReplyService(
             tokens.count(context.system),
         )
         val started = Instant.now()
-        val text =
+        val (text, replyTokens) =
             observations.step("model.reply", "session" to sessionId.value, "turns" to context.messages.size) { step ->
-                model.reply(context).also { step.count("replyTokens", tokens.count(it)) }
+                model.reply(context).let { it to tokens.count(it) }.also { step.count("replyTokens", it.second) }
             }
         val reply =
             AssistantMessage(
@@ -179,7 +179,7 @@ class ReplyService(
             "model replied session={} replyId={} replyTokens={} tookMs={}",
             sessionId.value,
             reply.id.value,
-            tokens.count(text),
+            replyTokens,
             Duration.between(started, reply.authoredAt).toMillis(),
         )
         observations.step("reply.store", "session" to sessionId.value, "reply" to reply.id.value) { sessions.appendReply(sessionId, reply) }

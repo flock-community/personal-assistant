@@ -514,10 +514,12 @@
       if (ev.name === "turn") startTurn(ev);
       else if (turn && isInTurn(ev)) addRow(ev);
     } else if (ev.kind === "stop") {
-      const lit = open.get(ev.id) || spec;
+      // A stop whose start came before the page connected lit nothing, so it releases nothing another step holds.
+      const lit = open.get(ev.id);
       open.delete(ev.id);
-      lit.edges.forEach((id) => releaseEdge(id, ev.tookMs, !!ev.error));
-      lit.boxes.forEach(releaseBox);
+      parents.delete(ev.id);
+      lit?.edges.forEach((id) => releaseEdge(id, ev.tookMs, !!ev.error));
+      lit?.boxes.forEach(releaseBox);
       if (spec.stat) bump(spec.stat);
       if (spec.last) document.querySelectorAll(`[data-last="${spec.last}"]`).forEach((el) => { el.textContent = formatMs(ev.tookMs); });
       endRow(ev);
@@ -534,16 +536,51 @@
     return turn.end != null && (ev.name.startsWith("consolidation") || ev.name === "model.summarize" || ev.name === "session.close");
   }
 
+  /**
+   * Forgets the steps in flight: the stops of a sample turn cut short, or of steps that ended while the stream was
+   * down, never come. With [counters], also the totals, which were the sample's.
+   */
+  function reset(counters) {
+    open.clear();
+    parents.clear();
+    for (const e of Object.values(edgeEls)) {
+      e.inflight = 0;
+      clearTimeout(e.timer);
+      e.g.classList.remove("hot");
+      e.head.setAttribute("fill", e.color);
+      e.pipe.classList.remove("hot", "done", "failed");
+      e.pipe.querySelector(".took").textContent = "";
+    }
+    for (const b of Object.values(boxEls)) {
+      b.inflight = 0;
+      clearTimeout(b.timer);
+      b.el.classList.remove("active");
+    }
+    turn = null;
+    fall.innerHTML = "";
+    turnHead.innerHTML = "<span>No turn yet. Send the assistant a message.</span>";
+    if (counters) {
+      document.querySelectorAll("[data-stat]").forEach((el) => { el.textContent = "0"; });
+      document.querySelectorAll("[data-last]").forEach((el) => { el.textContent = "–"; });
+      log.innerHTML = "";
+    }
+  }
+
   // ---------- live, or the sample turn ----------
   const status = document.getElementById("status"), play = document.getElementById("play");
-  let live = false, demoTimer = null;
+  let live = false, demoTimer = null, demoSteps = [], demoPlayed = false;
 
   function setLive(on) {
     live = on;
     status.className = "status " + (on ? "live" : "demo");
     status.textContent = on ? "● live · /telemetry" : "demo · no backend at /telemetry";
     play.hidden = on;
-    if (on) { clearTimeout(demoTimer); demoTimer = null; }
+    if (on) {
+      clearTimeout(demoTimer);
+      demoTimer = null;
+      demoSteps.forEach(clearTimeout);
+      demoSteps = [];
+    }
   }
 
   // A recorded shape of one turn and a close, with timings like a 26B model on a desktop GPU. Invented ids.
@@ -572,6 +609,7 @@
 
   let demoIds = 1e6;
   function playSample() {
+    demoPlayed = true;
     const steps = sampleSteps(), ids = steps.map(() => ++demoIds), t0 = Date.now();
     const at = [];
     steps.forEach(([start, dur, name, parent, keys], i) => {
@@ -581,7 +619,7 @@
       at.push([start + dur, { ...base, kind: "stop", at: t0 + start + dur, tookMs: dur }]);
     });
     at.sort((a, b) => a[0] - b[0]);
-    at.forEach(([ms, ev]) => setTimeout(() => { if (!live) handle(ev); }, ms));
+    demoSteps.push(...at.map(([ms, ev]) => setTimeout(() => { if (!live) handle(ev); }, ms)));
     return steps.reduce((m, [s, d]) => Math.max(m, s + d), 0);
   }
 
@@ -593,17 +631,29 @@
   play.addEventListener("click", () => { if (!live) playSample(); });
 
   const forceDemo = new URLSearchParams(location.search).has("demo");
-  if (!forceDemo && "EventSource" in window && location.protocol.startsWith("http")) {
+  function connect() {
     const source = new EventSource("telemetry");
     source.onmessage = (m) => {
       const ev = JSON.parse(m.data);
-      if (!live) setLive(true);
+      // Placed on the page's clock: the backend's can differ from the viewer's. tookMs stays the backend's measure.
+      ev.at = Date.now();
+      if (ev.kind === "hello") {
+        setLive(true);
+        reset(demoPlayed);
+        demoPlayed = false;
+      }
       handle(ev);
     };
     source.onerror = () => {
       if (live) { live = false; status.className = "status demo"; status.textContent = "reconnecting…"; }
       else if (!demoTimer) startDemo();
+      // A proxy that answers 502 while the backend restarts ends the stream for good; the browser retries only the rest.
+      if (source.readyState === EventSource.CLOSED) setTimeout(connect, 3000);
     };
+  }
+
+  if (!forceDemo && "EventSource" in window && location.protocol.startsWith("http")) {
+    connect();
     setTimeout(() => { if (!live && !demoTimer) startDemo(); }, 2500);
   } else {
     startDemo();

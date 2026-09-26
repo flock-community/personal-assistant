@@ -5,12 +5,15 @@ import io.micrometer.observation.ObservationHandler
 import io.micrometer.observation.ObservationRegistry
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.event.ContextClosedEvent
+import org.springframework.context.event.EventListener
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.io.IOException
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 
@@ -19,19 +22,24 @@ import java.util.concurrent.atomic.AtomicLong
  * `/live.html` (docs/live-architecture.md). An event carries the step's name, identifiers, counts and timings, and the
  * type of a failure, never text (threat model, logging requirement 1). Nothing is kept: a page sees the steps from the
  * moment it connects.
+ *
+ * A step only queues its events: each page has its own sender, so a page that stops reading never holds up a reply. A
+ * page that falls [QUEUED] events behind is dropped, and reconnects.
  */
 @Component
 class LiveTelemetry {
-    private val watchers = CopyOnWriteArrayList<SseEmitter>()
+    private val watchers = CopyOnWriteArrayList<Watcher>()
     private val ids = AtomicLong()
 
-    fun watch(): SseEmitter {
-        val emitter = SseEmitter(0L)
-        emitter.onCompletion { watchers.remove(emitter) }
-        emitter.onError { watchers.remove(emitter) }
-        watchers += emitter
-        send(emitter, mapOf("kind" to "hello", "at" to System.currentTimeMillis()))
-        return emitter
+    fun watch(): SseEmitter = Watcher().also { watchers += it }.emitter
+
+    /**
+     * The streams never end by themselves, and a graceful shutdown waits for open requests before beans are destroyed.
+     * The context-closed event comes before that wait.
+     */
+    @EventListener(ContextClosedEvent::class)
+    fun stop() {
+        watchers.forEach(Watcher::close)
     }
 
     /** Registered on the registry directly, not as a bean, so Spring Boot does not register it a second time. */
@@ -68,17 +76,43 @@ class LiveTelemetry {
                 put("keys", context.allKeyValues.associate { it.key to it.value })
                 putAll(extra)
             }
-        watchers.forEach { send(it, event) }
+        watchers.forEach { it.offer(event) }
     }
 
-    private fun send(emitter: SseEmitter, event: Map<String, Any>) {
-        try {
-            emitter.send(SseEmitter.event().data(event, MediaType.APPLICATION_JSON))
-        } catch (_: IOException) {
-            watchers.remove(emitter)
-        } catch (_: IllegalStateException) {
-            // The page went away while the step ran.
-            watchers.remove(emitter)
+    private inner class Watcher {
+        val emitter = SseEmitter(0L)
+        private val queue = ArrayBlockingQueue<Map<String, Any>>(QUEUED)
+        private val sender = java.lang.Thread.ofVirtual().name("telemetry-watcher").unstarted(::sendQueued)
+
+        init {
+            emitter.onCompletion(::close)
+            emitter.onError { close() }
+            queue.offer(mapOf("kind" to "hello", "at" to System.currentTimeMillis()))
+            sender.start()
+        }
+
+        fun offer(event: Map<String, Any>) {
+            if (!queue.offer(event)) close()
+        }
+
+        fun close() {
+            if (!watchers.remove(this)) return
+            sender.interrupt()
+            emitter.complete()
+        }
+
+        private fun sendQueued() {
+            try {
+                while (true) emitter.send(SseEmitter.event().data(queue.take(), MediaType.APPLICATION_JSON))
+            } catch (_: InterruptedException) {
+                // Closed.
+            } catch (_: IOException) {
+                // The page went away.
+                close()
+            } catch (_: IllegalStateException) {
+                // The emitter completed while an event was on its way.
+                close()
+            }
         }
     }
 
@@ -86,6 +120,7 @@ class LiveTelemetry {
 
     companion object {
         private const val PREFIX = "pa."
+        private const val QUEUED = 256
     }
 }
 

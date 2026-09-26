@@ -78,9 +78,11 @@ class ConsolidationService(
                     facts.findCurrentByThread(threadId, FACTS_PER_SUMMARY).filter { it.part != ModelPart.TERM }.also { step.count("facts", it.size) }
                 }
             if (current.isEmpty()) {
-                transactions.execute {
-                    summaries.erase(threadId)
-                    summaries.consolidated(threadId)
+                observations.step("consolidation.save", "thread" to threadId.value) {
+                    transactions.execute {
+                        summaries.erase(threadId)
+                        summaries.consolidated(threadId)
+                    }
                 }
                 log.debug("thread summary erased thread={} facts=0", threadId.value)
                 return

@@ -2,6 +2,7 @@ package community.flock.personalassistant.application.service
 
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import io.micrometer.observation.ObservationRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service
 class EmbeddingBackfill(
     private val facts: FactStore,
     private val model: ModelGateway,
+    private val observations: ObservationRegistry,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -25,7 +27,9 @@ class EmbeddingBackfill(
             val batch = facts.findCurrentWithoutEmbedding(BATCH_SIZE).ifEmpty { break }
             val embeddings =
                 try {
-                    model.embedStatements(batch.map { it.statement })
+                    observations.step("model.embed") { step ->
+                        model.embedStatements(batch.map { it.statement }).also { step.count("texts", batch.size) }
+                    }
                 } catch (e: RuntimeException) {
                     log.warn("Embedding {} Facts at start failed: {}; the next start tries again", batch.size, e.javaClass.name)
                     break
