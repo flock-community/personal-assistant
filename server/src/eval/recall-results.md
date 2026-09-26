@@ -55,3 +55,9 @@ rank <= 3). At window-limit 5 and 10, physio reaches rank 5 (bar: rank <= 3), an
 unexpected (7/9 at 5, 12/13 at 10). Most of the noise comes from the batch list, which window-limit does not touch.
 `application.yml` is left without a `window-limit` override, so `RecallSettings.windowLimit` falls back to `limit`
 (no behaviour change) pending that design decision.
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - |  | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 39/56 (1.1, max 12) |
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - | 3 | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 7/8 (1.3, max 6) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 40/56 (0.9, max 6) |
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - | 5 | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 6/8 (1.5, max 6) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 39/56 (1.0, max 6) |
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - | 10 | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 6/8 (2.4, max 10) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 39/56 (1.1, max 10) |
+| 2026-09-26 | b56af13-dirty | keyword | 50 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
