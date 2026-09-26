@@ -93,7 +93,7 @@ VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VER
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev eval-sparring
+.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev eval-sparring bench-inference
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -262,6 +262,18 @@ eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/
 	  curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
 	fi; \
 	cd server && ./gradlew evalSparring
+
+# Times each model call of the sparring cases on oMLX; appends a row to server/src/eval/inference-results.md. LABEL names
+# the server settings of the run, for example `make bench-inference LABEL=mtp-on`. Serves the model like eval-sparring.
+bench-inference: choose vec ## Run the inference benchmark on oMLX; appends to server/src/eval/inference-results.md
+	@[ "$(ENGINE)" = omlx ] || { echo "the inference benchmark measures oMLX, which runs on Apple Silicon"; exit 1; }
+	@trap 'kill 0' EXIT; \
+	if ! curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null; then \
+	  (make serve >/dev/null 2>&1) & \
+	  for i in $$(seq 120); do curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null && break; sleep 5; done; \
+	  curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
+	fi; \
+	cd server && ./gradlew benchInference -Pbench.label="$(LABEL)"
 
 client/node_modules: client/package-lock.json
 	cd client && npm ci

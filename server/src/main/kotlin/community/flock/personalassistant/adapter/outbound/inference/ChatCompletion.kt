@@ -125,28 +125,29 @@ fun Message.toDto() =
 
 private fun Context.toDtos() = listOf(ChatMessage("system", system)) + messages.map { it.toDto() }
 
-fun RestClient.chatCompletion(model: String?, context: Context, enableThinking: Boolean) =
-    chatCompletion(ChatCompletionRequest(model, context.toDtos(), ChatTemplateKwargs(enableThinking)))
+fun replyRequest(model: String?, context: Context, enableThinking: Boolean) = ChatCompletionRequest(model, context.toDtos(), ChatTemplateKwargs(enableThinking))
 
-fun RestClient.extraction(model: String?, prompt: ExtractionPrompt) =
-    chatCompletion(
-        ChatCompletionRequest(
-            model,
-            prompt.conversation.toDtos() + ChatMessage("assistant", prompt.reply) + ChatMessage("user", prompt.instruction),
-            // Extraction is a copy task; thinking adds latency to every turn and no accuracy we measured.
-            ChatTemplateKwargs(false),
-            EXTRACTION_FORMAT,
-        ),
+fun extractionRequest(model: String?, prompt: ExtractionPrompt) =
+    ChatCompletionRequest(
+        model,
+        prompt.conversation.toDtos() + ChatMessage("assistant", prompt.reply) + ChatMessage("user", prompt.instruction),
+        // Extraction is a copy task; thinking adds latency to every turn and no accuracy we measured.
+        ChatTemplateKwargs(false),
+        EXTRACTION_FORMAT,
     )
 
-fun RestClient.threadSummary(model: String?, prompt: ThreadSummaryPrompt) =
-    chatCompletion(
-        ChatCompletionRequest(
-            model,
-            listOf(ChatMessage("system", prompt.instruction), ChatMessage("user", prompt.facts)),
-            ChatTemplateKwargs(false),
-        ),
+fun threadSummaryRequest(model: String?, prompt: ThreadSummaryPrompt) =
+    ChatCompletionRequest(
+        model,
+        listOf(ChatMessage("system", prompt.instruction), ChatMessage("user", prompt.facts)),
+        ChatTemplateKwargs(false),
     )
+
+fun RestClient.chatCompletion(model: String?, context: Context, enableThinking: Boolean) = chatCompletion(replyRequest(model, context, enableThinking))
+
+fun RestClient.extraction(model: String?, prompt: ExtractionPrompt) = chatCompletion(extractionRequest(model, prompt))
+
+fun RestClient.threadSummary(model: String?, prompt: ThreadSummaryPrompt) = chatCompletion(threadSummaryRequest(model, prompt))
 
 private fun RestClient.chatCompletion(request: ChatCompletionRequest): ResponseEntity<ChatCompletionResponse> =
     post()

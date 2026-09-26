@@ -173,6 +173,26 @@ tasks.register<Test>("evalSparring") {
     }
 }
 
+// The inference benchmark: times each model call of the sparring cases on the oMLX server 'make serve' runs. Appends one
+// row to src/eval/inference-results.md. Not part of 'check'.
+tasks.register<Test>("benchInference") {
+    description = "Times the model calls of the sparring cases on oMLX. -Pbench.runs=N, -Pbench.label=<server settings of this run>."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.InferenceBenchmark") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("bench.runs", providers.gradleProperty("bench.runs").getOrElse("1"))
+    systemProperty("bench.label", providers.gradleProperty("bench.label").getOrElse(""))
+    systemProperty("bench.history", file("src/eval/inference-results.md").absolutePath)
+    systemProperty("inference.engine", "omlx")
+    file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
+    }
+}
+
 // The prefix reuse measurement (PER-66): runs synthetic Sessions with a stub model and writes
 // build/reports/eval/prefix-reuse.md. Needs no model server. Not part of 'check'.
 tasks.register<Test>("prefixReuse") {
