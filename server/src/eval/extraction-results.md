@@ -1,0 +1,14 @@
+# Extraction evaluation results
+
+One row per full run of `./gradlew eval`. A cell is checks passed / checks run, over all cases and runs.
+Compare rows with the same cases: when extraction-cases.json changes, the totals change with it.
+Backstory and Not backstory are the checks on the statement's ModelPart.BACKSTORY marking; a Fact wrongly
+marked Backstory costs more than one wrongly left unmarked (PER-77), so Not backstory matters more than
+Backstory. All checks is every check of every case, including the pre-existing regression cases.
+
+This file records both what PER-77 asks for (the merged Backstory prompt, regression plus the new
+Backstory-versus-Preference cases) and what PER-76 asks for (the first Extraction result from a passing
+`eval` task, once PER-87's timeout fix lands): the same run answers both.
+
+| Date | Commit | Runs | Cases | Backstory | Not backstory | All checks |
+|---|---|---|---|---|---|---|
