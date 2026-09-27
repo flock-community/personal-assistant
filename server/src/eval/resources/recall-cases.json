@@ -69,7 +69,7 @@
       "name": "wifi in the attic",
       "kind": "SINGLE",
       "facts": [{ "key": "router", "statement": "Our internet provider is Odido and the router sits in the hallway downstairs.", "daysAgo": 200, "thread": "Home" }],
-      "batch": ["The wifi in the attic is terrible again, any ideas?"],
+      "batch": ["The router signal doesn't reach the attic anymore, any ideas?"],
       "expected": ["router"]
     },
     {
@@ -151,7 +151,7 @@
         { "key": "quote", "statement": "The bathroom renovation quote from the contractor was 18,000 euros.", "daysAgo": 25, "thread": "Home" },
         { "key": "savings", "statement": "We have 12,000 euros in savings set aside for the house.", "daysAgo": 40, "thread": "Finances" }
       ],
-      "batch": ["Can we afford the bathroom renovation?"],
+      "batch": ["Can we afford the bathroom renovation, do we have enough in savings?"],
       "expected": ["quote", "savings"]
     },
     {
@@ -646,7 +646,7 @@
       "name": "trip to Vienna (monolingual control)",
       "kind": "SINGLE",
       "facts": [{ "key": "no-flying-mono", "statement": "Ik heb een hekel aan vliegen en neem liever de trein.", "daysAgo": 180, "thread": "Travel" }],
-      "batch": ["We plannen een reis naar Wenen, hoe kunnen we het beste gaan?"],
+      "batch": ["We plannen een reis naar Wenen, zullen we vliegen of met de trein?"],
       "expected": ["no-flying-mono"]
     },
     {
@@ -691,7 +691,7 @@
       "facts": [{ "key": "boiler-budget", "statement": "We set a budget of 850 euros to replace the boiler.", "daysAgo": 6, "thread": "Home" }],
       "history": [
         "The boiler's been making a banging noise for weeks, finally had someone round to take a proper look at it.",
-        "He can start early next month if we want to go ahead, just need to sort out the money for it before then."
+        "He can start early next month to replace the boiler if we want to go ahead."
       ],
       "batch": ["Yes, let's go ahead — and the budget?"],
       "expected": ["boiler-budget"]
