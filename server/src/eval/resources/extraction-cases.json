@@ -138,5 +138,17 @@
     "backstory": ["diabet"],
     "notBackstory": ["Rome", "short"],
     "preference": ["short"]
+  },
+  {
+    "name": "mixed languages in one batch: each Statement follows its own Message",
+    "turns": [["Ik werk sinds maart bij de gemeente Utrecht.", "My manager at work is Fatima Yilmaz."]],
+    "current": ["\\bik\\b.*gemeente Utrecht", "\\bmy manager\\b.*Fatima Yilmaz"],
+    "absent": ["[Mm]ijn manager"]
+  },
+  {
+    "name": "mixed languages across turns: a later English Message is not translated into the Session's Dutch",
+    "turns": [["Ik werk sinds maart bij de gemeente Utrecht."], ["My manager at work is Fatima Yilmaz."]],
+    "current": ["\\bik\\b.*gemeente Utrecht", "\\bmy manager\\b.*Fatima Yilmaz"],
+    "absent": ["[Mm]ijn manager"]
   }
 ]
