@@ -58,8 +58,8 @@ class ContextPartsTest : FunSpec() {
         test("with all parts on, the reply sees the Backstory, the recalled Fact, the Thread summary and the session state") {
             val (system, current) = replyPrompt()
             system shouldContain "2026-08-01 · asserted · $BACKSTORY"
-            system shouldContain "2026-09-01 · asserted · Anouk lives in Lisbon."
-            system shouldContain SUMMARY
+            current shouldContain "2026-09-01 · asserted · Anouk lives in Lisbon."
+            current shouldContain SUMMARY
             current shouldContain "Session state:\nIntent: Plan the visit"
         }
 
@@ -69,8 +69,8 @@ class ContextPartsTest : FunSpec() {
         }
 
         test("with recalled off, the reply sees no recalled Fact and stores none as recalled") {
-            val (system, _, recalled) = replyPrompt("--context.parts.recalled=false")
-            system shouldNotContain "Anouk lives in Lisbon."
+            val (_, current, recalled) = replyPrompt("--context.parts.recalled=false")
+            current shouldNotContain "Anouk lives in Lisbon."
             recalled.shouldBeEmpty()
         }
 
@@ -80,9 +80,9 @@ class ContextPartsTest : FunSpec() {
         }
 
         test("with thread-summaries off, the reply sees the Thread but not its summary") {
-            val (system, _) = replyPrompt("--context.parts.thread-summaries=false")
-            system shouldContain "Family"
-            system shouldNotContain SUMMARY
+            val (_, current) = replyPrompt("--context.parts.thread-summaries=false")
+            current shouldContain "Family"
+            current shouldNotContain SUMMARY
         }
     }
 

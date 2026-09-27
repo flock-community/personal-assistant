@@ -264,7 +264,7 @@ class RecallEvaluation : FunSpec() {
         } catch (_: CapturingGateway.Captured) {
         }
 
-        val (shownStatements, recalledStatements) = shownAndRecalled(checkNotNull(gateway.context).system)
+        val (shownStatements, recalledStatements) = shownAndRecalled(checkNotNull(gateway.context))
         val shown = shownStatements.map { keyOf[it] ?: "?$it" }
         val recalled = recalledStatements.map { keyOf[it] ?: "?$it" }
         val ranks = case.expected.associateWith { key -> recalled.indexOf(key).takeIf { it >= 0 }?.plus(1) }
@@ -293,15 +293,17 @@ class RecallEvaluation : FunSpec() {
     /**
      * The Statements shown in part 2 (Backstory) and those recalled into part 4, each in order. A Backstory Fact is in
      * every prompt, so it reaches the reply without Recall (ADR 0019). Each line is "date · provenance · statement".
+     * Part 4 is a block of the first current Message, not the system text (ADR 0012 amendment PER-74).
      */
-    private fun shownAndRecalled(system: String): Pair<List<String>, List<String>> {
-        fun statements(header: String, lines: (String) -> List<String>): List<String> {
-            val start = system.indexOf(header).takeIf { it >= 0 } ?: return emptyList()
-            return lines(system.substring(start + header.length)).map { it.split(" · ", limit = 3)[2] }
+    private fun shownAndRecalled(context: Context): Pair<List<String>, List<String>> {
+        fun statements(text: String, header: String): List<String> {
+            val start = text.indexOf(header).takeIf { it >= 0 } ?: return emptyList()
+            return text.substring(start + header.length).substringBefore("\n\n").lines().map { it.split(" · ", limit = 3)[2] }
         }
-        val shown = statements("What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:\n") { it.substringBefore("\n\n").lines() }
-        // Part 4 is the last part of the system text.
-        val recalled = statements("Facts the user stated earlier, one per line (date · provenance · statement):\n") { it.lines() }
+        val shown = statements(context.system, "What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:\n")
+        val recalledHeader = "Facts the user stated earlier, one per line (date · provenance · statement):\n"
+        val recalledText = context.messages.map { it.text }.firstOrNull { it.contains(recalledHeader) }.orEmpty()
+        val recalled = statements(recalledText, recalledHeader)
         return shown to recalled
     }
 

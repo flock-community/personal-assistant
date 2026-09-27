@@ -65,7 +65,7 @@ data class SessionState(
     }
 }
 
-/** [system] is parts 1 to 4. Chat templates accept a system message only before the first turn. */
+/** [system] is parts 1 and 2. Chat templates accept a system message only before the first turn. */
 data class Context(val system: String, val messages: List<Message>)
 
 object ContextAssembler {
@@ -89,21 +89,21 @@ object ContextAssembler {
     ): Context {
         require(tokens.count(framing) <= budget.framing) { "System Framing is over its cap of ${budget.framing} tokens" }
 
-        // Part 4 renders a placeholder until PER-49 settles it.
         val system =
             listOfNotNull(
                 framing,
                 section(PREFERENCES, preferences.map(::record), budget.preferences, tokens),
                 section(BACKSTORY, backstory.map(::record), budget.backstory, tokens),
-                render(threads, budget.thread, tokens),
-                section("Facts the user stated earlier, one per line (date · provenance · statement):", recalled.map(::record), budget.recalled, tokens),
             ).joinToString("\n\n")
 
         val part5 = deriveVerbatimTurns(history, sessionState, current, budget, tokens, readBack)
         val part7 = splitCurrent(current, budget, tokens).second
+        val matchingThreads = render(threads, budget.thread, tokens)
+        val recalledFacts = section("Facts the user stated earlier, one per line (date · provenance · statement):", recalled.map(::record), budget.recalled, tokens)
         val state = sessionState?.let { render(it, readBack, budget.sessionState, tokens) }
-        // The time line and part 6 lead the first current Message, after the cached prefix (ADR 0018).
-        val first = part7.first().let { it.copy(text = listOfNotNull(time, state, it.text).joinToString("\n\n")) }
+        // The time line, parts 3 and 4, and part 6 lead the first current Message, after the cached prefix
+        // (ADR 0018, ADR 0012 amendment PER-74).
+        val first = part7.first().let { it.copy(text = listOfNotNull(time, matchingThreads, recalledFacts, state, it.text).joinToString("\n\n")) }
 
         return Context(system, part5 + first + part7.drop(1))
     }

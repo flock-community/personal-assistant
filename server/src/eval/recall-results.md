@@ -24,6 +24,10 @@ Compare rows with the same cases: when recall-cases.json changes, the totals cha
 | 2026-09-25 | 8639d79-dirty | keyword | 50 | 0.0 | - | 15/16 (7.1, max 36) | 5/6 (6.7, max 30) | 6/6 (4.0, max 13) | 6/6 (2.5, max 6) | 0/8 (24.6, max 40) | 6/6 (2.7, max 4) | 2/6 (12.2, max 32) | 1/1 (1.0, max 1) | 41/55 (8.7, max 40) |
 | 2026-09-25 | 8639d79-dirty | keyword | 15 | 2 | - | 13/16 (4.6, max 14) | 5/6 (1.8, max 3) | 6/6 (4.0, max 13) | 6/6 (2.5, max 6) | 0/8 (6.9, max 16) | 6/6 (2.7, max 4) | 1/6 (6.0, max 12) | 1/1 (1.0, max 1) | 38/55 (4.2, max 16) |
 
+Rows recorded between commits 4ead9a3 and 8639d79 above are wrong in kind, not merely not comparable with the rows
+below: `RecallEvaluation.reached()` merged the part 2 Backstory list into the part 4 ranked list during that window,
+so every rank and every unexpected-Facts count in those rows is inflated by part 2's size. Fixed in 8ffe66d.
+
 Below (PER-83): `reached()` was split into `shown` (part 2 Backstory) and `recalled` (part 4), and recall-cases.json's
 background Facts were relabelled Backstory by CONTEXT.md's definition. Recall excludes only Facts actually shown in
 part 2, so relabelling a Fact Backstory changes what every case's `recalled` can contain. Rows below are not
@@ -88,6 +92,8 @@ The query fix produced the entire gain; the score floor contributes nothing furt
 | 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - | 10 | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 6/8 (2.4, max 10) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 39/56 (1.1, max 10) |
 | 2026-09-26 | b56af13-dirty | keyword | 50 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
 | 2026-09-26 | b56af13-dirty | keyword | 15 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
+| 2026-09-26 | 689da93-dirty | keyword | 15 | 2 | - | 10 | 12/16 (3.0, max 12) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 4/8 (5.1, max 13) | 6/6 (0.8, max 2) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 42/56 (2.7, max 13) |
+| 2026-09-27 | 955b9d2 | keyword | 50 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
 | 2026-09-27 | 55c26a9 | keyword | 50 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
 
 The debt carried from PER-83 through PER-88 to PER-90 (Single fact's aggregate never named this case's own rank) is

@@ -219,8 +219,10 @@ class SessionApiTest : FunSpec() {
 
             val reply = awaitMessages(b, 2)["messages"][1]
             reply["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("The move is planned for March.")
-            replyRequests().last()["messages"][0]["content"].asString() shouldContain "2026-09-16 · asserted · The move is planned for March."
-            replyRequests().last().lastContent().afterTime() shouldBe "Back to the move"
+            val current = replyRequests().last().lastContent()
+            current shouldContain "Threads that match this conversation:\n- House move"
+            current shouldContain
+                "\n\nFacts the user stated earlier, one per line (date · provenance · statement):\n2026-09-16 · asserted · The move is planned for March.\n\nBack to the move"
         }
 
         test("the session state a reply sees is the one the previous Extraction wrote, without Statements outside Onboarding") {
@@ -232,7 +234,7 @@ class SessionApiTest : FunSpec() {
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:01:00Z", "Monday first")))
 
             awaitMessages(a, 4)
-            replyRequests().single { it.lastContent().endsWith("Monday first") }.lastContent().afterTime() shouldBe
+            replyRequests().single { it.lastContent().endsWith("Monday first") }.lastContent().sessionStateOnwards() shouldBe
                 "Session state:\nIntent: Talk it through\n\nMonday first"
         }
 
@@ -271,7 +273,7 @@ class SessionApiTest : FunSpec() {
 
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-23T08:02:00Z", "Where to?")))
             awaitMessages(a, 6)
-            replyRequests().single { it.lastContent().endsWith("Where to?") }.lastContent().afterTime() shouldBe
+            replyRequests().single { it.lastContent().endsWith("Where to?") }.lastContent().sessionStateOnwards() shouldBe
                 "Session state:\nIntent: Talk it through\nConstraints the user took back. Name each one in your reply, so the user can correct it:\n- No flights\n\nWhere to?"
         }
 
@@ -308,9 +310,9 @@ class SessionApiTest : FunSpec() {
             post(sendMessages("\"$b\"", null, message(UUID.randomUUID().toString(), "2026-09-09T08:01:00Z", "Maybe Lisbon")))
 
             awaitMessages(b, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldContainExactly listOf("Anouk lives in Lisbon.")
-            val system = replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Maybe Lisbon") }["messages"][0]["content"].asString()
+            val current = replyRequests().single { it["messages"].values().last()["content"].asString().endsWith("Maybe Lisbon") }["messages"].values().last()["content"].asString()
             // The close of session a writes a Thread summary for the family Thread in the background; it may follow the name.
-            system shouldContain "The thread of this conversation:\n- $travel\n\nOther threads that match this conversation:\n- $family\n"
+            current shouldContain "The thread of this conversation:\n- $travel\n\nOther threads that match this conversation:\n- $family\n"
         }
 
         test("the user's earlier Messages in the session take part in the search") {
@@ -574,8 +576,8 @@ class SessionApiTest : FunSpec() {
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-04T08:01:00Z", text)))
 
             awaitMessages(a, 4)["messages"][3]["recalled"].values().map { it["statement"].asString() } shouldNotContain "At work, a PI is a program increment."
-            val system = replyRequests().single { it["messages"].values().last()["content"].asString().endsWith(text) }["messages"][0]["content"].asString()
-            system shouldContain "The thread of this conversation:\n- $thread\n\nLexicon of $thread, one term per line (date · provenance · statement):\n2026-09-04 · asserted · At work, a PI is a program increment."
+            val current = replyRequests().single { it["messages"].values().last()["content"].asString().endsWith(text) }["messages"].values().last()["content"].asString()
+            current shouldContain "The thread of this conversation:\n- $thread\n\nLexicon of $thread, one term per line (date · provenance · statement):\n2026-09-04 · asserted · At work, a PI is a program increment."
             val instruction = eventually(5.seconds) { extractionRequests().single { it["messages"].values().last()["content"].asString().contains("[0] $text") } }
             instruction["messages"].values().last()["content"].asString().substringAfter("Known facts:") shouldContain "At work, a PI is a program increment."
         }
@@ -669,6 +671,9 @@ class SessionApiTest : FunSpec() {
 
     /** The text of a current Message after the time line that leads it (ADR 0018); other text as it is. */
     private fun String.afterTime(): String = if (startsWith("Current time: ")) substringAfter("\n\n") else this
+
+    /** Part 6 onwards of a current Message, regardless of whether parts 3 and 4 (PER-74) precede it. */
+    private fun String.sessionStateOnwards(): String = "Session state:" + substringAfter("\n\nSession state:")
 
     private fun message(id: String, authoredAt: String, text: String) =
         """{"role":"USER","messageId":"$id","authoredAt":"$authoredAt","text":"$text"}"""

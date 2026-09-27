@@ -33,11 +33,13 @@ On a machine that runs only 8k, set smaller caps. On a machine that runs 32k, pa
 
 ## Chat messages
 
-Parts 1 to 4 are the system message. Chat templates reject a system message after the first turn, so part 6 is a
-labelled block at the start of the first current Message. This keeps the order 5, 6, 7 and keeps parts 1 to 5 cached.
+Parts 1 and 2 are the system message. Chat templates reject a system message after the first turn, so parts 3, 4 and 6
+are labelled blocks at the start of the first current Message, not part of the system message (ADR 0012 amendment,
+PER-74). The order there is the time line, then part 3, then part 4, then part 6, then the user's text. This keeps
+parts 1, 2 and 5 cached across a turn where only those blocks change.
 
-The current time is a line before the part 6 block, such as `Current time: 2026-09-24 16:40 (Europe/Athens)`. Part 1
-holds no time, so it does not change between turns (ADR 0018). The time line has no cap. It is under 20 tokens.
+The current time is the first of those lines, such as `Current time: 2026-09-24 16:40 (Europe/Athens)`. Part 1 holds
+no time, so it does not change between turns (ADR 0018). The time line has no cap. It is under 20 tokens.
 
 ## Preferences and Backstory
 
