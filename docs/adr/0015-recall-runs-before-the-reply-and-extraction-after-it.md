@@ -70,9 +70,19 @@ a query (ADR 0012).
 
 **Accepted cost.** A subject named only in a part 5 turn older than the window is no longer recalled by keyword.
 
-`context.recall.window-limit` caps candidates from the window lists only, before fusion; the batch lists keep
-`context.recall.limit`. A sweep at (limit 15, min-score 2, keyword) over {3, 5, 10} did not find a value clearing both
-bars the evaluation tracks: the history-carrying Abstention cases (electrician quote, Mila's room colour) still held
-6-13 unexpected Facts against a bar of 3, and the physio case never reached rank <= 3 (unreached at window-limit 3,
-rank 5 at 5 and 10). Most of that noise comes from the batch list, which window-limit does not touch. Left unset
-(`src/eval/recall-results.md`), it falls back to `limit`, unchanged from before this amendment, pending that decision.
+## Amendment: window-limit removed, final k is the lever (PER-90)
+
+The two-query amendment above added `context.recall.window-limit` to cap the window lists' candidates separately
+from `context.recall.limit`. Three sweeps, at (limit 15, min-score 2) before the PER-88 query-builder fix and at
+(limit 15, min-score 0.0 and 2) after it, tried {3, 5, 10} and found no value that cleared the Abstention bar without
+also dropping a reached Fact below rank 3 elsewhere (`src/eval/recall-results.md`). Most of the noise `window-limit`
+was meant to cut comes from the batch list, which it never touched.
+
+`context.recall.limit` (the final k applied to the fused, deduplicated result) is the only lever that bounds part 4
+on a query nothing answers, because it is the one cap every list passes through. A sweep of it alone (`recall.limit`
+at 3, 5, 8, 15, 50; keyword, min-score 0.0) is the first setting to bring both history-carrying Abstention cases
+(electrician quote, Mila's room colour) under the bar of 3 unexpected Facts — at k=3 only, where it also holds
+Temporal to 3/6 (from 6/6 at k >= 8), Multi-fact to 2/6 (from 3/6), Single fact to 10/16 (from 11/16), and
+Cross-language to 0/6 (from 2/6). No k in {5, 8, 15, 50} clears the Abstention bar for either case. `window-limit`,
+`RecallSettings.windowLimit` and the evaluation's Window limit column are removed; the window lists are capped by
+`context.recall.limit` like the batch lists.
