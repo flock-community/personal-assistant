@@ -12,3 +12,4 @@ Backstory-versus-Preference cases) and what PER-76 asks for (the first Extractio
 
 | Date | Commit | Runs | Cases | Backstory | Not backstory | All checks |
 |---|---|---|---|---|---|---|
+| 2026-09-27 | ad9221f | 5 | 28 | 16/20 | 23/30 | 575/605 |
