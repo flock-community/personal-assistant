@@ -79,7 +79,9 @@ EMBED_PORT    ?= 8001
 
 # llama-server tuning for the desktop: RTX 4070 12 GB, Ryzen 7 7800X3D (8 cores), 32 GB RAM.
 # ponytail: every expert layer on the CPU is safe on 12 GB; lower LLAMA_N_CPU_MOE until VRAM is full for speed.
-LLAMA_N_CPU_MOE ?= 99
+# Measured on the 4070: 28 fills 10.4 GB and writes 62 tok/s instead of 48; 24 does not load.
+CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M := 28
+LLAMA_N_CPU_MOE ?= $(or $(CPU_MOE_$(MODEL)),99)
 LLAMA_CTX       ?= 32768
 LLAMA_KV_TYPE   ?= q8_0
 LLAMA_THREADS   ?= 8
@@ -254,12 +256,13 @@ dev: choose vec client/node_modules ## Run the model server, the backend (:8080)
 
 # Serves the model when nothing answers on MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab
 # line `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Commit the appended rows.
+# Sends OMLX_API_KEY as a Bearer header when set, so the health check isn't read as "nothing listening" by an authenticated server.
 eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/eval/sparring-results.md
 	@trap 'kill 0' EXIT; \
-	if ! curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null; then \
+	if ! curl -sf $${OMLX_API_KEY:+-H "Authorization: Bearer $$OMLX_API_KEY"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null; then \
 	  (make serve >/dev/null 2>&1) & \
-	  for i in $$(seq 120); do curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null && break; sleep 5; done; \
-	  curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
+	  for i in $$(seq 120); do curl -sf $${OMLX_API_KEY:+-H "Authorization: Bearer $$OMLX_API_KEY"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null && break; sleep 5; done; \
+	  curl -sf $${OMLX_API_KEY:+-H "Authorization: Bearer $$OMLX_API_KEY"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
 	fi; \
 	cd server && ./gradlew evalSparring
 

@@ -20,8 +20,8 @@ class OmlxModelGateway(
     private val properties: OmlxProperties,
     restClientBuilder: RestClient.Builder,
 ) : ModelGateway {
-    private val restClient = restClientBuilder.clone().baseUrl(properties.baseUrl).build()
-    private val embeddingClient = restClientBuilder.embeddingClient(properties.baseUrl)
+    private val restClient = restClientBuilder.clone().baseUrl(properties.baseUrl).authorized(properties.apiKey).build()
+    private val embeddingClient = restClientBuilder.embeddingClient(properties.baseUrl, properties.apiKey)
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun reply(context: Context): String {

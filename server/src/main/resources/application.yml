@@ -39,9 +39,13 @@ logging:
 omlx:
   base-url: http://127.0.0.1:8000
   embedding-model: Qwen3-Embedding-0.6B-8bit
+  # Sent as Authorization: Bearer; unset here so the value never lands in a committed file.
+  api-key: ${OMLX_API_KEY:}
 llama-cpp:
   base-url: http://127.0.0.1:8000
   embedding-base-url: http://127.0.0.1:8001
+  # Sent as Authorization: Bearer; unset here so the value never lands in a committed file.
+  api-key: ${LLAMA_API_KEY:}
 
 # Context Assembly budgets in tokens (docs/spec/context-assembly.md). Part 5 gets what the window has left after the others.
 context:

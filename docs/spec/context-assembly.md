@@ -99,13 +99,14 @@ window is no longer found by keyword (ADR 0015 amendment). Recall does not weigh
 later decision.
 
 Recall runs with `context.recall.min-score` at 0.0 and `limit` at 50. A sweep on a 43-Fact synthetic evaluation corpus
-(PER-73) favoured min-score 2 with limit 15, and min-score 2 was approved — but it is not applied. An absolute bm25
-score floor is wrong in kind for a store that starts empty, not merely in value: idf moves by roughly 4 nats between a
-3-Fact and a 500-Fact store, so no single number serves both, and a floor tuned on a large store silently returns
-nothing for a perfect unique-word match on a small one. Seven tests against stores of one to three Facts fail with
-min-score 2 set. Both values must be re-swept after PER-88 (the `toFtsMatchQuery` fix) and PER-79 (the tokenizer
-change), each of which changes every bm25 score. PER-88 also re-measures whether any floor is needed at all, once
-stopwords and punctuation no longer inflate scores.
+(PER-73) favoured min-score 2 with limit 15, and min-score 2 was approved. That approval is now withdrawn, and no
+absolute bm25 score floor will be applied. PER-88 (the `toFtsMatchQuery` fix, which drops stopwords and stops
+punctuation from folding into phrases) removed the floor's only purpose: Abstention scores identically at min-score 2
+and at 0.0 once that fix lands (6/8, up from 2/8 before it). A floor also remains wrong in kind for a store that starts
+empty: idf is exactly `ln(1) = 0` on a store as small as two Facts, so any floor above 0 makes keyword search return
+nothing during a new user's first sessions — a production defect, not a test artefact. Seven tests against stores of
+one to three Facts already failed with min-score 2 set. PER-79 (the tokenizer change) still changes every bm25 score
+and may need its own evaluation.
 
 ## Presentation
 

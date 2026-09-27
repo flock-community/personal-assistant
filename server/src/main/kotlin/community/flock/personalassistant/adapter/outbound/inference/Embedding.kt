@@ -1,6 +1,7 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
 import com.fasterxml.jackson.annotation.JsonInclude
+import org.springframework.http.HttpHeaders
 import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.body
@@ -22,13 +23,17 @@ private const val RECALL_TASK = "Given what the user says in a conversation, ret
 
 fun recallQueryInput(query: String) = "Instruct: $RECALL_TASK\nQuery:$query"
 
+/** Adds the model server's API key as a Bearer token, when one is configured. */
+fun RestClient.Builder.authorized(apiKey: String): RestClient.Builder = if (apiKey.isBlank()) this else defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer $apiKey")
+
 /**
  * A client for the embedding model with its own short timeouts. Recall embeds its query before the reply, so a slow
  * embedding server must not hold the reply for the read timeout of the chat model (ADR 0017).
  */
-fun RestClient.Builder.embeddingClient(baseUrl: String): RestClient =
+fun RestClient.Builder.embeddingClient(baseUrl: String, apiKey: String): RestClient =
     clone()
         .baseUrl(baseUrl)
+        .authorized(apiKey)
         .requestFactory(
             SimpleClientHttpRequestFactory().apply {
                 setConnectTimeout(Duration.ofSeconds(2))
