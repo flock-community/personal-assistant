@@ -191,8 +191,7 @@ class SqliteFactStoreTest : FunSpec() {
                 "x:y",
                 "user's",
                 "\"quoted",
-                "AND",
-                "NOT",
+                "NEAR",
             ) { token ->
                 val saved = fact(statement = "A fact mentioning $token in its statement")
                 store.save(saved)
@@ -214,6 +213,20 @@ class SqliteFactStoreTest : FunSpec() {
             store.searchByKeyword("", limit = 10).shouldBeEmpty()
             store.searchByKeyword("   ", limit = 10).shouldBeEmpty()
             store.searchByKeyword("? - !", limit = 10).shouldBeEmpty()
+        }
+
+        test("keyword search returns nothing for a query of only stopwords, without throwing") {
+            store.save(fact(statement = "The move is planned for March"))
+
+            store.searchByKeyword("What did we do?", limit = 10).shouldBeEmpty()
+        }
+
+        test("keyword search no longer matches on shared stopwords alone") {
+            store.save(fact(statement = "I practise the cello for half an hour most evenings"))
+            val saved = fact(statement = "My physio wants me to check my knee exercises")
+            store.save(saved)
+
+            store.searchByKeyword("What did the physio say I should be doing?", limit = 10) shouldBe listOf(saved)
         }
 
         test("correct rewrites the statement and its full-text entry, and keeps the validity interval") {

@@ -85,7 +85,8 @@ class ExtractionEvaluation : FunSpec() {
     init {
         extensions(SpringExtension())
 
-        test("extraction evaluation") {
+        // A full run takes hours of blocking model calls; the default timeout fails a complete run after it returns.
+        test("extraction evaluation").config(timeout = kotlin.time.Duration.INFINITE, invocationTimeout = kotlin.time.Duration.INFINITE) {
             val runs = System.getProperty("eval.runs", "5").toInt()
             val only = System.getProperty("eval.case")?.takeIf { it.isNotBlank() }
             val cases =

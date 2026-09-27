@@ -55,4 +55,37 @@ rank <= 3). At window-limit 5 and 10, physio reaches rank 5 (bar: rank <= 3), an
 unexpected (7/9 at 5, 12/13 at 10). Most of the noise comes from the batch list, which window-limit does not touch.
 `application.yml` is left without a `window-limit` override, so `RecallSettings.windowLimit` falls back to `limit`
 (no behaviour change) pending that design decision.
+
+Below (PER-88): the FTS match-query builder tokenizes on runs of letters/digits — unicode61's own indexing boundary —
+instead of splitting on whitespace, so punctuation no longer folds into the phrase (`knee's,` no longer became the
+adjacency phrase `knee s`, which matched nothing). It also drops a hardcoded English and Dutch stopword set, so a
+shared function word (`the`, `for`, `did`, ...) no longer contributes bm25 score. A query left with no content word
+returns null; `searchByKeyword` short-circuits to an empty list rather than run a MATCH that can only miss, and the
+vector arm still runs.
+
+Two ablations isolate which bug fix moved which case. The tokenizer fix alone, with stopword filtering left off,
+reproduces `boiler budget` at rank 1 unchanged. Dropping only "the", with the tokenizer bug still present, reproduces
+its drop to rank 2. `boiler budget` sits in a bm25 tie with background Fact `bg-ynab`: both share exactly one content
+word ("budget") at identical statement length, so their scores are equal and the tie resolves by rowid, which
+`bg-ynab` wins. Its pre-fix rank 1 came from the incidental shared word "the" — the noise this change removes, not
+from any property distinguishing it from the Fact it ties with. The case therefore never demonstrated what its name
+claims and needs rewriting.
+
+Six named cases flip pass to fail at (limit 15, min-score 2) against the 41/56 row above, in three categories.
+`wifi in the attic`, `trip to Vienna (monolingual)`, and the `savings` half of `affording the bathroom` were passing
+only on the same stopword-overlap bug this change fixes; they fail at min-score 0.0 too, so no setting recovers them
+— they were never real passes. `buying the rented cello` and `cello teacher changed` are min-score-floor artifacts:
+both match on the single content word "cello", and bm25's length normalization now scores their statement just under
+the floor once the stopword padding is gone; both recover at min-score 0.0. `half marathon training`'s `physio-limit`
+case has no content-word overlap with its batch query at all and needs the vector arm, not a keyword fix. Net at the
+shipped configuration (limit 50, min-score 0.0): 43/56 to 42/56, the single loss being that semantic case.
+
+Abstention is identical at min-score 2 and at min-score 0.0 (6/8, mean 2.6, max 12), up from 2/8 before this change.
+The query fix produced the entire gain; the score floor contributes nothing further.
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - |  | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 39/56 (1.1, max 12) |
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - | 3 | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 7/8 (1.3, max 6) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 40/56 (0.9, max 6) |
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - | 5 | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 6/8 (1.5, max 6) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 39/56 (1.0, max 6) |
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - | 10 | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 6/8 (2.4, max 10) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 39/56 (1.1, max 10) |
+| 2026-09-26 | b56af13-dirty | keyword | 50 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
+| 2026-09-26 | b56af13-dirty | keyword | 15 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
 | 2026-09-26 | 689da93-dirty | keyword | 15 | 2 | - | 10 | 12/16 (3.0, max 12) | 5/6 (0.8, max 2) | 6/6 (2.3, max 8) | 6/6 (1.5, max 5) | 4/8 (5.1, max 13) | 6/6 (0.8, max 2) | 1/6 (4.0, max 9) | 2/2 (1.5, max 3) | 42/56 (2.7, max 13) |

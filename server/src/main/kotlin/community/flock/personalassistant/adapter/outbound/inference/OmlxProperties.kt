@@ -10,4 +10,6 @@ data class OmlxProperties(
     val embeddingModel: String,
     // Qwen thinks before it answers by default: about 4 times the tokens and 10 times the wall time on a short reply.
     val enableThinking: Boolean = false,
+    // Sent as an Authorization: Bearer header when non-blank. Empty by default so an unauthenticated server keeps working.
+    val apiKey: String = "",
 )
