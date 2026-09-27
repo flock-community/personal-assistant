@@ -88,3 +88,10 @@ The query fix produced the entire gain; the score floor contributes nothing furt
 | 2026-09-26 | b56af13-dirty | keyword | 15 | 2 | - | 10 | 11/16 (0.6, max 4) | 2/6 (0.7, max 2) | 6/6 (1.7, max 4) | 5/6 (1.2, max 5) | 6/8 (2.4, max 10) | 6/6 (0.0, max 0) | 1/6 (1.5, max 4) | 2/2 (1.5, max 3) | 39/56 (1.1, max 10) |
 | 2026-09-26 | b56af13-dirty | keyword | 50 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
 | 2026-09-26 | b56af13-dirty | keyword | 15 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
+| 2026-09-27 | 55c26a9 | keyword | 50 | 0.0 | - |  | 11/16 (0.6, max 4) | 3/6 (0.7, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 42/56 (1.1, max 12) |
+
+The debt carried from PER-83 through PER-88 to PER-90 (Single fact's aggregate never named this case's own rank) is
+closed by the row above: at the shipped configuration (limit 50, min-score 0.0, keyword), `knee exercises from physio
+(weekend debrief)` reaches part 4 at rank 1 with 0 unexpected Facts above it, read off `build/reports/eval/recall.md`
+for that run. The bar (rank <= 3, at most 2 unexpected above) is MET, with margin. Not to be confused with
+`physio-limit`, the unrelated Multi-fact key inside `half marathon training`.
