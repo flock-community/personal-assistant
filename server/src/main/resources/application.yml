@@ -65,9 +65,8 @@ context:
   # A keyword match needs a full-text (bm25) score of at least min-score; 0 keeps every match.
   # A vector match needs a cosine distance of at most max-distance. The value is a guess: calibrate it on recorded Sessions.
   # window-turns is how many of the user's last turns before the batch form the window query (ADR 0015 amendment).
-  # window-limit caps candidates from the window lists only, before fusion; the batch lists still use limit (ADR 0015
-  # amendment). Unset here: no swept value cleared both the history-Abstention and physio bars (src/eval/recall-results.md),
-  # so it falls back to limit, i.e. no extra restriction, pending that decision.
+  # A separate window-limit cap on the window lists was tried and removed (PER-90): no swept value cleared both the
+  # history-Abstention and physio bars without hurting another kind (src/eval/recall-results.md); limit is the lever.
   recall:
     limit: 50
     min-score: 0.0
