@@ -56,9 +56,8 @@ import java.util.concurrent.Executors
 
 /**
  * How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), the
- * cosine distance a vector match may not exceed (ADR 0017), how many of the user's last turns before the batch
- * form the window query, and how many candidates each window list may return before fusion, separate from [limit],
- * which still bounds the batch lists and the fused result (ADR 0015 amendment).
+ * cosine distance a vector match may not exceed (ADR 0017), and how many of the user's last turns before the batch
+ * form the window query.
  */
 data class RecallSettings(val limit: Int, val minScore: Double, val maxDistance: Double, val windowTurns: Int = 4)
 
