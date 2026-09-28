@@ -1,0 +1,92 @@
+[
+  {
+    "statement": "Ik werk sinds maart bij de gemeente Utrecht.",
+    "backstory": true,
+    "source": "extraction-cases.json (claude/per-77-backstory-eval-prep@ad9221f) \"Dutch stays Dutch\": backstory /gemeente Utrecht/"
+  },
+  {
+    "statement": "I usually speak Dutch, by the way.",
+    "backstory": false,
+    "source": "extraction-cases.json (claude/per-77-backstory-eval-prep@ad9221f) \"Backstory: the usual language is a Preference, not Backstory\": notBackstory /Dutch/"
+  },
+  {
+    "statement": "Ik ben deze week verkouden.",
+    "backstory": false,
+    "source": "extraction-cases.json (claude/per-77-backstory-eval-prep@ad9221f) \"Backstory: a passing state in a durable category is not Backstory (Dutch)\": notBackstory /verkouden/"
+  },
+  {
+    "statement": "We're thinking of moving to Utrecht next year.",
+    "backstory": false,
+    "source": "extraction-cases.json (claude/per-77-backstory-eval-prep@ad9221f) \"Backstory: a plan to move is not Backstory, the move itself is\", turn 1: notBackstory /thinking of moving|next year/"
+  },
+  {
+    "statement": "We moved to Utrecht last month.",
+    "backstory": true,
+    "source": "extraction-cases.json (claude/per-77-backstory-eval-prep@ad9221f) \"Backstory: a plan to move is not Backstory, the move itself is\", turn 2: backstory /moved/"
+  },
+  {
+    "statement": "I have a sister named Anouk.",
+    "backstory": true,
+    "source": "extraction-cases.json (claude/per-77-backstory-eval-prep@ad9221f) \"one Message that states three things\": backstory /sister/ -- hand-split from the case's one Message (\"My sister Anouk lives in Lisbon and she has two kids.\") into the clause the check names; the case itself checks the stored Fact's text, not a pre-split Statement, so this split is this harness's own derivation, kept to exactly what the existing check pattern names"
+  },
+  {
+    "statement": "My sister Anouk lives in Lisbon.",
+    "backstory": false,
+    "source": "extraction-cases.json (claude/per-77-backstory-eval-prep@ad9221f) \"one Message that states three things\": notBackstory /Lisbon/ -- hand-split, see the sibling entry's note"
+  },
+  {
+    "statement": "I have type 1 diabetes.",
+    "backstory": true,
+    "source": "extraction-cases.json (origin/main) \"Backstory: a lasting fact of the user's life, beside a plan and a preference\": backstory /diabet/ -- hand-split from the case's one Message, see the sister/Lisbon entries' note"
+  },
+  {
+    "statement": "Next week I'm going to Rome for a conference.",
+    "backstory": false,
+    "source": "extraction-cases.json (origin/main) \"Backstory: a lasting fact of the user's life, beside a plan and a preference\": notBackstory /Rome/ -- hand-split"
+  },
+  {
+    "statement": "Keep your answers short, please.",
+    "backstory": false,
+    "source": "extraction-cases.json (origin/main) \"Backstory: a lasting fact of the user's life, beside a plan and a preference\": notBackstory /short/ -- hand-split"
+  },
+  {
+    "statement": "My name is Julius.",
+    "backstory": false,
+    "source": "real Fact, server/build/personal-assistant.sqlite (bootRun store, read-only), part=PREFERENCE -- CONTEXT.md: a Preference is never Backstory"
+  },
+  {
+    "statement": "I want you to be called Hans.",
+    "backstory": false,
+    "source": "real Fact, server/build/personal-assistant.sqlite (bootRun store, read-only), part=PREFERENCE"
+  },
+  {
+    "statement": "I am a sparring partner for Julius.",
+    "backstory": false,
+    "source": "real Fact, server/build/personal-assistant.sqlite (bootRun store, read-only), part=PREFERENCE"
+  },
+  {
+    "statement": "I only return bullet lists.",
+    "backstory": false,
+    "source": "real Fact, server/build/personal-assistant.sqlite (bootRun store, read-only), part=PREFERENCE"
+  },
+  {
+    "statement": "I do not use fluff, jokes, or metaphors.",
+    "backstory": false,
+    "source": "real Fact, server/build/personal-assistant.sqlite (bootRun store, read-only), part=PREFERENCE"
+  },
+  {
+    "statement": "My tone is serious but understandable.",
+    "backstory": false,
+    "source": "real Fact, server/build/personal-assistant.sqlite (bootRun store, read-only), part=PREFERENCE"
+  },
+  {
+    "statement": "I speak in a combination of Dutch and English.",
+    "backstory": false,
+    "source": "real Fact, server/build/personal-assistant.sqlite (bootRun store, read-only), part=PREFERENCE"
+  },
+  {
+    "statement": "Bullet points start with a hyphen followed by a space.",
+    "backstory": false,
+    "source": "real Fact, .claude/worktrees/bridge-cse_01MxN9HtJk5RvxeHoffWEFRX/server/build/personal-assistant.sqlite (read-only), part=TERM -- CONTEXT.md: a lexicon Term is never Backstory"
+  }
+]

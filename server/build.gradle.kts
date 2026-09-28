@@ -235,3 +235,28 @@ tasks.register<Test>("replay") {
         if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
     }
 }
+
+// The Backstory classifier evaluation (PER-106): calls only BackstoryClassifier.classify(text) per Statement, no
+// reply, no Extraction, no Session -- a cheap measurement of the per-Statement classifying call in isolation.
+// Appends one row per full run to src/eval/backstory-classifier-results.md. Not part of 'check'.
+tasks.register<Test>("evalBackstoryClassifier") {
+    description = "Runs the Backstory classifier evaluation. -PbackstoryClassifier.runs=N, -PbackstoryClassifier.case=<name or source part>."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.BackstoryClassifierEvaluation") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    val evalDbFile = layout.buildDirectory.file("backstory-classifier-eval-db/personal-assistant.sqlite").get().asFile
+    systemProperty("personal-assistant.db-path", evalDbFile.absolutePath)
+    systemProperty("backstoryClassifier.runs", providers.gradleProperty("backstoryClassifier.runs").getOrElse("1"))
+    systemProperty("backstoryClassifier.case", providers.gradleProperty("backstoryClassifier.case").getOrElse(""))
+    systemProperty("backstoryClassifier.history", file("src/eval/backstory-classifier-results.md").absolutePath)
+    val linux2 = osName.contains("linux")
+    systemProperty("inference.engine", if (linux2) "llama-cpp" else "omlx")
+    if (!linux2) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!linux2 && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
+        evalDbFile.parentFile.mkdirs()
+    }
+}
