@@ -19,8 +19,13 @@ import kotlin.math.sqrt
  * One already-extracted Statement and the Backstory label it is expected to get. [source] traces the label back to
  * where it came from (an existing eval case's own check, or a real Fact's stored `part`) -- see
  * backstory-classifier-cases.json. No entry here was hand-relabeled to suit the classifier being measured.
+ *
+ * [arguable] marks a Statement whose correct label is genuinely disputed under the current domain docs (CONTEXT.md,
+ * Extraction.kt's shipped instruction) -- its [backstory] value is then a placeholder, not a ground-truth label, and
+ * it is excluded from every scored figure this evaluation reports (PER-106: an arguable case scored either way is
+ * noise dressed as signal).
  */
-data class ClassifierCase(val statement: String, val backstory: Boolean, val source: String)
+data class ClassifierCase(val statement: String, val backstory: Boolean, val source: String, val arguable: Boolean = false)
 
 private data class Trial(val case: ClassifierCase, val got: Boolean) {
     val correct get() = got == case.backstory
@@ -69,6 +74,7 @@ class BackstoryClassifierEvaluation : FunSpec() {
             val cases =
                 JsonMapper.builder().addModule(kotlinModule()).build()
                     .readValue<List<ClassifierCase>>(checkNotNull(javaClass.classLoader.getResourceAsStream("backstory-classifier-cases.json")))
+                    .filterNot { it.arguable }
                     .filter { only == null || it.statement.contains(only, ignoreCase = true) || it.source.contains(only, ignoreCase = true) }
 
             val trials = cases.flatMap { case -> List(runs) { Trial(case, classifier.classify(case.statement)) } }
@@ -97,6 +103,7 @@ class BackstoryClassifierEvaluation : FunSpec() {
             val pool =
                 JsonMapper.builder().addModule(kotlinModule()).build()
                     .readValue<List<ClassifierCase>>(checkNotNull(javaClass.classLoader.getResourceAsStream("backstory-classifier-cases.json")))
+                    .filterNot { it.arguable }
                     .filter { !it.backstory }
             check(pool.isNotEmpty())
 

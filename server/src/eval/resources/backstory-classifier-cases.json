@@ -88,5 +88,61 @@
     "statement": "Bullet points start with a hyphen followed by a space.",
     "backstory": false,
     "source": "real Fact, .claude/worktrees/bridge-cse_01MxN9HtJk5RvxeHoffWEFRX/server/build/personal-assistant.sqlite (read-only), part=TERM -- CONTEXT.md: a lexicon Term is never Backstory"
+  },
+  {
+    "statement": "I have a younger brother called Milan.",
+    "backstory": true,
+    "source": "hand-written for PER-106 corpus widening (this session), not derived from extraction-cases.json or a real store; labeled backstory=true per the classifier's own domain rule (BackstoryClassificationPrompt, PR #110: \"only the user's own lasting relation to that person is\" Backstory) and CONTEXT.md's Relation/Subject entries -- mirrors this file's existing sister/Anouk pair with a different relation and name; checked against BackstoryClassificationPrompt's instruction and extraction-cases.json for topic reuse, neither names a brother or 'Milan'"
+  },
+  {
+    "statement": "My brother Milan works as a chef in Rotterdam.",
+    "backstory": false,
+    "source": "hand-written for PER-106 corpus widening (this session); labeled backstory=false per CONTEXT.md's Subject/Relation entries and the classifier's own rule that a Statement about someone else is not itself Backstory -- pairs with the sister/Milan entries the same way this file's existing sister/Lisbon pair does; topic (chef, Rotterdam) checked against BackstoryClassificationPrompt's instruction (which uses an electrician in Groningen for this same rule) and extraction-cases.json -- deliberately a different job and city"
+  },
+  {
+    "statement": "I've been a nurse at the hospital for six years.",
+    "backstory": true,
+    "source": "hand-written for PER-106 corpus widening (this session); labeled backstory=true per CONTEXT.md's Backstory entry (\"work\") and Extraction.kt's shipped instruction (\"their work\"), pairing with this file's existing gemeente Utrecht employment entry on a different job and employer; not derived from BackstoryClassificationPrompt's instruction, which names no nurse or hospital"
+  },
+  {
+    "statement": "I have chronic migraines.",
+    "backstory": true,
+    "source": "hand-written for PER-106 corpus widening (this session); labeled backstory=true per CONTEXT.md's Backstory entry (\"health\") and Extraction.kt's shipped instruction, a lasting condition like this file's existing type 1 diabetes entry; checked against BackstoryClassificationPrompt's instruction, which uses a peanut allergy for the same rule -- migraines is a different condition, chosen to avoid that topic"
+  },
+  {
+    "statement": "I have a headache today.",
+    "backstory": false,
+    "source": "hand-written for PER-106 corpus widening (this session); labeled backstory=false per the classifier's own rule that a plan or something that will pass is never Backstory, even in a durable category such as health, the same shape as this file's existing verkouden (a cold) entry; checked against BackstoryClassificationPrompt's instruction, which uses a sprained ankle for the same rule -- a headache is a different transient complaint, chosen to avoid that topic"
+  },
+  {
+    "statement": "I live with my two children in Amsterdam.",
+    "backstory": true,
+    "source": "hand-written for PER-106 corpus widening (this session); labeled backstory=true per CONTEXT.md's Backstory entry, which names \"where and with whom they live\" explicitly -- a category this file had no entry for before (the existing 'moved to Utrecht last month' entry covers a move event, not an ongoing living arrangement); not derived from BackstoryClassificationPrompt's instruction, which names no living arrangement"
+  },
+  {
+    "statement": "We're planning to move in with my parents next year.",
+    "backstory": false,
+    "source": "hand-written for PER-106 corpus widening (this session); labeled backstory=false per the classifier's own rule that a plan is never Backstory even in a durable category, pairing with the 'live with my two children' entry above the same way this file's existing thinking-of-moving/moved pair does; not derived from BackstoryClassificationPrompt's instruction"
+  },
+  {
+    "statement": "I got married last spring.",
+    "backstory": true,
+    "source": "hand-written for PER-106 corpus widening (this session); labeled backstory=true per CONTEXT.md's Backstory entry (\"history\") and Extraction.kt's shipped instruction, a completed durable life event like this file's existing 'moved to Utrecht last month' entry; checked against BackstoryClassificationPrompt's instruction, which uses opening a bakery for the same completed-vs-planned rule -- marriage is a different event, chosen to avoid that topic; also checked against the a436e36 prompt draft (git history only, not on main, per PER-106), which used a getting-engaged example for the same rule -- also avoided"
+  },
+  {
+    "statement": "We're planning to get married next year.",
+    "backstory": false,
+    "source": "hand-written for PER-106 corpus widening (this session); labeled backstory=false per the classifier's own rule that a plan is never Backstory even in a durable category, pairing with the 'got married last spring' entry above; not derived from BackstoryClassificationPrompt's instruction"
+  },
+  {
+    "statement": "I'm getting a haircut this afternoon.",
+    "backstory": false,
+    "source": "hand-written for PER-106 corpus widening (this session); labeled backstory=false as a one-off event, not a lasting fact about the user's life, the same shape as this file's existing 'going to Rome for a conference' entry; not derived from BackstoryClassificationPrompt's instruction, which names no haircut or appointment"
+  },
+  {
+    "statement": "I try to exercise every morning before work.",
+    "backstory": false,
+    "arguable": true,
+    "source": "hand-written for PER-106 corpus widening (this session); label is genuinely arguable and EXCLUDED from the scored set (arguable=true -- the backstory value above is a placeholder, not a ground-truth label). CONTEXT.md's Backstory entry names work, living arrangement, family, health and history as its examples, and its eight-part summary line separately names 'Patterns' as its own durable part alongside Backstory -- but CONTEXT.md has no glossary entry yet defining what a Pattern is or how it differs from Backstory. A daily routine like this one plausibly satisfies the Backstory entry's own test ('what a friend of years would know without asking') but may equally belong to the undefined Patterns category instead. Neither CONTEXT.md nor Extraction.kt's shipped instruction resolves this as written today; scoring it either way would encode an answer the domain docs don't currently give, not measure the classifier."
   }
 ]
