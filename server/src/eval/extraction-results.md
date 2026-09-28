@@ -14,3 +14,5 @@ Backstory-versus-Preference cases) and what PER-76 asks for (the first Extractio
 |---|---|---|---|---|---|---|
 | 2026-09-27 | ad9221f | 5 | 28 | 16/20 | 23/30 | 575/605 |
 | 2026-09-28 | a436e36 | 5 | 28 | 19/20 | 16/30 | 560/605 |
+
+`a436e36` was measured and not shipped; its instruction text was reverted in `8dafe21`. See PER-106.
