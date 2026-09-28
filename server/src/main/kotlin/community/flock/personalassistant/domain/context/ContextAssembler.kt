@@ -72,6 +72,7 @@ object ContextAssembler {
     private val DAY = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC)
     private const val PREFERENCES = "The user's preferences, one per line (date · provenance · statement):"
     private const val BACKSTORY = "What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:"
+    private const val RECALLED = "Facts the user stated earlier, one per line (date · provenance · statement):"
 
     fun assemble(
         framing: String,
@@ -99,7 +100,7 @@ object ContextAssembler {
         val part5 = deriveVerbatimTurns(history, sessionState, current, budget, tokens, readBack)
         val part7 = splitCurrent(current, budget, tokens).second
         val matchingThreads = render(threads, budget.thread, tokens)
-        val recalledFacts = section("Facts the user stated earlier, one per line (date · provenance · statement):", recalled.map(::record), budget.recalled, tokens)
+        val recalledFacts = section(RECALLED, recalled.map(::record), budget.recalled, tokens)
         val state = sessionState?.let { render(it, readBack, budget.sessionState, tokens) }
         // The time line, parts 3 and 4, and part 6 lead the first current Message, after the cached prefix
         // (ADR 0018, ADR 0012 amendment PER-74).
@@ -137,6 +138,41 @@ object ContextAssembler {
     /** What each Extraction run reads (ADR 0015): the whole [current] input, or one chunk per run when it is over part 7's limit. */
     fun extractionInputs(current: List<UserMessage>, budget: Budget, tokens: TokenCounter): List<List<UserMessage>> =
         if (isLong(current, budget, tokens)) chunks(current, budget, tokens).map(::listOf) else listOf(current)
+
+    /**
+     * How many of [preferences], [backstory] and [recalled] their cap in [budget] leaves out, how many lines the
+     * matching Thread block's cap leaves out, and how many of [sessionState]'s decisions and open questions its cap
+     * leaves out. Every part is a key of the result, 0 when its cap does not cut. For logging only: a count and a
+     * part name, never the Fact or line a cap drops (threat model requirement 1).
+     */
+    fun capCuts(
+        preferences: List<Fact>,
+        backstory: List<Fact>,
+        threads: MatchingThreads,
+        recalled: List<Fact>,
+        sessionState: SessionState?,
+        readBack: List<String>,
+        budget: Budget,
+        tokens: TokenCounter,
+    ): Map<String, Int> {
+        fun lineCount(text: String?) = text?.lines()?.size ?: 0
+
+        val sessionStateDropped =
+            sessionState?.let { state ->
+                val header = (listOf("Session state:") + sessionStateKept(state, readBack)).joinToString("\n")
+                val items = list("Decisions:", state.decisions) + list("Open questions:", state.openQuestions)
+                items.size - fitting(header, items, budget.sessionState, tokens)
+            } ?: 0
+
+        return mapOf(
+            "preferences" to preferences.size - fitting(PREFERENCES, preferences.map(::record), budget.preferences, tokens),
+            "backstory" to backstory.size - fitting(BACKSTORY, backstory.map(::record), budget.backstory, tokens),
+            // The Thread block shares one cap across several kinds of line (ADR 0015); lines are the unit, not Facts.
+            "thread" to lineCount(render(threads, Int.MAX_VALUE, tokens)) - lineCount(render(threads, budget.thread, tokens)),
+            "recalled" to recalled.size - fitting(RECALLED, recalled.map(::record), budget.recalled, tokens),
+            "sessionState" to sessionStateDropped,
+        )
+    }
 
     private fun record(fact: Fact) = "${DAY.format(fact.validFrom)} · ${fact.provenance.name.lowercase()} · ${fact.statement}"
 
@@ -208,17 +244,20 @@ object ContextAssembler {
      * Decisions, then open questions, fill what the cap leaves, in order.
      */
     private fun render(state: SessionState, readBack: List<String>, cap: Int, tokens: TokenCounter): String? {
-        fun list(header: String, items: List<String>) = if (items.isEmpty()) emptyList() else listOf(header) + items.map { "- $it" }
-
-        val kept =
-            listOfNotNull(state.intent?.let { "Intent: $it" }, state.language?.let { "Language: $it" }) +
-                list("Constraints:", state.constraints) +
-                list("Constraints the user took back. Name each one in your reply, so the user can correct it:", state.removedConstraints) +
-                list("Statements you recorded in this session:", readBack)
+        val kept = sessionStateKept(state, readBack)
         val header = (listOf("Session state:") + kept).joinToString("\n")
         return section(header, list("Decisions:", state.decisions) + list("Open questions:", state.openQuestions), cap, tokens)
             ?: header.takeIf { kept.isNotEmpty() }
     }
+
+    /** The lines of session state that never cut at the cap: intent, language, constraints and the Read-back Statements. */
+    private fun sessionStateKept(state: SessionState, readBack: List<String>): List<String> =
+        listOfNotNull(state.intent?.let { "Intent: $it" }, state.language?.let { "Language: $it" }) +
+            list("Constraints:", state.constraints) +
+            list("Constraints the user took back. Name each one in your reply, so the user can correct it:", state.removedConstraints) +
+            list("Statements you recorded in this session:", readBack)
+
+    private fun list(header: String, items: List<String>) = if (items.isEmpty()) emptyList() else listOf(header) + items.map { "- $it" }
 
     /** The header and the lines that fit under [cap], in order; null when no line fits. */
     private fun section(header: String, lines: List<String>, cap: Int, tokens: TokenCounter): String? {

@@ -223,12 +223,26 @@ class ReplyService(
         lexicon: List<Fact>,
         recalled: List<Fact>,
         now: Instant,
-    ) =
-        ContextAssembler.assemble(
+    ): Context {
+        val threads = matchingThreads(session.threadId, lexicon, recalled)
+        val capCuts = ContextAssembler.capCuts(preferences, backstory, threads, recalled, state, readBack, budget, tokens)
+        if (capCuts.values.any { it > 0 }) {
+            // Threat model, logging requirement 1: a count and a part name only, never the Fact or line a cap drops.
+            log.debug(
+                "context cap cut session={} preferences={} backstory={} thread={} recalled={} sessionState={}",
+                session.id.value,
+                capCuts.getValue("preferences"),
+                capCuts.getValue("backstory"),
+                capCuts.getValue("thread"),
+                capCuts.getValue("recalled"),
+                capCuts.getValue("sessionState"),
+            )
+        }
+        return ContextAssembler.assemble(
             framing = SystemFraming.forSession(session, place, onboardingLength),
             preferences = preferences,
             backstory = backstory,
-            threads = matchingThreads(session.threadId, lexicon, recalled),
+            threads = threads,
             recalled = recalled,
             history = history,
             sessionState = state,
@@ -238,6 +252,7 @@ class ReplyService(
             time = SystemFraming.timeLine(now, place),
             readBack = readBack,
         )
+    }
 
     /**
      * The Extraction turns after the reply (ADR 0015): one for the batch, or one for each chunk of a long input, in
