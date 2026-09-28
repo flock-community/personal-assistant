@@ -86,3 +86,20 @@ Temporal to 3/6 (from 6/6 at k >= 8), Multi-fact to 2/6 (from 3/6), Single fact 
 Cross-language to 0/6 (from 2/6). No k in {5, 8, 15, 50} clears the Abstention bar for either case. `window-limit`,
 `RecallSettings.windowLimit` and the evaluation's Window limit column are removed; the window lists are capped by
 `context.recall.limit` like the batch lists.
+
+## Amendment: naming withdrawn, the client dot carries the date instead (PER-102)
+
+The Consequences section's "Recalled Facts named to the user" line is withdrawn. The reply uses a recalled Fact
+without stating where it came from.
+
+On 2026-09-25, a day after this ADR and the first framing prompt were written together, commit `7c5de0b` reverted the
+naming behaviour: the framing showed the record format (date · provenance · statement) in every prompt, and the model
+copied that format into replies, fabricated records against a fresh database, and presented the user's own message
+back as something recalled. The framing prompt was rewritten so the reply uses records without citing them, and names
+the date, in everyday words, only if the user asks how it knows.
+
+The same PR (`b25dcec`) added the client's info dot on the reply. It shows every Fact in the reply's recalled list,
+each with its date, whether or not the model names it in the text. That is what keeps recall from being silent in
+ADR 0012's sense now, in place of the wording rule this ADR originally relied on.
+
+**Accepted cost.** A user who never opens the dot is not told in-flow that a Fact is old.
