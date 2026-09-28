@@ -1,8 +1,10 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
+import community.flock.personalassistant.application.port.outbound.BackstoryClassifier
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
+import community.flock.personalassistant.domain.extraction.BackstoryClassificationPrompts
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
 import org.slf4j.LoggerFactory
@@ -19,7 +21,7 @@ import org.springframework.web.client.RestClient
 class OmlxModelGateway(
     private val properties: OmlxProperties,
     restClientBuilder: RestClient.Builder,
-) : ModelGateway {
+) : ModelGateway, BackstoryClassifier {
     private val restClient = restClientBuilder.clone().baseUrl(properties.baseUrl).authorized(properties.apiKey).build()
     private val embeddingClient = restClientBuilder.embeddingClient(properties.baseUrl, properties.apiKey)
     private val log = LoggerFactory.getLogger(javaClass)
@@ -42,6 +44,14 @@ class OmlxModelGateway(
         val response = restClient.threadSummary(properties.model, prompt)
         checkNoWarning(response.headers)
         return response.body.firstContent("oMLX")
+    }
+
+    // PER-106 candidate (a) prototype: called only when extraction.classify-backstory-separately is on.
+    override fun classify(statement: String): Boolean {
+        val response = restClient.classifyBackstory(properties.model, BackstoryClassificationPrompts.build(statement))
+        checkNoWarning(response.headers)
+        logUsage("backstory-classification", response)
+        return parseBackstoryClassification(response.body.firstContent("oMLX"))
     }
 
     override fun embedStatements(statements: List<String>): List<FloatArray> = embeddingClient.embeddings(properties.embeddingModel, statements)

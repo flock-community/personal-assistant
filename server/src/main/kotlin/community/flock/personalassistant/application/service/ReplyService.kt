@@ -1,5 +1,6 @@
 package community.flock.personalassistant.application.service
 
+import community.flock.personalassistant.application.port.outbound.BackstoryClassifier
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.PendingExtraction
@@ -68,11 +69,18 @@ data class RecallSettings(val limit: Int, val minScore: Double, val maxDistance:
  */
 data class ContextParts(val backstory: Boolean, val recalled: Boolean, val sessionState: Boolean, val threadSummaries: Boolean)
 
+/**
+ * PER-106 candidate (a) prototype: off by default. On, the Backstory decision for each Statement comes from its own
+ * classifying call instead of the main Extraction response (see [BackstoryReclassification]). Unmeasured.
+ */
+data class ExtractionProperties(val classifyBackstorySeparately: Boolean = false)
+
 @Service
 class ReplyService(
     private val sessions: SessionRepository,
     private val sessionStates: SessionStateStore,
     private val model: ModelGateway,
+    private val backstoryClassifier: BackstoryClassifier,
     private val facts: FactStore,
     private val threads: ThreadStore,
     private val summaries: ThreadSummaryStore,
@@ -88,6 +96,8 @@ class ReplyService(
     private val place = Binder.get(environment).bind("place", Place::class.java).get()
     private val recallSettings = Binder.get(environment).bind("context.recall", RecallSettings::class.java).get()
     private val parts = Binder.get(environment).bind("context.parts", ContextParts::class.java).get()
+    private val extractionProperties = Binder.get(environment).bind("extraction", ExtractionProperties::class.java).get()
+    private val backstoryReclassification = BackstoryReclassification(backstoryClassifier)
 
     private val replies = Executors.newThreadPerTaskExecutor(java.lang.Thread.ofVirtual().name("replies-", 0).factory())
 
@@ -298,7 +308,7 @@ class ReplyService(
             tokens.count(prompt.instruction),
         )
         val started = Instant.now()
-        val answer =
+        val extracted =
             try {
                 model.extract(prompt)
             } catch (e: UnparseableExtraction) {
@@ -325,6 +335,8 @@ class ReplyService(
                 )
                 return false
             }
+        // PER-106 candidate (a) prototype: off by default, byte-for-byte the same Extraction answer when off.
+        val answer = backstoryReclassification.apply(extracted, extractionProperties.classifyBackstorySeparately)
         log.debug(
             "extraction answered session={} tookMs={} statements={} supersedes={} corrects={} constraints={} constraintsNotInMessage={} retracted={}",
             session.id.value,

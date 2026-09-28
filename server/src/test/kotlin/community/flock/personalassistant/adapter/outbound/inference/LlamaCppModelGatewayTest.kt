@@ -4,11 +4,15 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
+import community.flock.personalassistant.application.port.outbound.BackstoryClassifier
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.UnparseableBackstoryClassification
 import community.flock.personalassistant.domain.context.Context
+import community.flock.personalassistant.domain.extraction.BackstoryClassificationPrompts
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.UserMessage
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldContainExactly
@@ -87,6 +91,26 @@ class LlamaCppModelGatewayTest : FunSpec() {
             request.has("model") shouldBe false
         }
 
+        // PER-106 candidate (a) prototype, off by default: wiring only, not classification quality (no model here).
+        test("classify sends the Statement alone, under the backstory_classification schema, and parses the answer") {
+            val gateway = context.getBean(BackstoryClassifier::class.java)
+
+            val backstory = gateway.classify("I opened my own bakery this spring.")
+
+            backstory shouldBe true
+            val request = requests.last()
+            request["response_format"]["json_schema"]["name"].asString() shouldBe "backstory_classification"
+            request["messages"].values().map { it["role"].asString() to it["content"].asString() } shouldContainExactly
+                listOf("system" to BackstoryClassificationPrompts.build("").instruction, "user" to "I opened my own bakery this spring.")
+            request.has("model") shouldBe false
+        }
+
+        test("classify throws a dedicated exception when the response does not parse") {
+            val gateway = context.getBean(BackstoryClassifier::class.java)
+
+            shouldThrow<UnparseableBackstoryClassification> { gateway.classify(MALFORMED_STATEMENT) }
+        }
+
         test("a Recall query is embedded with the retrieval instruction") {
             val gateway = context.getBean(ModelGateway::class.java)
 
@@ -100,14 +124,23 @@ class LlamaCppModelGatewayTest : FunSpec() {
 
     companion object {
         const val STUB_REPLY = "stub reply"
+        // PER-106 candidate (a) prototype: a statement the stub server answers with an unparseable body.
+        const val MALFORMED_STATEMENT = "trigger a malformed backstory_classification response"
         private val requests = CopyOnWriteArrayList<JsonNode>()
         private val embeddingRequests = CopyOnWriteArrayList<JsonNode>()
         private val llamaServer =
             HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
                 createContext("/v1/chat/completions") { exchange ->
-                    requests.add(JsonMapper.builder().build().readTree(exchange.requestBody))
+                    val request = JsonMapper.builder().build().readTree(exchange.requestBody)
+                    requests.add(request)
+                    val content =
+                        when {
+                            !request.has("response_format") || request["response_format"]["json_schema"]["name"].asString() != "backstory_classification" -> STUB_REPLY
+                            request["messages"].values().last()["content"].asString() == MALFORMED_STATEMENT -> "not json"
+                            else -> """{\"backstory\": true}"""
+                        }
                     val reply =
-                        """{"choices":[{"message":{"role":"assistant","content":"$STUB_REPLY"}}],"timings":{"cache_n":3400,"prompt_n":12,"prompt_ms":85.5}}"""
+                        """{"choices":[{"message":{"role":"assistant","content":"$content"}}],"timings":{"cache_n":3400,"prompt_n":12,"prompt_ms":85.5}}"""
                             .toByteArray()
                     exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.sendResponseHeaders(200, reply.size.toLong())

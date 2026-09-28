@@ -2,9 +2,12 @@ package community.flock.personalassistant.adapter.outbound.inference
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import community.flock.personalassistant.application.port.outbound.UnparseableBackstoryClassification
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
+import community.flock.personalassistant.domain.extraction.BackstoryClassificationPrompt
+import community.flock.personalassistant.domain.extraction.BackstoryClassificationReply
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
 import community.flock.personalassistant.domain.model.AssistantMessage
@@ -121,6 +124,14 @@ val EXTRACTION_FORMAT =
             ),
     )
 
+// PER-106 candidate (a) prototype: one Statement, no conversation to reuse (BackstoryClassificationPrompt's own doc
+// says why), so this asks in one system instruction and one user turn rather than continuing a chat.
+val BACKSTORY_CLASSIFICATION_FORMAT =
+    ResponseFormat(
+        type = "json_schema",
+        jsonSchema = ResponseFormat.JsonSchema(name = "backstory_classification", strict = true, schema = objectOf("backstory" to boolean)),
+    )
+
 private val json = JsonMapper.builder().addModule(kotlinModule()).build()
 
 fun Message.toDto() =
@@ -149,6 +160,16 @@ fun RestClient.extraction(model: String?, prompt: ExtractionPrompt) =
         ),
     )
 
+fun RestClient.classifyBackstory(model: String?, prompt: BackstoryClassificationPrompt) =
+    chatCompletion(
+        ChatCompletionRequest(
+            model,
+            listOf(ChatMessage("system", prompt.instruction), ChatMessage("user", prompt.statement)),
+            ChatTemplateKwargs(false),
+            BACKSTORY_CLASSIFICATION_FORMAT,
+        ),
+    )
+
 fun RestClient.threadSummary(model: String?, prompt: ThreadSummaryPrompt) =
     chatCompletion(
         ChatCompletionRequest(
@@ -173,4 +194,11 @@ fun parseExtraction(content: String): ExtractionReply =
         json.readValue(content)
     } catch (e: JacksonException) {
         throw UnparseableExtraction(e)
+    }
+
+fun parseBackstoryClassification(content: String): Boolean =
+    try {
+        json.readValue<BackstoryClassificationReply>(content).backstory
+    } catch (e: JacksonException) {
+        throw UnparseableBackstoryClassification(e)
     }

@@ -19,6 +19,11 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+# PER-106 candidate (a): a prototype, off by default and unmeasured. On, the Backstory decision for each Statement
+# comes from its own grammar-constrained call instead of the main Extraction response deciding it inline.
+extraction:
+  classify-backstory-separately: false
+
 # Onboarding length (docs/spec/onboarding.md): after this many user messages or minutes, the assistant opens no new topics.
 onboarding:
   user-messages: 8

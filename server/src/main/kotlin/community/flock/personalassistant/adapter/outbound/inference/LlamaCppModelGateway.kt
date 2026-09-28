@@ -1,8 +1,10 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
+import community.flock.personalassistant.application.port.outbound.BackstoryClassifier
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
+import community.flock.personalassistant.domain.extraction.BackstoryClassificationPrompts
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
 import org.slf4j.LoggerFactory
@@ -19,7 +21,7 @@ import org.springframework.web.client.RestClient
 class LlamaCppModelGateway(
     private val properties: LlamaCppProperties,
     restClientBuilder: RestClient.Builder,
-) : ModelGateway {
+) : ModelGateway, BackstoryClassifier {
     private val restClient = restClientBuilder.clone().baseUrl(properties.baseUrl).authorized(properties.apiKey).build()
     private val embeddingClient = restClientBuilder.embeddingClient(properties.embeddingBaseUrl, properties.apiKey)
 
@@ -34,6 +36,12 @@ class LlamaCppModelGateway(
 
     override fun summarize(prompt: ThreadSummaryPrompt): String =
         restClient.threadSummary(null, prompt).body.firstContent("llama-server")
+
+    // PER-106 candidate (a) prototype: called only when extraction.classify-backstory-separately is on.
+    override fun classify(statement: String): Boolean {
+        val prompt = BackstoryClassificationPrompts.build(statement)
+        return parseBackstoryClassification(restClient.classifyBackstory(null, prompt).logTimings("backstory-classification").body.firstContent("llama-server"))
+    }
 
     // A second llama-server serves the embedding model (ADR 0017).
     override fun embedStatements(statements: List<String>): List<FloatArray> = embeddingClient.embeddings(null, statements)
