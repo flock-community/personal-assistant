@@ -47,8 +47,9 @@ class OmlxModelGateway(
     }
 
     // PER-106 candidate (a) prototype: called only when extraction.classify-backstory-separately is on.
-    override fun classify(statement: String): Boolean {
-        val response = restClient.classifyBackstory(properties.model, BackstoryClassificationPrompts.build(statement))
+    override fun classify(statement: String, temperature: Double?, topP: Double?, seed: Int?): Boolean {
+        val response =
+            restClient.classifyBackstory(properties.model, BackstoryClassificationPrompts.build(statement), temperature, topP, seed)
         checkNoWarning(response.headers)
         logUsage("backstory-classification", response)
         return parseBackstoryClassification(response.body.firstContent("oMLX"))

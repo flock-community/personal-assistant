@@ -38,9 +38,11 @@ class LlamaCppModelGateway(
         restClient.threadSummary(null, prompt).body.firstContent("llama-server")
 
     // PER-106 candidate (a) prototype: called only when extraction.classify-backstory-separately is on.
-    override fun classify(statement: String): Boolean {
+    override fun classify(statement: String, temperature: Double?, topP: Double?, seed: Int?): Boolean {
         val prompt = BackstoryClassificationPrompts.build(statement)
-        return parseBackstoryClassification(restClient.classifyBackstory(null, prompt).logTimings("backstory-classification").body.firstContent("llama-server"))
+        return parseBackstoryClassification(
+            restClient.classifyBackstory(null, prompt, temperature, topP, seed).logTimings("backstory-classification").body.firstContent("llama-server"),
+        )
     }
 
     // A second llama-server serves the embedding model (ADR 0017).

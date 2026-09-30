@@ -11,7 +11,7 @@ import io.kotest.matchers.shouldBe
 private class FakeBackstoryClassifier(private val result: (String) -> Boolean = { true }) : BackstoryClassifier {
     val calls = mutableListOf<String>()
 
-    override fun classify(statement: String): Boolean {
+    override fun classify(statement: String, temperature: Double?, topP: Double?, seed: Int?): Boolean {
         calls.add(statement)
         return result(statement)
     }
@@ -48,7 +48,7 @@ class BackstoryReclassificationTest : FunSpec({
     test("on: a classifying call that throws falls back to Extraction's own mark for that Statement, not to a crash") {
         val classifier =
             object : BackstoryClassifier {
-                override fun classify(statement: String): Boolean = error("malformed response")
+                override fun classify(statement: String, temperature: Double?, topP: Double?, seed: Int?): Boolean = error("malformed response")
             }
         val original = answer(ExtractedStatement(0, "I bike to work.", backstory = true))
 

@@ -67,6 +67,11 @@ class LlamaCppModelGatewayTest : FunSpec() {
                 listOf("system" to "framing", "user" to "one", "assistant" to "ok", "user" to "two")
             request["chat_template_kwargs"]["enable_thinking"].asBoolean() shouldBe false
             request.has("model") shouldBe false
+            // PER-109: reply never gets a decoding override -- only classify() can receive one, and only via an
+            // explicit argument no shipped call site passes.
+            request.has("temperature") shouldBe false
+            request.has("top_p") shouldBe false
+            request.has("seed") shouldBe false
         }
 
         test("a reply logs the prompt tokens llama-server processed and reused, and its prompt time") {
@@ -103,6 +108,22 @@ class LlamaCppModelGatewayTest : FunSpec() {
             request["messages"].values().map { it["role"].asString() to it["content"].asString() } shouldContainExactly
                 listOf("system" to BackstoryClassificationPrompts.build("").instruction, "user" to "I opened my own bakery this spring.")
             request.has("model") shouldBe false
+            request.has("temperature") shouldBe false
+            request.has("top_p") shouldBe false
+            request.has("seed") shouldBe false
+        }
+
+        // PER-109: the classify-only decoding override, unused by any shipped call site (BackstoryReclassification
+        // never passes it) -- exercised here only to prove the fields serialize when set and vanish when they aren't.
+        test("classify sends temperature/top_p/seed only when given an override") {
+            val gateway = context.getBean(BackstoryClassifier::class.java)
+
+            gateway.classify("I opened my own bakery this spring.", temperature = 0.0, topP = 0.1, seed = 42)
+
+            val request = requests.last()
+            request["temperature"].asDouble() shouldBe 0.0
+            request["top_p"].asDouble() shouldBe 0.1
+            request["seed"].asInt() shouldBe 42
         }
 
         test("classify throws a dedicated exception when the response does not parse") {

@@ -240,7 +240,9 @@ tasks.register<Test>("replay") {
 // reply, no Extraction, no Session -- a cheap measurement of the per-Statement classifying call in isolation.
 // Appends one row per full run to src/eval/backstory-classifier-results.md. Not part of 'check'.
 tasks.register<Test>("evalBackstoryClassifier") {
-    description = "Runs the Backstory classifier evaluation. -PbackstoryClassifier.runs=N, -PbackstoryClassifier.case=<name or source part>."
+    description =
+        "Runs the Backstory classifier evaluation. -PbackstoryClassifier.runs=N, -PbackstoryClassifier.case=<name or source part>, " +
+            "-PbackstoryClassifier.temperature=0/-PbackstoryClassifier.topP=N/-PbackstoryClassifier.seed=N (PER-109 decoding measurement only)."
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath
@@ -252,6 +254,10 @@ tasks.register<Test>("evalBackstoryClassifier") {
     systemProperty("backstoryClassifier.runs", providers.gradleProperty("backstoryClassifier.runs").getOrElse("1"))
     systemProperty("backstoryClassifier.case", providers.gradleProperty("backstoryClassifier.case").getOrElse(""))
     systemProperty("backstoryClassifier.history", file("src/eval/backstory-classifier-results.md").absolutePath)
+    // PER-109: unset (empty) by default, so the classify call sends no decoding override unless explicitly passed.
+    systemProperty("backstoryClassifier.temperature", providers.gradleProperty("backstoryClassifier.temperature").getOrElse(""))
+    systemProperty("backstoryClassifier.topP", providers.gradleProperty("backstoryClassifier.topP").getOrElse(""))
+    systemProperty("backstoryClassifier.seed", providers.gradleProperty("backstoryClassifier.seed").getOrElse(""))
     val linux2 = osName.contains("linux")
     systemProperty("inference.engine", if (linux2) "llama-cpp" else "omlx")
     if (!linux2) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }

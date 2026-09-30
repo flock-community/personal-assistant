@@ -26,6 +26,11 @@ data class ChatCompletionRequest(
     val messages: List<ChatMessage>,
     @param:JsonProperty("chat_template_kwargs") val chatTemplateKwargs: ChatTemplateKwargs,
     @param:JsonInclude(JsonInclude.Include.NON_NULL) @param:JsonProperty("response_format") val responseFormat: ResponseFormat? = null,
+    // PER-109 measurement only: unset on every path except a harness-driven classify() override (BackstoryClassifierEvaluation).
+    // Omitted from the body when null, so every other call keeps sending the byte-identical request it sends today.
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) val temperature: Double? = null,
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) @param:JsonProperty("top_p") val topP: Double? = null,
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) val seed: Int? = null,
 )
 
 data class ChatTemplateKwargs(
@@ -160,15 +165,24 @@ fun RestClient.extraction(model: String?, prompt: ExtractionPrompt) =
         ),
     )
 
-fun RestClient.classifyBackstory(model: String?, prompt: BackstoryClassificationPrompt) =
-    chatCompletion(
-        ChatCompletionRequest(
-            model,
-            listOf(ChatMessage("system", prompt.instruction), ChatMessage("user", prompt.statement)),
-            ChatTemplateKwargs(false),
-            BACKSTORY_CLASSIFICATION_FORMAT,
-        ),
-    )
+// temperature/topP/seed: PER-109 measurement only (BackstoryClassifierEvaluation), null on the shipped classify path.
+fun RestClient.classifyBackstory(
+    model: String?,
+    prompt: BackstoryClassificationPrompt,
+    temperature: Double? = null,
+    topP: Double? = null,
+    seed: Int? = null,
+) = chatCompletion(
+    ChatCompletionRequest(
+        model,
+        listOf(ChatMessage("system", prompt.instruction), ChatMessage("user", prompt.statement)),
+        ChatTemplateKwargs(false),
+        BACKSTORY_CLASSIFICATION_FORMAT,
+        temperature,
+        topP,
+        seed,
+    ),
+)
 
 fun RestClient.threadSummary(model: String?, prompt: ThreadSummaryPrompt) =
     chatCompletion(

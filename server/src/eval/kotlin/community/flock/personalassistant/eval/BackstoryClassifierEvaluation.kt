@@ -32,6 +32,18 @@ private data class Trial(val case: ClassifierCase, val got: Boolean) {
 }
 
 /**
+ * PER-109: decoding overrides for the classify() call only, sourced from `-PbackstoryClassifier.temperature=0` etc.
+ * (see build.gradle.kts's evalBackstoryClassifier task). Unset by default, so a plain `evalBackstoryClassifier` run
+ * sends none of these and exercises the shipped classify path unchanged.
+ */
+private fun decodingOverride() =
+    Triple(
+        System.getProperty("backstoryClassifier.temperature")?.takeIf { it.isNotBlank() }?.toDouble(),
+        System.getProperty("backstoryClassifier.topP")?.takeIf { it.isNotBlank() }?.toDouble(),
+        System.getProperty("backstoryClassifier.seed")?.takeIf { it.isNotBlank() }?.toInt(),
+    )
+
+/**
  * A rate with its 95% Wilson score interval (PER-106 comment c229228d's own formula), reported instead of a raw
  * k/n count.
  */
@@ -71,13 +83,14 @@ class BackstoryClassifierEvaluation : FunSpec() {
         test("backstory classifier evaluation") {
             val runs = System.getProperty("backstoryClassifier.runs", "1").toInt()
             val only = System.getProperty("backstoryClassifier.case")?.takeIf { it.isNotBlank() }
+            val (temperature, topP, seed) = decodingOverride()
             val cases =
                 JsonMapper.builder().addModule(kotlinModule()).build()
                     .readValue<List<ClassifierCase>>(checkNotNull(javaClass.classLoader.getResourceAsStream("backstory-classifier-cases.json")))
                     .filterNot { it.arguable }
                     .filter { only == null || it.statement.contains(only, ignoreCase = true) || it.source.contains(only, ignoreCase = true) }
 
-            val trials = cases.flatMap { case -> List(runs) { Trial(case, classifier.classify(case.statement)) } }
+            val trials = cases.flatMap { case -> List(runs) { Trial(case, classifier.classify(case.statement, temperature, topP, seed)) } }
             val report = render(trials, runs)
             println(report)
             File("build/reports/eval/backstory-classifier.md").apply { parentFile.mkdirs() }.writeText(report)
@@ -106,6 +119,7 @@ class BackstoryClassifierEvaluation : FunSpec() {
                     .filterNot { it.arguable }
                     .filter { !it.backstory }
             check(pool.isNotEmpty())
+            val (temperature, topP, seed) = decodingOverride()
 
             data class Step(val trial: Int, val statement: String, val correct: Boolean, val increment: Double, val cumulative: Double)
 
@@ -114,7 +128,7 @@ class BackstoryClassifierEvaluation : FunSpec() {
             var verdict = "INCONCLUSIVE at the $maxTrials-trial cap (S=%.4f, neither boundary crossed) -- escalate to the full acceptance test".format(cumulative)
             for (trial in 1..maxTrials) {
                 val case = pool[(trial - 1) % pool.size]
-                val correct = !classifier.classify(case.statement)
+                val correct = !classifier.classify(case.statement, temperature, topP, seed)
                 val increment = if (correct) passIncrement else failIncrement
                 cumulative += increment
                 steps += Step(trial, case.statement, correct, increment, cumulative)
