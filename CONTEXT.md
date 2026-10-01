@@ -48,7 +48,7 @@ _Avoid_: Summary, paraphrase, rendering, description
 
 ### The model of the user
 
-Eight parts, split by lifetime. Durable: Backstory, Preferences, Relations, Patterns, Lexicon. Ephemeral: Threads, Priorities, Commitments.
+Seven parts, split by lifetime. Durable: Backstory, Preferences, Relations, Lexicon. Ephemeral: Threads, Priorities, Commitments.
 
 **Fact**:
 One thing the assistant holds, carrying its Statement, its Subject, its Provenance and the interval over which it is true.
@@ -58,7 +58,7 @@ The durable Facts about the user's life that matter in any Session, whatever the
 _Avoid_: Profile, biography, user summary, core memory
 
 **Preference**:
-A durable Fact about how the user wants the assistant to work with them: the language they usually speak, what to call them and the assistant, how hard to push back, how long replies are. Backstory is what is true about the user; a Preference is how they want to be treated.
+A durable Fact about how the user wants the assistant to work with them: the language they usually speak, what to call them and the assistant, how hard to push back, how long replies are. Backstory is what is true about the user; a Preference is how they want to be treated. When a Fact reads as both, such as the language they usually speak or their name, it is filed as a Preference, never Backstory.
 _Avoid_: Setting, option, persona
 
 **Subject**:
