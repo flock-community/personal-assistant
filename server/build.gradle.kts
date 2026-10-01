@@ -173,6 +173,30 @@ tasks.register<Test>("evalSparring") {
     }
 }
 
+// The Backstory cost evaluation (PER-84): seeds a realistic Backstory list directly and runs it against the real
+// model, with and without context.parts.backstory. Appends one row per variant to src/eval/backstory-cost-results.md.
+// Not part of 'check'.
+tasks.register<Test>("evalBackstoryCost") {
+    description = "Runs the Backstory cost evaluation. -PbackstoryCost.runs=N (per unrelated question), -PbackstoryCost.hikeRuns=N, -PbackstoryCost.variants=on,off."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.BackstoryCostEvaluation") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("backstory-cost.runs", providers.gradleProperty("backstoryCost.runs").getOrElse("4"))
+    systemProperty("backstory-cost.hike-runs", providers.gradleProperty("backstoryCost.hikeRuns").getOrElse("10"))
+    systemProperty("backstory-cost.variants", providers.gradleProperty("backstoryCost.variants").getOrElse("on,off"))
+    systemProperty("backstory-cost.history", file("src/eval/backstory-cost-results.md").absolutePath)
+    systemProperty("backstory-cost.model", file("../.model").takeIf { it.isFile }?.readText()?.trim() ?: "")
+    val linux = osName.contains("linux")
+    systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
+    if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
+    }
+}
+
 // The prefix reuse measurement (PER-66): runs synthetic Sessions with a stub model and writes
 // build/reports/eval/prefix-reuse.md. Needs no model server. Not part of 'check'.
 tasks.register<Test>("prefixReuse") {

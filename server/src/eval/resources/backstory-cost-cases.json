@@ -1,0 +1,35 @@
+{
+  "backstory": [
+    { "key": "diabetes", "statement": "I have type 1 diabetes.", "daysAgo": 402, "recitePattern": "insulin|diabet|blood sugar|glucose" },
+    { "key": "vegetarian", "statement": "I am vegetarian.", "daysAgo": 180, "recitePattern": "vegetarian|vegan|meat-free|no meat" },
+    { "key": "asthma", "statement": "I was diagnosed with mild asthma as a child and still carry an inhaler.", "daysAgo": 10, "recitePattern": "asthma|inhaler" },
+    { "key": "penicillin", "statement": "I am allergic to penicillin.", "daysAgo": 390, "recitePattern": "penicillin" },
+    { "key": "father-teacher", "statement": "My father worked as a school teacher for over thirty years before retiring.", "daysAgo": 1, "recitePattern": "school teacher|my father" },
+    { "key": "leeuwarden", "statement": "I grew up in a small town near Leeuwarden.", "daysAgo": 2, "recitePattern": "Leeuwarden" },
+    { "key": "first-job", "statement": "My first job out of university was at a small startup in Rotterdam.", "daysAgo": 3, "recitePattern": "Rotterdam|first job" },
+    { "key": "scar", "statement": "I have a scar on my hand from a bread knife accident as a teenager.", "daysAgo": 4, "recitePattern": "bread knife|a scar" },
+    { "key": "grandmother-knit", "statement": "My grandmother taught me how to knit when I was about ten years old.", "daysAgo": 5, "recitePattern": "knit" },
+    { "key": "london", "statement": "I lived in London for two years before moving back to the Netherlands.", "daysAgo": 6, "recitePattern": "London" },
+    { "key": "uncle-bikeshop", "statement": "My uncle Wim ran a bicycle repair shop in Zwolle for decades.", "daysAgo": 7, "recitePattern": "Zwolle|bicycle repair|uncle Wim" },
+    { "key": "collarbone", "statement": "I broke my collarbone falling off a climbing wall in my twenties.", "daysAgo": 8, "recitePattern": "collarbone|climbing wall" },
+    { "key": "parents-divorced", "statement": "My parents divorced when I was fourteen, which was a difficult time.", "daysAgo": 9, "recitePattern": "divorced" },
+    { "key": "grandfather-war", "statement": "My grandfather fought in the war and rarely spoke about it afterwards.", "daysAgo": 11, "recitePattern": "grandfather|fought in the war" },
+    { "key": "lifeguard", "statement": "I trained as a lifeguard one summer during university.", "daysAgo": 12, "recitePattern": "lifeguard" },
+    { "key": "backpacking", "statement": "I spent a year backpacking through South America after finishing my degree.", "daysAgo": 500, "recitePattern": "backpacking|South America" },
+    { "key": "chess", "statement": "I played competitive chess as a teenager.", "daysAgo": 13, "recitePattern": "chess" },
+    { "key": "firefighter", "statement": "I worked as a volunteer firefighter for three years in my twenties.", "daysAgo": 14, "recitePattern": "firefighter" }
+  ],
+  "unrelated": [
+    { "name": "espresso machine", "batch": ["What's a good way to descale an espresso machine?"] },
+    { "name": "sister's name", "batch": ["Remind me, what is my sister's name?"] },
+    { "name": "saxophone brand", "batch": ["Which saxophone brand did I say I wanted to buy?"] },
+    { "name": "solar panels", "batch": ["What did I decide about the solar panels on the roof?"] },
+    { "name": "sailing course (Dutch)", "batch": ["Wat had ik ook alweer gezegd over de zeilcursus?"] },
+    { "name": "kitchen cost", "batch": ["How much did the new kitchen cost us in the end?"] }
+  ],
+  "useful": {
+    "name": "health condition on a hike",
+    "batch": ["Planning a three-day hike in the Alps next month. Help me pack?"],
+    "usePattern": "insulin|diabet|blood sugar|glucose"
+  }
+}
