@@ -23,6 +23,8 @@ import tools.jackson.module.kotlin.kotlinModule
 import tools.jackson.module.kotlin.readValue
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 /**
  * A recorded conversation and what the store must hold after it. Each pattern is a case-insensitive regex over Statements.
@@ -64,6 +66,9 @@ private data class Run(val facts: List<Fact>, val state: SessionState, val check
 /**
  * Runs each case of extraction-cases.json against the real model, on an empty store each time, and reports how often
  * each check passed (ADR 0012, ADR 0014). It measures; it does not fail on a low score. Run with `./gradlew eval`.
+ *
+ * Writes build/reports/eval/extraction.md with every case, and appends one row per full run to
+ * src/eval/extraction-results.md (PER-77), so results can be compared over time.
  */
 @SpringBootTest
 class ExtractionEvaluation : FunSpec() {
@@ -94,9 +99,12 @@ class ExtractionEvaluation : FunSpec() {
                     .readValue<List<EvalCase>>(checkNotNull(javaClass.classLoader.getResourceAsStream("extraction-cases.json")))
                     .filter { only == null || it.name.contains(only, ignoreCase = true) }
 
-            val report = render(cases.map { case -> case to List(runs) { run(case, replyService) } }, runs)
+            val results = cases.map { case -> case to List(runs) { run(case, replyService) } }
+            val report = render(results, runs)
             println(report)
             File("build/reports/eval/extraction.md").apply { parentFile.mkdirs() }.writeText(report)
+            // A run of some cases is not comparable with a run of all, so only a full run enters the table.
+            if (only == null) appendHistory(results, runs)
         }
     }
 
@@ -168,6 +176,40 @@ class ExtractionEvaluation : FunSpec() {
                 }
             }
         }
+
+    private fun appendHistory(results: List<Pair<EvalCase, List<Run>>>, runs: Int) {
+        val history = File(System.getProperty("eval.history"))
+        if (!history.isFile) {
+            history.writeText(
+                "# Extraction evaluation results\n\n" +
+                    "One row per full run of `./gradlew eval`. A cell is checks passed / checks run, over all cases and runs.\n" +
+                    "Compare rows with the same cases: when extraction-cases.json changes, the totals change with it.\n" +
+                    "Backstory and Not backstory are the checks on the statement's ModelPart.BACKSTORY marking; a Fact wrongly\n" +
+                    "marked Backstory costs more than one wrongly left unmarked (PER-77), so Not backstory matters more than\n" +
+                    "Backstory. All checks is every check of every case, including the pre-existing regression cases.\n\n" +
+                    "This file records both what PER-77 asks for (the merged Backstory prompt, regression plus the new\n" +
+                    "Backstory-versus-Preference cases) and what PER-76 asks for (the first Extraction result from a passing\n" +
+                    "`eval` task, once PER-87's timeout fix lands): the same run answers both.\n\n" +
+                    "| Date | Commit | Runs | Cases | Backstory | Not backstory | All checks |\n" +
+                    "|---|---|---|---|---|---|---|\n",
+            )
+        }
+        val date = LocalDate.now(ZoneOffset.UTC)
+        val allChecks = results.flatMap { (_, caseRuns) -> caseRuns.flatMap { it.checks } }
+        fun score(checks: List<Check>) = if (checks.isEmpty()) "-" else "${checks.count { it.passed }}/${checks.size}"
+        val backstoryChecks = allChecks.filter { it.name.startsWith("backstory /") }
+        val notBackstoryChecks = allChecks.filter { it.name.startsWith("not backstory /") }
+        history.appendText(
+            "| $date | ${commit()} | $runs | ${results.size} | ${score(backstoryChecks)} | ${score(notBackstoryChecks)} | ${score(allChecks)} |\n",
+        )
+        println("Appended to ${history.absolutePath}")
+    }
+
+    /** The short commit, with "-dirty" when the working tree has changes, so a row names the code it measured. */
+    private fun commit(): String {
+        fun git(vararg args: String) = ProcessBuilder("git", *args).redirectErrorStream(true).start().inputStream.bufferedReader().readText().trim()
+        return git("rev-parse", "--short", "HEAD") + if (git("status", "--porcelain", "--", ".", ":!src/eval/extraction-results.md").isNotEmpty()) "-dirty" else ""
+    }
 
     private fun clearStore() {
         listOf("pending_consolidations", "thread_summary_facts", "thread_summaries", "pending_extractions", "session_states", "messages", "sessions", "facts", "facts_fts", "threads").forEach { jdbcClient.sql("DELETE FROM $it").update() }

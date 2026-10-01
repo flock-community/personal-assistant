@@ -118,7 +118,8 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     }
 }
 
-// The extraction evaluation (ADR 0012, ADR 0014): runs recorded conversations against the real model. Not part of 'check'.
+// The extraction evaluation (ADR 0012, ADR 0014): runs recorded conversations against the real model. Appends one row
+// per full run to src/eval/extraction-results.md (PER-77). Not part of 'check'.
 val eval: SourceSet by sourceSets.creating {
     compileClasspath += sourceSets.main.get().output
     runtimeClasspath += sourceSets.main.get().output
@@ -143,6 +144,7 @@ tasks.register<Test>("eval") {
     systemProperty("personal-assistant.db-path", evalDbFile.absolutePath)
     systemProperty("eval.runs", providers.gradleProperty("eval.runs").getOrElse("5"))
     systemProperty("eval.case", providers.gradleProperty("eval.case").getOrElse(""))
+    systemProperty("eval.history", file("src/eval/extraction-results.md").absolutePath)
     file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
     doFirst {
         if (!file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")

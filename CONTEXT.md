@@ -54,7 +54,7 @@ Eight parts, split by lifetime. Durable: Backstory, Preferences, Relations, Patt
 One thing the assistant holds, carrying its Statement, its Subject, its Provenance and the interval over which it is true.
 
 **Backstory**:
-The durable Facts about the user's life that matter in any Session, whatever the Thread: work, where and with whom they live, health, history. What a friend of years would know without asking. It is present in every turn, where an ordinary Fact enters only when Recall finds it.
+The durable Facts about the user's life that matter in any Session, whatever the Thread: work, where and with whom they live, family, health, history. What a friend of years would know without asking. A Fact whose Subject is a Relation is not Backstory; the user's relation to that person is. It is present in every turn, where an ordinary Fact enters only when Recall finds it.
 _Avoid_: Profile, biography, user summary, core memory
 
 **Preference**:
