@@ -113,8 +113,9 @@ and may need its own evaluation.
 ## Presentation
 
 The model sees neutral records: `2026-08-14 · asserted · <Statement>`. Only currently valid Facts, no confidence score,
-no "you concluded". Suppressed Facts never enter. The reply names a recalled Fact once in a Session, with its date, the
-first time it enters part 4, so the user can correct it.
+no "you concluded". Suppressed Facts never enter. The reply uses a recalled Fact without saying where it came from,
+and names its date only if the user asks how it knows. The client shows every recalled Fact beside the reply with its
+date, whether or not the reply names it, so the user can still correct it (ADR 0015 amendment, PER-102).
 
 ## Session state
 
