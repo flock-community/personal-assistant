@@ -20,6 +20,7 @@ import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.string.shouldContain
 import org.slf4j.LoggerFactory
 import org.springframework.boot.builder.SpringApplicationBuilder
 import tools.jackson.databind.JsonNode
@@ -58,10 +59,28 @@ class CapCutLoggingTest : FunSpec() {
 
             logged.filter { it.contains("context cap cut") }.shouldBeEmpty()
         }
+
+        test("a turn window drop logs how many turns left part 5") {
+            // 16 history turns of 858 tokens each (production budget): the oldest 8 (a dropBlock) no longer fit
+            // the ~8,998-token part 5 window, so turnWindow drops them and keeps the newest 8 (the minTurns floor).
+            val logged = replyWithLogging(backstoryFacts = 0, history = List(16) { "word ".repeat(600) })
+
+            logged.single { it.startsWith("contacting model") } shouldContain "droppedTurns=8"
+        }
+
+        test("no turn window drop logs droppedTurns=0") {
+            val logged = replyWithLogging(backstoryFacts = 0)
+
+            logged.single { it.startsWith("contacting model") } shouldContain "droppedTurns=0"
+        }
     }
 
-    /** Runs one reply against a fresh store with [backstoryFacts] short Backstory Facts, and returns the ReplyService debug lines logged during it, with the Session id replaced by a fixed placeholder. */
-    private fun replyWithLogging(vararg args: String, backstoryFacts: Int): List<String> {
+    /**
+     * Runs one reply against a fresh store with [backstoryFacts] short Backstory Facts and [history] earlier user
+     * turns, and returns the ReplyService debug lines logged during it, with the Session id replaced by a fixed
+     * placeholder.
+     */
+    private fun replyWithLogging(vararg args: String, backstoryFacts: Int, history: List<String> = emptyList()): List<String> {
         val db = Files.createTempDirectory("cap-cut-logging").resolve("personal-assistant.sqlite")
         SpringApplicationBuilder(Application::class.java).run(
             "--server.port=0",
@@ -88,7 +107,10 @@ class CapCutLoggingTest : FunSpec() {
             }
             val sessions = app.getBean(SessionRepository::class.java)
             val sessionId = sessions.open(Session(SessionId.mint(), Instant.parse("2026-09-20T08:00:00Z"), null, emptyList()))
-            val batch = sessions.append(sessionId, listOf(UserMessage(MessageId.mint(), Instant.parse("2026-09-20T08:00:00Z"), "Hello")))
+            history.forEachIndexed { index, text ->
+                sessions.append(sessionId, listOf(UserMessage(MessageId.mint(), Instant.parse("2026-09-20T08:00:00Z").plusSeconds(index.toLong()), text)))
+            }
+            val batch = sessions.append(sessionId, listOf(UserMessage(MessageId.mint(), Instant.parse("2026-09-20T09:00:00Z"), "Hello")))
 
             val logged = ListAppender<ILoggingEvent>().apply { start() }
             (LoggerFactory.getLogger(ReplyService::class.java) as Logger).addAppender(logged)
