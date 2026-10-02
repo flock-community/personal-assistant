@@ -134,6 +134,8 @@ class ReplyService(
         val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
         val readBack = readBack(session, history)
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens, readBack)
+        val keptTurnIds = verbatimTurns.map { it.id }.toSet()
+        val droppedTurns = history.count { it.id !in keptTurnIds }
         val preferences = facts.findCurrentPreferences()
         val backstory = currentBackstory()
         val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
@@ -142,12 +144,13 @@ class ReplyService(
         val context = assemble(session, history, state, readBack, batch, preferences, backstory, lexicon, recalled, clock.instant())
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
-            "contacting model session={} answers={} turns={} recalled={} systemTokens={}",
+            "contacting model session={} answers={} turns={} recalled={} systemTokens={} droppedTurns={}",
             sessionId.value,
             batch.map { it.id.value },
             context.messages.size,
             recalled.size,
             tokens.count(context.system),
+            droppedTurns,
         )
         val started = Instant.now()
         val text = model.reply(context)
