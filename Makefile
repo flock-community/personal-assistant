@@ -79,8 +79,9 @@ EMBED_PORT    ?= 8001
 
 # llama-server tuning for the desktop: RTX 4070 12 GB, Ryzen 7 7800X3D (8 cores), 32 GB RAM.
 # ponytail: every expert layer on the CPU is safe on 12 GB; lower LLAMA_N_CPU_MOE until VRAM is full for speed.
-# Measured on the 4070: 28 fills 10.4 GB and writes 62 tok/s instead of 48; 24 does not load.
-CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M := 28
+# Measured on the 4070 next to the embedding server and ~2.3 GB of desktop apps: 32 fills 11.5 GB; 30 does not load.
+# Alone on the GPU, 28 filled 10.4 GB and wrote 62 tok/s instead of 48.
+CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M := 32
 LLAMA_N_CPU_MOE ?= $(or $(CPU_MOE_$(MODEL)),99)
 LLAMA_CTX       ?= 32768
 LLAMA_KV_TYPE   ?= q8_0
@@ -227,7 +228,7 @@ else
 	@trap 'kill $$(jobs -p) 2>/dev/null' EXIT; \
 	$(LLAMA_SERVER) -m "$(MODEL_DIR)/$(EMBED_MODEL)/$(EMBED_FILE)" \
 		--host 127.0.0.1 --port $(EMBED_PORT) \
-		--embedding --pooling last -ngl 99 -c 8192 -b 8192 -ub 8192 & \
+		--embedding --pooling last -ngl 99 -fa on -c 2048 -b 2048 -ub 2048 & \
 	gguf=$$({ find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
 	[ -n "$$gguf" ] || gguf="$(call cached_gguf,$(MODEL))"; \
 	[ -n "$$gguf" ] || { echo "no .gguf in $(MODEL_PATH) or the HF cache -- run 'make forget-model' to pick again."; exit 1; }; \
@@ -252,7 +253,7 @@ dev: choose vec client/node_modules ## Run the model server, the backend (:8080)
 	(make serve) & \
 	(cd server && ./gradlew bootRun) & \
 	(cd client && npm run dev) & \
-	wait
+	wait -n
 
 # Serves the model when nothing answers on MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab
 # line `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Commit the appended rows.
