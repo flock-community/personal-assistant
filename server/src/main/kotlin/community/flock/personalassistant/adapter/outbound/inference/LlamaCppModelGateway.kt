@@ -1,6 +1,7 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
@@ -29,6 +30,11 @@ class LlamaCppModelGateway(
     override fun reply(context: Context): String =
         restClient.chatCompletion(null, context, properties.enableThinking).logTimings("reply").body.firstContent("llama-server")
 
+    override fun streamReply(context: Context, onDelta: (String) -> Unit): StreamedReply =
+        restClient.streamingChatCompletion(null, context, properties.enableThinking, "llama-server", onDelta)
+            .also { logTimings("reply", it.timings) }
+            .toReply()
+
     override fun extract(prompt: ExtractionPrompt): ExtractionReply =
         parseExtraction(restClient.extraction(null, prompt).logTimings("extraction").body.firstContent("llama-server"))
 
@@ -41,9 +47,9 @@ class LlamaCppModelGateway(
     override fun embedQuery(query: String): FloatArray = embeddingClient.embeddings(null, listOf(recallQueryInput(query))).single()
 
     // Threat model, logging requirement 1: counts and timings only.
-    private fun ResponseEntity<ChatCompletionResponse>.logTimings(call: String) =
-        apply {
-            val timings = body?.timings
-            log.debug("llama-server prompt call={} processedTokens={} reusedTokens={} promptMs={}", call, timings?.promptN, timings?.cacheN, timings?.promptMs)
-        }
+    // A streamed reply carries the same timings in its last event.
+    private fun ResponseEntity<ChatCompletionResponse>.logTimings(call: String) = apply { logTimings(call, body?.timings) }
+
+    private fun logTimings(call: String, timings: ChatCompletionResponse.Timings?) =
+        log.debug("llama-server prompt call={} processedTokens={} reusedTokens={} promptMs={}", call, timings?.promptN, timings?.cacheN, timings?.promptMs)
 }

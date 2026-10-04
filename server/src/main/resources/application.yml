@@ -79,3 +79,11 @@ context:
     recalled: true
     session-state: true
     thread-summaries: true
+
+# The reply stream (docs/spec/streaming.md): the origins whose pages may open the WebSocket. The dev server and `vite
+# preview` on this machine, and the tailnet name `tailscale serve` fronts them with.
+streaming:
+  allowed-origins:
+    - http://localhost:[*]
+    - http://127.0.0.1:[*]
+    - https://*.ts.net

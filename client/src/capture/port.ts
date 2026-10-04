@@ -75,6 +75,29 @@ export interface AuditPage {
   markdown: string;
 }
 
+/** The meters of one reply (docs/spec/streaming.md). */
+export interface ReplyStats {
+  /** The model input: the backend's estimate until the model reports its own count at "done". */
+  promptTokens: number;
+  completionTokens: number;
+  /** The context window Context Assembly fills. */
+  window: number;
+  /** Counted from the first token: a cold model loading does not count against the speed. */
+  tokensPerSecond: number;
+}
+
+/**
+ * One event of a reply the model is writing. "snapshot": the reply so far, on (re)connecting mid-reply. "delta": the
+ * next piece, to append. "done": the stored reply, whole. "failed": the reply failed and what streamed of it is void.
+ */
+export interface ReplyUpdate {
+  kind: "snapshot" | "delta" | "done" | "failed";
+  /** The user messages the reply answers. */
+  answers: MessageId[];
+  text: string;
+  stats: ReplyStats;
+}
+
 /**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are

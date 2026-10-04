@@ -2,6 +2,7 @@ package community.flock.personalassistant.adapter.outbound.inference
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
@@ -10,10 +11,13 @@ import community.flock.personalassistant.domain.extraction.ExtractionReply
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.UserMessage
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.toEntity
 import tools.jackson.core.JacksonException
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.kotlinModule
 import tools.jackson.module.kotlin.readValue
@@ -23,6 +27,13 @@ data class ChatCompletionRequest(
     val messages: List<ChatMessage>,
     @param:JsonProperty("chat_template_kwargs") val chatTemplateKwargs: ChatTemplateKwargs,
     @param:JsonInclude(JsonInclude.Include.NON_NULL) @param:JsonProperty("response_format") val responseFormat: ResponseFormat? = null,
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) val stream: Boolean? = null,
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) @param:JsonProperty("stream_options") val streamOptions: StreamOptions? = null,
+)
+
+// include_usage: the last event carries the token counts the meters show (docs/spec/streaming.md).
+data class StreamOptions(
+    @param:JsonProperty("include_usage") val includeUsage: Boolean,
 )
 
 data class ChatTemplateKwargs(
@@ -53,9 +64,10 @@ data class ChatCompletionResponse(
     data class Choice(val message: ChatMessage)
 
     data class Usage(
-        @param:JsonProperty("prompt_tokens") val promptTokens: Int?,
-        @param:JsonProperty("prompt_tokens_details") val promptTokensDetails: PromptTokensDetails?,
-        @param:JsonProperty("total_time") val totalTime: Double?,
+        @param:JsonProperty("prompt_tokens") val promptTokens: Int? = null,
+        @param:JsonProperty("prompt_tokens_details") val promptTokensDetails: PromptTokensDetails? = null,
+        @param:JsonProperty("total_time") val totalTime: Double? = null,
+        @param:JsonProperty("completion_tokens") val completionTokens: Int? = null,
     )
 
     data class PromptTokensDetails(
@@ -68,6 +80,24 @@ data class ChatCompletionResponse(
         @param:JsonProperty("cache_n") val cacheN: Int?,
         @param:JsonProperty("prompt_ms") val promptMs: Double?,
     )
+}
+
+/**
+ * One server-sent event of a streamed completion. The last events carry [usage] (the usage-only one has no choices)
+ * and, from llama-server, [timings]: the same fields as a whole response.
+ */
+data class ChatCompletionChunk(
+    val choices: List<Choice> = emptyList(),
+    val usage: ChatCompletionResponse.Usage? = null,
+    val timings: ChatCompletionResponse.Timings? = null,
+    val error: Any? = null,
+) {
+    data class Choice(
+        val delta: Delta? = null,
+        @param:JsonProperty("finish_reason") val finishReason: String? = null,
+    )
+
+    data class Delta(val content: String? = null)
 }
 
 private fun objectOf(vararg properties: Pair<String, Any>) =
@@ -123,6 +153,10 @@ val EXTRACTION_FORMAT =
 
 private val json = JsonMapper.builder().addModule(kotlinModule()).build()
 
+// The server's own responses carry fields this client does not read. Extraction output stays strict: it must match its
+// schema or it is unparseable.
+private val serverJson = json.rebuild().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build()
+
 fun Message.toDto() =
     ChatMessage(
         role =
@@ -137,6 +171,73 @@ private fun Context.toDtos() = listOf(ChatMessage("system", system)) + messages.
 
 fun RestClient.chatCompletion(model: String?, context: Context, enableThinking: Boolean) =
     chatCompletion(ChatCompletionRequest(model, context.toDtos(), ChatTemplateKwargs(enableThinking)))
+
+/** A streamed completion: its text, and the counts the last events reported, as a whole response has them. */
+data class StreamedCompletion(
+    val text: String,
+    val usage: ChatCompletionResponse.Usage?,
+    val timings: ChatCompletionResponse.Timings?,
+) {
+    fun toReply() = StreamedReply(text, usage?.promptTokens, usage?.completionTokens)
+}
+
+/**
+ * The reply as a stream of server-sent events (docs/spec/streaming.md). [onDelta] gets each piece of content in order;
+ * [checkHeaders] sees the response headers before the first. A server that ignores `stream` and answers with one JSON
+ * body gives one piece.
+ */
+fun RestClient.streamingChatCompletion(
+    model: String?,
+    context: Context,
+    enableThinking: Boolean,
+    server: String,
+    onDelta: (String) -> Unit,
+    checkHeaders: (HttpHeaders) -> Unit = {},
+): StreamedCompletion =
+    checkNotNull(
+        post()
+            .uri("/v1/chat/completions")
+            .body(ChatCompletionRequest(model, context.toDtos(), ChatTemplateKwargs(enableThinking), stream = true, streamOptions = StreamOptions(true)))
+            .exchange { _, response ->
+                // Threat model, logging requirement 1: the status only, a body can carry model output.
+                check(response.statusCode.is2xxSuccessful) { "$server replied ${response.statusCode.value()}" }
+                checkHeaders(response.headers)
+                val body = response.body.bufferedReader(Charsets.UTF_8)
+                if (response.headers.contentType?.isCompatibleWith(MediaType.TEXT_EVENT_STREAM) != true) {
+                    val whole = serverJson.readValue<ChatCompletionResponse>(body)
+                    return@exchange StreamedCompletion(whole.firstContent(server).also(onDelta), whole.usage, whole.timings)
+                }
+                val text = StringBuilder()
+                var usage: ChatCompletionResponse.Usage? = null
+                var timings: ChatCompletionResponse.Timings? = null
+                var finished = false
+                body.useLines { lines ->
+                    for (line in lines) {
+                        if (!line.startsWith("data:")) continue
+                        val data = line.removePrefix("data:").trim()
+                        if (data.isEmpty()) continue
+                        if (data == "[DONE]") {
+                            finished = true
+                            continue
+                        }
+                        val chunk = serverJson.readValue<ChatCompletionChunk>(data)
+                        // Threat model, logging requirement 1: not the error itself, it can quote the prompt.
+                        check(chunk.error == null) { "$server sent an error event mid-stream" }
+                        chunk.usage?.let { usage = it }
+                        chunk.timings?.let { timings = it }
+                        val choice = chunk.choices.firstOrNull() ?: continue
+                        if (choice.finishReason != null) finished = true
+                        choice.delta?.content?.takeIf { it.isNotEmpty() }?.let { piece ->
+                            text.append(piece)
+                            onDelta(piece)
+                        }
+                    }
+                }
+                // A stream cut off before its end is a failed reply, not a short one: it is not stored.
+                check(finished) { "$server ended the stream before the reply was finished" }
+                StreamedCompletion(text.toString(), usage, timings)
+            },
+    )
 
 fun RestClient.extraction(model: String?, prompt: ExtractionPrompt) =
     chatCompletion(

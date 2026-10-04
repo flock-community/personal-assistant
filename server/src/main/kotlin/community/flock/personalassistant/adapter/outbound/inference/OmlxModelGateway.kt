@@ -1,6 +1,7 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
@@ -9,7 +10,6 @@ import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.http.HttpHeaders
-import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
 
@@ -27,14 +27,19 @@ class OmlxModelGateway(
     override fun reply(context: Context): String {
         val response = restClient.chatCompletion(properties.model, context, properties.enableThinking)
         checkNoWarning(response.headers)
-        logUsage("reply", response)
+        logUsage("reply", response.body?.usage)
         return response.body.firstContent("oMLX")
     }
+
+    override fun streamReply(context: Context, onDelta: (String) -> Unit): StreamedReply =
+        restClient.streamingChatCompletion(properties.model, context, properties.enableThinking, "oMLX", onDelta, ::checkNoWarning)
+            .also { logUsage("reply", it.usage) }
+            .toReply()
 
     override fun extract(prompt: ExtractionPrompt): ExtractionReply {
         val response = restClient.extraction(properties.model, prompt)
         checkNoWarning(response.headers)
-        logUsage("extraction", response)
+        logUsage("extraction", response.body?.usage)
         return parseExtraction(response.body.firstContent("oMLX"))
     }
 
@@ -49,12 +54,11 @@ class OmlxModelGateway(
     override fun embedQuery(query: String): FloatArray = embeddingClient.embeddings(properties.embeddingModel, listOf(recallQueryInput(query))).single()
 
     /**
-     * oMLX reports the prompt size, the tokens it took from its prefix cache and the time of the whole call. The prompt
-     * processing time is only in a streamed response, which the gateway does not request.
+     * oMLX reports the prompt size, the tokens it took from its prefix cache and the time of the whole call, in a whole
+     * response and in the last event of a streamed one.
      * Threat model, logging requirement 1: counts and timings only.
      */
-    private fun logUsage(call: String, response: ResponseEntity<ChatCompletionResponse>) {
-        val usage = response.body?.usage
+    private fun logUsage(call: String, usage: ChatCompletionResponse.Usage?) {
         log.debug(
             "oMLX prompt call={} promptTokens={} reusedTokens={} totalMs={}",
             call,

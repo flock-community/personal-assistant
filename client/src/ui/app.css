@@ -221,6 +221,19 @@ body {
   animation: blink 1.1s step-end infinite;
 }
 
+/* The caret of a reply the model is still writing, at the end of its last line rather than under it. */
+[data-streaming] > div > :last-child:not(ul, ol, pre, table, blockquote)::after,
+[data-streaming] > div > :is(ul, ol):last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 0.15em;
+  vertical-align: -0.15em;
+  background: var(--color-muted);
+  animation: blink 1.1s step-end infinite;
+}
+
 /* A gust: the wheel picks up speed, then slows before the next one. */
 @keyframes turn {
   0% {

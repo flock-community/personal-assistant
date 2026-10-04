@@ -131,3 +131,35 @@ endpoint GetNotebook GET /notebook -> {
 endpoint GetAudit GET /audit -> {
   200 -> AuditExport
 }
+
+/* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next
+   piece of the reply, to append. DONE: the stored reply, whole, which GetSession returns from now on. FAILED: the reply
+   failed before it was stored, and what was streamed of it is void. answers names the user messages the reply answers. */
+enum ReplyEventKind {
+  SNAPSHOT,
+  DELTA,
+  DONE,
+  FAILED
+}
+
+/* The meters (tok/s and the context bar). promptTokens is the model input: the server's estimate until the model
+   reports its own count at DONE. window is the context window Context Assembly fills. tokensPerSecond counts from the
+   first token, so the time before it (a cold model loading) does not count against the speed. */
+type ReplyStats {
+  promptTokens: Integer,
+  completionTokens: Integer,
+  window: Integer,
+  tokensPerSecond: Number
+}
+
+type ReplyEvent {
+  kind: ReplyEventKind,
+  sessionId: SessionId,
+  answers: MessageId[],
+  text: String,
+  stats: ReplyStats
+}
+
+/* Pushed over a WebSocket at /sessions/{id}/stream. Channels carry no path in Wirespec, so the socket is hand-rolled on
+   both sides; the message type is this one. The stream is a view: the stored reply stays the one GetSession returns. */
+channel ReplyStream -> ReplyEvent
