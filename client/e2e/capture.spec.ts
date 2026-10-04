@@ -126,7 +126,8 @@ test("holds the reply until the cat is back in its medallion", async ({ page }) 
   await send(page, "take your time");
 
   const stage = page.locator("[data-reply-stage]");
-  await expect(stage).toHaveAttribute("data-phase", "watching", { timeout: 5000 });
+  // Out and down to the windmill takes 4.7s (choreography.ts); the reply, held 6s, comes after the cat sits.
+  await expect(stage).toHaveAttribute("data-phase", "watching", { timeout: 6000 });
   await expect(page.getByText("Stored.")).toHaveCount(0);
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
   await expect(stage).toHaveCount(0);
