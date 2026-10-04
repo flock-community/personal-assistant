@@ -64,9 +64,10 @@ data class ChatCompletionResponse(
     data class Choice(val message: ChatMessage)
 
     data class Usage(
-        @param:JsonProperty("prompt_tokens") val promptTokens: Int?,
-        @param:JsonProperty("prompt_tokens_details") val promptTokensDetails: PromptTokensDetails?,
-        @param:JsonProperty("total_time") val totalTime: Double?,
+        @param:JsonProperty("prompt_tokens") val promptTokens: Int? = null,
+        @param:JsonProperty("prompt_tokens_details") val promptTokensDetails: PromptTokensDetails? = null,
+        @param:JsonProperty("total_time") val totalTime: Double? = null,
+        @param:JsonProperty("completion_tokens") val completionTokens: Int? = null,
     )
 
     data class PromptTokensDetails(
@@ -81,15 +82,14 @@ data class ChatCompletionResponse(
     )
 }
 
-data class Usage(
-    @param:JsonProperty("prompt_tokens") val promptTokens: Int? = null,
-    @param:JsonProperty("completion_tokens") val completionTokens: Int? = null,
-)
-
-/** One server-sent event of a streamed completion. The usage-only event at the end has no choices. */
+/**
+ * One server-sent event of a streamed completion. The last events carry [usage] (the usage-only one has no choices)
+ * and, from llama-server, [timings]: the same fields as a whole response.
+ */
 data class ChatCompletionChunk(
     val choices: List<Choice> = emptyList(),
-    val usage: Usage? = null,
+    val usage: ChatCompletionResponse.Usage? = null,
+    val timings: ChatCompletionResponse.Timings? = null,
     val error: Any? = null,
 ) {
     data class Choice(
@@ -168,6 +168,15 @@ private fun Context.toDtos() = listOf(ChatMessage("system", system)) + messages.
 fun RestClient.chatCompletion(model: String?, context: Context, enableThinking: Boolean) =
     chatCompletion(ChatCompletionRequest(model, context.toDtos(), ChatTemplateKwargs(enableThinking)))
 
+/** A streamed completion: its text, and the counts the last events reported, as a whole response has them. */
+data class StreamedCompletion(
+    val text: String,
+    val usage: ChatCompletionResponse.Usage?,
+    val timings: ChatCompletionResponse.Timings?,
+) {
+    fun toReply() = StreamedReply(text, usage?.promptTokens, usage?.completionTokens)
+}
+
 /**
  * The reply as a stream of server-sent events (docs/spec/streaming.md). [onDelta] gets each piece of content in order;
  * [checkHeaders] sees the response headers before the first. A server that ignores `stream` and answers with one JSON
@@ -180,7 +189,7 @@ fun RestClient.streamingChatCompletion(
     server: String,
     onDelta: (String) -> Unit,
     checkHeaders: (HttpHeaders) -> Unit = {},
-): StreamedReply =
+): StreamedCompletion =
     checkNotNull(
         post()
             .uri("/v1/chat/completions")
@@ -192,10 +201,11 @@ fun RestClient.streamingChatCompletion(
                 val body = response.body.bufferedReader(Charsets.UTF_8)
                 if (response.headers.contentType?.isCompatibleWith(MediaType.TEXT_EVENT_STREAM) != true) {
                     val whole = json.readValue<ChatCompletionResponse>(body)
-                    return@exchange StreamedReply(whole.firstContent(server).also(onDelta), whole.usage?.promptTokens, whole.usage?.completionTokens)
+                    return@exchange StreamedCompletion(whole.firstContent(server).also(onDelta), whole.usage, whole.timings)
                 }
                 val text = StringBuilder()
-                var usage: Usage? = null
+                var usage: ChatCompletionResponse.Usage? = null
+                var timings: ChatCompletionResponse.Timings? = null
                 var finished = false
                 body.useLines { lines ->
                     for (line in lines) {
@@ -210,6 +220,7 @@ fun RestClient.streamingChatCompletion(
                         // Threat model, logging requirement 1: not the error itself, it can quote the prompt.
                         check(chunk.error == null) { "$server sent an error event mid-stream" }
                         chunk.usage?.let { usage = it }
+                        chunk.timings?.let { timings = it }
                         val choice = chunk.choices.firstOrNull() ?: continue
                         if (choice.finishReason != null) finished = true
                         choice.delta?.content?.takeIf { it.isNotEmpty() }?.let { piece ->
@@ -220,7 +231,7 @@ fun RestClient.streamingChatCompletion(
                 }
                 // A stream cut off before its end is a failed reply, not a short one: it is not stored.
                 check(finished) { "$server ended the stream before the reply was finished" }
-                StreamedReply(text.toString(), usage?.promptTokens, usage?.completionTokens)
+                StreamedCompletion(text.toString(), usage, timings)
             },
     )
 
