@@ -2,6 +2,7 @@ package community.flock.personalassistant.adapter.outbound.inference
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
@@ -10,7 +11,6 @@ import community.flock.personalassistant.domain.extraction.ExtractionReply
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.UserMessage
-import community.flock.personalassistant.application.port.outbound.StreamedReply
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -151,7 +151,11 @@ val EXTRACTION_FORMAT =
             ),
     )
 
-private val json = JsonMapper.builder().addModule(kotlinModule()).disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build()
+private val json = JsonMapper.builder().addModule(kotlinModule()).build()
+
+// The server's own responses carry fields this client does not read. Extraction output stays strict: it must match its
+// schema or it is unparseable.
+private val serverJson = json.rebuild().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build()
 
 fun Message.toDto() =
     ChatMessage(
@@ -200,7 +204,7 @@ fun RestClient.streamingChatCompletion(
                 checkHeaders(response.headers)
                 val body = response.body.bufferedReader(Charsets.UTF_8)
                 if (response.headers.contentType?.isCompatibleWith(MediaType.TEXT_EVENT_STREAM) != true) {
-                    val whole = json.readValue<ChatCompletionResponse>(body)
+                    val whole = serverJson.readValue<ChatCompletionResponse>(body)
                     return@exchange StreamedCompletion(whole.firstContent(server).also(onDelta), whole.usage, whole.timings)
                 }
                 val text = StringBuilder()
@@ -216,7 +220,7 @@ fun RestClient.streamingChatCompletion(
                             finished = true
                             continue
                         }
-                        val chunk = json.readValue<ChatCompletionChunk>(data)
+                        val chunk = serverJson.readValue<ChatCompletionChunk>(data)
                         // Threat model, logging requirement 1: not the error itself, it can quote the prompt.
                         check(chunk.error == null) { "$server sent an error event mid-stream" }
                         chunk.usage?.let { usage = it }
