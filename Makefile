@@ -251,9 +251,9 @@ run:
 endif
 
 # Succeeds when the model server answers on MODEL_PORT. oMLX binds the port about a minute before it accepts connections,
-# and a connection in that window hangs until the backend's 2 s connect timeout. Sends the API key as a Bearer header
-# when set, so an authenticated server is not read as "not started".
-MODEL_UP = curl -sf -m 5 $${$(MODEL_API_KEY_VAR):+-H "Authorization: Bearer $$$(MODEL_API_KEY_VAR)"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null
+# and a connection in that window hangs until the backend's 2 s connect timeout. Any status counts as an answer except
+# 503, which llama-server sends while it loads the model; a 401 for a missing API key must not keep the backend waiting.
+MODEL_UP = { code=$$(curl -s -m 5 -o /dev/null -w '%{http_code}' $${$(MODEL_API_KEY_VAR):+-H "Authorization: Bearer $$$(MODEL_API_KEY_VAR)"} http://127.0.0.1:$(MODEL_PORT)/v1/models); [ "$$code" != 000 ] && [ "$$code" != 503 ]; }
 
 # macOS ships bash 3.2, which has no `wait -n`; poll the three processes instead.
 # Check each pid on its own: `kill -0 a b c` succeeds while any one of them is alive.
