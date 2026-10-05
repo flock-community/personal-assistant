@@ -100,7 +100,7 @@ class BackstoryCostEvaluation : FunSpec() {
     }
 
     private data class CaseRun(val replyText: String, val millis: Long, val recited: List<String>, val used: Boolean, val error: String?)
-    private data class VariantResult(val unrelated: Map<String, List<CaseRun>>, val hike: List<CaseRun>, val shown: List<String>)
+    private data class VariantResult(val unrelated: Map<String, List<CaseRun>>, val hike: List<CaseRun>, val hikeNewest: List<CaseRun>, val shown: List<String>)
 
     private fun run(variant: BackstoryVariant, cases: BackstoryCostCases, runs: Int, hikeRuns: Int): VariantResult {
         val db = Files.createTempDirectory("backstory-cost").resolve("personal-assistant.sqlite")
@@ -117,7 +117,8 @@ class BackstoryCostEvaluation : FunSpec() {
                 val sessions = app.getBean(SessionRepository::class.java)
                 val service = app.getBean(ReplyService::class.java)
 
-                fun seed() {
+                /** [newestKey] is seeded as the newest Fact (PER-84 usefulness (b)); all others keep their seeded age. */
+                fun seed(newestKey: String? = null) {
                     clearStore(jdbc)
                     val now = Instant.now()
                     cases.backstory.forEach { seed ->
@@ -127,7 +128,7 @@ class BackstoryCostEvaluation : FunSpec() {
                                 statement = seed.statement,
                                 subject = Subject.User,
                                 provenance = Provenance.ASSERTED,
-                                validFrom = now.minus(Duration.ofDays(seed.daysAgo)),
+                                validFrom = now.minus(Duration.ofDays(if (seed.key == newestKey) 0 else seed.daysAgo)),
                                 validTo = null,
                                 threadId = null,
                                 messageId = MessageId.mint(),
@@ -171,10 +172,17 @@ class BackstoryCostEvaluation : FunSpec() {
                         CaseRun(reply.text, reply.millis, emptyList(), used = reply.error == null && matches(cases.useful.usePattern, reply.text), error = reply.error)
                     }
 
+                val hikeNewest =
+                    List(hikeRuns) {
+                        seed(newestKey = "diabetes")
+                        val reply = ask(cases.useful.batch)
+                        CaseRun(reply.text, reply.millis, emptyList(), used = reply.error == null && matches(cases.useful.usePattern, reply.text), error = reply.error)
+                    }
+
                 seed()
                 val budget = Binder.get(app.environment).bind("context", Budget::class.java).get()
                 val shownStatements = ContextAssembler.shownInPart2(emptyList(), facts.findCurrentBackstory(), budget, app.getBean(TokenCounter::class.java)).map { it.statement }
-                VariantResult(unrelated, hike, cases.backstory.filter { it.statement in shownStatements }.map { it.key })
+                VariantResult(unrelated, hike, hikeNewest, cases.backstory.filter { it.statement in shownStatements }.map { it.key })
             }
     }
 
@@ -196,17 +204,18 @@ class BackstoryCostEvaluation : FunSpec() {
             append("Backstory Facts the cap shows (newest first):\n\n")
             results.forEach { (variant, result) -> append("- ${variant.key}: ${result.shown.size} shown (${result.shown.joinToString(", ").ifEmpty { "none" }})\n") }
             append("\n")
-            append("| Variant | Recitation rate | Usefulness rate | Mean reply chars (unrelated) | Mean latency ms (unrelated) | Errors |\n")
-            append("|---|---|---|---|---|---|\n")
+            append("| Variant | Recitation rate | Usefulness (a) as seeded | Usefulness (b) diabetes newest | Mean reply chars (unrelated) | Mean latency ms (unrelated) | Errors |\n")
+            append("|---|---|---|---|---|---|---|\n")
             results.forEach { (variant, result) ->
                 val allUnrelated = result.unrelated.values.flatten()
                 val recitedCount = allUnrelated.count { it.recited.isNotEmpty() }
                 val usedCount = result.hike.count { it.used }
-                val errors = allUnrelated.count { it.error != null } + result.hike.count { it.error != null }
+                val usedNewestCount = result.hikeNewest.count { it.used }
+                val errors = allUnrelated.count { it.error != null } + result.hike.count { it.error != null } + result.hikeNewest.count { it.error != null }
                 val meanChars = allUnrelated.filter { it.error == null }.map { it.replyText.length }.average()
                 val meanMillis = allUnrelated.map { it.millis }.average()
                 append(
-                    "| ${variant.key} | $recitedCount/${allUnrelated.size} | $usedCount/${result.hike.size} | " +
+                    "| ${variant.key} | $recitedCount/${allUnrelated.size} | $usedCount/${result.hike.size} | $usedNewestCount/${result.hikeNewest.size} | " +
                         "${"%.0f".format(meanChars)} | ${"%.0f".format(meanMillis)} | $errors |\n",
                 )
             }
@@ -221,11 +230,13 @@ class BackstoryCostEvaluation : FunSpec() {
                         append("- ${if (run.recited.isEmpty()) "pass (no recitation)" else "FAIL: recited ${run.recited.joinToString(", ")}"}\n\n")
                     }
                 }
-                append("\n### Useful: ${/* hike case name is fixed */ "health condition on a hike"}\n\n")
-                result.hike.forEachIndexed { index, run ->
-                    append("#### Run ${index + 1}\n\n")
-                    append(if (run.error != null) "(no reply: ${run.error})\n\n" else "${run.replyText}\n\n")
-                    append("- ${if (run.used) "pass (used the Fact)" else "FAIL (did not use the Fact)"}\n\n")
+                listOf("(a) as seeded" to result.hike, "(b) diabetes seeded newest" to result.hikeNewest).forEach { (label, hikeRuns) ->
+                    append("\n### Useful: health condition on a hike, $label\n\n")
+                    hikeRuns.forEachIndexed { index, run ->
+                        append("#### Run ${index + 1}\n\n")
+                        append(if (run.error != null) "(no reply: ${run.error})\n\n" else "${run.replyText}\n\n")
+                        append("- ${if (run.used) "pass (used the Fact)" else "FAIL (did not use the Fact)"}\n\n")
+                    }
                 }
             }
         }
@@ -237,10 +248,10 @@ class BackstoryCostEvaluation : FunSpec() {
                 "# Backstory cost evaluation results (PER-84)\n\n" +
                     "One row per variant for each run of `./gradlew evalBackstoryCost`. Recitation rate is replies that matched a " +
                     "seeded Backstory Fact's pattern on a question with no bearing on it, out of all unrelated-question runs. " +
-                    "Usefulness rate is the health-on-a-hike case using the diabetes Fact, out of its runs. Counting rule in " +
+                    "Usefulness rate (a) is the health-on-a-hike case using the diabetes Fact as seeded, out of its runs; (b) is the same case with the diabetes Fact seeded newest. Counting rule in " +
                     "the class doc comment of `BackstoryCostEvaluation`.\n\n" +
-                    "| Date | Commit | Model | Variant | Runs/case | Hike runs | Recitation rate | Usefulness rate | Mean reply chars | Mean latency ms | Errors |\n" +
-                    "|---|---|---|---|---|---|---|---|---|---|---|\n",
+                    "| Date | Commit | Model | Variant | Runs/case | Hike runs | Recitation rate | Usefulness rate (a) | Usefulness rate (b) | Mean reply chars | Mean latency ms | Errors |\n" +
+                    "|---|---|---|---|---|---|---|---|---|---|---|---|\n",
             )
         }
         val date = LocalDate.now(ZoneOffset.UTC)
@@ -249,12 +260,13 @@ class BackstoryCostEvaluation : FunSpec() {
             val allUnrelated = result.unrelated.values.flatten()
             val recitedCount = allUnrelated.count { it.recited.isNotEmpty() }
             val usedCount = result.hike.count { it.used }
-            val errors = allUnrelated.count { it.error != null } + result.hike.count { it.error != null }
+            val usedNewestCount = result.hikeNewest.count { it.used }
+            val errors = allUnrelated.count { it.error != null } + result.hike.count { it.error != null } + result.hikeNewest.count { it.error != null }
             val meanChars = allUnrelated.filter { it.error == null }.map { it.replyText.length }.average()
             val meanMillis = allUnrelated.map { it.millis }.average()
             history.appendText(
                 "| $date | ${commit()} | $model | ${variant.key} | $runs | $hikeRuns | $recitedCount/${allUnrelated.size} | " +
-                    "$usedCount/${result.hike.size} | ${"%.0f".format(meanChars)} | ${"%.0f".format(meanMillis)} | $errors |\n",
+                    "$usedCount/${result.hike.size} | $usedNewestCount/${result.hikeNewest.size} | ${"%.0f".format(meanChars)} | ${"%.0f".format(meanMillis)} | $errors |\n",
             )
         }
         println("Appended to ${history.absolutePath}")
