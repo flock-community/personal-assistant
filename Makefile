@@ -14,6 +14,7 @@ UNAME_M     := $(shell uname -m)
 ifeq ($(UNAME_S)/$(UNAME_M),Darwin/arm64)
 ENGINE      := omlx
 SERVE_PREREQ := check-grammar
+MODEL_API_KEY_VAR := OMLX_API_KEY
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
@@ -39,6 +40,7 @@ VEC_SHASUM    := shasum -a 256
 else ifeq ($(UNAME_S)/$(UNAME_M),Linux/x86_64)
 ENGINE      := llama-cpp
 SERVE_PREREQ = $(LLAMA_SERVER)
+MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
 # Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and does not fit.
@@ -248,22 +250,33 @@ run:
 
 endif
 
+# Succeeds when the model server answers on MODEL_PORT. oMLX binds the port about a minute before it accepts connections,
+# and a connection in that window hangs until the backend's 2 s connect timeout. Any status counts as an answer except
+# 503, which llama-server sends while it loads the model; a 401 for a missing API key must not keep the backend waiting.
+MODEL_UP = { code=$$(curl -s -m 5 -o /dev/null -w '%{http_code}' $${$(MODEL_API_KEY_VAR):+-H "Authorization: Bearer $$$(MODEL_API_KEY_VAR)"} http://127.0.0.1:$(MODEL_PORT)/v1/models); [ "$$code" != 000 ] && [ "$$code" != 503 ]; }
+
+# macOS ships bash 3.2, which has no `wait -n`; poll the three processes instead.
+# Check each pid on its own: `kill -0 a b c` succeeds while any one of them is alive.
 dev: choose vec client/node_modules ## Run the model server, the backend (:8080) and the client (:5173)
 	@trap 'kill 0' EXIT; \
-	(make serve) & \
-	(cd server && ./gradlew bootRun) & \
-	(cd client && npm run dev) & \
-	wait -n
+	(make serve) & pids=$$!; \
+	(echo "==> the backend starts when the model server answers on :$(MODEL_PORT)"; \
+	 until $(MODEL_UP); do sleep 2; done; \
+	 cd server && ./gradlew bootRun) & pids="$$pids $$!"; \
+	(cd client && npm run dev) & pids="$$pids $$!"; \
+	while :; do \
+	  for p in $$pids; do kill -0 $$p 2>/dev/null || { echo "a dev process stopped -- stopping the others"; exit 1; }; done; \
+	  sleep 1; \
+	done
 
 # Serves the model when nothing answers on MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab
 # line `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Commit the appended rows.
-# Sends OMLX_API_KEY as a Bearer header when set, so the health check isn't read as "nothing listening" by an authenticated server.
 eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/eval/sparring-results.md
 	@trap 'kill 0' EXIT; \
-	if ! curl -sf $${OMLX_API_KEY:+-H "Authorization: Bearer $$OMLX_API_KEY"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null; then \
+	if ! $(MODEL_UP); then \
 	  (make serve >/dev/null 2>&1) & \
-	  for i in $$(seq 120); do curl -sf $${OMLX_API_KEY:+-H "Authorization: Bearer $$OMLX_API_KEY"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null && break; sleep 5; done; \
-	  curl -sf $${OMLX_API_KEY:+-H "Authorization: Bearer $$OMLX_API_KEY"} http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
+	  for i in $$(seq 120); do $(MODEL_UP) && break; sleep 5; done; \
+	  $(MODEL_UP) || { echo "the model server did not start in 10 minutes"; exit 1; }; \
 	fi; \
 	cd server && ./gradlew evalSparring
 
