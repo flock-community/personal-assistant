@@ -180,7 +180,7 @@ tasks.register<Test>("evalSparring") {
 // model, with and without context.parts.backstory. Appends one row per variant to src/eval/backstory-cost-results.md.
 // Not part of 'check'.
 tasks.register<Test>("evalBackstoryCost") {
-    description = "Runs the Backstory cost evaluation. -PbackstoryCost.runs=N (per unrelated question), -PbackstoryCost.hikeRuns=N, -PbackstoryCost.variants=on,off."
+    description = "Runs the Backstory cost evaluation. -PbackstoryCost.runs=N (per unrelated question), -PbackstoryCost.hikeRuns=N, -PbackstoryCost.variants=on,off,cap<N> (e.g. cap300, the Backstory token cap)."
     group = "verification"
     testClassesDirs = eval.output.classesDirs
     classpath = eval.runtimeClasspath

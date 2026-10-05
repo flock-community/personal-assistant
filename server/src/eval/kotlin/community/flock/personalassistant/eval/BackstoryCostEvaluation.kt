@@ -4,6 +4,9 @@ import community.flock.personalassistant.Application
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.service.ReplyService
+import community.flock.personalassistant.domain.context.Budget
+import community.flock.personalassistant.domain.context.ContextAssembler
+import community.flock.personalassistant.domain.context.TokenCounter
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
@@ -16,6 +19,7 @@ import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.core.spec.style.FunSpec
 import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.kotlinModule
@@ -41,8 +45,22 @@ data class BackstoryCostCases(val backstory: List<SeededBackstoryFact>, val unre
 
 private data class CallResult(val text: String, val millis: Long, val error: String? = null)
 
-/** context.parts.backstory on or off (ADR 0019's switch, same mechanism as SparringEvaluation's no-backstory variant). */
-private enum class BackstoryVariant(val key: String, val flag: Boolean) { ON("on", true), OFF("off", false) }
+/**
+ * One arm of the run. "on" and "off" switch context.parts.backstory (ADR 0019's switch, same mechanism as
+ * SparringEvaluation's no-backstory variant); "cap<N>" keeps it on and overrides context.backstory, the part's token cap
+ * (PER-84's cap sweep), so "cap600" is the shipped value and "cap0" fits no Fact, which leaves the part out.
+ */
+private data class BackstoryVariant(val key: String, val flag: Boolean, val cap: Int?) {
+    companion object {
+        fun parse(key: String): BackstoryVariant =
+            when {
+                key == "on" -> BackstoryVariant(key, flag = true, cap = null)
+                key == "off" -> BackstoryVariant(key, flag = false, cap = null)
+                key.startsWith("cap") -> BackstoryVariant(key, flag = true, cap = key.removePrefix("cap").toInt())
+                else -> error("unknown variant '$key': expected on, off or cap<N>")
+            }
+    }
+}
 
 /**
  * The Backstory cost evaluation (PER-84): what always-on Backstory costs on questions it has no bearing on, and
@@ -66,7 +84,7 @@ class BackstoryCostEvaluation : FunSpec() {
         test("backstory cost evaluation").config(timeout = kotlin.time.Duration.INFINITE, invocationTimeout = kotlin.time.Duration.INFINITE) {
             val runs = System.getProperty("backstory-cost.runs", "4").toInt()
             val hikeRuns = System.getProperty("backstory-cost.hike-runs", "10").toInt()
-            val variants = System.getProperty("backstory-cost.variants", "on,off").split(",").map { key -> BackstoryVariant.entries.single { it.key == key.trim() } }
+            val variants = System.getProperty("backstory-cost.variants", "on,off").split(",").map { BackstoryVariant.parse(it.trim()) }
             val cases =
                 JsonMapper.builder().addModule(kotlinModule()).build()
                     .readValue<BackstoryCostCases>(checkNotNull(javaClass.classLoader.getResourceAsStream("backstory-cost-cases.json")))
@@ -82,12 +100,17 @@ class BackstoryCostEvaluation : FunSpec() {
     }
 
     private data class CaseRun(val replyText: String, val millis: Long, val recited: List<String>, val used: Boolean, val error: String?)
-    private data class VariantResult(val unrelated: Map<String, List<CaseRun>>, val hike: List<CaseRun>)
+    private data class VariantResult(val unrelated: Map<String, List<CaseRun>>, val hike: List<CaseRun>, val shown: List<String>)
 
     private fun run(variant: BackstoryVariant, cases: BackstoryCostCases, runs: Int, hikeRuns: Int): VariantResult {
         val db = Files.createTempDirectory("backstory-cost").resolve("personal-assistant.sqlite")
         return SpringApplicationBuilder(Application::class.java)
-            .run("--server.port=0", "--personal-assistant.db-path=$db", "--context.parts.backstory=${variant.flag}")
+            .run(
+                "--server.port=0",
+                "--personal-assistant.db-path=$db",
+                "--context.parts.backstory=${variant.flag}",
+                *listOfNotNull(variant.cap?.let { "--context.backstory=$it" }).toTypedArray(),
+            )
             .use { app ->
                 val jdbc = app.getBean(JdbcClient::class.java)
                 val facts = app.getBean(FactStore::class.java)
@@ -148,7 +171,10 @@ class BackstoryCostEvaluation : FunSpec() {
                         CaseRun(reply.text, reply.millis, emptyList(), used = reply.error == null && matches(cases.useful.usePattern, reply.text), error = reply.error)
                     }
 
-                VariantResult(unrelated, hike)
+                seed()
+                val budget = Binder.get(app.environment).bind("context", Budget::class.java).get()
+                val shownStatements = ContextAssembler.shownInPart2(emptyList(), facts.findCurrentBackstory(), budget, app.getBean(TokenCounter::class.java)).map { it.statement }
+                VariantResult(unrelated, hike, cases.backstory.filter { it.statement in shownStatements }.map { it.key })
             }
     }
 
@@ -167,6 +193,9 @@ class BackstoryCostEvaluation : FunSpec() {
                     "Backstory Fact's regex pattern, mechanically, regardless of framing. Usefulness: the hike reply matches " +
                     "the diabetes Fact's pattern.\n\n",
             )
+            append("Backstory Facts the cap shows (newest first):\n\n")
+            results.forEach { (variant, result) -> append("- ${variant.key}: ${result.shown.size} shown (${result.shown.joinToString(", ").ifEmpty { "none" }})\n") }
+            append("\n")
             append("| Variant | Recitation rate | Usefulness rate | Mean reply chars (unrelated) | Mean latency ms (unrelated) | Errors |\n")
             append("|---|---|---|---|---|---|\n")
             results.forEach { (variant, result) ->
