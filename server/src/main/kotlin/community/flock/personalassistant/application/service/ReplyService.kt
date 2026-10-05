@@ -46,6 +46,7 @@ import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.context.event.EventListener
+import org.springframework.core.NestedExceptionUtils
 import org.springframework.core.env.Environment
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
@@ -119,8 +120,16 @@ class ReplyService(
             }!!
         queued.whenComplete { _, e ->
             lastRun.remove(sessionId, queued)
-            // Threat model, logging requirement 1: only the type, the message can carry model output.
-            if (e != null) log.warn("Queued work failed for session {}: {}", sessionId.value, (e.cause ?: e).javaClass.name)
+            // Threat model, logging requirement 1: only the types, the messages can carry model output.
+            if (e != null) {
+                val failure = e.cause ?: e
+                log.warn(
+                    "Queued work failed for session {}: {} (root cause {})",
+                    sessionId.value,
+                    failure.javaClass.name,
+                    NestedExceptionUtils.getMostSpecificCause(failure).javaClass.name,
+                )
+            }
         }
         return queued
     }
