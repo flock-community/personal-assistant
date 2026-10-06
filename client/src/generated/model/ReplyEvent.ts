@@ -5,10 +5,12 @@ import type {ReplyEventKind} from './ReplyEventKind';
 import type {SessionId} from './SessionId';
 import type {MessageId} from './MessageId';
 import type {ReplyStats} from './ReplyStats';
+import type {ApprovalRequest} from './ApprovalRequest';
 export type ReplyEvent = {
   "kind": ReplyEventKind,
   "sessionId": SessionId,
   "answers": MessageId[],
   "text": string,
-  "stats": ReplyStats
+  "stats": ReplyStats,
+  "approval": ApprovalRequest | undefined
 }

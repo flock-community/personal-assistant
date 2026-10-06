@@ -75,3 +75,29 @@ describe("followReplies", () => {
     expect(streamUrl("s-1", { protocol: "http:", host: "localhost:5173" })).toBe("ws://localhost:5173/sessions/s-1/stream");
   });
 });
+
+describe("approval events", () => {
+  it("carries the ApprovalRequest of an APPROVAL_NEEDED event", () => {
+    const approval = {
+      approvalId: "a1",
+      sessionId: "s-1",
+      connector: "Mailbox",
+      tool: "search",
+      kind: "LOOKUP",
+      arguments: "{}",
+      offered: ["ONCE", "DENY"],
+      requestedAt: "2026-10-06T10:00:00Z",
+    };
+    const updates: ReplyUpdate[] = [];
+    const sockets: { receive(data: unknown): void }[] = [];
+    followReplies("s-1", (update) => updates.push(update), undefined, (url) => {
+      const socket = new FakeSocket(url);
+      sockets.push(socket);
+      return socket as unknown as WebSocket;
+    }, here);
+
+    sockets[0]!.receive({ ...event("APPROVAL_NEEDED"), approval });
+
+    expect(updates[0]).toMatchObject({ kind: "approval_needed", approval });
+  });
+});
