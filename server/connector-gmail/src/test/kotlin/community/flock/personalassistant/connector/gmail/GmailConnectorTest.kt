@@ -165,6 +165,23 @@ class GmailConnectorTest : FunSpec() {
             }
         }
 
+        test("a label that does not say its type is treated as a system label, so it is refused unless it is an allowed one") {
+            FakeGoogle().use { google ->
+                google.labelsBody = """{"labels":[{"id":"CATEGORY_PROMOTIONS","name":"CATEGORY_PROMOTIONS"},{"id":"STARRED","name":"STARRED"},{"id":"Label_1","name":"Paid","type":"user"}]}"""
+                ConnectorProcess.start(google).use { connector ->
+                    val listed = connector.client.callTool("list_labels", emptyMap()).json().jsonArray
+                    listed.map { it.jsonObject["type"]!!.jsonPrimitive.content } shouldBe listOf("system", "system", "user")
+
+                    val refused = connector.client.callTool("modify_labels", mapOf("message_id" to "m-plain", "add" to listOf("CATEGORY_PROMOTIONS")))!!
+                    refused.isError shouldBe true
+                    refused.text() shouldBe "a label name is a system label this tool does not change"
+                    google.modifyRequests shouldHaveSize 0
+
+                    connector.client.callTool("modify_labels", mapOf("message_id" to "m-plain", "add" to listOf("STARRED")))!!.isError shouldNotBe true
+                }
+            }
+        }
+
         test("modify_labels with only add or only remove is accepted") {
             FakeGoogle().use { google ->
                 ConnectorProcess.start(google).use { connector ->

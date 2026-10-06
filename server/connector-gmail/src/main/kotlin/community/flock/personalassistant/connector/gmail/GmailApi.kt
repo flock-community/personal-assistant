@@ -3,10 +3,10 @@ package community.flock.personalassistant.connector.gmail
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.putJsonArray
 
@@ -99,9 +99,10 @@ class GmailApi(
             .map {
                 val label = it.jsonObject
                 Label(
-                    id = label["id"]!!.jsonPrimitive.content,
-                    name = label["name"]!!.jsonPrimitive.content,
-                    type = label["type"]?.jsonPrimitive?.content ?: "user",
+                    id = label["id"]?.jsonPrimitive?.content ?: error("a label without an id"),
+                    name = label["name"]?.jsonPrimitive?.content ?: error("a label without a name"),
+                    // A label that does not say it is a user label is treated as a system label, which modify_labels refuses.
+                    type = label["type"]?.jsonPrimitive?.content ?: "system",
                 )
             }
 

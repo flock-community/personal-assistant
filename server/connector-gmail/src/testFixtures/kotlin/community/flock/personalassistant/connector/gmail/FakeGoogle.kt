@@ -37,6 +37,7 @@ class FakeGoogle : AutoCloseable {
     // When set, a 200 answer carries this body instead of the generated one.
     var listingBody: String? = null
     var messageBody: String? = null
+    var labelsBody: String? = null
 
     // Gmail answers this late, to stand in for a service that hangs.
     @Volatile
@@ -82,7 +83,7 @@ class FakeGoogle : AutoCloseable {
             request.authorization != "Bearer $accessToken" -> 401 to """{"error":{"code":401}}"""
             request.method == "POST" && MODIFY_PATH.matches(request.path) -> modify(request)
             request.method != "GET" -> 405 to "{}"
-            request.path == "/gmail/v1/users/me/labels" -> 200 to """{"labels":[${labels.joinToString(",") { """{"id":"${it.id}","name":"${it.name}","type":"${it.type}"}""" }}]}"""
+            request.path == "/gmail/v1/users/me/labels" -> 200 to (labelsBody ?: """{"labels":[${labels.joinToString(",") { """{"id":"${it.id}","name":"${it.name}","type":"${it.type}"}""" }}]}""")
             request.path == "/gmail/v1/users/me/messages" -> 200 to (listingBody ?: listing(request.query["maxResults"]?.first()?.toInt() ?: 100))
             request.path.startsWith("/gmail/v1/users/me/messages/") -> messageBody?.let { 200 to it } ?: message(request.path.substringAfterLast("/"), request.query["format"]?.first())
             else -> 404 to "{}"

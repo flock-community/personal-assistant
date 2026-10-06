@@ -75,7 +75,8 @@ The consent scope is now `https://www.googleapis.com/auth/gmail.modify`, replaci
 two new tools: `list_labels` (a Lookup) and `modify_labels` (the first Outward Act). `modify_labels` takes a message id
 and up to 5 label names to add and up to 5 to remove. It applies only labels that already exist and resolves names
 through `users.labels.list`. It allows user labels and the system labels STARRED, IMPORTANT and UNREAD. It refuses
-TRASH, SPAM, INBOX, SENT and DRAFT, so it cannot archive or delete. It cannot create labels. Its one POST goes to
+every other system label, including TRASH, SPAM, INBOX, SENT, DRAFT, CHAT and the CATEGORY_* labels, so it cannot
+archive or delete. A label that Gmail lists without a type is treated as a system label. It cannot create labels. Its one POST goes to
 `users.messages.modify`.
 
 `modify_labels` offers once, this Session and deny. It does not offer always (ADR 0020). While the model's Context holds

@@ -61,12 +61,15 @@ test("labelling mail is an Outward Act: no always, asked again after a SESSION g
   expect(label).toMatchObject({ connector: "gmail", tool: "modify_labels", kind: "OUTWARD_ACT", arguments: '{"add":["Paid"],"message_id":"m-invoice"}' });
   expect(label.offered).toEqual(["ONCE", "SESSION", "DENY"]);
   expect(await modifications(request)).toHaveLength(0);
+  const labelCard = page.locator("[data-approval-card]").filter({ hasText: "modify_labels" }).last();
+  await expect(labelCard).toContainText("Outward Act");
+  for (const name of ["Allow once", "Allow for this Session", "Deny"]) await expect(labelCard.getByRole("button", { name })).toBeVisible();
+  await expect(labelCard.getByRole("button", { name: "Always allow" })).toHaveCount(0);
   const always = await request.post(`${backend}/approvals/${label.approvalId}/answer`, { data: { choice: "ALWAYS" } });
   expect(always.status()).toBe(400);
   expect(await modifications(request)).toHaveLength(0);
 
-  const allowed = await request.post(`${backend}/approvals/${label.approvalId}/answer`, { data: { choice: "SESSION" } });
-  expect(allowed.status()).toBe(200);
+  await labelCard.getByRole("button", { name: "Allow for this Session" }).click();
   await expect(page.getByText("The invoice mail is labelled Paid.")).toBeVisible({ timeout: 30_000 });
   expect(await modifications(request)).toEqual([{ addLabelIds: ["Label_1"], removeLabelIds: [] }]);
   const disclosures = await (await request.get(`${backend}/disclosures`)).json();
@@ -79,7 +82,9 @@ test("labelling mail is an Outward Act: no always, asked again after a SESSION g
   await request.post(`${backend}/approvals/${secondSearch.approvalId}/answer`, { data: { choice: "ONCE" } });
   const secondLabel = await nextPending(request);
   expect(secondLabel.tool).toBe("modify_labels");
-  await request.post(`${backend}/approvals/${secondLabel.approvalId}/answer`, { data: { choice: "DENY" } });
+  const secondCard = page.locator("[data-approval-card]").filter({ hasText: "modify_labels" }).last();
+  await secondCard.getByRole("button", { name: "Deny" }).click();
+  await secondCard.getByRole("button", { name: "Send denial" }).click();
 
   await expect.poll(async () => (await (await request.get(`${backend}/approvals/pending`)).json()).length).toBe(0);
   expect(await modifications(request)).toHaveLength(1);

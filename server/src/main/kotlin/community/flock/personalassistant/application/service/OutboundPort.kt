@@ -160,7 +160,10 @@ class OutboundPort(
             ToolExchange(call, ConnectorContent.wrap(target.connector.name, target.tool.name, target.connector.call(target.tool.name, arguments)), connectorContent = true)
         } catch (e: RuntimeException) {
             log.warn("connector call failed session={} connector={} tool={}: {}", sessionId.value, target.connector.name, target.tool.name, e.javaClass.name)
-            ToolExchange(call, "The call failed, so there is no result.")
+            // An Outward Act that failed or timed out may still have been made. The note says so and the exchange counts as
+            // Connector content, so a retry under a standing Approval asks the user again.
+            if (target.tool.kind == ToolKind.OUTWARD_ACT) ToolExchange(call, MAY_HAVE_BEEN_MADE, connectorContent = true)
+            else ToolExchange(call, "The call failed, so there is no result.")
         }
     }
 
@@ -168,6 +171,8 @@ class OutboundPort(
 
     companion object {
         private val NAME = Regex("[a-z0-9-]+")
+
+        const val MAY_HAVE_BEEN_MADE = "The call may have been made; check before asking again."
 
         const val WITHDRAWN_NOTE = "The user went on without approving this request, so it was not made."
 
