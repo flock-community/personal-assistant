@@ -262,7 +262,8 @@ dev: choose vec client/node_modules ## Run the model server, the backend (:8080)
 	(make serve) & pids=$$!; \
 	(echo "==> the backend starts when the model server answers on :$(MODEL_PORT)"; \
 	 until $(MODEL_UP); do sleep 2; done; \
-	 cd server && ./gradlew bootRun) & pids="$$pids $$!"; \
+	 set -a; [ -f .env ] && . ./.env; set +a; \
+	 cd server && ./gradlew bootRun $$([ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && echo "--args=--connectors.gmail.enabled=true")) & pids="$$pids $$!"; \
 	(cd client && npm run dev) & pids="$$pids $$!"; \
 	while :; do \
 	  for p in $$pids; do kill -0 $$p 2>/dev/null || { echo "a dev process stopped -- stopping the others"; exit 1; }; done; \
