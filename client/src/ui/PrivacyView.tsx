@@ -1,4 +1,5 @@
 import type { Disclosure, StandingApproval } from "../capture/port";
+import { useState } from "react";
 import { DisclosureEntry } from "./DisclosureList";
 
 /** What has left the machine, and the "always" Approvals that let the next call go without asking. */
@@ -7,12 +8,15 @@ export function PrivacyView({
   standing,
   error,
   onRevoke,
+  onErase,
 }: {
   disclosures: Disclosure[];
   standing: StandingApproval[];
   error?: string;
   onRevoke: (standingId: string) => void;
+  onErase: (disclosureId: string) => void;
 }) {
+  const [confirming, setConfirming] = useState<string | undefined>(undefined);
   return (
     <article aria-label="Privacy Status" className="mx-auto w-full max-w-[70ch] p-4 text-ink">
       <h2 className="m-0 mb-2 text-lg font-semibold">Always allowed</h2>
@@ -43,14 +47,33 @@ export function PrivacyView({
           {error}
         </p>
       )}
-      <h2 className="m-0 mb-2 text-lg font-semibold">Sent to Connectors</h2>
+      <h2 className="m-0 mb-2 text-lg font-semibold">Disclosures</h2>
       {disclosures.length === 0 ? (
         <p className="m-0 text-muted">Nothing has left this machine.</p>
       ) : (
-        <ul aria-label="Disclosures" className="m-0 list-none space-y-3 p-0 text-sm text-muted">
+        <ul aria-label="All Disclosures" className="m-0 list-none space-y-3 p-0 text-sm text-muted">
           {disclosures.map((disclosure) => (
             <li key={disclosure.disclosureId} className="rounded-sm border border-line p-3">
               <DisclosureEntry disclosure={disclosure} />
+              {confirming === disclosure.disclosureId ? (
+                <div role="group" aria-label="Confirm erase" className="mt-2 flex flex-wrap items-center gap-2 text-ink">
+                  <span>Erase this Disclosure? The Connector still holds what it received.</span>
+                  <button type="button" onClick={() => { setConfirming(undefined); onErase(disclosure.disclosureId); }} className="cursor-pointer rounded-md border border-line bg-page px-3 py-1 hover:bg-crust">
+                    Erase
+                  </button>
+                  <button type="button" onClick={() => setConfirming(undefined)} className="cursor-pointer rounded-md border border-line bg-page px-3 py-1 hover:bg-crust">
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirming(disclosure.disclosureId)}
+                  className="mt-2 cursor-pointer rounded-md border border-line bg-page px-3 py-1 text-ink hover:bg-crust"
+                >
+                  Erase Disclosure
+                </button>
+              )}
             </li>
           ))}
         </ul>

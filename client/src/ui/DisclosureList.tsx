@@ -1,5 +1,5 @@
 import type { Disclosure } from "../capture/port";
-import { CHOICE_LABEL, formatArguments } from "./approvals";
+import { DISCLOSED_LABEL, formatArguments } from "./approvals";
 import { formatClock } from "./Transcript";
 
 /** Opens what left the machine for the reply. Next to the recalled-Facts dot; open by default, because it is not a hint. */
@@ -20,7 +20,7 @@ export function DisclosureDot({
       type="button"
       aria-expanded={expanded}
       aria-controls={controls}
-      aria-label={`Sent ${count} ${count === 1 ? "call" : "calls"} to Connectors`}
+      aria-label={`${count} ${count === 1 ? "Disclosure" : "Disclosures"}`}
       onClick={onToggle}
       className="inline-flex h-6 w-6 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-accent focus-visible:outline-2 focus-visible:outline-accent"
     >
@@ -34,7 +34,7 @@ export function DisclosureDot({
 
 export function DisclosureList({ id, disclosures, hidden, className = "" }: { id: string; disclosures: Disclosure[]; hidden: boolean; className?: string }) {
   return (
-    <ul id={id} hidden={hidden} aria-label="Sent to Connectors" className={`m-0 list-none space-y-2 p-0 text-xs text-muted ${className}`}>
+    <ul id={id} hidden={hidden} aria-label="Disclosures" className={`m-0 list-none space-y-2 p-0 text-xs text-muted ${className}`}>
       {disclosures.map((disclosure) => (
         <li key={disclosure.disclosureId} className="max-w-full">
           <DisclosureEntry disclosure={disclosure} />
@@ -51,7 +51,7 @@ export function DisclosureEntry({ disclosure }: { disclosure: Disclosure }) {
       <span className="text-ink">
         Sent to {disclosure.connector} · {disclosure.tool}
       </span>{" "}
-      · <span className="tabular-nums">{formatClock(disclosure.disclosedAt)}</span> · {CHOICE_LABEL[disclosure.choice]}
+      · <span className="tabular-nums">{formatClock(disclosure.disclosedAt)}</span> · {DISCLOSED_LABEL[disclosure.choice]}
       <pre className="m-0 mt-1 rounded-sm border border-line bg-crust p-2 font-mono break-words whitespace-pre-wrap text-ink">
         {formatArguments(disclosure.arguments)}
       </pre>

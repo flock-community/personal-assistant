@@ -206,5 +206,10 @@ export function httpTransport(): Transport {
     async listDisclosures(): Promise<Disclosure[]> {
       return (await answered(() => api.ListDisclosures())).body;
     },
+
+    async eraseDisclosure(id: string): Promise<void> {
+      const response = await answered(() => api.EraseDisclosure({ id }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
   };
 }

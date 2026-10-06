@@ -451,13 +451,19 @@ export function fakeBackend(): Plugin {
         }
 
         const answerMatch = /^\/approvals\/([^/]+)\/answer$/.exec(url);
+        const disclosureMatch = /^\/disclosures\/([^/]+)$/.exec(url);
         const standingMatch = /^\/approvals\/standing\/([^/]+)$/.exec(url);
-        const isApprovalRoute = answerMatch || standingMatch || url === "/approvals/pending" || url === "/approvals/standing" || url === "/disclosures";
+        const isApprovalRoute = answerMatch || standingMatch || disclosureMatch || url === "/approvals/pending" || url === "/approvals/standing" || url === "/disclosures";
         if (isApprovalRoute && !asleep) {
           if (method === "GET" && url === "/approvals/pending") sendJson(res, 200, pendingApprovals(store));
           else if (method === "GET" && url === "/approvals/standing") sendJson(res, 200, store.standing);
           else if (method === "GET" && url === "/disclosures") sendJson(res, 200, store.disclosures);
-          else if (method === "DELETE" && standingMatch?.[1] !== undefined) {
+          else if (method === "DELETE" && disclosureMatch?.[1] !== undefined) {
+            const id = decodeURIComponent(disclosureMatch[1]);
+            const found = store.disclosures.find((disclosure) => disclosure.disclosureId === id);
+            if (found) store.disclosures = store.disclosures.filter((disclosure) => disclosure !== found);
+            sendJson(res, found ? 200 : 404, found ?? problem("unknown-disclosure"));
+          } else if (method === "DELETE" && standingMatch?.[1] !== undefined) {
             const result = revokeStanding(store, decodeURIComponent(standingMatch[1]));
             sendJson(res, result.status, result.body);
           } else if (method === "POST" && answerMatch?.[1] !== undefined) {

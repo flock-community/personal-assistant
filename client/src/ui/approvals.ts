@@ -15,6 +15,8 @@ export interface ApprovalCardState {
   /** Epoch ms the device first saw the request. */
   addedAt: number;
   outcome?: ApprovalOutcome;
+  /** Replies the Session had when the outcome was recorded: the card goes once a later one is stored. */
+  repliesAtOutcome?: number;
   /** Why the last answer did not go through. The card stays open. */
   error?: string;
 }
@@ -45,8 +47,29 @@ export function addRequest(cards: ApprovalCardState[], request: ApprovalRequest,
   return cards.some((card) => card.request.approvalId === request.approvalId) ? cards : [...cards, { request, addedAt: now }];
 }
 
-export function withOutcome(cards: ApprovalCardState[], id: ApprovalId, outcome: ApprovalOutcome): ApprovalCardState[] {
-  return cards.map((card) => (card.request.approvalId === id ? { ...card, outcome, error: undefined } : card));
+export function withOutcome(cards: ApprovalCardState[], id: ApprovalId, outcome: ApprovalOutcome, replies: number): ApprovalCardState[] {
+  return cards.map((card) => (card.request.approvalId === id ? { ...card, outcome, repliesAtOutcome: replies, error: undefined } : card));
+}
+
+/** A new Message from the user withdraws every request of the Session still waiting (ADR 0020). */
+export function withdrawSession(cards: ApprovalCardState[], sessionId: SessionId, replies: number): ApprovalCardState[] {
+  return cards.map((card) =>
+    card.request.sessionId === sessionId && !card.outcome
+      ? {
+          ...card,
+          outcome: { kind: "decided", decision: { approvalId: card.request.approvalId, status: "WITHDRAWN" }, alreadyRecorded: false },
+          repliesAtOutcome: replies,
+        }
+      : card,
+  );
+}
+
+/** Drops the cards of the Session whose outcome came before the latest stored reply. */
+export function dropAfterReply(cards: ApprovalCardState[], sessionId: SessionId, replies: number): ApprovalCardState[] {
+  const kept = cards.filter(
+    (card) => card.request.sessionId !== sessionId || card.repliesAtOutcome === undefined || card.repliesAtOutcome >= replies,
+  );
+  return kept.length === cards.length ? cards : kept;
 }
 
 export function withError(cards: ApprovalCardState[], id: ApprovalId, error: string): ApprovalCardState[] {
@@ -69,7 +92,7 @@ export const CHOICE_LABEL: Record<ApprovalChoice, string> = {
 
 /** Only what the tool offers, in a fixed order, so the buttons do not move between prompts. */
 export function offeredChoices(request: ApprovalRequest): ApprovalChoice[] {
-  return CHOICE_ORDER.filter((choice) => request.offered.includes(choice));
+  return CHOICE_ORDER.filter((choice) => choice === "DENY" || request.offered.includes(choice));
 }
 
 export function toolKindLabel(kind: ApprovalRequest["kind"]): string {
@@ -82,14 +105,26 @@ export function toolKindExplanation(kind: ApprovalRequest["kind"]): string {
     : "An Outward Act changes something outside this machine.";
 }
 
-/** The arguments pretty-printed, never shortened. Text that is not JSON is shown as it is. */
+/**
+ * The arguments as the Connector receives them. Indented only when parsing and writing back gives the same text, so a
+ * 20-digit integer or a repeated key, which parsing would change, is shown exactly as received.
+ */
 export function formatArguments(raw: string): string {
   try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
+    const parsed: unknown = JSON.parse(raw);
+    return JSON.stringify(parsed) === raw ? JSON.stringify(parsed, null, 2) : raw;
   } catch {
     return raw;
   }
 }
+
+/** What a Disclosure says the user allowed, in the past tense. */
+export const DISCLOSED_LABEL: Record<ApprovalChoice, string> = {
+  ONCE: "Allowed once",
+  SESSION: "Allowed for this Session",
+  ALWAYS: "Allowed always",
+  DENY: "Denied",
+};
 
 const ALLOWED_SENTENCE: Record<ApprovalChoice, string> = {
   ONCE: "Allowed once.",
@@ -113,7 +148,7 @@ export function decisionSentence(decision: ApprovalDecision): string {
 
 export function outcomeSentence(outcome: ApprovalOutcome): string {
   return outcome.kind === "settled-elsewhere"
-    ? "Answered or withdrawn on another device."
+    ? "No longer waiting. It was answered or withdrawn."
     : outcome.alreadyRecorded
       ? `Already answered. ${decisionSentence(outcome.decision)}`
       : decisionSentence(outcome.decision);

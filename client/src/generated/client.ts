@@ -13,6 +13,7 @@ import {ListPendingApprovals} from "./endpoint/ListPendingApprovals"
 import {ListStandingApprovals} from "./endpoint/ListStandingApprovals"
 import {RevokeStandingApproval} from "./endpoint/RevokeStandingApproval"
 import {ListDisclosures} from "./endpoint/ListDisclosures"
+import {EraseDisclosure} from "./endpoint/EraseDisclosure"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -119,5 +120,11 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = ListDisclosures.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return ListDisclosures.client(serialization).from(rawResponse)
+  },
+  EraseDisclosure: async (params: {"id": string}) => {
+    const req = EraseDisclosure.request(params)
+    const rawRequest = EraseDisclosure.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return EraseDisclosure.client(serialization).from(rawResponse)
   },
 })

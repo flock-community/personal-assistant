@@ -34,6 +34,7 @@ export function ApprovalCard({
   const [reason, setReason] = useState("");
   const [sending, setSending] = useState(false);
   const reasonId = useId();
+  const title = outcome ? "Approval answered" : "Approval needed";
 
   async function answer(choice: ApprovalChoice, withReason?: string) {
     setSending(true);
@@ -48,13 +49,13 @@ export function ApprovalCard({
     <section
       aria-label="Approval request"
       data-approval-card
-      className="w-full rounded-sm border-[3px] border-ink bg-page p-4 text-ink"
+      className={`w-full rounded-sm bg-page p-4 text-ink ${outcome ? "border border-line" : "border-[3px] border-ink"}`}
     >
       <header className="mb-3 flex flex-wrap items-center gap-2">
         {family === "mykonos" ? (
-          <Plate size="chip">Approval needed</Plate>
+          <Plate size="chip">{title}</Plate>
         ) : (
-          <span className="text-sm font-bold uppercase">Approval needed</span>
+          <span className="text-sm font-bold uppercase">{title}</span>
         )}
         <span className="text-sm text-muted">{toolKindLabel(request.kind)}</span>
       </header>

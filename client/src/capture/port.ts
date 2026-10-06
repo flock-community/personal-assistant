@@ -191,4 +191,6 @@ export interface Transport {
   revokeStandingApproval(id: ApprovalId): Promise<void>;
   /** Every Disclosure, newest first. */
   listDisclosures(): Promise<Disclosure[]>;
+  /** The user erases a Disclosure. The Connector still holds what it received. */
+  eraseDisclosure(id: string): Promise<void>;
 }

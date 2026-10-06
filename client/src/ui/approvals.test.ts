@@ -5,8 +5,10 @@ import {
   decisionSentence,
   disclosuresByReply,
   formatArguments,
+  dropAfterReply,
   mergePending,
   offeredChoices,
+  withdrawSession,
   outcomeSentence,
   waitingElsewhere,
   withOutcome,
@@ -45,7 +47,7 @@ describe("mergePending", () => {
       kind: "decided",
       decision: { approvalId: "a1", status: "ALLOWED", choice: "ONCE" },
       alreadyRecorded: false,
-    });
+    }, 0);
     expect(mergePending(decided, [], 200, 200)).toEqual(decided);
   });
 });
@@ -70,9 +72,39 @@ describe("formatArguments", () => {
   });
 });
 
+describe("formatArguments verbatim", () => {
+  it("shows a 20-digit integer exactly as received", () => {
+    const raw = '{"id":12345678901234567890}';
+    expect(formatArguments(raw)).toBe(raw);
+  });
+
+  it("shows a repeated key exactly as received", () => {
+    const raw = '{"to":"a@example.org","to":"b@example.org"}';
+    expect(formatArguments(raw)).toBe(raw);
+  });
+});
+
+describe("offeredChoices without DENY", () => {
+  it("still offers DENY", () => {
+    expect(offeredChoices(request("a1", "s-1", ["ONCE"]))).toEqual(["ONCE", "DENY"]);
+  });
+});
+
+describe("withdrawSession and dropAfterReply", () => {
+  it("withdraws the waiting requests of the Session, and drops them once a later reply is stored", () => {
+    const cards = [addRequest([], request("a1", "s-1"), 1), addRequest([], request("a2", "s-2"), 1)].flat();
+    const withdrawn = withdrawSession(cards, "s-1", 2);
+    expect(withdrawn[0]?.outcome).toMatchObject({ kind: "decided", decision: { status: "WITHDRAWN" } });
+    expect(withdrawn[1]?.outcome).toBeUndefined();
+    expect(dropAfterReply(withdrawn, "s-1", 2)).toBe(withdrawn);
+    expect(dropAfterReply(withdrawn, "s-1", 3).map((card) => card.request.approvalId)).toEqual(["a2"]);
+  });
+});
+
 describe("outcomeSentence", () => {
   it("names a withdrawn request and a recorded denial with its reason", () => {
     expect(decisionSentence({ approvalId: "a1", status: "WITHDRAWN" })).toMatch(/^Withdrawn/);
+    expect(outcomeSentence({ kind: "settled-elsewhere" })).toBe("No longer waiting. It was answered or withdrawn.");
     expect(
       outcomeSentence({ kind: "decided", decision: { approvalId: "a1", status: "DENIED", choice: "DENY", reason: "too broad" }, alreadyRecorded: true }),
     ).toBe("Already answered. Denied. Reason: too broad");

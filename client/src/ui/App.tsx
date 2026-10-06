@@ -17,7 +17,7 @@ import {
 } from "../capture/port";
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
-import { addRequest, disclosuresByReply, mergePending, waitingElsewhere, withError, withOutcome, type ApprovalCardState } from "./approvals";
+import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
 import { Header, type BackendStatus } from "./Header";
@@ -36,6 +36,8 @@ import { CELL } from "./CatSprites";
 import { LAND_OVERHANG, RING } from "./ReplyStage";
 
 const POLL_INTERVAL_MS = 3000;
+// A request waits for the user, not for the backend: the poll then runs every 18 s.
+const APPROVAL_POLL_EVERY = 6;
 // The title arrives with the first Extraction, after the reply that stops the poll.
 const SESSION_LIST_INTERVAL_MS = 15_000;
 
@@ -99,6 +101,8 @@ export function App() {
   const askedToPersist = useRef(false);
   // Counts openSession calls, so a late answer to an earlier open cannot replace a newer Session.
   const openCount = useRef(0);
+  const pollTicks = useRef(0);
+  const approvalWaiting = useRef(false);
   const pollHandle = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const [messages, setMessages] = useState<LocalMessage[]>([]);
@@ -133,6 +137,14 @@ export function App() {
   const family = themeFamily(theme);
   // While a request waits for the user, the assistant is not replying: the turn is held on the answer.
   const awaitingApproval = approvals.some((card) => !card.outcome && card.request.sessionId === streamedSession);
+  approvalWaiting.current = awaitingApproval;
+  // A stored reply may carry Disclosures, and ends the cards answered before it.
+  const storedReplies = messages.filter((message) => message.role === "assistant").length;
+  useEffect(() => {
+    if (streamedSession) setApprovals((current) => dropAfterReply(current, streamedSession, storedReplies));
+    if (storedReplies > 0) void refreshDisclosures();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedReplies, streamedSession]);
   // The reply indicator is the cat leaving its medallion for the windmill
   // (choreography.ts). Replies it has not carried home yet are not rendered.
   const { phase, visible } = useReplyChoreography({
@@ -272,7 +284,9 @@ export function App() {
   async function onAnswerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string) {
     try {
       const result = await transportRef.current.answerApproval(id, choice, reason);
-      setApprovals((current) => withOutcome(current, id, { kind: "decided", ...result }));
+      const replies = messages.filter((message) => message.role === "assistant").length;
+      setApprovals((current) => withOutcome(current, id, { kind: "decided", ...result }, replies));
+      void refreshDisclosures();
       // The reply streams over the socket and is stored; the poll is the durable path to it.
       startPolling();
     } catch (error) {
@@ -363,7 +377,12 @@ export function App() {
   // The stream's "done" polls at once, so a streamed reply does not wait for the next tick.
   function startPolling() {
     if (pollHandle.current) return;
-    pollHandle.current = setInterval(() => void pollOnce(), POLL_INTERVAL_MS);
+    pollTicks.current = 0;
+    pollHandle.current = setInterval(() => {
+      // While a request waits for the user, nothing new can arrive: poll every APPROVAL_POLL_EVERY ticks.
+      if (approvalWaiting.current && ++pollTicks.current % APPROVAL_POLL_EVERY !== 0) return;
+      void pollOnce();
+    }, POLL_INTERVAL_MS);
   }
 
   async function pollOnce() {
@@ -376,8 +395,6 @@ export function App() {
       setMessages((current) => mergeServerMessages(current, view.messages));
       setThread(view.thread);
       setTitle(view.title);
-      void refreshApprovals();
-      void refreshDisclosures();
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) stopPolling();
@@ -398,7 +415,10 @@ export function App() {
           return;
         }
         if (update.kind !== "failed") setStats(update.stats);
-        if (update.kind === "done") void pollOnce();
+        if (update.kind === "done") {
+          void pollOnce();
+          void refreshDisclosures();
+        }
       },
       // A reply stored while the socket was down arrives through the poll.
       () => {
@@ -459,6 +479,12 @@ export function App() {
       return false;
     }
     setBufferFull(false);
+    // A new Message from the user withdraws what the Session was waiting on.
+    const withdrawnIn = sessionIdRef.current;
+    if (withdrawnIn) {
+      const replies = messages.filter((message) => message.role === "assistant").length;
+      setApprovals((current) => withdrawSession(current, withdrawnIn, replies));
+    }
 
     // Sending brings the transcript back to the bottom, even from far up,
     // so the new utterance and the reply choreography under it are in view.
@@ -550,6 +576,21 @@ export function App() {
       else if (error instanceof BackendRejected) setViewError(`The backend did not return Privacy Status: ${error.message}`);
       else throw error;
     }
+  }
+
+  async function onEraseDisclosure(disclosureId: string) {
+    try {
+      await transportRef.current.eraseDisclosure(disclosureId);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (!(error instanceof BackendRejected)) throw error;
+      const text = error instanceof Unreachable ? "Backend unreachable. Nothing was erased." : "The backend did not erase it. Reopen Privacy Status to see what is left.";
+      setPrivacy((current) => current && { ...current, error: text });
+      return;
+    }
+    const gone = (list: Disclosure[]) => list.filter((disclosure) => disclosure.disclosureId !== disclosureId);
+    setDisclosures(gone);
+    setPrivacy((current) => current && { ...current, disclosures: gone(current.disclosures), error: undefined });
   }
 
   async function onRevokeStanding(standingId: string) {
@@ -713,7 +754,7 @@ export function App() {
           className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
           {privacy !== undefined ? (
-            <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} />
+            <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
           ) : audit !== undefined ? (
             <AuditView pages={audit} />
           ) : notebook !== undefined ? (
