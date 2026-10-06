@@ -2,7 +2,7 @@
 
 A personal assistant you can spar with — one that remembers what you concluded last time, and that you can trust with the things worth sparring about.
 
-**Slice 0 of [the tracer bullet](docs/spec/v0-tracer-bullet.md) is built**: the client, the backend and a local model are connected end to end. Nothing is stored yet — Sessions live in memory, and no Fact is extracted from a Message. Alongside the code the repository holds the thinking — a glossary, a threat model, and the decisions made so far. It is still in the wayfinding phase, where open questions are answered one at a time before the code that rests on them is written.
+**Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are built**: the client, the backend and a local model are connected end to end, Sessions are stored, and Facts extracted from one Session are recalled in the next. Alongside the code the repository holds the thinking — a glossary, a threat model, and the decisions made so far. It is still in the wayfinding phase, where open questions are answered one at a time before the code that rests on them is written.
 
 ## What it is
 
@@ -90,4 +90,12 @@ Enable HTTPS certificates for the tailnet in the Tailscale admin console first. 
 
 ## Status
 
-Slice 0 is built: a capture, a local model and a reply, across the whole stack. Slice 1 is not — the SQLite Fact store and the schema exist, but nothing writes a Fact yet and Sessions do not survive a restart. Local inference is scripted; the map is being worked, and the glossary, threat model and ADRs grow as questions close.
+Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are built, and parts of the later slices:
+
+- Sessions and Facts are stored in SQLite and survive a restart. Flyway migrates the schema ([ADR-0016](docs/adr/0016-flyway-migrates-the-sqlite-schema.md)).
+- Extraction writes Facts after each reply, and Recall finds them before the next one, by keyword and by embedding ([ADR-0015](docs/adr/0015-recall-runs-before-the-reply-and-extraction-after-it.md), [ADR-0017](docs/adr/0017-recall-merges-vector-and-keyword-search.md)).
+- Context Assembly builds what the model sees at each turn ([spec](docs/spec/context-assembly.md)). Onboarding starts the Fact store with a seed ([spec](docs/spec/onboarding.md)).
+- Consolidation writes Thread summaries.
+- The phone captures while the laptop sleeps, and replies stream while the model writes them ([spec](docs/spec/streaming.md)).
+
+Not built yet: Erase as something the user can request ([ADR-0013](docs/adr/0013-erase-is-requested-in-a-session-and-confirmed-outside-the-model.md); the backend path exists, per [ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md)) and Privacy Status. Local inference is scripted; the map is being worked, and the glossary, threat model and ADRs grow as questions close.
