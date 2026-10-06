@@ -19,7 +19,7 @@ const allowedHosts = [".ts.net"];
 
 export default defineConfig({
   plugins: [tailwindcss(), react(), fake && fakeBackend()],
-  server: { allowedHosts, proxy },
   // 127.0.0.1, not localhost: `localhost` binds only ::1 on macOS, and `tailscale serve` proxies to 127.0.0.1.
+  server: { host: "127.0.0.1", allowedHosts, proxy },
   preview: { host: "127.0.0.1", allowedHosts, proxy },
 });
