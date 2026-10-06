@@ -20,6 +20,7 @@ import {
   Unreachable,
   type AuditPage,
   type Batch,
+  type ModelsOverview,
   type Receipt,
   type SessionId,
   type SessionSummary,
@@ -170,6 +171,12 @@ export function httpTransport(): Transport {
       const [index, ...rest] = (await answered(() => api.GetAudit())).body.pages;
       if (!index) throw new Error("The Audit Export has no index page");
       return [index, ...rest];
+    },
+
+    async getModels(): Promise<ModelsOverview> {
+      const response = await answered(() => api.GetModels());
+      if (response.status === 200) return { ...response.body, running: response.body.running ?? undefined };
+      throw new BackendRejected(response.body.code, response.body.description);
     },
   };
 }

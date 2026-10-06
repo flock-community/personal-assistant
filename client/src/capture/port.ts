@@ -75,6 +75,35 @@ export interface AuditPage {
   markdown: string;
 }
 
+export type ModelFit = "PERFECT" | "GOOD" | "MARGINAL" | "TOO_TIGHT";
+
+/** One catalog model in the form the backend serves. */
+export interface ModelOption {
+  rank: number;
+  name: string;
+  /** The name `make serve` takes. */
+  serveName: string;
+  license: string;
+  sizeBytes: number;
+  /** What must fit in the GPU budget. */
+  neededBytes: number;
+  fit: ModelFit;
+  /** The experts of a mixture-of-experts model sit in system RAM and are not counted in neededBytes. */
+  expertsOnCpu: boolean;
+  recommended: boolean;
+  onDisk: boolean;
+  running: boolean;
+}
+
+/** The machine the model server runs on, and which catalog models fit it. */
+export interface ModelsOverview {
+  machine: { description: string; memoryBytes: number; gpuBudgetBytes: number };
+  contextTokens: number;
+  /** The model `make serve` was started with, also when it is not in the catalog. */
+  running?: string;
+  models: ModelOption[];
+}
+
 /** The meters of one reply (docs/spec/streaming.md). */
 export interface ReplyStats {
   /** The model input: the backend's estimate until the model reports its own count at "done". */
@@ -131,4 +160,6 @@ export interface Transport {
   getNotebook(): Promise<string>;
   /** Every page of the Audit Export. The first is the index. */
   getAudit(): Promise<[AuditPage, ...AuditPage[]]>;
+  /** The machine's memory and how well each catalog model fits it. */
+  getModels(): Promise<ModelsOverview>;
 }

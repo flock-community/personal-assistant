@@ -23,12 +23,14 @@ export function SessionsPanel({
   notebookOpen,
   onToggleAudit,
   auditOpen,
+  onToggleModels,
+  modelsOpen,
   viewError,
   onStartOnboarding,
   className = "",
 }: {
   sessions: SessionListItem[];
-  /** Shows the current session in place of the Notebook or Audit, so the next message goes to it without a page. */
+  /** Shows the current session in place of the Notebook, Audit or Models, so the next message goes to it without a page. */
   onShowSession: () => void;
   /** Absent while captures are pending: they belong to the Session on screen. */
   onSelectSession?: (sessionId: SessionId) => void;
@@ -40,7 +42,9 @@ export function SessionsPanel({
   notebookOpen: boolean;
   onToggleAudit: () => void;
   auditOpen: boolean;
-  /** Why the Notebook or Audit the user asked for did not open. */
+  onToggleModels: () => void;
+  modelsOpen: boolean;
+  /** Why the Notebook, Audit or Models the user asked for did not open. */
   viewError?: string;
   onStartOnboarding: () => void;
   persistence: PersistenceState;
@@ -97,6 +101,9 @@ export function SessionsPanel({
         </button>
         <button type="button" aria-pressed={auditOpen} onClick={onToggleAudit} className={BUTTON}>
           Audit
+        </button>
+        <button type="button" aria-pressed={modelsOpen} onClick={onToggleModels} className={BUTTON}>
+          Models
         </button>
       </div>
       {viewError && (

@@ -3,11 +3,12 @@ import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } fr
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
-import { BackendRejected, Unreachable, type AuditPage, type ReplyStats, type SessionId, type SessionSummary } from "../capture/port";
+import { BackendRejected, Unreachable, type AuditPage, type ModelsOverview, type ReplyStats, type SessionId, type SessionSummary } from "../capture/port";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
 import { Header, type BackendStatus } from "./Header";
 import { Markdown } from "./Markdown";
+import { ModelsView } from "./ModelsView";
 import { Vine } from "./Mykonos";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
@@ -99,6 +100,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
+  const [models, setModels] = useState<ModelsOverview | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
@@ -131,11 +133,11 @@ export function App() {
   // otherwise the header's (a long reply has scrolled it away, or there is
   // no reply yet). Decided once per departure, after the pin above so it
   // sees the final scroll, and before paint so the fall starts in place.
-  // The open Notebook or Audit unmounts the strip: then the decision waits until the
+  // The open Notebook, Audit or Models page unmounts the strip: then the decision waits until the
   // strip is back, and a strip remounted mid-trip gets the same placement.
   const [catSource, setCatSource] = useState<CatSource>("reply");
   const placement = useRef<CatPlacement | undefined>(undefined);
-  const pageOpen = notebook !== undefined || audit !== undefined;
+  const pageOpen = notebook !== undefined || audit !== undefined || models !== undefined;
   useLayoutEffect(() => {
     if (phase === "home") {
       placement.current = undefined;
@@ -237,6 +239,7 @@ export function App() {
     setTitle(undefined);
     setNotebook(undefined);
     setAudit(undefined);
+    setModels(undefined);
   }
 
   // The user's action is the only Onboarding trigger. The new Session replaces the one on screen, which stays open;
@@ -419,6 +422,7 @@ export function App() {
   function onShowSession() {
     setNotebook(undefined);
     setAudit(undefined);
+    setModels(undefined);
     setViewError(undefined);
     setSessionsOpen(false);
   }
@@ -432,6 +436,7 @@ export function App() {
     try {
       setNotebook(await transportRef.current.getNotebook());
       setAudit(undefined);
+      setModels(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Notebook: ${error.message}`);
@@ -448,9 +453,27 @@ export function App() {
     try {
       setAudit(await transportRef.current.getAudit());
       setNotebook(undefined);
+      setModels(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Audit: ${error.message}`);
+      else throw error;
+    }
+  }
+
+  async function onToggleModels() {
+    setViewError(undefined);
+    if (models !== undefined) {
+      setModels(undefined);
+      return;
+    }
+    try {
+      setModels(await transportRef.current.getModels());
+      setNotebook(undefined);
+      setAudit(undefined);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) setViewError(`The backend did not return the Models: ${error.message}`);
       else throw error;
     }
   }
@@ -486,7 +509,7 @@ export function App() {
   // latency, or by pendingCount; composerHasText is emptiness, not content.
   const sessionHasUtterances = messages.length > 0;
   const isColdOpen = !sessionHasUtterances;
-  // The composer sits at mid-height only on the cold open itself, not under the Notebook or Audit.
+  // The composer sits at mid-height only on the cold open itself, not under the Notebook, Audit or Models page.
   const composerCentred = isColdOpen && !pageOpen;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
@@ -541,6 +564,8 @@ export function App() {
       notebookOpen={notebook !== undefined}
       onToggleAudit={() => void onToggleAudit()}
       auditOpen={audit !== undefined}
+      onToggleModels={() => void onToggleModels()}
+      modelsOpen={models !== undefined}
       viewError={viewError}
       onStartOnboarding={() => void startSession(true)}
       className={className}
@@ -599,7 +624,9 @@ export function App() {
           onScroll={onTranscriptScroll}
           className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
-          {audit !== undefined ? (
+          {models !== undefined ? (
+            <ModelsView overview={models} />
+          ) : audit !== undefined ? (
             <AuditView pages={audit} />
           ) : notebook !== undefined ? (
             <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
@@ -654,7 +681,7 @@ export function App() {
             </p>
           )}
         </div>
-        {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
+        {/* Messages belong to a Session: the Notebook, Audit and Models have no composer. Hidden, not unmounted, so a draft survives. */}
         <div hidden={pageOpen}>
           <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
         </div>
