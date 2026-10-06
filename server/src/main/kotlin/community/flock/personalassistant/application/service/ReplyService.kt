@@ -225,7 +225,7 @@ class ReplyService(
                         resuming?.let { approvals.recordProgress(it.id, start) }
                     }
                 val progress: (List<ToolExchange>) -> Unit = { calls -> resuming?.let { approvals.recordProgress(it.id, calls) } }
-                when (val end = converse(sessionId, answers, replyId, context, exchanges, progress) { piece -> streams.delta(sessionId, answers, piece, meter.onPiece()) }) {
+                when (val end = converse(sessionId, answers, replyId, context, ContextAssembler.containsConnectorContent(context), exchanges, progress) { piece -> streams.delta(sessionId, answers, piece, meter.onPiece()) }) {
                     is Conversation.NeedsApproval -> {
                         transactions.executeWithoutResult {
                             approvals.save(end.approval)
@@ -284,6 +284,7 @@ class ReplyService(
         answers: List<MessageId>,
         replyId: MessageId,
         context: Context,
+        contextTainted: Boolean,
         carried: List<ToolExchange>,
         onProgress: (List<ToolExchange>) -> Unit,
         onDelta: (String) -> Unit,
@@ -295,7 +296,7 @@ class ReplyService(
             when (val turn = model.streamTurn(context, offered, exchanges, onDelta)) {
                 is ModelTurn.Reply -> return Conversation.Replied(turn.reply, exchanges)
                 is ModelTurn.ToolRequest -> {
-                    val inTurn = TurnInProgress(sessionId, answers, replyId, exchanges)
+                    val inTurn = TurnInProgress(sessionId, answers, replyId, exchanges, contextTainted)
                     val exchange =
                         when (val assessment = outbound.assess(inTurn, turn.call)) {
                             is Assessment.NeedsApproval -> return Conversation.NeedsApproval(assessment.approval)

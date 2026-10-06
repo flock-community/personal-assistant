@@ -27,12 +27,16 @@ import java.time.Clock
 import java.util.HexFormat
 import java.util.UUID
 
-/** The turn a call is made in: the Messages it answers, the id its reply will get, and the calls it made before. */
+/**
+ * The turn a call is made in: the Messages it answers, the id its reply will get, and the calls it made before.
+ * [contextTainted] is true when the Context the model reads holds a Connector result.
+ */
 data class TurnInProgress(
     val sessionId: SessionId,
     val answers: List<MessageId>,
     val replyId: MessageId,
     val exchanges: List<ToolExchange>,
+    val contextTainted: Boolean,
 )
 
 sealed interface Assessment {
@@ -83,8 +87,8 @@ class OutboundPort(
         val target = offered[call.name] ?: return Assessment.Refused
         val arguments = canonicalJson(call.arguments) ?: return Assessment.Refused
         val canonicalCall = call.copy(arguments = arguments)
-        // ADR 0020: in a turn that read Connector content, an Outward Act is asked again, even under an ALWAYS.
-        val askAgain = target.tool.kind == ToolKind.OUTWARD_ACT && turn.exchanges.any { it.connectorContent }
+        // ADR 0020 amendment: while the model reads Connector content, in its Context or from a call of this turn, an Outward Act is asked again, even under an ALWAYS.
+        val askAgain = target.tool.kind == ToolKind.OUTWARD_ACT && (turn.contextTainted || turn.exchanges.any { it.connectorContent })
         val standing = approvals.standing(target.connector.name, target.tool.name, turn.sessionId)?.takeUnless { askAgain }
         if (standing != null) {
             val choice = if (standing.sessionId == null) ApprovalChoice.ALWAYS else ApprovalChoice.SESSION

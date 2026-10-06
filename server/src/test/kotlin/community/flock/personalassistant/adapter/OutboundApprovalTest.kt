@@ -267,12 +267,6 @@ class OutboundApprovalTest : FunSpec() {
                 answer(app, label, """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
                 eventually(5.seconds) { messages(app, sessionId).size shouldBe 6 }
 
-                script += ModelAnswer.Call("stub_label", """{"mail":"2"}""")
-                send(app, sessionId, "fourth")
-                eventually(5.seconds) { messages(app, sessionId).size shouldBe 8 }
-                pending(app).size() shouldBe 0
-                connector.calls.last() shouldBe ("label" to """{"mail":"2"}""")
-
                 script += ModelAnswer.Call("stub_search", """{"query":"three"}""")
                 script += ModelAnswer.Call("stub_label", """{"mail":"3"}""")
                 send(app, sessionId, "fifth")
@@ -281,7 +275,52 @@ class OutboundApprovalTest : FunSpec() {
                 again["tool"].asString() shouldBe "label"
                 connector.calls.map { it.second } shouldContain """{"query":"three"}"""
                 connector.calls.map { it.second } shouldNotContain """{"mail":"3"}"""
-                messages(app, sessionId).size shouldBe 9
+                messages(app, sessionId).size shouldBe 7
+            }
+        }
+
+        test("an Outward Act under ALWAYS is asked again while a Connector result is in part 5") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                allowSearchThenLabelAlways(app, sessionId)
+                script += ModelAnswer.Call("stub_label", """{"mail":"2"}""")
+
+                send(app, sessionId, "third")
+
+                eventually(5.seconds) { pending(app).single() }["tool"].asString() shouldBe "label"
+                connector.calls.map { it.second } shouldNotContain """{"mail":"2"}"""
+            }
+        }
+
+        test("an Outward Act under ALWAYS is not asked again once the Connector results left part 5") {
+            // Part 5 holds about 38 tokens here, and the stub's result alone is about 51: no exchange fits.
+            start(extraArgs = listOf("--context.window=7090", "--context.part5-floor=10", "--context.chunk=10", "--context.drop-block=1", "--context.min-turns=0")).use { app ->
+                val sessionId = openSession(app)
+                allowSearchThenLabelAlways(app, sessionId)
+                script += ModelAnswer.Call("stub_label", """{"mail":"2"}""")
+
+                send(app, sessionId, "third")
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 6 }
+                pending(app).size() shouldBe 0
+                connector.calls.last() shouldBe ("label" to """{"mail":"2"}""")
+                // The turn's first request: no result of an earlier turn is in it.
+                replyRequests().takeLast(2).first()["messages"].values().none { it["role"].asString() == "tool" } shouldBe true
+            }
+        }
+
+        test("an Outward Act under ALWAYS is not asked again once the Disclosures of the results in part 5 were erased") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                allowSearchThenLabelAlways(app, sessionId)
+                disclosures(app).values().forEach { delete(app, "/disclosures/${it["disclosureId"].asString()}").statusCode() shouldBe 200 }
+                script += ModelAnswer.Call("stub_label", """{"mail":"2"}""")
+
+                send(app, sessionId, "third")
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 6 }
+                pending(app).size() shouldBe 0
+                connector.calls.last() shouldBe ("label" to """{"mail":"2"}""")
             }
         }
 
@@ -593,7 +632,19 @@ class OutboundApprovalTest : FunSpec() {
     private fun newDb(): Path = Files.createTempDirectory("outbound-approval").resolve("personal-assistant.sqlite")
 
     // Arguments, because the build sets personal-assistant.db-path as a system property, which outranks default properties.
-    private fun start(db: Path = newDb(), withConnector: Boolean = true): ConfigurableApplicationContext =
+    /** Two turns that leave a Lookup and an Outward Act under ALWAYS, with their results in the Session. */
+    private suspend fun allowSearchThenLabelAlways(app: ConfigurableApplicationContext, sessionId: String) {
+        script += ModelAnswer.Call("stub_search", """{"query":"one"}""")
+        send(app, sessionId, "first")
+        answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+        eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+        script += ModelAnswer.Call("stub_label", """{"mail":"1"}""")
+        send(app, sessionId, "second")
+        answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+        eventually(5.seconds) { messages(app, sessionId).size shouldBe 4 }
+    }
+
+    private fun start(db: Path = newDb(), withConnector: Boolean = true, extraArgs: List<String> = emptyList()): ConfigurableApplicationContext =
         SpringApplicationBuilder(Application::class.java)
             .initializers(
                 { context: ConfigurableApplicationContext ->
@@ -607,6 +658,7 @@ class OutboundApprovalTest : FunSpec() {
                 "--personal-assistant.db-path=$db",
                 "--omlx.base-url=http://127.0.0.1:${model.address.port}",
                 "--omlx.model=test-model",
+                *extraArgs.toTypedArray(),
             )
 
     private fun port(app: ConfigurableApplicationContext) = (app as WebServerApplicationContext).webServer!!.port

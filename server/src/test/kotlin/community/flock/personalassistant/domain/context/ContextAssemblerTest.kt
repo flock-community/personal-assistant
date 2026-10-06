@@ -348,6 +348,26 @@ class ContextAssemblerTest : FunSpec({
                 listOf(messages[0]) + firstCalls + listOf(first, messages[2], second)
         }
 
+        test("the Context contains Connector content while a result is in part 5, and not once it left the window") {
+            val withResult = turns(2) + exchange() + reply()
+
+            ContextAssembler.containsConnectorContent(assemble(history = withResult)) shouldBe true
+            // Part 5 budget: 198 - 130 - 3 = 65. Six Messages (60) fit; eight do not, and the cut at 4 leaves the exchange and its reply out.
+            ContextAssembler.containsConnectorContent(assemble(history = withResult + turns(4), budget = budget(window = 198))) shouldBe false
+        }
+
+        test("a result that Erase blanked does not count as Connector content") {
+            ContextAssembler.containsConnectorContent(assemble(history = turns(1) + exchange(result = "", connectorContent = false) + reply())) shouldBe false
+        }
+
+        test("a refusal the model was told of is an exchange without Connector content") {
+            ContextAssembler.containsConnectorContent(assemble(history = turns(1) + exchange(connectorContent = false) + reply())) shouldBe false
+        }
+
+        test("a Context without exchanges contains no Connector content") {
+            ContextAssembler.containsConnectorContent(assemble(history = turns(3))) shouldBe false
+        }
+
         test("deriveVerbatimTurns gives the turns that assemble puts in part 5") {
             val history = turns(10)
             val now = user("now")
