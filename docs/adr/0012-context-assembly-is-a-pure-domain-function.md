@@ -95,3 +95,9 @@ puts the Facts most specific to the current question next to it, instead of in t
 
 The part 5 budget rule is unchanged: part 5 uses the caps of parts 1 to 4 and 6, not their actual sizes, so its start
 does not move when those parts change size.
+
+## Amendment: Connector tools (ADR 0021)
+
+ADR 0021 gives the sparring model the tools of the user's Connectors. The rejection of a memory tool stands: Recall
+is still pre-injected. A Connector's result is a tool result in the conversation, stored with the Session, and it
+stays in part 5 for later turns.
