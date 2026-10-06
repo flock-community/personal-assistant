@@ -71,3 +71,17 @@ Session, allow always, or refuse. A refusal can carry a reason.
   adapter reaches only its own Connector.
 - **Delegated Capability** is still undecided. When it comes, it uses this port, and its rule for what may cross is
   added here.
+
+## Amendment: what counts as Connector content in the context
+
+A turn is tainted when the assembled context contains Connector content. That content can be in the current turn, or in
+a stored Lookup result that is still inside part 5. ADR 0021 keeps results with the Session. The taint ends when that
+content leaves the window.
+
+In a tainted turn, every Outward Act asks for an Approval again, even one approved "always". A Lookup approved "always"
+stays silent.
+
+Why: a stored result in part 5 can carry an injected instruction into later turns. Reading the mail once is enough.
+
+Accepted cost: a reply from the model can quote injected text. That text stays in the context after the mail itself
+left the window. This rule does not cover it.
