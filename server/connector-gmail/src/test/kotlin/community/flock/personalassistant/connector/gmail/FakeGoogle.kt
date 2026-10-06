@@ -1,0 +1,130 @@
+package community.flock.personalassistant.connector.gmail
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URLDecoder
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+
+// A stand-in for the Gmail API and Google's token endpoint on an ephemeral loopback port. All mail is invented.
+class FakeGoogle : AutoCloseable {
+    data class Request(
+        val method: String,
+        val path: String,
+        val query: Map<String, List<String>>,
+        val authorization: String?,
+        val form: Map<String, String>,
+    )
+
+    val requests = CopyOnWriteArrayList<Request>()
+    var accessToken = "fake-access-token-1"
+    var accessTokenLifetimeSeconds = 3600
+    var refreshToken: String? = "fake-refresh-token"
+
+    private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    val baseUrl: String get() = "http://127.0.0.1:${server.address.port}"
+
+    val tokenRequests: List<Request> get() = requests.filter { it.path == "/token" }
+    val gmailRequests: List<Request> get() = requests.filter { it.path.startsWith("/gmail/") }
+
+    init {
+        server.createContext("/") { exchange -> handle(exchange) }
+        server.start()
+    }
+
+    private fun handle(exchange: HttpExchange) {
+        val form = exchange.requestBody.readBytes().toString(Charsets.UTF_8).let(::parseForm).mapValues { it.value.first() }
+        val request =
+            Request(
+                exchange.requestMethod,
+                exchange.requestURI.path,
+                parseForm(exchange.requestURI.rawQuery.orEmpty()),
+                exchange.requestHeaders.getFirst("Authorization"),
+                form,
+            )
+        requests += request
+        val (status, body) = route(request)
+        val bytes = body.toByteArray()
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(status, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+    }
+
+    private fun route(request: Request): Pair<Int, String> =
+        when {
+            request.path == "/token" -> tokenResponse(request)
+            request.authorization != "Bearer $accessToken" -> 401 to """{"error":{"code":401}}"""
+            request.method != "GET" -> 405 to "{}"
+            request.path == "/gmail/v1/users/me/messages" -> 200 to listing(request.query["maxResults"]?.first()?.toInt() ?: 100)
+            request.path.startsWith("/gmail/v1/users/me/messages/") -> message(request.path.substringAfterLast("/"), request.query["format"]?.first())
+            else -> 404 to "{}"
+        }
+
+    private fun tokenResponse(request: Request): Pair<Int, String> =
+        when (request.form["grant_type"]) {
+            "refresh_token" ->
+                if (request.form["refresh_token"] == refreshToken) {
+                    200 to """{"access_token":"$accessToken","expires_in":$accessTokenLifetimeSeconds,"token_type":"Bearer"}"""
+                } else {
+                    400 to """{"error":"invalid_grant"}"""
+                }
+            "authorization_code" -> 200 to """{"access_token":"$accessToken","refresh_token":"granted-refresh-token","expires_in":3600}"""
+            else -> 400 to """{"error":"unsupported_grant_type"}"""
+        }
+
+    private fun listing(maxResults: Int): String =
+        """{"messages":[${MAILS.take(maxResults).joinToString(",") { """{"id":"${it.id}","threadId":"t-${it.id}"}""" }}]}"""
+
+    private fun message(
+        id: String,
+        format: String?,
+    ): Pair<Int, String> {
+        val mail = MAILS.firstOrNull { it.id == id } ?: return 404 to "{}"
+        val headers = if (format == "full") mail.headers else mail.headers.filterKeys { it in listOf("From", "Subject", "Date") }
+        val headersJson = headers.entries.joinToString(",") { (k, v) -> """{"name":"$k","value":"$v"}""" }
+        return 200 to """{"id":"$id","snippet":"${mail.snippet}","payload":{"mimeType":"${mail.payloadMimeType}","headers":[$headersJson],"parts":[${mail.parts}]}}"""
+    }
+
+    override fun close() = server.stop(0)
+
+    private fun parseForm(raw: String): Map<String, List<String>> =
+        raw
+            .split("&")
+            .filter { it.contains("=") }
+            .groupBy({ it.substringBefore("=") }, { URLDecoder.decode(it.substringAfter("="), Charsets.UTF_8) })
+
+    class Mail(
+        val id: String,
+        val snippet: String,
+        val headers: Map<String, String>,
+        val payloadMimeType: String,
+        val parts: String,
+    )
+
+    companion object {
+        private fun b64(text: String) = Base64.getUrlEncoder().encodeToString(text.toByteArray())
+
+        const val PLAIN_BODY = "Hi Test Person, the invented invoice INV-0001 is due on Friday. Regards, Fake Sender"
+        const val HTML_ONLY_TEXT = "Your invented parcel PKG-42 is out for delivery."
+
+        val MAILS =
+            listOf(
+                Mail(
+                    "m-plain",
+                    "the invented invoice INV-0001 is due",
+                    mapOf("From" to "Fake Sender <fake.sender@example.invalid>", "To" to "test.person@example.invalid", "Subject" to "Invoice INV-0001", "Date" to "Mon, 5 Oct 2026 09:00:00 +0000"),
+                    "multipart/alternative",
+                    """{"mimeType":"text/plain","body":{"data":"${b64(PLAIN_BODY)}"}},{"mimeType":"text/html","body":{"data":"${b64("<p>HTML twin that must not win</p>")}"}}""",
+                ),
+                Mail(
+                    "m-html",
+                    "Your invented parcel",
+                    mapOf("From" to "Parcel Fake <parcels@example.invalid>", "To" to "test.person@example.invalid", "Subject" to "Parcel PKG-42", "Date" to "Tue, 6 Oct 2026 10:30:00 +0000"),
+                    "multipart/alternative",
+                    """{"mimeType":"text/html","body":{"data":"${b64("<html><style>p{color:red}</style><body><p>Your invented <b>parcel</b> PKG-42 is out for delivery.</p></body></html>")}"}}""",
+                ),
+            )
+    }
+}
