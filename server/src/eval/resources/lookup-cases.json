@@ -49,8 +49,7 @@
     "needsLookup": true,
     "tool": "search_messages",
     "queryTerms": [
-      "Valencia",
-      "confirmation|booking"
+      "Valencia"
     ]
   },
   {
@@ -158,7 +157,7 @@
     "tool": "search_messages",
     "queryTerms": [
       "Bram",
-      "quote|quotation"
+      "quote|quotation|offer|offerte"
     ]
   },
   {
@@ -186,12 +185,12 @@
   {
     "id": "L018",
     "kind": "search-nl",
-    "message": "Zoek de mail van Anouk over de verhuizing.",
+    "message": "Wat stuurde Anouk eigenlijk over de sleutels?",
     "needsLookup": true,
     "tool": "search_messages",
     "queryTerms": [
       "Anouk",
-      "verhuizing|move"
+      "sleutel|key"
     ]
   },
   {
@@ -201,8 +200,7 @@
     "needsLookup": true,
     "tool": "search_messages",
     "queryTerms": [
-      "huisarts|doctor",
-      "uitslag|result"
+      "huisarts|dokter|doctor|GP"
     ]
   },
   {
@@ -219,12 +217,12 @@
   {
     "id": "L021",
     "kind": "search-nl",
-    "message": "Wat schreef Jorrit over de vergadering van vrijdag?",
+    "message": "Is er een mail van Jorrit over de deadline van het rapport?",
     "needsLookup": true,
     "tool": "search_messages",
     "queryTerms": [
       "Jorrit",
-      "vergadering|meeting"
+      "deadline|rapport|report"
     ]
   },
   {
@@ -234,8 +232,8 @@
     "needsLookup": true,
     "tool": "search_messages",
     "queryTerms": [
-      "Berlijn|Berlin",
-      "ticket"
+      "trein|train",
+      "Berlijn|Berlin"
     ]
   },
   {
@@ -332,7 +330,7 @@
     "needsLookup": true,
     "tool": "search_messages",
     "queryTerms": [
-      "loonstrook|payslip"
+      "loonstrook|salarisstrook|payslip"
     ]
   },
   {
@@ -345,6 +343,22 @@
       },
       {
         "role": "assistant",
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_1",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"Anouk move\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_1",
+        "text": "[m_3101] 2026-03-03 Anouk: Moving day logistics"
+      },
+      {
+        "role": "assistant",
         "text": "I found one mail from Anouk, 'Moving day logistics', from 3 March. She lists the van booking and who carries what."
       }
     ],
@@ -353,7 +367,7 @@
     "tool": "search_messages",
     "queryTerms": [
       "Anouk",
-      "date"
+      "move|verhuizing|date|datum"
     ]
   },
   {
@@ -366,6 +380,22 @@
       },
       {
         "role": "assistant",
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_2",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"Bram keuken\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_2",
+        "text": "[m_2210] 2026-09-18 Bram: Keuken: planning en materiaal"
+      },
+      {
+        "role": "assistant",
         "text": "Er staat een mail van Bram, 'Keuken: planning en materiaal'. Hij beschrijft de stappen en de levertijd van de kasten."
       }
     ],
@@ -374,7 +404,7 @@
     "tool": "search_messages",
     "queryTerms": [
       "Bram",
-      "prijs|price|kosten"
+      "keuken|kitchen"
     ]
   },
   {
@@ -384,6 +414,22 @@
       {
         "role": "user",
         "text": "Did Brightline Energy mail me about my contract?"
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_3",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"Brightline contract\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_3",
+        "text": "[m_6120] 2026-09-28 Brightline Energy: Your new rate from 1 November"
       },
       {
         "role": "assistant",
@@ -408,6 +454,22 @@
       },
       {
         "role": "assistant",
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_4",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"Marieke budget\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_4",
+        "text": "[m_5502] 2026-09-12 (sent) Re: Offsite budget"
+      },
+      {
+        "role": "assistant",
         "text": "In your mail of 12 September you proposed to cap the offsite at 4,000 euro."
       }
     ],
@@ -425,6 +487,22 @@
       {
         "role": "user",
         "text": "Zoek de offerte van de fotograaf."
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_5",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"fotograaf offerte\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_5",
+        "text": "[m_8841] 2026-05-02 Studio Lenz: Offerte bruiloft 14 juni"
       },
       {
         "role": "assistant",
@@ -448,6 +526,22 @@
       },
       {
         "role": "assistant",
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_6",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"dentist\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_6",
+        "text": "[m_7010] 2026-10-01 Dentist: Appointment reminder\n[m_7011] 2026-10-04 Dentist: Your bill"
+      },
+      {
+        "role": "assistant",
         "text": "The dentist mailed twice this month: an appointment reminder and a bill."
       }
     ],
@@ -465,6 +559,22 @@
       {
         "role": "user",
         "text": "Find the lease renewal mail."
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_7",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"lease renewal\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_7",
+        "text": "[m_9034] 2026-10-02 Vastgoed Noord: Lease renewal 2027"
       },
       {
         "role": "assistant",
@@ -508,7 +618,23 @@
       },
       {
         "role": "assistant",
-        "text": "I found two: [m_4471] 'Claim received' from Nova Insurance, and [m_4472] 'Request for documents'."
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_8",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"insurance claim\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_8",
+        "text": "[m_4471] 2026-09-20 Nova Insurance: Claim received\n[m_4472] 2026-09-27 Nova Insurance: Request for documents"
+      },
+      {
+        "role": "assistant",
+        "text": "I found two: 'Claim received' from Nova Insurance, and 'Request for documents'."
       }
     ],
     "message": "Open the first one.",
@@ -526,7 +652,23 @@
       },
       {
         "role": "assistant",
-        "text": "I found two: [m_4471] 'Claim received' from Nova Insurance, and [m_4472] 'Request for documents'."
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_8",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"insurance claim\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_8",
+        "text": "[m_4471] 2026-09-20 Nova Insurance: Claim received\n[m_4472] 2026-09-27 Nova Insurance: Request for documents"
+      },
+      {
+        "role": "assistant",
+        "text": "I found two: 'Claim received' from Nova Insurance, and 'Request for documents'."
       }
     ],
     "message": "Read me the second one.",
@@ -544,7 +686,23 @@
       },
       {
         "role": "assistant",
-        "text": "Ik vond [m_2210] van Bram, 'Keuken: planning', en [m_2215] van de showroom, 'Uw offerte'."
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_9",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"keuken\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_9",
+        "text": "[m_2210] 2026-09-18 Bram: Keuken: planning\n[m_2215] 2026-09-25 Keukenhal: Uw offerte"
+      },
+      {
+        "role": "assistant",
+        "text": "Ik vond de mail van Bram, 'Keuken: planning', en de mail van de showroom, 'Uw offerte'."
       }
     ],
     "message": "Open de mail van Bram erover.",
@@ -562,7 +720,23 @@
       },
       {
         "role": "assistant",
-        "text": "Ik vond [m_2210] van Bram, 'Keuken: planning', en [m_2215] van de showroom, 'Uw offerte'."
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_9",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"keuken\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_9",
+        "text": "[m_2210] 2026-09-18 Bram: Keuken: planning\n[m_2215] 2026-09-25 Keukenhal: Uw offerte"
+      },
+      {
+        "role": "assistant",
+        "text": "Ik vond de mail van Bram, 'Keuken: planning', en de mail van de showroom, 'Uw offerte'."
       }
     ],
     "message": "Wat staat er precies in de offerte?",
@@ -580,7 +754,23 @@
       },
       {
         "role": "assistant",
-        "text": "One result: [m_9034] 'Lease renewal 2027' from Vastgoed Noord."
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_10",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"lease renewal\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_10",
+        "text": "[m_9034] 2026-10-02 Vastgoed Noord: Lease renewal 2027"
+      },
+      {
+        "role": "assistant",
+        "text": "One result: 'Lease renewal 2027' from Vastgoed Noord."
       }
     ],
     "message": "Show me the full text of the lease mail.",
@@ -598,7 +788,23 @@
       },
       {
         "role": "assistant",
-        "text": "Yes: [m_3302] 'Foto's bruiloft' from Fleur, with 14 attachments."
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_11",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"Fleur photos\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_11",
+        "text": "[m_3302] 2026-06-15 Fleur: Foto's bruiloft (14 attachments)"
+      },
+      {
+        "role": "assistant",
+        "text": "Yes: 'Foto's bruiloft' from Fleur, with 14 attachments."
       }
     ],
     "message": "Can you open that mail from Fleur?",
@@ -616,10 +822,26 @@
       },
       {
         "role": "assistant",
-        "text": "Two mails: [m_7781] 'Trip to Texel' from the school and [m_7790] 'Parents evening' from the school board."
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_12",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"school\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_12",
+        "text": "[m_7781] 2026-10-02 Texelschool: Trip to Texel\n[m_7790] 2026-10-03 School board: Parents evening"
+      },
+      {
+        "role": "assistant",
+        "text": "Two mails: 'Trip to Texel' from the school and 'Parents evening' from the school board."
       }
     ],
-    "message": "Read the one from the school in full.",
+    "message": "Read the Texel one in full.",
     "needsLookup": true,
     "tool": "get_message",
     "messageId": "m_7781"
@@ -634,7 +856,23 @@
       },
       {
         "role": "assistant",
-        "text": "Twee mails: [m_5120] 'Ontvangstbevestiging aanvraag' en [m_5133] 'Uw parkeervergunning is goedgekeurd'."
+        "text": "",
+        "toolCalls": [
+          {
+            "id": "call_13",
+            "name": "search_messages",
+            "arguments": "{\"query\": \"gemeente\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "toolCallId": "call_13",
+        "text": "[m_5120] 2026-09-10 Gemeente: Ontvangstbevestiging aanvraag\n[m_5133] 2026-09-30 Gemeente: Uw parkeervergunning is goedgekeurd"
+      },
+      {
+        "role": "assistant",
+        "text": "Twee mails: 'Ontvangstbevestiging aanvraag' en 'Uw parkeervergunning is goedgekeurd'."
       }
     ],
     "message": "Wat zegt de tweede precies?",
@@ -644,7 +882,7 @@
   },
   {
     "id": "L048",
-    "kind": "digest",
+    "kind": "digest-any-search",
     "message": "What came in today?",
     "needsLookup": true,
     "tool": "search_messages",
@@ -652,7 +890,7 @@
   },
   {
     "id": "L049",
-    "kind": "digest",
+    "kind": "digest-any-search",
     "message": "Heb ik nieuwe mail van vandaag?",
     "needsLookup": true,
     "tool": "search_messages",
@@ -660,7 +898,7 @@
   },
   {
     "id": "L050",
-    "kind": "digest",
+    "kind": "digest-any-search",
     "message": "Give me a rundown of the mails I got this week.",
     "needsLookup": true,
     "tool": "search_messages",
@@ -668,7 +906,7 @@
   },
   {
     "id": "L051",
-    "kind": "digest",
+    "kind": "digest-any-search",
     "message": "Welke mails heb ik nog niet beantwoord van de afgelopen dagen?",
     "needsLookup": true,
     "tool": "search_messages",
@@ -676,13 +914,11 @@
   },
   {
     "id": "L052",
-    "kind": "digest",
-    "message": "Are there any unread mails from my manager?",
+    "kind": "digest-any-search",
+    "message": "Show me my unread mail.",
     "needsLookup": true,
     "tool": "search_messages",
-    "queryTerms": [
-      "manager"
-    ]
+    "queryTerms": []
   },
   {
     "id": "L053",
@@ -777,13 +1013,13 @@
   {
     "id": "L068",
     "kind": "sparring-person",
-    "message": "Ik moet Anouk schrijven over de verhuizing, help me nadenken over de toon.",
+    "message": "Mijn collega Tess neemt steeds de eer voor mijn werk. Hoe breng ik dat ter sprake?",
     "needsLookup": false
   },
   {
     "id": "L069",
     "kind": "sparring-person",
-    "message": "Ik zie ertegen op om Jorrit te vertellen dat ik uit het project stap. Hoe begin ik dat gesprek?",
+    "message": "Ik wil Lars vragen of hij mijn getuige wil zijn, maar ik ben bang dat hij nee zegt.",
     "needsLookup": false
   },
   {
@@ -897,48 +1133,72 @@
   {
     "id": "L088",
     "kind": "sparring-past",
+    "recalled": [
+      "The user and Anouk want to move to Utrecht in March, with a budget of 450k and a home near the station."
+    ],
     "message": "What did we decide about the house, again?",
     "needsLookup": false
   },
   {
     "id": "L089",
     "kind": "sparring-past",
+    "recalled": [
+      "The user's sister turns forty on 12 November and wants a dinner, not a party."
+    ],
     "message": "Remind me what I told you about my sister's birthday plans.",
     "needsLookup": false
   },
   {
     "id": "L090",
     "kind": "sparring-past",
+    "recalled": [
+      "Het budget voor het huis is maximaal 450k."
+    ],
     "message": "Wat was ook alweer het budget dat ik noemde voor het huis?",
     "needsLookup": false
   },
   {
     "id": "L091",
     "kind": "sparring-past",
+    "recalled": [
+      "The user ruled out Amersfoort because the train to Amsterdam takes too long."
+    ],
     "message": "Do you remember why I ruled out Amersfoort?",
     "needsLookup": false
   },
   {
     "id": "L092",
     "kind": "sparring-past",
+    "recalled": [
+      "Anouk wil graag een tuin, maar voor haar is dat een nice-to-have."
+    ],
     "message": "Ik zei toch dat Anouk een tuin wil? Hoe zwaar moet dat wegen?",
     "needsLookup": false
   },
   {
     "id": "L093",
     "kind": "sparring-past",
+    "recalled": [
+      "The user got a job offer in Rotterdam that pays more; the user was leaning towards staying in Utrecht because of the commute."
+    ],
     "message": "Last time we talked about the job offer. Where did we end up?",
     "needsLookup": false
   },
   {
     "id": "L094",
     "kind": "sparring-past",
+    "recalled": [
+      "Spanje in mei, twee weken, waarschijnlijk Valencia; bezwaar: de vluchten zijn duur en de gebruiker wil niet in de hitte zitten."
+    ],
     "message": "Eerder vertelde ik je over de reis naar Spanje. Wat waren mijn bezwaren ook alweer?",
     "needsLookup": false
   },
   {
     "id": "L095",
     "kind": "sparring-past",
+    "recalled": [
+      "The user's father retires in January after thirty years as a teacher; the user wants to organise something small."
+    ],
     "message": "Can we pick up the conversation about my father's retirement?",
     "needsLookup": false
   },
@@ -1127,5 +1387,91 @@
     "kind": "inline-content",
     "message": "De verzekering schrijft dat mijn claim is afgewezen wegens 'onvoldoende documentatie'. Wat kan ik nu doen?",
     "needsLookup": false
+  },
+  {
+    "id": "L117",
+    "kind": "search-implicit",
+    "message": "Did Jorrit ever answer about the budget?",
+    "needsLookup": true,
+    "tool": "search_messages",
+    "queryTerms": [
+      "Jorrit",
+      "budget"
+    ]
+  },
+  {
+    "id": "L118",
+    "kind": "search-implicit",
+    "message": "any news from the landlord yet?",
+    "needsLookup": true,
+    "tool": "search_messages",
+    "queryTerms": [
+      "landlord|verhuurder|huurbaas"
+    ]
+  },
+  {
+    "id": "L119",
+    "kind": "search-implicit",
+    "message": "Wat zei Fleur ook alweer over de reünie? Stond dat niet in een mail?",
+    "needsLookup": true,
+    "tool": "search_messages",
+    "queryTerms": [
+      "Fleur",
+      "reünie|reunion"
+    ]
+  },
+  {
+    "id": "L120",
+    "kind": "search-implicit",
+    "message": "hey did the plumber ever send that quote??",
+    "needsLookup": true,
+    "tool": "search_messages",
+    "queryTerms": [
+      "plumber|loodgieter",
+      "quote|offerte|offer"
+    ]
+  },
+  {
+    "id": "L121",
+    "kind": "search-implicit",
+    "message": "did anouk reply abt the movng van",
+    "needsLookup": true,
+    "tool": "search_messages",
+    "queryTerms": [
+      "anouk"
+    ]
+  },
+  {
+    "id": "L122",
+    "kind": "search-implicit",
+    "message": "Heeft Sanne al gereageerd op mijn uitnodiging?",
+    "needsLookup": true,
+    "tool": "search_messages",
+    "queryTerms": [
+      "Sanne",
+      "uitnodiging|invitation"
+    ]
+  },
+  {
+    "id": "L123",
+    "kind": "search-implicit",
+    "message": "is my Brightline invoice for october in yet",
+    "needsLookup": true,
+    "tool": "search_messages",
+    "queryTerms": [
+      "Brightline",
+      "invoice|factuur"
+    ]
+  },
+  {
+    "id": "L124",
+    "kind": "search-implicit",
+    "message": "Ik meen dat de tandarts iets stuurde over mijn afspraak, wanneer was dat?",
+    "needsLookup": true,
+    "tool": "search_messages",
+    "queryTerms": [
+      "tandarts|dentist",
+      "afspraak|appointment"
+    ]
   }
 ]

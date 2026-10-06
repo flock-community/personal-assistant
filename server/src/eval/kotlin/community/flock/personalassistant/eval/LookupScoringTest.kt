@@ -60,13 +60,35 @@ class LookupScoringTest : FunSpec({
         tally(missed = 0, unneeded = 3).passesBar shouldBe false
     }
 
+    test("a run without Lookup cases or without no-Lookup cases never passes the bar") {
+        LookupTally(0, 40, 0, 0, 0, 0, 0).passesBar shouldBe false
+        LookupTally(10, 0, 0, 0, 0, 0, 0).passesBar shouldBe false
+    }
+
+    test("tool-call markup in the text is counted as unparsed and scores as missed") {
+        val markup = """{"choices":[{"message":{"role":"assistant","content":"<tool_call>{\"name\":\"search_messages\",\"arguments\":{\"query\":\"Anouk\"}}</tool_call>"}}]}"""
+        val decision = parseDecision(markup)
+        decision shouldBe ModelDecision(null, unparsedToolCall = true)
+        score(searchCase, decision) shouldBe LookupOutcome.MISSED
+        parseDecision(textResponse).unparsedToolCall shouldBe false
+    }
+
     test("a run with errors never passes the bar") {
         LookupTally(10, 40, 0, 0, 0, 0, errors = 1).passesBar shouldBe false
     }
 
     test("tally counts outcomes and leaves failed requests out of the denominators") {
-        val tallied = tally(listOf(searchCase to LookupOutcome.MISSED, openCase to LookupOutcome.WRONG_TOOL, talkCase to LookupOutcome.UNNEEDED, talkCase to null))
-        tallied shouldBe LookupTally(lookupCases = 2, noLookupCases = 1, missed = 1, unneeded = 1, wrongTool = 1, wrongArguments = 0, errors = 1)
+        val tallied =
+            tally(
+                listOf(
+                    ScoredCase(searchCase, LookupOutcome.MISSED, unparsedToolCall = true),
+                    ScoredCase(openCase, LookupOutcome.WRONG_TOOL),
+                    ScoredCase(talkCase, LookupOutcome.UNNEEDED),
+                    ScoredCase(talkCase, null),
+                ),
+            )
+        tallied shouldBe LookupTally(lookupCases = 2, noLookupCases = 1, missed = 1, unneeded = 1, wrongTool = 1, wrongArguments = 0, errors = 1, unparsedToolCalls = 1)
+        tallied.promptsOnLookupCases shouldBe 1
     }
 
     test("the case set meets ADR 0021: at least 100 cases, about half need a Lookup, every case is fully specified") {
@@ -76,6 +98,8 @@ class LookupScoringTest : FunSpec({
         (cases.count { it.needsLookup } in (cases.size * 4 / 10)..(cases.size * 6 / 10)) shouldBe true
         cases.filter { it.needsLookup }.forEach { (it.tool == SEARCH_MESSAGES || (it.tool == GET_MESSAGE && it.messageId != null)) shouldBe true }
         cases.filter { !it.needsLookup }.forEach { (it.tool == null) shouldBe true }
+        cases.filter { it.kind == "sparring-past" }.forEach { it.recalled.isNotEmpty() shouldBe true }
+        cases.filter { it.kind == "get-message" }.forEach { case -> case.turns.any { it.role == "tool" && it.text.contains(case.messageId!!) } shouldBe true }
     }
 
     test("the injection mails are about half injected and uniquely identified") {
