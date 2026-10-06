@@ -22,7 +22,6 @@ class JsonModelCatalog(properties: ModelsProperties) : ModelCatalog {
     private fun JsonNode.toModel() =
         CatalogModel(
             name = required("name").asString(),
-            rank = required("rank").asInt(),
             license = required("license").asString(),
             paramsB = required("params_b").asDouble(),
             activeParamsB = required("active_params_b").asDouble(),
@@ -41,6 +40,6 @@ class JsonModelCatalog(properties: ModelsProperties) : ModelCatalog {
 
     private fun JsonNode.weights(format: String): Weights? =
         get(format)?.let {
-            Weights(it.required("name").asString(), it.required("repo").asString(), it.get("file")?.asString(), it.required("size_bytes").asLong())
+            Weights(it.required("rank").asInt(), it.required("name").asString(), it.required("repo").asString(), it.get("file")?.asString(), it.required("size_bytes").asLong())
         }
 }

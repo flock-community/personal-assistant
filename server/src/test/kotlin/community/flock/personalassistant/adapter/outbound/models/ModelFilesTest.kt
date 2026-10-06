@@ -19,20 +19,20 @@ class ModelFilesTest : FunSpec({
     test("an MLX model with a config.json is present") {
         modelDir.resolve("with-config").createDirectories().resolve("config.json").createFile()
 
-        files.present(Weights("with-config", "org/with-config", null, 1)) shouldBe true
+        files.present(Weights(1, "with-config", "org/with-config", null, 1)) shouldBe true
     }
 
     test("a model directory without a config.json is not present") {
         modelDir.resolve("empty").createDirectories()
 
-        files.present(Weights("empty", "org/empty", null, 1)) shouldBe false
+        files.present(Weights(1, "empty", "org/empty", null, 1)) shouldBe false
     }
 
     test("a GGUF file in a Hugging Face cache snapshot is present") {
         hub.resolve("models--org--gguf-repo").resolve("snapshots").resolve("abc123").createDirectories().resolve("m.gguf").createFile()
 
-        files.present(Weights("m", "org/gguf-repo", "m.gguf", 1)) shouldBe true
-        files.present(Weights("m", "org/gguf-repo", "other.gguf", 1)) shouldBe false
+        files.present(Weights(1, "m", "org/gguf-repo", "m.gguf", 1)) shouldBe true
+        files.present(Weights(1, "m", "org/gguf-repo", "other.gguf", 1)) shouldBe false
     }
 
     test("a blank HF_HUB_CACHE counts as unset") {

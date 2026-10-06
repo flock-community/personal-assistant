@@ -6,32 +6,31 @@ import io.kotest.matchers.shouldBe
 class ModelFitTest : FunSpec({
     fun model(
         name: String,
-        rank: Int,
         paramsB: Double,
         activeParamsB: Double,
         kvLayers: List<KvLayers>,
-        mlx: Long?,
-        gguf: Long?,
+        mlx: Pair<Int, Long>?,
+        gguf: Pair<Int, Long>?,
     ) = CatalogModel(
-        name, rank, "license", paramsB, activeParamsB, kvLayers,
-        mlx?.let { Weights("$name-mlx", "repo/$name", null, it) },
-        gguf?.let { Weights("$name-gguf", "repo/$name", "$name.gguf", it) },
+        name, "license", paramsB, activeParamsB, kvLayers,
+        mlx?.let { (rank, size) -> Weights(rank, "$name-mlx", "repo/$name", null, size) },
+        gguf?.let { (rank, size) -> Weights(rank, "$name-gguf", "repo/$name", "$name.gguf", size) },
     )
 
     val catalog = listOf(
-        model("Qwen3.8-Flash-Next", 1, 125.0, 6.0, listOf(KvLayers(12, 2, 256)), 111546650177, null),
-        model("Qwen3.8-27B", 2, 27.8, 27.8, listOf(KvLayers(16, 4, 256)), 16081488731, 16464440224),
+        model("Qwen3.8-Flash-Next", 125.0, 6.0, listOf(KvLayers(12, 2, 256)), 1 to 111546650177, null),
+        model("Qwen3.8-27B", 27.8, 27.8, listOf(KvLayers(16, 4, 256)), 2 to 16081488731, 2 to 16464440224),
         model(
-            "Gemma 4 31B", 3, 30.7, 30.7,
-            listOf(KvLayers(10, 4, 512), KvLayers(50, 16, 256, window = 1024)), 18444419448, 18323733440,
+            "Gemma 4 31B", 30.7, 30.7,
+            listOf(KvLayers(10, 4, 512), KvLayers(50, 16, 256, window = 1024)), 3 to 18444419448, 3 to 18323733440,
         ),
         model(
-            "Gemma 4 26B-A4B", 4, 25.2, 3.8,
-            listOf(KvLayers(5, 2, 512), KvLayers(25, 8, 256, window = 1024)), 15373586252, 16947541728,
+            "Gemma 4 26B-A4B", 25.2, 3.8,
+            listOf(KvLayers(5, 2, 512), KvLayers(25, 8, 256, window = 1024)), 4 to 15373586252, 4 to 16947541728,
         ),
         model(
-            "Gemma 4 12B", 5, 11.95, 11.95,
-            listOf(KvLayers(8, 1, 512), KvLayers(40, 8, 256, window = 1024)), 6773371194, 7121861440,
+            "Gemma 4 12B", 11.95, 11.95,
+            listOf(KvLayers(8, 1, 512), KvLayers(40, 8, 256, window = 1024)), 5 to 6773371194, 5 to 7121861440,
         ),
     )
 
@@ -64,8 +63,35 @@ class ModelFitTest : FunSpec({
         rows.named("Gemma 4 12B").label shouldBe FitLabel.GOOD
     }
 
+    test("an RTX 4070 with 12 GB on the Linux top five recommends the Gemma 4 26B-A4B QAT with its experts on the CPU") {
+        val linuxCatalog = listOf(
+            model("Qwen3.8-27B", 27.8, 27.8, listOf(KvLayers(16, 4, 256)), 2 to 16081488731, 1 to 16464440224),
+            model(
+                "Gemma 4 26B-A4B", 25.2, 3.8,
+                listOf(KvLayers(5, 2, 512), KvLayers(25, 8, 256, window = 1024)), 4 to 15373586252, 2 to 14249047104,
+            ),
+            model("Qwen3.6-35B-A3B", 35.0, 3.0, listOf(KvLayers(10, 2, 256)), 5 to 20429166969, 3 to 22134528992),
+            model(
+                "Gemma 4 12B", 11.95, 11.95,
+                listOf(KvLayers(8, 1, 512), KvLayers(40, 8, 256, window = 1024)), 6 to 6773371194, 4 to 6716356800,
+            ),
+            model(
+                "Gemma 4 E4B", 8.0, 8.0,
+                listOf(KvLayers(7, 2, 512), KvLayers(35, 2, 256, window = 512)), null, 5 to 4215695776,
+            ),
+        )
+        val hardware = Hardware("NVIDIA GeForce RTX 4070", 32 * GIB, 12282L shl 20)
+
+        val rows = ModelFits.of(linuxCatalog, hardware, Engine.LLAMA_CPP, 32768)
+
+        rows.map { it.model.name } shouldBe listOf("Qwen3.8-27B", "Gemma 4 26B-A4B", "Qwen3.6-35B-A3B", "Gemma 4 12B", "Gemma 4 E4B")
+        rows.map { it.label } shouldBe listOf(FitLabel.TOO_TIGHT, FitLabel.PERFECT, FitLabel.PERFECT, FitLabel.GOOD, FitLabel.PERFECT)
+        rows.map { it.expertsOnCpu } shouldBe listOf(false, true, true, false, false)
+        rows.map { it.recommended } shouldBe listOf(false, true, false, false, false)
+    }
+
     test("a MoE model whose experts exceed system RAM minus 4 GB is too tight even with experts on the CPU") {
-        val huge = listOf(model("Huge MoE", 1, 100.0, 6.0, listOf(KvLayers(10, 2, 128)), null, 60 * GIB))
+        val huge = listOf(model("Huge MoE", 100.0, 6.0, listOf(KvLayers(10, 2, 128)), null, 1 to 60 * GIB))
         val hardware = Hardware("GPU", 32 * GIB, 12 * GIB)
 
         val row = ModelFits.of(huge, hardware, Engine.LLAMA_CPP, 8192).single()
@@ -75,7 +101,7 @@ class ModelFitTest : FunSpec({
     }
 
     test("a MoE model that fits in VRAM whole keeps its experts on the GPU") {
-        val small = listOf(model("Small MoE", 1, 20.0, 3.0, listOf(KvLayers(10, 2, 128)), null, 5 * GIB))
+        val small = listOf(model("Small MoE", 20.0, 3.0, listOf(KvLayers(10, 2, 128)), null, 1 to 5 * GIB))
         val hardware = Hardware("GPU", 32 * GIB, 12 * GIB)
 
         val row = ModelFits.of(small, hardware, Engine.LLAMA_CPP, 8192).single()
@@ -95,7 +121,7 @@ class ModelFitTest : FunSpec({
     }
 
     test("a sliding-window layer counts at most its window") {
-        val windowed = listOf(model("Windowed", 1, 10.0, 10.0, listOf(KvLayers(10, 4, 256, window = 1024)), GIB, null))
+        val windowed = listOf(model("Windowed", 10.0, 10.0, listOf(KvLayers(10, 4, 256, window = 1024)), 1 to GIB, null))
         val hardware = Hardware.appleSilicon("Apple M4 Max", 36 * GIB, 0)
 
         val short = ModelFits.of(windowed, hardware, Engine.OMLX, 1024).single().neededBytes

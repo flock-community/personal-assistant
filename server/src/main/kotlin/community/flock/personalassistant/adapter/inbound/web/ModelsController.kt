@@ -29,7 +29,7 @@ class ModelsController(
 
     private fun ModelRow.toDto() =
         ModelOption(
-            rank = fit.model.rank.toLong(),
+            rank = fit.weights.rank.toLong(),
             name = fit.model.name,
             serveName = fit.weights.name,
             license = fit.model.license,
