@@ -9,7 +9,7 @@ Every prompt has seven parts, in this order.
 
 | # | Part                          | Presence                         | Budget at 16k              |
 |---|-------------------------------|----------------------------------|----------------------------|
-| 1 | System framing                | always                           | 800                        |
+| 1 | System framing                | always                           | 850                        |
 | 2 | Preferences, then Backstory   | always                           | 800, then 600              |
 | 3 | Matching Threads and Lexicon  | when a Thread matches            | 800                        |
 | 4 | Recalled prior conclusions    | when recall finds Facts          | 1,200                      |

@@ -3,6 +3,11 @@ package community.flock.personalassistant.adapter.inbound.web
 import community.flock.personalassistant.application.port.inbound.SendMessagesCommand
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
 import community.flock.personalassistant.application.port.outbound.ListedSession
+import community.flock.personalassistant.domain.connector.ApprovalChoice
+import community.flock.personalassistant.domain.connector.Disclosure
+import community.flock.personalassistant.domain.connector.PendingApproval
+import community.flock.personalassistant.domain.connector.StandingApproval
+import community.flock.personalassistant.domain.connector.ToolKind
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
 import community.flock.personalassistant.domain.model.Fact
@@ -14,7 +19,15 @@ import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.UserMessage
 import java.time.Instant
 import java.util.UUID
+import community.flock.personalassistant.api.model.ApprovalChoice as ApprovalChoiceDto
+import community.flock.personalassistant.api.model.ApprovalDecision as ApprovalDecisionDto
+import community.flock.personalassistant.api.model.ApprovalId as ApprovalIdDto
+import community.flock.personalassistant.api.model.ApprovalRequest as ApprovalRequestDto
+import community.flock.personalassistant.api.model.ApprovalStatus as ApprovalStatusDto
 import community.flock.personalassistant.api.model.AssistantMessage as AssistantMessageDto
+import community.flock.personalassistant.api.model.Disclosure as DisclosureDto
+import community.flock.personalassistant.api.model.StandingApproval as StandingApprovalDto
+import community.flock.personalassistant.api.model.ToolKind as ToolKindDto
 import community.flock.personalassistant.api.model.Instant as InstantDto
 import community.flock.personalassistant.api.model.Message as MessageDto
 import community.flock.personalassistant.api.model.Role
@@ -89,3 +102,45 @@ fun MessageId.toDto() = MessageIdDto(value.toString())
 fun SessionId.toDto() = SessionIdDto(value)
 
 fun Instant.toDto() = InstantDto(toString())
+
+fun PendingApproval.toRequestDto() =
+    ApprovalRequestDto(
+        approvalId = ApprovalIdDto(id.value.toString()),
+        sessionId = sessionId.toDto(),
+        connector = connector,
+        tool = tool,
+        kind = kind.toDto(),
+        arguments = call.arguments,
+        offered = ApprovalChoice.entries.filter { it in offered }.map { it.toDto() },
+        requestedAt = requestedAt.toDto(),
+    )
+
+fun PendingApproval.toDecisionDto() =
+    ApprovalDecisionDto(
+        approvalId = ApprovalIdDto(id.value.toString()),
+        status = ApprovalStatusDto.valueOf(status.name),
+        choice = choice?.toDto(),
+        reason = reason,
+    )
+
+fun StandingApproval.toDto() =
+    StandingApprovalDto(ApprovalIdDto(id.value.toString()), connector, tool, grantedAt.toDto())
+
+fun Disclosure.toDto() =
+    DisclosureDto(
+        disclosureId = id.toString(),
+        sessionId = sessionId.toDto(),
+        replyId = replyId.toDto(),
+        connector = connector,
+        tool = tool,
+        arguments = arguments,
+        approvalId = ApprovalIdDto(approvalId.value.toString()),
+        choice = choice.toDto(),
+        disclosedAt = disclosedAt.toDto(),
+    )
+
+fun ApprovalChoice.toDto() = ApprovalChoiceDto.valueOf(name)
+
+fun ApprovalChoiceDto.toDomain() = ApprovalChoice.valueOf(name)
+
+private fun ToolKind.toDto() = ToolKindDto.valueOf(name)

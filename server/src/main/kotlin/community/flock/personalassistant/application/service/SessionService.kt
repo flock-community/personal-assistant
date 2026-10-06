@@ -2,7 +2,9 @@ package community.flock.personalassistant.application.service
 
 import community.flock.personalassistant.application.port.inbound.SendMessagesCommand
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
+import community.flock.personalassistant.application.port.outbound.ApprovalStore
 import community.flock.personalassistant.application.port.outbound.Consolidation
+import community.flock.personalassistant.application.port.outbound.DisclosureStore
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ListedSession
 import community.flock.personalassistant.application.port.outbound.SessionRepository
@@ -32,6 +34,8 @@ class SessionService(
     private val threads: ThreadStore,
     private val consolidation: Consolidation,
     private val summaries: ThreadSummaryStore,
+    private val approvals: ApprovalStore,
+    private val disclosures: DisclosureStore,
 ) {
     fun get(id: SessionId): Session? = sessions.find(id)
 
@@ -64,7 +68,9 @@ class SessionService(
             command.messages.map { it.id.value },
             new.size,
         )
-        if (new.isNotEmpty()) replyService.replyTo(sessionId, new)
+        if (new.isNotEmpty()) {
+            replyService.replyTo(sessionId, new)
+        }
 
         return SendMessagesResult.Accepted(sessionId, command.messages.map { it.id })
     }
@@ -73,6 +79,7 @@ class SessionService(
     fun close(id: SessionId): Session? {
         val wasOpen = sessions.find(id)?.isClosed == false
         val closed = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now().truncatedTo(ChronoUnit.MICROS)) } ?: return null
+        approvals.endSessionApprovals(id)
         if (wasOpen) consolidation.consolidate(closed)
         return closed
     }
@@ -92,7 +99,7 @@ class SessionService(
         val stored = facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } })
         val allThreads = threads.all()
         val states = all.mapNotNull { session -> sessionStates.find(session.id)?.let { session.id to it } }.toMap()
-        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId }, states)
+        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId }, states, disclosures.all())
             .also { log.debug("rendered audit export pages={} sessions={} facts={}", it.size, all.size, stored.size) }
     }
 

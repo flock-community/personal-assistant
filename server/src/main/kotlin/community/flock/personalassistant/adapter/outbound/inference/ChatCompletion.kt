@@ -2,8 +2,12 @@ package community.flock.personalassistant.adapter.outbound.inference
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import community.flock.personalassistant.application.port.outbound.ModelTurn
 import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
+import community.flock.personalassistant.domain.connector.ModelTool
+import community.flock.personalassistant.domain.connector.ToolCall
+import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
@@ -29,7 +33,12 @@ data class ChatCompletionRequest(
     @param:JsonInclude(JsonInclude.Include.NON_NULL) @param:JsonProperty("response_format") val responseFormat: ResponseFormat? = null,
     @param:JsonInclude(JsonInclude.Include.NON_NULL) val stream: Boolean? = null,
     @param:JsonInclude(JsonInclude.Include.NON_NULL) @param:JsonProperty("stream_options") val streamOptions: StreamOptions? = null,
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) val tools: List<ToolDefinition>? = null,
 )
+
+data class ToolDefinition(val function: ToolFunction, val type: String = "function") {
+    data class ToolFunction(val name: String, val description: String, val parameters: Map<String, Any>)
+}
 
 // include_usage: the last event carries the token counts the meters show (docs/spec/streaming.md).
 data class StreamOptions(
@@ -40,10 +49,21 @@ data class ChatTemplateKwargs(
     @param:JsonProperty("enable_thinking") val enableThinking: Boolean,
 )
 
+// An assistant message that asks for a tool has no content, and a tool message answers one call by its id.
 data class ChatMessage(
     val role: String,
-    val content: String,
+    val content: String?,
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) @param:JsonProperty("tool_calls") val toolCalls: List<ChatToolCall>? = null,
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) @param:JsonProperty("tool_call_id") val toolCallId: String? = null,
 )
+
+data class ChatToolCall(
+    @param:JsonInclude(JsonInclude.Include.NON_NULL) val id: String? = null,
+    val function: Function,
+    val type: String = "function",
+) {
+    data class Function(val name: String, val arguments: String)
+}
 
 data class ResponseFormat(
     val type: String,
@@ -97,7 +117,15 @@ data class ChatCompletionChunk(
         @param:JsonProperty("finish_reason") val finishReason: String? = null,
     )
 
-    data class Delta(val content: String? = null)
+    data class Delta(
+        val content: String? = null,
+        @param:JsonProperty("tool_calls") val toolCalls: List<ToolCallDelta>? = null,
+    )
+
+    /** A fragment of a call the model writes: the calls of a reply are told apart by [index], and the arguments arrive in pieces. */
+    data class ToolCallDelta(val index: Int = 0, val id: String? = null, val function: FunctionDelta? = null)
+
+    data class FunctionDelta(val name: String? = null, val arguments: String? = null)
 }
 
 private fun objectOf(vararg properties: Pair<String, Any>) =
@@ -167,18 +195,55 @@ fun Message.toDto() =
         content = text,
     )
 
-private fun Context.toDtos() = listOf(ChatMessage("system", system)) + messages.map { it.toDto() }
+private fun Context.toDtos(exchanges: List<ToolExchange> = emptyList()) =
+    listOf(ChatMessage("system", system)) + messages.map { it.toDto() } + exchanges.flatMap { it.toDtos() }
+
+private fun ToolExchange.toDtos() =
+    listOf(
+        ChatMessage("assistant", null, toolCalls = listOf(ChatToolCall(call.id, ChatToolCall.Function(call.name, call.arguments)))),
+        ChatMessage("tool", result, toolCallId = call.id),
+    )
+
+private fun ModelTool.toDefinition() = ToolDefinition(ToolDefinition.ToolFunction(name, description, json.readValue<Map<String, Any>>(parametersSchema)))
 
 fun RestClient.chatCompletion(model: String?, context: Context, enableThinking: Boolean) =
     chatCompletion(ChatCompletionRequest(model, context.toDtos(), ChatTemplateKwargs(enableThinking)))
 
-/** A streamed completion: its text, and the counts the last events reported, as a whole response has them. */
+/**
+ * A streamed completion: its text, and the counts the last events reported, as a whole response has them. [toolCall] is
+ * the call the model asked for instead of a reply, when it did.
+ */
 data class StreamedCompletion(
     val text: String,
     val usage: ChatCompletionResponse.Usage?,
     val timings: ChatCompletionResponse.Timings?,
+    val toolCall: ToolCall? = null,
+    val ignoredCalls: Int = 0,
 ) {
     fun toReply() = StreamedReply(text, usage?.promptTokens, usage?.completionTokens)
+
+    fun toTurn(): ModelTurn = toolCall?.let { ModelTurn.ToolRequest(it, ignoredCalls) } ?: ModelTurn.Reply(toReply())
+}
+
+/** The calls of one streamed reply, put together from their fragments. Only the first is kept. */
+private class ToolCallFragments {
+    private class Partial(var id: String? = null, val name: StringBuilder = StringBuilder(), val arguments: StringBuilder = StringBuilder())
+
+    private val partials = sortedMapOf<Int, Partial>()
+
+    fun add(delta: ChatCompletionChunk.ToolCallDelta) {
+        val partial = partials.getOrPut(delta.index) { Partial() }
+        delta.id?.let { partial.id = it }
+        delta.function?.name?.let(partial.name::append)
+        delta.function?.arguments?.let(partial.arguments::append)
+    }
+
+    fun ignored(): Int = (partials.values.count { it.name.isNotEmpty() } - 1).coerceAtLeast(0)
+
+    fun first(): ToolCall? =
+        partials.entries.firstOrNull { it.value.name.isNotEmpty() }?.let { (index, partial) ->
+            ToolCall(partial.id ?: "call_$index", partial.name.toString(), partial.arguments.toString().ifBlank { "{}" })
+        }
 }
 
 /**
@@ -193,11 +258,22 @@ fun RestClient.streamingChatCompletion(
     server: String,
     onDelta: (String) -> Unit,
     checkHeaders: (HttpHeaders) -> Unit = {},
+    tools: List<ModelTool> = emptyList(),
+    exchanges: List<ToolExchange> = emptyList(),
 ): StreamedCompletion =
     checkNotNull(
         post()
             .uri("/v1/chat/completions")
-            .body(ChatCompletionRequest(model, context.toDtos(), ChatTemplateKwargs(enableThinking), stream = true, streamOptions = StreamOptions(true)))
+            .body(
+                ChatCompletionRequest(
+                    model,
+                    context.toDtos(exchanges),
+                    ChatTemplateKwargs(enableThinking),
+                    stream = true,
+                    streamOptions = StreamOptions(true),
+                    tools = tools.takeIf { it.isNotEmpty() }?.map { it.toDefinition() },
+                ),
+            )
             .exchange { _, response ->
                 // Threat model, logging requirement 1: the status only, a body can carry model output.
                 check(response.statusCode.is2xxSuccessful) { "$server replied ${response.statusCode.value()}" }
@@ -205,9 +281,15 @@ fun RestClient.streamingChatCompletion(
                 val body = response.body.bufferedReader(Charsets.UTF_8)
                 if (response.headers.contentType?.isCompatibleWith(MediaType.TEXT_EVENT_STREAM) != true) {
                     val whole = serverJson.readValue<ChatCompletionResponse>(body)
+                    val calls = whole.choices.firstOrNull()?.message?.toolCalls.orEmpty()
+                    if (calls.isNotEmpty()) {
+                        val call = calls.first()
+                        return@exchange StreamedCompletion("", whole.usage, whole.timings, ToolCall(call.id ?: "call_0", call.function.name, call.function.arguments.ifBlank { "{}" }), calls.size - 1)
+                    }
                     return@exchange StreamedCompletion(whole.firstContent(server).also(onDelta), whole.usage, whole.timings)
                 }
                 val text = StringBuilder()
+                val toolCalls = ToolCallFragments()
                 var usage: ChatCompletionResponse.Usage? = null
                 var timings: ChatCompletionResponse.Timings? = null
                 var finished = false
@@ -227,6 +309,7 @@ fun RestClient.streamingChatCompletion(
                         chunk.timings?.let { timings = it }
                         val choice = chunk.choices.firstOrNull() ?: continue
                         if (choice.finishReason != null) finished = true
+                        choice.delta?.toolCalls?.forEach(toolCalls::add)
                         choice.delta?.content?.takeIf { it.isNotEmpty() }?.let { piece ->
                             text.append(piece)
                             onDelta(piece)
@@ -235,7 +318,7 @@ fun RestClient.streamingChatCompletion(
                 }
                 // A stream cut off before its end is a failed reply, not a short one: it is not stored.
                 check(finished) { "$server ended the stream before the reply was finished" }
-                StreamedCompletion(text.toString(), usage, timings)
+                StreamedCompletion(text.toString(), usage, timings, toolCalls.first(), toolCalls.ignored())
             },
     )
 

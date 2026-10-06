@@ -1,8 +1,15 @@
 package community.flock.personalassistant
 
+import com.tngtech.archunit.core.domain.JavaAccess.Predicates.target
+import com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo
+import com.tngtech.archunit.core.domain.properties.HasName.Predicates.name
+import com.tngtech.archunit.core.domain.properties.HasOwner.Predicates.With.owner
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
+import community.flock.personalassistant.application.port.outbound.Connector
+import community.flock.personalassistant.application.service.OutboundPort
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.maps.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
@@ -13,11 +20,13 @@ import java.net.InetAddress
 import java.net.URI
 
 // ADR 0002: all model traffic goes through the ModelGateway adapters, and in v0 they only talk to this machine.
+// ADR 0020: every other call that leaves the machine goes through the OutboundPort to a Connector adapter. Only the
+// inference adapters and the connector adapters may reach the network or start a process.
 // Not covered: downloads in make targets (models, sqlite-vec), libraries that open their own connections, and a base URL
 // overridden by a system property or environment variable at start-up.
 class EgressTest : FunSpec() {
     init {
-        test("only the model adapters use an HTTP client or a socket") {
+        test("only the inference and connector adapters use an HTTP client, a socket or a process") {
             val classes =
                 ClassFileImporter()
                     .withImportOption(ImportOption.DoNotIncludeTests())
@@ -25,8 +34,10 @@ class EgressTest : FunSpec() {
 
             noClasses()
                 .that()
-                .resideOutsideOfPackage("community.flock.personalassistant.adapter.outbound.inference..")
-                .should()
+                .resideOutsideOfPackages(
+                    "community.flock.personalassistant.adapter.outbound.inference..",
+                    "community.flock.personalassistant.adapter.outbound.connector..",
+                ).should()
                 .dependOnClassesThat()
                 .resideInAnyPackage(
                     "org.springframework.web.client..",
@@ -53,6 +64,46 @@ class EgressTest : FunSpec() {
                 // A URL made from a URI reaches the network (URL.readText) without a dependency on URL that ArchUnit sees.
                 .orShould()
                 .callMethod(URI::class.java, "toURL")
+                .orShould()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName(ProcessBuilder::class.java.name)
+                .orShould()
+                .callMethod(Runtime::class.java, "exec", String::class.java)
+                .orShould()
+                .callMethod(Runtime::class.java, "exec", Array<String>::class.java)
+                .check(classes)
+        }
+
+        test("only the OutboundPort calls a Connector, which is how every call gets its Approval and Disclosure") {
+            val classes =
+                ClassFileImporter()
+                    .withImportOption(ImportOption.DoNotIncludeTests())
+                    .importPackages("community.flock.personalassistant")
+
+            onlyThePortCallsAConnector.check(classes)
+        }
+
+        test("a call to a Connector from any other class breaks that rule, also through a method reference or a class named like the port") {
+            listOf(DirectCaller::class.java, ReferenceCaller::class.java, OutboundPortImpostor::class.java).forEach { violator ->
+                // The class and the classes the compiler made for it, such as the one behind a method reference.
+                val imported = ClassFileImporter().withImportOption { it.contains(violator.simpleName) }.importPackages("community.flock.personalassistant")
+                shouldThrow<AssertionError> { onlyThePortCallsAConnector.check(imported) }
+            }
+        }
+
+        test("only the connector adapters depend on one another, so the application reaches a Connector through its port") {
+            val classes =
+                ClassFileImporter()
+                    .withImportOption(ImportOption.DoNotIncludeTests())
+                    .importPackages("community.flock.personalassistant")
+
+            noClasses()
+                .that()
+                .resideOutsideOfPackage("community.flock.personalassistant.adapter.outbound.connector..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage("community.flock.personalassistant.adapter.outbound.connector..")
+                .allowEmptyShould(true)
                 .check(classes)
         }
 
@@ -62,6 +113,27 @@ class EgressTest : FunSpec() {
             baseUrls.shouldNotBeEmpty()
             baseUrls.filterValues { !isLoopback(it) } shouldBe emptyMap()
         }
+    }
+
+    private val onlyThePortCallsAConnector =
+        noClasses()
+            .that()
+            .resideOutsideOfPackage("community.flock.personalassistant.adapter.outbound.connector..")
+            .and()
+            .doNotHaveFullyQualifiedName(OutboundPort::class.java.name)
+            .should()
+            .accessTargetWhere(target(owner(assignableTo(Connector::class.java))).and(target(name("call"))))
+
+    private class DirectCaller(private val connector: Connector) {
+        fun call() = connector.call("search", "{}")
+    }
+
+    private class ReferenceCaller {
+        fun reference(connector: Connector) = connector::call
+    }
+
+    private class OutboundPortImpostor(private val connector: Connector) {
+        fun call() = connector.call("search", "{}")
     }
 
     private fun applicationYml(): Map<String, String> =

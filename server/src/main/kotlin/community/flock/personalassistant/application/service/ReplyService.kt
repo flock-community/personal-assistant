@@ -1,8 +1,11 @@
 package community.flock.personalassistant.application.service
 
+import community.flock.personalassistant.application.port.outbound.ApprovalStore
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelTurn
 import community.flock.personalassistant.application.port.outbound.PendingExtraction
+import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.application.port.outbound.ReplyStats
 import community.flock.personalassistant.application.port.outbound.ReplyStreams
 import community.flock.personalassistant.application.port.outbound.SessionRepository
@@ -10,6 +13,10 @@ import community.flock.personalassistant.application.port.outbound.SessionStateS
 import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
+import community.flock.personalassistant.domain.connector.ApprovalId
+import community.flock.personalassistant.domain.connector.ApprovalStatus
+import community.flock.personalassistant.domain.connector.PendingApproval
+import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.context.Budget
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.context.ContextAssembler
@@ -81,6 +88,8 @@ class ReplyService(
     private val summaries: ThreadSummaryStore,
     private val consolidation: ConsolidationService,
     private val streams: ReplyStreams,
+    private val outbound: OutboundPort,
+    private val approvals: ApprovalStore,
     private val tokens: TokenCounter,
     private val clock: Clock,
     private val transactions: TransactionTemplate,
@@ -107,6 +116,14 @@ class ReplyService(
      */
     fun replyTo(sessionId: SessionId, batch: List<UserMessage>) {
         inOrder(sessionId) { replyNow(sessionId, batch) }
+    }
+
+    /**
+     * Queues the rest of the turn that ended in the request the user answered (ADR 0020), in the Session's order. Context
+     * Assembly runs again from the stored state, which it reads the same way (ADR 0012).
+     */
+    fun resume(approvalId: ApprovalId) {
+        approvals.find(approvalId)?.let { approval -> inOrder(approval.sessionId) { resumeNow(approval.id) } }
     }
 
     /**
@@ -141,6 +158,35 @@ class ReplyService(
 
     /** Runs the Recall, reply and Extraction of the [batch] on the calling thread. The evaluations call it; the app calls [replyTo]. */
     fun replyNow(sessionId: SessionId, batch: List<UserMessage>) {
+        // ADR 0020: a new Message instead of an answer withdraws the requests waiting in the Session. Done here, in the
+        // Session's order, so a turn still running when the Message arrived has stored its request by now.
+        approvals.withdrawPending(sessionId)
+        val withdrawn = approvals.withdrawnNotTold(sessionId)
+        val notes = withdrawn.map { ToolExchange(it.call, OutboundPort.WITHDRAWN_NOTE) }
+        runTurn(sessionId, batch, MessageId.mint(), notes, null, withdrawn.map { it.id })
+    }
+
+    private fun resumeNow(approvalId: ApprovalId) {
+        val approval = approvals.find(approvalId)?.takeIf { it.status in ANSWERED && !it.resumed } ?: return
+        val session = sessions.find(approval.sessionId) ?: return
+        val batch = session.messages.filterIsInstance<UserMessage>().filter { it.id in approval.answers }
+        runTurn(approval.sessionId, batch, approval.replyId, approval.exchanges, approval, emptyList())
+    }
+
+    /**
+     * One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs an
+     * Approval ends the turn (ADR 0020): the request is stored and no reply or Extraction follows. The turn the answer
+     * continues is [resuming]. The [carried] exchanges come before the model's own, and the [told] withdrawn requests
+     * are the ones the notes among them tell the model about.
+     */
+    private fun runTurn(
+        sessionId: SessionId,
+        batch: List<UserMessage>,
+        replyId: MessageId,
+        carried: List<ToolExchange>,
+        resuming: PendingApproval?,
+        told: List<ApprovalId>,
+    ) {
         val session = sessions.find(sessionId) ?: return
         val history = session.messages.filter { message -> batch.none { it.id == message.id } }
         val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
@@ -168,16 +214,45 @@ class ReplyService(
         val answers = batch.map { it.id }
         val meter = ReplyMeter(tokens.count(context.system) + context.messages.sumOf { tokens.count(it.text) }, budget.window)
         // Until the reply is stored, a failure voids what was streamed of it.
-        val (reply, stats) =
+        var approvalNeeded: PendingApproval? = null
+        val finished =
             try {
-                val streamed = model.streamReply(context) { piece -> streams.delta(sessionId, answers, piece, meter.onPiece()) }
-                val reply = AssistantMessage(MessageId.mint(), Instant.now(), streamed.text, answers, recalled.map { it.id })
-                sessions.appendReply(sessionId, reply)
-                reply to meter.done(streamed.promptTokens, streamed.completionTokens)
+                // A restart that finds the turn under way continues after the calls it made, and sends none of them again.
+                val exchanges =
+                    resuming?.progress ?: (carried + listOfNotNull(resuming?.let(outbound::resolve))).also { start ->
+                        resuming?.let { approvals.recordProgress(it.id, start) }
+                    }
+                val progress: (List<ToolExchange>) -> Unit = { calls -> resuming?.let { approvals.recordProgress(it.id, calls) } }
+                when (val end = converse(sessionId, answers, replyId, context, exchanges, progress) { piece -> streams.delta(sessionId, answers, piece, meter.onPiece()) }) {
+                    is Conversation.NeedsApproval -> {
+                        transactions.executeWithoutResult {
+                            approvals.save(end.approval)
+                            resuming?.let { approvals.markResumed(it.id) }
+                            approvals.markTold(told)
+                        }
+                        approvalNeeded = end.approval
+                        null
+                    }
+                    is Conversation.Replied -> {
+                        val reply = AssistantMessage(replyId, Instant.now(), end.streamed.text, answers, recalled.map { it.id })
+                        transactions.executeWithoutResult {
+                            sessions.appendReply(sessionId, reply)
+                            resuming?.let { approvals.markResumed(it.id) }
+                            approvals.markTold(told)
+                        }
+                        reply to meter.done(end.streamed.promptTokens, end.streamed.completionTokens)
+                    }
+                }
             } catch (e: RuntimeException) {
                 streams.failed(sessionId, answers)
                 throw e
             }
+        approvalNeeded?.let { approval ->
+            streams.approvalNeeded(sessionId, answers, approval)
+            log.debug("approval needed session={} approval={} connector={} tool={}", sessionId.value, approval.id.value, approval.connector, approval.tool)
+            return
+        }
+        val (reply, stats) = checkNotNull(finished)
         streams.done(sessionId, reply, stats)
         log.debug(
             "model replied session={} replyId={} replyTokens={} promptTokens={} tokensPerSecond={} firstTokenMs={} tookMs={}",
@@ -192,6 +267,46 @@ class ReplyService(
         extract(session, reply, context, verbatimTurns, shown, recalled, batch)
     }
 
+    private sealed interface Conversation {
+        data class Replied(val streamed: StreamedReply) : Conversation
+
+        data class NeedsApproval(val approval: PendingApproval) : Conversation
+    }
+
+    /**
+     * Asks the model until it replies or asks for a call that needs an Approval. A call a standing Approval covers is
+     * sent at once, and what comes of it goes back to the model. After [MAX_CALLS_PER_TURN] calls the model is offered no tools.
+     */
+    private fun converse(
+        sessionId: SessionId,
+        answers: List<MessageId>,
+        replyId: MessageId,
+        context: Context,
+        carried: List<ToolExchange>,
+        onProgress: (List<ToolExchange>) -> Unit,
+        onDelta: (String) -> Unit,
+    ): Conversation {
+        val tools = outbound.tools()
+        var exchanges = carried
+        while (true) {
+            val offered = if (exchanges.size < MAX_CALLS_PER_TURN) tools else emptyList()
+            when (val turn = model.streamTurn(context, offered, exchanges, onDelta)) {
+                is ModelTurn.Reply -> return Conversation.Replied(turn.reply)
+                is ModelTurn.ToolRequest -> {
+                    val inTurn = TurnInProgress(sessionId, answers, replyId, exchanges)
+                    val exchange =
+                        when (val assessment = outbound.assess(inTurn, turn.call)) {
+                            is Assessment.NeedsApproval -> return Conversation.NeedsApproval(assessment.approval)
+                            is Assessment.Covered -> outbound.send(inTurn, assessment)
+                            Assessment.Refused -> ToolExchange(turn.call, "That is not a tool on offer, or its arguments are not a JSON object. Nothing was sent.")
+                        }
+                    exchanges += exchange.copy(result = exchange.result + otherCallsNote(turn.ignoredCalls))
+                    onProgress(exchanges)
+                }
+            }
+        }
+    }
+
     /**
      * ADR 0015, Restart: queues the Extraction of each reply that has none, in the order of the replies. This runs
      * before the server takes batches, so a batch of the Session runs after them (ADR 0015, Order).
@@ -200,6 +315,8 @@ class ReplyService(
         val pending = sessions.pendingExtractions()
         log.debug("pending extractions replyIds={}", pending.map { it.replyId.value })
         pendingRuns = pending.map { extraction -> inOrder(extraction.sessionId) { runPendingExtraction(extraction) } }
+        // ADR 0020, Waiting: a request the user answered before the restart continues its turn. A request nobody answered stays pending.
+        pendingRuns += approvals.answeredNotResumed().map { approval -> inOrder(approval.sessionId) { resumeNow(approval.id) } }
     }
 
     /** Returns when the Extractions queued at start are done. */
@@ -534,6 +651,12 @@ class ReplyService(
             List(statements.size) { null }
         }
 }
+
+private const val MAX_CALLS_PER_TURN = 4
+
+private fun otherCallsNote(ignored: Int) = if (ignored == 0) "" else "\nYou asked for $ignored more call(s) in the same message. Only this one was handled. Ask again for the rest."
+
+private val ANSWERED = setOf(ApprovalStatus.ALLOWED, ApprovalStatus.DENIED)
 
 /**
  * Counts one streamed reply for the meters (docs/spec/streaming.md). Until the model reports its own counts, the prompt

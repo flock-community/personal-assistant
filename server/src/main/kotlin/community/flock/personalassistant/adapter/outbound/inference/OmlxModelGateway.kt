@@ -1,7 +1,10 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelTurn
 import community.flock.personalassistant.application.port.outbound.StreamedReply
+import community.flock.personalassistant.domain.connector.ModelTool
+import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
@@ -35,6 +38,11 @@ class OmlxModelGateway(
         restClient.streamingChatCompletion(properties.model, context, properties.enableThinking, "oMLX", onDelta, ::checkNoWarning)
             .also { logUsage("reply", it.usage) }
             .toReply()
+
+    override fun streamTurn(context: Context, tools: List<ModelTool>, exchanges: List<ToolExchange>, onDelta: (String) -> Unit): ModelTurn =
+        restClient.streamingChatCompletion(properties.model, context, properties.enableThinking, "oMLX", onDelta, ::checkNoWarning, tools, exchanges)
+            .also { logUsage("reply", it.usage) }
+            .toTurn()
 
     override fun extract(prompt: ExtractionPrompt): ExtractionReply {
         val response = restClient.extraction(properties.model, prompt)

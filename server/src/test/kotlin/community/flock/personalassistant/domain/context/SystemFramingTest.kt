@@ -39,10 +39,10 @@ class SystemFramingTest : FunSpec({
         framing.substringAfter("**Language.**") shouldContain "This is the user's first session"
     }
 
-    test("the framing with the Onboarding instructions stays under the 800-token cap of ADR 0012") {
+    test("the framing with the Onboarding instructions stays under the 850-token cap of ADR 0012") {
         val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(opening)), place, length)
 
-        estimate.count(framing) shouldBeLessThanOrEqual 800
+        estimate.count(framing) shouldBeLessThanOrEqual 850
     }
 
     test("the Onboarding instructions carry the configured length and the session's start time") {
@@ -68,7 +68,7 @@ class SystemFramingTest : FunSpec({
 
     test("the time is in the first current Message, so the cached prefix is the same at two turns at different times") {
         val session = Session(SessionId.mint(), at, null, listOf(opening, question))
-        val budget = Budget(16_000, 2_000, 800, 800, 600, 800, 1_200, 800, 8, 8, 1_500, 2_000)
+        val budget = Budget(16_000, 2_000, 850, 800, 600, 800, 1_200, 800, 8, 8, 1_500, 2_000)
 
         fun turnAt(now: String) =
             ContextAssembler.assemble(
