@@ -12,8 +12,9 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * Gmail, read-only (ADR 0022). The tool list is fixed here and is not read from the process: the process cannot offer
- * the model a tool this class does not name. Both tools are Lookups.
+ * Gmail (ADR 0022). The tool list is fixed here and is not read from the process: the process cannot offer the model a
+ * tool this class does not name. Three tools are Lookups. Applying and removing labels is the one Outward Act, and it
+ * does not offer ALWAYS (ADR 0020).
  */
 class GmailConnector(private val process: ConnectorProcess) : Connector {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -37,6 +38,21 @@ class GmailConnector(private val process: ConnectorProcess) : Connector {
                 kind = ToolKind.LOOKUP,
                 choices = LOOKUP_CHOICES,
             ),
+            ConnectorTool(
+                name = LIST_LABELS,
+                description = "List the user's Gmail labels. Returns id, name and type (system or user) per label.",
+                parametersSchema = """{"type":"object","properties":{}}""",
+                kind = ToolKind.LOOKUP,
+                choices = LOOKUP_CHOICES,
+            ),
+            ConnectorTool(
+                name = MODIFY_LABELS,
+                description = "Apply and remove existing Gmail labels on one message, by label name. User labels, STARRED, IMPORTANT and UNREAD are allowed. Cannot create labels, archive or delete.",
+                parametersSchema =
+                    """{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"},"add":{"type":"array","items":{"type":"string"},"description":"Names of labels to apply, at most 5"},"remove":{"type":"array","items":{"type":"string"},"description":"Names of labels to remove, at most 5"}},"required":["message_id"]}""",
+                kind = ToolKind.OUTWARD_ACT,
+                choices = OUTWARD_ACT_CHOICES,
+            ),
         )
 
     override fun call(tool: String, arguments: String): String {
@@ -57,6 +73,9 @@ class GmailConnector(private val process: ConnectorProcess) : Connector {
     private companion object {
         const val SEARCH_MESSAGES = "search_messages"
         const val GET_MESSAGE = "get_message"
+        const val LIST_LABELS = "list_labels"
+        const val MODIFY_LABELS = "modify_labels"
         val LOOKUP_CHOICES = setOf(ApprovalChoice.ONCE, ApprovalChoice.SESSION, ApprovalChoice.ALWAYS)
+        val OUTWARD_ACT_CHOICES = setOf(ApprovalChoice.ONCE, ApprovalChoice.SESSION)
     }
 }

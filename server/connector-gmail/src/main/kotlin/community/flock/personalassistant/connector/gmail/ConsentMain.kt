@@ -13,7 +13,7 @@ fun main() {
     }
     val refreshToken =
         Consent(configOrExit(env), HttpTransport()).run { url ->
-            println("Open this URL in your browser and grant read-only access to your mail:\n\n$url\n\nWaiting for the redirect...")
+            println("Open this URL in your browser and grant access to read your mail and change its labels:\n\n$url\n\nWaiting for the redirect...")
         }
     println("\nAdd this line to your .env file:\n\nGMAIL_REFRESH_TOKEN=$refreshToken")
 }

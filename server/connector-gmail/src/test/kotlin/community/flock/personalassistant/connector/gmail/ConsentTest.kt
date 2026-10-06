@@ -13,7 +13,7 @@ import java.net.http.HttpResponse
 
 class ConsentTest : FunSpec() {
     init {
-        test("the consent flow asks for gmail.readonly with PKCE on a loopback port and returns the refresh token") {
+        test("the consent flow asks for gmail.modify with PKCE on a loopback port and returns the refresh token") {
             FakeGoogle().use { google ->
                 val config = ConnectorConfig("fake-client-id", "fake-client-secret", "", oauthBaseUrl = google.baseUrl)
                 var announced = ""
@@ -31,7 +31,7 @@ class ConsentTest : FunSpec() {
                 token shouldBe "granted-refresh-token"
                 announced shouldStartWith "https://consent.example.invalid/auth?"
                 val query = parse(announced)
-                query["scope"] shouldBe "https://www.googleapis.com/auth/gmail.readonly"
+                query["scope"] shouldBe "https://www.googleapis.com/auth/gmail.modify"
                 query["code_challenge_method"] shouldBe "S256"
                 query.getValue("redirect_uri") shouldStartWith "http://127.0.0.1:"
                 val exchange = google.tokenRequests.single().form

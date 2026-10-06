@@ -29,6 +29,21 @@ class HttpTransport(
                 .build(),
         )
 
+    fun postJson(
+        url: String,
+        bearerToken: String,
+        json: String,
+    ): Response =
+        send(
+            HttpRequest
+                .newBuilder(URI.create(url))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Authorization", "Bearer $bearerToken")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build(),
+        )
+
     fun postForm(
         url: String,
         form: Map<String, String>,

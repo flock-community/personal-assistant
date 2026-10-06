@@ -2,10 +2,15 @@ package community.flock.personalassistant.connector.gmail
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 // A stand-in for the Gmail API and Google's token endpoint on an ephemeral loopback port. All mail is invented.
@@ -16,6 +21,7 @@ class FakeGoogle : AutoCloseable {
         val query: Map<String, List<String>>,
         val authorization: String?,
         val form: Map<String, String>,
+        val body: String = "",
     )
 
     val requests = CopyOnWriteArrayList<Request>()
@@ -23,6 +29,10 @@ class FakeGoogle : AutoCloseable {
     var accessTokenLifetimeSeconds = 3600
     var refreshToken: String? = "fake-refresh-token"
     val mails = CopyOnWriteArrayList(MAILS)
+
+    // Label id to name, and the label ids each mail carries. modify changes the second.
+    val labels = CopyOnWriteArrayList(LABELS)
+    val labelIdsOfMail = ConcurrentHashMap<String, Set<String>>(mapOf("m-plain" to setOf("INBOX", "UNREAD"), "m-html" to setOf("INBOX")))
 
     // When set, a 200 answer carries this body instead of the generated one.
     var listingBody: String? = null
@@ -37,6 +47,7 @@ class FakeGoogle : AutoCloseable {
 
     val tokenRequests: List<Request> get() = requests.filter { it.path == "/token" }
     val gmailRequests: List<Request> get() = requests.filter { it.path.startsWith("/gmail/") }
+    val modifyRequests: List<Request> get() = requests.filter { it.method == "POST" && it.path.endsWith("/modify") }
 
     init {
         server.executor = java.util.concurrent.Executors.newCachedThreadPool()
@@ -45,7 +56,8 @@ class FakeGoogle : AutoCloseable {
     }
 
     private fun handle(exchange: HttpExchange) {
-        val form = exchange.requestBody.readBytes().toString(Charsets.UTF_8).let(::parseForm).mapValues { it.value.first() }
+        val rawBody = exchange.requestBody.readBytes().toString(Charsets.UTF_8)
+        val form = parseForm(rawBody).mapValues { it.value.first() }
         val request =
             Request(
                 exchange.requestMethod,
@@ -53,6 +65,7 @@ class FakeGoogle : AutoCloseable {
                 parseForm(exchange.requestURI.rawQuery.orEmpty()),
                 exchange.requestHeaders.getFirst("Authorization"),
                 form,
+                rawBody,
             )
         requests += request
         if (request.path.startsWith("/gmail/")) Thread.sleep(gmailDelayMillis)
@@ -67,11 +80,25 @@ class FakeGoogle : AutoCloseable {
         when {
             request.path == "/token" -> tokenResponse(request)
             request.authorization != "Bearer $accessToken" -> 401 to """{"error":{"code":401}}"""
+            request.method == "POST" && MODIFY_PATH.matches(request.path) -> modify(request)
             request.method != "GET" -> 405 to "{}"
+            request.path == "/gmail/v1/users/me/labels" -> 200 to """{"labels":[${labels.joinToString(",") { """{"id":"${it.id}","name":"${it.name}","type":"${it.type}"}""" }}]}"""
             request.path == "/gmail/v1/users/me/messages" -> 200 to (listingBody ?: listing(request.query["maxResults"]?.first()?.toInt() ?: 100))
             request.path.startsWith("/gmail/v1/users/me/messages/") -> messageBody?.let { 200 to it } ?: message(request.path.substringAfterLast("/"), request.query["format"]?.first())
             else -> 404 to "{}"
         }
+
+    private fun modify(request: Request): Pair<Int, String> {
+        val id = request.path.removePrefix("/gmail/v1/users/me/messages/").removeSuffix("/modify")
+        if (mails.none { it.id == id }) return 404 to "{}"
+        val body = Json.parseToJsonElement(request.body).jsonObject
+        fun ids(key: String) = body[key]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+        val unknown = (ids("addLabelIds") + ids("removeLabelIds")).filter { wanted -> labels.none { it.id == wanted } }
+        if (unknown.isNotEmpty()) return 400 to """{"error":{"code":400}}"""
+        val updated = labelIdsOfMail.getOrDefault(id, emptySet()) + ids("addLabelIds") - ids("removeLabelIds").toSet()
+        labelIdsOfMail[id] = updated
+        return 200 to """{"id":"$id","threadId":"t-$id","labelIds":[${updated.joinToString(",") { "\"$it\"" }}]}"""
+    }
 
     private fun tokenResponse(request: Request): Pair<Int, String> =
         when (request.form["grant_type"]) {
@@ -106,6 +133,12 @@ class FakeGoogle : AutoCloseable {
             .filter { it.contains("=") }
             .groupBy({ it.substringBefore("=") }, { URLDecoder.decode(it.substringAfter("="), Charsets.UTF_8) })
 
+    class LabelDef(
+        val id: String,
+        val name: String,
+        val type: String,
+    )
+
     class Mail(
         val id: String,
         val snippet: String,
@@ -115,6 +148,12 @@ class FakeGoogle : AutoCloseable {
     )
 
     companion object {
+        private val MODIFY_PATH = Regex("/gmail/v1/users/me/messages/[A-Za-z0-9_-]+/modify")
+
+        val LABELS =
+            listOf("INBOX", "STARRED", "IMPORTANT", "UNREAD", "TRASH", "SPAM", "SENT", "DRAFT").map { LabelDef(it, it, "system") } +
+                listOf(LabelDef("Label_1", "Paid", "user"), LabelDef("Label_2", "Waiting", "user"))
+
         private fun b64(text: String) = Base64.getUrlEncoder().encodeToString(text.toByteArray())
 
         fun encodeBase64Url(text: String, charset: java.nio.charset.Charset = Charsets.UTF_8, padded: Boolean = true): String =

@@ -38,6 +38,8 @@ class ConnectorProcess private constructor(
                 "INV-0001",
                 "PKG-42",
                 "LEAK-MARKER",
+                "Label_1",
+                "Paid",
             )
 
         suspend fun start(

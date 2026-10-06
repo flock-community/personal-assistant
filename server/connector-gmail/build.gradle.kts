@@ -21,6 +21,8 @@ dependencies {
     implementation("io.modelcontextprotocol:kotlin-sdk:0.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
 
+    testFixturesImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+
     testImplementation("io.kotest:kotest-runner-junit5:6.2.5")
     testImplementation("io.kotest:kotest-assertions-core:6.2.5")
     testImplementation("com.tngtech.archunit:archunit:1.5.1")

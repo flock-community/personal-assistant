@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.intOrNull
@@ -69,7 +70,66 @@ class GmailMcpServer(
                         required = listOf("id"),
                     ),
             ) { request -> run(GET_MESSAGE) { get(request) } }
+
+            addTool(
+                name = LIST_LABELS,
+                description = "List the user's Gmail labels. Returns id, name and type (system or user) per label.",
+                inputSchema = ToolSchema(properties = buildJsonObject {}),
+            ) { run(LIST_LABELS) { listLabels() } }
+
+            addTool(
+                name = MODIFY_LABELS,
+                description =
+                    "Apply and remove existing Gmail labels on one message, by label name. " +
+                        "User labels, STARRED, IMPORTANT and UNREAD are allowed. Cannot create labels, archive or delete.",
+                inputSchema =
+                    ToolSchema(
+                        properties =
+                            buildJsonObject {
+                                putJsonObject("message_id") {
+                                    put("type", "string")
+                                    put("description", "Message id from search_messages")
+                                }
+                                putJsonObject("add") {
+                                    put("type", "array")
+                                    putJsonObject("items") { put("type", "string") }
+                                    put("description", "Names of labels to apply, at most ${GmailApi.MAX_LABEL_NAMES}")
+                                }
+                                putJsonObject("remove") {
+                                    put("type", "array")
+                                    putJsonObject("items") { put("type", "string") }
+                                    put("description", "Names of labels to remove, at most ${GmailApi.MAX_LABEL_NAMES}")
+                                }
+                            },
+                        required = listOf("message_id"),
+                    ),
+            ) { request -> run(MODIFY_LABELS) { modifyLabels(request) } }
         }
+
+    private fun listLabels(): JsonElement =
+        JsonArray(
+            gmail.listLabels().map {
+                buildJsonObject {
+                    put("id", it.id)
+                    put("name", it.name)
+                    put("type", it.type)
+                }
+            },
+        )
+
+    private fun modifyLabels(request: CallToolRequest): JsonElement {
+        val change =
+            gmail.modifyLabels(
+                request.stringArgument("message_id"),
+                request.stringListArgument("add"),
+                request.stringListArgument("remove"),
+            )
+        return buildJsonObject {
+            put("id", change.messageId)
+            putJsonArray("added") { change.added.forEach { add(it) } }
+            putJsonArray("removed") { change.removed.forEach { add(it) } }
+        }
+    }
 
     private fun search(request: CallToolRequest): JsonElement {
         val query = request.stringArgument("query")
@@ -105,6 +165,13 @@ class GmailMcpServer(
 
     private fun CallToolRequest.stringArgument(name: String): String =
         (arguments?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw InvalidArguments("$name must be a string")
+
+    private fun CallToolRequest.stringListArgument(name: String): List<String> {
+        val value = arguments?.get(name)
+        if (value == null || value is JsonNull) return emptyList()
+        return (value as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: throw InvalidArguments("$name must be a list of strings") }
+            ?: throw InvalidArguments("$name must be a list of strings")
+    }
 
     private fun CallToolRequest.maxResultsArgument(): Int {
         val value = arguments?.get("max_results") ?: return DEFAULT_RESULTS
@@ -143,6 +210,8 @@ class GmailMcpServer(
     companion object {
         const val SEARCH_MESSAGES = "search_messages"
         const val GET_MESSAGE = "get_message"
+        const val LIST_LABELS = "list_labels"
+        const val MODIFY_LABELS = "modify_labels"
         const val DEFAULT_RESULTS = 10
         const val MAX_RESULTS = 25
         const val MAX_QUERY_CHARS = 500
