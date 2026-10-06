@@ -8,7 +8,7 @@ const option: ModelOption = {
   serveName: "Qwen3.8-27B-4bit",
   license: "Apache-2.0",
   sizeBytes: 16081488731,
-  neededBytes: 18793635840,
+  neededBytes: 18740677467,
   fit: "PERFECT",
   expertsOnCpu: false,
   recommended: true,

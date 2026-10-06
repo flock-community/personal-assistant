@@ -26,7 +26,7 @@ export function ModelsView({ overview }: { overview: ModelsOverview }) {
           {!runningInCatalog && " (not in the catalog)"}
         </p>
       )}
-      <div className="mt-4 overflow-x-auto">
+      <div role="region" aria-label="Models table" tabIndex={0} className="mt-4 overflow-x-auto">
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr>
