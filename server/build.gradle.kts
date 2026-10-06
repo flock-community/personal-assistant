@@ -87,6 +87,8 @@ fun requireSqliteVec() {
     }
 }
 
+tasks.named("check") { dependsOn(":connector-gmail:check") }
+
 tasks.withType<Test> {
     useJUnitPlatform()
     jvmArgs("--enable-native-access=ALL-UNNAMED")
@@ -105,7 +107,9 @@ tasks.withType<Test> {
     }
 }
 
+// ADR 0022: the backend starts the Gmail Connector from its install directory, so bootRun builds it first.
 tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
+    dependsOn(":connector-gmail:installDist")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     systemProperty("personal-assistant.sqlite-vec-path", sqliteVecFile?.absolutePath ?: "")
     systemProperty("personal-assistant.db-path", layout.buildDirectory.file("personal-assistant.sqlite").get().asFile.absolutePath)
