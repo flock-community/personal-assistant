@@ -64,3 +64,9 @@ model's choice only if it does better on unneeded calls.
   turns, and Erase reaches it. Extraction writes no Facts from it. What the user says about it becomes a Fact as usual.
   A sender does not become a Relation unless the user names them.
 - We open this decision again if the evaluation fails the bar for the sparring model and for every router.
+
+## Amendment: what Extraction reads of a stored result
+
+Extraction does not read the result of a Lookup: the Extraction prompt is built without the stored exchanges. What the
+reply says about the result can still become a Fact, because the reply text is part of the Extraction input. The rule
+keeps the mail itself out of the Extraction prompt. It does not keep what the model says about the mail out of it.

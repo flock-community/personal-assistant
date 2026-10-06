@@ -13,6 +13,7 @@ import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
 import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.UserMessage
 import org.springframework.http.HttpHeaders
@@ -185,18 +186,16 @@ private val json = JsonMapper.builder().addModule(kotlinModule()).build()
 // schema or it is unparseable.
 private val serverJson = json.rebuild().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build()
 
-fun Message.toDto() =
-    ChatMessage(
-        role =
-            when (this) {
-                is UserMessage -> "user"
-                is AssistantMessage -> "assistant"
-            },
-        content = text,
-    )
+// A Connector exchange is the call the model made and the tool message that answered it.
+fun Message.toDtos() =
+    when (this) {
+        is UserMessage -> listOf(ChatMessage("user", text))
+        is AssistantMessage -> listOf(ChatMessage("assistant", text))
+        is ConnectorExchangeMessage -> exchange.toDtos()
+    }
 
 private fun Context.toDtos(exchanges: List<ToolExchange> = emptyList()) =
-    listOf(ChatMessage("system", system)) + messages.map { it.toDto() } + exchanges.flatMap { it.toDtos() }
+    listOf(ChatMessage("system", system)) + messages.flatMap { it.toDtos() } + exchanges.flatMap { it.toDtos() }
 
 private fun ToolExchange.toDtos() =
     listOf(

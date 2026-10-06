@@ -3,6 +3,7 @@ package community.flock.personalassistant.domain.audit
 import community.flock.personalassistant.domain.connector.Disclosure
 import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
@@ -41,8 +42,9 @@ object AuditExport {
         summaries: Map<ThreadId, ThreadSummary>,
         sessionStates: Map<SessionId, SessionState> = emptyMap(),
         disclosures: List<Disclosure> = emptyList(),
+        exchanges: Map<MessageId, List<ConnectorExchangeMessage>> = emptyMap(),
     ): List<AuditPage> {
-        val pages = Pages(sessions.sortedBy { it.openedAt }, facts.sortedBy { it.validFrom }, threads, summaries, sessionStates, disclosures.sortedBy { it.disclosedAt })
+        val pages = Pages(sessions.sortedBy { it.openedAt }, facts.sortedBy { it.validFrom }, threads, summaries, sessionStates, disclosures.sortedBy { it.disclosedAt }, exchanges)
         return listOf(pages.index()) +
             pages.sessions.map { pages.sessionPage(it) } +
             pages.threads.map { pages.threadPage(it) } +
@@ -57,6 +59,7 @@ object AuditExport {
         private val summaries: Map<ThreadId, ThreadSummary>,
         private val sessionStates: Map<SessionId, SessionState>,
         private val disclosures: List<Disclosure>,
+        private val exchanges: Map<MessageId, List<ConnectorExchangeMessage>>,
     ) {
         val threads = threadById.values.sortedBy { it.name.lowercase() }
         val subjects = listOf(Subject.User) + facts.map { it.subject }.filterIsInstance<Subject.Relation>().distinct()
@@ -89,9 +92,12 @@ object AuditExport {
                 session.title?.let { append("\nTitle: $it\n") }
                 sessionStates[session.id]?.intent?.let { append("\nIntent: $it\n") }
                 session.messages.forEach { message ->
+                    // An erased result is blank: nothing of it is left to show.
+                    exchanges[message.id].orEmpty().filter { it.text.isNotBlank() }.forEach { append("\n## ${exchangeHeading(it)}\n\n${quote(it.text)}\n") }
                     append("\n## ${heading(message)}\n\n${TIME.format(message.authoredAt)}\n\n${quote(message.text)}\n\n")
                     when (message) {
                         is UserMessage -> factList("Statements:", "No Statements.", factsByMessage[message.id].orEmpty())
+                        is ConnectorExchangeMessage -> Unit
                         is AssistantMessage -> {
                             factList("Recalled:", "Recalled nothing.", message.recalled.mapNotNull(factById::get))
                             disclosures.filter { it.replyId == message.id }.takeIf { it.isNotEmpty() }?.let { sent ->
@@ -188,6 +194,9 @@ object AuditExport {
             Subject.User -> "The user"
             is Subject.Relation -> "Relation ${subject.id.value.toString().take(4)}"
         }
+
+    // The model's tool name is "<connector>_<tool>", and a Connector name has no underscore.
+    private fun exchangeHeading(message: ConnectorExchangeMessage) = "Connector · ${message.exchange.call.name.replaceFirst('_', ' ')}"
 
     private fun heading(message: Message) =
         "${if (message is UserMessage) "User" else "Assistant"} · ${message.id.value.toString().take(8)}"

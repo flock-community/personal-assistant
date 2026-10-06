@@ -1,6 +1,7 @@
 plugins {
     kotlin("jvm")
     application
+    `java-test-fixtures`
 }
 
 group = "community.flock"
