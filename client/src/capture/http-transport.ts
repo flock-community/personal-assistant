@@ -18,8 +18,15 @@ import type {
 import {
   BackendRejected,
   Unreachable,
+  type AnswerResult,
+  type ApprovalChoice,
+  type ApprovalDecision,
+  type ApprovalId,
+  type ApprovalRequest,
   type AuditPage,
   type Batch,
+  type Disclosure,
+  type StandingApproval,
   type Receipt,
   type SessionId,
   type SessionSummary,
@@ -124,6 +131,10 @@ async function answered<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+function toDecision(decision: { approvalId: ApprovalId; status: ApprovalDecision["status"]; choice?: ApprovalChoice | null; reason?: string | null }): ApprovalDecision {
+  return { approvalId: decision.approvalId, status: decision.status, choice: decision.choice ?? undefined, reason: decision.reason ?? undefined };
+}
+
 export function httpTransport(): Transport {
   return {
     async postMessages(batch: Batch): Promise<Receipt> {
@@ -170,6 +181,30 @@ export function httpTransport(): Transport {
       const [index, ...rest] = (await answered(() => api.GetAudit())).body.pages;
       if (!index) throw new Error("The Audit Export has no index page");
       return [index, ...rest];
+    },
+
+    async listPendingApprovals(): Promise<ApprovalRequest[]> {
+      return (await answered(() => api.ListPendingApprovals())).body;
+    },
+
+    async answerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string): Promise<AnswerResult> {
+      const response = await answered(() => api.AnswerApproval({ id, body: { choice, reason } }));
+      if (response.status === 200) return { decision: toDecision(response.body), alreadyRecorded: false };
+      if (response.status === 409) return { decision: toDecision(response.body), alreadyRecorded: true };
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listStandingApprovals(): Promise<StandingApproval[]> {
+      return (await answered(() => api.ListStandingApprovals())).body;
+    },
+
+    async revokeStandingApproval(id: ApprovalId): Promise<void> {
+      const response = await answered(() => api.RevokeStandingApproval({ id }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listDisclosures(): Promise<Disclosure[]> {
+      return (await answered(() => api.ListDisclosures())).body;
     },
   };
 }

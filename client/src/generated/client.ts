@@ -8,6 +8,11 @@ import {GetSession} from "./endpoint/GetSession"
 import {CloseSession} from "./endpoint/CloseSession"
 import {GetNotebook} from "./endpoint/GetNotebook"
 import {GetAudit} from "./endpoint/GetAudit"
+import {AnswerApproval} from "./endpoint/AnswerApproval"
+import {ListPendingApprovals} from "./endpoint/ListPendingApprovals"
+import {ListStandingApprovals} from "./endpoint/ListStandingApprovals"
+import {RevokeStandingApproval} from "./endpoint/RevokeStandingApproval"
+import {ListDisclosures} from "./endpoint/ListDisclosures"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -27,9 +32,18 @@ import {type Session} from "./model/Session"
 import {type SessionSummary} from "./model/SessionSummary"
 import {type Notebook} from "./model/Notebook"
 import {type AuditExport} from "./model/AuditExport"
+import {type ApprovalId} from "./model/ApprovalId"
+import {type ToolKind} from "./model/ToolKind"
+import {type ApprovalChoice} from "./model/ApprovalChoice"
 import {type ReplyEventKind} from "./model/ReplyEventKind"
 import {type ReplyStats} from "./model/ReplyStats"
+import {type ApprovalRequest} from "./model/ApprovalRequest"
 import {type ReplyEvent} from "./model/ReplyEvent"
+import {type ApprovalStatus} from "./model/ApprovalStatus"
+import {type ApprovalAnswer} from "./model/ApprovalAnswer"
+import {type ApprovalDecision} from "./model/ApprovalDecision"
+import {type StandingApproval} from "./model/StandingApproval"
+import {type Disclosure} from "./model/Disclosure"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -75,5 +89,35 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = GetAudit.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetAudit.client(serialization).from(rawResponse)
+  },
+  AnswerApproval: async (params: {"id": ApprovalId, "body": ApprovalAnswer}) => {
+    const req = AnswerApproval.request(params)
+    const rawRequest = AnswerApproval.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return AnswerApproval.client(serialization).from(rawResponse)
+  },
+  ListPendingApprovals: async () => {
+    const req = ListPendingApprovals.request()
+    const rawRequest = ListPendingApprovals.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListPendingApprovals.client(serialization).from(rawResponse)
+  },
+  ListStandingApprovals: async () => {
+    const req = ListStandingApprovals.request()
+    const rawRequest = ListStandingApprovals.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListStandingApprovals.client(serialization).from(rawResponse)
+  },
+  RevokeStandingApproval: async (params: {"id": ApprovalId}) => {
+    const req = RevokeStandingApproval.request(params)
+    const rawRequest = RevokeStandingApproval.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RevokeStandingApproval.client(serialization).from(rawResponse)
+  },
+  ListDisclosures: async () => {
+    const req = ListDisclosures.request()
+    const rawRequest = ListDisclosures.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListDisclosures.client(serialization).from(rawResponse)
   },
 })
