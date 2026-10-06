@@ -162,7 +162,8 @@ class OutboundApprovalTest : FunSpec() {
                 send(app, sessionId, "find my visa mail")
 
                 val request = eventually(5.seconds) { pending(app).single() }
-                val approval = events.first { it["kind"].asString() == "APPROVAL_NEEDED" }["approval"]
+                // The request is stored before the event is published, and the socket sends on its own thread.
+                val approval = eventually(5.seconds) { events.first { it["kind"].asString() == "APPROVAL_NEEDED" } }["approval"]
                 approval["approvalId"].asString() shouldBe request["approvalId"].asString()
                 approval["connector"].asString() shouldBe "stub"
                 approval["tool"].asString() shouldBe "search"
