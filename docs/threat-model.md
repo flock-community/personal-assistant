@@ -27,7 +27,7 @@ The system holds no audio. The operating system transcribes speech before it rea
 | A cloud provider or model provider reading your data | Defended | No model traffic leaves the machine. A single egress chokepoint enforces this (ADR 0002) |
 | A thief with your laptop or phone | Reported, not defended | FileVault protects the laptop when it is on. The assistant reports whether it is, and requires nothing. On the phone, the capture buffer sits behind the device lock and nothing more |
 | A future self who regrets what they said, or recall arriving at the wrong moment | Defended | Erase and Suppress, and provenance on every fact |
-| A network attacker between client and backend | Inherited | Tailscale and WireGuard |
+| A network attacker between client and backend | Inherited | Tailscale and WireGuard. The backend, the dev server and `vite preview` listen on loopback only, so the tailnet, through `tailscale serve`, is the only way in from another device. The backend has no authentication of its own |
 | The operating system dictation layer | Disclosed, outside the custody boundary | See below |
 | Someone at your unlocked screen, such as a housemate or a borrower | Non-goal | — |
 | Legal compulsion, such as a subpoena or a border search | Non-goal | — |
