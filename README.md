@@ -72,11 +72,11 @@ cd client && npm run dev          # client on :5173, proxies /messages, /session
 The installed app needs HTTPS. Serve the build on the tailnet with a MagicDNS certificate:
 
 ```
-cd client && npm run build && npm run preview   # build on :4173, proxies /messages and /sessions to :8080
+cd client && npm run build && npm run preview   # build on :4173, proxies /messages, /sessions, /audit and /notebook to :8080
 tailscale serve --bg 4173                        # https://<machine>.<tailnet>.ts.net
 ```
 
-Enable HTTPS certificates for the tailnet in the Tailscale admin console first. Open the `ts.net` URL on the phone. Use "Add to Home Screen" in Safari, or "Install app" in Chrome. A service worker caches the app shell, so the app opens while the laptop sleeps.
+The backend, the dev server and the preview listen on loopback only, so `tailscale serve` is the only way in from another device; the backend has no authentication of its own. Enable HTTPS certificates for the tailnet in the Tailscale admin console first. Open the `ts.net` URL on the phone. Use "Add to Home Screen" in Safari, or "Install app" in Chrome. A service worker caches the app shell, so the app opens while the laptop sleeps.
 
 ## How this is being built
 

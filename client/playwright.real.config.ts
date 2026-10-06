@@ -17,7 +17,7 @@ export default defineConfig({
     },
     {
       command: "npx vite --port 5198 --strictPort",
-      env: { BACKEND_URL: "http://localhost:18080" },
+      env: { BACKEND_URL: "http://127.0.0.1:18080" },
       url: "http://localhost:5198",
       reuseExistingServer: false,
     },

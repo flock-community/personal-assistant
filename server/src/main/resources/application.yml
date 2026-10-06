@@ -19,6 +19,11 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+# The backend has no authentication, so it listens on loopback only. The phone reaches it through `vite preview` behind
+# `tailscale serve`, which proxies to it on this machine (threat model: a network attacker).
+server:
+  address: 127.0.0.1
+
 # Onboarding length (docs/spec/onboarding.md): after this many user messages or minutes, the assistant opens no new topics.
 onboarding:
   user-messages: 8
