@@ -27,7 +27,14 @@
     "gguf": { "name": "gemma-4-26b-a4b-it-Q4_K_M", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "file": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", "size_bytes": 16947541728 }
   },
   {
-    "name": "Gemma 4 12B", "rank": 5, "license": "Apache-2.0",
+    "name": "Qwen3.6-35B-A3B", "rank": 5, "license": "Apache-2.0",
+    "params_b": 35.0, "active_params_b": 3.0,
+    "kv_layers": [{ "layers": 10, "kv_heads": 2, "head_dim": 256 }],
+    "mlx": { "name": "Qwen3.6-35B-A3B-4bit", "repo": "mlx-community/Qwen3.6-35B-A3B-4bit", "size_bytes": 20429166969 },
+    "gguf": { "name": "Qwen3.6-35B-A3B-Q4_K_M", "repo": "unsloth/Qwen3.6-35B-A3B-GGUF", "file": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", "size_bytes": 22134528992 }
+  },
+  {
+    "name": "Gemma 4 12B", "rank": 6, "license": "Apache-2.0",
     "params_b": 11.95, "active_params_b": 11.95,
     "kv_layers": [{ "layers": 8, "kv_heads": 1, "head_dim": 512 }, { "layers": 40, "kv_heads": 8, "head_dim": 256, "window": 1024 }],
     "mlx": { "name": "gemma-4-12B-it-4bit", "repo": "mlx-community/gemma-4-12B-it-4bit", "size_bytes": 6773371194 },

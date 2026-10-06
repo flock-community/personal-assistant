@@ -8,9 +8,9 @@ class JsonModelCatalogTest : FunSpec({
     // Gradle runs tests in server/, the repo's models.json is one level up.
     val catalog = JsonModelCatalog(ModelsProperties(catalog = "../models.json", modelDir = "", contextTokens = 0)).all()
 
-    test("reads the five catalog models in the repo's models.json") {
-        catalog.size shouldBe 5
-        catalog.map { it.rank }.sorted() shouldBe listOf(1, 2, 3, 4, 5)
+    test("reads the six catalog models in the repo's models.json") {
+        catalog.size shouldBe 6
+        catalog.map { it.rank }.sorted() shouldBe listOf(1, 2, 3, 4, 5, 6)
     }
 
     test("a model without a GGUF form has none") {

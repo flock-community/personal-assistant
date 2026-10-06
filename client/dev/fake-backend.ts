@@ -80,6 +80,7 @@ function beforeBatch(messages: UserMessage[]): string {
 
 const GIB = 2 ** 30;
 const FAKE_CONTEXT_TOKENS = 16000;
+const FAKE_RUNNING_MODEL = "Qwen3.6-35B-A3B-4bit";
 
 interface FakeModel {
   name: string;
@@ -97,6 +98,7 @@ const FAKE_MODELS: FakeModel[] = [
   { name: "Qwen3.8-27B", serveName: "Qwen3.8-27B-4bit", license: "Apache-2.0", sizeBytes: 16081488731, fit: "PERFECT", kvLayers: [{ layers: 16, kvHeads: 4, headDim: 256 }] },
   { name: "Gemma 4 31B", serveName: "gemma-4-31b-it-4bit", license: "Apache-2.0", sizeBytes: 18444419448, fit: "GOOD", kvLayers: [{ layers: 10, kvHeads: 4, headDim: 512 }, { layers: 50, kvHeads: 16, headDim: 256, window: 1024 }] },
   { name: "Gemma 4 26B-A4B", serveName: "gemma-4-26b-a4b-it-4bit", license: "Apache-2.0", sizeBytes: 15373586252, fit: "PERFECT", kvLayers: [{ layers: 5, kvHeads: 2, headDim: 512 }, { layers: 25, kvHeads: 8, headDim: 256, window: 1024 }] },
+  { name: "Qwen3.6-35B-A3B", serveName: "Qwen3.6-35B-A3B-4bit", license: "Apache-2.0", sizeBytes: 20429166969, fit: "GOOD", kvLayers: [{ layers: 10, kvHeads: 2, headDim: 256 }] },
   { name: "Gemma 4 12B", serveName: "gemma-4-12B-it-4bit", license: "Apache-2.0", sizeBytes: 6773371194, fit: "PERFECT", kvLayers: [{ layers: 8, kvHeads: 1, headDim: 512 }, { layers: 40, kvHeads: 8, headDim: 256, window: 1024 }] },
 ];
 
@@ -109,7 +111,7 @@ function neededBytes(model: FakeModel): number {
   return model.sizeBytes + kv + GIB + GIB / 2;
 }
 
-// Qwen3.6-35B-A3B-4bit is running and is not in the catalog.
+// Qwen3.6-35B-A3B-4bit is running and is the only model on disk.
 export function fakeModelsOverview(): ModelsOverview {
   const models: ModelOption[] = FAKE_MODELS.map((model, index) => ({
     rank: index + 1,
@@ -121,13 +123,13 @@ export function fakeModelsOverview(): ModelsOverview {
     fit: model.fit,
     expertsOnCpu: false,
     recommended: model.name === "Qwen3.8-27B",
-    onDisk: false,
-    running: false,
+    onDisk: model.serveName === FAKE_RUNNING_MODEL,
+    running: model.serveName === FAKE_RUNNING_MODEL,
   }));
   return {
     machine: { description: "Apple M4 Max", memoryBytes: 36 * GIB, gpuBudgetBytes: 27 * GIB },
     contextTokens: FAKE_CONTEXT_TOKENS,
-    running: "Qwen3.6-35B-A3B-4bit",
+    running: FAKE_RUNNING_MODEL,
     models,
   };
 }
