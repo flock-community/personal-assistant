@@ -6,11 +6,10 @@ const val GIB = 1L shl 30
 data class KvLayers(val layers: Int, val kvHeads: Int, val headDim: Int, val window: Int? = null)
 
 /** One downloadable form of a model. [name] is its directory under the model dir and the value make stores in .model. */
-data class Weights(val name: String, val repo: String, val file: String?, val sizeBytes: Long)
+data class Weights(val rank: Int, val name: String, val repo: String, val file: String?, val sizeBytes: Long)
 
 data class CatalogModel(
     val name: String,
-    val rank: Int,
     val license: String,
     val paramsB: Double,
     val activeParamsB: Double,
@@ -55,10 +54,10 @@ object ModelFits {
 
     /** One row per model the engine can serve, best rank first. The best-ranked model that fits is recommended. */
     fun of(catalog: List<CatalogModel>, hardware: Hardware, engine: Engine, contextTokens: Int): List<ModelFit> {
-        val rows = catalog.sortedBy { it.rank }.mapNotNull { model ->
+        val rows = catalog.mapNotNull { model ->
             val weights = (if (engine == Engine.OMLX) model.mlx else model.gguf) ?: return@mapNotNull null
             fit(model, weights, hardware, engine, contextTokens)
-        }
+        }.sortedBy { it.weights.rank }
         val best = rows.firstOrNull { it.label != FitLabel.TOO_TIGHT }
         return rows.map { it.copy(recommended = it === best) }
     }

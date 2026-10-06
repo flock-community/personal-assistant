@@ -14,7 +14,7 @@ UNAME_M     := $(shell uname -m)
 # REPO_, FILE_ and SIZE_ per model the platform can serve, in rank order. FILE_ is empty for MLX, which downloads the whole repo.
 MODELS_ALL :=
 .catalog.mk: models.json
-	@python3 -c 'import json; [print("MODELS_ALL += %s\nREPO_%s := %s\nFILE_%s := %s\nSIZE_%s := %.1f GB" % (n, n, w["repo"], n, w.get("file", ""), n, w["size_bytes"] / 2**30)) for m in sorted(json.load(open("models.json")), key=lambda m: m["rank"]) if "$(FORMAT)" in m for w in [m["$(FORMAT)"]] for n in [w["name"]]]' > $@.tmp
+	@python3 -c 'import json; [print("MODELS_ALL += %s\nREPO_%s := %s\nFILE_%s := %s\nSIZE_%s := %.1f GB" % (n, n, w["repo"], n, w.get("file", ""), n, w["size_bytes"] / 2**30)) for m in sorted([m for m in json.load(open("models.json")) if "$(FORMAT)" in m], key=lambda m: m["$(FORMAT)"]["rank"]) for w in [m["$(FORMAT)"]] for n in [w["name"]]]' > $@.tmp
 	@mv $@.tmp $@
 
 # ADR 0005: oMLX on Apple Silicon, llama.cpp (CUDA) on the Linux desktop.
