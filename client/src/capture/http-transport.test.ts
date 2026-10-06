@@ -55,6 +55,7 @@ describe("httpTransport", () => {
 
     await expect(httpTransport().getAudit()).rejects.toBeInstanceOf(BackendRejected);
     await expect(httpTransport().getNotebook()).rejects.toBeInstanceOf(BackendRejected);
+    await expect(httpTransport().getModels()).rejects.toBeInstanceOf(BackendRejected);
   });
 
   it("throws BackendRejected when the answer is not JSON, e.g. a dev server that does not proxy the route", async () => {
@@ -62,6 +63,28 @@ describe("httpTransport", () => {
 
     await expect(httpTransport().getAudit()).rejects.toBeInstanceOf(BackendRejected);
     await expect(httpTransport().getNotebook()).rejects.toBeInstanceOf(BackendRejected);
+    await expect(httpTransport().getModels()).rejects.toBeInstanceOf(BackendRejected);
+  });
+
+  it("returns the Models overview, with an absent running model as undefined", async () => {
+    const overview = {
+      machine: { description: "Apple M4 Max", memoryBytes: 1, gpuBudgetBytes: 1 },
+      contextTokens: 16000,
+      running: null,
+      models: [],
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(overview), { status: 200 })));
+
+    await expect(httpTransport().getModels()).resolves.toEqual({ ...overview, running: undefined });
+  });
+
+  it("throws BackendRejected with the code on a 409 Problem from the Models endpoint", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "hardware-unknown", description: "no sysctl" }), { status: 409 })),
+    );
+
+    await expect(httpTransport().getModels()).rejects.toMatchObject({ code: "hardware-unknown", message: "no sysctl" });
   });
 
   it("maps a 200 receipt to the port's Receipt shape", async () => {

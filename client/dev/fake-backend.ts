@@ -5,6 +5,9 @@ import type {
   AssistantMessage,
   AuditPage,
   Message,
+  ModelFitLabel,
+  ModelOption,
+  ModelsOverview,
   OpenSessionRequest,
   Problem,
   Session,
@@ -73,6 +76,60 @@ function earliestAuthoredAt(messages: UserMessage[]): string {
 
 function beforeBatch(messages: UserMessage[]): string {
   return new Date(new Date(earliestAuthoredAt(messages)).getTime() - 1000).toISOString();
+}
+
+const GIB = 2 ** 30;
+const FAKE_CONTEXT_TOKENS = 16000;
+
+interface FakeModel {
+  name: string;
+  serveName: string;
+  license: string;
+  sizeBytes: number;
+  fit: ModelFitLabel;
+  /** Layers that keep a KV cache, with the window a sliding-window group is limited to. */
+  kvLayers: { layers: number; kvHeads: number; headDim: number; window?: number }[];
+}
+
+// The models.json catalog in its MLX form, as a 36 GiB Apple M4 Max (GPU budget 27 GiB) judges it.
+const FAKE_MODELS: FakeModel[] = [
+  { name: "Qwen3.8-Flash-Next", serveName: "Qwen3.8-Flash-Next-4bit", license: "Qwen-Community-1.0", sizeBytes: 111546650177, fit: "TOO_TIGHT", kvLayers: [{ layers: 12, kvHeads: 2, headDim: 256 }] },
+  { name: "Qwen3.8-27B", serveName: "Qwen3.8-27B-4bit", license: "Apache-2.0", sizeBytes: 16081488731, fit: "PERFECT", kvLayers: [{ layers: 16, kvHeads: 4, headDim: 256 }] },
+  { name: "Gemma 4 31B", serveName: "gemma-4-31b-it-4bit", license: "Apache-2.0", sizeBytes: 18444419448, fit: "GOOD", kvLayers: [{ layers: 10, kvHeads: 4, headDim: 512 }, { layers: 50, kvHeads: 16, headDim: 256, window: 1024 }] },
+  { name: "Gemma 4 26B-A4B", serveName: "gemma-4-26b-a4b-it-4bit", license: "Apache-2.0", sizeBytes: 15373586252, fit: "PERFECT", kvLayers: [{ layers: 5, kvHeads: 2, headDim: 512 }, { layers: 25, kvHeads: 8, headDim: 256, window: 1024 }] },
+  { name: "Gemma 4 12B", serveName: "gemma-4-12B-it-4bit", license: "Apache-2.0", sizeBytes: 6773371194, fit: "PERFECT", kvLayers: [{ layers: 8, kvHeads: 1, headDim: 512 }, { layers: 40, kvHeads: 8, headDim: 256, window: 1024 }] },
+];
+
+// Weights, an fp16 KV cache, the 1 GiB embedding model and 0.5 GiB headroom.
+function neededBytes(model: FakeModel): number {
+  const kv = model.kvLayers.reduce(
+    (sum, group) => sum + 2 * group.layers * group.kvHeads * group.headDim * Math.min(FAKE_CONTEXT_TOKENS, group.window ?? FAKE_CONTEXT_TOKENS) * 2,
+    0,
+  );
+  return model.sizeBytes + kv + GIB + GIB / 2;
+}
+
+// Qwen3.6-35B-A3B-4bit is running and is not in the catalog.
+export function fakeModelsOverview(): ModelsOverview {
+  const models: ModelOption[] = FAKE_MODELS.map((model, index) => ({
+    rank: index + 1,
+    name: model.name,
+    serveName: model.serveName,
+    license: model.license,
+    sizeBytes: model.sizeBytes,
+    neededBytes: neededBytes(model),
+    fit: model.fit,
+    expertsOnCpu: false,
+    recommended: model.name === "Qwen3.8-27B",
+    onDisk: false,
+    running: false,
+  }));
+  return {
+    machine: { description: "Apple M4 Max", memoryBytes: 36 * GIB, gpuBudgetBytes: 27 * GIB },
+    contextTokens: FAKE_CONTEXT_TOKENS,
+    running: "Qwen3.6-35B-A3B-4bit",
+    models,
+  };
 }
 
 // The fake backend extracts no Facts and has no Threads, so its Audit Export is the index and one page per Session.
@@ -324,8 +381,9 @@ export function fakeBackend(): Plugin {
         const isMessagesRoute = url === "/messages";
         const isNotebookRoute = url === "/notebook";
         const isAuditRoute = url === "/audit";
+        const isModelsRoute = url === "/models";
         const isSessionsRoute = url === "/sessions";
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute) {
           next();
           return;
         }
@@ -361,6 +419,11 @@ export function fakeBackend(): Plugin {
         }
         if (method === "GET" && isAuditRoute) {
           sendJson(res, 200, { pages: auditPages(store) });
+          log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "GET" && isModelsRoute) {
+          sendJson(res, 200, fakeModelsOverview());
           log({ method, path: url, status: 200 });
           return;
         }
