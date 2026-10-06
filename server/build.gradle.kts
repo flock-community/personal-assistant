@@ -42,6 +42,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.xerial:sqlite-jdbc:3.53.4.0")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
+    // ADR 0022: the Gmail Connector is a child process the backend speaks MCP to. The client only, not the umbrella SDK.
+    implementation("io.modelcontextprotocol:kotlin-sdk-client:0.15.0")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
@@ -61,6 +63,12 @@ val wirespecKotlin = tasks.register<CompileWirespecTask>("wirespec-kotlin") {
 }
 
 sourceSets {
+    // FakeGoogle is shared as source: depending on the Connector's test fixtures would put its classes on this module's classpath.
+    test {
+        kotlin {
+            srcDir("connector-gmail/src/testFixtures/kotlin")
+        }
+    }
     main {
         kotlin {
             srcDir(wirespecKotlin)
@@ -91,6 +99,8 @@ tasks.named("check") { dependsOn(":connector-gmail:check") }
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    // GmailConnectorTest starts the installed Connector.
+    dependsOn(":connector-gmail:installDist")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     // Only declared when present, so a missing library fails with requireSqliteVec()'s message.
     if (sqliteVecFile?.isFile == true) {

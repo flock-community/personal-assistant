@@ -52,6 +52,16 @@ llama-cpp:
   # Sent as Authorization: Bearer; unset here so the value never lands in a committed file.
   api-key: ${LLAMA_API_KEY:}
 
+# Connectors (ADR 0021, ADR 0022). Gmail is off by default; 'make dev' turns it on when GMAIL_REFRESH_TOKEN is set in .env.
+# api-url and oauth-url are for tests and the demo: unset, the Connector talks to Google.
+connectors:
+  gmail:
+    enabled: false
+    command: connector-gmail/build/install/connector-gmail/bin/connector-gmail
+    client-id: ${GMAIL_CLIENT_ID:}
+    client-secret: ${GMAIL_CLIENT_SECRET:}
+    refresh-token: ${GMAIL_REFRESH_TOKEN:}
+
 # Context Assembly budgets in tokens (docs/spec/context-assembly.md). Part 5 gets what the window has left after the others.
 context:
   window: 16000
