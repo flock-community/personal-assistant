@@ -52,6 +52,14 @@ llama-cpp:
   # Sent as Authorization: Bearer; unset here so the value never lands in a committed file.
   api-key: ${LLAMA_API_KEY:}
 
+# The Models page: models.json is the catalog the Makefile reads too. bootRun passes the model make serve started
+# (running) and, on Linux, the llama.cpp context size (context-tokens, from LLAMA_CTX).
+personal-assistant:
+  models:
+    catalog: ../models.json
+    model-dir: ${MODEL_DIR:${user.home}/models}
+    context-tokens: ${context.window}
+
 # Context Assembly budgets in tokens (docs/spec/context-assembly.md). Part 5 gets what the window has left after the others.
 context:
   window: 16000
