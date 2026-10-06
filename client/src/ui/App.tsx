@@ -589,7 +589,9 @@ export function App() {
       />
       <div className={`relative flex min-h-0 ${composerCentred ? "flex-auto" : "flex-1"}`}>
         {sessionsPanel(`hidden w-64 flex-none md:flex ${family === "terminal" ? "border-r border-line" : ""}`)}
+        {/* Pages carry text where the overhang and vine would sit. */}
         {family === "mykonos" &&
+          !pageOpen &&
           (isColdOpen ? (
             /*
               The cold open gets the comp's corner overhang instead of the
