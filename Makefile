@@ -10,6 +10,13 @@ VEC_VERSION := 0.1.9
 UNAME_S     := $(shell uname -s)
 UNAME_M     := $(shell uname -m)
 
+# models.json is the catalog (PER-120); the Models page reads the same file. The generated .catalog.mk sets MODELS_ALL and
+# REPO_, FILE_ and SIZE_ per model the platform can serve, in rank order. FILE_ is empty for MLX, which downloads the whole repo.
+MODELS_ALL :=
+.catalog.mk: models.json
+	@python3 -c 'import json; [print("MODELS_ALL += %s\nREPO_%s := %s\nFILE_%s := %s\nSIZE_%s := %.1f GB" % (n, n, w["repo"], n, w.get("file", ""), n, w["size_bytes"] / 2**30)) for m in sorted(json.load(open("models.json")), key=lambda m: m["rank"]) if "$(FORMAT)" in m for w in [m["$(FORMAT)"]] for n in [w["name"]]]' > $@.tmp
+	@mv $@.tmp $@
+
 # ADR 0005: oMLX on Apple Silicon, llama.cpp (CUDA) on the Linux desktop.
 ifeq ($(UNAME_S)/$(UNAME_M),Darwin/arm64)
 ENGINE      := omlx
@@ -18,13 +25,8 @@ MODEL_API_KEY_VAR := OMLX_API_KEY
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
-MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit
-
-REPO_Qwen3.8-27B-4bit := mlx-community/Qwen3.8-27B-4bit
-SIZE_Qwen3.8-27B-4bit := 16.1 GB
-
-REPO_gemma-4-26b-a4b-it-4bit := mlx-community/gemma-4-26b-a4b-it-4bit
-SIZE_gemma-4-26b-a4b-it-4bit := 15.4 GB
+FORMAT := mlx
+-include .catalog.mk
 
 # ADR 0017: the embedding model. oMLX serves it from MODEL_DIR next to the chat model; it
 # recognises an embedding model by "embedding" in the directory name.
@@ -43,16 +45,8 @@ SERVE_PREREQ = $(LLAMA_SERVER)
 MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
-# Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and does not fit.
-MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M
-
-REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
-FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
-SIZE_gemma-4-26b-a4b-it-Q4_K_M := 16.9 GB
-
-REPO_Qwen3.8-27B-Q4_K_M := unsloth/Qwen3.8-27B-GGUF
-FILE_Qwen3.8-27B-Q4_K_M := Qwen3.8-27B-UD-Q4_K_M.gguf
-SIZE_Qwen3.8-27B-Q4_K_M := 16.5 GB
+FORMAT := gguf
+-include .catalog.mk
 
 # A catalog model already fetched with a plain `hf download` sits in the HF cache; use it from there.
 HF_HUB ?= $(or $(HF_HUB_CACHE),$(HF_HOME:%=%/hub),$(HOME)/.cache/huggingface/hub)
