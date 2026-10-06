@@ -281,6 +281,11 @@ eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/
 	fi; \
 	cd server && ./gradlew evalSparring
 
+gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the refresh token for .env
+	@set -a; [ -f .env ] && . ./.env; set +a; \
+	./server/gradlew -p server :connector-gmail:installDist && \
+	server/connector-gmail/build/install/connector-gmail/bin/gmail-consent
+
 client/node_modules: client/package-lock.json
 	cd client && npm ci
 	@touch $@

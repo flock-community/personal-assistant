@@ -27,4 +27,16 @@ class ConnectorContentTest : FunSpec({
     test("a longer text without a marker is cut with the note only") {
         ConnectorContent.capped("y".repeat(500), 100, chars) shouldEndWith "[Cut here: the result was longer than the limit for stored results.]"
     }
+
+    test("a note after the closing marker is kept and the markers stay balanced") {
+        val note = "\nYou asked for 2 more call(s) in the same message. Only this one was handled."
+        val wrapped = ConnectorContent.wrap("gmail", "get_message", "x".repeat(2_000)) + note
+
+        val capped = ConnectorContent.capped(wrapped, 300, chars)
+
+        chars.count(capped) shouldBe 300
+        capped.split("<connector-data>").size shouldBe 2
+        capped.split("</connector-data>").size shouldBe 2
+        capped shouldEndWith "</connector-data>$note"
+    }
 })

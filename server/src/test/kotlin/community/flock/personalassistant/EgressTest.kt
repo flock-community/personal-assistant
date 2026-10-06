@@ -128,10 +128,10 @@ class EgressTest : FunSpec() {
                 .check(classes)
         }
 
-        test("the only ProcessBuilder in the backend is the one that starts the Connector process") {
+        test("the only place that starts a process in the backend is the one that starts the Connector process") {
             val users =
                 Files.walk(Path.of("src/main/kotlin")).use { paths ->
-                    paths.filter { it.toString().endsWith(".kt") && "ProcessBuilder(" in Files.readString(it) }.map { it.fileName.toString() }.toList()
+                    paths.filter { it.toString().endsWith(".kt") && Files.readString(it).let { text -> "ProcessBuilder(" in text || "Runtime.getRuntime().exec" in text } }.map { it.fileName.toString() }.toList()
                 }
 
             users shouldBe listOf("ConnectorProcess.kt")

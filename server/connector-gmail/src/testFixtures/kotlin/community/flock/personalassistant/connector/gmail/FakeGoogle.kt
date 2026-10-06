@@ -28,6 +28,10 @@ class FakeGoogle : AutoCloseable {
     var listingBody: String? = null
     var messageBody: String? = null
 
+    // Gmail answers this late, to stand in for a service that hangs.
+    @Volatile
+    var gmailDelayMillis = 0L
+
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     val baseUrl: String get() = "http://127.0.0.1:${server.address.port}"
 
@@ -35,6 +39,7 @@ class FakeGoogle : AutoCloseable {
     val gmailRequests: List<Request> get() = requests.filter { it.path.startsWith("/gmail/") }
 
     init {
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool()
         server.createContext("/") { exchange -> handle(exchange) }
         server.start()
     }
@@ -50,6 +55,7 @@ class FakeGoogle : AutoCloseable {
                 form,
             )
         requests += request
+        if (request.path.startsWith("/gmail/")) Thread.sleep(gmailDelayMillis)
         val (status, body) = route(request)
         val bytes = body.toByteArray()
         exchange.responseHeaders.add("Content-Type", "application/json")

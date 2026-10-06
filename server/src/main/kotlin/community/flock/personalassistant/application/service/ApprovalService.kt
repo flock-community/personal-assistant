@@ -74,7 +74,7 @@ class ApprovalService(
     fun eraseDisclosure(id: UUID): Disclosure? =
         transactions.execute {
             disclosures.delete(id)?.also {
-                approvals.eraseContent(it.approvalId)
+                approvals.eraseContent(it.sessionId, it.connector, it.tool, it.arguments)
                 sessions.eraseExchangeContent(it.replyId, "${it.connector}_${it.tool}", it.arguments)
             }
         }

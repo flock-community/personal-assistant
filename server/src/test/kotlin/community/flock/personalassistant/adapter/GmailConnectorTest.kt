@@ -11,12 +11,14 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.io.File
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** ADR 0022: the backend starts the real Connector distribution and speaks MCP to it. Google is a fake on this machine. */
 class GmailConnectorTest : FunSpec() {
     private val command = File("connector-gmail/build/install/connector-gmail/bin/connector-gmail").absolutePath
 
-    private fun connectorOver(google: FakeGoogle) =
+    private fun connectorOver(google: FakeGoogle, callTimeout: Duration = 30.seconds) =
         ConnectorProcess(
             listOf(command),
             mapOf(
@@ -28,6 +30,7 @@ class GmailConnectorTest : FunSpec() {
                 "GMAIL_API_BASE_URL" to google.baseUrl,
                 "GMAIL_OAUTH_BASE_URL" to google.baseUrl,
             ),
+            callTimeout,
         )
 
     init {
@@ -90,6 +93,25 @@ class GmailConnectorTest : FunSpec() {
                         if (child.info().command().orElse("").contains("connector-gmail") || child.info().commandLine().orElse("").contains("connector.gmail")) child.destroyForcibly()
                     }
                     Thread.sleep(500)
+
+                    connector.call("search_messages", """{"query":"invoice"}""") shouldContain "INV-0001"
+                    google.tokenRequests().size shouldBe 2
+                } finally {
+                    process.stop()
+                }
+            }
+        }
+
+        test("a Connector that does not answer in time is stopped, and the next call starts a fresh one") {
+            FakeGoogle().use { google ->
+                val process = connectorOver(google, callTimeout = 1.seconds)
+                try {
+                    val connector = GmailConnector(process)
+                    connector.call("search_messages", """{"query":"warm up"}""") shouldContain "INV-0001"
+                    google.gmailDelayMillis = 4_000
+
+                    shouldThrow<ConnectorCallFailed> { connector.call("search_messages", """{"query":"invoice"}""") }
+                    google.gmailDelayMillis = 0
 
                     connector.call("search_messages", """{"query":"invoice"}""") shouldContain "INV-0001"
                     google.tokenRequests().size shouldBe 2

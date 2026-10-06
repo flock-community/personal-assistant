@@ -73,7 +73,8 @@ A stored result is cut to `context.connector-result` tokens (default 1,500), wit
 reads the whole result in the turn that made the call.
 
 Recall does not search exchanges, and Extraction does not read them: the Extraction prompt is built from the context
-without them, so no Fact comes from what a Connector returned. A Context that holds an exchange with Connector content
+without them. What the reply says about a result can still become a Fact, because the reply is part of the Extraction
+input. A Context that holds an exchange with Connector content
 makes the next turn tainted (ADR 0020 amendment). Erase of the Disclosure blanks the result, and the Context then holds
 no Connector content for that call.
 

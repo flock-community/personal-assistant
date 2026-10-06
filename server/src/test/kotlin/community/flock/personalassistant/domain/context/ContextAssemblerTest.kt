@@ -331,6 +331,19 @@ class ContextAssemblerTest : FunSpec({
             assemble(history = history, budget = budget(window = 158)).messages.dropLast(1) shouldContainExactly history.drop(8)
         }
 
+        test("minTurns is kept past the skip over an exchange when an earlier start fits") {
+            // Part 5 budget: 168 - 130 - 3 = 35. The skip leaves one turn; the start at index 5 keeps four (31 tokens).
+            val history = turns(6) + exchange("r") + reply() + user("last".padEnd(10))
+
+            assemble(history = history, budget = budget(window = 168)).messages.dropLast(1) shouldContainExactly history.drop(5)
+        }
+
+        test("a history that begins with an exchange starts part 5 after its reply") {
+            val history = listOf(exchange(), reply(), user("m0".padEnd(10)))
+
+            assemble(history = history).messages.dropLast(1) shouldContainExactly history.drop(2)
+        }
+
         test("an exchange whose reply stays in part 5 stays with it") {
             // Part 5 budget: 198 - 130 - 3 = 65. Six turns (60) fit.
             val history = turns(3) + exchange() + reply() + turns(1)

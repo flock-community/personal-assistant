@@ -220,7 +220,12 @@ object ContextAssembler {
         var start = (0..candidates.size step budget.dropBlock).firstOrNull(::fits) ?: candidates.size
         while (candidates.size - start < budget.minTurns && start > 0 && fits(start - 1)) start--
         // An exchange stays with its reply: the window neither starts on an exchange nor between one and its reply.
-        while (start < candidates.size && (candidates[start] is ConnectorExchangeMessage || candidates.getOrNull(start - 1) is ConnectorExchangeMessage)) start++
+        fun splitsExchange(index: Int) = index < candidates.size && (candidates[index] is ConnectorExchangeMessage || (index > 0 && candidates[index - 1] is ConnectorExchangeMessage))
+        while (splitsExchange(start)) start++
+        // Skipping forward can leave fewer than minTurns: start at the nearest earlier place that keeps them and fits.
+        if (candidates.size - start < budget.minTurns) {
+            (start - 1 downTo 0).firstOrNull { !splitsExchange(it) && fits(it) && candidates.size - it >= budget.minTurns }?.let { start = it }
+        }
         return candidates.drop(start)
     }
 

@@ -6,8 +6,8 @@ import community.flock.personalassistant.application.port.outbound.SessionReposi
 import community.flock.personalassistant.domain.connector.ToolCall
 import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.model.AssistantMessage
-import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId

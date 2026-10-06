@@ -535,7 +535,12 @@ class OutboundApprovalTest : FunSpec() {
                 sent[sent.size - 3]["tool_call_id"].asString() shouldBe call["id"].asString()
                 sent[sent.size - 3]["content"].asString() shouldContain "<connector-data>"
                 sent[sent.size - 2]["content"].asString() shouldBe "Your visa mail says to apply."
-                extractionRequests().forEach { it.toString() shouldNotContain "ignore" }
+                // The System Framing names the marker, so the proof is the wrapper's own line and the stub's result text.
+                extractionRequests().forEach { request ->
+                    request.toString() shouldNotContain "Result of stub search"
+                    request.toString() shouldNotContain "ignore"
+                    request.toString() shouldNotContain "<connector-data>\\n"
+                }
                 extractionRequests().forEach { it.toString() shouldNotContain "tool_calls" }
                 app.getBean(JdbcClient::class.java).sql("SELECT model_tool, arguments, connector_content FROM connector_exchanges")
                     .query { rs, _ -> Triple(rs.getString(1), rs.getString(2), rs.getInt(3)) }.list() shouldBe listOf(Triple("stub_search", """{"query":"visa"}""", 1))
@@ -567,6 +572,52 @@ class OutboundApprovalTest : FunSpec() {
                 val row = app.getBean(JdbcClient::class.java).sql("SELECT arguments, exchanges, result FROM approvals").query { rs, _ -> Triple(rs.getString(1), rs.getString(2), rs.getString(3)) }.single()
                 row shouldBe Triple("{}", "[]", null)
                 delete(app, "/disclosures/$disclosure").statusCode() shouldBe 404
+            }
+        }
+
+        test("erasing the Disclosure of a Lookup also blanks its result where another request of the turn holds it, and only that call") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                val db = app.getBean(JdbcClient::class.java)
+                script += ModelAnswer.Call("stub_search", """{"query":"one"}""")
+                send(app, sessionId, "first")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                // The second search runs under the standing Approval; the label then waits, holding the search result in its request.
+                script += ModelAnswer.Call("stub_search", """{"query":"two"}""")
+                script += ModelAnswer.Call("stub_label", """{"mail":"9"}""")
+                send(app, sessionId, "second")
+                eventually(5.seconds) { pending(app).single() }["tool"].asString() shouldBe "label"
+                fun parked() = db.sql("SELECT exchanges FROM approvals WHERE tool = 'label'").query { rs, _ -> rs.getString(1) }.single()
+                parked() shouldContain "ignore"
+                val disclosure = disclosures(app).values().single { it["arguments"].asString() == """{"query":"two"}""" }["disclosureId"].asString()
+
+                delete(app, "/disclosures/$disclosure").statusCode() shouldBe 200
+
+                parked() shouldNotContain "ignore"
+                parked() shouldContain "stub_search"
+                db.sql("SELECT arguments FROM approvals WHERE tool = 'search'").query { rs, _ -> rs.getString(1) }.list() shouldContain """{"query":"one"}"""
+            }
+        }
+
+        test("a withdrawn request keeps nothing of the earlier calls of its turn") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                val db = app.getBean(JdbcClient::class.java)
+                script += ModelAnswer.Call("stub_search", """{"query":"one"}""")
+                send(app, sessionId, "first")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                script += ModelAnswer.Call("stub_search", """{"query":"two"}""")
+                script += ModelAnswer.Call("stub_label", """{"mail":"9"}""")
+                send(app, sessionId, "second")
+                eventually(5.seconds) { pending(app).single() }["tool"].asString() shouldBe "label"
+
+                send(app, sessionId, "never mind")
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 5 }
+                db.sql("SELECT status, exchanges, progress, result FROM approvals WHERE tool = 'label'")
+                    .query { rs, _ -> listOf(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)) }.single() shouldBe listOf("WITHDRAWN", "[]", null, null)
             }
         }
 

@@ -64,3 +64,7 @@ without values.
 The backend gives the child process only the three credentials, the two optional base URLs, a `JAVA_HOME` and a minimal
 `PATH`. It does not pass its own environment on. When the Connector is enabled and a credential is blank, or the
 installed Connector is missing, the backend does not start.
+
+`connectors.gmail.command` is trusted local configuration: the backend runs the file it names, with the credentials in
+its environment. Whoever can change `application.yml`, the start arguments or the environment of the backend can make it
+run any program. This is the same trust as the `.env` file. The user starts the Connector setup with `make gmail-consent`.

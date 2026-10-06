@@ -7,6 +7,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import jakarta.annotation.PreDestroy
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.asSink
@@ -17,6 +18,7 @@ import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** A call to the Connector process failed. The message is fixed text: what the Connector or the service said can be Personal Data. */
@@ -31,6 +33,7 @@ class ConnectorCallFailed(message: String) : RuntimeException(message)
 class ConnectorProcess(
     private val command: List<String>,
     private val environment: Map<String, String>,
+    private val callTimeout: Duration = 30.seconds,
 ) {
     private class Running(val process: Process, val client: Client)
 
@@ -41,7 +44,11 @@ class ConnectorProcess(
     fun callTool(tool: String, arguments: JsonObject): CallToolResult {
         val client = lock.withLock { ensureRunning().client }
         return try {
-            runBlocking { withTimeout(CALL_TIMEOUT) { client.callTool(CallToolRequest(CallToolRequestParams(name = tool, arguments = arguments))) } }
+            runBlocking { withTimeout(callTimeout) { client.callTool(CallToolRequest(CallToolRequestParams(name = tool, arguments = arguments))) } }
+        } catch (e: TimeoutCancellationException) {
+            // A Connector that does not answer is stopped, so the next call starts a fresh one.
+            discard(client)
+            throw ConnectorCallFailed("The Connector did not answer in time")
         } catch (e: Exception) {
             throw ConnectorCallFailed("The Connector did not answer: ${e.javaClass.simpleName}")
         }
@@ -55,6 +62,15 @@ class ConnectorProcess(
             runBlocking { runCatching { current.client.close() } }
             current.process.destroy()
             if (!current.process.waitFor(5, TimeUnit.SECONDS)) current.process.destroyForcibly()
+        }
+    }
+
+    private fun discard(client: Client) {
+        lock.withLock {
+            val current = running?.takeIf { it.client === client } ?: return
+            running = null
+            current.process.destroyForcibly()
+            runBlocking { runCatching { withTimeout(5.seconds) { client.close() } } }
         }
     }
 
@@ -94,7 +110,6 @@ class ConnectorProcess(
     }
 
     private companion object {
-        val CALL_TIMEOUT = 30.seconds
         val START_TIMEOUT = 30.seconds
     }
 }
