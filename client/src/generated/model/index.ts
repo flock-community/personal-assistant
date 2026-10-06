@@ -20,3 +20,7 @@ export type {OpenSessionRequest} from './OpenSessionRequest';
 export type {ReplyEventKind} from './ReplyEventKind';
 export type {ReplyStats} from './ReplyStats';
 export type {ReplyEvent} from './ReplyEvent';
+export type {MachineMemory} from './MachineMemory';
+export type {ModelFitLabel} from './ModelFitLabel';
+export type {ModelOption} from './ModelOption';
+export type {ModelsOverview} from './ModelsOverview';
