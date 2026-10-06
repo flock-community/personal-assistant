@@ -10,6 +10,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 // The one-time OAuth consent flow for an installed app: a loopback redirect on an ephemeral port, with PKCE.
@@ -27,18 +28,35 @@ class Consent(
 
         val listener = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         listener.createContext("/") { exchange ->
-            val params = parseQuery(exchange.requestURI.rawQuery.orEmpty())
-            val ok = params["state"] == state && params["code"] != null
-            val message = if (ok) "Consent received. You can close this tab." else "Consent failed. Return to the terminal."
-            exchange.sendResponseHeaders(if (ok) 200 else 400, message.length.toLong())
+            val params = runCatching { parseQuery(exchange.requestURI.rawQuery.orEmpty()) }.getOrNull()
+            val (status, message) =
+                when {
+                    params == null || params["state"] != state -> 400 to "Unexpected request."
+                    code.isDone -> 400 to "Consent was already handled."
+                    params["error"] != null -> {
+                        code.completeExceptionally(IllegalStateException("consent was refused"))
+                        400 to "Consent was refused. Return to the terminal."
+                    }
+                    params["code"] == null -> 400 to "Unexpected request."
+                    else -> {
+                        code.complete(params.getValue("code"))
+                        200 to "Consent received. You can close this tab."
+                    }
+                }
+            exchange.sendResponseHeaders(status, message.length.toLong())
             exchange.responseBody.use { it.write(message.toByteArray()) }
-            if (ok) code.complete(params.getValue("code")) else code.completeExceptionally(IllegalStateException("consent was refused"))
         }
         listener.start()
         try {
             val redirectUri = "http://127.0.0.1:${listener.address.port}"
             announce(authorizationRequestUrl(redirectUri, state, challenge(verifier)))
-            return exchangeForRefreshToken(code.get(TIMEOUT_MINUTES, TimeUnit.MINUTES), verifier, redirectUri)
+            val authorizationCode =
+                try {
+                    code.get(TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                } catch (failed: ExecutionException) {
+                    throw failed.cause ?: failed
+                }
+            return exchangeForRefreshToken(authorizationCode, verifier, redirectUri)
         } finally {
             listener.stop(0)
         }

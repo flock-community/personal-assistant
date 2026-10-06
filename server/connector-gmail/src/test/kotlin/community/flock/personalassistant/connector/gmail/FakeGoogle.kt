@@ -22,6 +22,11 @@ class FakeGoogle : AutoCloseable {
     var accessToken = "fake-access-token-1"
     var accessTokenLifetimeSeconds = 3600
     var refreshToken: String? = "fake-refresh-token"
+    val mails = CopyOnWriteArrayList(MAILS)
+
+    // When set, a 200 answer carries this body instead of the generated one.
+    var listingBody: String? = null
+    var messageBody: String? = null
 
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     val baseUrl: String get() = "http://127.0.0.1:${server.address.port}"
@@ -57,8 +62,8 @@ class FakeGoogle : AutoCloseable {
             request.path == "/token" -> tokenResponse(request)
             request.authorization != "Bearer $accessToken" -> 401 to """{"error":{"code":401}}"""
             request.method != "GET" -> 405 to "{}"
-            request.path == "/gmail/v1/users/me/messages" -> 200 to listing(request.query["maxResults"]?.first()?.toInt() ?: 100)
-            request.path.startsWith("/gmail/v1/users/me/messages/") -> message(request.path.substringAfterLast("/"), request.query["format"]?.first())
+            request.path == "/gmail/v1/users/me/messages" -> 200 to (listingBody ?: listing(request.query["maxResults"]?.first()?.toInt() ?: 100))
+            request.path.startsWith("/gmail/v1/users/me/messages/") -> messageBody?.let { 200 to it } ?: message(request.path.substringAfterLast("/"), request.query["format"]?.first())
             else -> 404 to "{}"
         }
 
@@ -75,13 +80,13 @@ class FakeGoogle : AutoCloseable {
         }
 
     private fun listing(maxResults: Int): String =
-        """{"messages":[${MAILS.take(maxResults).joinToString(",") { """{"id":"${it.id}","threadId":"t-${it.id}"}""" }}]}"""
+        """{"messages":[${mails.take(maxResults).joinToString(",") { """{"id":"${it.id}","threadId":"t-${it.id}"}""" }}]}"""
 
     private fun message(
         id: String,
         format: String?,
     ): Pair<Int, String> {
-        val mail = MAILS.firstOrNull { it.id == id } ?: return 404 to "{}"
+        val mail = mails.firstOrNull { it.id == id } ?: return 404 to "{}"
         val headers = if (format == "full") mail.headers else mail.headers.filterKeys { it in listOf("From", "Subject", "Date") }
         val headersJson = headers.entries.joinToString(",") { (k, v) -> """{"name":"$k","value":"$v"}""" }
         return 200 to """{"id":"$id","snippet":"${mail.snippet}","payload":{"mimeType":"${mail.payloadMimeType}","headers":[$headersJson],"parts":[${mail.parts}]}}"""
@@ -105,6 +110,9 @@ class FakeGoogle : AutoCloseable {
 
     companion object {
         private fun b64(text: String) = Base64.getUrlEncoder().encodeToString(text.toByteArray())
+
+        fun encodeBase64Url(text: String, charset: java.nio.charset.Charset = Charsets.UTF_8, padded: Boolean = true): String =
+            Base64.getUrlEncoder().let { if (padded) it else it.withoutPadding() }.encodeToString(text.toByteArray(charset))
 
         const val PLAIN_BODY = "Hi Test Person, the invented invoice INV-0001 is due on Friday. Regards, Fake Sender"
         const val HTML_ONLY_TEXT = "Your invented parcel PKG-42 is out for delivery."

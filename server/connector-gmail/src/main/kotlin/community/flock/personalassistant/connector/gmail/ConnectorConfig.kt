@@ -1,5 +1,7 @@
 package community.flock.personalassistant.connector.gmail
 
+import java.net.URI
+
 // Values come from the environment. Whoever starts the process loads them from the git-ignored .env file.
 data class ConnectorConfig(
     val clientId: String,
@@ -8,6 +10,11 @@ data class ConnectorConfig(
     val gmailBaseUrl: String = DEFAULT_GMAIL_BASE_URL,
     val oauthBaseUrl: String = DEFAULT_OAUTH_BASE_URL,
 ) {
+    init {
+        requireSecure(gmailBaseUrl, "GMAIL_API_BASE_URL")
+        requireSecure(oauthBaseUrl, "GMAIL_OAUTH_BASE_URL")
+    }
+
     val tokenUrl: String get() = "${oauthBaseUrl.trimEnd('/')}/token"
 
     companion object {
@@ -16,6 +23,18 @@ data class ConnectorConfig(
 
         val REQUIRED_FOR_SERVER = listOf("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN")
         val REQUIRED_FOR_CONSENT = listOf("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET")
+
+        // Plain http is for the fakes of tests and the demo, so it is accepted only for this machine.
+        private fun requireSecure(
+            url: String,
+            variable: String,
+        ) {
+            val uri = runCatching { URI(url) }.getOrNull()
+            val local = uri?.host in setOf("127.0.0.1", "localhost")
+            require(uri?.scheme == "https" || (uri?.scheme == "http" && local)) {
+                "$variable must be an https URL, or http only for 127.0.0.1 or localhost"
+            }
+        }
 
         // Names only: a missing value is reported by name, never echoed.
         fun missing(

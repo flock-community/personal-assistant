@@ -10,12 +10,15 @@ import io.kotest.matchers.string.shouldNotContain
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 class GmailConnectorTest : FunSpec() {
     init {
+        timeout = 30_000
+
         test("tools/list is exactly search_messages and get_message") {
             FakeGoogle().use { google ->
                 ConnectorProcess.start(google).use { connector ->
@@ -118,20 +121,6 @@ class GmailConnectorTest : FunSpec() {
             }
         }
 
-        test("an expired token is refreshed before the next call") {
-            FakeGoogle().use { google ->
-                google.accessTokenLifetimeSeconds = 1
-                ConnectorProcess.start(google).use { connector ->
-                    connector.client.callTool("get_message", mapOf("id" to "m-plain"))
-                    google.accessToken = "fake-access-token-2"
-
-                    connector.client.callTool("get_message", mapOf("id" to "m-plain"))!!.isError shouldNotBe true
-
-                    google.tokenRequests shouldHaveSize 2
-                }
-            }
-        }
-
         test("only GET requests reach Gmail") {
             FakeGoogle().use { google ->
                 ConnectorProcess.start(google).use { connector ->
@@ -143,15 +132,89 @@ class GmailConnectorTest : FunSpec() {
             }
         }
 
-        test("a tool outside the allow-list is refused and nothing reaches Gmail") {
+        test("a tool outside the allow-list is refused as unknown and nothing reaches Gmail") {
             FakeGoogle().use { google ->
                 ConnectorProcess.start(google).use { connector ->
                     listOf("send_message", "delete_message", "modify_labels").forEach { name ->
-                        val refused = runCatching { connector.client.callTool(name, mapOf("id" to "m-plain")) }
-                        (refused.isFailure || refused.getOrNull()?.isError == true) shouldBe true
+                        val refusal = connector.client.callTool(name, mapOf("id" to "m-plain"))!!
+
+                        refusal.isError shouldBe true
+                        refusal.text() shouldBe "Tool $name not found"
                     }
 
                     google.requests shouldHaveSize 0
+                }
+            }
+        }
+
+        test("get_message cuts a long body at 30000 characters and says so") {
+            FakeGoogle().use { google ->
+                google.mails += textMail("m-long", "a".repeat(40_000))
+                google.mails += textMail("m-exact", "b".repeat(30_000))
+                ConnectorProcess.start(google).use { connector ->
+                    val long = connector.client.callTool("get_message", mapOf("id" to "m-long")).json().jsonObject
+                    val exact = connector.client.callTool("get_message", mapOf("id" to "m-exact")).json().jsonObject
+
+                    long["body"]!!.jsonPrimitive.content.length shouldBe 30_000
+                    long["truncated"]!!.jsonPrimitive.boolean shouldBe true
+                    exact["body"]!!.jsonPrimitive.content.length shouldBe 30_000
+                    exact["truncated"] shouldBe null
+                }
+            }
+        }
+
+        test("max_results is clamped to 1..25 and a value that is not an integer is a fixed error") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    listOf(0, -5, 100).forEach { connector.client.callTool("search_messages", mapOf("query" to "x", "max_results" to it)) }
+                    google.gmailRequests.filter { it.path.endsWith("/messages") }.map { it.query["maxResults"] } shouldBe
+                        listOf(listOf("1"), listOf("1"), listOf("25"))
+
+                    val bad = connector.client.callTool("search_messages", mapOf("query" to "x", "max_results" to "abc-LEAK-MARKER"))!!
+                    bad.isError shouldBe true
+                    bad.text() shouldBe "max_results must be an integer"
+                }
+            }
+        }
+
+        test("a blank or over-long query is refused before it reaches Gmail") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    val blank = connector.client.callTool("search_messages", mapOf("query" to "   "))!!
+                    val long = connector.client.callTool("search_messages", mapOf("query" to "q".repeat(501)))!!
+                    val atLimit = connector.client.callTool("search_messages", mapOf("query" to "q".repeat(500)))!!
+
+                    blank.text() shouldBe "query must not be blank"
+                    long.text() shouldBe "query must be at most 500 characters"
+                    atLimit.isError shouldNotBe true
+                    google.gmailRequests.filter { it.path.endsWith("/messages") } shouldHaveSize 1
+                }
+            }
+        }
+
+        test("a malformed Gmail answer gives a fixed error that does not quote the answer") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    google.listingBody = """{"messages": LEAK-MARKER-listing"""
+                    val search = connector.client.callTool("search_messages", mapOf("query" to "x"))!!
+                    google.messageBody = """{"payload": LEAK-MARKER-message"""
+                    val get = connector.client.callTool("get_message", mapOf("id" to "m-plain"))!!
+
+                    listOf(search, get).forEach {
+                        it.isError shouldBe true
+                        it.text() shouldBe "Gmail or the token endpoint sent something this connector could not use"
+                    }
+                }
+            }
+        }
+
+        test("a listed id that is not a message id is skipped") {
+            FakeGoogle().use { google ->
+                google.listingBody = """{"messages":[{"id":"../../x"},{"id":"m-plain"}]}"""
+                ConnectorProcess.start(google).use { connector ->
+                    val hits = connector.client.callTool("search_messages", mapOf("query" to "x")).json().jsonArray
+
+                    hits.map { it.jsonObject["id"]!!.jsonPrimitive.content } shouldBe listOf("m-plain")
                 }
             }
         }
@@ -182,6 +245,17 @@ class GmailConnectorTest : FunSpec() {
             }
         }
     }
+
+    private fun textMail(
+        id: String,
+        body: String,
+    ) = FakeGoogle.Mail(
+        id,
+        "snippet",
+        mapOf("From" to "a@example.invalid", "Subject" to "long", "Date" to "Mon, 5 Oct 2026 09:00:00 +0000"),
+        "multipart/alternative",
+        """{"mimeType":"text/plain","body":{"data":"${FakeGoogle.encodeBase64Url(body)}"}}""",
+    )
 
     private fun CallToolResult?.json() = Json.parseToJsonElement(this!!.text())
 

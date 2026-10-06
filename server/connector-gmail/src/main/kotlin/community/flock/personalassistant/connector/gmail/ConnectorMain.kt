@@ -16,7 +16,7 @@ fun main() {
         System.err.println("missing environment variables: ${missing.joinToString()}")
         exitProcess(2)
     }
-    val config = ConnectorConfig.fromEnv(env)
+    val config = configOrExit(env)
     val http = HttpTransport()
     val gmail = GmailApi(config.gmailBaseUrl, AccessTokenSource(config, http), http)
     val server = GmailMcpServer(gmail).server
@@ -28,3 +28,11 @@ fun main() {
         closed.await()
     }
 }
+
+internal fun configOrExit(env: Map<String, String>): ConnectorConfig =
+    try {
+        ConnectorConfig.fromEnv(env)
+    } catch (invalid: IllegalArgumentException) {
+        System.err.println(invalid.message)
+        exitProcess(2)
+    }

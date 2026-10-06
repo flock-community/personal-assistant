@@ -8,18 +8,20 @@ import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 
@@ -71,7 +73,9 @@ class GmailMcpServer(
 
     private fun search(request: CallToolRequest): JsonElement {
         val query = request.stringArgument("query")
-        val maxResults = (request.arguments?.get("max_results")?.jsonPrimitive?.int ?: DEFAULT_RESULTS).coerceIn(1, MAX_RESULTS)
+        if (query.isBlank()) throw InvalidArguments("query must not be blank")
+        if (query.length > MAX_QUERY_CHARS) throw InvalidArguments("query must be at most $MAX_QUERY_CHARS characters")
+        val maxResults = request.maxResultsArgument().coerceIn(1, MAX_RESULTS)
         val hits = gmail.search(query, maxResults)
         return JsonArray(
             hits.map {
@@ -95,11 +99,18 @@ class GmailMcpServer(
             put("subject", message.subject)
             put("date", message.date)
             put("body", message.body)
+            if (message.truncated) put("truncated", true)
         }
     }
 
     private fun CallToolRequest.stringArgument(name: String): String =
-        requireNotNull((arguments?.get(name) as? JsonPrimitive)?.content) { "missing argument $name" }
+        (arguments?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw InvalidArguments("$name must be a string")
+
+    private fun CallToolRequest.maxResultsArgument(): Int {
+        val value = arguments?.get("max_results") ?: return DEFAULT_RESULTS
+        if (value is JsonNull) return DEFAULT_RESULTS
+        return (value as? JsonPrimitive)?.intOrNull ?: throw InvalidArguments("max_results must be an integer")
+    }
 
     // Logs the tool name, the outcome and the duration. Never the arguments or the mail (no content in logs).
     private suspend fun run(
@@ -108,21 +119,25 @@ class GmailMcpServer(
     ): CallToolResult {
         val started = Instant.now()
         val result =
-            runCatching { withContext(Dispatchers.IO) { block() } }
-                .fold(
-                    onSuccess = { CallToolResult(content = listOf(TextContent(it.toString()))) },
-                    onFailure = { CallToolResult(content = listOf(TextContent(errorMessage(it))), isError = true) },
-                )
+            try {
+                CallToolResult(content = listOf(TextContent(withContext(Dispatchers.IO) { block() }.toString())))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                CallToolResult(content = listOf(TextContent(errorMessage(error))), isError = true)
+            }
         System.err.println("tool=$tool ok=${result.isError != true} ms=${Duration.between(started, Instant.now()).toMillis()}")
         return result
     }
 
-    // Exception messages here carry a status code or a fixed phrase, never message content.
-    private fun errorMessage(error: Throwable): String =
+    // Only our own fixed messages and the status code are passed on. Anything else, such as a parse error that quotes the
+    // response, becomes a fixed phrase.
+    private fun errorMessage(error: Exception): String =
         when (error) {
+            is InvalidArguments -> error.message!!
             is GmailApiException -> error.message!!
-            is IllegalArgumentException -> error.message ?: "invalid arguments"
-            else -> "the Gmail request failed (${error.javaClass.simpleName})"
+            is IOException -> "could not reach Gmail or the token endpoint"
+            else -> "Gmail or the token endpoint sent something this connector could not use"
         }
 
     companion object {
@@ -130,5 +145,6 @@ class GmailMcpServer(
         const val GET_MESSAGE = "get_message"
         const val DEFAULT_RESULTS = 10
         const val MAX_RESULTS = 25
+        const val MAX_QUERY_CHARS = 500
     }
 }
