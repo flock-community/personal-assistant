@@ -8,6 +8,7 @@ import {GetSession} from "./endpoint/GetSession"
 import {CloseSession} from "./endpoint/CloseSession"
 import {GetNotebook} from "./endpoint/GetNotebook"
 import {GetAudit} from "./endpoint/GetAudit"
+import {GetModels} from "./endpoint/GetModels"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -30,6 +31,10 @@ import {type AuditExport} from "./model/AuditExport"
 import {type ReplyEventKind} from "./model/ReplyEventKind"
 import {type ReplyStats} from "./model/ReplyStats"
 import {type ReplyEvent} from "./model/ReplyEvent"
+import {type ModelFitLabel} from "./model/ModelFitLabel"
+import {type MachineMemory} from "./model/MachineMemory"
+import {type ModelOption} from "./model/ModelOption"
+import {type ModelsOverview} from "./model/ModelsOverview"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -75,5 +80,11 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = GetAudit.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetAudit.client(serialization).from(rawResponse)
+  },
+  GetModels: async () => {
+    const req = GetModels.request()
+    const rawRequest = GetModels.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetModels.client(serialization).from(rawResponse)
   },
 })
