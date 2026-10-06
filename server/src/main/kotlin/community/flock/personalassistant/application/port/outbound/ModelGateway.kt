@@ -44,8 +44,8 @@ interface ModelGateway {
 sealed interface ModelTurn {
     data class Reply(val reply: StreamedReply) : ModelTurn
 
-    /** The model asked for [call] instead of replying. When it asked for several, this is the first. */
-    data class ToolRequest(val call: ToolCall) : ModelTurn
+    /** The model asked for [call] instead of replying. When it asked for several, this is the first and [ignoredCalls] counts the others. */
+    data class ToolRequest(val call: ToolCall, val ignoredCalls: Int = 0) : ModelTurn
 }
 
 /** A streamed reply, with the token counts the model reported, when it reported them. */

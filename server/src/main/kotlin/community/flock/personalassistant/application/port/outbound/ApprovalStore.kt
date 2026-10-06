@@ -5,8 +5,10 @@ import community.flock.personalassistant.domain.connector.ApprovalId
 import community.flock.personalassistant.domain.connector.Disclosure
 import community.flock.personalassistant.domain.connector.PendingApproval
 import community.flock.personalassistant.domain.connector.StandingApproval
+import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.model.SessionId
 import java.time.Instant
+import java.util.UUID
 
 interface ApprovalStore {
     fun save(approval: PendingApproval)
@@ -31,6 +33,15 @@ interface ApprovalStore {
     /** Keeps what the Connector returned, so a restart does not call it again. */
     fun recordResult(id: ApprovalId, result: String)
 
+    /** Keeps every call the turn after the answer made so far. A restart continues from them. */
+    fun recordProgress(id: ApprovalId, exchanges: List<ToolExchange>)
+
+    /** Drops what the request holds of the Connector's content and of what was sent, after a Disclosure was erased. */
+    fun eraseContent(id: ApprovalId)
+
+    /** The Session closed: its SESSION Approvals end. */
+    fun endSessionApprovals(sessionId: SessionId)
+
     /** The turn that followed the answer is over: what it held of the Connector's content is dropped. */
     fun markResumed(id: ApprovalId)
 
@@ -53,6 +64,9 @@ interface DisclosureStore {
 
     /** Newest first. */
     fun all(): List<Disclosure>
+
+    /** Erases the Disclosure. Returns it, or null when there is none with that id. */
+    fun delete(id: UUID): Disclosure?
 
     fun existsFor(approvalId: ApprovalId): Boolean
 }

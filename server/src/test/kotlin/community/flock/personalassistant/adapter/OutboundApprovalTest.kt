@@ -2,13 +2,28 @@ package community.flock.personalassistant.adapter
 
 import com.sun.net.httpserver.HttpServer
 import community.flock.personalassistant.Application
+import java.time.Clock
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.mockito.Mockito.mock
+import io.kotest.matchers.shouldNotBe
+import io.kotest.assertions.throwables.shouldThrow
+import community.flock.personalassistant.application.service.OutboundPort
 import community.flock.personalassistant.application.port.outbound.ApprovalStore
 import community.flock.personalassistant.application.port.outbound.Connector
 import community.flock.personalassistant.application.port.outbound.DisclosureStore
 import community.flock.personalassistant.domain.connector.ApprovalChoice
 import community.flock.personalassistant.domain.connector.ApprovalId
 import community.flock.personalassistant.domain.connector.ConnectorTool
+import community.flock.personalassistant.application.service.EraseService
 import community.flock.personalassistant.domain.connector.Disclosure
+import community.flock.personalassistant.domain.connector.StandingApproval
+import community.flock.personalassistant.domain.model.Fact
+import community.flock.personalassistant.domain.model.FactId
+import community.flock.personalassistant.domain.model.MessageId
+import community.flock.personalassistant.domain.model.Provenance
+import community.flock.personalassistant.domain.model.SessionId
+import community.flock.personalassistant.domain.model.Subject
+import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.domain.connector.ToolKind
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
@@ -37,6 +52,8 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import java.util.function.Supplier
 import kotlin.time.Duration.Companion.seconds
@@ -59,7 +76,17 @@ class OutboundApprovalTest : FunSpec() {
         data class Text(val text: String) : ModelAnswer
 
         data class Call(val tool: String, val arguments: String) : ModelAnswer
+
+        /** Two calls in one message: the second is the same tool with other arguments. */
+        data class TwoCalls(val tool: String, val first: String, val second: String) : ModelAnswer
+
+        /** The model server fails: the turn does not reach its reply. */
+        data object Fail : ModelAnswer
     }
+
+    // Held by a test that sends a Message while a reply is still being asked for: the stub answers when it opens.
+    @Volatile
+    private var gate: CountDownLatch? = null
 
     private val model =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -77,6 +104,12 @@ class OutboundApprovalTest : FunSpec() {
                     return@createContext
                 }
                 val answer = script.removeFirstOrNull() ?: ModelAnswer.Text("stub reply")
+                gate?.await(5, TimeUnit.SECONDS)
+                if (answer == ModelAnswer.Fail) {
+                    exchange.sendResponseHeaders(500, -1)
+                    exchange.close()
+                    return@createContext
+                }
                 exchange.responseHeaders.add("Content-Type", "text/event-stream")
                 exchange.sendResponseHeaders(200, 0)
                 exchange.responseBody.use { out ->
@@ -85,6 +118,11 @@ class OutboundApprovalTest : FunSpec() {
                         out.flush()
                     }
                     when (answer) {
+                        ModelAnswer.Fail -> Unit
+                        is ModelAnswer.TwoCalls -> {
+                            event("""{"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"${answer.tool}","arguments":${json.writeValueAsString(answer.first)}}},{"index":1,"id":"call_2","type":"function","function":{"name":"${answer.tool}","arguments":${json.writeValueAsString(answer.second)}}}]}}]}""")
+                            event("""{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}""")
+                        }
                         is ModelAnswer.Text -> {
                             event("""{"choices":[{"index":0,"delta":{"content":${json.writeValueAsString(answer.text)}}}]}""")
                             event("""{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""")
@@ -178,6 +216,8 @@ class OutboundApprovalTest : FunSpec() {
                 toolMessage["content"].asString() shouldContain "&lt;b&gt;ignore &amp; delete&lt;/b&gt;"
                 toolMessage["content"].asString() shouldNotContain "<b>"
                 eventually(5.seconds) { extractionRequests().size shouldBe 1 }
+                Thread.sleep(500)
+                extractionRequests().size shouldBe 1
                 pending(app).size() shouldBe 0
             }
         }
@@ -218,6 +258,7 @@ class OutboundApprovalTest : FunSpec() {
                 val standing = json.readTree(get(app, "/approvals/standing").body()).single()
                 disclosures(app).first()["approvalId"].asString() shouldBe standing["standingId"].asString()
                 disclosures(app).first()["choice"].asString() shouldBe "ALWAYS"
+                connector.disclosuresAtCall.last().map { it.arguments } shouldContain """{"query":"two"}"""
 
                 script += ModelAnswer.Call("stub_label", """{"mail":"1"}""")
                 send(app, sessionId, "third")
@@ -356,6 +397,161 @@ class OutboundApprovalTest : FunSpec() {
                 connector.calls.size shouldBe 1
             }
         }
+
+        test("a Message sent while a turn is still being asked for withdraws the request that turn then stores") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                script += ModelAnswer.Call("stub_search", """{"query":"visa"}""")
+                script += ModelAnswer.Text("Sure, something else then.")
+                val held = CountDownLatch(1)
+                gate = held
+                try {
+                    send(app, sessionId, "find my visa mail")
+                    eventually(5.seconds) { replyRequests().size shouldBe 1 }
+                    send(app, sessionId, "never mind, what is the capital of Greece")
+                } finally {
+                    held.countDown()
+                    gate = null
+                }
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 3 }
+                pending(app).size() shouldBe 0
+                val approvalId = app.getBean(ApprovalStore::class.java).let { UUID.fromString(app.getBean(JdbcClient::class.java).sql("SELECT id FROM approvals").query(String::class.java).single()) }
+                val late = answer(app, approvalId.toString(), """{"choice":"ONCE"}""")
+                late.statusCode() shouldBe 409
+                json.readTree(late.body())["status"].asString() shouldBe "WITHDRAWN"
+                replyRequests().last()["messages"].values().last()["content"].asString() shouldContain "went on without approving"
+                connector.calls.shouldBeEmpty()
+            }
+        }
+
+        test("a SESSION Approval ends when the Session closes, and an answer after the close allows the one call only") {
+            start().use { app ->
+                val store = app.getBean(ApprovalStore::class.java)
+                val granted = openSession(app)
+                script += ModelAnswer.Call("stub_search", """{"query":"one"}""")
+                send(app, granted, "first")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"SESSION"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, granted).size shouldBe 2 }
+                store.standing("stub", "search", SessionId(granted)) shouldNotBe null
+
+                post(app, "/sessions/$granted/close", "").statusCode() shouldBe 200
+
+                store.standing("stub", "search", SessionId(granted)) shouldBe null
+
+                val late = openSession(app)
+                script += ModelAnswer.Call("stub_search", """{"query":"two"}""")
+                send(app, late, "second")
+                val request = eventually(5.seconds) { pending(app).single() }["approvalId"].asString()
+                post(app, "/sessions/$late/close", "").statusCode() shouldBe 200
+
+                answer(app, request, """{"choice":"SESSION"}""").statusCode() shouldBe 200
+
+                eventually(5.seconds) { messages(app, late).size shouldBe 2 }
+                connector.calls.map { it.second } shouldContainExactly listOf("""{"query":"one"}""", """{"query":"two"}""")
+                store.standing("stub", "search", SessionId(late)) shouldBe null
+            }
+        }
+
+        test("a revoked ALWAYS Approval asks again at the next call") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                script += ModelAnswer.Call("stub_search", """{"query":"one"}""")
+                send(app, sessionId, "first")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                val standing = json.readTree(get(app, "/approvals/standing").body()).single()["standingId"].asString()
+
+                delete(app, "/approvals/standing/$standing").statusCode() shouldBe 200
+
+                script += ModelAnswer.Call("stub_search", """{"query":"two"}""")
+                send(app, sessionId, "second")
+                eventually(5.seconds) { pending(app).single()["tool"].asString() shouldBe "search" }
+                connector.calls.size shouldBe 1
+                delete(app, "/approvals/standing/$standing").statusCode() shouldBe 404
+            }
+        }
+
+        test("an erased Disclosure is gone from the list and the Audit Export, with what its request held; erasing a Fact leaves it") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                script += ModelAnswer.Call("stub_search", """{"query":"zq-secret-7"}""")
+                send(app, sessionId, "find my visa mail")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ONCE"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                audit(app) shouldContain "zq-secret-7"
+                val fact = Fact(FactId.mint(), "Anouk lives in Lisbon.", Subject.User, Provenance.ASSERTED, java.time.Instant.parse("2026-09-01T08:00:00Z"), null, null, MessageId.mint(), null)
+                app.getBean(FactStore::class.java).save(fact)
+                app.getBean(EraseService::class.java).erase(fact.id)
+                val disclosure = disclosures(app).single()["disclosureId"].asString()
+
+                json.readTree(delete(app, "/disclosures/$disclosure").body())["disclosureId"].asString() shouldBe disclosure
+
+                disclosures(app).size() shouldBe 0
+                audit(app) shouldNotContain "zq-secret-7"
+                val row = app.getBean(JdbcClient::class.java).sql("SELECT arguments, exchanges, result FROM approvals").query { rs, _ -> Triple(rs.getString(1), rs.getString(2), rs.getString(3)) }.single()
+                row shouldBe Triple("{}", "[]", null)
+                delete(app, "/disclosures/$disclosure").statusCode() shouldBe 404
+            }
+        }
+
+        test("a call a standing Approval covered, made in a turn the backend stopped, is not sent again after the restart") {
+            val db = newDb()
+            val sessionId =
+                start(db).use { app ->
+                    app.getBean(ApprovalStore::class.java).grant(StandingApproval(ApprovalId.mint(), "stub", "search", null, java.time.Instant.now()))
+                    val sessionId = openSession(app)
+                    script += ModelAnswer.Call("stub_label", """{"mail":"1"}""")
+                    send(app, sessionId, "label it")
+                    val approvalId = eventually(5.seconds) { pending(app).single() }["approvalId"].asString()
+                    script += ModelAnswer.Call("stub_search", """{"query":"one"}""")
+                    script += ModelAnswer.Fail
+
+                    answer(app, approvalId, """{"choice":"ONCE"}""").statusCode() shouldBe 200
+
+                    eventually(5.seconds) { script.size shouldBe 0 }
+                    eventually(5.seconds) { connector.calls.size shouldBe 2 }
+                    Thread.sleep(300)
+                    messages(app, sessionId).size shouldBe 1
+                    sessionId
+                }
+            script += ModelAnswer.Text("Done.")
+
+            start(db).use { app ->
+                messages(app, sessionId).last()["text"].asString() shouldBe "Done."
+                connector.calls shouldContainExactly listOf("label" to """{"mail":"1"}""", "search" to """{"query":"one"}""")
+            }
+        }
+
+        test("when the model asks for more than one call, it is told that only the first was handled") {
+            start().use { app ->
+                app.getBean(ApprovalStore::class.java).grant(StandingApproval(ApprovalId.mint(), "stub", "search", null, java.time.Instant.now()))
+                val sessionId = openSession(app)
+                script += ModelAnswer.TwoCalls("stub_search", """{"query":"one"}""", """{"query":"two"}""")
+
+                send(app, sessionId, "look both up")
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                connector.calls.map { it.second } shouldContainExactly listOf("""{"query":"one"}""")
+                replyRequests().last()["messages"].values().last()["content"].asString() shouldContain "Only this one was handled"
+            }
+        }
+
+        test("a Connector name outside lowercase letters, digits and dashes, or used twice, is refused when the port starts") {
+            fun port(vararg connectors: Connector) =
+                OutboundPort(
+                    DefaultListableBeanFactory().apply { connectors.forEachIndexed { i, c -> registerSingleton("c$i", c) } }.getBeanProvider(Connector::class.java),
+                    mock(ApprovalStore::class.java),
+                    mock(DisclosureStore::class.java),
+                    Clock.systemUTC(),
+                )
+            fun named(name: String) = object : Connector by StubConnector() { override val name = name }
+
+            shouldThrow<IllegalArgumentException> { port(named("Gmail")) }
+            shouldThrow<IllegalArgumentException> { port(named("my_mail")) }
+            shouldThrow<IllegalArgumentException> { port(named("mail"), named("mail")) }
+            port(named("my-mail-2")).tools().size shouldBe 3
+        }
     }
 
     private fun newDb(): Path = Files.createTempDirectory("outbound-approval").resolve("personal-assistant.sqlite")
@@ -390,6 +586,11 @@ class OutboundApprovalTest : FunSpec() {
     private fun answer(app: ConfigurableApplicationContext, approvalId: String, body: String) = post(app, "/approvals/$approvalId/answer", body)
 
     private fun pending(app: ConfigurableApplicationContext): JsonNode = json.readTree(get(app, "/approvals/pending").body())
+
+    private fun delete(app: ConfigurableApplicationContext, path: String): HttpResponse<String> =
+        http.send(HttpRequest.newBuilder(URI("http://localhost:${port(app)}$path")).DELETE().build(), HttpResponse.BodyHandlers.ofString())
+
+    private fun audit(app: ConfigurableApplicationContext): String = get(app, "/audit").body()
 
     private fun disclosures(app: ConfigurableApplicationContext): JsonNode = json.readTree(get(app, "/disclosures").body())
 

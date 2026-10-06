@@ -218,10 +218,11 @@ data class StreamedCompletion(
     val usage: ChatCompletionResponse.Usage?,
     val timings: ChatCompletionResponse.Timings?,
     val toolCall: ToolCall? = null,
+    val ignoredCalls: Int = 0,
 ) {
     fun toReply() = StreamedReply(text, usage?.promptTokens, usage?.completionTokens)
 
-    fun toTurn(): ModelTurn = toolCall?.let(ModelTurn::ToolRequest) ?: ModelTurn.Reply(toReply())
+    fun toTurn(): ModelTurn = toolCall?.let { ModelTurn.ToolRequest(it, ignoredCalls) } ?: ModelTurn.Reply(toReply())
 }
 
 /** The calls of one streamed reply, put together from their fragments. Only the first is kept. */
@@ -236,6 +237,8 @@ private class ToolCallFragments {
         delta.function?.name?.let(partial.name::append)
         delta.function?.arguments?.let(partial.arguments::append)
     }
+
+    fun ignored(): Int = (partials.values.count { it.name.isNotEmpty() } - 1).coerceAtLeast(0)
 
     fun first(): ToolCall? =
         partials.entries.firstOrNull { it.value.name.isNotEmpty() }?.let { (index, partial) ->
@@ -281,7 +284,7 @@ fun RestClient.streamingChatCompletion(
                     val calls = whole.choices.firstOrNull()?.message?.toolCalls.orEmpty()
                     if (calls.isNotEmpty()) {
                         val call = calls.first()
-                        return@exchange StreamedCompletion("", whole.usage, whole.timings, ToolCall(call.id ?: "call_0", call.function.name, call.function.arguments.ifBlank { "{}" }))
+                        return@exchange StreamedCompletion("", whole.usage, whole.timings, ToolCall(call.id ?: "call_0", call.function.name, call.function.arguments.ifBlank { "{}" }), calls.size - 1)
                     }
                     return@exchange StreamedCompletion(whole.firstContent(server).also(onDelta), whole.usage, whole.timings)
                 }
@@ -315,7 +318,7 @@ fun RestClient.streamingChatCompletion(
                 }
                 // A stream cut off before its end is a failed reply, not a short one: it is not stored.
                 check(finished) { "$server ended the stream before the reply was finished" }
-                StreamedCompletion(text.toString(), usage, timings, toolCalls.first())
+                StreamedCompletion(text.toString(), usage, timings, toolCalls.first(), toolCalls.ignored())
             },
     )
 

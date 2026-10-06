@@ -69,8 +69,6 @@ class SessionService(
             new.size,
         )
         if (new.isNotEmpty()) {
-            // ADR 0020: a new Message instead of an answer withdraws the requests waiting in the Session. The next reply tells the model.
-            approvals.withdrawPending(sessionId)
             replyService.replyTo(sessionId, new)
         }
 
@@ -81,6 +79,7 @@ class SessionService(
     fun close(id: SessionId): Session? {
         val wasOpen = sessions.find(id)?.isClosed == false
         val closed = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now().truncatedTo(ChronoUnit.MICROS)) } ?: return null
+        approvals.endSessionApprovals(id)
         if (wasOpen) consolidation.consolidate(closed)
         return closed
     }

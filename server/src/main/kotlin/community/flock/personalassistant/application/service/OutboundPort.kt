@@ -65,7 +65,16 @@ class OutboundPort(
         val modelName get() = "${connector.name}_${tool.name}"
     }
 
-    private val offered = connectors.orderedStream().toList().flatMap { c -> c.tools.map { Offered(c, it) } }.associateBy { it.modelName }
+    private val offered: Map<String, Offered>
+
+    init {
+        val all = connectors.orderedStream().toList()
+        all.forEach { require(NAME.matches(it.name)) { "A Connector name is lowercase letters, digits and dashes: '${it.name}'" } }
+        require(all.map { it.name }.distinct().size == all.size) { "Two Connectors have the same name" }
+        val tools = all.flatMap { c -> c.tools.map { Offered(c, it) } }
+        require(tools.map { it.modelName }.distinct().size == tools.size) { "Two Connector tools have the same name for the model" }
+        offered = tools.associateBy { it.modelName }
+    }
 
     fun tools(): List<ModelTool> = offered.values.map { ModelTool(it.modelName, it.tool.description, it.tool.parametersSchema) }
 
@@ -154,6 +163,8 @@ class OutboundPort(
     private fun declined(reason: String?) = "The user declined this request." + reason?.let { " Their reason: $it" }.orEmpty()
 
     companion object {
+        private val NAME = Regex("[a-z0-9-]+")
+
         const val WITHDRAWN_NOTE = "The user went on without approving this request, so it was not made."
 
         private val canonicalMapper = JsonMapper.builder().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).build()
