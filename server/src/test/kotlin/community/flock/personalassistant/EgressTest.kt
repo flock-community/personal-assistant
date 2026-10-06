@@ -32,16 +32,27 @@ class EgressTest : FunSpec() {
                     "org.springframework.web.client..",
                     "org.springframework.web.reactive.function.client..",
                     "org.springframework.http.client..",
+                    "org.springframework.web.socket.client..",
                     "java.net.http..",
+                    "java.nio.channels..",
                 ).orShould()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName(java.net.Socket::class.java.name)
+                .orShould()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName(java.net.DatagramSocket::class.java.name)
+                .orShould()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName(java.net.URL::class.java.name)
                 .orShould()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName(java.net.URLConnection::class.java.name)
                 .orShould()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName(java.net.HttpURLConnection::class.java.name)
+                // A URL made from a URI reaches the network (URL.readText) without a dependency on URL that ArchUnit sees.
+                .orShould()
+                .callMethod(URI::class.java, "toURL")
                 .check(classes)
         }
 
@@ -60,5 +71,7 @@ class EgressTest : FunSpec() {
             .flatMap { source -> source.propertyNames.map { it to source.getProperty(it).toString() } }
             .toMap()
 
-    private fun isLoopback(url: String): Boolean = runCatching { InetAddress.getByName(URI(url).host).isLoopbackAddress }.getOrDefault(false)
+    // URI leaves the host null for names it cannot parse (gpu_box) or a missing scheme, and getByName(null) is loopback.
+    private fun isLoopback(url: String): Boolean =
+        runCatching { URI(url).host?.let { InetAddress.getByName(it).isLoopbackAddress } ?: false }.getOrDefault(false)
 }
