@@ -4,9 +4,11 @@ What the assistant claims about privacy, and against whom. v0 may make a smaller
 
 ## The claim
 
-> Your data lives on hardware you control. Nothing leaves it in a form anyone else can read.
+> Your data lives on hardware you control. Nothing leaves it unless you let it, and you can see everything that did.
 
-This is a claim about custody, not about location. Custody is what lets an encrypted backup, or a later delegation to a remote model, exist without making the sentence false. In v0 the behaviour on the laptop is stricter than the claim: nothing leaves it at all.
+This is a claim about custody, not about location. Custody is what lets an encrypted backup, a Connector such as the user's mail, or a later delegation to a remote model exist without making the sentence false. "Unless you let it" is an Approval, given in a control the model cannot trigger. "You can see everything that did" is a Disclosure for each thing that left. Both are enforced at one outbound port (ADR 0020). In v0 the behaviour on the laptop is stricter than the claim: nothing leaves it at all.
+
+The claim no longer says "in a form anyone else can read". A Lookup sends search words to the Connector, and an Outward Act places content there, both in a form the Connector can read. What the claim keeps is that this happens only with the user's Approval, and that the user can see it afterwards.
 
 "No telemetry" is not a second promise. It follows from the claim above.
 
@@ -28,6 +30,8 @@ The system holds no audio. The operating system transcribes speech before it rea
 | A thief with your laptop or phone | Reported, not defended | FileVault protects the laptop when it is on. The assistant reports whether it is, and requires nothing. On the phone, the capture buffer sits behind the device lock and nothing more |
 | A future self who regrets what they said, or recall arriving at the wrong moment | Defended | Erase and Suppress, and provenance on every fact |
 | A network attacker between client and backend | Inherited | Tailscale and WireGuard. The backend, the dev server and `vite preview` listen on loopback only, so the tailnet, through `tailscale serve`, is the only way in from another device. The backend has no authentication of its own |
+| A Connector provider, such as Google for the user's mail | Disclosed, outside the custody boundary | The provider already holds the user's mail. It learns what each Lookup asks for and receives each Outward Act. Nothing is sent without an Approval, and each send is a Disclosure the user can read (ADR 0020) |
+| Text in a Connector's content that tries to instruct the assistant (prompt injection) | Defended for Outward Acts, mitigated for replies | In a turn that read Connector content, every Outward Act asks for an Approval again, whatever was approved before. The content reaches the model marked as data, which the model may ignore (ADR 0021) |
 | The operating system dictation layer | Disclosed, outside the custody boundary | See below |
 | Someone at your unlocked screen, such as a housemate or a borrower | Non-goal | — |
 | Legal compulsion, such as a subpoena or a border search | Non-goal | — |
@@ -60,8 +64,9 @@ Each line has a requirement below that backs it.
 5. You can read everything the assistant could recall about you, and where each piece came from.
 6. The system reports the state of its own protections instead of asserting that they hold.
 7. You can take a person out of the assistant's recall without destroying your own memories of them.
+8. Nothing leaves the laptop without your Approval, and you can read a Disclosure for everything that did.
 
-The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that stores Facts. It has no Erase, no Suppress, no Audit Export and no Privacy Status, so it makes claims 1 and 2 only. Claims 3 to 7 hold from the slice that ships the feature behind each one.
+The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that stores Facts. It has no Erase, no Suppress, no Audit Export and no Privacy Status, so it makes claims 1 and 2 only. Claims 3 to 7 hold from the slice that ships the feature behind each one. Claim 1 holds until the first Connector ships. From that slice, claim 8 replaces it.
 
 ## What we do not yet claim
 
@@ -75,6 +80,9 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 - **That a capture leaves the device while the app is closed.** The capture buffer drains only in the foreground (ADR 0010). An erase of a queued capture waits for the next app open, as the capture itself does. We claim that the capture survives. We do not claim when it departs.
 - **That the capture buffer stays out of backups.** A web page cannot exclude its storage from iCloud backup or from Android backup. The browser and the operating system decide, and the page cannot read their decision. Until the backend acknowledges a capture, a copy may sit in the user's device backup, outside the custody boundary. If the backup service can read that backup, a third party holds the capture. This is why claim 1 names the laptop and not the phone. The claim returns with a native client or a native capture shim (ADR 0009), which can set the backup-exclusion attribute on the buffer's storage.
 - **That the Android keyboard does not learn from what you type.** A native Android input field can set `IME_FLAG_NO_PERSONALIZED_LEARNING`, which asks the keyboard not to learn from its content. A web page has no attribute that sets it, so the PWA cannot send the signal. The flag is advisory in any case and does not stop server-side transcription. A native client can set it. iOS has no equivalent.
+- **Erasure of what a Connector received.** Erase destroys what the assistant holds. It does not reach the search words a Lookup sent or what an Outward Act placed with the Connector. The Disclosure says what was sent, and it stays until the user erases it.
+- **Protection of the Connector credential.** The Gmail client secret and refresh token sit in plain text in a `.env` file on the laptop (ADR 0022). Anyone who copies that file can read the user's whole mailbox from anywhere. This needs an update before any other user runs the assistant.
+- **That injected text does not mislead a reply.** The model reads Connector content marked as data, and may still follow an instruction inside it in what it says. The Approval gate limits what such text can make the assistant do outside the machine, not what it says.
 - Defence against the three non-goals above.
 
 ## v0 requirements
@@ -111,8 +119,10 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 
 **Egress and state**
 
-16. All model traffic passes through a single egress chokepoint, including the local adapter (ADR 0002).
-17. Privacy Status reports disk encryption, whether reachability is Tailscale-only, where the chokepoint points, whether a Diagnostic Session is running, how many captures are pending on this device, and whether the browser granted persistent storage for them. It turns "prove it" from a conversation into a screen.
+16. All model traffic passes through a single egress chokepoint, including the local adapter (ADR 0002). Every call to a Connector passes through the same port (ADR 0020).
+17. Privacy Status reports disk encryption, whether reachability is Tailscale-only, where the chokepoint points, whether a Diagnostic Session is running, how many captures are pending on this device, and whether the browser granted persistent storage for them. It turns "prove it" from a conversation into a screen. Once a Connector exists, it also lists the Disclosures and the standing Approvals, each of which the user can revoke.
+18. No call leaves through the port without an Approval for that exact request. The model can ask for one, and the user gives it in the client, in a control the model cannot trigger. In a turn that read Connector content, an Outward Act needs a new Approval, even one approved "always" (ADR 0020).
+19. Each call that leaves through the port writes a Disclosure before it is sent. A Disclosure is a stored record, never a log line (requirement 1). It appears under the reply that caused it, in Privacy Status and in the Audit Export.
 
 ## Subjects who are not the user
 

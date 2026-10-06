@@ -123,7 +123,7 @@ _Avoid_: Distillation, summarisation, background processing
 ### Privacy and custody
 
 **Sovereign**:
-The property that the user's data exists in readable form only under their own custody: nothing leaves their control in a form a third party can read.
+The property that the user's data stays under their own custody: nothing leaves their control unless they let it, and they can see everything that did.
 _Avoid_: Local-only, self-hosted, offline
 
 **Personal Data**:
@@ -140,6 +140,28 @@ _Avoid_: Trust boundary, perimeter
 **Delegated Capability**:
 Sending a bounded sub-task to a model outside the Custody Boundary, carrying only what that sub-task needs. Named so the architecture can leave room for it; the rule governing what may cross is not yet decided.
 _Avoid_: Cloud fallback, remote inference, hybrid mode
+
+### Connectors
+
+**Connector**:
+An outside service the user has connected, which holds the user's data and can act on their behalf, such as their mail. The assistant reads from it with a Lookup and changes it with an Outward Act. It is not a model: sending a sub-task to an outside model is a Delegated Capability.
+_Avoid_: Integration, MCP server, plugin, source
+
+**Lookup**:
+Reading from a Connector. What the request carries, such as search words, leaves the Custody Boundary; what comes back is text written by someone other than the user.
+_Avoid_: Fetch, sourcing, retrieval
+
+**Outward Act**:
+Anything the assistant causes to happen outside the Custody Boundary that changes something there: a label, a draft, a sent mail. Acting outward on an Inference is Presumptuous; an Outward Act on the user's Approval is not.
+_Avoid_: Action, side effect, write
+
+**Approval**:
+The user's answer to a request to let something leave the Custody Boundary, given in a control the model cannot trigger. It holds once, for a Session, or always, or it is a refusal; what is approved is the exact request shown.
+_Avoid_: Consent, permission, confirmation
+
+**Disclosure**:
+The record of one thing that left the Custody Boundary: what was sent, to which Connector, when, and under which Approval. It is Personal Data. Erasing a Fact does not reach it, because the Connector still holds what it received.
+_Avoid_: Egress log, audit log, outbound record
 
 ### Memory operations
 
