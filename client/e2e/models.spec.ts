@@ -35,3 +35,14 @@ test("says so when the backend does not return the Models", async ({ page }) => 
   await expect(page.getByRole("alert")).toContainText("The backend did not return the Models");
   await expect(page.getByRole("article", { name: "Models" })).toHaveCount(0);
 });
+
+test("the cold-open overhang is hidden while the Models page is open", async ({ page }) => {
+  await page.goto("/");
+  const overhang = page.locator('img[src="/scene/overhang.png"]');
+  await expect(overhang).toHaveCount(1);
+
+  await openModels(page);
+
+  await expect(page.getByRole("article", { name: "Models" })).toBeVisible();
+  await expect(overhang).toHaveCount(0);
+});
