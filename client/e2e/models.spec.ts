@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const openModels = (page: Page) =>
   page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Models", exact: true }).click();
 
-test("the Models page shows the machine, the recommended model and the model that runs outside the catalog", async ({ page }) => {
+test("the Models page shows the machine, the recommended model and the model that runs", async ({ page }) => {
   await page.goto("/");
 
   await openModels(page);
@@ -11,7 +11,11 @@ test("the Models page shows the machine, the recommended model and the model tha
   const models = page.getByRole("article", { name: "Models" });
   await expect(models.getByRole("heading", { name: "Models", level: 1 })).toBeVisible();
   await expect(models).toContainText("Apple M4 Max");
-  await expect(models).toContainText("Running: Qwen3.6-35B-A3B-4bit (not in the catalog)");
+  await expect(models).toContainText("Running: Qwen3.6-35B-A3B-4bit");
+  await expect(models).not.toContainText("(not in the catalog)");
+  const running = models.getByRole("row", { name: /Qwen3\.6-35B-A3B/ });
+  await expect(running).toContainText("Running");
+  await expect(running).toContainText("On disk");
   const recommended = models.getByRole("row", { name: /Qwen3\.8-27B/ });
   await expect(recommended).toContainText("Recommended");
   await expect(recommended).toContainText("Fits easily");

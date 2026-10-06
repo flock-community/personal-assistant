@@ -37,7 +37,7 @@ class ModelsServiceTest : FunSpec({
         val report = service(macStudio, running = "Qwen3.8-27B-4bit", onDisk = setOf("Qwen3.8-27B-4bit")).overview()!!
 
         report.running shouldBe "Qwen3.8-27B-4bit"
-        report.rows.size shouldBe 5
+        report.rows.size shouldBe 6
         val row = report.rows.single { it.fit.weights.name == "Qwen3.8-27B-4bit" }
         row.onDisk shouldBe true
         row.running shouldBe true
@@ -45,9 +45,9 @@ class ModelsServiceTest : FunSpec({
     }
 
     test("a running model outside the catalog is reported and no row is running") {
-        val report = service(macStudio, running = "Qwen3.6-35B-A3B-4bit").overview()!!
+        val report = service(macStudio, running = "Some-Other-Model-4bit").overview()!!
 
-        report.running shouldBe "Qwen3.6-35B-A3B-4bit"
+        report.running shouldBe "Some-Other-Model-4bit"
         report.rows.none { it.running } shouldBe true
     }
 

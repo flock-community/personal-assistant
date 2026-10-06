@@ -26,7 +26,7 @@ private fun getModels(port: Int): HttpResponse<String> =
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["omlx.model=test-model", "personal-assistant.models.running=Qwen3.6-35B-A3B-4bit"],
+    properties = ["omlx.model=test-model", "personal-assistant.models.running=Some-Other-Model-4bit"],
 )
 class ModelsApiTest : FunSpec() {
     @TestConfiguration
@@ -45,7 +45,7 @@ class ModelsApiTest : FunSpec() {
     init {
         extensions(SpringExtension())
 
-        test("GET /models fits the five catalog models to a 36 GB M4 Max") {
+        test("GET /models fits the six catalog models to a 36 GB M4 Max") {
             val response = getModels(port)
 
             response.statusCode() shouldBe 200
@@ -53,7 +53,7 @@ class ModelsApiTest : FunSpec() {
             body["machine"]["description"].asString() shouldBe "Apple M4 Max"
             body["machine"]["gpuBudgetBytes"].asLong() shouldBe 27 * GIB
             body["contextTokens"].asInt() shouldBe 16000
-            body["models"].size() shouldBe 5
+            body["models"].size() shouldBe 6
             body["models"][1]["name"].asString() shouldBe "Qwen3.8-27B"
             body["models"][1]["serveName"].asString() shouldBe "Qwen3.8-27B-4bit"
             body["models"][1]["recommended"].asBoolean() shouldBe true
@@ -64,7 +64,7 @@ class ModelsApiTest : FunSpec() {
         test("a running model outside the catalog is named and marks no row") {
             val body = json.readTree(getModels(port).body())
 
-            body["running"].asString() shouldBe "Qwen3.6-35B-A3B-4bit"
+            body["running"].asString() shouldBe "Some-Other-Model-4bit"
             body["models"].values().none { it["running"].asBoolean() } shouldBe true
         }
     }
