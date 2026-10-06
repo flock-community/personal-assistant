@@ -1,6 +1,7 @@
 package community.flock.personalassistant.adapter.inbound.web
 
 import community.flock.personalassistant.api.endpoint.AnswerApproval
+import community.flock.personalassistant.api.endpoint.EraseDisclosure
 import community.flock.personalassistant.api.endpoint.ListDisclosures
 import community.flock.personalassistant.api.endpoint.ListPendingApprovals
 import community.flock.personalassistant.api.endpoint.ListStandingApprovals
@@ -19,7 +20,8 @@ class ApprovalController(
     ListPendingApprovals.Handler,
     ListStandingApprovals.Handler,
     RevokeStandingApproval.Handler,
-    ListDisclosures.Handler {
+    ListDisclosures.Handler,
+    EraseDisclosure.Handler {
     override suspend fun answerApproval(request: AnswerApproval.Request): AnswerApproval.Response<*> {
         val id = request.path.id.toApprovalId() ?: return AnswerApproval.Response404(Problem("approval-not-found", null))
         return when (val result = approvals.answer(id, request.body.choice.toDomain(), request.body.reason)) {
@@ -43,6 +45,11 @@ class ApprovalController(
 
     override suspend fun listDisclosures(request: ListDisclosures.Request): ListDisclosures.Response<*> =
         ListDisclosures.Response200(approvals.disclosures().map { it.toDto() })
+
+    override suspend fun eraseDisclosure(request: EraseDisclosure.Request): EraseDisclosure.Response<*> =
+        runCatching { UUID.fromString(request.path.id) }.getOrNull()?.let(approvals::eraseDisclosure)
+            ?.let { EraseDisclosure.Response200(it.toDto()) }
+            ?: EraseDisclosure.Response404(Problem("disclosure-not-found", null))
 
     private fun community.flock.personalassistant.api.model.ApprovalId.toApprovalId() =
         runCatching { ApprovalId(UUID.fromString(value)) }.getOrNull()

@@ -99,8 +99,32 @@ class SqliteApprovalStore(private val jdbcClient: JdbcClient) : ApprovalStore {
     }
 
     @Transactional
+    override fun recordProgress(id: ApprovalId, exchanges: List<ToolExchange>) {
+        jdbcClient.sql("UPDATE approvals SET progress = :progress WHERE id = :id")
+            .param("id", id.value.toString())
+            .param("progress", json.writeValueAsString(exchanges.map(StoredExchange::of)))
+            .update()
+    }
+
+    @Transactional
+    override fun eraseContent(id: ApprovalId) {
+        jdbcClient.sql(
+            """
+            UPDATE approvals SET result = NULL, exchanges = '[]', progress = NULL,
+                arguments = CASE WHEN resumed = 1 OR status = 'WITHDRAWN' THEN '{}' ELSE arguments END
+            WHERE id = :id
+            """.trimIndent(),
+        ).param("id", id.value.toString()).update()
+    }
+
+    @Transactional
+    override fun endSessionApprovals(sessionId: SessionId) {
+        jdbcClient.sql("DELETE FROM standing_approvals WHERE session_id = :sessionId").param("sessionId", sessionId.value).update()
+    }
+
+    @Transactional
     override fun markResumed(id: ApprovalId) {
-        jdbcClient.sql("UPDATE approvals SET resumed = 1, result = NULL, exchanges = '[]' WHERE id = :id").param("id", id.value.toString()).update()
+        jdbcClient.sql("UPDATE approvals SET resumed = 1, result = NULL, exchanges = '[]', progress = NULL WHERE id = :id").param("id", id.value.toString()).update()
     }
 
     @Transactional
@@ -177,6 +201,7 @@ class SqliteApprovalStore(private val jdbcClient: JdbcClient) : ApprovalStore {
             reason = getString("reason"),
             result = getString("result"),
             resumed = getInt("resumed") == 1,
+            progress = getString("progress")?.let { stored -> json.readValue<List<StoredExchange>>(stored).map { it.toExchange() } },
         )
 
     private data class StoredExchange(val id: String, val name: String, val arguments: String, val result: String, val connectorContent: Boolean) {

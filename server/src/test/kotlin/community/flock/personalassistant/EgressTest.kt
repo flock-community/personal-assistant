@@ -1,13 +1,15 @@
 package community.flock.personalassistant
 
+import com.tngtech.archunit.core.domain.JavaAccess.Predicates.target
 import com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo
-import com.tngtech.archunit.core.domain.JavaCall.Predicates.target
 import com.tngtech.archunit.core.domain.properties.HasName.Predicates.name
 import com.tngtech.archunit.core.domain.properties.HasOwner.Predicates.With.owner
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import community.flock.personalassistant.application.port.outbound.Connector
+import community.flock.personalassistant.application.service.OutboundPort
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.maps.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
@@ -78,14 +80,15 @@ class EgressTest : FunSpec() {
                     .withImportOption(ImportOption.DoNotIncludeTests())
                     .importPackages("community.flock.personalassistant")
 
-            noClasses()
-                .that()
-                .resideOutsideOfPackage("community.flock.personalassistant.adapter.outbound.connector..")
-                .and()
-                .haveSimpleNameNotStartingWith("OutboundPort")
-                .should()
-                .callMethodWhere(target(owner(assignableTo(Connector::class.java))).and(target(name("call"))))
-                .check(classes)
+            onlyThePortCallsAConnector.check(classes)
+        }
+
+        test("a call to a Connector from any other class breaks that rule, also through a method reference or a class named like the port") {
+            listOf(DirectCaller::class.java, ReferenceCaller::class.java, OutboundPortImpostor::class.java).forEach { violator ->
+                // The class and the classes the compiler made for it, such as the one behind a method reference.
+                val imported = ClassFileImporter().withImportOption { it.contains(violator.simpleName) }.importPackages("community.flock.personalassistant")
+                shouldThrow<AssertionError> { onlyThePortCallsAConnector.check(imported) }
+            }
         }
 
         test("only the connector adapters depend on one another, so the application reaches a Connector through its port") {
@@ -110,6 +113,27 @@ class EgressTest : FunSpec() {
             baseUrls.shouldNotBeEmpty()
             baseUrls.filterValues { !isLoopback(it) } shouldBe emptyMap()
         }
+    }
+
+    private val onlyThePortCallsAConnector =
+        noClasses()
+            .that()
+            .resideOutsideOfPackage("community.flock.personalassistant.adapter.outbound.connector..")
+            .and()
+            .doNotHaveFullyQualifiedName(OutboundPort::class.java.name)
+            .should()
+            .accessTargetWhere(target(owner(assignableTo(Connector::class.java))).and(target(name("call"))))
+
+    private class DirectCaller(private val connector: Connector) {
+        fun call() = connector.call("search", "{}")
+    }
+
+    private class ReferenceCaller {
+        fun reference(connector: Connector) = connector::call
+    }
+
+    private class OutboundPortImpostor(private val connector: Connector) {
+        fun call() = connector.call("search", "{}")
     }
 
     private fun applicationYml(): Map<String, String> =

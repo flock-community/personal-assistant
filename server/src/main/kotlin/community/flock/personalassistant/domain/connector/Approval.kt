@@ -67,6 +67,8 @@ data class PendingApproval(
     val result: String? = null,
     /** The turn that followed the answer is over. */
     val resumed: Boolean = false,
+    /** Every call the turn that followed the answer has made so far, once it is under way. */
+    val progress: List<ToolExchange>? = null,
 )
 
 /** An Approval that outlives one call: ALWAYS has no [sessionId], SESSION ends with the Session it names. */

@@ -56,7 +56,7 @@ llama-cpp:
 context:
   window: 16000
   reply: 2000
-  framing: 800
+  framing: 850
   preferences: 800
   backstory: 600
   thread: 800

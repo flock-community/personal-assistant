@@ -103,3 +103,9 @@ each with its date, whether or not the model names it in the text. That is what 
 ADR 0012's sense now, in place of the wording rule this ADR originally relied on.
 
 **Accepted cost.** A user who never opens the dot is not told in-flow that a Fact is old.
+
+## Amendment: Connector tools (ADR 0021)
+
+The rejection of search queries that the model writes holds for Recall. ADR 0021 lets the model write the arguments of
+a Connector Lookup, such as mail search words. Each such call leaves only with the user's Approval (ADR 0020).
+Extraction writes no Facts from a Connector's result.

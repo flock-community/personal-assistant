@@ -158,6 +158,9 @@ class ReplyService(
 
     /** Runs the Recall, reply and Extraction of the [batch] on the calling thread. The evaluations call it; the app calls [replyTo]. */
     fun replyNow(sessionId: SessionId, batch: List<UserMessage>) {
+        // ADR 0020: a new Message instead of an answer withdraws the requests waiting in the Session. Done here, in the
+        // Session's order, so a turn still running when the Message arrived has stored its request by now.
+        approvals.withdrawPending(sessionId)
         val withdrawn = approvals.withdrawnNotTold(sessionId)
         val notes = withdrawn.map { ToolExchange(it.call, OutboundPort.WITHDRAWN_NOTE) }
         runTurn(sessionId, batch, MessageId.mint(), notes, null, withdrawn.map { it.id })
@@ -214,8 +217,13 @@ class ReplyService(
         var approvalNeeded: PendingApproval? = null
         val finished =
             try {
-                val exchanges = carried + listOfNotNull(resuming?.let(outbound::resolve))
-                when (val end = converse(sessionId, answers, replyId, context, exchanges) { piece -> streams.delta(sessionId, answers, piece, meter.onPiece()) }) {
+                // A restart that finds the turn under way continues after the calls it made, and sends none of them again.
+                val exchanges =
+                    resuming?.progress ?: (carried + listOfNotNull(resuming?.let(outbound::resolve))).also { start ->
+                        resuming?.let { approvals.recordProgress(it.id, start) }
+                    }
+                val progress: (List<ToolExchange>) -> Unit = { calls -> resuming?.let { approvals.recordProgress(it.id, calls) } }
+                when (val end = converse(sessionId, answers, replyId, context, exchanges, progress) { piece -> streams.delta(sessionId, answers, piece, meter.onPiece()) }) {
                     is Conversation.NeedsApproval -> {
                         transactions.executeWithoutResult {
                             approvals.save(end.approval)
@@ -275,6 +283,7 @@ class ReplyService(
         replyId: MessageId,
         context: Context,
         carried: List<ToolExchange>,
+        onProgress: (List<ToolExchange>) -> Unit,
         onDelta: (String) -> Unit,
     ): Conversation {
         val tools = outbound.tools()
@@ -285,12 +294,14 @@ class ReplyService(
                 is ModelTurn.Reply -> return Conversation.Replied(turn.reply)
                 is ModelTurn.ToolRequest -> {
                     val inTurn = TurnInProgress(sessionId, answers, replyId, exchanges)
-                    exchanges +=
+                    val exchange =
                         when (val assessment = outbound.assess(inTurn, turn.call)) {
                             is Assessment.NeedsApproval -> return Conversation.NeedsApproval(assessment.approval)
                             is Assessment.Covered -> outbound.send(inTurn, assessment)
                             Assessment.Refused -> ToolExchange(turn.call, "That is not a tool on offer, or its arguments are not a JSON object. Nothing was sent.")
                         }
+                    exchanges += exchange.copy(result = exchange.result + otherCallsNote(turn.ignoredCalls))
+                    onProgress(exchanges)
                 }
             }
         }
@@ -642,6 +653,8 @@ class ReplyService(
 }
 
 private const val MAX_CALLS_PER_TURN = 4
+
+private fun otherCallsNote(ignored: Int) = if (ignored == 0) "" else "\nYou asked for $ignored more call(s) in the same message. Only this one was handled. Ask again for the rest."
 
 private val ANSWERED = setOf(ApprovalStatus.ALLOWED, ApprovalStatus.DENIED)
 

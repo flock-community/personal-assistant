@@ -2,6 +2,7 @@ package community.flock.personalassistant.application.service
 
 import community.flock.personalassistant.application.port.outbound.ApprovalStore
 import community.flock.personalassistant.application.port.outbound.DisclosureStore
+import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.domain.connector.ApprovalChoice
 import community.flock.personalassistant.domain.connector.ApprovalId
 import community.flock.personalassistant.domain.connector.Disclosure
@@ -11,6 +12,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
+import java.util.UUID
 
 sealed interface AnswerResult {
     data object Unknown : AnswerResult
@@ -29,6 +31,7 @@ sealed interface AnswerResult {
 class ApprovalService(
     private val approvals: ApprovalStore,
     private val disclosures: DisclosureStore,
+    private val sessions: SessionRepository,
     private val replies: ReplyService,
     private val transactions: TransactionTemplate,
     private val clock: Clock,
@@ -44,7 +47,9 @@ class ApprovalService(
             checkNotNull(
                 transactions.execute {
                     approvals.answer(id, choice, reason?.trim()?.takeIf { it.isNotEmpty() && choice == ApprovalChoice.DENY }, now).also { first ->
-                        if (first && choice == ApprovalChoice.SESSION) approvals.grant(StandingApproval(ApprovalId.mint(), request.connector, request.tool, request.sessionId, now))
+                        // A closed Session has ended its SESSION Approvals: this answer allows the one call.
+                        val open = sessions.find(request.sessionId)?.isClosed == false
+                        if (first && choice == ApprovalChoice.SESSION && open) approvals.grant(StandingApproval(ApprovalId.mint(), request.connector, request.tool, request.sessionId, now))
                         if (first && choice == ApprovalChoice.ALWAYS) approvals.grant(StandingApproval(ApprovalId.mint(), request.connector, request.tool, null, now))
                     }
                 },
@@ -64,4 +69,8 @@ class ApprovalService(
     fun revoke(id: ApprovalId): StandingApproval? = approvals.revokeAlways(id)
 
     fun disclosures(): List<Disclosure> = disclosures.all()
+
+    /** The user erases a Disclosure. What its request still holds of what was sent goes with it. */
+    fun eraseDisclosure(id: UUID): Disclosure? =
+        disclosures.delete(id)?.also { approvals.eraseContent(it.approvalId) }
 }

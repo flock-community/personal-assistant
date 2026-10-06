@@ -17,6 +17,8 @@ CREATE TABLE approvals (
     answers TEXT NOT NULL,
     reply_id TEXT NOT NULL,
     exchanges TEXT NOT NULL,
+    -- Once the turn after the answer is under way: all its calls so far, so a restart continues after them and sends nothing twice.
+    progress TEXT,
     requested_at INTEGER NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('PENDING', 'ALLOWED', 'DENIED', 'WITHDRAWN')),
     choice TEXT,
@@ -24,7 +26,7 @@ CREATE TABLE approvals (
     answered_at INTEGER,
     -- What the Connector returned, so a restart between the call and the reply does not call it again.
     result TEXT,
-    -- The turn after the answer is over: exchanges and result are emptied.
+    -- The turn after the answer is over: exchanges, progress and result are emptied.
     resumed INTEGER NOT NULL DEFAULT 0,
     -- The model was told that a new Message withdrew the request.
     told INTEGER NOT NULL DEFAULT 0

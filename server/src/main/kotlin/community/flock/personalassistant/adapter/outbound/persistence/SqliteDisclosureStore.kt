@@ -9,6 +9,7 @@ import community.flock.personalassistant.domain.model.SessionId
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
+import java.sql.ResultSet
 import java.util.UUID
 
 @Repository
@@ -35,21 +36,27 @@ class SqliteDisclosureStore(private val jdbcClient: JdbcClient) : DisclosureStor
 
     @Transactional(readOnly = true)
     override fun all(): List<Disclosure> =
-        jdbcClient.sql("SELECT * FROM disclosures ORDER BY rowid DESC")
-            .query { rs, _ ->
-                Disclosure(
-                    id = UUID.fromString(rs.getString("id")),
-                    sessionId = SessionId(rs.getString("session_id")),
-                    replyId = MessageId(UUID.fromString(rs.getString("reply_id"))),
-                    connector = rs.getString("connector"),
-                    tool = rs.getString("tool"),
-                    arguments = rs.getString("arguments"),
-                    approvalId = ApprovalId(UUID.fromString(rs.getString("approval_id"))),
-                    choice = ApprovalChoice.valueOf(rs.getString("choice")),
-                    disclosedAt = decodeInstant(rs.getLong("disclosed_at")),
-                )
-            }
-            .list()
+        jdbcClient.sql("SELECT * FROM disclosures ORDER BY rowid DESC").query { rs, _ -> rs.toDisclosure() }.list()
+
+    @Transactional
+    override fun delete(id: UUID): Disclosure? {
+        val disclosure = jdbcClient.sql("SELECT * FROM disclosures WHERE id = :id").param("id", id.toString()).query { rs, _ -> rs.toDisclosure() }.optional().orElse(null) ?: return null
+        jdbcClient.sql("DELETE FROM disclosures WHERE id = :id").param("id", id.toString()).update()
+        return disclosure
+    }
+
+    private fun ResultSet.toDisclosure() =
+        Disclosure(
+            id = UUID.fromString(getString("id")),
+            sessionId = SessionId(getString("session_id")),
+            replyId = MessageId(UUID.fromString(getString("reply_id"))),
+            connector = getString("connector"),
+            tool = getString("tool"),
+            arguments = getString("arguments"),
+            approvalId = ApprovalId(UUID.fromString(getString("approval_id"))),
+            choice = ApprovalChoice.valueOf(getString("choice")),
+            disclosedAt = decodeInstant(getLong("disclosed_at")),
+        )
 
     @Transactional(readOnly = true)
     override fun existsFor(approvalId: ApprovalId): Boolean =

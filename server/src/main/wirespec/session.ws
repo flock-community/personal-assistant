@@ -272,3 +272,9 @@ type Disclosure {
 endpoint ListDisclosures GET /disclosures -> {
   200 -> Disclosure[]
 }
+
+/* The user erases a Disclosure. Erasing a Fact does not reach it, because the Connector still holds what it received. */
+endpoint EraseDisclosure DELETE /disclosures/{id: String} -> {
+  200 -> Disclosure
+  404 -> Problem
+}
