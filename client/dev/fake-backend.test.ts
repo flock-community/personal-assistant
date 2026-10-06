@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, closeSession, createStore, getSession, listSessions, openSession, postMessages } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, closeSession, createStore, getSession, listSessions, openSession, pendingApprovals, postMessages } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -133,5 +133,32 @@ describe("listing sessions", () => {
     ]);
     expect(listed[0]?.sessionId).toBe(newer.status === 200 ? newer.body.sessionId : "");
     expect(getSession(store, listed[0]!.sessionId).body).toMatchObject({ title: "Plan the garden" });
+  });
+});
+
+describe("approvals", () => {
+  const template = { connector: "Mailbox", tool: "search_messages", kind: "LOOKUP" as const, arguments: "{}", offered: ["ONCE" as const, "DENY" as const] };
+
+  it("records the first answer and returns it on a second", () => {
+    vi.useFakeTimers();
+    try {
+      const store = createStore();
+      const sent = postMessages(store, {
+        sessionId: undefined,
+        clientGroupRef: undefined,
+        messages: [{ role: "USER", messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi" }],
+      });
+      store.nextApproval = template;
+      vi.advanceTimersByTime(REPLY_DELAY_MS);
+      expect(sent.status).toBe(200);
+      const [request] = pendingApprovals(store);
+
+      expect(answerApproval(store, request!.approvalId, { choice: "ALWAYS", reason: undefined }).status).toBe(400);
+      expect(answerApproval(store, request!.approvalId, { choice: "DENY", reason: "no" })).toMatchObject({ status: 200, body: { status: "DENIED", reason: "no" } });
+      expect(answerApproval(store, request!.approvalId, { choice: "ONCE", reason: undefined })).toMatchObject({ status: 409, body: { status: "DENIED" } });
+      expect(pendingApprovals(store)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

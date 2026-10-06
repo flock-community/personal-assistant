@@ -16,13 +16,17 @@
 //   edited, so each file is marked unchecked rather than chasing that.
 //
 // Throwaway: remove once the emitter emits `import type` and output that
-// passes a strict tsconfig. Until then, add every new endpoint to
-// RUNTIME_VALUES.
+// passes a strict tsconfig.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = new URL("../src/generated", import.meta.url).pathname;
-const RUNTIME_VALUES = new Set(["PostMessages", "OpenSession", "GetSession", "CloseSession", "ListSessions", "GetNotebook", "GetAudit"]);
+// Every endpoint is a runtime value (a namespace with request/client/server on it), so the set follows the files.
+const RUNTIME_VALUES = new Set(
+  readdirSync(join(root, "endpoint"))
+    .filter((file) => file.endsWith(".ts") && file !== "index.ts")
+    .map((file) => file.replace(/\.ts$/, "")),
+);
 
 function typifyImports(source) {
   return source.replace(
