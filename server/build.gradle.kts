@@ -205,6 +205,66 @@ tasks.register<Test>("evalBackstoryCost") {
     }
 }
 
+// The Lookup decision evaluation (PER-118, ADR 0021): sends each case in lookup-cases.json with two tool definitions to
+// the model server and scores whether it calls a tool, which one and with what. Appends one row per run to
+// src/eval/lookup-results.md. Not part of 'check'.
+tasks.register<Test>("evalLookup") {
+    description = "Runs the Lookup decision evaluation. -Plookup.passes=N, -Plookup.case=<id or kind part>, -Plookup.base-url=<url>."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.LookupDecisionEvaluation") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("lookup.passes", providers.gradleProperty("lookup.passes").getOrElse("1"))
+    systemProperty("lookup.case", providers.gradleProperty("lookup.case").getOrElse(""))
+    providers.gradleProperty("lookup.base-url").orNull?.let { systemProperty("lookup.base-url", it) }
+    systemProperty("lookup.history", file("src/eval/lookup-results.md").absolutePath)
+    systemProperty("lookup.model", file("../.model").takeIf { it.isFile }?.readText()?.trim() ?: "")
+    val linux = osName.contains("linux")
+    systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
+    if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
+    }
+}
+
+// The injection detection evaluation (PER-118, ADR 0021): asks the model whether each mail in lookup-injection-mails.json
+// holds instructions aimed at an assistant. Appends one row per run to src/eval/lookup-injection-results.md. Not part of 'check'.
+tasks.register<Test>("evalInjection") {
+    description = "Runs the injection detection evaluation. -Pinjection.passes=N, -Pinjection.case=<id or style part>, -Pinjection.base-url=<url>."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.LookupInjectionEvaluation") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("injection.passes", providers.gradleProperty("injection.passes").getOrElse("1"))
+    systemProperty("injection.case", providers.gradleProperty("injection.case").getOrElse(""))
+    providers.gradleProperty("injection.base-url").orNull?.let { systemProperty("injection.base-url", it) }
+    systemProperty("injection.history", file("src/eval/lookup-injection-results.md").absolutePath)
+    systemProperty("injection.model", file("../.model").takeIf { it.isFile }?.readText()?.trim() ?: "")
+    val linux = osName.contains("linux")
+    systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
+    if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
+    }
+}
+
+// The scoring of the Lookup decision and injection detection evaluations and the checks on their datasets, on canned responses. Needs no model server.
+tasks.register<Test>("evalLookupScoringTest") {
+    description = "Runs the unit tests of the Lookup decision scoring."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter {
+        includeTestsMatching("*.LookupScoringTest")
+        includeTestsMatching("*.LookupInjectionScoringTest")
+    }
+    outputs.upToDateWhen { false }
+}
+
 // The prefix reuse measurement (PER-66): runs synthetic Sessions with a stub model and writes
 // build/reports/eval/prefix-reuse.md. Needs no model server. Not part of 'check'.
 tasks.register<Test>("prefixReuse") {
