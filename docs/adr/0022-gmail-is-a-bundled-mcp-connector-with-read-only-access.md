@@ -53,3 +53,14 @@ it over stdio. The server calls the Gmail REST API. Its tools are an allow-list 
   OAuth hosts. The backend's test checks that it reaches the Connector only through the port.
 - **Reachability.** The backend listens on loopback only. A Gmail token makes this a precondition: the backend must
   not be reachable from another device except through the tailnet.
+
+## Amendment: how the backend starts the Connector
+
+The backend starts the Connector only when `connectors.gmail.enabled` is true. `application.yml` sets it to false (ADR
+0021). `make dev` loads `.env` into the environment of the backend, and enables the Connector with
+`--connectors.gmail.enabled=true` only when `GMAIL_REFRESH_TOKEN` is set there. `.env.example` lists the three names
+without values.
+
+The backend gives the child process only the three credentials, the two optional base URLs, a `JAVA_HOME` and a minimal
+`PATH`. It does not pass its own environment on. When the Connector is enabled and a credential is blank, or the
+installed Connector is missing, the backend does not start.

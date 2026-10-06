@@ -61,6 +61,22 @@ that does not fit in part 5 leaves it like any other turn.
 The assistant does not summarize a dropped turn. Its content survives only through session state, which Extraction
 updated after each reply, and through the Statements extracted from it. The turn itself stays in the store.
 
+## Connector exchanges
+
+A Lookup result is stored with the Session (ADR 0021). Part 5 holds each exchange before the reply it led to, as the
+call the model made and the result that answered it, in the form chat templates give a tool call and a tool message.
+Exchanges count against part 5 by the tokens of their result, and they leave part 5 with their reply: the window never
+starts on an exchange or between an exchange and its reply. When the aligned start falls on an exchange, the window
+starts after the reply.
+
+A stored result is cut to `context.connector-result` tokens (default 1,500), with a note where it was cut. The model
+reads the whole result in the turn that made the call.
+
+Recall does not search exchanges, and Extraction does not read them: the Extraction prompt is built from the context
+without them, so no Fact comes from what a Connector returned. A Context that holds an exchange with Connector content
+makes the next turn tainted (ADR 0020 amendment). Erase of the Disclosure blanks the result, and the Context then holds
+no Connector content for that call.
+
 ## Long input
 
 Onboarding invites long monologues, so a current input larger than part 7's limit is processed, not refused. The limit
@@ -166,7 +182,7 @@ window. An exact counter for each engine can replace it without changing the ass
 
 ## Configuration
 
-Window, reply reserve, caps (the Backstory cap is `context.backstory`), minimum turns, drop block, part 5 floor and chunk size are `context.*` values in
+Window, reply reserve, caps (the Backstory cap is `context.backstory`), minimum turns, drop block, part 5 floor, chunk size and the cap on a stored Connector result (`context.connector-result`) are `context.*` values in
 `application.yml`. The location in the System Framing and the time zone of the time line are `place.location` and
 `place.zone` (ADR 0018). The backend refuses to start when part 7's limit is not positive or a chunk does not fit in
 it.
