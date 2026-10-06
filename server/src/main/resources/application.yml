@@ -76,6 +76,8 @@ context:
   drop-block: 8
   part5-floor: 1500
   chunk: 2000
+  # A Connector result is stored with the Session and stays in part 5 (ADR 0021); a longer one is cut to this many tokens.
+  connector-result: 1500
   # Recall (ADR 0015, ADR 0017): at most limit Facts, merged from a batch and a window query, each keyword and vector.
   # A keyword match needs a full-text (bm25) score of at least min-score; 0 keeps every match.
   # A vector match needs a cosine distance of at most max-distance. The value is a guess: calibrate it on recorded Sessions.

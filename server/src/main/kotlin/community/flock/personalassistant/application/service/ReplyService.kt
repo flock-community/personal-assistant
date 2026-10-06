@@ -15,6 +15,7 @@ import community.flock.personalassistant.application.port.outbound.ThreadSummary
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
 import community.flock.personalassistant.domain.connector.ApprovalId
 import community.flock.personalassistant.domain.connector.ApprovalStatus
+import community.flock.personalassistant.domain.connector.ConnectorContent
 import community.flock.personalassistant.domain.connector.PendingApproval
 import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.context.Budget
@@ -33,6 +34,7 @@ import community.flock.personalassistant.domain.extraction.nextTitle
 import community.flock.personalassistant.domain.extraction.occursIn
 import community.flock.personalassistant.domain.extraction.plan
 import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Message
@@ -188,7 +190,7 @@ class ReplyService(
         told: List<ApprovalId>,
     ) {
         val session = sessions.find(sessionId) ?: return
-        val history = session.messages.filter { message -> batch.none { it.id == message.id } }
+        val history = ContextAssembler.withConnectorExchanges(session.messages, sessions.exchanges(sessionId)).filter { message -> batch.none { it.id == message.id } }
         val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
         val readBack = readBack(session, history)
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens, readBack)
@@ -236,7 +238,7 @@ class ReplyService(
                     is Conversation.Replied -> {
                         val reply = AssistantMessage(replyId, Instant.now(), end.streamed.text, answers, recalled.map { it.id })
                         transactions.executeWithoutResult {
-                            sessions.appendReply(sessionId, reply)
+                            sessions.appendReply(sessionId, reply, end.exchanges.map { it.copy(result = ConnectorContent.capped(it.result, budget.connectorResult, tokens)) })
                             resuming?.let { approvals.markResumed(it.id) }
                             approvals.markTold(told)
                         }
@@ -268,7 +270,7 @@ class ReplyService(
     }
 
     private sealed interface Conversation {
-        data class Replied(val streamed: StreamedReply) : Conversation
+        data class Replied(val streamed: StreamedReply, val exchanges: List<ToolExchange>) : Conversation
 
         data class NeedsApproval(val approval: PendingApproval) : Conversation
     }
@@ -291,7 +293,7 @@ class ReplyService(
         while (true) {
             val offered = if (exchanges.size < MAX_CALLS_PER_TURN) tools else emptyList()
             when (val turn = model.streamTurn(context, offered, exchanges, onDelta)) {
-                is ModelTurn.Reply -> return Conversation.Replied(turn.reply)
+                is ModelTurn.Reply -> return Conversation.Replied(turn.reply, exchanges)
                 is ModelTurn.ToolRequest -> {
                     val inTurn = TurnInProgress(sessionId, answers, replyId, exchanges)
                     val exchange =
@@ -338,7 +340,7 @@ class ReplyService(
         val reply = session.messages[index] as AssistantMessage
         val asOfReply = session.copy(messages = session.messages.take(index))
         val batch = asOfReply.messages.filterIsInstance<UserMessage>().filter { it.id in reply.answers }
-        val history = asOfReply.messages.filter { message -> batch.none { it.id == message.id } }
+        val history = ContextAssembler.withConnectorExchanges(asOfReply.messages, sessions.exchanges(sessionId)).filter { message -> batch.none { it.id == message.id } }
         val state = sessionStates.find(sessionId)?.takeIf { parts.sessionState }
         val readBack = readBack(asOfReply, history)
         val verbatimTurns = ContextAssembler.deriveVerbatimTurns(history, state, batch, budget, tokens, readBack)
@@ -408,9 +410,11 @@ class ReplyService(
         chunksDone: Int = 0,
     ) {
         val inputs = ContextAssembler.extractionInputs(batch, budget, tokens)
+        // ADR 0021: Extraction writes no Facts from what a Connector returned, so it does not read it.
+        val conversation = context.copy(messages = context.messages.filter { it !is ConnectorExchangeMessage })
         for (index in chunksDone until inputs.size) {
             val chunk = if (inputs.size > 1) ChunkPosition(index + 1, inputs.size) else null
-            if (!extractOnce(session, reply, context, verbatimTurns, shown, recalled, inputs[index], chunk, last = index == inputs.lastIndex)) return
+            if (!extractOnce(session, reply, conversation, verbatimTurns, shown, recalled, inputs[index], chunk, last = index == inputs.lastIndex)) return
         }
     }
 

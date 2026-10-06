@@ -473,6 +473,36 @@ class OutboundApprovalTest : FunSpec() {
             }
         }
 
+        test("the result of a Lookup is stored with the Session and stays in part 5 before its reply, and Extraction never reads it") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                script += ModelAnswer.Call("stub_search", """{"query":"visa"}""")
+                script += ModelAnswer.Text("Your visa mail says to apply.")
+                send(app, sessionId, "find my visa mail")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ONCE"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                eventually(5.seconds) { extractionRequests().size shouldBe 1 }
+
+                send(app, sessionId, "thanks")
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 4 }
+                eventually(5.seconds) { extractionRequests().size shouldBe 2 }
+                val rendered = replyRequests().last()["messages"].values().map { it["role"].asString() }
+                rendered.takeLast(4) shouldContainExactly listOf("assistant", "tool", "assistant", "user")
+                val sent = replyRequests().last()["messages"].values().toList()
+                val call = sent[sent.size - 4]["tool_calls"].single()
+                call["function"]["name"].asString() shouldBe "stub_search"
+                call["function"]["arguments"].asString() shouldBe """{"query":"visa"}"""
+                sent[sent.size - 3]["tool_call_id"].asString() shouldBe call["id"].asString()
+                sent[sent.size - 3]["content"].asString() shouldContain "<connector-data>"
+                sent[sent.size - 2]["content"].asString() shouldBe "Your visa mail says to apply."
+                extractionRequests().forEach { it.toString() shouldNotContain "ignore" }
+                extractionRequests().forEach { it.toString() shouldNotContain "tool_calls" }
+                app.getBean(JdbcClient::class.java).sql("SELECT model_tool, arguments, connector_content FROM connector_exchanges")
+                    .query { rs, _ -> Triple(rs.getString(1), rs.getString(2), rs.getInt(3)) }.list() shouldBe listOf(Triple("stub_search", """{"query":"visa"}""", 1))
+            }
+        }
+
         test("an erased Disclosure is gone from the list and the Audit Export, with what its request held; erasing a Fact leaves it") {
             start().use { app ->
                 val sessionId = openSession(app)
@@ -481,6 +511,8 @@ class OutboundApprovalTest : FunSpec() {
                 answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ONCE"}""").statusCode() shouldBe 200
                 eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
                 audit(app) shouldContain "zq-secret-7"
+                audit(app) shouldContain "Connector · stub search"
+                audit(app) shouldContain "mail says:"
                 val fact = Fact(FactId.mint(), "Anouk lives in Lisbon.", Subject.User, Provenance.ASSERTED, java.time.Instant.parse("2026-09-01T08:00:00Z"), null, null, MessageId.mint(), null)
                 app.getBean(FactStore::class.java).save(fact)
                 app.getBean(EraseService::class.java).erase(fact.id)
@@ -490,6 +522,9 @@ class OutboundApprovalTest : FunSpec() {
 
                 disclosures(app).size() shouldBe 0
                 audit(app) shouldNotContain "zq-secret-7"
+                audit(app) shouldNotContain "Connector · stub search"
+                app.getBean(JdbcClient::class.java).sql("SELECT arguments, result, connector_content FROM connector_exchanges")
+                    .query { rs, _ -> Triple(rs.getString(1), rs.getString(2), rs.getInt(3)) }.single() shouldBe Triple("{}", "", 0)
                 val row = app.getBean(JdbcClient::class.java).sql("SELECT arguments, exchanges, result FROM approvals").query { rs, _ -> Triple(rs.getString(1), rs.getString(2), rs.getString(3)) }.single()
                 row shouldBe Triple("{}", "[]", null)
                 delete(app, "/disclosures/$disclosure").statusCode() shouldBe 404
