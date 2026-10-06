@@ -36,8 +36,11 @@ interface ApprovalStore {
     /** Keeps every call the turn after the answer made so far. A restart continues from them. */
     fun recordProgress(id: ApprovalId, exchanges: List<ToolExchange>)
 
-    /** Drops what the request holds of the Connector's content and of what was sent, after a Disclosure was erased. */
-    fun eraseContent(id: ApprovalId)
+    /**
+     * After a Disclosure of the call to [connector] [tool] with [arguments] was erased in the Session: blanks that call
+     * wherever an approval row of the Session holds it, as its own call and result or among the calls its turn made.
+     */
+    fun eraseContent(sessionId: SessionId, connector: String, tool: String, arguments: String)
 
     /** The Session closed: its SESSION Approvals end. */
     fun endSessionApprovals(sessionId: SessionId)

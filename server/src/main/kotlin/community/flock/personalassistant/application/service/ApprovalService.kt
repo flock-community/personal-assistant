@@ -70,7 +70,12 @@ class ApprovalService(
 
     fun disclosures(): List<Disclosure> = disclosures.all()
 
-    /** The user erases a Disclosure. What its request still holds of what was sent goes with it. */
+    /** The user erases a Disclosure. What its request still holds of what was sent goes with it, and so does the result stored with the Session. */
     fun eraseDisclosure(id: UUID): Disclosure? =
-        disclosures.delete(id)?.also { approvals.eraseContent(it.approvalId) }
+        transactions.execute {
+            disclosures.delete(id)?.also {
+                approvals.eraseContent(it.sessionId, it.connector, it.tool, it.arguments)
+                sessions.eraseExchangeContent(it.replyId, "${it.connector}_${it.tool}", it.arguments)
+            }
+        }
 }

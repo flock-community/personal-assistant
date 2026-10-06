@@ -267,12 +267,6 @@ class OutboundApprovalTest : FunSpec() {
                 answer(app, label, """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
                 eventually(5.seconds) { messages(app, sessionId).size shouldBe 6 }
 
-                script += ModelAnswer.Call("stub_label", """{"mail":"2"}""")
-                send(app, sessionId, "fourth")
-                eventually(5.seconds) { messages(app, sessionId).size shouldBe 8 }
-                pending(app).size() shouldBe 0
-                connector.calls.last() shouldBe ("label" to """{"mail":"2"}""")
-
                 script += ModelAnswer.Call("stub_search", """{"query":"three"}""")
                 script += ModelAnswer.Call("stub_label", """{"mail":"3"}""")
                 send(app, sessionId, "fifth")
@@ -281,7 +275,52 @@ class OutboundApprovalTest : FunSpec() {
                 again["tool"].asString() shouldBe "label"
                 connector.calls.map { it.second } shouldContain """{"query":"three"}"""
                 connector.calls.map { it.second } shouldNotContain """{"mail":"3"}"""
-                messages(app, sessionId).size shouldBe 9
+                messages(app, sessionId).size shouldBe 7
+            }
+        }
+
+        test("an Outward Act under ALWAYS is asked again while a Connector result is in part 5") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                allowSearchThenLabelAlways(app, sessionId)
+                script += ModelAnswer.Call("stub_label", """{"mail":"2"}""")
+
+                send(app, sessionId, "third")
+
+                eventually(5.seconds) { pending(app).single() }["tool"].asString() shouldBe "label"
+                connector.calls.map { it.second } shouldNotContain """{"mail":"2"}"""
+            }
+        }
+
+        test("an Outward Act under ALWAYS is not asked again once the Connector results left part 5") {
+            // Part 5 holds about 38 tokens here, and the stub's result alone is about 51: no exchange fits.
+            start(extraArgs = listOf("--context.window=7090", "--context.part5-floor=10", "--context.chunk=10", "--context.drop-block=1", "--context.min-turns=0")).use { app ->
+                val sessionId = openSession(app)
+                allowSearchThenLabelAlways(app, sessionId)
+                script += ModelAnswer.Call("stub_label", """{"mail":"2"}""")
+
+                send(app, sessionId, "third")
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 6 }
+                pending(app).size() shouldBe 0
+                connector.calls.last() shouldBe ("label" to """{"mail":"2"}""")
+                // The turn's first request: no result of an earlier turn is in it.
+                replyRequests().takeLast(2).first()["messages"].values().none { it["role"].asString() == "tool" } shouldBe true
+            }
+        }
+
+        test("an Outward Act under ALWAYS is not asked again once the Disclosures of the results in part 5 were erased") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                allowSearchThenLabelAlways(app, sessionId)
+                disclosures(app).values().forEach { delete(app, "/disclosures/${it["disclosureId"].asString()}").statusCode() shouldBe 200 }
+                script += ModelAnswer.Call("stub_label", """{"mail":"2"}""")
+
+                send(app, sessionId, "third")
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 6 }
+                pending(app).size() shouldBe 0
+                connector.calls.last() shouldBe ("label" to """{"mail":"2"}""")
             }
         }
 
@@ -473,6 +512,41 @@ class OutboundApprovalTest : FunSpec() {
             }
         }
 
+        test("the result of a Lookup is stored with the Session and stays in part 5 before its reply, and Extraction never reads it") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                script += ModelAnswer.Call("stub_search", """{"query":"visa"}""")
+                script += ModelAnswer.Text("Your visa mail says to apply.")
+                send(app, sessionId, "find my visa mail")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ONCE"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                eventually(5.seconds) { extractionRequests().size shouldBe 1 }
+
+                send(app, sessionId, "thanks")
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 4 }
+                eventually(5.seconds) { extractionRequests().size shouldBe 2 }
+                val rendered = replyRequests().last()["messages"].values().map { it["role"].asString() }
+                rendered.takeLast(4) shouldContainExactly listOf("assistant", "tool", "assistant", "user")
+                val sent = replyRequests().last()["messages"].values().toList()
+                val call = sent[sent.size - 4]["tool_calls"].single()
+                call["function"]["name"].asString() shouldBe "stub_search"
+                call["function"]["arguments"].asString() shouldBe """{"query":"visa"}"""
+                sent[sent.size - 3]["tool_call_id"].asString() shouldBe call["id"].asString()
+                sent[sent.size - 3]["content"].asString() shouldContain "<connector-data>"
+                sent[sent.size - 2]["content"].asString() shouldBe "Your visa mail says to apply."
+                // The System Framing names the marker, so the proof is the wrapper's own line and the stub's result text.
+                extractionRequests().forEach { request ->
+                    request.toString() shouldNotContain "Result of stub search"
+                    request.toString() shouldNotContain "ignore"
+                    request.toString() shouldNotContain "<connector-data>\\n"
+                }
+                extractionRequests().forEach { it.toString() shouldNotContain "tool_calls" }
+                app.getBean(JdbcClient::class.java).sql("SELECT model_tool, arguments, connector_content FROM connector_exchanges")
+                    .query { rs, _ -> Triple(rs.getString(1), rs.getString(2), rs.getInt(3)) }.list() shouldBe listOf(Triple("stub_search", """{"query":"visa"}""", 1))
+            }
+        }
+
         test("an erased Disclosure is gone from the list and the Audit Export, with what its request held; erasing a Fact leaves it") {
             start().use { app ->
                 val sessionId = openSession(app)
@@ -481,6 +555,8 @@ class OutboundApprovalTest : FunSpec() {
                 answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ONCE"}""").statusCode() shouldBe 200
                 eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
                 audit(app) shouldContain "zq-secret-7"
+                audit(app) shouldContain "Connector · stub search"
+                audit(app) shouldContain "mail says:"
                 val fact = Fact(FactId.mint(), "Anouk lives in Lisbon.", Subject.User, Provenance.ASSERTED, java.time.Instant.parse("2026-09-01T08:00:00Z"), null, null, MessageId.mint(), null)
                 app.getBean(FactStore::class.java).save(fact)
                 app.getBean(EraseService::class.java).erase(fact.id)
@@ -490,9 +566,58 @@ class OutboundApprovalTest : FunSpec() {
 
                 disclosures(app).size() shouldBe 0
                 audit(app) shouldNotContain "zq-secret-7"
+                audit(app) shouldNotContain "Connector · stub search"
+                app.getBean(JdbcClient::class.java).sql("SELECT arguments, result, connector_content FROM connector_exchanges")
+                    .query { rs, _ -> Triple(rs.getString(1), rs.getString(2), rs.getInt(3)) }.single() shouldBe Triple("{}", "", 0)
                 val row = app.getBean(JdbcClient::class.java).sql("SELECT arguments, exchanges, result FROM approvals").query { rs, _ -> Triple(rs.getString(1), rs.getString(2), rs.getString(3)) }.single()
                 row shouldBe Triple("{}", "[]", null)
                 delete(app, "/disclosures/$disclosure").statusCode() shouldBe 404
+            }
+        }
+
+        test("erasing the Disclosure of a Lookup also blanks its result where another request of the turn holds it, and only that call") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                val db = app.getBean(JdbcClient::class.java)
+                script += ModelAnswer.Call("stub_search", """{"query":"one"}""")
+                send(app, sessionId, "first")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                // The second search runs under the standing Approval; the label then waits, holding the search result in its request.
+                script += ModelAnswer.Call("stub_search", """{"query":"two"}""")
+                script += ModelAnswer.Call("stub_label", """{"mail":"9"}""")
+                send(app, sessionId, "second")
+                eventually(5.seconds) { pending(app).single() }["tool"].asString() shouldBe "label"
+                fun parked() = db.sql("SELECT exchanges FROM approvals WHERE tool = 'label'").query { rs, _ -> rs.getString(1) }.single()
+                parked() shouldContain "ignore"
+                val disclosure = disclosures(app).values().single { it["arguments"].asString() == """{"query":"two"}""" }["disclosureId"].asString()
+
+                delete(app, "/disclosures/$disclosure").statusCode() shouldBe 200
+
+                parked() shouldNotContain "ignore"
+                parked() shouldContain "stub_search"
+                db.sql("SELECT arguments FROM approvals WHERE tool = 'search'").query { rs, _ -> rs.getString(1) }.list() shouldContain """{"query":"one"}"""
+            }
+        }
+
+        test("a withdrawn request keeps nothing of the earlier calls of its turn") {
+            start().use { app ->
+                val sessionId = openSession(app)
+                val db = app.getBean(JdbcClient::class.java)
+                script += ModelAnswer.Call("stub_search", """{"query":"one"}""")
+                send(app, sessionId, "first")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                script += ModelAnswer.Call("stub_search", """{"query":"two"}""")
+                script += ModelAnswer.Call("stub_label", """{"mail":"9"}""")
+                send(app, sessionId, "second")
+                eventually(5.seconds) { pending(app).single() }["tool"].asString() shouldBe "label"
+
+                send(app, sessionId, "never mind")
+
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 5 }
+                db.sql("SELECT status, exchanges, progress, result FROM approvals WHERE tool = 'label'")
+                    .query { rs, _ -> listOf(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)) }.single() shouldBe listOf("WITHDRAWN", "[]", null, null)
             }
         }
 
@@ -558,7 +683,19 @@ class OutboundApprovalTest : FunSpec() {
     private fun newDb(): Path = Files.createTempDirectory("outbound-approval").resolve("personal-assistant.sqlite")
 
     // Arguments, because the build sets personal-assistant.db-path as a system property, which outranks default properties.
-    private fun start(db: Path = newDb(), withConnector: Boolean = true): ConfigurableApplicationContext =
+    /** Two turns that leave a Lookup and an Outward Act under ALWAYS, with their results in the Session. */
+    private suspend fun allowSearchThenLabelAlways(app: ConfigurableApplicationContext, sessionId: String) {
+        script += ModelAnswer.Call("stub_search", """{"query":"one"}""")
+        send(app, sessionId, "first")
+        answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+        eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+        script += ModelAnswer.Call("stub_label", """{"mail":"1"}""")
+        send(app, sessionId, "second")
+        answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+        eventually(5.seconds) { messages(app, sessionId).size shouldBe 4 }
+    }
+
+    private fun start(db: Path = newDb(), withConnector: Boolean = true, extraArgs: List<String> = emptyList()): ConfigurableApplicationContext =
         SpringApplicationBuilder(Application::class.java)
             .initializers(
                 { context: ConfigurableApplicationContext ->
@@ -572,6 +709,7 @@ class OutboundApprovalTest : FunSpec() {
                 "--personal-assistant.db-path=$db",
                 "--omlx.base-url=http://127.0.0.1:${model.address.port}",
                 "--omlx.model=test-model",
+                *extraArgs.toTypedArray(),
             )
 
     private fun port(app: ConfigurableApplicationContext) = (app as WebServerApplicationContext).webServer!!.port

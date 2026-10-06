@@ -18,6 +18,8 @@ import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.io.ClassPathResource
 import java.net.InetAddress
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
 
 // ADR 0002: all model traffic goes through the ModelGateway adapters, and in v0 they only talk to this machine.
 // ADR 0020: every other call that leaves the machine goes through the OutboundPort to a Connector adapter. Only the
@@ -105,6 +107,38 @@ class EgressTest : FunSpec() {
                 .resideInAPackage("community.flock.personalassistant.adapter.outbound.connector..")
                 .allowEmptyShould(true)
                 .check(classes)
+        }
+
+        test("the connector adapters speak to their process over stdio only: no HTTP client, no socket") {
+            val classes =
+                ClassFileImporter()
+                    .withImportOption(ImportOption.DoNotIncludeTests())
+                    .importPackages("community.flock.personalassistant")
+
+            noClasses()
+                .that()
+                .resideInAPackage("community.flock.personalassistant.adapter.outbound.connector..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage("io.ktor.client..", "java.net.http..", "org.springframework.web.client..")
+                .orShould()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName(java.net.Socket::class.java.name)
+                .allowEmptyShould(true)
+                .check(classes)
+        }
+
+        test("the only place that starts a process in the backend is the one that starts the Connector process") {
+            val users =
+                Files.walk(Path.of("src/main/kotlin")).use { paths ->
+                    paths.filter { it.toString().endsWith(".kt") && Files.readString(it).let { text -> "ProcessBuilder(" in text || "Runtime.getRuntime().exec" in text } }.map { it.fileName.toString() }.toList()
+                }
+
+            users shouldBe listOf("ConnectorProcess.kt")
+        }
+
+        test("the Gmail Connector is off in application.yml (ADR 0021)") {
+            applicationYml()["connectors.gmail.enabled"] shouldBe "false"
         }
 
         test("every model base URL in application.yml points at this machine") {

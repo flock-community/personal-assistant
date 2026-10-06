@@ -99,7 +99,7 @@ class SessionService(
         val stored = facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } })
         val allThreads = threads.all()
         val states = all.mapNotNull { session -> sessionStates.find(session.id)?.let { session.id to it } }.toMap()
-        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId }, states, disclosures.all())
+        return AuditExport.render(all, stored, allThreads.associateBy { it.id }, allThreads.mapNotNull { summaries.find(it.id) }.associateBy { it.threadId }, states, disclosures.all(), all.map { sessions.exchanges(it.id) }.fold(emptyMap()) { merged, byReply -> merged + byReply })
             .also { log.debug("rendered audit export pages={} sessions={} facts={}", it.size, all.size, stored.size) }
     }
 

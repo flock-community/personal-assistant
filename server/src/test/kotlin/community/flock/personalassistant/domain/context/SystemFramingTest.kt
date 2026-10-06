@@ -68,7 +68,7 @@ class SystemFramingTest : FunSpec({
 
     test("the time is in the first current Message, so the cached prefix is the same at two turns at different times") {
         val session = Session(SessionId.mint(), at, null, listOf(opening, question))
-        val budget = Budget(16_000, 2_000, 850, 800, 600, 800, 1_200, 800, 8, 8, 1_500, 2_000)
+        val budget = Budget(16_000, 2_000, 850, 800, 600, 800, 1_200, 800, 8, 8, 1_500, 2_000, 1_500)
 
         fun turnAt(now: String) =
             ContextAssembler.assemble(

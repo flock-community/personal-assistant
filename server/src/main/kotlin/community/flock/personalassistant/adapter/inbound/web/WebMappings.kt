@@ -9,6 +9,7 @@ import community.flock.personalassistant.domain.connector.PendingApproval
 import community.flock.personalassistant.domain.connector.StandingApproval
 import community.flock.personalassistant.domain.connector.ToolKind
 import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
@@ -95,6 +96,8 @@ fun Message.toDto(facts: Map<FactId, Fact>): MessageDto =
                 answers = answers.map { it.toDto() },
                 recalled = recalled.mapNotNull(facts::get).map { RecalledFactDto(validFrom = it.validFrom.toDto(), statement = it.statement) },
             )
+        // Not part of the client contract yet (PER-117): a Session does not list its Connector exchanges.
+        is ConnectorExchangeMessage -> error("A Connector exchange is not a Message of a Session")
     }
 
 fun MessageId.toDto() = MessageIdDto(value.toString())

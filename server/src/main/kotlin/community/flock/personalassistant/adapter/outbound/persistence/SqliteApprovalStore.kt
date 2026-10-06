@@ -79,7 +79,8 @@ class SqliteApprovalStore(private val jdbcClient: JdbcClient) : ApprovalStore {
     override fun withdrawPending(sessionId: SessionId): List<PendingApproval> {
         val withdrawn = pending().filter { it.sessionId == sessionId }
         withdrawn.forEach { approval ->
-            jdbcClient.sql("UPDATE approvals SET status = 'WITHDRAWN' WHERE id = :id AND status = 'PENDING'")
+            // A withdrawn request is never continued, so what it holds of earlier calls is of no use and goes with it.
+            jdbcClient.sql("UPDATE approvals SET status = 'WITHDRAWN', exchanges = '[]', progress = NULL, result = NULL WHERE id = :id AND status = 'PENDING'")
                 .param("id", approval.id.value.toString())
                 .update()
         }
@@ -107,15 +108,35 @@ class SqliteApprovalStore(private val jdbcClient: JdbcClient) : ApprovalStore {
     }
 
     @Transactional
-    override fun eraseContent(id: ApprovalId) {
-        jdbcClient.sql(
-            """
-            UPDATE approvals SET result = NULL, exchanges = '[]', progress = NULL,
-                arguments = CASE WHEN resumed = 1 OR status = 'WITHDRAWN' THEN '{}' ELSE arguments END
-            WHERE id = :id
-            """.trimIndent(),
-        ).param("id", id.value.toString()).update()
+    override fun eraseContent(sessionId: SessionId, connector: String, tool: String, arguments: String) {
+        val modelTool = "${connector}_$tool"
+        fun blanked(stored: String?): String? =
+            stored?.let {
+                json.writeValueAsString(
+                    json.readValue<List<StoredExchange>>(it).map { exchange ->
+                        if (exchange.name == modelTool && exchange.arguments == arguments) exchange.copy(arguments = "{}", result = "", connectorContent = false) else exchange
+                    },
+                )
+            }
+
+        val rows = jdbcClient.sql("SELECT id, connector, tool, arguments, status, resumed, result, exchanges, progress FROM approvals WHERE session_id = :sessionId")
+            .param("sessionId", sessionId.value)
+            .query { rs, _ ->
+                ErasableRow(rs.getString("id"), rs.getString("connector") == connector && rs.getString("tool") == tool && rs.getString("arguments") == arguments, rs.getString("status"), rs.getInt("resumed") == 1, rs.getString("result"), rs.getString("exchanges"), rs.getString("progress"))
+            }
+            .list()
+        rows.forEach { row ->
+            jdbcClient.sql("UPDATE approvals SET result = :result, exchanges = :exchanges, progress = :progress, arguments = CASE WHEN :clearArguments THEN '{}' ELSE arguments END WHERE id = :id")
+                .param("id", row.id)
+                .param("result", if (row.own) null else row.result)
+                .param("exchanges", blanked(row.exchanges))
+                .param("progress", blanked(row.progress))
+                .param("clearArguments", row.own && (row.resumed || row.status == "WITHDRAWN"))
+                .update()
+        }
     }
+
+    private data class ErasableRow(val id: String, val own: Boolean, val status: String, val resumed: Boolean, val result: String?, val exchanges: String, val progress: String?)
 
     @Transactional
     override fun endSessionApprovals(sessionId: SessionId) {
