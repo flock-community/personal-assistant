@@ -4,6 +4,7 @@ import community.flock.personalassistant.adapter.outbound.models.JsonModelCatalo
 import community.flock.personalassistant.adapter.outbound.models.ModelsProperties
 import community.flock.personalassistant.application.port.outbound.HardwareProbe
 import community.flock.personalassistant.application.port.outbound.ModelFilesOnDisk
+import community.flock.personalassistant.domain.hardware.Engine
 import community.flock.personalassistant.domain.hardware.GIB
 import community.flock.personalassistant.domain.hardware.Hardware
 import community.flock.personalassistant.domain.hardware.Weights
@@ -24,8 +25,7 @@ class ModelsServiceTest : FunSpec({
             object : ModelFilesOnDisk {
                 override fun present(weights: Weights) = weights.name in onDisk
             },
-            properties,
-            "omlx",
+            ModelServing(Engine.OMLX, properties.contextTokens, running.ifBlank { null }),
         )
     }
 

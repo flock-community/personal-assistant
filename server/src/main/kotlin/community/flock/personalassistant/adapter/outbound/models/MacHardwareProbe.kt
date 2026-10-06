@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component
 @ConditionalOnProperty("inference.engine", havingValue = "omlx", matchIfMissing = true)
 class MacHardwareProbe : HardwareProbe {
     override fun detect(): Hardware? =
-        run("sysctl", "-n", "hw.memsize", "iogpu.wired_limit_mb", "machdep.cpu.brand_string")?.let(::parse)
+        runCommand("sysctl", "-n", "hw.memsize", "iogpu.wired_limit_mb", "machdep.cpu.brand_string")?.let(::parse)
 
     companion object {
         /** [sysctlOutput] has three lines: memory in bytes, the wired limit in MB (0 when unset) and the chip name. */

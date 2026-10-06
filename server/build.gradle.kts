@@ -113,9 +113,10 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     val linux = osName.contains("linux")
     systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
     // The model 'make serve' chose. oMLX serves every model on disk; the request names one.
-    if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    val chosenModel = file("../.model").takeIf { it.isFile }?.readText()?.trim()
+    if (!linux && chosenModel != null) systemProperty("omlx.model", chosenModel)
     // The Models page shows the running model and sizes the KV cache for the context 'make serve' gave llama.cpp.
-    file("../.model").takeIf { it.isFile }?.let { systemProperty("personal-assistant.models.running", it.readText().trim()) }
+    if (chosenModel != null) systemProperty("personal-assistant.models.running", chosenModel)
     if (linux) systemProperty("personal-assistant.models.context-tokens", System.getenv("LLAMA_CTX") ?: "32768")
     doFirst {
         requireSqliteVec()

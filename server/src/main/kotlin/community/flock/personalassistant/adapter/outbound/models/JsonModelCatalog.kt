@@ -15,30 +15,32 @@ class JsonModelCatalog(properties: ModelsProperties) : ModelCatalog {
     private val path = Path.of(properties.catalog)
     private val json = JsonMapper.builder().build()
 
-    override fun all(): List<CatalogModel> = json.readTree(path.toFile()).values().map { it.toModel() }.toList()
+    override fun all(): List<CatalogModel> = json.readTree(path.toFile()).values().map { it.toModel() }
+
+    private fun JsonNode.required(key: String): JsonNode = get(key) ?: error("models.json: missing $key")
 
     private fun JsonNode.toModel() =
         CatalogModel(
-            name = get("name").asString(),
-            rank = get("rank").asInt(),
-            license = get("license").asString(),
-            paramsB = get("params_b").asDouble(),
-            activeParamsB = get("active_params_b").asDouble(),
-            kvLayers = get("kv_layers").values().map { it.toKvLayers() }.toList(),
+            name = required("name").asString(),
+            rank = required("rank").asInt(),
+            license = required("license").asString(),
+            paramsB = required("params_b").asDouble(),
+            activeParamsB = required("active_params_b").asDouble(),
+            kvLayers = required("kv_layers").values().map { it.toKvLayers() },
             mlx = weights("mlx"),
             gguf = weights("gguf"),
         )
 
     private fun JsonNode.toKvLayers() =
         KvLayers(
-            layers = get("layers").asInt(),
-            kvHeads = get("kv_heads").asInt(),
-            headDim = get("head_dim").asInt(),
+            layers = required("layers").asInt(),
+            kvHeads = required("kv_heads").asInt(),
+            headDim = required("head_dim").asInt(),
             window = get("window")?.asInt(),
         )
 
     private fun JsonNode.weights(format: String): Weights? =
         get(format)?.let {
-            Weights(it.get("name").asString(), it.get("repo").asString(), it.get("file")?.asString(), it.get("size_bytes").asLong())
+            Weights(it.required("name").asString(), it.required("repo").asString(), it.get("file")?.asString(), it.required("size_bytes").asLong())
         }
 }

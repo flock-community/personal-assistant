@@ -29,6 +29,10 @@ class HardwareProbeParsingTest : FunSpec({
         NvidiaHardwareProbe.parse("GPU A, 8000\nGPU B, 24000\n", "MemTotal: 1024 kB")?.description shouldBe "GPU A"
     }
 
+    test("a comma in the GPU name stays in the name") {
+        NvidiaHardwareProbe.parse("NVIDIA RTX, Ada Edition, 16376\n", "MemTotal: 1024 kB")?.description shouldBe "NVIDIA RTX, Ada Edition"
+    }
+
     test("unreadable output gives no hardware") {
         MacHardwareProbe.parse("garbage").shouldBeNull()
         NvidiaHardwareProbe.parse("", "MemTotal: 1024 kB").shouldBeNull()

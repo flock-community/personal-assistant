@@ -64,6 +64,32 @@ class ModelFitTest : FunSpec({
         rows.named("Gemma 4 12B").label shouldBe FitLabel.GOOD
     }
 
+    test("a MoE model whose experts exceed system RAM minus 4 GB is too tight even with experts on the CPU") {
+        val huge = listOf(model("Huge MoE", 1, 100.0, 6.0, listOf(KvLayers(10, 2, 128)), null, 60 * GIB))
+        val hardware = Hardware("GPU", 32 * GIB, 12 * GIB)
+
+        val row = ModelFits.of(huge, hardware, Engine.LLAMA_CPP, 8192).single()
+
+        row.expertsOnCpu shouldBe true
+        row.label shouldBe FitLabel.TOO_TIGHT
+    }
+
+    test("a MoE model that fits in VRAM whole keeps its experts on the GPU") {
+        val small = listOf(model("Small MoE", 1, 20.0, 3.0, listOf(KvLayers(10, 2, 128)), null, 5 * GIB))
+        val hardware = Hardware("GPU", 32 * GIB, 12 * GIB)
+
+        val row = ModelFits.of(small, hardware, Engine.LLAMA_CPP, 8192).single()
+
+        row.expertsOnCpu shouldBe false
+        row.label shouldBe FitLabel.PERFECT
+    }
+
+    test("the share of unified memory the GPU may wire grows with the memory") {
+        Hardware.appleSilicon("Apple M1", 16 * GIB, 0).gpuBudgetBytes shouldBe 16 * GIB * 67 / 100
+        Hardware.appleSilicon("Apple M4 Pro", 64 * GIB, 0).gpuBudgetBytes shouldBe 64 * GIB * 3 / 4
+        Hardware.appleSilicon("Apple M3 Ultra", 128 * GIB, 0).gpuBudgetBytes shouldBe 128 * GIB * 4 / 5
+    }
+
     test("a set wired limit replaces the share of memory") {
         Hardware.appleSilicon("Apple M4 Max", 36 * GIB, 32768).gpuBudgetBytes shouldBe 32 * GIB
     }
