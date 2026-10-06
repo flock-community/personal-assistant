@@ -1,0 +1,67 @@
+package community.flock.personalassistant.application.service
+
+import community.flock.personalassistant.application.port.outbound.ApprovalStore
+import community.flock.personalassistant.application.port.outbound.DisclosureStore
+import community.flock.personalassistant.domain.connector.ApprovalChoice
+import community.flock.personalassistant.domain.connector.ApprovalId
+import community.flock.personalassistant.domain.connector.Disclosure
+import community.flock.personalassistant.domain.connector.PendingApproval
+import community.flock.personalassistant.domain.connector.StandingApproval
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
+
+sealed interface AnswerResult {
+    data object Unknown : AnswerResult
+
+    data object NotOffered : AnswerResult
+
+    /** Recorded: this answer is the one that counts. */
+    data class Recorded(val approval: PendingApproval) : AnswerResult
+
+    /** The request was answered or withdrawn before: [approval] holds what was recorded. */
+    data class Conflict(val approval: PendingApproval) : AnswerResult
+}
+
+/** What the user does with Approvals in the client (ADR 0020): answers a request, sees and revokes the ALWAYS ones, reads the Disclosures. */
+@Service
+class ApprovalService(
+    private val approvals: ApprovalStore,
+    private val disclosures: DisclosureStore,
+    private val replies: ReplyService,
+    private val transactions: TransactionTemplate,
+    private val clock: Clock,
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    /** Only the first answer counts. An allowing answer continues the turn the request ended. */
+    fun answer(id: ApprovalId, choice: ApprovalChoice, reason: String?): AnswerResult {
+        val request = approvals.find(id) ?: return AnswerResult.Unknown
+        if (choice !in request.offered) return AnswerResult.NotOffered
+        val now = clock.instant()
+        val first =
+            checkNotNull(
+                transactions.execute {
+                    approvals.answer(id, choice, reason?.trim()?.takeIf { it.isNotEmpty() && choice == ApprovalChoice.DENY }, now).also { first ->
+                        if (first && choice == ApprovalChoice.SESSION) approvals.grant(StandingApproval(ApprovalId.mint(), request.connector, request.tool, request.sessionId, now))
+                        if (first && choice == ApprovalChoice.ALWAYS) approvals.grant(StandingApproval(ApprovalId.mint(), request.connector, request.tool, null, now))
+                    }
+                },
+            )
+        val recorded = checkNotNull(approvals.find(id))
+        if (!first) return AnswerResult.Conflict(recorded)
+        log.debug("answered approval={} session={} choice={}", id.value, request.sessionId.value, choice)
+        replies.resume(id)
+        return AnswerResult.Recorded(recorded)
+    }
+
+    fun pending(): List<PendingApproval> = approvals.pending()
+
+    fun standingAlways(): List<StandingApproval> = approvals.standingAlways()
+
+    /** A revoke applies to the next call. */
+    fun revoke(id: ApprovalId): StandingApproval? = approvals.revokeAlways(id)
+
+    fun disclosures(): List<Disclosure> = disclosures.all()
+}

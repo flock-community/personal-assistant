@@ -5,6 +5,7 @@ import community.flock.personalassistant.api.model.ReplyEvent
 import community.flock.personalassistant.api.model.ReplyEventKind
 import community.flock.personalassistant.application.port.outbound.ReplyStats
 import community.flock.personalassistant.application.port.outbound.ReplyStreams
+import community.flock.personalassistant.domain.connector.PendingApproval
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.SessionId
@@ -87,6 +88,14 @@ class ReplyStreamSocket(
         synchronized(stream) {
             stream.inFlight = null
             publish(stream, event(ReplyEventKind.DONE, sessionId, reply.answers, reply.text, stats))
+        }
+    }
+
+    override fun approvalNeeded(sessionId: SessionId, answers: List<MessageId>, approval: PendingApproval) {
+        val stream = stream(sessionId)
+        synchronized(stream) {
+            stream.inFlight = null
+            publish(stream, event(ReplyEventKind.APPROVAL_NEEDED, sessionId, answers, "", ReplyStats(0, 0, 0, 0.0), approval.toRequestDto()))
         }
     }
 
