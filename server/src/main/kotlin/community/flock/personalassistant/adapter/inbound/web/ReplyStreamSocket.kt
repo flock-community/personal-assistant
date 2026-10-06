@@ -28,6 +28,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.reflect.typeOf
+import community.flock.personalassistant.api.model.ApprovalRequest as ApprovalRequestDto
 import community.flock.personalassistant.api.model.MessageId as MessageIdDto
 import community.flock.personalassistant.api.model.ReplyStats as ReplyStatsDto
 import community.flock.personalassistant.api.model.SessionId as SessionIdDto
@@ -138,13 +139,14 @@ class ReplyStreamSocket(
         }
     }
 
-    private fun event(kind: ReplyEventKind, sessionId: SessionId, answers: List<MessageId>, text: String, stats: ReplyStats) =
+    private fun event(kind: ReplyEventKind, sessionId: SessionId, answers: List<MessageId>, text: String, stats: ReplyStats, approval: ApprovalRequestDto? = null) =
         ReplyEvent(
             kind = kind,
             sessionId = SessionIdDto(sessionId.value),
             answers = answers.map { MessageIdDto(it.value.toString()) },
             text = text,
             stats = ReplyStatsDto(stats.promptTokens.toLong(), stats.completionTokens.toLong(), stats.window.toLong(), stats.tokensPerSecond),
+            approval = approval,
         )
 
     private fun sessionIdOf(socket: WebSocketSession): SessionId? =
