@@ -3,6 +3,7 @@ docs/plans
 .idea
 vendor/
 .model
+.model.tmp
 node_modules/
 build/
 .gradle/

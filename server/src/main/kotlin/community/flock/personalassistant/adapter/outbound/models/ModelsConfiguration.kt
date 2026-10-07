@@ -1,7 +1,9 @@
 package community.flock.personalassistant.adapter.outbound.models
 
+import community.flock.personalassistant.application.port.outbound.ModelChoiceWriter
 import community.flock.personalassistant.application.port.outbound.ModelFilesOnDisk
 import community.flock.personalassistant.application.service.ModelServing
+import community.flock.personalassistant.application.service.RunningModel
 import community.flock.personalassistant.domain.hardware.Engine
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -17,8 +19,15 @@ class ModelsConfiguration {
         ModelServing(
             engine = if (engineName == "llama-cpp") Engine.LLAMA_CPP else Engine.OMLX,
             contextTokens = properties.contextTokens,
-            running = properties.running.ifBlank { null },
         )
+
+    @Bean
+    fun runningModel(properties: ModelsProperties, @Value("\${omlx.model:}") omlxModel: String) =
+        RunningModel(properties.running.ifBlank { omlxModel }.ifBlank { null })
+
+    @Bean
+    fun modelChoiceWriter(properties: ModelsProperties): ModelChoiceWriter =
+        ModelChoiceFile(properties.choiceFile.ifBlank { null }?.let(Path::of))
 
     @Bean
     fun modelFiles(properties: ModelsProperties): ModelFilesOnDisk =

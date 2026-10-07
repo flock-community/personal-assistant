@@ -98,6 +98,9 @@ tasks.withType<Test> {
     val testDbFile = layout.buildDirectory.file("test-db/personal-assistant.sqlite").get().asFile
     systemProperty("personal-assistant.sqlite-vec-path", sqliteVecFile?.absolutePath ?: "")
     systemProperty("personal-assistant.db-path", testDbFile.absolutePath)
+    // A model switch in a test writes here, never to the repo's .model.
+    val testChoiceFile = testDbFile.resolveSibling(".model")
+    systemProperty("personal-assistant.models.choice-file", testChoiceFile.absolutePath)
     doFirst {
         requireSqliteVec()
         listOf("", "-journal", "-wal", "-shm").forEach { suffix -> File(testDbFile.path + suffix).delete() }
@@ -117,6 +120,7 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     if (!linux && chosenModel != null) systemProperty("omlx.model", chosenModel)
     // The Models page shows the running model and sizes the KV cache for the context 'make serve' gave llama.cpp.
     if (chosenModel != null) systemProperty("personal-assistant.models.running", chosenModel)
+    systemProperty("personal-assistant.models.choice-file", file("../.model").absolutePath)
     if (linux) systemProperty("personal-assistant.models.context-tokens", System.getenv("LLAMA_CTX") ?: "32768")
     doFirst {
         requireSqliteVec()

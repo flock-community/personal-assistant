@@ -53,7 +53,8 @@ llama-cpp:
   api-key: ${LLAMA_API_KEY:}
 
 # The Models page: models.json is the catalog the Makefile reads too. bootRun passes the model make serve started
-# (running) and, on Linux, the llama.cpp context size (context-tokens, from LLAMA_CTX).
+# (running, the initial chat model; omlx.model when blank), the file a model switch writes (choice-file; unset: a
+# switch is refused) and, on Linux, the llama.cpp context size (context-tokens, from LLAMA_CTX).
 personal-assistant:
   models:
     catalog: ../models.json

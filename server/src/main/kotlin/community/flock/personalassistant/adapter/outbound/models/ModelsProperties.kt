@@ -9,6 +9,8 @@ data class ModelsProperties(
     // Where make downloads MLX models to; one directory per model.
     val modelDir: String,
     val contextTokens: Int,
-    // The model make serve was started with (.model). Blank when none was chosen.
+    // The initial chat model (.model). Blank when none was chosen; omlx.model is the fallback.
     val running: String = "",
+    // The .model file a switch writes. Blank: a switch is refused with an error and nothing is written.
+    val choiceFile: String = "",
 )

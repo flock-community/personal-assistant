@@ -24,16 +24,30 @@ type ModelOption {
   running: Boolean
 }
 
-/* running is the model make serve was started with (.model), also when it is not in the catalog. */
+/* running is the chat model, also when it is not in the catalog. switchable: the backend can switch it (oMLX, not llama.cpp). */
 type ModelsOverview {
   machine: MachineMemory,
   contextTokens: Integer,
   running: String?,
+  switchable: Boolean,
   models: ModelOption[]
 }
 
 /* 409 hardware-unknown: the backend runs but could not read the machine's memory (sysctl or nvidia-smi failed). */
 endpoint GetModels GET /models -> {
+  200 -> ModelsOverview
+  409 -> Problem
+}
+
+type ModelChoice {
+  serveName: String
+}
+
+/* Switches the chat model to the catalog model with this serveName and answers the overview as it stands afterwards.
+   The model is already on disk and does not exceed the GPU budget (fit is not TOO_TIGHT). 409 is used for every refusal
+   because the client treats a 5xx as an unreachable backend. Codes: not-supported (the backend runs llama.cpp, which this
+   does not switch), unknown-model (not in the catalog), hardware-unknown, not-on-disk, too-large (fit is TOO_TIGHT). */
+endpoint ChooseModel POST ModelChoice /models/running -> {
   200 -> ModelsOverview
   409 -> Problem
 }
