@@ -99,7 +99,8 @@ tasks.withType<Test> {
     systemProperty("personal-assistant.sqlite-vec-path", sqliteVecFile?.absolutePath ?: "")
     systemProperty("personal-assistant.db-path", testDbFile.absolutePath)
     // A model switch in a test writes here, never to the repo's .model.
-    systemProperty("personal-assistant.models.choice-file", testDbFile.resolveSibling(".model").absolutePath)
+    val testChoiceFile = testDbFile.resolveSibling(".model")
+    systemProperty("personal-assistant.models.choice-file", testChoiceFile.absolutePath)
     doFirst {
         requireSqliteVec()
         listOf("", "-journal", "-wal", "-shm").forEach { suffix -> File(testDbFile.path + suffix).delete() }

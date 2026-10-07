@@ -2,12 +2,14 @@ package community.flock.personalassistant.adapter
 
 import com.sun.net.httpserver.HttpServer
 import community.flock.personalassistant.application.port.outbound.HardwareProbe
+import community.flock.personalassistant.application.service.RunningModel
 import community.flock.personalassistant.domain.hardware.GIB
 import community.flock.personalassistant.domain.hardware.Hardware
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
@@ -28,7 +30,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
 private const val FITS = "Qwen3.8-27B-4bit"
-private const val TOO_LARGE = "Qwen3.8-Flash-Next-4bit"
+private const val TOO_LARGE_MODEL = "Qwen3.8-Flash-Next-4bit"
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ModelSwitchApiTest : FunSpec() {
@@ -45,19 +47,26 @@ class ModelSwitchApiTest : FunSpec() {
     @Value("\${local.server.port}")
     private var port: Int = 0
 
+    @Autowired
+    private lateinit var runningModel: RunningModel
+
     private val http = HttpClient.newHttpClient()
     private val json = JsonMapper.builder().build()
 
     init {
         extensions(SpringExtension())
         afterSpec { chatServer.stop(0) }
+        beforeTest {
+            runningModel.switchTo("test-model")
+            Files.writeString(choiceFile, "test-model\n")
+        }
 
         test("a refused switch answers 409 with its code and changes nothing") {
             switchTo("nope").let { it.statusCode() to code(it) } shouldBe (409 to "unknown-model")
             switchTo("gemma-4-12B-it-4bit").let { it.statusCode() to code(it) } shouldBe (409 to "not-on-disk")
-            switchTo(TOO_LARGE).let { it.statusCode() to code(it) } shouldBe (409 to "too-large")
+            switchTo(TOO_LARGE_MODEL).let { it.statusCode() to code(it) } shouldBe (409 to "too-large")
 
-            runningModel() shouldBe "test-model"
+            runningInOverview() shouldBe "test-model"
             Files.readString(choiceFile) shouldBe "test-model\n"
         }
 
@@ -74,11 +83,8 @@ class ModelSwitchApiTest : FunSpec() {
             overview["models"].values().filter { it["running"].asBoolean() }.map { it["serveName"].asString() } shouldBe listOf(FITS)
             send("after the switch")
             awaitReplyModel("after the switch") shouldBe FITS
-        }
-
-        test("the switch is written to the choice file and shown by GET /models") {
             Files.readString(choiceFile) shouldBe "$FITS\n"
-            runningModel() shouldBe FITS
+            runningInOverview() shouldBe FITS
         }
     }
 
@@ -94,7 +100,7 @@ class ModelSwitchApiTest : FunSpec() {
 
     private fun code(response: HttpResponse<String>) = json.readTree(response.body())["code"].asString()
 
-    private fun runningModel() =
+    private fun runningInOverview() =
         json.readTree(http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/models")).build(), HttpResponse.BodyHandlers.ofString()).body())["running"].asString()
 
     private fun send(text: String) {
@@ -117,7 +123,7 @@ class ModelSwitchApiTest : FunSpec() {
     companion object {
         private val chatRequests = CopyOnWriteArrayList<JsonNode>()
         private val modelDir = Files.createTempDirectory("models").also { dir ->
-            listOf(FITS, TOO_LARGE).forEach { Files.createFile(Files.createDirectory(dir.resolve(it)).resolve("config.json")) }
+            listOf(FITS, TOO_LARGE_MODEL).forEach { Files.createFile(Files.createDirectory(dir.resolve(it)).resolve("config.json")) }
         }
         private val choiceFile = Files.createTempDirectory("choice").resolve(".model").also { Files.writeString(it, "test-model\n") }
 

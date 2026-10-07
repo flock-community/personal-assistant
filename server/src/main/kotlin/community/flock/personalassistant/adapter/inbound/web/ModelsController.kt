@@ -1,7 +1,7 @@
 package community.flock.personalassistant.adapter.inbound.web
 
-import community.flock.personalassistant.api.endpoint.GetModels
 import community.flock.personalassistant.api.endpoint.ChooseModel
+import community.flock.personalassistant.api.endpoint.GetModels
 import community.flock.personalassistant.api.model.MachineMemory
 import community.flock.personalassistant.api.model.ModelFitLabel
 import community.flock.personalassistant.api.model.ModelOption

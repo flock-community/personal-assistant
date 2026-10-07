@@ -1,8 +1,8 @@
 package community.flock.personalassistant.application.service
 
 import community.flock.personalassistant.application.port.outbound.HardwareProbe
-import community.flock.personalassistant.application.port.outbound.ModelChoiceWriter
 import community.flock.personalassistant.application.port.outbound.ModelCatalog
+import community.flock.personalassistant.application.port.outbound.ModelChoiceWriter
 import community.flock.personalassistant.application.port.outbound.ModelFilesOnDisk
 import community.flock.personalassistant.domain.hardware.Engine
 import community.flock.personalassistant.domain.hardware.FitLabel
@@ -40,10 +40,12 @@ class ModelsService(
     fun overview(): ModelsReport? = probe.detect()?.let(::report)
 
     /** Switches to a catalog model that is on disk and fits. Re-selecting the running model is allowed and changes nothing. */
+    @Synchronized
     fun switchTo(serveName: String): SwitchResult {
         if (serving.engine != Engine.OMLX) return SwitchResult.Refused(SwitchRefusal.NOT_SUPPORTED)
         if (catalog.all().none { it.mlx?.name == serveName }) return SwitchResult.Refused(SwitchRefusal.UNKNOWN_MODEL)
         val hardware = probe.detect() ?: return SwitchResult.Refused(SwitchRefusal.HARDWARE_UNKNOWN)
+        if (serveName == running.name) return SwitchResult.Switched(report(hardware))
         val row = report(hardware).rows.single { it.fit.weights.name == serveName }
         if (!row.onDisk) return SwitchResult.Refused(SwitchRefusal.NOT_ON_DISK)
         if (row.fit.label == FitLabel.TOO_TIGHT) return SwitchResult.Refused(SwitchRefusal.TOO_LARGE)
@@ -56,6 +58,6 @@ class ModelsService(
         val rows =
             ModelFits.of(catalog.all(), hardware, serving.engine, serving.contextTokens)
                 .map { ModelRow(it, files.present(it.weights), it.weights.name == running.name) }
-        return ModelsReport(hardware, serving.contextTokens, running.name, serving.engine == Engine.OMLX, rows)
+        return ModelsReport(hardware, serving.contextTokens, running.name, serving.engine == Engine.OMLX && choice.available, rows)
     }
 }
