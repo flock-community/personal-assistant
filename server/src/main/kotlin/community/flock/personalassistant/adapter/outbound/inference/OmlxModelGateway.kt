@@ -2,6 +2,7 @@ package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.StreamedReply
+import community.flock.personalassistant.application.service.RunningModel
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
@@ -18,33 +19,36 @@ import org.springframework.web.client.RestClient
 @EnableConfigurationProperties(OmlxProperties::class)
 class OmlxModelGateway(
     private val properties: OmlxProperties,
+    private val runningModel: RunningModel,
     restClientBuilder: RestClient.Builder,
 ) : ModelGateway {
     private val restClient = restClientBuilder.clone().baseUrl(properties.baseUrl).authorized(properties.apiKey).build()
     private val embeddingClient = restClientBuilder.embeddingClient(properties.baseUrl, properties.apiKey)
     private val log = LoggerFactory.getLogger(javaClass)
 
+    private fun chatModel() = checkNotNull(runningModel.name) { "no chat model chosen" }
+
     override fun reply(context: Context): String {
-        val response = restClient.chatCompletion(properties.model, context, properties.enableThinking)
+        val response = restClient.chatCompletion(chatModel(), context, properties.enableThinking)
         checkNoWarning(response.headers)
         logUsage("reply", response.body?.usage)
         return response.body.firstContent("oMLX")
     }
 
     override fun streamReply(context: Context, onDelta: (String) -> Unit): StreamedReply =
-        restClient.streamingChatCompletion(properties.model, context, properties.enableThinking, "oMLX", onDelta, ::checkNoWarning)
+        restClient.streamingChatCompletion(chatModel(), context, properties.enableThinking, "oMLX", onDelta, ::checkNoWarning)
             .also { logUsage("reply", it.usage) }
             .toReply()
 
     override fun extract(prompt: ExtractionPrompt): ExtractionReply {
-        val response = restClient.extraction(properties.model, prompt)
+        val response = restClient.extraction(chatModel(), prompt)
         checkNoWarning(response.headers)
         logUsage("extraction", response.body?.usage)
         return parseExtraction(response.body.firstContent("oMLX"))
     }
 
     override fun summarize(prompt: ThreadSummaryPrompt): String {
-        val response = restClient.threadSummary(properties.model, prompt)
+        val response = restClient.threadSummary(chatModel(), prompt)
         checkNoWarning(response.headers)
         return response.body.firstContent("oMLX")
     }

@@ -129,6 +129,7 @@ export function fakeModelsOverview(): ModelsOverview {
   return {
     machine: { description: "Apple M4 Max", memoryBytes: 36 * GIB, gpuBudgetBytes: 27 * GIB },
     contextTokens: FAKE_CONTEXT_TOKENS,
+    switchable: true,
     running: FAKE_RUNNING_MODEL,
     models,
   };
