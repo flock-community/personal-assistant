@@ -112,7 +112,8 @@ class Consent(
     companion object {
         // Opened by the user's browser. The process itself never contacts this host.
         const val AUTHORIZATION_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-        const val SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+        // gmail.modify can also send mail and delete it. The tool allow-list in GmailMcpServer is what keeps this process to labels.
+        const val SCOPE = "https://www.googleapis.com/auth/gmail.modify"
         private const val TIMEOUT_MINUTES = 5L
 
         fun challenge(verifier: String): String =

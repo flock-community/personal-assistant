@@ -64,6 +64,26 @@ class ConnectorEgressTest : FunSpec() {
             outsideConsent.none { "accounts.google.com" in it || "www.googleapis.com" in it } shouldBe true
         }
 
+        test("HttpTransport sends GET and POST only, and only GmailApi posts to Gmail, to the modify path of one message") {
+            val transport = mainSources().single { it.name == "HttpTransport.kt" }.readText()
+            listOf(".PUT(", ".DELETE(", ".method(", "HttpMethod").none { it in transport } shouldBe true
+
+            val classes =
+                ClassFileImporter()
+                    .withImportOption(ImportOption.DoNotIncludeTests())
+                    .importPackages("community.flock.personalassistant.connector.gmail")
+            noClasses()
+                .that()
+                .doNotHaveFullyQualifiedName(GmailApi::class.java.name)
+                .should()
+                .callMethod(HttpTransport::class.java, "postJson", String::class.java, String::class.java, String::class.java)
+                .check(classes)
+
+            val gmailApi = mainSources().single { it.name == "GmailApi.kt" }.readText()
+            Regex("""http\.postJson\(""").findAll(gmailApi).count() shouldBe 1
+            Regex("/gmail/v1/users/me/messages/\\$\\w+/modify").findAll(gmailApi).count() shouldBe 1
+        }
+
         test("the default base URLs are the real Google hosts") {
             ConnectorConfig.DEFAULT_GMAIL_BASE_URL shouldBe "https://gmail.googleapis.com"
             ConnectorConfig.DEFAULT_OAUTH_BASE_URL shouldBe "https://oauth2.googleapis.com"

@@ -9,7 +9,7 @@ import java.time.Duration
 
 // The only class in this module that opens a network connection. EgressTest enforces that.
 class HttpTransport(
-    private val client: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
+    private val client: HttpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build(),
 ) {
     data class Response(
         val status: Int,
@@ -26,6 +26,21 @@ class HttpTransport(
                 .timeout(REQUEST_TIMEOUT)
                 .header("Authorization", "Bearer $bearerToken")
                 .GET()
+                .build(),
+        )
+
+    fun postJson(
+        url: String,
+        bearerToken: String,
+        json: String,
+    ): Response =
+        send(
+            HttpRequest
+                .newBuilder(URI.create(url))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Authorization", "Bearer $bearerToken")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json))
                 .build(),
         )
 
@@ -46,7 +61,11 @@ class HttpTransport(
         client.send(request, HttpResponse.BodyHandlers.ofString()).let { Response(it.statusCode(), it.body()) }
 
     private companion object {
-        val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(30)
+        // The backend gives a Connector call 30 s. The longest chain is a token refresh, labels.list and messages.modify, and
+        // each can take a connect plus a request timeout: 3 * (3 + 6) = 27 s. The backend then hears a result from the
+        // Connector, not a timeout, whenever Gmail answers or fails inside this bound.
+        val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(3)
+        val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(6)
     }
 }
 

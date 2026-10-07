@@ -39,7 +39,10 @@ data class ModelTool(val name: String, val description: String, val parametersSc
 /** The model asked for a tool: [id] is the model's own id for the call, [arguments] the JSON it wrote. */
 data class ToolCall(val id: String, val name: String, val arguments: String)
 
-/** A call and what the model is told came of it. [connectorContent] is true when [result] holds text a Connector returned. */
+/**
+ * A call and what the model is told came of it. [connectorContent] is true when [result] holds text a Connector returned,
+ * and also for an Outward Act that failed: it may have been made, so the exchange counts toward asking again.
+ */
 data class ToolExchange(val call: ToolCall, val result: String, val connectorContent: Boolean = false)
 
 /**

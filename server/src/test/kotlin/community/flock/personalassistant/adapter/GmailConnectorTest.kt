@@ -4,6 +4,7 @@ import community.flock.personalassistant.adapter.outbound.connector.gmail.Connec
 import community.flock.personalassistant.adapter.outbound.connector.gmail.ConnectorProcess
 import community.flock.personalassistant.adapter.outbound.connector.gmail.GmailConnector
 import community.flock.personalassistant.connector.gmail.FakeGoogle
+import community.flock.personalassistant.domain.connector.ApprovalChoice
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -36,12 +37,16 @@ class GmailConnectorTest : FunSpec() {
     init {
         timeout = 60_000
 
-        test("the Connector offers exactly search_messages and get_message, both Lookups") {
+        test("the Connector offers exactly four tools: three Lookups, and modify_labels as the one Outward Act without always") {
             val connector = GmailConnector(ConnectorProcess(emptyList(), emptyMap()))
 
             connector.name shouldBe "gmail"
-            connector.tools.map { it.name } shouldContainExactly listOf("search_messages", "get_message")
-            connector.tools.map { it.kind.name }.toSet() shouldBe setOf("LOOKUP")
+            connector.tools.map { it.name } shouldContainExactly listOf("search_messages", "get_message", "list_labels", "modify_labels")
+            connector.tools.filter { it.kind.name == "LOOKUP" }.map { it.name } shouldContainExactly listOf("search_messages", "get_message", "list_labels")
+            connector.tools.filter { it.kind.name == "LOOKUP" }.forEach { it.offered shouldContainExactly setOf(ApprovalChoice.ONCE, ApprovalChoice.SESSION, ApprovalChoice.ALWAYS, ApprovalChoice.DENY) }
+            val modify = connector.tools.single { it.name == "modify_labels" }
+            modify.kind.name shouldBe "OUTWARD_ACT"
+            modify.offered shouldContainExactly setOf(ApprovalChoice.ONCE, ApprovalChoice.SESSION, ApprovalChoice.DENY)
         }
 
         test("a search reaches the fake Google through the Connector process and returns the invented mail") {
@@ -52,6 +57,25 @@ class GmailConnectorTest : FunSpec() {
 
                     answer shouldContain "INV-0001"
                     google.gmailRequests.first().query["q"] shouldBe listOf("invoice")
+                } finally {
+                    process.stop()
+                }
+            }
+        }
+
+        test("list_labels and modify_labels reach the fake Google through the Connector process") {
+            FakeGoogle().use { google ->
+                val process = connectorOver(google)
+                try {
+                    val connector = GmailConnector(process)
+
+                    connector.call("list_labels", "{}") shouldContain "Paid"
+                    connector.call("modify_labels", """{"message_id":"m-plain","add":["Paid"]}""") shouldContain "Paid"
+
+                    google.modifyRequests.single().path shouldBe "/gmail/v1/users/me/messages/m-plain/modify"
+                    google.labelIdsOfMail.getValue("m-plain").contains("Label_1") shouldBe true
+                    shouldThrow<ConnectorCallFailed> { connector.call("modify_labels", """{"message_id":"m-plain","add":["TRASH"]}""") }
+                    google.modifyRequests.size shouldBe 1
                 } finally {
                     process.stop()
                 }

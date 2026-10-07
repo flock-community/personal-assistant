@@ -68,3 +68,24 @@ installed Connector is missing, the backend does not start.
 `connectors.gmail.command` is trusted local configuration: the backend runs the file it names, with the credentials in
 its environment. Whoever can change `application.yml`, the start arguments or the environment of the backend can make it
 run any program. This is the same trust as the `.env` file. The user starts the Connector setup with `make gmail-consent`.
+
+## Note: labels shipped (PER-119)
+
+The consent scope is now `https://www.googleapis.com/auth/gmail.modify`, replacing `gmail.readonly`. The Connector has
+two new tools: `list_labels` (a Lookup) and `modify_labels` (the first Outward Act). `modify_labels` takes a message id
+and up to 5 label names to add and up to 5 to remove. It applies only labels that already exist and resolves names
+through `users.labels.list`. It allows user labels and the system labels STARRED, IMPORTANT and UNREAD. It refuses
+every other system label, including TRASH, SPAM, INBOX, SENT, DRAFT, CHAT and the CATEGORY_* labels, so it cannot
+archive or delete. A label that Gmail lists without a type is treated as a system label. It cannot create labels. Its one POST goes to
+`users.messages.modify`.
+
+`modify_labels` offers once, this Session and deny. It does not offer always (ADR 0020). While the model's Context holds
+a Connector result, including the result of an earlier `modify_labels`, a standing SESSION Approval does not cover it
+and the user is asked again.
+
+The token now also allows sending and deleting. No tool does either, and the egress test limits the Connector to GET
+requests and that one POST path. Nothing else stops a send if a tool were added, so the allow-list and the Approval are
+the controls (threat model, Connector provider row).
+
+Existing users must run `make gmail-consent` again and replace `GMAIL_REFRESH_TOKEN` in `.env`. A refresh token granted
+for `gmail.readonly` does not allow the label calls: Gmail answers them with HTTP 403.

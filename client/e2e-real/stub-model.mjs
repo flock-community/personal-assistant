@@ -2,7 +2,10 @@
 // last user message, which shows the text crossed client, server and the
 // model port. Answers an Extraction with JSON that names the Session. When the request offers tools and the last user
 // Message mentions mail, it asks for gmail_search_messages; once a tool result is the last message, it quotes the result.
+// A request to label mail as Paid asks for gmail_search_messages, then gmail_modify_labels on the mail it found.
 import { createServer } from "node:http";
+
+const lastUserText = (request) => request.messages.findLast((m) => m.role === "user")?.content ?? "";
 
 createServer((req, res) => {
   let body = "";
@@ -13,7 +16,7 @@ createServer((req, res) => {
     // The backend puts the current time above the user's latest Message; the echo leaves it out.
     const heard = request.messages?.at(-1)?.content?.replace(/^Current time: .*\n/, "");
     // An Extraction asks for JSON: it states nothing, and names the Session after its first message.
-    const sendToolCall = () => {
+    const sendToolCall = (name = "gmail_search_messages", args = '{"query":"invoice"}') => {
       const send = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
       res.setHeader("Content-Type", "text/event-stream");
       send({
@@ -22,7 +25,7 @@ createServer((req, res) => {
             index: 0,
             delta: {
               role: "assistant",
-              tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "gmail_search_messages", arguments: '{"query":"invoice"}' } }],
+              tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name, arguments: args } }],
             },
           },
         ],
@@ -31,9 +34,16 @@ createServer((req, res) => {
       send({ choices: [], usage: { prompt_tokens: 1200, completion_tokens: 20 } });
       res.end("data: [DONE]\n\n");
     };
+    const labelling = request.stream && request.tools?.length && /label .*as Paid/i.test(lastUserText(request));
+    if (labelling && last?.role === "user") return sendToolCall();
+    if (labelling && last?.role === "tool" && last.content.startsWith("Result of gmail search_messages")) {
+      return sendToolCall("gmail_modify_labels", '{"message_id":"m-invoice","add":["Paid"]}');
+    }
     if (request.stream && request.tools?.length && last?.role === "user" && /mail/i.test(last.content)) return sendToolCall();
     const quoted = last?.role === "tool" ? last.content.match(/INV-\d+/)?.[0] : undefined;
-    const content = quoted
+    const content = labelling && last?.role === "tool"
+      ? "The invoice mail is labelled Paid."
+      : quoted
       ? `The mail is about invoice ${quoted}.`
       : request.response_format
       ? JSON.stringify({

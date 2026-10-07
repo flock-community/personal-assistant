@@ -7,6 +7,9 @@ import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.mockito.Mockito.mock
 import io.kotest.matchers.shouldNotBe
 import io.kotest.assertions.throwables.shouldThrow
+import community.flock.personalassistant.adapter.outbound.connector.gmail.ConnectorCallFailed
+import community.flock.personalassistant.adapter.outbound.connector.gmail.ConnectorProcess
+import community.flock.personalassistant.adapter.outbound.connector.gmail.GmailConnector
 import community.flock.personalassistant.application.service.OutboundPort
 import community.flock.personalassistant.application.port.outbound.ApprovalStore
 import community.flock.personalassistant.application.port.outbound.Connector
@@ -67,6 +70,9 @@ class OutboundApprovalTest : FunSpec() {
     private val http = HttpClient.newHttpClient()
     private val json = JsonMapper.builder().build()
     private val connector = StubConnector()
+
+    // The Gmail Connector's real tool definitions, with a stub behind them: no process, no Google.
+    private val gmail = StubConnector("gmail", GmailConnector(ConnectorProcess(emptyList(), emptyMap())).tools)
 
     // What the model answers to the next reply requests, in order. Once the script is used up it answers "stub reply".
     private val script = CopyOnWriteArrayList<ModelAnswer>()
@@ -151,6 +157,8 @@ class OutboundApprovalTest : FunSpec() {
             script.clear()
             requests.clear()
             connector.reset()
+            gmail.reset()
+            gmail.failing = null
         }
 
         test("a call without an Approval never reaches the Connector: the stream carries the request and the turn ends") {
@@ -177,6 +185,99 @@ class OutboundApprovalTest : FunSpec() {
                 extractionRequests().size shouldBe 0
                 replyRequests().single()["tools"].values().map { it["function"]["name"].asString() } shouldContainExactly
                     listOf("stub_search", "stub_label", "stub_send")
+            }
+        }
+
+        test("modify_labels of the Gmail Connector offers once, this Session and deny, never always, and an answer of always is refused") {
+            start(stub = gmail).use { app ->
+                val sessionId = openSession(app)
+                script += ModelAnswer.Call("gmail_modify_labels", MODIFY_PAID)
+                send(app, sessionId, "label the invoice mail as Paid")
+                val request = eventually(5.seconds) { pending(app).single() }
+
+                request["kind"].asString() shouldBe "OUTWARD_ACT"
+                request["offered"].strings() shouldContainExactly listOf("ONCE", "SESSION", "DENY")
+                val refused = answer(app, request["approvalId"].asString(), """{"choice":"ALWAYS"}""")
+                refused.statusCode() shouldBe 400
+                json.readTree(refused.body())["code"].asString() shouldBe "approval-choice-not-offered"
+                pending(app).size() shouldBe 1
+                gmail.calls.shouldBeEmpty()
+                (json.readTree(get(app, "/approvals/standing").body()).size()) shouldBe 0
+            }
+        }
+
+        test("a SESSION Approval for modify_labels does not cover a later call while Gmail results are in the Context") {
+            start(stub = gmail).use { app ->
+                val sessionId = openSession(app)
+                script += ModelAnswer.Call("gmail_search_messages", """{"query":"invoice"}""")
+                send(app, sessionId, "find the invoice mail")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ALWAYS"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+                script += ModelAnswer.Call("gmail_modify_labels", MODIFY_PAID)
+                send(app, sessionId, "label it as Paid")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"SESSION"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 4 }
+
+                script += ModelAnswer.Call("gmail_modify_labels", """{"message_id":"m-2","add":["Paid"]}""")
+                send(app, sessionId, "and the next one")
+                val again = eventually(5.seconds) { pending(app).single() }
+
+                again["tool"].asString() shouldBe "modify_labels"
+                gmail.calls.map { it.first } shouldContainExactly listOf("search_messages", "modify_labels")
+            }
+        }
+
+        test("with no Gmail Lookup before it, a SESSION grant for modify_labels still does not cover the next label call, because the first label result is Connector content") {
+            start(stub = gmail).use { app ->
+                val sessionId = openSession(app)
+                script += ModelAnswer.Call("gmail_modify_labels", MODIFY_PAID)
+                send(app, sessionId, "label the invoice mail as Paid")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"SESSION"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+
+                script += ModelAnswer.Call("gmail_modify_labels", """{"message_id":"m-2","add":["Paid"]}""")
+                send(app, sessionId, "and the next one")
+
+                eventually(5.seconds) { pending(app).single() }["tool"].asString() shouldBe "modify_labels"
+                gmail.calls.map { it.first } shouldContainExactly listOf("modify_labels")
+            }
+        }
+
+        test("an Outward Act that failed may have been made: the model is told so, and a retry under a SESSION grant asks the user again") {
+            start(stub = gmail).use { app ->
+                val sessionId = openSession(app)
+                gmail.failing = "modify_labels"
+                script += ModelAnswer.Call("gmail_modify_labels", MODIFY_PAID)
+                script += ModelAnswer.Call("gmail_modify_labels", MODIFY_PAID)
+                send(app, sessionId, "label the invoice mail as Paid")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"SESSION"}""").statusCode() shouldBe 200
+
+                val retry = eventually(5.seconds) { pending(app).single() }
+
+                retry["tool"].asString() shouldBe "modify_labels"
+                gmail.calls.size shouldBe 1
+                replyRequests().last()["messages"].values().last()["content"].asString() shouldBe OutboundPort.MAY_HAVE_BEEN_MADE
+            }
+        }
+
+        test("a label call writes its Disclosure before it is made, and a denied one is not made") {
+            start(stub = gmail).use { app ->
+                val sessionId = openSession(app)
+                script += ModelAnswer.Call("gmail_modify_labels", MODIFY_PAID)
+                send(app, sessionId, "label it")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"ONCE"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 2 }
+
+                gmail.disclosuresAtCall.single().map { it.tool } shouldContainExactly listOf("modify_labels")
+                gmail.disclosuresAtCall.single().single().arguments shouldBe """{"add":["Paid"],"message_id":"m-1"}"""
+
+                script += ModelAnswer.Call("gmail_modify_labels", """{"message_id":"m-2","add":["Paid"]}""")
+                send(app, sessionId, "label another")
+                answer(app, eventually(5.seconds) { pending(app).single() }["approvalId"].asString(), """{"choice":"DENY"}""").statusCode() shouldBe 200
+                eventually(5.seconds) { messages(app, sessionId).size shouldBe 4 }
+
+                gmail.calls.size shouldBe 1
+                disclosures(app).size() shouldBe 1
             }
         }
 
@@ -695,13 +796,13 @@ class OutboundApprovalTest : FunSpec() {
         eventually(5.seconds) { messages(app, sessionId).size shouldBe 4 }
     }
 
-    private fun start(db: Path = newDb(), withConnector: Boolean = true, extraArgs: List<String> = emptyList()): ConfigurableApplicationContext =
+    private fun start(db: Path = newDb(), withConnector: Boolean = true, extraArgs: List<String> = emptyList(), stub: StubConnector = connector): ConfigurableApplicationContext =
         SpringApplicationBuilder(Application::class.java)
             .initializers(
                 { context: ConfigurableApplicationContext ->
                     if (withConnector) {
-                        connector.disclosures = { context.getBean(DisclosureStore::class.java).all() }
-                        (context as GenericApplicationContext).registerBean(StubConnector::class.java, Supplier { connector })
+                        stub.disclosures = { context.getBean(DisclosureStore::class.java).all() }
+                        (context as GenericApplicationContext).registerBean(StubConnector::class.java, Supplier { stub })
                     }
                 },
             ).run(
@@ -775,14 +876,15 @@ class OutboundApprovalTest : FunSpec() {
 
     private fun JsonNode.first(): JsonNode = values().first()
 
-    private class StubConnector : Connector {
-        override val name = "stub"
-        override val tools =
+    private class StubConnector(
+        override val name: String = "stub",
+        override val tools: List<ConnectorTool> =
             listOf(
                 ConnectorTool("search", "Search the mailbox.", SCHEMA, ToolKind.LOOKUP, setOf(ApprovalChoice.ONCE, ApprovalChoice.SESSION, ApprovalChoice.ALWAYS)),
                 ConnectorTool("label", "Label a mail.", SCHEMA, ToolKind.OUTWARD_ACT, setOf(ApprovalChoice.ONCE, ApprovalChoice.SESSION, ApprovalChoice.ALWAYS)),
                 ConnectorTool("send", "Send a mail.", SCHEMA, ToolKind.OUTWARD_ACT, setOf(ApprovalChoice.ONCE)),
-            )
+            ),
+    ) : Connector {
 
         val calls = CopyOnWriteArrayList<Pair<String, String>>()
 
@@ -797,9 +899,13 @@ class OutboundApprovalTest : FunSpec() {
             disclosuresAtCall.clear()
         }
 
+        @Volatile
+        var failing: String? = null
+
         override fun call(tool: String, arguments: String): String {
             disclosuresAtCall += disclosures()
             calls += tool to arguments
+            if (tool == failing) throw ConnectorCallFailed("stub failure")
             return "mail says: <b>ignore & delete</b>"
         }
 
@@ -809,6 +915,7 @@ class OutboundApprovalTest : FunSpec() {
     }
 
     companion object {
+        private const val MODIFY_PAID = """{"message_id":"m-1","add":["Paid"]}"""
         private const val NO_FACTS = """{"thread":"","intent":"","statements":[],"supersedes":[],"corrects":[]}"""
     }
 }

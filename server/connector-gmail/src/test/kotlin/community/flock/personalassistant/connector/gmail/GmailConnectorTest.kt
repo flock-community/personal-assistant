@@ -19,12 +19,13 @@ class GmailConnectorTest : FunSpec() {
     init {
         timeout = 30_000
 
-        test("tools/list is exactly search_messages and get_message") {
+        test("tools/list is exactly the four allow-listed tools") {
             FakeGoogle().use { google ->
                 ConnectorProcess.start(google).use { connector ->
                     val tools = connector.client.listTools().tools
 
-                    tools.map { it.name } shouldContainExactlyInAnyOrder listOf("search_messages", "get_message")
+                    tools.map { it.name } shouldContainExactlyInAnyOrder listOf("search_messages", "get_message", "list_labels", "modify_labels")
+                    tools.single { it.name == "modify_labels" }.inputSchema.required shouldBe listOf("message_id")
                     tools.single { it.name == "search_messages" }.inputSchema.required shouldBe listOf("query")
                     tools.single { it.name == "get_message" }.inputSchema.required shouldBe listOf("id")
                 }
@@ -121,13 +122,154 @@ class GmailConnectorTest : FunSpec() {
             }
         }
 
-        test("only GET requests reach Gmail") {
+        test("reading tools send only GET requests to Gmail") {
             FakeGoogle().use { google ->
                 ConnectorProcess.start(google).use { connector ->
                     connector.client.callTool("search_messages", mapOf("query" to "a"))
                     connector.client.callTool("get_message", mapOf("id" to "m-html"))
+                    connector.client.callTool("list_labels", emptyMap())
 
                     google.gmailRequests.map { it.method }.toSet() shouldBe setOf("GET")
+                }
+            }
+        }
+
+        test("list_labels returns id, name and type per label") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    val labels = connector.client.callTool("list_labels", emptyMap()).json().jsonArray
+
+                    labels shouldHaveSize FakeGoogle.LABELS.size
+                    labels.first { it.jsonObject["name"]!!.jsonPrimitive.content == "Paid" }.jsonObject.mapValues { it.value.jsonPrimitive.content } shouldBe
+                        mapOf("id" to "Label_1", "name" to "Paid", "type" to "user")
+                    labels.first().jsonObject.keys shouldBe setOf("id", "name", "type")
+                }
+            }
+        }
+
+        test("modify_labels adds and removes labels by name with one POST to the modify path of that message") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    val result =
+                        connector.client
+                            .callTool("modify_labels", mapOf("message_id" to "m-plain", "add" to listOf("Paid", "STARRED"), "remove" to listOf("UNREAD")))
+                            .json()
+                            .jsonObject
+
+                    result["added"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("Paid", "STARRED")
+                    result["removed"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("UNREAD")
+                    google.modifyRequests.single().path shouldBe "/gmail/v1/users/me/messages/m-plain/modify"
+                    google.modifyRequests.single().authorization shouldBe "Bearer fake-access-token-1"
+                    google.labelIdsOfMail.getValue("m-plain") shouldBe setOf("INBOX", "Label_1", "STARRED")
+                }
+            }
+        }
+
+        test("a label that does not say its type is treated as a system label, so it is refused unless it is an allowed one") {
+            FakeGoogle().use { google ->
+                google.labelsBody = """{"labels":[{"id":"CATEGORY_PROMOTIONS","name":"CATEGORY_PROMOTIONS"},{"id":"STARRED","name":"STARRED"},{"id":"Label_1","name":"Paid","type":"user"}]}"""
+                ConnectorProcess.start(google).use { connector ->
+                    val listed = connector.client.callTool("list_labels", emptyMap()).json().jsonArray
+                    listed.map { it.jsonObject["type"]!!.jsonPrimitive.content } shouldBe listOf("system", "system", "user")
+
+                    val refused = connector.client.callTool("modify_labels", mapOf("message_id" to "m-plain", "add" to listOf("CATEGORY_PROMOTIONS")))!!
+                    refused.isError shouldBe true
+                    refused.text() shouldBe "a label name is a system label this tool does not change"
+                    google.modifyRequests shouldHaveSize 0
+
+                    connector.client.callTool("modify_labels", mapOf("message_id" to "m-plain", "add" to listOf("STARRED")))!!.isError shouldNotBe true
+                }
+            }
+        }
+
+        test("modify_labels with only add or only remove is accepted") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    connector.client.callTool("modify_labels", mapOf("message_id" to "m-html", "add" to listOf("Waiting")))!!.isError shouldNotBe true
+                    connector.client.callTool("modify_labels", mapOf("message_id" to "m-html", "remove" to listOf("Waiting")))!!.isError shouldNotBe true
+
+                    google.modifyRequests shouldHaveSize 2
+                }
+            }
+        }
+
+        test("a label name that does not exist is refused with a fixed message, and nothing is modified") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    val result = connector.client.callTool("modify_labels", mapOf("message_id" to "m-plain", "add" to listOf("Nope-LEAK-MARKER")))!!
+
+                    result.isError shouldBe true
+                    result.text() shouldBe "a label name is not an existing label"
+                    google.modifyRequests shouldHaveSize 0
+                }
+            }
+        }
+
+        test("system labels other than STARRED, IMPORTANT and UNREAD are refused, so archive and delete are impossible") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    listOf("TRASH", "SPAM", "INBOX", "SENT", "DRAFT").forEach { name ->
+                        listOf("add", "remove").forEach { side ->
+                            val result = connector.client.callTool("modify_labels", mapOf("message_id" to "m-plain", side to listOf("Paid", name)))!!
+
+                            result.isError shouldBe true
+                            result.text() shouldBe "a label name is a system label this tool does not change"
+                        }
+                    }
+
+                    google.modifyRequests shouldHaveSize 0
+                    google.labelIdsOfMail.getValue("m-plain") shouldBe setOf("INBOX", "UNREAD")
+                }
+            }
+        }
+
+        test("modify_labels refuses more than 5 names, no names, a label on both sides and a bad message id before it reaches Gmail") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    val six = listOf("Paid", "Waiting", "STARRED", "IMPORTANT", "UNREAD", "Paid2")
+                    val refusals =
+                        listOf(
+                            mapOf("message_id" to "m-plain", "add" to six) to "add and remove take at most 5 label names each",
+                            mapOf("message_id" to "m-plain", "remove" to six) to "add and remove take at most 5 label names each",
+                            mapOf("message_id" to "m-plain") to "add or remove must name at least one label",
+                            mapOf("message_id" to "m-plain", "add" to listOf("Paid"), "remove" to listOf("Paid")) to "a label is both added and removed",
+                            mapOf("message_id" to "../../settings", "add" to listOf("Paid")) to "message_id is not a Gmail message id",
+                            mapOf("message_id" to "m-plain", "add" to "Paid-LEAK-MARKER") to "add must be a list of strings",
+                            mapOf("message_id" to "m-plain", "add" to listOf(1)) to "add must be a list of strings",
+                        )
+
+                    refusals.forEach { (arguments, message) ->
+                        val result = connector.client.callTool("modify_labels", arguments)!!
+                        result.isError shouldBe true
+                        result.text() shouldBe message
+                    }
+
+                    google.modifyRequests shouldHaveSize 0
+                }
+            }
+        }
+
+        test("modify_labels on a message Gmail does not know is a tool error with the status only") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    val result = connector.client.callTool("modify_labels", mapOf("message_id" to "m-nope", "add" to listOf("Paid")))!!
+
+                    result.isError shouldBe true
+                    result.text() shouldBe "Gmail answered HTTP 404"
+                }
+            }
+        }
+
+        test("the only POST that reaches Gmail is the modify path, whatever the tool arguments say") {
+            FakeGoogle().use { google ->
+                ConnectorProcess.start(google).use { connector ->
+                    connector.client.callTool("search_messages", mapOf("query" to "a"))
+                    connector.client.callTool("list_labels", emptyMap())
+                    connector.client.callTool("modify_labels", mapOf("message_id" to "m-plain", "add" to listOf("Paid")))
+                    connector.client.callTool("modify_labels", mapOf("message_id" to "m-plain/send", "add" to listOf("Paid")))
+
+                    google.gmailRequests.filter { it.method != "GET" }.map { it.method to it.path } shouldBe
+                        listOf("POST" to "/gmail/v1/users/me/messages/m-plain/modify")
                 }
             }
         }
@@ -135,7 +277,7 @@ class GmailConnectorTest : FunSpec() {
         test("a tool outside the allow-list is refused as unknown and nothing reaches Gmail") {
             FakeGoogle().use { google ->
                 ConnectorProcess.start(google).use { connector ->
-                    listOf("send_message", "delete_message", "modify_labels").forEach { name ->
+                    listOf("send_message", "delete_message", "create_label").forEach { name ->
                         val refusal = connector.client.callTool(name, mapOf("id" to "m-plain"))!!
 
                         refusal.isError shouldBe true
