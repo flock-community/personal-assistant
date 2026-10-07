@@ -87,6 +87,34 @@ describe("httpTransport", () => {
     await expect(httpTransport().getModels()).rejects.toMatchObject({ code: "hardware-unknown", message: "no sysctl" });
   });
 
+  it("posts the chosen model and returns the Models overview", async () => {
+    const overview = {
+      machine: { description: "Apple M4 Max", memoryBytes: 1, gpuBudgetBytes: 1 },
+      contextTokens: 16000,
+      running: "gemma-4-12B-it-4bit",
+      switchable: true,
+      models: [],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(overview), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(httpTransport().chooseModel("gemma-4-12B-it-4bit")).resolves.toEqual(overview);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/models/running");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ serveName: "gemma-4-12B-it-4bit" });
+  });
+
+  it("throws BackendRejected with the code on a 409 Problem from choosing a model", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "not-on-disk", description: "not downloaded" }), { status: 409 })),
+    );
+
+    await expect(httpTransport().chooseModel("x")).rejects.toMatchObject({ code: "not-on-disk", message: "not downloaded" });
+  });
+
   it("maps a 200 receipt to the port's Receipt shape", async () => {
     vi.stubGlobal(
       "fetch",

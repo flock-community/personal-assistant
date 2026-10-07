@@ -101,6 +101,9 @@ export function App() {
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
   const [models, setModels] = useState<ModelsOverview | undefined>(undefined);
+  const [switchingModel, setSwitchingModel] = useState(false);
+  const modelsOpenRef = useRef(false);
+  modelsOpenRef.current = models !== undefined;
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
@@ -478,6 +481,25 @@ export function App() {
     }
   }
 
+  /** Resolves true when the page now shows the switched model. A page the user left meanwhile is not reopened. */
+  async function onUseModel(serveName: string): Promise<boolean> {
+    setViewError(undefined);
+    setSwitchingModel(true);
+    try {
+      const overview = await transportRef.current.chooseModel(serveName);
+      setModels((open) => open && overview);
+      return modelsOpenRef.current;
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) {
+        if (modelsOpenRef.current) setViewError(`The backend did not switch the model: ${error.message}`);
+      } else throw error;
+      return false;
+    } finally {
+      setSwitchingModel(false);
+    }
+  }
+
   // Dev-only, no UI: produces a long enough session for the stage to
   // overflow, so e2e/ can check scrolling without typing dozens of real
   // captures. Exposed as window.__seedLongSession in dev builds only.
@@ -627,7 +649,7 @@ export function App() {
           className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
           {models !== undefined ? (
-            <ModelsView overview={models} />
+            <ModelsView overview={models} switching={switchingModel} onUse={onUseModel} />
           ) : audit !== undefined ? (
             <AuditView pages={audit} />
           ) : notebook !== undefined ? (

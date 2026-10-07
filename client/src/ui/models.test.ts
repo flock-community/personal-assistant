@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelOption } from "../capture/port";
-import { fitText, gb, startCommand } from "./models";
+import { fitText, gb, startCell, startCommand } from "./models";
 
 const option: ModelOption = {
   rank: 2,
@@ -39,5 +39,32 @@ describe("fitText", () => {
 describe("startCommand", () => {
   it("forgets the running model, then serves the name make takes", () => {
     expect(startCommand(option)).toBe("make forget-model && make serve MODEL=Qwen3.8-27B-4bit");
+  });
+});
+
+describe("startCell", () => {
+  const onDisk = { ...option, onDisk: true };
+
+  it("offers Use for a switchable backend and a model that is on disk and fits", () => {
+    expect(startCell(true, onDisk)).toEqual({ kind: "use" });
+    expect(startCell(true, { ...onDisk, fit: "MARGINAL" })).toEqual({ kind: "use" });
+  });
+
+  it("keeps the make command for a model that is not on disk", () => {
+    expect(startCell(true, option)).toEqual({ kind: "command", command: startCommand(option) });
+  });
+
+  it("keeps the make command for a model on disk that is too large", () => {
+    const tooLarge = { ...onDisk, fit: "TOO_TIGHT" as const };
+    expect(startCell(true, tooLarge)).toEqual({ kind: "command", command: startCommand(tooLarge) });
+  });
+
+  it("shows nothing for the running model", () => {
+    expect(startCell(true, { ...onDisk, running: true })).toEqual({ kind: "none" });
+    expect(startCell(false, { ...option, running: true })).toEqual({ kind: "none" });
+  });
+
+  it("keeps the make command everywhere when the backend cannot switch", () => {
+    expect(startCell(false, onDisk)).toEqual({ kind: "command", command: startCommand(onDisk) });
   });
 });
