@@ -262,6 +262,27 @@ tasks.register<Test>("evalInjection") {
     }
 }
 
+// The router evaluations (PER-118, ADR 0021): the same cases and mails as evalLookup and evalInjection, answered by a frozen
+// small model that reads yes/no logits (SemIf-OpenJev) behind a local HTTP server. Append a section per run to the results files. Not part of 'check'.
+for ((taskName, spec, prefix, history) in listOf(
+    listOf("evalLookupRouter", "*.LookupRouterEvaluation", "lookup", "lookup-results.md"),
+    listOf("evalInjectionRouter", "*.LookupRouterInjectionEvaluation", "injection", "lookup-injection-results.md"),
+)) {
+    tasks.register<Test>(taskName) {
+        description = "Runs the router evaluation. -P${prefix}.passes=N (default 3), -Prouter.url=<url>, -Prouter.model=<label>."
+        group = "verification"
+        testClassesDirs = eval.output.classesDirs
+        classpath = eval.runtimeClasspath
+        filter { includeTestsMatching(spec) }
+        outputs.upToDateWhen { false }
+        testLogging.showStandardStreams = true
+        systemProperty("$prefix.passes", providers.gradleProperty("$prefix.passes").getOrElse("3"))
+        systemProperty("$prefix.history", file("src/eval/$history").absolutePath)
+        providers.gradleProperty("router.url").orNull?.let { systemProperty("router.url", it) }
+        systemProperty("router.model", providers.gradleProperty("router.model").getOrElse(""))
+    }
+}
+
 // The scoring of the Lookup decision and injection detection evaluations and the checks on their datasets, on canned responses. Needs no model server.
 tasks.register<Test>("evalLookupScoringTest") {
     description = "Runs the unit tests of the Lookup decision scoring."
@@ -271,6 +292,7 @@ tasks.register<Test>("evalLookupScoringTest") {
     filter {
         includeTestsMatching("*.LookupScoringTest")
         includeTestsMatching("*.LookupInjectionScoringTest")
+        includeTestsMatching("*.LookupRouterScoringTest")
     }
     outputs.upToDateWhen { false }
 }
