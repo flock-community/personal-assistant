@@ -1,5 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.afterEach(async ({ page }) => {
+  await page.request.post("/models/running", { data: { serveName: "Qwen3.6-35B-A3B-4bit" } });
+});
+
 const openModels = (page: Page) =>
   page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Models", exact: true }).click();
 
@@ -11,7 +15,7 @@ test("the Models page shows the machine, the recommended model and the model tha
   const models = page.getByRole("article", { name: "Models" });
   await expect(models.getByRole("heading", { name: "Models", level: 1 })).toBeVisible();
   await expect(models).toContainText("Apple M4 Max");
-  await expect(models).toContainText("Running: ");
+  await expect(models).toContainText("Running: Qwen3.6-35B-A3B-4bit");
   await expect(models).not.toContainText("(not in the catalog)");
   await expect(models.getByRole("row", { name: /Running/ })).toContainText("On disk");
   const recommended = models.getByRole("row", { name: /Qwen3\.8-27B/ });
@@ -37,9 +41,49 @@ test("Use switches the model and the page shows the new one running", async ({ p
   await expect(previousRow.getByRole("button", { name: "Use" })).toBeVisible();
   await expect(models.getByRole("row", { name: /Qwen3\.8-27B/ }).getByRole("button")).toHaveCount(0);
   await expect(models.getByRole("row", { name: /Qwen3\.8-Flash-Next/ }).getByRole("button")).toHaveCount(0);
+  await expect(models.getByRole("heading", { name: "Models", level: 1 })).toBeFocused();
+});
 
-  await previousRow.getByRole("button", { name: "Use" }).click();
-  await expect(previousRow).toContainText("Running");
+/** Holds POST /models/running until released, to act while the switch is in flight. */
+async function holdSwitch(page: Page): Promise<() => void> {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    (url) => url.pathname === "/models/running",
+    async (route) => {
+      await gate;
+      await route.continue();
+    },
+  );
+  return release;
+}
+
+test("Use is disabled while the switch is in flight", async ({ page }) => {
+  const release = await holdSwitch(page);
+  await page.goto("/");
+  await openModels(page);
+  const models = page.getByRole("article", { name: "Models" });
+
+  await models.getByRole("button", { name: "Use Gemma 4 12B" }).click();
+
+  await expect(models.getByRole("button", { name: "Use Gemma 4 12B" })).toBeDisabled();
+  release();
+  await expect(models).toContainText("Running: gemma-4-12B-it-4bit");
+  await expect(models.getByRole("button", { name: "Use Qwen3.6-35B-A3B" })).toBeEnabled();
+});
+
+test("a switch that finishes after the user left the page does not reopen it", async ({ page }) => {
+  const release = await holdSwitch(page);
+  await page.goto("/");
+  await openModels(page);
+  await page.getByRole("article", { name: "Models" }).getByRole("button", { name: "Use Gemma 4 12B" }).click();
+
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Notebook", exact: true }).click();
+  await expect(page.getByRole("article", { name: "Notebook" })).toBeVisible();
+  release();
+
+  await expect(page.getByRole("article", { name: "Notebook" })).toBeVisible();
+  await expect(page.getByRole("article", { name: "Models" })).toHaveCount(0);
 });
 
 test("says so when the backend does not switch the model", async ({ page }) => {

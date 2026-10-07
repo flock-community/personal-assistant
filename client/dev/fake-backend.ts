@@ -450,7 +450,18 @@ export function fakeBackend(): Plugin {
         }
         if (method === "POST" && isRunningModelRoute) {
           void readBody(req).then((raw) => {
-            const result = chooseModel(store, (JSON.parse(raw) as { serveName: string }).serveName);
+            let serveName: unknown;
+            try {
+              serveName = (JSON.parse(raw) as { serveName?: unknown }).serveName;
+            } catch {
+              serveName = undefined;
+            }
+            if (typeof serveName !== "string") {
+              sendJson(res, 400, problem("malformed-body"));
+              log({ method, path: url, status: 400 });
+              return;
+            }
+            const result = chooseModel(store, serveName);
             sendJson(res, result.status, result.body);
             log({ method, path: url, status: result.status });
           });
