@@ -55,8 +55,10 @@ DB=<scratch dir>/personal-assistant.sqlite   # e.g. under your scratchpad, never
 disown
 ```
 
-`sqlite-vec-path` and the model (`omlx.model`, from `.model`) stay at the values `bootRun` derives
-from the worktree, and `omlx.base-url` already points at `127.0.0.1:8000`, so nothing else needs
+`sqlite-vec-path` and the model (`personal-assistant.models.running`, from `.model`) stay at the
+values `bootRun` derives from the worktree. `bootRun` also points `personal-assistant.models.choice-file`
+at the real `.model`, so add `--personal-assistant.models.choice-file=<scratch dir>/.model` if you switch
+models, and `omlx.base-url` already points at `127.0.0.1:8000`, so nothing else needs
 overriding. Confirm it's up before sending anything — Flyway migrates the schema on startup, so a
 successful response means the schema exists too:
 
