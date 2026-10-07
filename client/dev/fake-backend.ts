@@ -38,6 +38,8 @@ export interface Store {
   nextSessionSeq: number;
   /** Adjustable over POST /__dev/backend/reply-delay/<ms>, so the reply choreography can be watched at length. */
   replyDelayMs: number;
+  /** The serveName of the model the chat uses; POST /models/running changes it. */
+  runningModel: string;
 }
 
 export function createStore(): Store {
@@ -47,6 +49,7 @@ export function createStore(): Store {
     storedMessageIds: new Set(),
     nextSessionSeq: 1,
     replyDelayMs: REPLY_DELAY_MS,
+    runningModel: FAKE_RUNNING_MODEL,
   };
 }
 
@@ -111,8 +114,10 @@ function neededBytes(model: FakeModel): number {
   return model.sizeBytes + kv + GIB + GIB / 2;
 }
 
-// Qwen3.6-35B-A3B-4bit is running and is the only model on disk.
-export function fakeModelsOverview(): ModelsOverview {
+// Qwen3.6-35B-A3B-4bit runs at first. It and Gemma 4 12B are on disk.
+const FAKE_ON_DISK = new Set([FAKE_RUNNING_MODEL, "gemma-4-12B-it-4bit"]);
+
+export function fakeModelsOverview(store: Store): ModelsOverview {
   const models: ModelOption[] = FAKE_MODELS.map((model, index) => ({
     rank: index + 1,
     name: model.name,
@@ -123,16 +128,28 @@ export function fakeModelsOverview(): ModelsOverview {
     fit: model.fit,
     expertsOnCpu: false,
     recommended: model.name === "Qwen3.8-27B",
-    onDisk: model.serveName === FAKE_RUNNING_MODEL,
-    running: model.serveName === FAKE_RUNNING_MODEL,
+    onDisk: FAKE_ON_DISK.has(model.serveName),
+    running: model.serveName === store.runningModel,
   }));
   return {
     machine: { description: "Apple M4 Max", memoryBytes: 36 * GIB, gpuBudgetBytes: 27 * GIB },
     contextTokens: FAKE_CONTEXT_TOKENS,
     switchable: true,
-    running: FAKE_RUNNING_MODEL,
+    running: store.runningModel,
     models,
   };
+}
+
+type ChooseModelResult = { status: 200; body: ModelsOverview } | { status: 409; body: Problem };
+
+/** The same rules as the Kotlin backend: the model must be in the catalog, on disk and fit. */
+export function chooseModel(store: Store, serveName: string): ChooseModelResult {
+  const model = FAKE_MODELS.find((candidate) => candidate.serveName === serveName);
+  if (!model) return { status: 409, body: problem("unknown-model") };
+  if (!FAKE_ON_DISK.has(serveName)) return { status: 409, body: problem("not-on-disk") };
+  if (model.fit === "TOO_TIGHT") return { status: 409, body: problem("too-large") };
+  store.runningModel = serveName;
+  return { status: 200, body: fakeModelsOverview(store) };
 }
 
 // The fake backend extracts no Facts and has no Threads, so its Audit Export is the index and one page per Session.
@@ -385,8 +402,9 @@ export function fakeBackend(): Plugin {
         const isNotebookRoute = url === "/notebook";
         const isAuditRoute = url === "/audit";
         const isModelsRoute = url === "/models";
+        const isRunningModelRoute = url === "/models/running";
         const isSessionsRoute = url === "/sessions";
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isRunningModelRoute) {
           next();
           return;
         }
@@ -426,8 +444,16 @@ export function fakeBackend(): Plugin {
           return;
         }
         if (method === "GET" && isModelsRoute) {
-          sendJson(res, 200, fakeModelsOverview());
+          sendJson(res, 200, fakeModelsOverview(store));
           log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "POST" && isRunningModelRoute) {
+          void readBody(req).then((raw) => {
+            const result = chooseModel(store, (JSON.parse(raw) as { serveName: string }).serveName);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          });
           return;
         }
         const sessionId = sessionMatch?.[1];

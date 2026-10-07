@@ -178,5 +178,11 @@ export function httpTransport(): Transport {
       if (response.status === 200) return { ...response.body, running: response.body.running ?? undefined };
       throw new BackendRejected(response.body.code, response.body.description);
     },
+
+    async chooseModel(serveName: string): Promise<ModelsOverview> {
+      const response = await answered(() => api.ChooseModel({ body: { serveName } }));
+      if (response.status === 200) return { ...response.body, running: response.body.running ?? undefined };
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
   };
 }

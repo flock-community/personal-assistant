@@ -101,6 +101,8 @@ export interface ModelsOverview {
   contextTokens: number;
   /** The model `make serve` was started with, also when it is not in the catalog. */
   running?: string;
+  /** The backend can switch the running model itself (the Mac's oMLX), so the Models page offers Use. */
+  switchable: boolean;
   models: ModelOption[];
 }
 
@@ -162,4 +164,6 @@ export interface Transport {
   getAudit(): Promise<[AuditPage, ...AuditPage[]]>;
   /** The machine's memory and how well each catalog model fits it. */
   getModels(): Promise<ModelsOverview>;
+  /** Make the backend serve this model. Rejected with the backend's reason when it cannot. */
+  chooseModel(serveName: string): Promise<ModelsOverview>;
 }

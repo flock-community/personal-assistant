@@ -101,6 +101,7 @@ export function App() {
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
   const [models, setModels] = useState<ModelsOverview | undefined>(undefined);
+  const [switchingModel, setSwitchingModel] = useState(false);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
@@ -478,6 +479,20 @@ export function App() {
     }
   }
 
+  async function onUseModel(serveName: string) {
+    setViewError(undefined);
+    setSwitchingModel(true);
+    try {
+      setModels(await transportRef.current.chooseModel(serveName));
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) setViewError(`The backend did not switch the model: ${error.message}`);
+      else throw error;
+    } finally {
+      setSwitchingModel(false);
+    }
+  }
+
   // Dev-only, no UI: produces a long enough session for the stage to
   // overflow, so e2e/ can check scrolling without typing dozens of real
   // captures. Exposed as window.__seedLongSession in dev builds only.
@@ -627,7 +642,7 @@ export function App() {
           className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
           {models !== undefined ? (
-            <ModelsView overview={models} />
+            <ModelsView overview={models} switching={switchingModel} onUse={(serveName) => void onUseModel(serveName)} />
           ) : audit !== undefined ? (
             <AuditView pages={audit} />
           ) : notebook !== undefined ? (

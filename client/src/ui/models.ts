@@ -18,3 +18,12 @@ export function fitText(option: ModelOption): string {
 export function startCommand(option: ModelOption): string {
   return `make forget-model && make serve MODEL=${option.serveName}`;
 }
+
+export type StartCell = { kind: "use" } | { kind: "command"; command: string } | { kind: "none" };
+
+/** What the Start column offers: the backend switches the model itself, or the user runs the make command. */
+export function startCell(switchable: boolean, option: ModelOption): StartCell {
+  if (option.running) return { kind: "none" };
+  if (switchable && option.onDisk && option.fit !== "TOO_TIGHT") return { kind: "use" };
+  return { kind: "command", command: startCommand(option) };
+}

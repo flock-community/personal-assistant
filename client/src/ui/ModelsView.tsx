@@ -1,5 +1,5 @@
 import type { ModelOption, ModelsOverview } from "../capture/port";
-import { fitText, gb, startCommand } from "./models";
+import { fitText, gb, startCell, type StartCell } from "./models";
 
 const CELL = "border-b border-line px-3 py-2 text-left align-top";
 
@@ -9,8 +9,32 @@ function tags(option: ModelOption): string[] {
   );
 }
 
+function StartCellView({ cell, switching, onUse }: { cell: StartCell; switching: boolean; onUse: () => void }) {
+  switch (cell.kind) {
+    case "use":
+      return (
+        <button type="button" disabled={switching} onClick={onUse} className="cursor-pointer rounded border border-line px-3 py-1 text-ink disabled:cursor-default disabled:opacity-50">
+          Use
+        </button>
+      );
+    case "command":
+      return <code className="text-xs break-normal whitespace-nowrap">{cell.command}</code>;
+    case "none":
+      return null;
+  }
+}
+
 /** The machine the model server runs on and how well each catalog model fits it. */
-export function ModelsView({ overview }: { overview: ModelsOverview }) {
+export function ModelsView({
+  overview,
+  switching,
+  onUse,
+}: {
+  overview: ModelsOverview;
+  /** A switch is in flight, so Use is disabled. */
+  switching: boolean;
+  onUse: (serveName: string) => void;
+}) {
   const { machine, contextTokens, running, models } = overview;
   const runningInCatalog = models.some((model) => model.running);
   return (
@@ -52,7 +76,7 @@ export function ModelsView({ overview }: { overview: ModelsOverview }) {
                 <td className={`${CELL} whitespace-nowrap`}>{gb(model.neededBytes)}</td>
                 <td className={CELL}>{fitText(model)}</td>
                 <td className={CELL}>
-                  {!model.running && <code className="text-xs break-normal whitespace-nowrap">{startCommand(model)}</code>}
+                  <StartCellView cell={startCell(overview.switchable, model)} switching={switching} onUse={() => onUse(model.serveName)} />
                 </td>
               </tr>
             ))}
