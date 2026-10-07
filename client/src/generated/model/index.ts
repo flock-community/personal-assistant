@@ -24,3 +24,4 @@ export type {MachineMemory} from './MachineMemory';
 export type {ModelFitLabel} from './ModelFitLabel';
 export type {ModelOption} from './ModelOption';
 export type {ModelsOverview} from './ModelsOverview';
+export type {ModelChoice} from './ModelChoice';

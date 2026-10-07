@@ -9,6 +9,7 @@ import {CloseSession} from "./endpoint/CloseSession"
 import {GetNotebook} from "./endpoint/GetNotebook"
 import {GetAudit} from "./endpoint/GetAudit"
 import {GetModels} from "./endpoint/GetModels"
+import {ChooseModel} from "./endpoint/ChooseModel"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -35,6 +36,7 @@ import {type ModelFitLabel} from "./model/ModelFitLabel"
 import {type MachineMemory} from "./model/MachineMemory"
 import {type ModelOption} from "./model/ModelOption"
 import {type ModelsOverview} from "./model/ModelsOverview"
+import {type ModelChoice} from "./model/ModelChoice"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -86,5 +88,11 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = GetModels.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetModels.client(serialization).from(rawResponse)
+  },
+  ChooseModel: async (params: {"body": ModelChoice}) => {
+    const req = ChooseModel.request(params)
+    const rawRequest = ChooseModel.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ChooseModel.client(serialization).from(rawResponse)
   },
 })

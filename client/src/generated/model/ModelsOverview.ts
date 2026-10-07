@@ -7,5 +7,6 @@ export type ModelsOverview = {
   "machine": MachineMemory,
   "contextTokens": number,
   "running": string | undefined,
+  "switchable": boolean,
   "models": ModelOption[]
 }
