@@ -1,40 +1,30 @@
 #!/bin/sh
-# Installs and starts the personal assistant:
-#   curl -fsSL https://raw.githubusercontent.com/flock-community/personal-assistant/main/install.sh | sh
+# Builds and starts the personal assistant from this checkout:
+#   git clone git@github.com:flock-community/personal-assistant.git && cd personal-assistant && ./install.sh
 # Needs Docker with the compose plugin, and a model server on this machine (`make serve`; see the README).
+# Run it again after a `git pull` to rebuild and restart; the data lives in a Docker volume and stays.
 set -eu
-
-REPO_RAW="${PERSONAL_ASSISTANT_RAW:-https://raw.githubusercontent.com/flock-community/personal-assistant/main}"
-DIR="${PERSONAL_ASSISTANT_HOME:-$HOME/personal-assistant}"
 
 main() {
   command -v docker >/dev/null 2>&1 || die "Docker is not installed. Get it from https://docs.docker.com/get-docker/"
   docker compose version >/dev/null 2>&1 || die "Docker is installed, but not the 'docker compose' plugin."
   docker info >/dev/null 2>&1 || die "Docker is installed, but not running."
 
-  mkdir -p "$DIR"
-  cd "$DIR"
-  fetch compose.yaml
-  [ "$(uname -s)" = Linux ] && fetch compose.linux.yaml
+  cd "$(dirname "$0")"
   [ -f .env ] || write_env
 
-  docker compose pull
-  docker compose up -d
+  docker compose up -d --build
 
   port=$(sed -n 's/^ASSISTANT_PORT=//p' .env)
   echo
   echo "Open http://127.0.0.1:${port:-8080} and choose a passphrase."
   echo "Everything is encrypted with it, and nothing can recover it."
-  echo "Stop with 'docker compose stop' in $DIR; the next start asks for the passphrase again."
+  echo "Stop with 'docker compose stop'; the next start asks for the passphrase again."
 }
 
 die() {
   echo "install: $*" >&2
   exit 1
-}
-
-fetch() {
-  curl -fsSL "$REPO_RAW/$1" -o "$1.tmp" && mv "$1.tmp" "$1" || die "could not download $1 from $REPO_RAW"
 }
 
 # The settings this machine needs, written once. Edit .env afterwards and run 'docker compose up -d'.

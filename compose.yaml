@@ -1,8 +1,8 @@
-# The assistant. `docker compose up -d` pulls the published image; `docker compose up -d --build` builds it from this checkout.
+# The assistant, built from this checkout: ./install.sh, or `docker compose up -d --build`.
 # The model is not in here: it runs on the host, where the GPU is (see install.sh and README).
 services:
   assistant:
-    image: ghcr.io/flock-community/personal-assistant:${ASSISTANT_VERSION:-latest}
+    image: personal-assistant:local
     build: .
     restart: unless-stopped
     # Shutdown seals the database one last time.
