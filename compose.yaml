@@ -22,6 +22,8 @@ services:
       OMLX_API_KEY:
       LLAMA_API_KEY:
       PLACE_LOCATION:
+      # How long without activity before the vault locks itself, e.g. 30m; 0 turns it off. Default 15m.
+      PERSONAL_ASSISTANT_VAULT_IDLE_TIMEOUT:
       PLACE_ZONE:
     volumes:
       - vault:/data

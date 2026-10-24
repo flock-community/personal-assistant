@@ -1,24 +1,73 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { MIN_PASSPHRASE, submitPassphrase, untilUnlocked, vaultState, type VaultState } from "./vault";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { MIN_PASSPHRASE, idleExpired, lockVault, submitPassphrase, untilLocked, untilUnlocked, vaultStatus, type VaultState } from "./vault";
+
+/** What the app can do with the vault; absent when the backend has none. */
+const VaultControl = createContext<{ lock: () => void } | undefined>(undefined);
+
+export const useVaultControl = () => useContext(VaultControl);
+
+const STATUS_CHECK_MS = 15_000;
+const IDLE_CHECK_MS = 10_000;
+const ACTIVITY_EVENTS = ["pointerdown", "keydown", "touchstart", "scroll"] as const;
 
 /**
  * Shows the app once the backend's vault is open (or when it has none), and the passphrase screen when it is sealed.
- * The state is asked again when the app comes back to the front: the backend restarts sealed, and the app must not sit on a UI that cannot reach it.
+ * The state is asked again now and then and when the app comes back to the front: the backend restarts sealed
+ * (a lock, its own idle lock, a restart), and the app must not sit on a UI that cannot reach it.
+ * It locks the vault itself after the backend's idle time without the user touching the app. The backend's own idle
+ * time cannot do that alone: an open tab keeps asking it for sessions.
  */
 export function VaultGate({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<VaultState | "checking">("checking");
+  const [state, setState] = useState<VaultState | "checking" | "locking">("checking");
+  const [idleSeconds, setIdleSeconds] = useState(0);
+  const lastActivity = useRef(Date.now());
+  const idleSecondsRef = useRef(0);
+  idleSecondsRef.current = idleSeconds;
 
-  useEffect(() => {
-    const check = () => void vaultState().then((next) => setState((current) => (current === "checking" || next === "setup" || next === "locked" ? next : current)));
-    check();
-    const onVisible = () => document.visibilityState === "visible" && check();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+  const lock = useCallback(async () => {
+    setState("locking");
+    await lockVault();
+    await untilLocked();
+    setState("locked");
   }, []);
 
-  if (state === "checking") return <div className="min-h-dvh bg-page" />;
+  useEffect(() => {
+    const check = () =>
+      void vaultStatus().then((next) => {
+        if (next.state === "unlocked") setIdleSeconds(next.idleSeconds);
+        setState((current) => (current === "checking" || next.state === "setup" || next.state === "locked" ? next.state : current));
+      });
+    check();
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      // A tab that slept past the idle time locks now, before the check below could show its content again.
+      if (idleExpired(lastActivity.current, Date.now(), idleSecondsRef.current)) void lock();
+      else check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = setInterval(() => document.visibilityState === "visible" && check(), STATUS_CHECK_MS);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      clearInterval(timer);
+    };
+  }, [lock]);
+
+  useEffect(() => {
+    if (state !== "unlocked") return;
+    lastActivity.current = Date.now();
+    const touch = () => (lastActivity.current = Date.now());
+    ACTIVITY_EVENTS.forEach((name) => window.addEventListener(name, touch, { passive: true }));
+    const timer = setInterval(() => idleExpired(lastActivity.current, Date.now(), idleSecondsRef.current) && void lock(), IDLE_CHECK_MS);
+    return () => {
+      ACTIVITY_EVENTS.forEach((name) => window.removeEventListener(name, touch));
+      clearInterval(timer);
+    };
+  }, [state, lock]);
+
+  if (state === "checking" || state === "locking") return <div className="min-h-dvh bg-page" role="status" aria-label={state === "locking" ? "Locking" : undefined} />;
   if (state === "setup" || state === "locked") return <Unlock action={state === "setup" ? "setup" : "unlock"} onUnlocked={() => setState("unlocked")} />;
-  return <>{children}</>;
+  // "unlocked" has a vault to lock; "none" has not.
+  return <VaultControl.Provider value={state === "unlocked" ? { lock: () => void lock() } : undefined}>{children}</VaultControl.Provider>;
 }
 
 function Unlock({ action, onUnlocked }: { action: "setup" | "unlock"; onUnlocked: () => void }) {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { submitPassphrase, vaultState } from "./vault";
+import { idleExpired, submitPassphrase, vaultState, vaultStatus } from "./vault";
 
 function respond(status: number, body: unknown) {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status })));
@@ -43,5 +43,28 @@ describe("submitPassphrase", () => {
   ] as const)("maps %i to %s", async (status, result) => {
     respond(status, {});
     expect(await submitPassphrase("setup", "x")).toBe(result);
+  });
+});
+
+describe("vaultStatus", () => {
+  it("reads how long the backend waits before it locks", async () => {
+    respond(200, { state: "unlocked", idleSeconds: 900 });
+    expect(await vaultStatus()).toEqual({ state: "unlocked", idleSeconds: 900 });
+  });
+
+  it("has no idle time for a locked vault", async () => {
+    respond(200, { state: "locked" });
+    expect(await vaultStatus()).toEqual({ state: "locked", idleSeconds: 0 });
+  });
+});
+
+describe("idleExpired", () => {
+  it("expires only after the idle time", () => {
+    expect(idleExpired(0, 900_000, 900)).toBe(false);
+    expect(idleExpired(0, 900_001, 900)).toBe(true);
+  });
+
+  it("never expires when the idle time is 0", () => {
+    expect(idleExpired(0, Number.MAX_SAFE_INTEGER, 0)).toBe(false);
   });
 });

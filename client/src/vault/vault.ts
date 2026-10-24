@@ -11,16 +11,51 @@ export const MIN_PASSPHRASE = 12;
 
 const STATUS_TIMEOUT_MS = 4000;
 
+export interface VaultStatus {
+  state: VaultState;
+  /** How long the backend waits without activity before it locks; 0 is never. Only an unlocked vault says. */
+  idleSeconds: number;
+}
+
 /** A backend that does not answer is not a locked one: the app opens from its cache and captures wait in the buffer. */
-export async function vaultState(): Promise<VaultState> {
+export async function vaultStatus(): Promise<VaultStatus> {
   try {
     const response = await fetch("/vault/status", { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) });
-    if (!response.ok) return "none";
-    const { state } = (await response.json()) as { state?: string };
-    return state === "setup" || state === "locked" || state === "unlocked" ? state : "none";
+    if (!response.ok) return { state: "none", idleSeconds: 0 };
+    const { state, idleSeconds } = (await response.json()) as { state?: string; idleSeconds?: number };
+    if (state !== "setup" && state !== "locked" && state !== "unlocked") return { state: "none", idleSeconds: 0 };
+    return { state, idleSeconds: typeof idleSeconds === "number" ? idleSeconds : 0 };
   } catch {
-    return "none";
+    return { state: "none", idleSeconds: 0 };
   }
+}
+
+export async function vaultState(): Promise<VaultState> {
+  return (await vaultStatus()).state;
+}
+
+/** Seals the data and stops the backend; it comes back asking for the passphrase. */
+export async function lockVault(): Promise<boolean> {
+  try {
+    return (await fetch("/vault/lock", { method: "POST" })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** True once the user has done nothing for the idle time. 0 turns it off. */
+export function idleExpired(lastActivityMs: number, nowMs: number, idleSeconds: number): boolean {
+  return idleSeconds > 0 && nowMs - lastActivityMs > idleSeconds * 1000;
+}
+
+/** After a lock the backend is gone for a few seconds, then the gate answers. Resolves once it asks for a passphrase. */
+export async function untilLocked(attempts = 120, intervalMs = 500): Promise<boolean> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const state = await vaultState();
+    if (state === "locked" || state === "setup") return true;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return false;
 }
 
 export type UnlockResult = "ok" | "wrong-passphrase" | "too-short" | "unreachable";
