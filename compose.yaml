@@ -1,0 +1,40 @@
+# The assistant. `docker compose up -d` pulls the published image; `docker compose up -d --build` builds it from this checkout.
+# The model is not in here: it runs on the host, where the GPU is (see install.sh and README).
+services:
+  assistant:
+    image: ghcr.io/flock-community/personal-assistant:${ASSISTANT_VERSION:-latest}
+    build: .
+    restart: unless-stopped
+    # Shutdown seals the database one last time.
+    stop_grace_period: 30s
+    # Loopback only: the backend has no authentication of its own beyond the passphrase (threat model).
+    ports:
+      - "127.0.0.1:${ASSISTANT_PORT:-8080}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      INFERENCE_ENGINE: ${INFERENCE_ENGINE:-omlx}
+      OMLX_BASE_URL: http://host.docker.internal:8000
+      LLAMA_CPP_BASE_URL: http://host.docker.internal:8000
+      LLAMA_CPP_EMBEDDING_BASE_URL: http://host.docker.internal:8001
+      # Passed on only when set in .env or the shell: an empty value would override the defaults.
+      OMLX_MODEL:
+      OMLX_API_KEY:
+      LLAMA_API_KEY:
+      PLACE_LOCATION:
+      PLACE_ZONE:
+    volumes:
+      - vault:/data
+    # The decrypted database lives here, in memory, and is gone when the container stops. A tmpfs can reach swap on
+    # the host: keep swap encrypted, or off, if that matters to you.
+    tmpfs:
+      - /run/vault:mode=0700,uid=10001,gid=10001,size=1g
+      # exec: sqlite-jdbc unpacks its native library here and loads it.
+      - /tmp:exec,mode=1777
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  vault:

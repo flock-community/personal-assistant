@@ -42,6 +42,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.xerial:sqlite-jdbc:3.53.4.0")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
+    // Argon2id for the vault key (the JDK has none).
+    implementation("org.bouncycastle:bcprov-jdk18on:1.86")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")

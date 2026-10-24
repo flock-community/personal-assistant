@@ -1,0 +1,13 @@
+.git
+.github
+vendor
+.model
+docs
+**/node_modules
+**/build
+**/.gradle
+**/.kotlin
+client/e2e
+client/e2e-real
+client/test-results
+client/playwright-report
