@@ -71,3 +71,10 @@ Session, allow always, or refuse. A refusal can carry a reason.
   adapter reaches only its own Connector.
 - **Delegated Capability** is still undecided. When it comes, it uses this port, and its rule for what may cross is
   added here.
+
+## Amendment: the calendar (ADR 0023)
+
+ADR 0023 reads the user's calendar with one fixed GET of its secret ICS address, before the port exists. The request
+carries nothing from the conversation. Configuring the address is the user's standing Approval, and no Disclosure is
+written per fetch, because nothing the user said is sent. The egress test allows the calendar adapter to reach the
+host of that address only, over HTTPS.
