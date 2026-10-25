@@ -67,6 +67,16 @@ cd client && npm run dev          # client on :5173, proxies /messages, /session
 
 `FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub model server.
 
+### Running the TUI
+
+At a desk, the terminal client is the other way in ([ADR-0023](docs/adr/0023-a-terminal-client-speaks-the-same-http-contract.md)). It speaks the same HTTP contract as the PWA, so it needs the backend running and nothing else. It needs a Rust toolchain.
+
+```
+make tui    # builds tui/ and opens a Session against the backend on :8080
+```
+
+`PA_BACKEND_URL` points it at another backend. Replies stream while the model writes them over an `http://` URL; over `https://` they arrive when stored. `/help` lists the commands: `/sessions` (or Ctrl+O) returns to an open Session, `/new` opens one, `/close` closes the one on screen, and `/notebook` and `/audit` show the Notebook and the Audit Export, read-only. There is no Capture Buffer: a Message the backend does not acknowledge goes back into the prompt.
+
 ### Installing on a phone
 
 The installed app needs HTTPS. Serve the build on the tailnet with a MagicDNS certificate:
