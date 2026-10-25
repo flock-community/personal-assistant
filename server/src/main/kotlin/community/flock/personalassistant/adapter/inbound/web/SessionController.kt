@@ -13,6 +13,7 @@ import community.flock.personalassistant.api.model.Notebook
 import community.flock.personalassistant.api.model.Problem
 import community.flock.personalassistant.application.port.inbound.SendMessagesResult
 import community.flock.personalassistant.application.port.outbound.ThreadStore
+import community.flock.personalassistant.application.service.NotebookService
 import community.flock.personalassistant.application.service.SessionService
 import community.flock.personalassistant.domain.model.Session
 import org.springframework.web.bind.annotation.RestController
@@ -22,6 +23,7 @@ import java.time.format.DateTimeParseException
 class SessionController(
     private val sessions: SessionService,
     private val threads: ThreadStore,
+    private val notebook: NotebookService,
 ) : PostMessages.Handler,
     OpenSession.Handler,
     ListSessions.Handler,
@@ -68,7 +70,7 @@ class SessionController(
             ?: CloseSession.Response404(Problem("session-not-found", null))
 
     override suspend fun getNotebook(request: GetNotebook.Request): GetNotebook.Response<*> =
-        GetNotebook.Response200(Notebook(sessions.notebook()))
+        GetNotebook.Response200(Notebook(notebook.sessionLog()))
 
     override suspend fun getAudit(request: GetAudit.Request): GetAudit.Response<*> =
         GetAudit.Response200(AuditExport(sessions.audit().map { AuditPage(it.path, it.title, it.markdown) }))

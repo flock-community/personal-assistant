@@ -12,13 +12,15 @@ class EraseService(
     private val facts: FactStore,
     private val summaries: ThreadSummaryStore,
     private val consolidation: ConsolidationService,
+    private val notebook: NotebookService,
     private val transactions: TransactionTemplate,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
     /**
      * ADR 0001: destroys the Fact and every Thread summary made from it in one transaction, then writes those
-     * summaries again from the Facts that remain. A summary is never edited to take one Fact out.
+     * summaries again from the Facts that remain. A summary is never edited to take one Fact out. The Notebook export
+     * is written again before it returns, so the erased Fact is gone from the folder too (ADR 0023).
      */
     fun erase(id: FactId) {
         val threadIds =
@@ -32,5 +34,6 @@ class EraseService(
             )
         log.debug("erased fact={} summaries={}", id.value, threadIds.map { it.value })
         consolidation.writePendingSummaries()
+        notebook.export()
     }
 }

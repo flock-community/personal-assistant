@@ -80,6 +80,7 @@ class ReplyService(
     private val threads: ThreadStore,
     private val summaries: ThreadSummaryStore,
     private val consolidation: ConsolidationService,
+    private val notebook: NotebookService,
     private val streams: ReplyStreams,
     private val tokens: TokenCounter,
     private val clock: Clock,
@@ -421,6 +422,7 @@ class ReplyService(
                 },
             )
         if (plan.correct.isNotEmpty()) consolidation.writePendingSummariesInBackground()
+        if (saved.isNotEmpty() || plan.supersede.isNotEmpty() || plan.correct.isNotEmpty() || thread?.id != threadId) notebook.exportInBackground()
         // Thread ids only: a Thread name is model-written text about the user's life.
         log.debug(
             "extracted session={} saved={} superseded={} corrected={} dropped={} thread={}->{} constraints={}->{} removedConstraints={} tookMs={}",

@@ -34,6 +34,12 @@ place:
   location: Mykonos
   zone: Europe/Athens
 
+# The Notebook export (ADR 0023): a folder, such as an Obsidian vault, that the backend renders the Notebook into after
+# each change. It writes and deletes only the pages it wrote, and never reads the folder back. Blank turns it off.
+notebook:
+  export:
+    path: ${NOTEBOOK_EXPORT_PATH:}
+
 # Debug lines carry ids, counts and timings only (threat model, logging requirement 1).
 logging:
   level:
