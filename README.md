@@ -65,6 +65,8 @@ cd server && ./gradlew bootRun    # backend on :8080, talks to oMLX (Mac) or lla
 cd client && npm run dev          # client on :5173, proxies /messages, /sessions, /audit and /notebook to :8080
 ```
 
+To give the assistant your calendar, set `CALENDAR_ICS_URL` before `./gradlew bootRun` to the calendar's secret address: in Google Calendar, Settings, your calendar, "Secret address in iCal format". Anyone with that address reads the whole calendar, so keep it out of committed files. The backend reads it at most once every 5 minutes and shows the model the next 7 days on every turn ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)). Without it, the calendar is off.
+
 `FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub model server.
 
 ### Installing on a phone
