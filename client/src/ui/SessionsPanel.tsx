@@ -1,5 +1,6 @@
 import type { PersistenceState } from "../capture/buffer";
-import type { SessionId } from "../capture/port";
+import type { ModelList, SessionId } from "../capture/port";
+import { ModelControl } from "./ModelControl";
 import type { SessionListItem } from "./sessions";
 import { ThemeControl } from "./ThemeControl";
 import type { Theme } from "./theme";
@@ -18,6 +19,9 @@ export function SessionsPanel({
   pendingCount,
   theme,
   onThemeChange,
+  models,
+  onListModels,
+  onSwitchModel,
   onCloseSession,
   onToggleNotebook,
   notebookOpen,
@@ -47,6 +51,9 @@ export function SessionsPanel({
   pendingCount: number;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
+  models?: ModelList;
+  onListModels: () => Promise<unknown>;
+  onSwitchModel: (name: string) => Promise<unknown>;
   className?: string;
 }) {
   return (
@@ -119,6 +126,7 @@ export function SessionsPanel({
         <dd className="m-0 text-ink">{pendingCount}</dd>
       </dl>
       <div className="border-t border-line pt-2">
+        <ModelControl models={models} onList={onListModels} onSwitch={onSwitchModel} openUp />
         <ThemeControl theme={theme} onChange={onThemeChange} openUp />
       </div>
     </nav>

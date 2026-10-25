@@ -17,6 +17,8 @@ export type {AuditPage} from './AuditPage';
 export type {AuditExport} from './AuditExport';
 export type {Problem} from './Problem';
 export type {OpenSessionRequest} from './OpenSessionRequest';
+export type {ModelList} from './ModelList';
+export type {ModelChoice} from './ModelChoice';
 export type {ReplyEventKind} from './ReplyEventKind';
 export type {ReplyStats} from './ReplyStats';
 export type {ReplyEvent} from './ReplyEvent';

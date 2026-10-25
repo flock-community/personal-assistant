@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, closeSession, createStore, getSession, listSessions, openSession, postMessages } from "./fake-backend";
+import { REPLY_DELAY_MS, closeSession, createStore, getSession, listSessions, openSession, postMessages, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -133,5 +133,18 @@ describe("listing sessions", () => {
     ]);
     expect(listed[0]?.sessionId).toBe(newer.status === 200 ? newer.body.sessionId : "");
     expect(getSession(store, listed[0]!.sessionId).body).toMatchObject({ title: "Plan the garden" });
+  });
+});
+
+describe("switching the model", () => {
+  it("switches to a served model and refuses one it does not serve", () => {
+    const store = createStore();
+
+    expect(switchModel(store, { name: "gemma-4-26b-a4b-it-4bit" })).toEqual({
+      status: 200,
+      body: { current: "gemma-4-26b-a4b-it-4bit", available: store.models.available },
+    });
+    expect(switchModel(store, { name: "nope" })).toEqual({ status: 400, body: { code: "model-not-served", description: undefined } });
+    expect(store.models.current).toBe("gemma-4-26b-a4b-it-4bit");
   });
 });

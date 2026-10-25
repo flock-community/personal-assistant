@@ -132,6 +132,33 @@ endpoint GetAudit GET /audit -> {
   200 -> AuditExport
 }
 
+/* The chat models the model server serves, and the one the assistant uses now (ADR 0023). current is absent while
+   the model server serves none. The embedding model is never listed. */
+type ModelList {
+  current: String?,
+  available: String[]
+}
+
+type ModelChoice {
+  name: String
+}
+
+/* 503 with code models-unavailable: the model server did not answer. */
+endpoint ListModels GET /models -> {
+  200 -> ModelList
+  503 -> Problem
+}
+
+/* Replies, Extraction and Consolidation use the chosen model from the next call on, until the backend restarts
+   (ADR 0023). 400 with code model-not-served: the model server serves no model by that name. 409 with code
+   model-fixed: the model server serves only the model it started with. 503 with code models-unavailable. */
+endpoint SwitchModel PUT ModelChoice /models/current -> {
+  200 -> ModelList
+  400 -> Problem
+  409 -> Problem
+  503 -> Problem
+}
+
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next
    piece of the reply, to append. DONE: the stored reply, whole, which GetSession returns from now on. FAILED: the reply
    failed before it was stored, and what was streamed of it is void. answers names the user messages the reply answers. */

@@ -235,7 +235,7 @@ else
 	[ -n "$$gguf" ] || gguf="$(call cached_gguf,$(MODEL))"; \
 	[ -n "$$gguf" ] || { echo "no .gguf in $(MODEL_PATH) or the HF cache -- run 'make forget-model' to pick again."; exit 1; }; \
 	set -x; $(LLAMA_SERVER) \
-		-m "$$gguf" \
+		-m "$$gguf" --alias $(MODEL) \
 		--host 127.0.0.1 --port $(MODEL_PORT) \
 		-ngl 99 --n-cpu-moe $(LLAMA_N_CPU_MOE) -fa on \
 		-ctk $(LLAMA_KV_TYPE) -ctv $(LLAMA_KV_TYPE) -c $(LLAMA_CTX) \
