@@ -1,0 +1,20 @@
+[package]
+name = "pa-tui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "pa-tui"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio-tungstenite = "0.28"
+uuid = { version = "1", features = ["v4"] }

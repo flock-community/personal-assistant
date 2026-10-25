@@ -98,7 +98,7 @@ VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VER
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev eval-sparring
+.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev eval-sparring tui
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -279,6 +279,10 @@ eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/
 	  $(MODEL_UP) || { echo "the model server did not start in 10 minutes"; exit 1; }; \
 	fi; \
 	cd server && ./gradlew evalSparring
+
+# The terminal client (ADR 0023) talks to a backend that is already running. PA_BACKEND_URL points it elsewhere.
+tui: ## Run the terminal client against the backend on :8080
+	cd tui && cargo run --release --quiet
 
 client/node_modules: client/package-lock.json
 	cd client && npm ci
