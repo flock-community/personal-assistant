@@ -1,5 +1,7 @@
 # The Notebook is a projection, not a store
 
+Superseded by ADR 0023: the Notebook is a wiki that the model writes from Facts.
+
 The two memories are one store. **Recall** is what the assistant can bring into a turn; the **Notebook** is what the user opens and reads, and it is a projection computed over the same Facts rather than an artefact written alongside them. It holds nothing Recall cannot represent, and it is computed on read rather than materialised.
 
 The deciding reason is the same one that decided ADR-0001 and ADR-0006: one delete path. A separately authored Notebook is a second place an erased Fact can survive, which is precisely the Graphiti failure PER-12 rejected — the fact is gone, but something derived from it is still shown. It also dissolves the contradiction question rather than answering it: the record cannot disagree with recall, because there is only one thing to disagree with.
