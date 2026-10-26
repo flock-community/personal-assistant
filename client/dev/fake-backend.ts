@@ -353,9 +353,8 @@ export function fakeBackend(): Plugin {
           return;
         }
         if (method === "GET" && isNotebookRoute) {
-          // The fake backend extracts no Facts, so its Notebook lists Sessions only.
-          const lines = [...store.sessions.values()].map((session) => `## ${session.openedAt.slice(0, 10)} · No thread`);
-          sendJson(res, 200, { markdown: ["# Session log", ...lines].join("\n\n") });
+          // The fake backend extracts no Facts, so its Notebook has no pages.
+          sendJson(res, 200, { markdown: "# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n" });
           log({ method, path: url, status: 200 });
           return;
         }

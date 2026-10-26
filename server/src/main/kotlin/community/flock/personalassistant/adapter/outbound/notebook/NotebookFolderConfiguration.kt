@@ -7,17 +7,17 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.nio.file.Path
 
-/** Where the Notebook export goes (ADR 0023). A blank path turns the export off. */
-@ConfigurationProperties("notebook.export")
-data class NotebookExportProperties(
+/** The folder the Notebook is kept in (ADR 0023). A blank path turns the Notebook off. */
+@ConfigurationProperties("notebook")
+data class NotebookProperties(
     val path: String = "",
 )
 
 @Configuration
-@EnableConfigurationProperties(NotebookExportProperties::class)
+@EnableConfigurationProperties(NotebookProperties::class)
 class NotebookFolderConfiguration {
     @Bean
-    fun notebookFolder(properties: NotebookExportProperties): NotebookFolder? =
+    fun notebookFolder(properties: NotebookProperties): NotebookFolder? =
         properties.path.trim().takeIf { it.isNotEmpty() }?.let { NotebookDirectory(expandHome(it)) }
 
     private fun expandHome(path: String): Path =

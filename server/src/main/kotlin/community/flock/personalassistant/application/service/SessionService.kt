@@ -75,7 +75,7 @@ class SessionService(
         val closed = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now().truncatedTo(ChronoUnit.MICROS)) } ?: return null
         if (wasOpen) {
             consolidation.consolidate(closed)
-            notebook.exportInBackground()
+            notebook.updateInBackground()
         }
         return closed
     }

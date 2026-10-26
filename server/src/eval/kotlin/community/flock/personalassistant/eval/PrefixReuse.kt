@@ -18,6 +18,7 @@ import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.notebook.PagePrompt
 import io.kotest.core.spec.style.FunSpec
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.builder.SpringApplicationBuilder
@@ -120,6 +121,8 @@ class PrefixReuse : FunSpec() {
         }
 
         override fun summarize(prompt: ThreadSummaryPrompt) = SUMMARY
+
+        override fun writePage(prompt: PagePrompt): String = throw UnsupportedOperationException()
 
         override fun embedStatements(statements: List<String>): List<FloatArray> = throw UnsupportedOperationException("no embedding model")
 

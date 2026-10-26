@@ -70,7 +70,7 @@ type SessionSummary {
   title: String?
 }
 
-/* The Session log page of the Notebook, rendered from Facts by a template (ADR 0008). */
+/* The Notebook as one markdown page for reading outside Obsidian: the pages the model wrote, links shown as page names (ADR 0023). */
 type Notebook {
   markdown: String
 }

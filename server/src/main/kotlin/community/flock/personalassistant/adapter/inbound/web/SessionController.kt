@@ -70,7 +70,7 @@ class SessionController(
             ?: CloseSession.Response404(Problem("session-not-found", null))
 
     override suspend fun getNotebook(request: GetNotebook.Request): GetNotebook.Response<*> =
-        GetNotebook.Response200(Notebook(notebook.sessionLog()))
+        GetNotebook.Response200(Notebook(notebook.read()))
 
     override suspend fun getAudit(request: GetAudit.Request): GetAudit.Response<*> =
         GetAudit.Response200(AuditExport(sessions.audit().map { AuditPage(it.path, it.title, it.markdown) }))

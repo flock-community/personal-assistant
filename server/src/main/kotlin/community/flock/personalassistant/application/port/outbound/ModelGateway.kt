@@ -4,6 +4,7 @@ import community.flock.personalassistant.domain.consolidation.ThreadSummaryPromp
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
+import community.flock.personalassistant.domain.notebook.PagePrompt
 
 interface ModelGateway {
     fun reply(context: Context): String
@@ -22,6 +23,9 @@ interface ModelGateway {
 
     /** Writes the text of one Thread summary (Consolidation). */
     fun summarize(prompt: ThreadSummaryPrompt): String
+
+    /** Writes the body of one Notebook page (ADR 0023). */
+    fun writePage(prompt: PagePrompt): String
 
     /** Embeds each Statement, in the order given (ADR 0017). */
     fun embedStatements(statements: List<String>): List<FloatArray>
