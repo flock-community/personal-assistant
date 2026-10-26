@@ -38,6 +38,7 @@ export function ModelControl({
   }
 
   async function choose(name: string) {
+    if (switching !== undefined) return;
     if (name === models?.current) {
       setOpen(false);
       return;
@@ -71,7 +72,10 @@ export function ModelControl({
         onClick={() => void toggle()}
         className="flex min-h-11 max-w-full items-center rounded-full px-2 text-sm whitespace-nowrap text-muted hover:text-ink sm:px-3"
       >
-        Model:&nbsp;<span className="truncate">{models?.current ?? "unknown"}</span>
+        Model:&nbsp;
+        <span className="truncate" title={models?.current}>
+          {models?.current ?? "unknown"}
+        </span>
       </button>
       {open && (
         <div
@@ -86,14 +90,17 @@ export function ModelControl({
               key={name}
               type="button"
               aria-pressed={name === models.current}
-              disabled={switching !== undefined}
+              // aria-disabled, not disabled: a disabled button drops focus, and the blur would close the list before a failed switch can say why.
+              aria-disabled={switching !== undefined}
               onClick={() => void choose(name)}
-              className="flex min-h-11 items-center gap-2 rounded-md px-3 text-left text-sm break-all text-ink enabled:hover:bg-page disabled:opacity-50 aria-pressed:font-semibold"
+              className="flex min-h-11 items-center gap-2 rounded-md px-3 text-left text-sm text-ink hover:bg-page aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent aria-pressed:font-semibold"
             >
               <span aria-hidden="true" className="w-3 flex-none text-accent">
                 {name === models.current ? "●" : ""}
               </span>
-              {name}
+              <span className="truncate" title={name}>
+                {name}
+              </span>
             </button>
           ))}
           {!models && !problem && <p className="m-0 px-3 py-2 text-muted">Listing the models…</p>}

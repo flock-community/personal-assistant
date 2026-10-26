@@ -38,3 +38,18 @@ test("choosing the current model closes the list and switches nothing", async ({
   await expect(panel.getByRole("group", { name: "Model" })).toBeHidden();
   expect(await (await page.request.get("/models")).json()).toMatchObject({ current: QWEN });
 });
+
+test("a switch the model server refuses keeps the list open and says why", async ({ page }) => {
+  await page.route("**/models/current", (route) =>
+    route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "model-fixed" }) }),
+  );
+  await page.goto("/");
+  const panel = page.getByRole("navigation", { name: "Sessions" });
+  await panel.getByRole("button", { name: /^Model:/ }).click();
+  const list = panel.getByRole("group", { name: "Model" });
+  await list.getByRole("button", { name: GEMMA }).click();
+
+  await expect(list.getByRole("alert")).toContainText("serves only the model it started with");
+  await expect(list.getByRole("button", { name: GEMMA })).toBeFocused();
+  await expect(panel.getByRole("button", { name: /^Model:/ })).toHaveText(`Model: ${QWEN}`);
+});
