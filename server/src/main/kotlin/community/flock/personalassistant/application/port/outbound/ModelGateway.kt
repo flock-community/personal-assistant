@@ -28,7 +28,28 @@ interface ModelGateway {
 
     /** Embeds the text Recall searches with (ADR 0017). */
     fun embedQuery(query: String): FloatArray
+
+    /** The chat models the model server serves, and the one the calls above use (ADR 0024). Throws [ModelsUnavailable]. */
+    fun models(): ServedModels
+
+    /** Makes the calls above use [name], from the next call on and until the backend restarts (ADR 0024). Throws [ModelsUnavailable]. */
+    fun switchModel(name: String): ModelSwitch
 }
+
+/** [current] is null while the model server serves no chat model. The embedding model is never in [available]. */
+data class ServedModels(val current: String?, val available: List<String>)
+
+sealed interface ModelSwitch {
+    data class Switched(val models: ServedModels) : ModelSwitch
+
+    data class NotServed(val models: ServedModels) : ModelSwitch
+
+    /** The model server serves only the model it started with (llama.cpp, ADR 0005). */
+    data object Fixed : ModelSwitch
+}
+
+/** The model server did not list its models. */
+class ModelsUnavailable(cause: Throwable) : RuntimeException(cause)
 
 /** A streamed reply, with the token counts the model reported, when it reported them. */
 data class StreamedReply(val text: String, val promptTokens: Int?, val completionTokens: Int?)

@@ -11,6 +11,7 @@ import { client as wirespecClient } from "../generated/client";
 import type {
   AssistantMessage,
   Message as WireMessage,
+  ModelList as WireModelList,
   Session as WireSession,
   SessionSummary as WireSessionSummary,
   UserMessage,
@@ -20,6 +21,7 @@ import {
   Unreachable,
   type AuditPage,
   type Batch,
+  type ModelList,
   type Receipt,
   type SessionId,
   type SessionSummary,
@@ -72,6 +74,10 @@ function toSessionSummary(session: WireSessionSummary): SessionSummary {
 
 function toSessionView(session: WireSession): SessionView {
   return { ...toSessionSummary(session), messages: session.messages.map(toMessage) };
+}
+
+function toModelList(list: WireModelList): ModelList {
+  return { current: list.current ?? undefined, available: list.available };
 }
 
 function toUserMessage(message: Batch["messages"][number]): UserMessage {
@@ -170,6 +176,18 @@ export function httpTransport(): Transport {
       const [index, ...rest] = (await answered(() => api.GetAudit())).body.pages;
       if (!index) throw new Error("The Audit Export has no index page");
       return [index, ...rest];
+    },
+
+    async listModels(): Promise<ModelList> {
+      const response = await answered(() => api.ListModels());
+      if (response.status === 200) return toModelList(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async switchModel(name: string): Promise<ModelList> {
+      const response = await answered(() => api.SwitchModel({ body: { name } }));
+      if (response.status === 200) return toModelList(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
   };
 }

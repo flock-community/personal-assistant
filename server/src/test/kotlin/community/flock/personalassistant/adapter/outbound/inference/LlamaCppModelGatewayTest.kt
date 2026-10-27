@@ -5,6 +5,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelSwitch
+import community.flock.personalassistant.application.port.outbound.ServedModels
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.MessageId
@@ -96,10 +98,24 @@ class LlamaCppModelGatewayTest : FunSpec() {
             input shouldStartWith "Instruct: "
             input shouldEndWith "\nQuery:How do I get to work?"
         }
+
+        test("the model llama-server started with is the one model listed, and the current one") {
+            val gateway = context.getBean(ModelGateway::class.java)
+
+            gateway.models() shouldBe ServedModels(SERVED_MODEL, listOf(SERVED_MODEL))
+        }
+
+        test("llama-server cannot switch: another model is Fixed, the current one is a switch to itself") {
+            val gateway = context.getBean(ModelGateway::class.java)
+
+            gateway.switchModel("Qwen3.8-27B-Q4_K_M") shouldBe ModelSwitch.Fixed
+            gateway.switchModel(SERVED_MODEL) shouldBe ModelSwitch.Switched(ServedModels(SERVED_MODEL, listOf(SERVED_MODEL)))
+        }
     }
 
     companion object {
         const val STUB_REPLY = "stub reply"
+        private const val SERVED_MODEL = "gemma-4-26b-a4b-it-Q4_K_M"
         private val requests = CopyOnWriteArrayList<JsonNode>()
         private val embeddingRequests = CopyOnWriteArrayList<JsonNode>()
         private val llamaServer =
@@ -109,6 +125,12 @@ class LlamaCppModelGatewayTest : FunSpec() {
                     val reply =
                         """{"choices":[{"message":{"role":"assistant","content":"$STUB_REPLY"}}],"timings":{"cache_n":3400,"prompt_n":12,"prompt_ms":85.5}}"""
                             .toByteArray()
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, reply.size.toLong())
+                    exchange.responseBody.use { it.write(reply) }
+                }
+                createContext("/v1/models") { exchange ->
+                    val reply = """{"object":"list","data":[{"id":"$SERVED_MODEL","object":"model","owned_by":"llamacpp"}]}""".toByteArray()
                     exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.sendResponseHeaders(200, reply.size.toLong())
                     exchange.responseBody.use { it.write(reply) }

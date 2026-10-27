@@ -2,6 +2,8 @@ package community.flock.personalassistant.eval
 
 import community.flock.personalassistant.Application
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelSwitch
+import community.flock.personalassistant.application.port.outbound.ServedModels
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.service.ConsolidationService
 import community.flock.personalassistant.application.service.ReplyService
@@ -124,6 +126,10 @@ class PrefixReuse : FunSpec() {
         override fun embedStatements(statements: List<String>): List<FloatArray> = throw UnsupportedOperationException("no embedding model")
 
         override fun embedQuery(query: String): FloatArray = throw UnsupportedOperationException("no embedding model")
+
+        override fun models(): ServedModels = throw UnsupportedOperationException("no model server")
+
+        override fun switchModel(name: String): ModelSwitch = throw UnsupportedOperationException("no model server")
     }
 
     /** The prefix reuse of each turn of the earlier and the later Session of the [case], on an empty store. */

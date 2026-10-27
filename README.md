@@ -50,7 +50,7 @@ Weights live in `~/models`, shared across projects rather than per-repo — over
 
 The question `make serve` asks is about what to *download*: it lists what is already on disk alongside what can be fetched, asks once, and remembers the answer in `.model`. `make forget-model` clears it, `make models` shows the same list without serving, and `make help` lists the rest.
 
-On the Mac, oMLX serves **every** model in that directory and the backend names the one in `.model` per request.
+On the Mac, oMLX serves **every** model in that directory and the backend names the one in `.model` per request. The Model control in the Sessions panel lists them and switches the model the backend names, until the backend restarts ([ADR-0024](docs/adr/0024-the-user-switches-the-chat-model-among-the-models-the-model-server-serves.md)).
 
 On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pacman` and `pipx`. It then builds `llama-server` from a pinned llama.cpp release tag into `vendor/`. `llama-server` serves only the model in `.model`.
 
@@ -62,7 +62,7 @@ Run each command in its own terminal, after `make serve`:
 
 ```
 cd server && ./gradlew bootRun    # backend on :8080, talks to oMLX (Mac) or llama-server (Linux)
-cd client && npm run dev          # client on :5173, proxies /messages, /sessions, /audit and /notebook to :8080
+cd client && npm run dev          # client on :5173, proxies /messages, /sessions, /audit, /notebook and /models to :8080
 ```
 
 To give the assistant your calendar, set `CALENDAR_ICS_URL` before `./gradlew bootRun` to the calendar's secret address: in Google Calendar, Settings, your calendar, "Secret address in iCal format". Anyone with that address reads the whole calendar, so keep it out of committed files. The backend reads it at most once every 5 minutes and shows the model the next 7 days on every turn ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)). Without it, the calendar is off.
@@ -74,7 +74,7 @@ To give the assistant your calendar, set `CALENDAR_ICS_URL` before `./gradlew bo
 The installed app needs HTTPS. Serve the build on the tailnet with a MagicDNS certificate:
 
 ```
-cd client && npm run build && npm run preview   # build on :4173, proxies /messages, /sessions, /audit and /notebook to :8080
+cd client && npm run build && npm run preview   # build on :4173, proxies /messages, /sessions, /audit, /notebook and /models to :8080
 tailscale serve --bg 4173                        # https://<machine>.<tailnet>.ts.net
 ```
 
