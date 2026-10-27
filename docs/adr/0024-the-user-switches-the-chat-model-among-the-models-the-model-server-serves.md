@@ -47,3 +47,7 @@ Then the backend uses the model in `.model` again.
 - A reply that is in progress during a switch finishes on the old model. Its Extraction can run on the new one.
 - We open this decision again when a model outside the Custody Boundary becomes a choice (Delegated Capability), or
   when llama-server runs in router mode and serves more than one model.
+
+## Amendment: the extraction evaluation (ADR 0027)
+
+The extraction evaluation is `make eval-extraction` from the repository root.

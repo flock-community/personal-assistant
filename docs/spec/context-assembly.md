@@ -195,7 +195,7 @@ window. An exact counter for each engine can replace it without changing the ass
 
 ## Configuration
 
-Window, reply reserve, caps (the Backstory cap is `context.backstory`, the calendar block cap `context.calendar`), minimum turns, drop block, part 5 floor, chunk size and the cap on a stored Connector result (`context.connector-result`) are `context.*` values in
-`application.yml`. The location in the System Framing and the time zone of the time line are `place.location` and
+Window, reply reserve, caps (the Backstory cap is `context.backstory`, the calendar block cap `context.calendar`), minimum turns, drop block, part 5 floor, chunk size and the cap on a stored Connector result (`context.connector-result`) are `[context]` values in
+the backend's configuration (`config.example.toml`). The location in the System Framing and the time zone of the time line are `place.location` and
 `place.zone` (ADR 0018). The backend refuses to start when part 7's limit is not positive or a chunk does not fit in
 it.

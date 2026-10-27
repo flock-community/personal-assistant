@@ -1,0 +1,150 @@
+use std::collections::HashMap;
+use std::net::IpAddr;
+
+use pa_app::config::{Config, Environment};
+
+struct Vars(HashMap<&'static str, &'static str>);
+
+impl Environment for Vars {
+    fn var(&self, name: &str) -> Option<String> {
+        self.0.get(name).map(|v| v.to_string())
+    }
+}
+
+fn none() -> Vars {
+    Vars(HashMap::new())
+}
+
+const EXAMPLE: &str = include_str!("../../../config.example.toml");
+
+fn is_loopback(url: &str) -> bool {
+    let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', ':']).next()).unwrap_or_default();
+    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+#[test]
+fn the_example_file_is_the_defaults() {
+    assert_eq!(Config::parse(EXAMPLE).unwrap(), Config::default());
+}
+
+#[test]
+fn the_backend_listens_on_loopback_by_default() {
+    assert!(Config::default().server.host.is_loopback());
+}
+
+#[test]
+fn every_model_base_url_of_the_defaults_points_at_this_machine() {
+    let config = Config::default();
+    assert!(is_loopback(&config.inference.base_url));
+    assert!(is_loopback(&config.inference.embedding_base_url));
+    assert!(!is_loopback("http://gpu_box:8000"));
+}
+
+#[test]
+fn the_environment_overrides_the_file_and_carries_the_api_key() {
+    let vars = Vars(HashMap::from([
+        ("PA_PORT", "9000"),
+        ("PA_DB_PATH", "/tmp/x.db"),
+        ("PA_ENGINE", "omlx"),
+        ("PA_MODEL_URL", "http://127.0.0.1:9100"),
+        ("PA_MODEL", "Qwen3.8-27B-4bit"),
+        ("PA_EMBEDDING_MODEL", "Qwen3-Embedding-0.6B-8bit"),
+        ("OMLX_API_KEY", "s3cret"),
+    ]));
+    let mut config = Config::default();
+    let loaded = {
+        let path = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(path.path(), "[server]\nport = 8081\n").unwrap();
+        let mut vars = Vars(vars.0.clone());
+        vars.0.insert("PA_CONFIG", Box::leak(path.path().display().to_string().into_boxed_str()));
+        Config::load(&vars).unwrap()
+    };
+    config.server.port = 9000;
+    config.database.path = "/tmp/x.db".into();
+    config.inference.engine = "omlx".into();
+    config.inference.base_url = "http://127.0.0.1:9100".into();
+    config.inference.model = Some("Qwen3.8-27B-4bit".into());
+    config.inference.embedding_model = Some("Qwen3-Embedding-0.6B-8bit".into());
+
+    assert_eq!(loaded, config);
+    let server = loaded.model_server(&vars).unwrap();
+    assert_eq!(server.api_key.as_deref(), Some("s3cret"));
+}
+
+#[test]
+fn an_unknown_engine_a_bad_zone_or_a_budget_without_room_stops_the_start() {
+    let mut config = Config::default();
+    config.inference.engine = "gpt".into();
+    assert!(config.model_server(&none()).is_err());
+
+    let mut config = Config::default();
+    config.place.zone = "Europe/Atlantis".into();
+    assert!(config.settings().is_err());
+
+    let mut config = Config::default();
+    config.context.window = 1_000;
+    assert!(config.settings().is_err());
+
+    assert!(Config::parse("[server]\nprot = 1\n").is_err());
+    assert!(Config::default().settings().is_ok());
+}
+
+#[test]
+fn the_notebook_folder_comes_from_the_file_or_notebook_path_with_home_expanded_and_blank_is_off() {
+    assert_eq!(Config::default().notebook_folder(&none()), None);
+    let vars = Vars(HashMap::from([("NOTEBOOK_PATH", "~/vault"), ("HOME", "/home/me")]));
+    let config = Config::load(&vars).unwrap();
+    assert_eq!(config.notebook_folder(&vars), Some("/home/me/vault".into()));
+    let file = Config::parse("[notebook]\npath = \"/srv/vault\"\n").unwrap();
+    assert_eq!(file.notebook_folder(&none()), Some("/srv/vault".into()));
+}
+
+#[test]
+fn the_calendar_address_comes_from_the_environment_only() {
+    assert!(Config::parse("[calendar]\nics_url = \"https://x\"\n").is_err());
+    let vars = Vars(HashMap::from([("CALENDAR_ICS_URL", "https://calendar.example.com/secret.ics")]));
+    let config = Config::load(&vars).unwrap();
+    assert_eq!(config.calendar.ics_url, "https://calendar.example.com/secret.ics");
+    assert_eq!(config.settings().unwrap().calendar_days, 7);
+}
+
+#[test]
+fn the_gmail_connector_is_off_by_default_and_once_on_needs_its_program_and_every_credential() {
+    assert_eq!(Config::default().gmail_environment(&none()).unwrap(), None);
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let program = dir.path().join("connector-gmail");
+    let mut config = Config::default();
+    config.connectors.gmail.enabled = true;
+    config.connectors.gmail.command = Some(program.clone());
+    assert!(config.gmail_environment(&none()).unwrap_err().to_string().contains("not installed"));
+
+    std::fs::write(&program, "").unwrap();
+    let partial = Vars(HashMap::from([("GMAIL_CLIENT_ID", "id")]));
+    let missing = config.gmail_environment(&partial).unwrap_err().to_string();
+    assert!(missing.contains("GMAIL_CLIENT_SECRET") && missing.contains("GMAIL_REFRESH_TOKEN"));
+
+    let full = Vars(HashMap::from([
+        ("GMAIL_CLIENT_ID", "id"),
+        ("GMAIL_CLIENT_SECRET", "secret"),
+        ("GMAIL_REFRESH_TOKEN", "token"),
+        ("LLAMA_API_KEY", "not for the connector"),
+        ("JAVA_HOME", "/opt/jdk"),
+    ]));
+    let variables = config.gmail_environment(&full).unwrap().unwrap();
+    assert_eq!(variables["GMAIL_REFRESH_TOKEN"], "token");
+    assert_eq!(variables["PATH"], "/usr/bin:/bin");
+    assert!(!variables.contains_key("LLAMA_API_KEY"));
+    assert!(!variables.contains_key("JAVA_HOME"));
+}
+
+#[test]
+fn the_gmail_connector_program_is_by_default_the_one_the_workspace_builds_next_to_the_backend() {
+    let here = std::env::current_exe().unwrap();
+
+    let program = Config::default().connectors.gmail.program();
+
+    assert_eq!(program, here.parent().unwrap().join("connector-gmail"));
+    let configured = Config::parse("[connectors.gmail]\ncommand = \"/opt/connector-gmail\"\n").unwrap();
+    assert_eq!(configured.connectors.gmail.program(), std::path::PathBuf::from("/opt/connector-gmail"));
+}

@@ -14,9 +14,9 @@
 
 ## Decision
 
-A second client lives in `tui/`: a Rust crate on ratatui, crossterm, tokio, reqwest and tokio-tungstenite. It uses the
-endpoints of `session.ws` and the reply stream, and nothing else. The backend does not change for it. Its wire types are
-written by hand in `tui/src/api.rs`.
+A second client lives in `crates/tui/`: a Rust crate on ratatui, crossterm, tokio, reqwest and tokio-tungstenite. It
+uses the endpoints of `session.ws` and the reply stream, and nothing else. The backend does not change for it. Its wire
+types are written by hand in `crates/tui/src/api.rs`.
 
 ## Why
 
@@ -36,10 +36,16 @@ written by hand in `tui/src/api.rs`.
 - **Throwaway:** the terminal client, the same as the PWA in ADR 0009. **Foundation:** nothing new.
 - **No Capture Buffer.** A Message that the backend does not acknowledge goes back into the prompt. It is not stored on
   the device. The terminal client is for the desk, where the backend is reachable.
-- **Hand-written types.** A change to `session.ws` needs the same change in `tui/src/api.rs`. Its tests parse the wire
-  shapes and catch a field that is renamed in one place.
+- **Hand-written types.** A change to `session.ws` needs the same change in `crates/tui/src/api.rs`. Its tests parse
+  the wire shapes and catch a field that is renamed in one place.
 - **Live text needs `ws://`.** The client opens the reply stream only for an `http://` backend URL. Behind `tailscale
   serve` (`https://`), replies arrive by the poll, without live text or meters.
 - **The terminal holds Personal Data on screen and in its scrollback** until the user closes it. This is the same
   exposure as a browser tab.
 - The repository now has a third toolchain: Rust beside the JDK and Node. `make tui` builds and runs the client.
+
+## Amendment: the backend is Rust too (ADR 0027)
+
+The contract is `contract/session.ws`. The backend is now a Rust workspace as well, at the repository root. The
+terminal client is a member of that workspace (`crates/tui`) and still writes the wire types out by hand: it does not
+depend on the backend crates, so the two can change apart.

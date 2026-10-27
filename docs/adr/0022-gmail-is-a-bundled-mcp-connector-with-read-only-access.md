@@ -89,3 +89,12 @@ the controls (threat model, Connector provider row).
 
 Existing users must run `make gmail-consent` again and replace `GMAIL_REFRESH_TOKEN` in `.env`. A refresh token granted
 for `gmail.readonly` does not allow the label calls: Gmail answers them with HTTP 403.
+
+## Amendment: the Connector is a Rust program (ADR 0027)
+
+The Connector is the `connector-gmail` binary of the Rust workspace (`crates/connector-gmail`), with the same four
+tools, the same allow-list and the same two hosts. `cargo build` puts it next to the backend binary, where the backend
+looks for it unless `connectors.gmail.command` names another program. The one-time consent is the `gmail-consent`
+binary (`make gmail-consent`). The setting that turns the Connector on is `connectors.gmail.enabled` in `config.toml`
+or `PA_GMAIL_ENABLED`; it stays false by default. The child process gets the three credentials, the two optional base
+URLs and a minimal `PATH`. It no longer gets a `JAVA_HOME`.

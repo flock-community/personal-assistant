@@ -1,0 +1,197 @@
+//! Gmail REST v1. GET: users.messages.list, users.messages.get and users.labels.list. POST: users.messages.modify,
+//! only to apply or remove labels that exist. Nothing else is called.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::http::HttpTransport;
+use crate::message_text::{self, take};
+use crate::token::AccessTokenSource;
+use crate::{Failure, invalid};
+
+pub const MAX_BODY_CHARS: usize = 30_000;
+pub const MAX_LABEL_NAMES: usize = 5;
+
+/// The system labels modify_labels may change. INBOX, TRASH, SPAM, SENT and DRAFT are left out, so this tool cannot
+/// archive or delete.
+pub const ALLOWED_SYSTEM_LABELS: [&str; 3] = ["STARRED", "IMPORTANT", "UNREAD"];
+
+static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_-]{1,64}$").expect("a valid pattern"));
+
+#[derive(Debug, Serialize)]
+pub struct MessageSummary {
+    pub id: String,
+    pub from: String,
+    pub subject: String,
+    pub date: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MessageDetail {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub date: String,
+    pub body: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Label {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LabelChange {
+    pub id: String,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+pub struct GmailApi {
+    base_url: String,
+    tokens: AccessTokenSource,
+    http: HttpTransport,
+}
+
+impl GmailApi {
+    pub fn new(base_url: &str, tokens: AccessTokenSource, http: HttpTransport) -> Self {
+        Self { base_url: base_url.trim_end_matches('/').to_string(), tokens, http }
+    }
+
+    /// Listed ids that are not message ids are skipped.
+    pub async fn search(&self, query: &str, max_results: u32) -> Result<Vec<MessageSummary>, Failure> {
+        let query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+        let listing =
+            self.get_json(&format!("/gmail/v1/users/me/messages?q={query}&maxResults={max_results}")).await?;
+        let mut hits = Vec::new();
+        for entry in listing.get("messages").and_then(Value::as_array).into_iter().flatten() {
+            let id = entry.get("id").and_then(Value::as_str).ok_or(Failure::Unusable)?;
+            if !ID.is_match(id) {
+                continue;
+            }
+            let message = self
+                .get_json(&format!(
+                    "/gmail/v1/users/me/messages/{id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date"
+                ))
+                .await?;
+            let payload = message.get("payload").cloned().unwrap_or(Value::Null);
+            hits.push(MessageSummary {
+                id: id.to_string(),
+                from: message_text::header(&payload, "From"),
+                subject: message_text::header(&payload, "Subject"),
+                date: message_text::header(&payload, "Date"),
+                snippet: message.get("snippet").and_then(Value::as_str).unwrap_or_default().to_string(),
+            });
+        }
+        Ok(hits)
+    }
+
+    /// The body is cut at [`MAX_BODY_CHARS`] characters, and `truncated` says so.
+    pub async fn get(&self, id: &str) -> Result<MessageDetail, Failure> {
+        if !ID.is_match(id) {
+            return Err(invalid("id is not a Gmail message id"));
+        }
+        let message = self.get_json(&format!("/gmail/v1/users/me/messages/{id}?format=full")).await?;
+        let payload = message.get("payload").cloned().unwrap_or(Value::Null);
+        let body = message_text::body(&payload)?;
+        let kept = take(&body, MAX_BODY_CHARS);
+        Ok(MessageDetail {
+            id: id.to_string(),
+            from: message_text::header(&payload, "From"),
+            to: message_text::header(&payload, "To"),
+            subject: message_text::header(&payload, "Subject"),
+            date: message_text::header(&payload, "Date"),
+            truncated: kept.len() < body.len(),
+            body: kept.to_string(),
+        })
+    }
+
+    /// A label that does not say it is a user label is listed as a system label, which modify_labels refuses.
+    pub async fn list_labels(&self) -> Result<Vec<Label>, Failure> {
+        let listing = self.get_json("/gmail/v1/users/me/labels").await?;
+        listing
+            .get("labels")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|label| {
+                let text = |key: &str| label.get(key).and_then(Value::as_str).map(str::to_string);
+                Ok(Label {
+                    id: text("id").ok_or(Failure::Unusable)?,
+                    name: text("name").ok_or(Failure::Unusable)?,
+                    kind: text("type").unwrap_or_else(|| "system".into()),
+                })
+            })
+            .collect()
+    }
+
+    /// Names are resolved to ids first, and every check is made before the one POST is sent.
+    pub async fn modify_labels(
+        &self,
+        message_id: &str,
+        add: &[String],
+        remove: &[String],
+    ) -> Result<LabelChange, Failure> {
+        if !ID.is_match(message_id) {
+            return Err(invalid("message_id is not a Gmail message id"));
+        }
+        if add.len() > MAX_LABEL_NAMES || remove.len() > MAX_LABEL_NAMES {
+            return Err(invalid(format!("add and remove take at most {MAX_LABEL_NAMES} label names each")));
+        }
+        if add.is_empty() && remove.is_empty() {
+            return Err(invalid("add or remove must name at least one label"));
+        }
+        let known: HashMap<String, Label> =
+            self.list_labels().await?.into_iter().map(|label| (label.name.clone(), label)).collect();
+        let resolve = |names: &[String]| -> Result<Vec<Label>, Failure> {
+            let mut resolved: Vec<Label> = Vec::new();
+            for name in names {
+                if resolved.iter().any(|label| &label.name == name) {
+                    continue;
+                }
+                let label =
+                    known.get(name).ok_or_else(|| invalid("a label name is not an existing label"))?;
+                if label.kind != "user" && !ALLOWED_SYSTEM_LABELS.contains(&label.name.as_str()) {
+                    return Err(invalid("a label name is a system label this tool does not change"));
+                }
+                resolved.push(label.clone());
+            }
+            Ok(resolved)
+        };
+        let adding = resolve(add)?;
+        let removing = resolve(remove)?;
+        if adding.iter().any(|a| removing.iter().any(|r| r.id == a.id)) {
+            return Err(invalid("a label is both added and removed"));
+        }
+        let ids = |labels: &[Label]| labels.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+        let body = json!({ "addLabelIds": ids(&adding), "removeLabelIds": ids(&removing) }).to_string();
+        let token = self.tokens.current().await?;
+        let url = format!("{}/gmail/v1/users/me/messages/{message_id}/modify", self.base_url);
+        let response = self.http.post_json(&url, &token, body).await?;
+        if response.status != 200 {
+            return Err(Failure::Gmail(response.status));
+        }
+        let names = |labels: Vec<Label>| labels.into_iter().map(|l| l.name).collect();
+        Ok(LabelChange { id: message_id.to_string(), added: names(adding), removed: names(removing) })
+    }
+
+    async fn get_json(&self, path: &str) -> Result<Value, Failure> {
+        let token = self.tokens.current().await?;
+        let response = self.http.get(&format!("{}{path}", self.base_url), &token).await?;
+        if response.status != 200 {
+            return Err(Failure::Gmail(response.status));
+        }
+        serde_json::from_str::<Value>(&response.body).ok().filter(Value::is_object).ok_or(Failure::Unusable)
+    }
+}
