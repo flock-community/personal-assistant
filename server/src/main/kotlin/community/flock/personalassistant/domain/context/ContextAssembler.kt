@@ -14,7 +14,10 @@ fun interface TokenCounter {
     fun count(text: String): Int
 }
 
-/** Context Assembly budgets in tokens (docs/spec/context-assembly.md). Parts 1 to 4 and 6 have fixed caps; part 5 gets what the window has left. */
+/**
+ * Context Assembly budgets in tokens (docs/spec/context-assembly.md). Parts 1 to 4 and 6 have fixed caps; part 5 gets
+ * what the window has left. [calendar] caps the calendar block in the first current Message (ADR 0023), 0 when it is off.
+ */
 data class Budget(
     val window: Int,
     val reply: Int,
@@ -30,13 +33,14 @@ data class Budget(
     val chunk: Int,
     /** The most tokens of a Connector result that is stored with the Session (ADR 0021). */
     val connectorResult: Int,
+    val calendar: Int = 0,
 ) {
     init {
         require(part7Limit > 0) { "The context window leaves no room for the current Message" }
         require(chunk <= part7Limit) { "A chunk of $chunk tokens does not fit part 7's limit of $part7Limit" }
     }
 
-    private val fixed get() = reply + framing + preferences + backstory + thread + recalled + sessionState
+    private val fixed get() = reply + framing + preferences + backstory + thread + recalled + sessionState + calendar
 
     val part7Limit get() = window - fixed - part5Floor
 
@@ -91,6 +95,7 @@ object ContextAssembler {
         tokens: TokenCounter,
         time: String?,
         readBack: List<String> = emptyList(),
+        calendar: String? = null,
     ): Context {
         require(tokens.count(framing) <= budget.framing) { "System Framing is over its cap of ${budget.framing} tokens" }
 
@@ -106,9 +111,9 @@ object ContextAssembler {
         val matchingThreads = render(threads, budget.thread, tokens)
         val recalledFacts = section(RECALLED, recalled.map(::record), budget.recalled, tokens)
         val state = sessionState?.let { render(it, readBack, budget.sessionState, tokens) }
-        // The time line, parts 3 and 4, and part 6 lead the first current Message, after the cached prefix
-        // (ADR 0018, ADR 0012 amendment PER-74).
-        val first = part7.first().let { it.copy(text = listOfNotNull(time, matchingThreads, recalledFacts, state, it.text).joinToString("\n\n")) }
+        // The time line, the calendar block, parts 3 and 4, and part 6 lead the first current Message, after the cached
+        // prefix (ADR 0018, ADR 0023, ADR 0012 amendment PER-74).
+        val first = part7.first().let { it.copy(text = listOfNotNull(time, calendar, matchingThreads, recalledFacts, state, it.text).joinToString("\n\n")) }
 
         return Context(system, part5 + first + part7.drop(1))
     }

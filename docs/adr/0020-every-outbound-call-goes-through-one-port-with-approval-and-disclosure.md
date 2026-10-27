@@ -85,3 +85,10 @@ Why: a stored result in part 5 can carry an injected instruction into later turn
 
 Accepted cost: a reply from the model can quote injected text. That text stays in the context after the mail itself
 left the window. This rule does not cover it.
+
+## Amendment: the calendar (ADR 0023)
+
+ADR 0023 reads the user's calendar with one fixed GET of its secret ICS address, before the port exists. The request
+carries nothing from the conversation. Configuring the address is the user's standing Approval, and no Disclosure is
+written per fetch, because nothing the user said is sent. The egress test allows the calendar adapter to reach the
+host of that address only, over HTTPS.

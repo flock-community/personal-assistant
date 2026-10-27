@@ -1,7 +1,9 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelSwitch
 import community.flock.personalassistant.application.port.outbound.ModelTurn
+import community.flock.personalassistant.application.port.outbound.ServedModels
 import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.domain.connector.ModelTool
 import community.flock.personalassistant.domain.connector.ToolExchange
@@ -53,6 +55,11 @@ class LlamaCppModelGateway(
     override fun embedStatements(statements: List<String>): List<FloatArray> = embeddingClient.embeddings(null, statements)
 
     override fun embedQuery(query: String): FloatArray = embeddingClient.embeddings(null, listOf(recallQueryInput(query))).single()
+
+    // The chat server lists only the model it started with; the embedding model is on the other server.
+    override fun models(): ServedModels = restClient.modelIds().let { ServedModels(it.firstOrNull(), it) }
+
+    override fun switchModel(name: String): ModelSwitch = models().let { if (name == it.current) ModelSwitch.Switched(it) else ModelSwitch.Fixed }
 
     // Threat model, logging requirement 1: counts and timings only.
     // A streamed reply carries the same timings in its last event.

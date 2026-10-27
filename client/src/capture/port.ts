@@ -75,6 +75,13 @@ export interface AuditPage {
   markdown: string;
 }
 
+/** The chat models the model server serves, and the one the assistant uses now (ADR 0024). */
+export interface ModelList {
+  /** Absent while the model server serves none. */
+  current?: string;
+  available: string[];
+}
+
 /** The meters of one reply (docs/spec/streaming.md). */
 export interface ReplyStats {
   /** The model input: the backend's estimate until the model reports its own count at "done". */
@@ -193,4 +200,7 @@ export interface Transport {
   listDisclosures(): Promise<Disclosure[]>;
   /** The user erases a Disclosure. The Connector still holds what it received. */
   eraseDisclosure(id: string): Promise<void>;
+  listModels(): Promise<ModelList>;
+  /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
+  switchModel(name: string): Promise<ModelList>;
 }

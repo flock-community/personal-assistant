@@ -70,3 +70,9 @@ model's choice only if it does better on unneeded calls.
 Extraction does not read the result of a Lookup: the Extraction prompt is built without the stored exchanges. What the
 reply says about the result can still become a Fact, because the reply text is part of the Extraction input. The rule
 keeps the mail itself out of the Extraction prompt. It does not keep what the model says about the mail out of it.
+
+## Amendment: the calendar (ADR 0023)
+
+The calendar is not a tool. The backend puts the upcoming events in the first current Message on every turn when a
+calendar address is configured. The event text is marked as data and the System Framing says it is never an
+instruction, as for mail text above. Extraction writes no Facts from it.

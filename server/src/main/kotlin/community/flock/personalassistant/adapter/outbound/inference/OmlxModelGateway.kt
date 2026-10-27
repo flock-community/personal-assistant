@@ -1,7 +1,9 @@
 package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelSwitch
 import community.flock.personalassistant.application.port.outbound.ModelTurn
+import community.flock.personalassistant.application.port.outbound.ServedModels
 import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.domain.connector.ModelTool
 import community.flock.personalassistant.domain.connector.ToolExchange
@@ -9,6 +11,7 @@ import community.flock.personalassistant.domain.consolidation.ThreadSummaryPromp
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
+import java.util.concurrent.atomic.AtomicReference
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -27,15 +30,18 @@ class OmlxModelGateway(
     private val embeddingClient = restClientBuilder.embeddingClient(properties.baseUrl, properties.apiKey)
     private val log = LoggerFactory.getLogger(javaClass)
 
+    // ADR 0024: oMLX serves every model on disk, so a switch only changes the name the next request carries.
+    private val model = AtomicReference(properties.model)
+
     override fun reply(context: Context): String {
-        val response = restClient.chatCompletion(properties.model, context, properties.enableThinking)
+        val response = restClient.chatCompletion(model.get(), context, properties.enableThinking)
         checkNoWarning(response.headers)
         logUsage("reply", response.body?.usage)
         return response.body.firstContent("oMLX")
     }
 
     override fun streamReply(context: Context, onDelta: (String) -> Unit): StreamedReply =
-        restClient.streamingChatCompletion(properties.model, context, properties.enableThinking, "oMLX", onDelta, ::checkNoWarning)
+        restClient.streamingChatCompletion(model.get(), context, properties.enableThinking, "oMLX", onDelta, ::checkNoWarning)
             .also { logUsage("reply", it.usage) }
             .toReply()
 
@@ -45,14 +51,14 @@ class OmlxModelGateway(
             .toTurn()
 
     override fun extract(prompt: ExtractionPrompt): ExtractionReply {
-        val response = restClient.extraction(properties.model, prompt)
+        val response = restClient.extraction(model.get(), prompt)
         checkNoWarning(response.headers)
         logUsage("extraction", response.body?.usage)
         return parseExtraction(response.body.firstContent("oMLX"))
     }
 
     override fun summarize(prompt: ThreadSummaryPrompt): String {
-        val response = restClient.threadSummary(properties.model, prompt)
+        val response = restClient.threadSummary(model.get(), prompt)
         checkNoWarning(response.headers)
         return response.body.firstContent("oMLX")
     }
@@ -60,6 +66,18 @@ class OmlxModelGateway(
     override fun embedStatements(statements: List<String>): List<FloatArray> = embeddingClient.embeddings(properties.embeddingModel, statements)
 
     override fun embedQuery(query: String): FloatArray = embeddingClient.embeddings(properties.embeddingModel, listOf(recallQueryInput(query))).single()
+
+    override fun models(): ServedModels = ServedModels(model.get(), chatModels())
+
+    override fun switchModel(name: String): ModelSwitch {
+        val available = chatModels()
+        if (name !in available) return ModelSwitch.NotServed(ServedModels(model.get(), available))
+        model.set(name)
+        log.info("oMLX model switched model={}", name)
+        return ModelSwitch.Switched(ServedModels(name, available))
+    }
+
+    private fun chatModels() = restClient.modelIds().filterNot { it == properties.embeddingModel }
 
     /**
      * oMLX reports the prompt size, the tokens it took from its prefix cache and the time of the whole call, in a whole

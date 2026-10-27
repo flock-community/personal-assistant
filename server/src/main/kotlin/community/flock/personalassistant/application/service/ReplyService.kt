@@ -1,18 +1,20 @@
 package community.flock.personalassistant.application.service
 
 import community.flock.personalassistant.application.port.outbound.ApprovalStore
+import community.flock.personalassistant.application.port.outbound.Calendar
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.ModelTurn
 import community.flock.personalassistant.application.port.outbound.PendingExtraction
-import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.application.port.outbound.ReplyStats
 import community.flock.personalassistant.application.port.outbound.ReplyStreams
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.SessionStateStore
+import community.flock.personalassistant.application.port.outbound.StreamedReply
 import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.port.outbound.ThreadSummaryStore
 import community.flock.personalassistant.application.port.outbound.UnparseableExtraction
+import community.flock.personalassistant.domain.calendar.CalendarBlock
 import community.flock.personalassistant.domain.connector.ApprovalId
 import community.flock.personalassistant.domain.connector.ApprovalStatus
 import community.flock.personalassistant.domain.connector.ConnectorContent
@@ -23,8 +25,8 @@ import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.context.ContextAssembler
 import community.flock.personalassistant.domain.context.MatchingThreads
 import community.flock.personalassistant.domain.context.OnboardingLength
-import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.context.Place
+import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.context.SystemFraming
 import community.flock.personalassistant.domain.context.TokenCounter
 import community.flock.personalassistant.domain.extraction.ChunkPosition
@@ -50,6 +52,12 @@ import community.flock.personalassistant.domain.model.UserMessage
 import community.flock.personalassistant.domain.recall.fuse
 import community.flock.personalassistant.domain.recall.recallQueries
 import jakarta.annotation.PreDestroy
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.context.event.ApplicationReadyEvent
@@ -59,12 +67,6 @@ import org.springframework.core.NestedExceptionUtils
 import org.springframework.core.env.Environment
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
-import java.time.Clock
-import java.time.Duration
-import java.time.Instant
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 
 /**
  * How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), the
@@ -92,13 +94,16 @@ class ReplyService(
     private val streams: ReplyStreams,
     private val outbound: OutboundPort,
     private val approvals: ApprovalStore,
+    private val calendar: Calendar,
     private val tokens: TokenCounter,
     private val clock: Clock,
     private val transactions: TransactionTemplate,
     environment: Environment,
 ) : SmartInitializingSingleton {
     private val log = LoggerFactory.getLogger(javaClass)
-    private val budget = Binder.get(environment).bind("context", Budget::class.java).get()
+    // An unconfigured calendar leaves its cap to part 5.
+    private val budget = Binder.get(environment).bind("context", Budget::class.java).get().let { if (calendar.enabled) it else it.copy(calendar = 0) }
+    private val calendarDays: Int = environment.getProperty("calendar.days", Int::class.javaObjectType, 7)
     private val onboardingLength = Binder.get(environment).bind("onboarding", OnboardingLength::class.java).get()
     private val place = Binder.get(environment).bind("place", Place::class.java).get()
     private val recallSettings = Binder.get(environment).bind("context.recall", RecallSettings::class.java).get()
@@ -201,7 +206,8 @@ class ReplyService(
         val lexicon = session.threadId?.let(facts::findCurrentTerms).orEmpty()
         val shown = ContextAssembler.shownInPart2(preferences, backstory, budget, tokens) + lexicon
         val recalled = if (parts.recalled) recall(verbatimTurns, batch, shown) else emptyList()
-        val context = assemble(session, history, state, readBack, batch, preferences, backstory, lexicon, recalled, clock.instant())
+        val now = clock.instant()
+        val context = assemble(session, history, state, readBack, batch, preferences, backstory, lexicon, recalled, now, calendarBlock(now))
         // Threat model, logging requirement 1: identifiers, counts and timings only. Never text.
         log.debug(
             "contacting model session={} answers={} turns={} recalled={} systemTokens={} droppedTurns={}",
@@ -332,7 +338,8 @@ class ReplyService(
      * Runs the Extraction of the reply on the conversation the reply had. Context Assembly is pure (ADR 0012), so the
      * stored Messages and the Facts the reply recalled give the same prompt, apart from Facts erased or changed since.
      * Parts 2 and 3 hold the Preferences and Lexicon current now, and part 6 the session state stored now and the Read-back
-     * Statements current now. A long input continues after the chunks whose Extraction ran.
+     * Statements current now. The calendar block is left out: it was not stored, and Extraction writes nothing from it
+     * (ADR 0023). A long input continues after the chunks whose Extraction ran.
      */
     private fun runPendingExtraction(pending: PendingExtraction) {
         val (sessionId, replyId, chunksDone) = pending
@@ -365,6 +372,7 @@ class ReplyService(
         lexicon: List<Fact>,
         recalled: List<Fact>,
         now: Instant,
+        calendar: String? = null,
     ): Context {
         val threads = matchingThreads(session.threadId, lexicon, recalled)
         val capCuts = ContextAssembler.capCuts(preferences, backstory, threads, recalled, state, readBack, budget, tokens)
@@ -393,8 +401,13 @@ class ReplyService(
             tokens = tokens,
             time = SystemFraming.timeLine(now, place),
             readBack = readBack,
+            calendar = calendar,
         )
     }
+
+    /** The calendar block after the time line (ADR 0023), or null when no calendar is configured. */
+    private fun calendarBlock(now: Instant): String? =
+        if (!calendar.enabled) null else CalendarBlock.render(calendar.upcoming(now, calendarDays), calendarDays, place.zoneId, budget.calendar, tokens)
 
     /**
      * The Extraction turns after the reply (ADR 0015): one for the batch, or one for each chunk of a long input, in

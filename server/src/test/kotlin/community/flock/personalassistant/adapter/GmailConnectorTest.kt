@@ -113,8 +113,10 @@ class GmailConnectorTest : FunSpec() {
                 try {
                     val connector = GmailConnector(process)
                     connector.call("search_messages", """{"query":"invoice"}""") shouldContain "INV-0001"
+                    // The JDK cuts a command line at 4096 bytes, which under a long checkout path ends inside the classpath.
                     ProcessHandle.current().children().forEach { child ->
-                        if (child.info().command().orElse("").contains("connector-gmail") || child.info().commandLine().orElse("").contains("connector.gmail")) child.destroyForcibly()
+                        val line = child.info().commandLine().orElse("")
+                        if (child.info().command().orElse("").contains("connector-gmail") || line.contains("connector.gmail") || line.contains("connector-gmail")) child.destroyForcibly()
                     }
                     Thread.sleep(500)
 

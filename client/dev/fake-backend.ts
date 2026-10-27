@@ -11,6 +11,8 @@ import type {
   StandingApproval,
   AuditPage,
   Message,
+  ModelChoice,
+  ModelList,
   OpenSessionRequest,
   Problem,
   Session,
@@ -47,6 +49,7 @@ export interface Store {
   standing: StandingApproval[];
   disclosures: Disclosure[];
   nextApprovalSeq: number;
+  models: ModelList;
 }
 
 export interface ApprovalTemplate {
@@ -75,12 +78,15 @@ export function createStore(): Store {
     standing: [],
     disclosures: [],
     nextApprovalSeq: 1,
+    models: { current: "Qwen3.8-27B-4bit", available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"] },
   };
 }
 
 type PostMessagesResult =
   | { status: 200; body: SendMessagesReceipt }
   | { status: 400; body: Problem };
+
+type SwitchModelResult = { status: 200; body: ModelList } | { status: 400; body: Problem };
 
 type GetSessionResult = { status: 200; body: Session } | { status: 404; body: Problem };
 
@@ -319,6 +325,13 @@ function requestApproval(store: Store, sessionId: string, answers: string[], tem
   log({ event: "approval-requested", sessionId });
 }
 
+/** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0024). */
+export function switchModel(store: Store, body: ModelChoice): SwitchModelResult {
+  if (!store.models.available.includes(body.name)) return { status: 400, body: problem("model-not-served") };
+  store.models = { ...store.models, current: body.name };
+  return { status: 200, body: store.models };
+}
+
 /** One AssistantMessage per session per batch, answering every message just accepted. */
 function scheduleReply(store: Store, sessionId: string, answers: string[]): void {
   setTimeout(() => {
@@ -390,6 +403,12 @@ export function fakeBackend(): Plugin {
     const session = openSession(store, body.onboarding);
     sendJson(res, 200, session);
     log({ method: "POST", path: "/sessions", status: 200, count: session.messages.length, durationMs: Date.now() - start });
+  }
+
+  async function handleSwitchModel(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const result = switchModel(store, JSON.parse(await readBody(req)) as ModelChoice);
+    sendJson(res, result.status, result.body);
+    log({ method: "PUT", path: "/models/current", status: result.status });
   }
 
   function handleGetSession(res: ServerResponse, sessionId: string): void {
@@ -485,7 +504,8 @@ export function fakeBackend(): Plugin {
         const isNotebookRoute = url === "/notebook";
         const isAuditRoute = url === "/audit";
         const isSessionsRoute = url === "/sessions";
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute) {
+        const isModelsRoute = url === "/models" || url === "/models/current";
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute) {
           next();
           return;
         }
@@ -522,6 +542,15 @@ export function fakeBackend(): Plugin {
         if (method === "GET" && isAuditRoute) {
           sendJson(res, 200, { pages: auditPages(store) });
           log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "GET" && url === "/models") {
+          sendJson(res, 200, store.models);
+          log({ method, path: url, status: 200, count: store.models.available.length });
+          return;
+        }
+        if (method === "PUT" && url === "/models/current") {
+          void handleSwitchModel(req, res);
           return;
         }
         const sessionId = sessionMatch?.[1];

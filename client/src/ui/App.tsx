@@ -10,6 +10,7 @@ import {
   type ApprovalId,
   type AuditPage,
   type Disclosure,
+  type ModelList,
   type ReplyStats,
   type SessionId,
   type SessionSummary,
@@ -117,6 +118,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
+  const [models, setModels] = useState<ModelList | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
@@ -605,6 +607,19 @@ export function App() {
     }
   }
 
+  async function listModels() {
+    setModels(await transportRef.current.listModels());
+  }
+
+  async function switchModel(name: string) {
+    setModels(await transportRef.current.switchModel(name));
+  }
+
+  // The model switcher shows the current model before it is opened; a backend that does not answer leaves it unknown.
+  useEffect(() => {
+    listModels().catch(() => undefined);
+  }, []);
+
   // Dev-only, no UI: produces a long enough session for the stage to
   // overflow, so e2e/ can check scrolling without typing dozens of real
   // captures. Exposed as window.__seedLongSession in dev builds only.
@@ -688,6 +703,9 @@ export function App() {
       pendingCount={pendingCount}
       theme={theme}
       onThemeChange={setTheme}
+      models={models}
+      onListModels={listModels}
+      onSwitchModel={switchModel}
       onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
       onToggleNotebook={() => void onToggleNotebook()}
       notebookOpen={notebook !== undefined}

@@ -69,12 +69,21 @@ class ContextAssemblerTest : FunSpec({
         sessionState: SessionState? = null,
         budget: Budget = budget(),
         time: String? = null,
-    ) = ContextAssembler.assemble(framing, preferences, backstory, threads, recalled, history, sessionState, current, budget, chars, time)
+        calendar: String? = null,
+    ) = ContextAssembler.assemble(framing, preferences, backstory, threads, recalled, history, sessionState, current, budget, chars, time, calendar = calendar)
 
     context("the budget") {
         test("a chunk larger than part 7's limit is a configuration error") {
             // Part 7 limit: 200 - 130 - 10 = 60.
             shouldThrow<IllegalArgumentException> { budget(window = 200, chunk = 61) }
+        }
+
+        test("the calendar cap comes out of part 5, like the other caps (ADR 0023)") {
+            val history = turns(6)
+
+            // Part 5 budget: 220 - 130 - 3 = 87 holds all six turns (60). A calendar cap of 30 leaves 57: four, from a block start.
+            assemble(history = history, budget = budget(window = 220, dropBlock = 2)).messages.size shouldBe 7
+            assemble(history = history, budget = budget(window = 220, dropBlock = 2).copy(calendar = 30)).messages.size shouldBe 5
         }
 
         test("a window without room for part 7 is a configuration error") {
@@ -429,6 +438,19 @@ class ContextAssemblerTest : FunSpec({
 
             assemble(sessionState = state, budget = budget().copy(sessionState = 200)).messages.single().text shouldBe
                 "Session state:\nConstraints the user took back. Name each one in your reply, so the user can correct it:\n- no cars\n\nnow"
+        }
+
+        test("the calendar block follows the time line and leads part 3 (ADR 0023)") {
+            val context =
+                assemble(
+                    threads = MatchingThreads(thread("Move"), emptyList(), emptyList()),
+                    time = "Current time: 16:40",
+                    calendar = "Calendar, next 7 days: nothing planned.",
+                    budget = budget().copy(thread = 100),
+                )
+
+            context.messages.single().text shouldBe
+                "Current time: 16:40\n\nCalendar, next 7 days: nothing planned.\n\nThe thread of this conversation:\n- Move\n\nnow"
         }
 
         test("the time line comes first, then the session state, then the first current message") {

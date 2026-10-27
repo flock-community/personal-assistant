@@ -44,6 +44,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     // ADR 0022: the Gmail Connector is a child process the backend speaks MCP to. The client only, not the umbrella SDK.
     implementation("io.modelcontextprotocol:kotlin-sdk-client:0.15.0")
+    implementation("org.mnode.ical4j:ical4j:4.2.5")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")

@@ -11,6 +11,7 @@ import { client as wirespecClient } from "../generated/client";
 import type {
   AssistantMessage,
   Message as WireMessage,
+  ModelList as WireModelList,
   Session as WireSession,
   SessionSummary as WireSessionSummary,
   UserMessage,
@@ -26,6 +27,7 @@ import {
   type AuditPage,
   type Batch,
   type Disclosure,
+  type ModelList,
   type StandingApproval,
   type Receipt,
   type SessionId,
@@ -79,6 +81,10 @@ function toSessionSummary(session: WireSessionSummary): SessionSummary {
 
 function toSessionView(session: WireSession): SessionView {
   return { ...toSessionSummary(session), messages: session.messages.map(toMessage) };
+}
+
+function toModelList(list: WireModelList): ModelList {
+  return { current: list.current ?? undefined, available: list.available };
 }
 
 function toUserMessage(message: Batch["messages"][number]): UserMessage {
@@ -210,6 +216,18 @@ export function httpTransport(): Transport {
     async eraseDisclosure(id: string): Promise<void> {
       const response = await answered(() => api.EraseDisclosure({ id }));
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listModels(): Promise<ModelList> {
+      const response = await answered(() => api.ListModels());
+      if (response.status === 200) return toModelList(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async switchModel(name: string): Promise<ModelList> {
+      const response = await answered(() => api.SwitchModel({ body: { name } }));
+      if (response.status === 200) return toModelList(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
   };
 }

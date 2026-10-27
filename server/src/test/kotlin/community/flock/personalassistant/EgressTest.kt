@@ -1,5 +1,6 @@
 package community.flock.personalassistant
 
+import com.sun.net.httpserver.HttpServer
 import com.tngtech.archunit.core.domain.JavaAccess.Predicates.target
 import com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo
 import com.tngtech.archunit.core.domain.properties.HasName.Predicates.name
@@ -7,6 +8,8 @@ import com.tngtech.archunit.core.domain.properties.HasOwner.Predicates.With.owne
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
+import community.flock.personalassistant.adapter.outbound.calendar.IcsCalendar
+import community.flock.personalassistant.adapter.outbound.calendar.httpGet
 import community.flock.personalassistant.application.port.outbound.Connector
 import community.flock.personalassistant.application.service.OutboundPort
 import io.kotest.assertions.throwables.shouldThrow
@@ -17,18 +20,21 @@ import org.springframework.boot.env.YamlPropertySourceLoader
 import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.io.ClassPathResource
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.ZoneId
 
 // ADR 0002: all model traffic goes through the ModelGateway adapters, and in v0 they only talk to this machine.
 // ADR 0020: every other call that leaves the machine goes through the OutboundPort to a Connector adapter. Only the
 // inference adapters and the connector adapters may reach the network or start a process.
+// ADR 0023: the calendar adapter is the one exception. It reaches only the host of the configured address, over HTTPS.
 // Not covered: downloads in make targets (models, sqlite-vec), libraries that open their own connections, and a base URL
 // overridden by a system property or environment variable at start-up.
 class EgressTest : FunSpec() {
     init {
-        test("only the inference and connector adapters use an HTTP client, a socket or a process") {
+        test("only the inference, connector and calendar adapters use an HTTP client, a socket or a process") {
             val classes =
                 ClassFileImporter()
                     .withImportOption(ImportOption.DoNotIncludeTests())
@@ -39,6 +45,7 @@ class EgressTest : FunSpec() {
                 .resideOutsideOfPackages(
                     "community.flock.personalassistant.adapter.outbound.inference..",
                     "community.flock.personalassistant.adapter.outbound.connector..",
+                    "community.flock.personalassistant.adapter.outbound.calendar..",
                 ).should()
                 .dependOnClassesThat()
                 .resideInAnyPackage(
@@ -146,6 +153,27 @@ class EgressTest : FunSpec() {
 
             baseUrls.shouldNotBeEmpty()
             baseUrls.filterValues { !isLoopback(it) } shouldBe emptyMap()
+        }
+
+        test("the calendar address in application.yml comes from the environment, so no address is committed") {
+            applicationYml()["calendar.ics-url"] shouldBe "\${CALENDAR_ICS_URL:}"
+        }
+
+        test("the calendar adapter refuses an address that is not https, and does not follow a redirect off its host") {
+            shouldThrow<IllegalArgumentException> { IcsCalendar("http://calendar.example.com/basic.ics", ZoneId.of("UTC"), { "" }) }
+
+            val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+            server.createContext("/") { exchange ->
+                exchange.responseHeaders.add("Location", "https://elsewhere.example.com/")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+            }
+            server.start()
+            try {
+                shouldThrow<IllegalStateException> { httpGet()(URI("http://127.0.0.1:${server.address.port}/basic.ics")) }
+            } finally {
+                server.stop(0)
+            }
         }
     }
 

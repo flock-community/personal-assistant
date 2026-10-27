@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, closeSession, createStore, getSession, listSessions, openSession, pendingApprovals, postMessages } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, closeSession, createStore, getSession, listSessions, openSession, pendingApprovals, postMessages, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -160,5 +160,18 @@ describe("approvals", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("switching the model", () => {
+  it("switches to a served model and refuses one it does not serve", () => {
+    const store = createStore();
+
+    expect(switchModel(store, { name: "gemma-4-26b-a4b-it-4bit" })).toEqual({
+      status: 200,
+      body: { current: "gemma-4-26b-a4b-it-4bit", available: store.models.available },
+    });
+    expect(switchModel(store, { name: "nope" })).toEqual({ status: 400, body: { code: "model-not-served", description: undefined } });
+    expect(store.models.current).toBe("gemma-4-26b-a4b-it-4bit");
   });
 });

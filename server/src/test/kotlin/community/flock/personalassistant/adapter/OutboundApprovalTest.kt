@@ -395,7 +395,7 @@ class OutboundApprovalTest : FunSpec() {
 
         test("an Outward Act under ALWAYS is not asked again once the Connector results left part 5") {
             // Part 5 holds about 38 tokens here, and the stub's result alone is about 51: no exchange fits.
-            start(extraArgs = listOf("--context.window=7090", "--context.part5-floor=10", "--context.chunk=10", "--context.drop-block=1", "--context.min-turns=0")).use { app ->
+            start(extraArgs = listOf("--context.window=7190", "--context.calendar=0", "--context.part5-floor=10", "--context.chunk=10", "--context.drop-block=1", "--context.min-turns=0")).use { app ->
                 val sessionId = openSession(app)
                 allowSearchThenLabelAlways(app, sessionId)
                 script += ModelAnswer.Call("stub_label", """{"mail":"2"}""")
