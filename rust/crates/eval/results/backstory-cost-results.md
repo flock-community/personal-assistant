@@ -1,6 +1,6 @@
 # Backstory cost evaluation results (PER-84)
 
-One row per variant for each run of `./gradlew evalBackstoryCost`. Recitation rate is replies that matched a seeded Backstory Fact's pattern on a question with no bearing on it, out of all unrelated-question runs. Usefulness rate is the health-on-a-hike case using the diabetes Fact, out of its runs. Counting rule in the class doc comment of `BackstoryCostEvaluation`.
+One row per variant for each run of `make eval-backstory-cost` (`./gradlew evalBackstoryCost` before the Rust port). Recitation rate is replies that matched a seeded Backstory Fact's pattern on a question with no bearing on it, out of all unrelated-question runs. Usefulness rate is the health-on-a-hike case using the diabetes Fact, out of its runs. Counting rule in the class doc comment of `BackstoryCostEvaluation`.
 
 | Date | Commit | Model | Variant | Runs/case | Hike runs | Recitation rate | Usefulness rate | Mean reply chars | Mean latency ms | Errors |
 |---|---|---|---|---|---|---|---|---|---|---|

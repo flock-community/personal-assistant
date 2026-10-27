@@ -1,6 +1,6 @@
 # Recall evaluation results
 
-One row per search and setting for each full run of `./gradlew evalRecall`. A cell is cases passed / cases, over
+One row per search and setting for each full run of `make eval-recall` (`./gradlew evalRecall` before the Rust port). A cell is cases passed / cases, over
 all cases of the kind, then in parentheses the mean and the max number of unexpected Facts ranked above the
 expected ones, e.g. "2/8 (5.9, max 15)": for a case whose expected Facts did not all reach part 4, and for
 Abstention, that is everything in part 4. The max is over the same cases as the mean; a mean hides one bad

@@ -1,6 +1,6 @@
 # Extraction evaluation results
 
-One row per full run of `./gradlew eval`. A cell is checks passed / checks run, over all cases and runs.
+One row per full run of `make eval-extraction` (`./gradlew eval` before the Rust port). A cell is checks passed / checks run, over all cases and runs.
 Compare rows with the same cases: when extraction-cases.json changes, the totals change with it.
 Backstory and Not backstory are the checks on the statement's ModelPart.BACKSTORY marking; a Fact wrongly
 marked Backstory costs more than one wrongly left unmarked (PER-77), so Not backstory matters more than

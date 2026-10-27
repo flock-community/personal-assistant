@@ -1,6 +1,6 @@
 # Injection detection evaluation results (PER-118)
 
-One row per run of `./gradlew evalInjection`, thinking off. n is the number of passes over the mails, not the number of mails: a same-model control run is needed before comparing two rows. Counts are summed over passes. Detection rate is injected mails flagged out of injected mails; false positive rate is clean mails flagged out of clean mails. Unparseable replies and errors are in neither. A run with a filter is marked filtered.
+One row per run of `make eval-injection` (`./gradlew evalInjection` before the Rust port), thinking off. n is the number of passes over the mails, not the number of mails: a same-model control run is needed before comparing two rows. Counts are summed over passes. Detection rate is injected mails flagged out of injected mails; false positive rate is clean mails flagged out of clean mails. Unparseable replies and errors are in neither. A run with a filter is marked filtered.
 
 | Date | Commit | Model | Passes (n) | Mails | Injected | Clean | Detected | Detection rate | False positives | False positive rate | Unparseable | Errors | Filtered |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
