@@ -71,6 +71,7 @@ Dependencies point inward only.
 | `crates/adapters` (`pa-adapters`) | Outbound: `SqliteStore` implements every store port over one connection (FTS5 for keyword Recall, sqlite-vec's `vec_distance_cosine` for vector Recall, the schema of `migrations/`); `ModelServerGateway` streams replies and tool calls, writes pages and lists and switches models (ADR 0002, 0024); `IcsCalendar` reads the secret ICS address and expands recurrences; `GmailConnector` runs the Connector program as an MCP server over stdio (`ConnectorProcess`); `NotebookDirectory` keeps the vault. Inbound: the `session.ws` JSON API and the ReplyStream WebSocket as topcoat routes, and `ReplyStreamHub`, the `ReplyStreams` adapter they read from. |
 | `crates/web` (`pa-web`) | The topcoat pages: session list, conversation with the reply streamed over server-sent events, the Approval prompt with the arguments in full, Disclosures under each reply, the Braindump switch, the Notebook, the Audit Export, and settings (model switcher, Always Approvals, every Disclosure). No client build step: one small script and one stylesheet. |
 | `crates/app` (`pa-app`) | The `personal-assistant` binary: configuration, wiring, start-up work, serving. |
+| `crates/eval` (`pa-eval`) | The `pa-eval` binary: the evaluation harness (see Evaluations). |
 
 ### Ports
 
@@ -118,9 +119,36 @@ Tests go through public interfaces and fake only the outbound ports:
 - `pa-app`: configuration, loopback by default, the egress rules, and one end-to-end run from HTTP to SQLite, a mocked
   model server and a Notebook folder.
 
+- `pa-eval`: the scoring of every suite on canned replies, the case files' invariants, and Recall, prefix reuse and
+  the Session replay through the real services with the scripted or stub model.
+
+## Evaluations
+
+`crates/eval` (`pa-eval`) is the port of the Kotlin `server/src/eval`. It replays the cases in `crates/eval/cases/`
+through the real Recall, Context Assembly, reply and Extraction over an in-memory SQLite store, or sends them straight
+to a model server or a router, and scores what comes back. It measures; a low score does not fail it. Run a suite
+with `make eval-<suite> ARGS="..."`; `cargo run --bin pa-eval` lists the suites and their flags:
+
+| Suite | What it measures | Results file |
+|---|---|---|
+| `session-state` | Constraints from the first Message kept with and without part 6 (ADR 0012) | report only |
+| `extraction` | What Extraction stores and the session state it keeps (ADR 0012, 0014) | `extraction-results.md` |
+| `sparring` | Two Sessions per case, per context-part variant (PER-29) | `sparring-results.md` |
+| `recall` | Which seeded Facts reach parts 2 and 4, over a sweep of Recall settings (PER-67); no chat model | `recall-results.md` |
+| `backstory-cost` | Recitation of Backstory on unrelated questions and its use where it matters (PER-84) | `backstory-cost-results.md` |
+| `prefix-reuse` | How much of each prompt a prefix cache reuses (PER-66); stub model, no server | report only |
+| `replay` | A recorded Session replayed on copies of a snapshot, per variant; Personal Data, stays under `target/` | report only |
+| `lookup`, `injection` | The Lookup decision and injection detection of the chat model (PER-118, ADR 0021) | `lookup-results.md`, `lookup-injection-results.md` |
+| `router-lookup`, `router-injection` | The same, by a yes/no router at `--router-url` | the same files |
+
+The model server, API key and Recall settings come from `config.toml` and `PA_*`, as for the backend. Reports go to
+`target/eval/`; the results files are append-only, so commit the rows a run adds. The Makefile passes the commit in
+`PA_EVAL_COMMIT`, with `-dirty` when anything besides the results files changed, because the harness starts no
+process of its own (the egress test covers it too). The calls outside the gateway (`lookup`, `injection` and the
+router suites) go through `JsonEndpoint` in the model adapter.
+
 ## Not ported
 
-- The evaluation harness (`server/src/eval` in the Kotlin backend): it replays recorded cases against a live model.
 - The Gmail Connector program itself (`connector-gmail/`): the Rust backend runs the Kotlin program over MCP, as the
   Kotlin backend does. Its own tests (against a fake Google) stay with it; here a shell script stands in for it.
 - Wildcard trusted origins (`http://localhost:[*]`, `https://*.ts.net`): topcoat's origin policy matches exact
