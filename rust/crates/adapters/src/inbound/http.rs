@@ -8,14 +8,16 @@ use pa_application::port::inbound::{AnswerOutcome, SendOutcome};
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
 use pa_domain::model::{ApprovalId, DisclosureId, SessionId};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
 use topcoat::context::{Cx, app_context};
 use topcoat::router::content::Json;
 use topcoat::router::content::websocket::{Message as Frame, WebSocketUpgrade};
+use topcoat::router::request::{Bytes, FromRequest};
 use topcoat::router::response::Response;
-use topcoat::router::{RouterBuilder, StatusCode, path_param, route};
+use topcoat::router::{Body, RouterBuilder, StatusCode, path_param, route};
 
 use super::Inbound;
 use dto::{ApprovalAnswerDto, ModelChoiceDto, OpenSessionRequest, SendMessagesDto};
@@ -47,6 +49,17 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
 
 type JsonResponse = (StatusCode, Json<Value>);
 
+/// A JSON request body whatever its `Content-Type`. The React client posts with fetch's default `text/plain`, which
+/// the Kotlin backend accepted; a page of another origin is refused by `TrustedOrigins`, not by the media type.
+struct JsonBody<T>(T);
+
+impl<T: DeserializeOwned> FromRequest for JsonBody<T> {
+    async fn from_request(cx: &Cx, body: Body) -> Result<Self> {
+        let bytes = Bytes::from_request(cx, body).await?;
+        Json::from_bytes(&bytes).map(|Json(value)| Self(value))
+    }
+}
+
 fn ok(value: Value) -> JsonResponse {
     (StatusCode::OK, Json(value))
 }
@@ -65,7 +78,7 @@ fn session_id(cx: &Cx) -> SessionId {
 
 /// The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011).
 #[route(POST "/messages")]
-async fn post_messages(cx: &Cx, Json(body): Json<SendMessagesDto>) -> Result<JsonResponse> {
+async fn post_messages(cx: &Cx, JsonBody(body): JsonBody<SendMessagesDto>) -> Result<JsonResponse> {
     let command = match body.into_command() {
         Ok(command) => command,
         Err((code, description)) => return Ok(problem(StatusCode::BAD_REQUEST, code, Some(description))),
@@ -86,7 +99,7 @@ async fn post_messages(cx: &Cx, Json(body): Json<SendMessagesDto>) -> Result<Jso
 
 /// The user opens a Session (ADR 0011); `onboarding` asks for the Onboarding Session.
 #[route(POST "/sessions")]
-async fn open_session(cx: &Cx, Json(body): Json<OpenSessionRequest>) -> Result<JsonResponse> {
+async fn open_session(cx: &Cx, JsonBody(body): JsonBody<OpenSessionRequest>) -> Result<JsonResponse> {
     Ok(ok(dto::session(&inbound(cx).sessions.open(body.onboarding).await?)))
 }
 
@@ -185,7 +198,7 @@ async fn list_models(cx: &Cx) -> Result<JsonResponse> {
 }
 
 #[route(PUT "/models/current")]
-async fn switch_model(cx: &Cx, Json(body): Json<ModelChoiceDto>) -> Result<JsonResponse> {
+async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Result<JsonResponse> {
     Ok(match inbound(cx).models.switch(&body.name).await {
         Ok(ModelSwitch::Switched(models)) => ok(dto::model_list(&models)),
         Ok(ModelSwitch::NotServed(_)) => problem(
@@ -204,7 +217,7 @@ async fn switch_model(cx: &Cx, Json(body): Json<ModelChoiceDto>) -> Result<JsonR
 
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.
 #[route(POST "/approvals/{id}/answer")]
-async fn answer_approval(cx: &Cx, Json(body): Json<ApprovalAnswerDto>) -> Result<JsonResponse> {
+async fn answer_approval(cx: &Cx, JsonBody(body): JsonBody<ApprovalAnswerDto>) -> Result<JsonResponse> {
     let not_found = || problem(StatusCode::NOT_FOUND, "approval-not-found", None);
     let Some(id) = uuid_param(cx).map(ApprovalId) else { return Ok(not_found()) };
     let Some(choice) = ApprovalChoice::parse(&body.choice) else {

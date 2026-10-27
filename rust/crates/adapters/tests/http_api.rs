@@ -127,6 +127,21 @@ async fn an_onboarding_session_opens_with_the_opening_message_and_a_closed_sessi
 }
 
 #[tokio::test]
+async fn a_body_posted_as_text_plain_is_read_as_json_like_the_react_client_sends_it() {
+    let api = api();
+    let request = topcoat::router::request::Request::builder()
+        .method("POST")
+        .uri("/sessions")
+        .header("content-type", "text/plain;charset=UTF-8")
+        .body(Body::from(json!({ "onboarding": false }).to_string()))
+        .unwrap();
+
+    let response = api.router.handle(request).await;
+
+    assert_eq!(response.status().as_u16(), 200);
+}
+
+#[tokio::test]
 async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wire_types() {
     let api = api();
     let (_, receipt) = api.send(None, "hi").await;
