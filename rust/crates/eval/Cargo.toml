@@ -25,6 +25,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 pa-application = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true
