@@ -2,6 +2,9 @@ package community.flock.personalassistant.domain
 
 import community.flock.personalassistant.domain.audit.AuditExport
 import community.flock.personalassistant.domain.audit.AuditPage
+import community.flock.personalassistant.domain.connector.ApprovalChoice
+import community.flock.personalassistant.domain.connector.ApprovalId
+import community.flock.personalassistant.domain.connector.Disclosure
 import community.flock.personalassistant.domain.context.SessionState
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.Fact
@@ -19,7 +22,10 @@ import community.flock.personalassistant.domain.model.UserMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import java.time.Instant
 import java.util.UUID
@@ -230,5 +236,21 @@ class AuditExportTest : FunSpec({
             - 2026-09-16 08:00 – current · asserted · My sister lives in Utrecht. · [[Session 2026-09-16 aaaa#User · 11111111]] · No thread
 
             """.trimIndent()
+    }
+
+    test("every Disclosure renders under the reply it was made for and on a Disclosures page, and a Session without one has none") {
+        val disclosure =
+            Disclosure(
+                uuid("d15c0000"), first.id, closeReply.id, "mail", "search", """{"query":"visa"}""", ApprovalId(uuid("a0a00000")), ApprovalChoice.ONCE, at(16, 1),
+            )
+
+        val pages = AuditExport.render(listOf(first, second), listOf(marchFact, aprilFact), mapOf(move.id to move), emptyMap(), disclosures = listOf(disclosure))
+
+        pages.page("Session 2026-09-16 aaaa").markdown shouldContain
+            "Sent out:\n\n- 2026-09-16 08:01 · mail search · {\"query\":\"visa\"} · once · [[Session 2026-09-16 aaaa#Assistant · 22222222]]\n"
+        pages.page("Session 2026-09-23 bbbb").markdown shouldNotContain "Sent out"
+        pages.page("Disclosures").markdown shouldContain """{"query":"visa"}"""
+        pages.page("Index").markdown shouldContain "## Disclosures (1)\n\n- [[Disclosures]]"
+        render().map { it.title } shouldNotContain "Disclosures"
     }
 })

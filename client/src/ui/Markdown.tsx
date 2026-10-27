@@ -8,8 +8,10 @@ import remarkGfm from "remark-gfm";
  */
 const components: Components = {
   a: ({ node: _, ...props }) => (
-    <a className="break-words text-accent underline" target="_blank" rel="noopener noreferrer" {...props} />
+    <a className="break-words text-accent underline" {...props} target="_blank" rel="noopener noreferrer" />
   ),
+  // An image is fetched on render, and the address carries whatever the model put in it (ADR 0020). Only its text stays.
+  img: ({ node: _, alt }) => <span className="text-muted">{alt ? `[image: ${alt}]` : "[image]"}</span>,
   ul: ({ node: _, ...props }) => <ul className="list-disc space-y-1 pl-5" {...props} />,
   ol: ({ node: _, ...props }) => <ol className="list-decimal space-y-1 pl-5" {...props} />,
   h1: ({ node: _, ...props }) => <h1 className="text-xl font-bold" {...props} />,

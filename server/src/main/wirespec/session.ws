@@ -161,12 +161,53 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
 
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next
    piece of the reply, to append. DONE: the stored reply, whole, which GetSession returns from now on. FAILED: the reply
-   failed before it was stored, and what was streamed of it is void. answers names the user messages the reply answers. */
+   failed before it was stored, and what was streamed of it is void. answers names the user messages the reply answers.
+   APPROVAL_NEEDED: the model asked for a call that leaves the machine and the turn ended without a reply (ADR 0020);
+   what was streamed of the turn is void, and approval holds the request to show in full. The user answers it with
+   AnswerApproval; the reply then streams as usual. */
 enum ReplyEventKind {
   SNAPSHOT,
   DELTA,
   DONE,
-  FAILED
+  FAILED,
+  APPROVAL_NEEDED
+}
+
+/* Approvals (ADR 0020). A Connector tool is either a Lookup or an Outward Act. The choices a tool offers are declared in
+   code; DENY is always offered. */
+type ApprovalId = String
+
+enum ApprovalChoice {
+  ONCE,
+  SESSION,
+  ALWAYS,
+  DENY
+}
+
+enum ToolKind {
+  LOOKUP,
+  OUTWARD_ACT
+}
+
+enum ApprovalStatus {
+  PENDING,
+  ALLOWED,
+  DENIED,
+  WITHDRAWN
+}
+
+/* What the user is asked to approve. arguments is the exact JSON the Connector receives, keys sorted, to be shown in
+   full, never shortened. The backend binds the Approval to the Session, connector, tool and a hash of these arguments;
+   it never reads this copy back as authority. */
+type ApprovalRequest {
+  approvalId: ApprovalId,
+  sessionId: SessionId,
+  connector: String,
+  tool: String,
+  kind: ToolKind,
+  arguments: String,
+  offered: ApprovalChoice[],
+  requestedAt: Instant
 }
 
 /* The meters (tok/s and the context bar). promptTokens is the model input: the server's estimate until the model
@@ -184,9 +225,83 @@ type ReplyEvent {
   sessionId: SessionId,
   answers: MessageId[],
   text: String,
-  stats: ReplyStats
+  stats: ReplyStats,
+  approval: ApprovalRequest?
 }
 
 /* Pushed over a WebSocket at /sessions/{id}/stream. Channels carry no path in Wirespec, so the socket is hand-rolled on
    both sides; the message type is this one. The stream is a view: the stored reply stays the one GetSession returns. */
 channel ReplyStream -> ReplyEvent
+
+/* The user's answer to an ApprovalRequest. reason is only kept with DENY and goes to the model with the refusal. */
+type ApprovalAnswer {
+  choice: ApprovalChoice,
+  reason: String?
+}
+
+/* The recorded answer. choice is absent for WITHDRAWN: a new Message from the user withdrew the request. */
+type ApprovalDecision {
+  approvalId: ApprovalId,
+  status: ApprovalStatus,
+  choice: ApprovalChoice?,
+  reason: String?
+}
+
+/* Only the first answer counts. 400 approval-choice-not-offered: the tool does not offer that choice. 409: the request
+   was answered or withdrawn already; the body is the recorded decision, to show instead of the second answer. The
+   reply to an ALLOWED or DENIED answer is not in this response: it streams over the ReplyStream and is stored. */
+endpoint AnswerApproval POST ApprovalAnswer /approvals/{id: ApprovalId}/answer -> {
+  200 -> ApprovalDecision
+  400 -> Problem
+  404 -> Problem
+  409 -> ApprovalDecision
+}
+
+/* Requests waiting for an answer, oldest first, for a device that missed the APPROVAL_NEEDED event. They never expire. */
+endpoint ListPendingApprovals GET /approvals/pending -> {
+  200 -> ApprovalRequest[]
+}
+
+/* An ALWAYS Approval: keyed by connector and tool, not by arguments. */
+type StandingApproval {
+  standingId: ApprovalId,
+  connector: String,
+  tool: String,
+  grantedAt: Instant
+}
+
+endpoint ListStandingApprovals GET /approvals/standing -> {
+  200 -> StandingApproval[]
+}
+
+/* A revoke applies to the next call. */
+endpoint RevokeStandingApproval DELETE /approvals/standing/{id: ApprovalId} -> {
+  200 -> StandingApproval
+  404 -> Problem
+}
+
+/* One thing that left the machine (ADR 0020): the exact arguments sent, written before the call. replyId is the reply
+   the call was made for; it can be absent from the Session when the turn did not end in a reply. approvalId names the
+   answer or standing Approval the call went out under, and choice what it allowed. Personal Data. */
+type Disclosure {
+  disclosureId: String,
+  sessionId: SessionId,
+  replyId: MessageId,
+  connector: String,
+  tool: String,
+  arguments: String,
+  approvalId: ApprovalId,
+  choice: ApprovalChoice,
+  disclosedAt: Instant
+}
+
+/* Every Disclosure, newest first. */
+endpoint ListDisclosures GET /disclosures -> {
+  200 -> Disclosure[]
+}
+
+/* The user erases a Disclosure. Erasing a Fact does not reach it, because the Connector still holds what it received. */
+endpoint EraseDisclosure DELETE /disclosures/{id: String} -> {
+  200 -> Disclosure
+  404 -> Problem
+}

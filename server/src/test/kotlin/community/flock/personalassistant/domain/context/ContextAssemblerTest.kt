@@ -1,6 +1,9 @@
 package community.flock.personalassistant.domain.context
 
+import community.flock.personalassistant.domain.connector.ToolCall
+import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Message
@@ -35,6 +38,7 @@ class ContextAssemblerTest : FunSpec({
             dropBlock = dropBlock,
             part5Floor = part5Floor,
             chunk = chunk,
+            connectorResult = 1_500,
         )
 
     val at = Instant.parse("2026-09-24T10:00:00Z")
@@ -45,6 +49,11 @@ class ContextAssemblerTest : FunSpec({
 
     fun fact(statement: String, day: String = "2026-08-14", provenance: Provenance = Provenance.ASSERTED) =
         Fact(FactId.mint(), statement, Subject.User, provenance, Instant.parse("${day}T09:00:00Z"), null, null, MessageId.mint(), null)
+
+    fun exchange(result: String = "r".repeat(10), connectorContent: Boolean = true) =
+        ConnectorExchangeMessage(MessageId.mint(), at, ToolExchange(ToolCall("call_1", "gmail_search_messages", "{}"), result, connectorContent))
+
+    fun reply(text: String = "a".repeat(10)) = AssistantMessage(MessageId.mint(), at, text, emptyList())
 
     // Ten characters each: "m0        ", "m1        ", ...
     fun turns(count: Int): List<Message> = (0 until count).map { user("m$it".padEnd(10)) }
@@ -309,6 +318,76 @@ class ContextAssemblerTest : FunSpec({
 
             // Part 5 budget: 158 - 130 - 3 = 25.
             assemble(history = listOf(big, small), budget = budget(window = 158)).messages.dropLast(1) shouldContainExactly listOf(small)
+        }
+
+        test("an exchange sits in part 5 before its reply, as Messages that count against the budget") {
+            val history = turns(2) + exchange() + reply()
+
+            assemble(history = history).messages.dropLast(1) shouldContainExactly history
+        }
+
+        test("part 5 never starts on an exchange: it starts after the reply the exchange led to") {
+            // Part 5 budget: 198 - 130 - 3 = 65. Eight turns (80) do not fit; the aligned cut at 4 is the exchange.
+            val history = turns(4) + exchange() + reply() + turns(2)
+
+            assemble(history = history, budget = budget(window = 198)).messages.dropLast(1) shouldContainExactly history.drop(6)
+        }
+
+        test("minTurns does not pull part 5 back onto a reply without its exchange") {
+            // Part 5 budget: 25. The cut at 8 keeps one turn and minTurns would add index 7, a reply whose exchange is index 6.
+            val history = turns(6) + exchange() + reply() + user("last".padEnd(10))
+
+            assemble(history = history, budget = budget(window = 158)).messages.dropLast(1) shouldContainExactly history.drop(8)
+        }
+
+        test("minTurns is kept past the skip over an exchange when an earlier start fits") {
+            // Part 5 budget: 168 - 130 - 3 = 35. The skip leaves one turn; the start at index 5 keeps four (31 tokens).
+            val history = turns(6) + exchange("r") + reply() + user("last".padEnd(10))
+
+            assemble(history = history, budget = budget(window = 168)).messages.dropLast(1) shouldContainExactly history.drop(5)
+        }
+
+        test("a history that begins with an exchange starts part 5 after its reply") {
+            val history = listOf(exchange(), reply(), user("m0".padEnd(10)))
+
+            assemble(history = history).messages.dropLast(1) shouldContainExactly history.drop(2)
+        }
+
+        test("an exchange whose reply stays in part 5 stays with it") {
+            // Part 5 budget: 198 - 130 - 3 = 65. Six turns (60) fit.
+            val history = turns(3) + exchange() + reply() + turns(1)
+
+            assemble(history = history, budget = budget(window = 198)).messages.dropLast(1) shouldContainExactly history
+        }
+
+        test("withConnectorExchanges puts the exchanges of each reply in front of it") {
+            val first = reply("first")
+            val second = reply("second")
+            val firstCalls = listOf(exchange("one"), exchange("two"))
+            val messages = listOf(user("hi"), first, user("again"), second)
+
+            ContextAssembler.withConnectorExchanges(messages, mapOf(first.id to firstCalls)) shouldContainExactly
+                listOf(messages[0]) + firstCalls + listOf(first, messages[2], second)
+        }
+
+        test("the Context contains Connector content while a result is in part 5, and not once it left the window") {
+            val withResult = turns(2) + exchange() + reply()
+
+            ContextAssembler.containsConnectorContent(assemble(history = withResult)) shouldBe true
+            // Part 5 budget: 198 - 130 - 3 = 65. Six Messages (60) fit; eight do not, and the cut at 4 leaves the exchange and its reply out.
+            ContextAssembler.containsConnectorContent(assemble(history = withResult + turns(4), budget = budget(window = 198))) shouldBe false
+        }
+
+        test("a result that Erase blanked does not count as Connector content") {
+            ContextAssembler.containsConnectorContent(assemble(history = turns(1) + exchange(result = "", connectorContent = false) + reply())) shouldBe false
+        }
+
+        test("a refusal the model was told of is an exchange without Connector content") {
+            ContextAssembler.containsConnectorContent(assemble(history = turns(1) + exchange(connectorContent = false) + reply())) shouldBe false
+        }
+
+        test("a Context without exchanges contains no Connector content") {
+            ContextAssembler.containsConnectorContent(assemble(history = turns(3))) shouldBe false
         }
 
         test("deriveVerbatimTurns gives the turns that assemble puts in part 5") {

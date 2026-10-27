@@ -28,6 +28,9 @@ export function applyReplyUpdate(draft: Draft | undefined, update: ReplyUpdate):
         : { answers: update.answers, text: update.text, done: false };
     case "done":
       return { answers: update.answers, text: update.text, done: true };
+    case "approval_needed":
+      // The turn ended without a reply: what streamed of it is void, like a failed one.
+      return undefined;
     case "failed":
       return sameReply(draft, update.answers) ? undefined : draft;
   }

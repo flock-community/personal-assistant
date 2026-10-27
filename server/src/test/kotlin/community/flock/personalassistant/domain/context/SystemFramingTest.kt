@@ -41,10 +41,10 @@ class SystemFramingTest : FunSpec({
         framing.substringAfter("**Language.**") shouldContain "This is the user's first session"
     }
 
-    test("the framing with the Onboarding instructions stays under its 900-token cap (ADR 0012, raised by ADR 0023)") {
+    test("the framing with the Onboarding instructions stays under its 950-token cap (ADR 0012, raised by ADR 0021 and ADR 0023)") {
         val framing = SystemFraming.forSession(Session(SessionId.mint(), at, null, listOf(opening)), place, length)
 
-        estimate.count(framing) shouldBeLessThanOrEqual 900
+        estimate.count(framing) shouldBeLessThanOrEqual 950
     }
 
     test("the Onboarding instructions carry the configured length and the session's start time") {
@@ -70,7 +70,7 @@ class SystemFramingTest : FunSpec({
 
     test("the time is in the first current Message, so the cached prefix is the same at two turns at different times") {
         val session = Session(SessionId.mint(), at, null, listOf(opening, question))
-        val budget = Budget(16_000, 2_000, 900, 800, 600, 800, 1_200, 800, 8, 8, 1_500, 2_000)
+        val budget = Budget(16_000, 2_000, 950, 800, 600, 800, 1_200, 800, 8, 8, 1_500, 2_000, 1_500)
 
         fun turnAt(now: String) =
             ContextAssembler.assemble(
@@ -106,7 +106,7 @@ class SystemFramingTest : FunSpec({
 
     test("the calendar block follows the time line, so a changed calendar leaves the cached prefix alone (ADR 0023)") {
         val session = Session(SessionId.mint(), at, null, listOf(opening, question))
-        val budget = Budget(16_000, 2_000, 900, 800, 600, 800, 1_200, 800, 8, 8, 1_500, 2_000, calendar = 400)
+        val budget = Budget(16_000, 2_000, 950, 800, 600, 800, 1_200, 800, 8, 8, 1_500, 2_000, 1_500, calendar = 400)
         val now = Instant.parse("2026-09-24T13:40:12Z")
 
         fun turnWith(events: List<CalendarEvent>) =

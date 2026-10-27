@@ -105,4 +105,4 @@ stays in part 5 for later turns.
 ## Amendment: the calendar block (ADR 0023)
 
 ADR 0023 adds a calendar block to the first current Message, after the time line and before part 3. It has its own
-cap, `context.calendar`, which part 5 gives up like the caps of parts 1 to 4 and 6. The System Framing cap is 900.
+cap, `context.calendar`, which part 5 gives up like the caps of parts 1 to 4 and 6. The System Framing cap is 900, and 950 with the outside-content line of ADR 0021.

@@ -1,7 +1,9 @@
 package community.flock.personalassistant.domain.context
 
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Message
+import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
@@ -29,6 +31,8 @@ data class Budget(
     val dropBlock: Int,
     val part5Floor: Int,
     val chunk: Int,
+    /** The most tokens of a Connector result that is stored with the Session (ADR 0021). */
+    val connectorResult: Int,
     val calendar: Int = 0,
 ) {
     init {
@@ -113,6 +117,13 @@ object ContextAssembler {
 
         return Context(system, part5 + first + part7.drop(1))
     }
+
+    /** The [messages] with the Connector exchanges of each reply put in front of it (ADR 0021). */
+    fun withConnectorExchanges(messages: List<Message>, exchanges: Map<MessageId, List<ConnectorExchangeMessage>>): List<Message> =
+        messages.flatMap { exchanges[it.id].orEmpty() + it }
+
+    /** True when [context] holds the text of a Connector result: ADR 0020 asks again before an Outward Act while it does. */
+    fun containsConnectorContent(context: Context): Boolean = context.messages.any { it is ConnectorExchangeMessage && it.exchange.connectorContent }
 
     /**
      * Part 5: the turns of [history], and the chunks of a long [current] input that part 7 has no room for. Recall searches these before assembly (ADR 0015).
@@ -213,6 +224,13 @@ object ContextAssembler {
 
         var start = (0..candidates.size step budget.dropBlock).firstOrNull(::fits) ?: candidates.size
         while (candidates.size - start < budget.minTurns && start > 0 && fits(start - 1)) start--
+        // An exchange stays with its reply: the window neither starts on an exchange nor between one and its reply.
+        fun splitsExchange(index: Int) = index < candidates.size && (candidates[index] is ConnectorExchangeMessage || (index > 0 && candidates[index - 1] is ConnectorExchangeMessage))
+        while (splitsExchange(start)) start++
+        // Skipping forward can leave fewer than minTurns: start at the nearest earlier place that keeps them and fits.
+        if (candidates.size - start < budget.minTurns) {
+            (start - 1 downTo 0).firstOrNull { !splitsExchange(it) && fits(it) && candidates.size - it >= budget.minTurns }?.let { start = it }
+        }
         return candidates.drop(start)
     }
 

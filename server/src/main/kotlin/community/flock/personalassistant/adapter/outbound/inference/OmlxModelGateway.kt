@@ -2,19 +2,22 @@ package community.flock.personalassistant.adapter.outbound.inference
 
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.ModelSwitch
+import community.flock.personalassistant.application.port.outbound.ModelTurn
 import community.flock.personalassistant.application.port.outbound.ServedModels
 import community.flock.personalassistant.application.port.outbound.StreamedReply
+import community.flock.personalassistant.domain.connector.ModelTool
+import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.consolidation.ThreadSummaryPrompt
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
+import java.util.concurrent.atomic.AtomicReference
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.http.HttpHeaders
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
-import java.util.concurrent.atomic.AtomicReference
 
 @Component
 @ConditionalOnProperty("inference.engine", havingValue = "omlx", matchIfMissing = true)
@@ -41,6 +44,11 @@ class OmlxModelGateway(
         restClient.streamingChatCompletion(model.get(), context, properties.enableThinking, "oMLX", onDelta, ::checkNoWarning)
             .also { logUsage("reply", it.usage) }
             .toReply()
+
+    override fun streamTurn(context: Context, tools: List<ModelTool>, exchanges: List<ToolExchange>, onDelta: (String) -> Unit): ModelTurn =
+        restClient.streamingChatCompletion(properties.model, context, properties.enableThinking, "oMLX", onDelta, ::checkNoWarning, tools, exchanges)
+            .also { logUsage("reply", it.usage) }
+            .toTurn()
 
     override fun extract(prompt: ExtractionPrompt): ExtractionReply {
         val response = restClient.extraction(model.get(), prompt)

@@ -262,7 +262,8 @@ dev: choose vec client/node_modules ## Run the model server, the backend (:8080)
 	(make serve) & pids=$$!; \
 	(echo "==> the backend starts when the model server answers on :$(MODEL_PORT)"; \
 	 until $(MODEL_UP); do sleep 2; done; \
-	 cd server && ./gradlew bootRun) & pids="$$pids $$!"; \
+	 set -a; [ -f .env ] && . ./.env; set +a; \
+	 cd server && ./gradlew bootRun $$([ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && echo "--args=--connectors.gmail.enabled=true")) & pids="$$pids $$!"; \
 	(cd client && npm run dev) & pids="$$pids $$!"; \
 	while :; do \
 	  for p in $$pids; do kill -0 $$p 2>/dev/null || { echo "a dev process stopped -- stopping the others"; exit 1; }; done; \
@@ -279,6 +280,11 @@ eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/
 	  $(MODEL_UP) || { echo "the model server did not start in 10 minutes"; exit 1; }; \
 	fi; \
 	cd server && ./gradlew evalSparring
+
+gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the refresh token for .env
+	@set -a; [ -f .env ] && . ./.env; set +a; \
+	./server/gradlew -p server :connector-gmail:installDist && \
+	server/connector-gmail/build/install/connector-gmail/bin/gmail-consent
 
 client/node_modules: client/package-lock.json
 	cd client && npm ci

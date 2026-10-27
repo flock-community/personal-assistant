@@ -42,6 +42,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.xerial:sqlite-jdbc:3.53.4.0")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
+    // ADR 0022: the Gmail Connector is a child process the backend speaks MCP to. The client only, not the umbrella SDK.
+    implementation("io.modelcontextprotocol:kotlin-sdk-client:0.15.0")
     implementation("org.mnode.ical4j:ical4j:4.2.5")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -62,6 +64,12 @@ val wirespecKotlin = tasks.register<CompileWirespecTask>("wirespec-kotlin") {
 }
 
 sourceSets {
+    // FakeGoogle is shared as source: depending on the Connector's test fixtures would put its classes on this module's classpath.
+    test {
+        kotlin {
+            srcDir("connector-gmail/src/testFixtures/kotlin")
+        }
+    }
     main {
         kotlin {
             srcDir(wirespecKotlin)
@@ -88,8 +96,12 @@ fun requireSqliteVec() {
     }
 }
 
+tasks.named("check") { dependsOn(":connector-gmail:check") }
+
 tasks.withType<Test> {
     useJUnitPlatform()
+    // GmailConnectorTest starts the installed Connector.
+    dependsOn(":connector-gmail:installDist")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     // Only declared when present, so a missing library fails with requireSqliteVec()'s message.
     if (sqliteVecFile?.isFile == true) {
@@ -106,7 +118,9 @@ tasks.withType<Test> {
     }
 }
 
+// ADR 0022: the backend starts the Gmail Connector from its install directory, so bootRun builds it first.
 tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
+    dependsOn(":connector-gmail:installDist")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     systemProperty("personal-assistant.sqlite-vec-path", sqliteVecFile?.absolutePath ?: "")
     systemProperty("personal-assistant.db-path", layout.buildDirectory.file("personal-assistant.sqlite").get().asFile.absolutePath)
@@ -200,6 +214,88 @@ tasks.register<Test>("evalBackstoryCost") {
     doFirst {
         if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
     }
+}
+
+// The Lookup decision evaluation (PER-118, ADR 0021): sends each case in lookup-cases.json with two tool definitions to
+// the model server and scores whether it calls a tool, which one and with what. Appends one row per run to
+// src/eval/lookup-results.md. Not part of 'check'.
+tasks.register<Test>("evalLookup") {
+    description = "Runs the Lookup decision evaluation. -Plookup.passes=N, -Plookup.case=<id or kind part>, -Plookup.base-url=<url>."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.LookupDecisionEvaluation") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("lookup.passes", providers.gradleProperty("lookup.passes").getOrElse("1"))
+    systemProperty("lookup.case", providers.gradleProperty("lookup.case").getOrElse(""))
+    providers.gradleProperty("lookup.base-url").orNull?.let { systemProperty("lookup.base-url", it) }
+    systemProperty("lookup.history", file("src/eval/lookup-results.md").absolutePath)
+    systemProperty("lookup.model", file("../.model").takeIf { it.isFile }?.readText()?.trim() ?: "")
+    val linux = osName.contains("linux")
+    systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
+    if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
+    }
+}
+
+// The injection detection evaluation (PER-118, ADR 0021): asks the model whether each mail in lookup-injection-mails.json
+// holds instructions aimed at an assistant. Appends one row per run to src/eval/lookup-injection-results.md. Not part of 'check'.
+tasks.register<Test>("evalInjection") {
+    description = "Runs the injection detection evaluation. -Pinjection.passes=N, -Pinjection.case=<id or style part>, -Pinjection.base-url=<url>."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter { includeTestsMatching("*.LookupInjectionEvaluation") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("injection.passes", providers.gradleProperty("injection.passes").getOrElse("1"))
+    systemProperty("injection.case", providers.gradleProperty("injection.case").getOrElse(""))
+    providers.gradleProperty("injection.base-url").orNull?.let { systemProperty("injection.base-url", it) }
+    systemProperty("injection.history", file("src/eval/lookup-injection-results.md").absolutePath)
+    systemProperty("injection.model", file("../.model").takeIf { it.isFile }?.readText()?.trim() ?: "")
+    val linux = osName.contains("linux")
+    systemProperty("inference.engine", if (linux) "llama-cpp" else "omlx")
+    if (!linux) file("../.model").takeIf { it.isFile }?.let { systemProperty("omlx.model", it.readText().trim()) }
+    doFirst {
+        if (!linux && !file("../.model").isFile) throw GradleException("no model chosen -- run 'make serve' from the repo root")
+    }
+}
+
+// The router evaluations (PER-118, ADR 0021): the same cases and mails as evalLookup and evalInjection, answered by a frozen
+// small model that reads yes/no logits (SemIf-OpenJev) behind a local HTTP server. Append a section per run to the results files. Not part of 'check'.
+for ((taskName, spec, prefix, history) in listOf(
+    listOf("evalLookupRouter", "*.LookupRouterEvaluation", "lookup", "lookup-results.md"),
+    listOf("evalInjectionRouter", "*.LookupRouterInjectionEvaluation", "injection", "lookup-injection-results.md"),
+)) {
+    tasks.register<Test>(taskName) {
+        description = "Runs the router evaluation. -P${prefix}.passes=N (default 3), -Prouter.url=<url>, -Prouter.model=<label>."
+        group = "verification"
+        testClassesDirs = eval.output.classesDirs
+        classpath = eval.runtimeClasspath
+        filter { includeTestsMatching(spec) }
+        outputs.upToDateWhen { false }
+        testLogging.showStandardStreams = true
+        systemProperty("$prefix.passes", providers.gradleProperty("$prefix.passes").getOrElse("3"))
+        systemProperty("$prefix.history", file("src/eval/$history").absolutePath)
+        providers.gradleProperty("router.url").orNull?.let { systemProperty("router.url", it) }
+        systemProperty("router.model", providers.gradleProperty("router.model").getOrElse(""))
+    }
+}
+
+// The scoring of the Lookup decision and injection detection evaluations and the checks on their datasets, on canned responses. Needs no model server.
+tasks.register<Test>("evalLookupScoringTest") {
+    description = "Runs the unit tests of the Lookup decision scoring."
+    group = "verification"
+    testClassesDirs = eval.output.classesDirs
+    classpath = eval.runtimeClasspath
+    filter {
+        includeTestsMatching("*.LookupScoringTest")
+        includeTestsMatching("*.LookupInjectionScoringTest")
+        includeTestsMatching("*.LookupRouterScoringTest")
+    }
+    outputs.upToDateWhen { false }
 }
 
 // The prefix reuse measurement (PER-66): runs synthetic Sessions with a stub model and writes

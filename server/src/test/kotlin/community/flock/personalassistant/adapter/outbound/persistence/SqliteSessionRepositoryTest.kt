@@ -2,6 +2,8 @@ package community.flock.personalassistant.adapter.outbound.persistence
 
 import community.flock.personalassistant.application.port.outbound.ListedSession
 import community.flock.personalassistant.application.port.outbound.PendingExtraction
+import community.flock.personalassistant.domain.connector.ToolCall
+import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
 import community.flock.personalassistant.domain.model.FactId
@@ -113,6 +115,27 @@ class SqliteSessionRepositoryTest : FunSpec() {
                     ListedSession(newer, Instant.parse("2099-03-02T10:00:00Z"), null, null, null),
                     ListedSession(older, Instant.parse("2099-03-01T10:00:00Z"), null, null, "Planning the garden"),
                 )
+        }
+
+        test("the exchanges of a turn are stored with its reply, in order, and read by reply; Erase blanks the matching one") {
+            val id = repository.open(session())
+            val question = UserMessage(MessageId.mint(), Instant.parse("2026-09-16T10:00:00Z"), "Any mail?")
+            val reply = AssistantMessage(MessageId.mint(), Instant.parse("2026-09-16T10:00:05Z"), "One mail.", listOf(question.id))
+            val search = ToolExchange(ToolCall("call_1", "gmail_search_messages", """{"query":"invoice"}"""), "found INV-0001", connectorContent = true)
+            val refused = ToolExchange(ToolCall("call_2", "gmail_nope", "{}"), "Nothing was sent.")
+            repository.append(id, listOf(question))
+
+            repository.appendReply(id, reply, listOf(search, refused))
+
+            val stored = repository.exchanges(id).getValue(reply.id)
+            stored.map { it.exchange } shouldBe listOf(search, refused)
+            stored.map { it.text } shouldBe listOf("found INV-0001", "Nothing was sent.")
+            repository.find(id)!!.messages shouldBe listOf(question, reply)
+
+            repository.eraseExchangeContent(reply.id, "gmail_search_messages", """{"query":"invoice"}""")
+
+            repository.exchanges(id).getValue(reply.id).map { it.exchange } shouldBe
+                listOf(ToolExchange(ToolCall("call_1", "gmail_search_messages", "{}"), "", connectorContent = false), refused)
         }
 
         test("appends nothing to an unknown session") {

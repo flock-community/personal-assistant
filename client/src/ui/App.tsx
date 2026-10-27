@@ -6,12 +6,19 @@ import { followReplies } from "../capture/reply-stream";
 import {
   BackendRejected,
   Unreachable,
+  type ApprovalChoice,
+  type ApprovalId,
   type AuditPage,
+  type Disclosure,
   type ModelList,
   type ReplyStats,
   type SessionId,
   type SessionSummary,
+  type StandingApproval,
 } from "../capture/port";
+import { ApprovalCard } from "./ApprovalCard";
+import { PrivacyView } from "./PrivacyView";
+import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
 import { Header, type BackendStatus } from "./Header";
@@ -30,6 +37,8 @@ import { CELL } from "./CatSprites";
 import { LAND_OVERHANG, RING } from "./ReplyStage";
 
 const POLL_INTERVAL_MS = 3000;
+// A request waits for the user, not for the backend: the poll then runs every 18 s.
+const APPROVAL_POLL_EVERY = 6;
 // The title arrives with the first Extraction, after the reply that stops the poll.
 const SESSION_LIST_INTERVAL_MS = 15_000;
 
@@ -93,6 +102,8 @@ export function App() {
   const askedToPersist = useRef(false);
   // Counts openSession calls, so a late answer to an earlier open cannot replace a newer Session.
   const openCount = useRef(0);
+  const pollTicks = useRef(0);
+  const approvalWaiting = useRef(false);
   const pollHandle = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const [messages, setMessages] = useState<LocalMessage[]>([]);
@@ -112,6 +123,10 @@ export function App() {
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
   const [stats, setStats] = useState<ReplyStats | undefined>(undefined);
+  // Approval prompts of every Session the backend holds one for, and what left the machine (ADR 0020).
+  const [approvals, setApprovals] = useState<ApprovalCardState[]>([]);
+  const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
+  const [privacy, setPrivacy] = useState<{ disclosures: Disclosure[]; standing: StandingApproval[]; error?: string } | undefined>(undefined);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
@@ -122,10 +137,20 @@ export function App() {
   }, [theme]);
 
   const family = themeFamily(theme);
+  // While a request waits for the user, the assistant is not replying: the turn is held on the answer.
+  const awaitingApproval = approvals.some((card) => !card.outcome && card.request.sessionId === streamedSession);
+  approvalWaiting.current = awaitingApproval;
+  // A stored reply may carry Disclosures, and ends the cards answered before it.
+  const storedReplies = messages.filter((message) => message.role === "assistant").length;
+  useEffect(() => {
+    if (streamedSession) setApprovals((current) => dropAfterReply(current, streamedSession, storedReplies));
+    if (storedReplies > 0) void refreshDisclosures();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedReplies, streamedSession]);
   // The reply indicator is the cat leaving its medallion for the windmill
   // (choreography.ts). Replies it has not carried home yet are not rendered.
   const { phase, visible } = useReplyChoreography({
-    active: replyInProgress(messages, backend),
+    active: replyInProgress(messages, backend) && !awaitingApproval,
     messages,
     enabled: family === "mykonos",
   });
@@ -134,7 +159,7 @@ export function App() {
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
-  }, [visible, phase, theme, draft?.text]);
+  }, [visible, phase, theme, draft?.text, approvals]);
 
   // Which medallion the cat leaves: the last reply's, when it is on screen,
   // otherwise the header's (a long reply has scrolled it away, or there is
@@ -144,7 +169,7 @@ export function App() {
   // strip is back, and a strip remounted mid-trip gets the same placement.
   const [catSource, setCatSource] = useState<CatSource>("reply");
   const placement = useRef<CatPlacement | undefined>(undefined);
-  const pageOpen = notebook !== undefined || audit !== undefined;
+  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined;
   useLayoutEffect(() => {
     if (phase === "home") {
       placement.current = undefined;
@@ -184,6 +209,8 @@ export function App() {
       setMessages(leftover.map((capture) => toLocalMessage({ ...capture, role: "user" }, "pending")));
       await openSession(false);
       if (cancelled) return;
+      void refreshApprovals();
+      void refreshDisclosures();
       void runDrain();
     });
     return () => {
@@ -235,8 +262,51 @@ export function App() {
     }
   }
 
+  // A backend from before Approvals rejects these requests; the Session then shows none.
+  async function refreshApprovals() {
+    const fetchedAt = Date.now();
+    try {
+      const pending = await transportRef.current.listPendingApprovals();
+      setApprovals((current) => mergePending(current, pending, fetchedAt, Date.now()));
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (!(error instanceof BackendRejected)) throw error;
+    }
+  }
+
+  async function refreshDisclosures() {
+    try {
+      setDisclosures(await transportRef.current.listDisclosures());
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (!(error instanceof BackendRejected)) throw error;
+    }
+  }
+
+  async function onAnswerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string) {
+    try {
+      const result = await transportRef.current.answerApproval(id, choice, reason);
+      const replies = messages.filter((message) => message.role === "assistant").length;
+      setApprovals((current) => withOutcome(current, id, { kind: "decided", ...result }, replies));
+      void refreshDisclosures();
+      // The reply streams over the socket and is stored; the poll is the durable path to it.
+      startPolling();
+    } catch (error) {
+      const text =
+        error instanceof Unreachable
+          ? "Backend unreachable. The request is still waiting. Try again."
+          : error instanceof BackendRejected
+            ? `The backend did not take the answer: ${error.message}`
+            : undefined;
+      if (text === undefined) throw error;
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      setApprovals((current) => withError(current, id, text));
+    }
+  }
+
   function clearSession() {
     stopPolling();
+    setPrivacy(undefined);
     setSessionId(undefined);
     setDraft(undefined);
     setStats(undefined);
@@ -274,6 +344,8 @@ export function App() {
     setSessionId(view.sessionId);
     const merged = mergeServerMessages([], view.messages);
     setMessages(merged);
+    void refreshApprovals();
+    void refreshDisclosures();
     setThread(view.thread);
     setTitle(view.title);
     setSessionsOpen(false);
@@ -307,7 +379,12 @@ export function App() {
   // The stream's "done" polls at once, so a streamed reply does not wait for the next tick.
   function startPolling() {
     if (pollHandle.current) return;
-    pollHandle.current = setInterval(() => void pollOnce(), POLL_INTERVAL_MS);
+    pollTicks.current = 0;
+    pollHandle.current = setInterval(() => {
+      // While a request waits for the user, nothing new can arrive: poll every APPROVAL_POLL_EVERY ticks.
+      if (approvalWaiting.current && ++pollTicks.current % APPROVAL_POLL_EVERY !== 0) return;
+      void pollOnce();
+    }, POLL_INTERVAL_MS);
   }
 
   async function pollOnce() {
@@ -334,13 +411,22 @@ export function App() {
       streamedSession,
       (update) => {
         setDraft((current) => applyReplyUpdate(current, update));
+        if (update.kind === "approval_needed" && update.approval) {
+          const request = update.approval;
+          setApprovals((current) => addRequest(current, request, Date.now()));
+          return;
+        }
         if (update.kind !== "failed") setStats(update.stats);
-        if (update.kind === "done") void pollOnce();
+        if (update.kind === "done") {
+          void pollOnce();
+          void refreshDisclosures();
+        }
       },
       // A reply stored while the socket was down arrives through the poll.
       () => {
         setDraft(onReconnect);
         void pollOnce();
+        void refreshApprovals();
       },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -366,7 +452,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const onVisibilityChange = () => void runDrain();
+    const onVisibilityChange = () => {
+      void runDrain();
+      if (document.visibilityState === "visible") void refreshApprovals();
+    };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -392,6 +481,12 @@ export function App() {
       return false;
     }
     setBufferFull(false);
+    // A new Message from the user withdraws what the Session was waiting on.
+    const withdrawnIn = sessionIdRef.current;
+    if (withdrawnIn) {
+      const replies = messages.filter((message) => message.role === "assistant").length;
+      setApprovals((current) => withdrawSession(current, withdrawnIn, replies));
+    }
 
     // Sending brings the transcript back to the bottom, even from far up,
     // so the new utterance and the reply choreography under it are in view.
@@ -428,6 +523,7 @@ export function App() {
   function onShowSession() {
     setNotebook(undefined);
     setAudit(undefined);
+    setPrivacy(undefined);
     setViewError(undefined);
     setSessionsOpen(false);
   }
@@ -441,6 +537,7 @@ export function App() {
     try {
       setNotebook(await transportRef.current.getNotebook());
       setAudit(undefined);
+      setPrivacy(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Notebook: ${error.message}`);
@@ -457,10 +554,56 @@ export function App() {
     try {
       setAudit(await transportRef.current.getAudit());
       setNotebook(undefined);
+      setPrivacy(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Audit: ${error.message}`);
       else throw error;
+    }
+  }
+
+  async function onTogglePrivacy() {
+    setViewError(undefined);
+    if (privacy !== undefined) {
+      setPrivacy(undefined);
+      return;
+    }
+    try {
+      const [sent, standing] = await Promise.all([transportRef.current.listDisclosures(), transportRef.current.listStandingApprovals()]);
+      setPrivacy({ disclosures: sent, standing });
+      setNotebook(undefined);
+      setAudit(undefined);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected) setViewError(`The backend did not return Privacy Status: ${error.message}`);
+      else throw error;
+    }
+  }
+
+  async function onEraseDisclosure(disclosureId: string) {
+    try {
+      await transportRef.current.eraseDisclosure(disclosureId);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (!(error instanceof BackendRejected)) throw error;
+      const text = error instanceof Unreachable ? "Backend unreachable. Nothing was erased." : "The backend did not erase it. Reopen Privacy Status to see what is left.";
+      setPrivacy((current) => current && { ...current, error: text });
+      return;
+    }
+    const gone = (list: Disclosure[]) => list.filter((disclosure) => disclosure.disclosureId !== disclosureId);
+    setDisclosures(gone);
+    setPrivacy((current) => current && { ...current, disclosures: gone(current.disclosures), error: undefined });
+  }
+
+  async function onRevokeStanding(standingId: string) {
+    try {
+      await transportRef.current.revokeStandingApproval(standingId);
+      setPrivacy((current) => current && { ...current, standing: current.standing.filter((a) => a.standingId !== standingId), error: undefined });
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (!(error instanceof BackendRejected)) throw error;
+      const text = error instanceof Unreachable ? "Backend unreachable. Nothing was revoked." : "The backend did not revoke it. Reopen Privacy Status to see what is still allowed.";
+      setPrivacy((current) => current && { ...current, error: text });
     }
   }
 
@@ -518,6 +661,8 @@ export function App() {
   const sessionTitle = firstMessage
     ? sessionLabel({ title: title ?? listed?.title, thread: thread ?? listed?.thread }, firstMessage.authoredAt)
     : "New session";
+  const sentByReply = disclosuresByReply(disclosures);
+  const askedElsewhere = waitingElsewhere(approvals, streamedSession);
   const byId = new Map(messages.map((message) => [message.messageId, message]));
   // While the cat is out on the strip it is missing from the last reply's
   // medallion, which is where it jumped out. It lands in the new reply's.
@@ -566,6 +711,8 @@ export function App() {
       notebookOpen={notebook !== undefined}
       onToggleAudit={() => void onToggleAudit()}
       auditOpen={audit !== undefined}
+      onTogglePrivacy={() => void onTogglePrivacy()}
+      privacyOpen={privacy !== undefined}
       viewError={viewError}
       onStartOnboarding={() => void startSession(true)}
       className={className}
@@ -624,7 +771,9 @@ export function App() {
           onScroll={onTranscriptScroll}
           className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
-          {audit !== undefined ? (
+          {privacy !== undefined ? (
+            <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
+          ) : audit !== undefined ? (
             <AuditView pages={audit} />
           ) : notebook !== undefined ? (
             <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
@@ -649,12 +798,23 @@ export function App() {
                     posture={posture}
                     answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
                     departed={message.messageId === departedReplyId}
+                    disclosures={sentByReply.get(message.messageId)}
                   />
                 ) : (
                   <Utterance key={message.messageId} family={family} message={message} />
                 ),
               )}
-              <ReplyIndicator family={family} active={replyInProgress(messages, backend)} phase={phase} />
+              {approvals
+                .filter((card) => card.request.sessionId === streamedSession)
+                .map((card) => (
+                  <ApprovalCard
+                    key={card.request.approvalId}
+                    family={family}
+                    card={card}
+                    onAnswer={(choice, reason) => onAnswerApproval(card.request.approvalId, choice, reason)}
+                  />
+                ))}
+              <ReplyIndicator family={family} active={replyInProgress(messages, backend) && !awaitingApproval} phase={phase} />
               {showsDraft(draft, visible) && <DraftReply family={family} posture={posture} draft={draft} />}
             </div>
           )}
@@ -669,6 +829,18 @@ export function App() {
           {bufferFull && (
             <p role="alert" className="m-0 font-semibold text-ink">
               Buffer full. Nothing new is captured until the backend takes the pending captures.
+            </p>
+          )}
+          {askedElsewhere[0] && (
+            <p className="m-0 text-ink">
+              {askedElsewhere.length === 1 ? "A request is" : `${askedElsewhere.length} requests are`} waiting for your answer in another Session.{" "}
+              <button
+                type="button"
+                onClick={() => void selectSession(askedElsewhere[0]!.request.sessionId)}
+                className="cursor-pointer border-0 bg-transparent p-0 text-accent underline"
+              >
+                Open that Session
+              </button>
             </p>
           )}
           {(backend.kind === "unreachable" || pendingCount > 0) && (
