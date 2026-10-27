@@ -34,6 +34,13 @@ place:
   location: Mykonos
   zone: Europe/Athens
 
+# The user's calendar (ADR 0023), read from its secret address in iCal format: Google Calendar, Settings, your calendar,
+# "Secret address in iCal format". Anyone with the address reads the whole calendar, so it comes from the environment
+# only and is never logged. Empty switches it off. days is how far ahead the block in the current Message reads.
+calendar:
+  ics-url: ${CALENDAR_ICS_URL:}
+  days: 7
+
 # Debug lines carry ids, counts and timings only (threat model, logging requirement 1).
 logging:
   level:
@@ -56,12 +63,14 @@ llama-cpp:
 context:
   window: 16000
   reply: 2000
-  framing: 800
+  framing: 900
   preferences: 800
   backstory: 600
   thread: 800
   recalled: 1200
   session-state: 800
+  # The calendar block (ADR 0023), at most 20 events. Part 5 keeps it when no calendar is configured.
+  calendar: 400
   min-turns: 8
   drop-block: 8
   part5-floor: 1500

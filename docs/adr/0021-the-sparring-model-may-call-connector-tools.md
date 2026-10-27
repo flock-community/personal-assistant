@@ -64,3 +64,9 @@ model's choice only if it does better on unneeded calls.
   turns, and Erase reaches it. Extraction writes no Facts from it. What the user says about it becomes a Fact as usual.
   A sender does not become a Relation unless the user names them.
 - We open this decision again if the evaluation fails the bar for the sparring model and for every router.
+
+## Amendment: the calendar (ADR 0023)
+
+The calendar is not a tool. The backend puts the upcoming events in the first current Message on every turn when a
+calendar address is configured. The event text is marked as data and the System Framing says it is never an
+instruction, as for mail text above. Extraction writes no Facts from it.
