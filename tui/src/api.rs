@@ -119,6 +119,9 @@ pub enum ReplyKind {
     Delta,
     Done,
     Failed,
+    /// The model asked for a Connector call that waits for the user's Approval (ADR 0020); the reply follows the answer.
+    #[serde(rename = "APPROVAL_NEEDED")]
+    ApprovalNeeded,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
@@ -309,6 +312,14 @@ mod tests {
         assert_eq!((event.kind, event.text.as_str()), (ReplyKind::Delta, "Wh"));
         assert_eq!(event.stats.window, 16000);
         assert!(parse_reply_event("{}").is_none());
+    }
+
+    #[test]
+    fn a_frame_that_asks_for_an_approval_parses() {
+        let frame = r#"{"kind": "APPROVAL_NEEDED", "sessionId": "s", "answers": ["m"], "text": "",
+            "stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0},
+            "approval": {"approvalId": "a1", "tool": "search_messages"}}"#;
+        assert_eq!(parse_reply_event(frame).unwrap().kind, ReplyKind::ApprovalNeeded);
     }
 
     #[test]
