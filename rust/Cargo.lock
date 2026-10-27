@@ -1324,6 +1324,7 @@ name = "pa-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "pa-adapters",
  "pa-application",
  "pa-domain",
