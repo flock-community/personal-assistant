@@ -1,0 +1,12 @@
+//! The pure core of the personal assistant: the model of the user, Context Assembly, Recall ranking, Extraction
+//! planning, Consolidation prompts and the Notebook and Audit Export templates. No IO lives here (ADR 0012).
+
+pub mod audit;
+pub mod consolidation;
+pub mod context;
+pub mod extraction;
+pub mod model;
+pub mod notebook;
+pub mod recall;
+
+mod format;

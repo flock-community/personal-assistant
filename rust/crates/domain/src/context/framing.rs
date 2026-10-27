@@ -1,0 +1,60 @@
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
+
+use crate::model::Session;
+
+pub const ASSISTANT_NAME: &str = "Milo";
+
+const STANDING: &str = include_str!("../../framing/system-framing.md");
+const ONBOARDING_INSTRUCTIONS: &str = include_str!("../../framing/onboarding-instructions.md");
+const OPENING_MESSAGE: &str = include_str!("../../framing/opening-message.md");
+
+/// The soft length of an Onboarding Session: after either, the assistant opens no new topics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnboardingLength {
+    pub user_messages: u32,
+    pub minutes: u32,
+}
+
+/// Where the user is (ADR 0018): the place name for the framing and the time zone for the time line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub location: String,
+    pub zone: Tz,
+}
+
+impl Place {
+    /// Fails on an unknown zone, so a bad configuration stops the start.
+    pub fn new(location: impl Into<String>, zone: &str) -> Result<Self, String> {
+        let zone = zone.parse::<Tz>().map_err(|_| format!("unknown time zone {zone}"))?;
+        Ok(Self { location: location.into(), zone })
+    }
+}
+
+/// Part 1 of ADR 0012. The framing holds no value that changes between turns, so it stays the same between turns
+/// (ADR 0018); the current time goes at the start of the first current Message, from [`time_line`].
+pub fn system_framing(session: &Session, place: &Place, length: OnboardingLength) -> String {
+    let framing = STANDING.replace("{assistant name}", ASSISTANT_NAME).replace("{location}", &place.location);
+    if !session.is_onboarding() {
+        return framing;
+    }
+    let instructions = ONBOARDING_INSTRUCTIONS
+        .replace("{started}", &clock(session.opened_at, place))
+        .replace("{user messages}", &length.user_messages.to_string())
+        .replace("{minutes}", &length.minutes.to_string());
+    format!("{framing}\n{instructions}")
+}
+
+/// The line with the current time at the start of the first current Message (ADR 0018).
+pub fn time_line(now: DateTime<Utc>, place: &Place) -> String {
+    format!("Current time: {}", clock(now, place))
+}
+
+/// The assistant's fixed first Message of an Onboarding Session; no model writes it.
+pub fn opening_message() -> &'static str {
+    OPENING_MESSAGE.trim_end()
+}
+
+fn clock(at: DateTime<Utc>, place: &Place) -> String {
+    format!("{} ({})", at.with_timezone(&place.zone).format("%Y-%m-%d %H:%M"), place.zone.name())
+}
