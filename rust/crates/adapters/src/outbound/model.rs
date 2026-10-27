@@ -1,0 +1,333 @@
+//! The one way out of the machine (ADR 0002, ADR 0020): every model call goes through this adapter of the
+//! ModelGateway port, to an OpenAI-compatible server (llama-server, ADR 0005, or oMLX). No other module of the
+//! workspace opens an outbound connection; the egress test checks it.
+
+mod wire;
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use pa_application::port::outbound::{ModelError, ModelGateway, StreamedReply};
+use pa_domain::consolidation::ThreadSummaryPrompt;
+use pa_domain::context::{Context, TokenCounter};
+use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WARNING};
+use reqwest::{Client, Response};
+
+use wire::{ChatCompletionChunk, ChatCompletionResponse, ChatMessage, EmbeddingResponse, Timings, Usage};
+
+// Qwen3-Embedding embeds a query with a task instruction, and a Statement without one (ADR 0017).
+const RECALL_TASK: &str = "Given what the user says in a conversation, retrieve the statements about the user's life that are relevant to it";
+
+/// Which server answers. llama-server enforces the reply schema while sampling and serves only the model it started
+/// with; oMLX serves models by name and falls back from schema enforcement with a Warning header (ADR 0005).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    LlamaCpp,
+    Omlx,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelServer {
+    pub engine: Engine,
+    pub base_url: String,
+    /// llama.cpp serves the embedding model from a second llama-server; oMLX serves it next to the chat model.
+    pub embedding_base_url: String,
+    /// The chat model to name in each request; llama-server takes none.
+    pub model: Option<String>,
+    pub embedding_model: Option<String>,
+    /// Sent as an Authorization: Bearer header when set.
+    pub api_key: Option<String>,
+    /// Qwen thinks before it answers by default: about 4 times the tokens and 10 times the wall time on a short reply.
+    pub enable_thinking: bool,
+}
+
+pub struct ModelServerGateway {
+    server: ModelServer,
+    chat: Client,
+    embeddings: Client,
+}
+
+impl ModelServerGateway {
+    pub fn new(server: ModelServer) -> Result<Self, ModelError> {
+        let headers = authorization(server.api_key.as_deref())?;
+        let chat = Client::builder()
+            .default_headers(headers.clone())
+            .connect_timeout(Duration::from_secs(2))
+            .read_timeout(Duration::from_secs(120))
+            .build()
+            .map_err(|_| ModelError::Failed("could not build the HTTP client".into()))?;
+        // Recall embeds its query before the reply, so a slow embedding server must not hold the reply for the read
+        // timeout of the chat model (ADR 0017).
+        let embeddings = Client::builder()
+            .default_headers(headers)
+            .connect_timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|_| ModelError::Failed("could not build the HTTP client".into()))?;
+        Ok(Self { server, chat, embeddings })
+    }
+
+    fn name(&self) -> &'static str {
+        match self.server.engine {
+            Engine::LlamaCpp => "llama-server",
+            Engine::Omlx => "oMLX",
+        }
+    }
+
+    async fn post_chat(&self, body: &wire::ChatCompletionRequest<'_>) -> Result<Response, ModelError> {
+        let response = self
+            .chat
+            .post(format!("{}/v1/chat/completions", self.server.base_url.trim_end_matches('/')))
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| self.unreachable(&e))?;
+        // Threat model, logging requirement 1: the status only, a body can carry model output.
+        if !response.status().is_success() {
+            return Err(ModelError::Failed(format!(
+                "{} replied {}",
+                self.name(),
+                response.status().as_u16()
+            )));
+        }
+        self.check_no_warning(response.headers())?;
+        Ok(response)
+    }
+
+    async fn complete(
+        &self,
+        body: &wire::ChatCompletionRequest<'_>,
+        call: &str,
+    ) -> Result<String, ModelError> {
+        let response: ChatCompletionResponse =
+            self.post_chat(body).await?.json().await.map_err(|_| self.malformed())?;
+        self.log_usage(call, response.usage.as_ref(), response.timings.as_ref());
+        response
+            .first_content()
+            .ok_or_else(|| ModelError::Failed(format!("{} replied without choices", self.name())))
+    }
+
+    async fn embed(&self, input: Vec<String>) -> Result<Vec<Vec<f32>>, ModelError> {
+        if input.is_empty() {
+            return Ok(Vec::new());
+        }
+        let count = input.len();
+        let response = self
+            .embeddings
+            .post(format!("{}/v1/embeddings", self.server.embedding_base_url.trim_end_matches('/')))
+            .json(&wire::EmbeddingRequest { model: self.server.embedding_model.as_deref(), input })
+            .send()
+            .await
+            .map_err(|e| self.unreachable(&e))?;
+        if !response.status().is_success() {
+            return Err(ModelError::Failed(format!(
+                "the embedding server replied {}",
+                response.status().as_u16()
+            )));
+        }
+        let mut data = response.json::<EmbeddingResponse>().await.map_err(|_| self.malformed())?.data;
+        if data.len() != count {
+            return Err(ModelError::Failed(format!(
+                "the embedding server returned {} embeddings for {count} inputs",
+                data.len()
+            )));
+        }
+        data.sort_by_key(|datum| datum.index);
+        Ok(data.into_iter().map(|datum| datum.embedding).collect())
+    }
+
+    // ADR 0005: a Warning header means oMLX fell back from schema enforcement to a prompt instruction.
+    fn check_no_warning(&self, headers: &HeaderMap) -> Result<(), ModelError> {
+        if self.server.engine == Engine::Omlx && headers.contains_key(WARNING) {
+            return Err(ModelError::Failed("oMLX replied with a Warning header".into()));
+        }
+        Ok(())
+    }
+
+    fn unreachable(&self, error: &reqwest::Error) -> ModelError {
+        let cause = if error.is_timeout() {
+            "timed out"
+        } else if error.is_connect() {
+            "refused the connection"
+        } else {
+            "failed"
+        };
+        ModelError::Failed(format!("{} {cause}", self.name()))
+    }
+
+    fn malformed(&self) -> ModelError {
+        ModelError::Failed(format!("{} sent a response this client cannot read", self.name()))
+    }
+
+    // Threat model, logging requirement 1: counts and timings only.
+    fn log_usage(&self, call: &str, usage: Option<&Usage>, timings: Option<&Timings>) {
+        tracing::debug!(
+            server = self.name(),
+            call,
+            prompt_tokens = usage.and_then(|u| u.prompt_tokens),
+            reused_tokens = usage.and_then(|u| u.cached_tokens()).or(timings.and_then(|t| t.cache_n)),
+            processed_tokens = timings.and_then(|t| t.prompt_n),
+            prompt_ms = timings.and_then(|t| t.prompt_ms),
+            "model prompt"
+        );
+    }
+}
+
+fn authorization(api_key: Option<&str>) -> Result<HeaderMap, ModelError> {
+    let mut headers = HeaderMap::new();
+    if let Some(key) = api_key.filter(|key| !key.trim().is_empty()) {
+        let mut value = HeaderValue::from_str(&format!("Bearer {key}"))
+            .map_err(|_| ModelError::Failed("the API key is not a valid header value".into()))?;
+        value.set_sensitive(true);
+        headers.insert(AUTHORIZATION, value);
+    }
+    Ok(headers)
+}
+
+fn conversation(context: &Context) -> Vec<ChatMessage<'_>> {
+    std::iter::once(ChatMessage { role: "system", content: &context.system })
+        .chain(context.messages.iter().map(|message| ChatMessage {
+            role: if message.as_user().is_some() { "user" } else { "assistant" },
+            content: message.text(),
+        }))
+        .collect()
+}
+
+#[async_trait]
+impl ModelGateway for ModelServerGateway {
+    async fn stream_reply(
+        &self,
+        context: &Context,
+        on_delta: &(dyn for<'p> Fn(&'p str) + Send + Sync),
+    ) -> Result<StreamedReply, ModelError> {
+        let body = wire::ChatCompletionRequest::new(
+            &self.server,
+            conversation(context),
+            self.server.enable_thinking,
+        )
+        .streamed();
+        let response = self.post_chat(&body).await?;
+        let event_stream = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/event-stream"));
+        if !event_stream {
+            // A server that ignores `stream` answers with one JSON body: one piece.
+            let whole: ChatCompletionResponse = response.json().await.map_err(|_| self.malformed())?;
+            let text = whole
+                .first_content()
+                .ok_or_else(|| ModelError::Failed(format!("{} replied without choices", self.name())))?;
+            on_delta(&text);
+            self.log_usage("reply", whole.usage.as_ref(), whole.timings.as_ref());
+            return Ok(StreamedReply {
+                text,
+                prompt_tokens: whole.usage.as_ref().and_then(|u| u.prompt_tokens),
+                completion_tokens: whole.usage.as_ref().and_then(|u| u.completion_tokens),
+            });
+        }
+
+        let mut text = String::new();
+        let mut usage: Option<Usage> = None;
+        let mut timings: Option<Timings> = None;
+        let mut finished = false;
+        let mut buffer: Vec<u8> = Vec::new();
+        let mut bytes = response.bytes_stream();
+        let mut handle_line = |line: &[u8]| -> Result<(), ModelError> {
+            let Some(data) = line.strip_prefix(b"data:") else { return Ok(()) };
+            let data = String::from_utf8_lossy(data);
+            let data = data.trim();
+            if data.is_empty() {
+                return Ok(());
+            }
+            if data == "[DONE]" {
+                finished = true;
+                return Ok(());
+            }
+            let chunk: ChatCompletionChunk = serde_json::from_str(data).map_err(|_| self.malformed())?;
+            // Not the error itself: it can quote the prompt.
+            if chunk.error.is_some() {
+                return Err(ModelError::Failed(format!("{} sent an error event mid-stream", self.name())));
+            }
+            if chunk.usage.is_some() {
+                usage = chunk.usage;
+            }
+            if chunk.timings.is_some() {
+                timings = chunk.timings;
+            }
+            if let Some(choice) = chunk.choices.into_iter().next() {
+                if choice.finish_reason.is_some() {
+                    finished = true;
+                }
+                if let Some(piece) = choice.delta.and_then(|d| d.content).filter(|p| !p.is_empty()) {
+                    text.push_str(&piece);
+                    on_delta(&piece);
+                }
+            }
+            Ok(())
+        };
+        while let Some(next) = bytes.next().await {
+            let next = next.map_err(|e| self.unreachable(&e))?;
+            buffer.extend_from_slice(&next);
+            while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = buffer.drain(..=end).collect();
+                handle_line(line.trim_ascii_end())?;
+            }
+        }
+        handle_line(buffer.trim_ascii_end())?;
+        // A stream cut off before its end is a failed reply, not a short one: it is not stored.
+        if !finished {
+            return Err(ModelError::Failed(format!(
+                "{} ended the stream before the reply was finished",
+                self.name()
+            )));
+        }
+        self.log_usage("reply", usage.as_ref(), timings.as_ref());
+        Ok(StreamedReply {
+            text,
+            prompt_tokens: usage.as_ref().and_then(|u| u.prompt_tokens),
+            completion_tokens: usage.as_ref().and_then(|u| u.completion_tokens),
+        })
+    }
+
+    async fn extract(&self, prompt: &ExtractionPrompt) -> Result<ExtractionReply, ModelError> {
+        let mut messages = conversation(&prompt.conversation);
+        messages.push(ChatMessage { role: "assistant", content: &prompt.reply });
+        messages.push(ChatMessage { role: "user", content: &prompt.instruction });
+        // Extraction is a copy task; thinking adds latency to every turn and no accuracy we measured.
+        let body = wire::ChatCompletionRequest::new(&self.server, messages, false).with_extraction_format();
+        let content = self.complete(&body, "extraction").await?;
+        wire::parse_extraction(&content)
+    }
+
+    async fn summarize(&self, prompt: &ThreadSummaryPrompt) -> Result<String, ModelError> {
+        let messages = vec![
+            ChatMessage { role: "system", content: &prompt.instruction },
+            ChatMessage { role: "user", content: &prompt.facts },
+        ];
+        self.complete(&wire::ChatCompletionRequest::new(&self.server, messages, false), "summary").await
+    }
+
+    async fn embed_statements(&self, statements: &[String]) -> Result<Vec<Vec<f32>>, ModelError> {
+        self.embed(statements.to_vec()).await
+    }
+
+    async fn embed_query(&self, query: &str) -> Result<Vec<f32>, ModelError> {
+        let mut embeddings = self.embed(vec![format!("Instruct: {RECALL_TASK}\nQuery:{query}")]).await?;
+        embeddings
+            .pop()
+            .ok_or_else(|| ModelError::Failed("the embedding server returned no embedding".into()))
+    }
+}
+
+/// About 3.5 characters per token, counted in UTF-16 units as the budgets were calibrated; it overcounts English,
+/// which keeps prompts inside the window.
+pub struct EstimatedTokenCounter;
+
+impl TokenCounter for EstimatedTokenCounter {
+    fn count(&self, text: &str) -> usize {
+        (text.encode_utf16().count() * 2).div_ceil(7)
+    }
+}

@@ -1,0 +1,270 @@
+use pa_application::port::outbound::{
+    ListedSession, PendingExtraction, SessionRepository, SessionStateStore, StoreError,
+};
+use pa_domain::context::SessionState;
+use pa_domain::model::{
+    AssistantMessage, ClientGroupRef, FactId, Message, MessageId, Session, SessionId, UserMessage,
+};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use super::SqliteStore;
+use super::codec::{Id, decode_instant, encode_instant, join_ids, message_id, split_ids, thread_id};
+
+const SESSION_COLUMNS: &str = "id, opened_at, client_group_ref, thread_id, closed_at, title";
+
+fn to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: SessionId(row.get(0)?),
+        opened_at: decode_instant(row.get(1)?),
+        client_group_ref: row.get::<_, Option<String>>(2)?.map(ClientGroupRef),
+        messages: Vec::new(),
+        thread_id: row.get::<_, Option<Id>>(3)?.map(thread_id),
+        closed_at: row.get::<_, Option<i64>>(4)?.map(decode_instant),
+        title: row.get(5)?,
+    })
+}
+
+fn to_message(row: &Row<'_>) -> rusqlite::Result<Message> {
+    let id = message_id(row.get(0)?);
+    let authored_at = decode_instant(row.get(2)?);
+    let text: String = row.get(3)?;
+    let role: String = row.get(1)?;
+    match role.as_str() {
+        "USER" => Ok(Message::User(UserMessage { id, authored_at, text })),
+        "ASSISTANT" => Ok(Message::Assistant(AssistantMessage {
+            id,
+            authored_at,
+            text,
+            answers: split_ids(&row.get::<_, String>(4)?).into_iter().map(MessageId).collect(),
+            recalled: split_ids(&row.get::<_, String>(5)?).into_iter().map(FactId).collect(),
+        })),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            1,
+            rusqlite::types::Type::Text,
+            format!("unknown role {other}").into(),
+        )),
+    }
+}
+
+fn find_session(c: &Connection, id: &SessionId) -> rusqlite::Result<Option<Session>> {
+    let Some(mut session) = c
+        .query_row(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"), [&id.0], to_session)
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    // The rowid keeps the order in which Messages were appended.
+    session.messages = c
+        .prepare("SELECT id, role, authored_at, text, answers, recalled FROM messages WHERE session_id = ?1 ORDER BY rowid")?
+        .query_map([&id.0], to_message)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Some(session))
+}
+
+fn append(c: &Connection, id: &SessionId, messages: &[Message]) -> rusqlite::Result<Vec<Message>> {
+    let known: bool =
+        c.query_row("SELECT count(*) FROM sessions WHERE id = ?1", [&id.0], |r| r.get::<_, i64>(0))? > 0;
+    if !known {
+        return Ok(Vec::new());
+    }
+    let mut appended = Vec::new();
+    for message in messages {
+        let (role, answers, recalled) = match message {
+            Message::User(_) => ("USER", None, None),
+            Message::Assistant(reply) => {
+                ("ASSISTANT", Some(join_ids(&reply.answers)), Some(join_ids(&reply.recalled)))
+            }
+        };
+        let inserted = c.execute(
+            "INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO NOTHING",
+            params![
+                Id(message.id().0),
+                id.0,
+                role,
+                encode_instant(message.authored_at()),
+                message.text(),
+                answers,
+                recalled
+            ],
+        )?;
+        if inserted == 1 {
+            appended.push(message.clone());
+        }
+    }
+    Ok(appended)
+}
+
+impl SessionRepository for SqliteStore {
+    fn find(&self, id: &SessionId) -> Result<Option<Session>, StoreError> {
+        self.with(|c| find_session(c, id))
+    }
+
+    fn listed(&self) -> Result<Vec<ListedSession>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!(
+                "SELECT {SESSION_COLUMNS} FROM sessions s
+                 WHERE EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')
+                 ORDER BY s.opened_at DESC"
+            ))?
+            .query_map([], to_session)?
+            .map(|session| {
+                session.map(|s| ListedSession {
+                    id: s.id,
+                    opened_at: s.opened_at,
+                    closed_at: s.closed_at,
+                    thread_id: s.thread_id,
+                    title: s.title,
+                })
+            })
+            .collect()
+        })
+    }
+
+    fn all(&self) -> Result<Vec<Session>, StoreError> {
+        self.with(|c| {
+            let ids: Vec<String> = c
+                .prepare("SELECT id FROM sessions ORDER BY rowid")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut sessions = Vec::new();
+            for id in ids {
+                sessions.extend(find_session(c, &SessionId(id))?);
+            }
+            Ok(sessions)
+        })
+    }
+
+    fn open(&self, session: &Session) -> Result<SessionId, StoreError> {
+        self.atomic(|c| {
+            c.execute(
+                "INSERT INTO sessions (id, opened_at, client_group_ref) VALUES (?1, ?2, ?3) ON CONFLICT (client_group_ref) DO NOTHING",
+                params![session.id.0, encode_instant(session.opened_at), session.client_group_ref.as_ref().map(|r| &r.0)],
+            )?;
+            match &session.client_group_ref {
+                None => Ok(session.id.clone()),
+                Some(reference) => {
+                    c.query_row("SELECT id FROM sessions WHERE client_group_ref = ?1", [&reference.0], |r| r.get(0)).map(SessionId)
+                }
+            }
+        })
+    }
+
+    fn update(
+        &self,
+        id: &SessionId,
+        change: &mut dyn FnMut(&mut Session),
+    ) -> Result<Option<Session>, StoreError> {
+        self.atomic(|c| {
+            let Some(mut session) = find_session(c, id)? else { return Ok(None) };
+            change(&mut session);
+            c.execute(
+                "UPDATE sessions SET thread_id = ?1, closed_at = ?2, title = ?3 WHERE id = ?4",
+                params![
+                    session.thread_id.map(|t| Id(t.0)),
+                    session.closed_at.map(encode_instant),
+                    session.title,
+                    id.0
+                ],
+            )?;
+            find_session(c, id)
+        })
+    }
+
+    fn append(&self, id: &SessionId, messages: &[Message]) -> Result<Vec<Message>, StoreError> {
+        self.atomic(|c| append(c, id, messages))
+    }
+
+    fn append_reply(&self, id: &SessionId, reply: &AssistantMessage) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            if !append(c, id, &[Message::Assistant(reply.clone())])?.is_empty() {
+                c.execute("INSERT INTO pending_extractions (reply_id) VALUES (?1)", [Id(reply.id.0)])?;
+            }
+            Ok(())
+        })
+    }
+
+    fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError> {
+        self.with(|c| {
+            c.prepare(
+                "SELECT m.session_id, m.id, p.chunks_done FROM pending_extractions p JOIN messages m ON m.id = p.reply_id ORDER BY m.rowid",
+            )?
+            .query_map([], |r| {
+                Ok(PendingExtraction {
+                    session_id: SessionId(r.get(0)?),
+                    reply_id: message_id(r.get(1)?),
+                    chunks_done: r.get::<_, i64>(2)? as usize,
+                })
+            })?
+            .collect()
+        })
+    }
+
+    fn chunk_extracted(&self, reply_id: MessageId) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE pending_extractions SET chunks_done = chunks_done + 1 WHERE reply_id = ?1",
+                [Id(reply_id.0)],
+            )
+        })
+        .map(drop)
+    }
+
+    fn extraction_done(&self, reply_id: MessageId) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM pending_extractions WHERE reply_id = ?1", [Id(reply_id.0)]))
+            .map(drop)
+    }
+}
+
+fn json_list(text: String) -> rusqlite::Result<Vec<String>> {
+    serde_json::from_str(&text)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
+}
+
+fn json_text(items: &[String]) -> String {
+    serde_json::to_string(items).expect("a list of strings serialises")
+}
+
+impl SessionStateStore for SqliteStore {
+    fn find(&self, id: &SessionId) -> Result<Option<SessionState>, StoreError> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT intent, language, constraints, decisions, open_questions, removed_constraints FROM session_states WHERE session_id = ?1",
+                [&id.0],
+                |r| {
+                    Ok(SessionState {
+                        intent: r.get(0)?,
+                        language: r.get(1)?,
+                        constraints: json_list(r.get(2)?)?,
+                        decisions: json_list(r.get(3)?)?,
+                        open_questions: json_list(r.get(4)?)?,
+                        removed_constraints: json_list(r.get(5)?)?,
+                    })
+                },
+            )
+            .optional()
+        })
+    }
+
+    fn save(&self, id: &SessionId, state: &SessionState) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO session_states (session_id, intent, language, constraints, removed_constraints, decisions, open_questions)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (session_id) DO UPDATE SET
+                   intent = excluded.intent, language = excluded.language, constraints = excluded.constraints,
+                   removed_constraints = excluded.removed_constraints, decisions = excluded.decisions, open_questions = excluded.open_questions",
+                params![
+                    id.0,
+                    state.intent,
+                    state.language,
+                    json_text(&state.constraints),
+                    json_text(&state.removed_constraints),
+                    json_text(&state.decisions),
+                    json_text(&state.open_questions),
+                ],
+            )
+        })
+        .map(drop)
+    }
+}
