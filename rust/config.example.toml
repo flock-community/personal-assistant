@@ -8,8 +8,11 @@
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
 host = "127.0.0.1"
 port = 8080
-# Exact origins (scheme, host, port) whose pages may post and open the reply stream besides the server's own.
-trusted_origins = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173"]
+# Origins whose pages may post and open the reply stream besides the server's own: the dev server and `vite preview`
+# on this machine (any port), and the tailnet name `tailscale serve` fronts them with. An entry is an origin (scheme,
+# host, port) in which `*` stands for any run of host characters; a port of `[*]` is any port or none, and
+# `[5173,4173]` lists ports. `*` alone trusts every origin.
+trusted_origins = ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net"]
 
 [database]
 path = "personal-assistant.db"
