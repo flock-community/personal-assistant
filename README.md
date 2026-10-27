@@ -50,7 +50,7 @@ Weights live in `~/models`, shared across projects rather than per-repo — over
 
 The question `make serve` asks is about what to *download*: it lists what is already on disk alongside what can be fetched, asks once, and remembers the answer in `.model`. `make forget-model` clears it, `make models` shows the same list without serving, and `make help` lists the rest.
 
-On the Mac, oMLX serves **every** model in that directory and the backend names the one in `.model` per request.
+On the Mac, oMLX serves **every** model in that directory and the backend names the one in `.model` per request. The Model control in the Sessions panel lists them and switches the model the backend names, until the backend restarts ([ADR-0024](docs/adr/0024-the-user-switches-the-chat-model-among-the-models-the-model-server-serves.md)).
 
 On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pacman` and `pipx`. It then builds `llama-server` from a pinned llama.cpp release tag into `vendor/`. `llama-server` serves only the model in `.model`.
 
@@ -62,8 +62,10 @@ Run each command in its own terminal, after `make serve`:
 
 ```
 cd server && ./gradlew bootRun    # backend on :8080, talks to oMLX (Mac) or llama-server (Linux)
-cd client && npm run dev          # client on :5173, proxies /messages, /sessions, /audit and /notebook to :8080
+cd client && npm run dev          # client on :5173, proxies /messages, /sessions, /audit, /notebook and /models to :8080
 ```
+
+To give the assistant your calendar, set `CALENDAR_ICS_URL` before `./gradlew bootRun` to the calendar's secret address: in Google Calendar, Settings, your calendar, "Secret address in iCal format". Anyone with that address reads the whole calendar, so keep it out of committed files. The backend reads it at most once every 5 minutes and shows the model the next 7 days on every turn ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)). Without it, the calendar is off.
 
 `FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub model server.
 
@@ -77,12 +79,24 @@ make tui    # builds tui/ and opens a Session against the backend on :8080
 
 `PA_BACKEND_URL` points it at another backend. Replies stream while the model writes them over an `http://` URL; over `https://` they arrive when stored. `/help` lists the commands: `/sessions` (or Ctrl+O) returns to an open Session, `/new` opens one, `/close` closes the one on screen, and `/notebook` and `/audit` show the Notebook and the Audit Export, read-only. There is no Capture Buffer: a Message the backend does not acknowledge goes back into the prompt.
 
+### The Notebook in Obsidian
+
+The Notebook is a wiki the model writes from what you tell it, kept in a folder that Obsidian opens as a vault ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)). Set the folder before you start the backend:
+
+```
+NOTEBOOK_PATH=~/vaults/notebook ./gradlew bootRun    # or notebook.path in application.yml
+```
+
+In Obsidian, choose "Open folder as vault" and pick that folder, or point the path at a folder inside a vault you already use. The backend writes `index.md`, `log.md`, `About you.md`, `Threads/`, `Lexicon/` and `Relations/`. After each Extraction, when a Session closes and when a Fact is erased, the model writes again each page whose Facts changed. An erased Fact is gone from every page when Erase returns.
+
+You can edit a page. At the next update the backend reads your edit back as a Message in that day's Notebook edits Session, the assistant answers it, and what the edit states becomes Facts through Extraction. The next version of the page keeps your edit. Each page carries `owned-by: personal-assistant` in its frontmatter; the backend writes and deletes only those pages, so your own notes and the `.obsidian` settings are left alone. Remove that line from a page and it is yours. Leave the path unset and the Notebook is off.
+
 ### Installing on a phone
 
 The installed app needs HTTPS. Serve the build on the tailnet with a MagicDNS certificate:
 
 ```
-cd client && npm run build && npm run preview   # build on :4173, proxies /messages, /sessions, /audit and /notebook to :8080
+cd client && npm run build && npm run preview   # build on :4173, proxies /messages, /sessions, /audit, /notebook and /models to :8080
 tailscale serve --bg 4173                        # https://<machine>.<tailnet>.ts.net
 ```
 
@@ -106,6 +120,7 @@ Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are bui
 - Extraction writes Facts after each reply, and Recall finds them before the next one, by keyword and by embedding ([ADR-0015](docs/adr/0015-recall-runs-before-the-reply-and-extraction-after-it.md), [ADR-0017](docs/adr/0017-recall-merges-vector-and-keyword-search.md)).
 - Context Assembly builds what the model sees at each turn ([spec](docs/spec/context-assembly.md)). Onboarding starts the Fact store with a seed ([spec](docs/spec/onboarding.md)).
 - Consolidation writes Thread summaries.
+- The model keeps the Notebook as a wiki in an Obsidian vault, and reads your edits back ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)).
 - The phone captures while the laptop sleeps, and replies stream while the model writes them ([spec](docs/spec/streaming.md)).
 
 Not built yet: Erase as something the user can request ([ADR-0013](docs/adr/0013-erase-is-requested-in-a-session-and-confirmed-outside-the-model.md); the backend path exists, per [ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md)) and Privacy Status. Local inference is scripted; the map is being worked, and the glossary, threat model and ADRs grow as questions close.

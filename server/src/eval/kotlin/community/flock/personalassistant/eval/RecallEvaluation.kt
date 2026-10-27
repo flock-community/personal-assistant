@@ -3,6 +3,8 @@ package community.flock.personalassistant.eval
 import community.flock.personalassistant.Application
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelSwitch
+import community.flock.personalassistant.application.port.outbound.ServedModels
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.service.ReplyService
@@ -21,6 +23,7 @@ import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.notebook.PagePrompt
 import io.kotest.core.spec.style.FunSpec
 import org.springframework.beans.factory.config.BeanDefinitionCustomizer
 import org.springframework.boot.builder.SpringApplicationBuilder
@@ -121,9 +124,15 @@ private class CapturingGateway : ModelGateway {
 
     override fun summarize(prompt: ThreadSummaryPrompt): String = throw UnsupportedOperationException()
 
+    override fun writePage(prompt: PagePrompt): String = throw UnsupportedOperationException()
+
     override fun embedStatements(statements: List<String>): List<FloatArray> = checkNotNull(embedder) { "keyword search only" }.embedStatements(statements)
 
     override fun embedQuery(query: String): FloatArray = checkNotNull(embedder) { "keyword search only" }.embedQuery(query)
+
+    override fun models(): ServedModels = throw UnsupportedOperationException()
+
+    override fun switchModel(name: String): ModelSwitch = throw UnsupportedOperationException()
 }
 
 /**

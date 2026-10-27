@@ -212,4 +212,35 @@ describe("httpTransport", () => {
     const view = await httpTransport().getSession("s1");
     expect([view.closedAt, view.thread, view.title]).toEqual([undefined, undefined, undefined]);
   });
+
+  it("lists the models with GET /models, reading a null current model as absent", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ current: "gemma", available: ["gemma", "qwen"] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ current: null, available: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().listModels()).toEqual({ current: "gemma", available: ["gemma", "qwen"] });
+    expect(fetchMock.mock.calls[0]).toEqual(["/models", expect.objectContaining({ method: "GET" })]);
+    expect((await httpTransport().listModels()).current).toBeUndefined();
+  });
+
+  it("switches the model with PUT /models/current and returns the new list", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ current: "qwen", available: ["gemma", "qwen"] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect((await httpTransport().switchModel("qwen")).current).toBe("qwen");
+    expect(fetchMock.mock.calls[0]).toEqual([
+      "/models/current",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: "qwen" }) }),
+    ]);
+  });
+
+  it("throws BackendRejected with the Problem code when the model server cannot switch", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "model-fixed" }), { status: 409 })));
+
+    await expect(httpTransport().switchModel("qwen")).rejects.toMatchObject({ code: "model-fixed" });
+  });
 });

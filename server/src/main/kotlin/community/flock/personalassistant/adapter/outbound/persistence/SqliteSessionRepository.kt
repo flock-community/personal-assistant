@@ -3,8 +3,11 @@ package community.flock.personalassistant.adapter.outbound.persistence
 import community.flock.personalassistant.application.port.outbound.ListedSession
 import community.flock.personalassistant.application.port.outbound.PendingExtraction
 import community.flock.personalassistant.application.port.outbound.SessionRepository
+import community.flock.personalassistant.domain.connector.ToolCall
+import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ClientGroupRef
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.FactId
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
@@ -127,10 +130,62 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
     }
 
     @Transactional
-    override fun appendReply(sessionId: SessionId, reply: AssistantMessage) {
+    override fun appendReply(sessionId: SessionId, reply: AssistantMessage, exchanges: List<ToolExchange>) {
         if (append(sessionId, listOf(reply)).isEmpty()) return
+        exchanges.forEachIndexed { position, exchange ->
+            jdbcClient.sql(
+                """
+                INSERT INTO connector_exchanges (id, session_id, reply_id, position, call_id, model_tool, arguments, result, connector_content, authored_at)
+                VALUES (:id, :sessionId, :replyId, :position, :callId, :modelTool, :arguments, :result, :connectorContent, :authoredAt)
+                """.trimIndent(),
+            )
+                .param("id", UUID.randomUUID().toString())
+                .param("sessionId", sessionId.value)
+                .param("replyId", reply.id.value.toString())
+                .param("position", position)
+                .param("callId", exchange.call.id)
+                .param("modelTool", exchange.call.name)
+                .param("arguments", exchange.call.arguments)
+                .param("result", exchange.result)
+                .param("connectorContent", if (exchange.connectorContent) 1 else 0)
+                .param("authoredAt", encodeInstant(reply.authoredAt))
+                .update()
+        }
         jdbcClient.sql("INSERT INTO pending_extractions (reply_id) VALUES (:replyId)")
             .param("replyId", reply.id.value.toString())
+            .update()
+    }
+
+    @Transactional(readOnly = true)
+    override fun exchanges(sessionId: SessionId): Map<MessageId, List<ConnectorExchangeMessage>> =
+        jdbcClient.sql("SELECT * FROM connector_exchanges WHERE session_id = :sessionId ORDER BY rowid")
+            .param("sessionId", sessionId.value)
+            .query { rs, _ ->
+                MessageId(UUID.fromString(rs.getString("reply_id"))) to
+                    ConnectorExchangeMessage(
+                        MessageId(UUID.fromString(rs.getString("id"))),
+                        decodeInstant(rs.getLong("authored_at")),
+                        ToolExchange(
+                            ToolCall(rs.getString("call_id"), rs.getString("model_tool"), rs.getString("arguments")),
+                            rs.getString("result"),
+                            rs.getInt("connector_content") == 1,
+                        ),
+                    )
+            }
+            .list()
+            .groupBy({ it.first }, { it.second })
+
+    @Transactional
+    override fun eraseExchangeContent(replyId: MessageId, modelTool: String, arguments: String) {
+        jdbcClient.sql(
+            """
+            UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0
+            WHERE reply_id = :replyId AND model_tool = :modelTool AND arguments = :arguments
+            """.trimIndent(),
+        )
+            .param("replyId", replyId.value.toString())
+            .param("modelTool", modelTool)
+            .param("arguments", arguments)
             .update()
     }
 
@@ -162,6 +217,7 @@ class SqliteSessionRepository(private val jdbcClient: JdbcClient) : SessionRepos
     private fun role(message: Message): String = when (message) {
         is UserMessage -> "USER"
         is AssistantMessage -> "ASSISTANT"
+        is ConnectorExchangeMessage -> error("A Connector exchange is stored with its reply, not as a Message")
     }
 
     private fun ResultSet.toMessage(): Message {

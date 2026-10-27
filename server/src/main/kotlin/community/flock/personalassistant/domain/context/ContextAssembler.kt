@@ -1,7 +1,9 @@
 package community.flock.personalassistant.domain.context
 
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.Fact
 import community.flock.personalassistant.domain.model.Message
+import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
@@ -12,7 +14,10 @@ fun interface TokenCounter {
     fun count(text: String): Int
 }
 
-/** Context Assembly budgets in tokens (docs/spec/context-assembly.md). Parts 1 to 4 and 6 have fixed caps; part 5 gets what the window has left. */
+/**
+ * Context Assembly budgets in tokens (docs/spec/context-assembly.md). Parts 1 to 4 and 6 have fixed caps; part 5 gets
+ * what the window has left. [calendar] caps the calendar block in the first current Message (ADR 0023), 0 when it is off.
+ */
 data class Budget(
     val window: Int,
     val reply: Int,
@@ -26,13 +31,16 @@ data class Budget(
     val dropBlock: Int,
     val part5Floor: Int,
     val chunk: Int,
+    /** The most tokens of a Connector result that is stored with the Session (ADR 0021). */
+    val connectorResult: Int,
+    val calendar: Int = 0,
 ) {
     init {
         require(part7Limit > 0) { "The context window leaves no room for the current Message" }
         require(chunk <= part7Limit) { "A chunk of $chunk tokens does not fit part 7's limit of $part7Limit" }
     }
 
-    private val fixed get() = reply + framing + preferences + backstory + thread + recalled + sessionState
+    private val fixed get() = reply + framing + preferences + backstory + thread + recalled + sessionState + calendar
 
     val part7Limit get() = window - fixed - part5Floor
 
@@ -87,6 +95,7 @@ object ContextAssembler {
         tokens: TokenCounter,
         time: String?,
         readBack: List<String> = emptyList(),
+        calendar: String? = null,
     ): Context {
         require(tokens.count(framing) <= budget.framing) { "System Framing is over its cap of ${budget.framing} tokens" }
 
@@ -102,12 +111,19 @@ object ContextAssembler {
         val matchingThreads = render(threads, budget.thread, tokens)
         val recalledFacts = section(RECALLED, recalled.map(::record), budget.recalled, tokens)
         val state = sessionState?.let { render(it, readBack, budget.sessionState, tokens) }
-        // The time line, parts 3 and 4, and part 6 lead the first current Message, after the cached prefix
-        // (ADR 0018, ADR 0012 amendment PER-74).
-        val first = part7.first().let { it.copy(text = listOfNotNull(time, matchingThreads, recalledFacts, state, it.text).joinToString("\n\n")) }
+        // The time line, the calendar block, parts 3 and 4, and part 6 lead the first current Message, after the cached
+        // prefix (ADR 0018, ADR 0023, ADR 0012 amendment PER-74).
+        val first = part7.first().let { it.copy(text = listOfNotNull(time, calendar, matchingThreads, recalledFacts, state, it.text).joinToString("\n\n")) }
 
         return Context(system, part5 + first + part7.drop(1))
     }
+
+    /** The [messages] with the Connector exchanges of each reply put in front of it (ADR 0021). */
+    fun withConnectorExchanges(messages: List<Message>, exchanges: Map<MessageId, List<ConnectorExchangeMessage>>): List<Message> =
+        messages.flatMap { exchanges[it.id].orEmpty() + it }
+
+    /** True when [context] holds the text of a Connector result: ADR 0020 asks again before an Outward Act while it does. */
+    fun containsConnectorContent(context: Context): Boolean = context.messages.any { it is ConnectorExchangeMessage && it.exchange.connectorContent }
 
     /**
      * Part 5: the turns of [history], and the chunks of a long [current] input that part 7 has no room for. Recall searches these before assembly (ADR 0015).
@@ -208,6 +224,13 @@ object ContextAssembler {
 
         var start = (0..candidates.size step budget.dropBlock).firstOrNull(::fits) ?: candidates.size
         while (candidates.size - start < budget.minTurns && start > 0 && fits(start - 1)) start--
+        // An exchange stays with its reply: the window neither starts on an exchange nor between one and its reply.
+        fun splitsExchange(index: Int) = index < candidates.size && (candidates[index] is ConnectorExchangeMessage || (index > 0 && candidates[index - 1] is ConnectorExchangeMessage))
+        while (splitsExchange(start)) start++
+        // Skipping forward can leave fewer than minTurns: start at the nearest earlier place that keeps them and fits.
+        if (candidates.size - start < budget.minTurns) {
+            (start - 1 downTo 0).firstOrNull { !splitsExchange(it) && fits(it) && candidates.size - it >= budget.minTurns }?.let { start = it }
+        }
         return candidates.drop(start)
     }
 

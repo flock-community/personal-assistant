@@ -31,6 +31,7 @@ In `session.ws`: `ReplyEvent`, `ReplyEventKind`, `ReplyStats` and `channel Reply
 | `DELTA` | The next piece, to append | The model wrote a piece |
 | `DONE` | The stored reply, whole | The reply is stored; `GetSession` returns it from now on |
 | `FAILED` | Empty | The reply failed before it was stored. What was streamed is void |
+| `APPROVAL_NEEDED` | Empty, with `approval` set | The model asked for a call that leaves the machine, and the turn ended without a reply (ADR 0020). What was streamed is void. The user answers with `AnswerApproval`; the reply then streams as usual |
 
 `answers` names the user Messages the reply answers, as on `AssistantMessage`. `stats` carries `promptTokens`, `completionTokens`, `window` and `tokensPerSecond`. Until `DONE`, `promptTokens` is the backend's estimate and each piece counts as one token. At `DONE` the model's own `usage` counts replace them when it reports them.
 

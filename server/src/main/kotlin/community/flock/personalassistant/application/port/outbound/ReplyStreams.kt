@@ -1,5 +1,6 @@
 package community.flock.personalassistant.application.port.outbound
 
+import community.flock.personalassistant.domain.connector.PendingApproval
 import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.SessionId
@@ -14,6 +15,9 @@ interface ReplyStreams {
 
     /** The reply is stored. */
     fun done(sessionId: SessionId, reply: AssistantMessage, stats: ReplyStats)
+
+    /** The turn that answers [answers] ended without a reply, because [approval] waits for the user (ADR 0020): what was streamed of it is void. */
+    fun approvalNeeded(sessionId: SessionId, answers: List<MessageId>, approval: PendingApproval)
 
     /** The reply to [answers] failed before it was stored: what was streamed of it is void. */
     fun failed(sessionId: SessionId, answers: List<MessageId>)
