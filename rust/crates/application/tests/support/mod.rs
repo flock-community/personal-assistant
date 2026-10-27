@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView, Sessions};
-use pa_application::service::{ConsolidationService, EraseService, ReplyService, SessionService};
-use pa_application::settings::{ContextParts, RecallSettings, Settings};
+use pa_application::service::{ConsolidationService, EraseService, ReplyService, Services, SessionService};
+use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
-use pa_domain::context::{Budget, OnboardingLength, Place, TokenCounter};
+use pa_domain::context::TokenCounter;
 use pa_domain::extraction::{ExtractedStatement, ExtractionReply};
 use pa_domain::model::{Message, MessageId, SessionId, UserMessage};
 
@@ -16,34 +16,15 @@ pub fn estimate(text: &str) -> usize {
 }
 
 pub fn settings() -> Settings {
-    Settings {
-        budget: Budget {
-            window: 16_000,
-            reply: 2_000,
-            framing: 800,
-            preferences: 800,
-            backstory: 600,
-            thread: 800,
-            recalled: 1_200,
-            session_state: 800,
-            min_turns: 8,
-            drop_block: 8,
-            part5_floor: 1_500,
-            chunk: 2_000,
-        },
-        onboarding: OnboardingLength { user_messages: 8, minutes: 15 },
-        place: Place::new("Mykonos", "Europe/Athens").unwrap(),
-        recall: RecallSettings { limit: 50, min_score: 0.0, max_distance: 0.55, window_turns: 4 },
-        parts: ContextParts::ALL,
-    }
+    Settings::default()
 }
 
 pub struct App {
     pub fakes: Fakes,
     pub replies: Arc<ReplyService>,
-    pub sessions: SessionService,
+    pub sessions: Arc<SessionService>,
     pub consolidation: ConsolidationService,
-    pub erase: EraseService,
+    pub erase: Arc<EraseService>,
     clock: std::sync::Mutex<DateTime<Utc>>,
 }
 
@@ -67,18 +48,14 @@ impl App {
     }
 
     fn on(fakes: Fakes, settings: Settings) -> Self {
-        let ports = fakes.ports();
         let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
-        let consolidation = ConsolidationService::new(ports.clone());
-        let replies = Arc::new(ReplyService::new(ports.clone(), settings, tokens, consolidation.clone()));
-        let sessions = SessionService::new(ports.clone(), replies.clone(), consolidation.clone());
-        let erase = EraseService::new(ports, consolidation.clone());
+        let services = Services::new(fakes.ports(), settings, tokens);
         Self {
             fakes,
-            replies,
-            sessions,
-            consolidation,
-            erase,
+            replies: services.replies,
+            sessions: services.sessions,
+            consolidation: services.consolidation,
+            erase: services.erase,
             clock: std::sync::Mutex::new("2026-09-20T08:00:00Z".parse().unwrap()),
         }
     }

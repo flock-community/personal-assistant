@@ -34,3 +34,29 @@ pub struct Settings {
     pub recall: RecallSettings,
     pub parts: ContextParts,
 }
+
+impl Default for Settings {
+    /// The values the Kotlin backend ships in its application.yml.
+    fn default() -> Self {
+        Settings {
+            budget: Budget {
+                window: 16_000,
+                reply: 2_000,
+                framing: 800,
+                preferences: 800,
+                backstory: 600,
+                thread: 800,
+                recalled: 1_200,
+                session_state: 800,
+                min_turns: 8,
+                drop_block: 8,
+                part5_floor: 1_500,
+                chunk: 2_000,
+            },
+            onboarding: OnboardingLength { user_messages: 8, minutes: 15 },
+            place: Place::new("Mykonos", "Europe/Athens").expect("a known time zone"),
+            recall: RecallSettings { limit: 50, min_score: 0.0, max_distance: 0.55, window_turns: 4 },
+            parts: ContextParts::ALL,
+        }
+    }
+}

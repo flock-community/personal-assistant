@@ -1,0 +1,60 @@
+//! The composition root: configuration, wiring of the ports to their adapters, and start-up.
+
+pub mod config;
+
+use std::sync::Arc;
+
+use anyhow::Context as _;
+use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
+use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
+use pa_adapters::outbound::persistence::SqliteStore;
+use pa_application::port::inbound::Consolidation;
+use pa_application::port::outbound::SystemClock;
+use pa_application::service::{Ports, Services};
+use topcoat::router::{OriginPolicy, Router};
+
+use config::{Config, Environment};
+
+pub struct App {
+    pub router: Router,
+    pub services: Arc<Services>,
+}
+
+/// Wires every port to its adapter and builds the router: the JSON API, the reply stream and the pages.
+pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result<App> {
+    let store = SqliteStore::open(&config.database.path)
+        .with_context(|| format!("opening the database at {}", config.database.path.display()))?;
+    let model = ModelServerGateway::new(config.model_server(environment)?)?;
+    let streams = Arc::new(ReplyStreamHub::default());
+    let ports = Ports {
+        sessions: Arc::new(store.clone()),
+        session_states: Arc::new(store.clone()),
+        facts: Arc::new(store.clone()),
+        threads: Arc::new(store.clone()),
+        summaries: Arc::new(store.clone()),
+        transactions: Arc::new(store),
+        model: Arc::new(model),
+        streams: streams.clone(),
+        clock: Arc::new(SystemClock),
+    };
+    let services = Arc::new(Services::new(ports, config.settings()?, Arc::new(EstimatedTokenCounter)));
+    let builder = Router::builder()
+        .origin_policy(OriginPolicy::new().trust_origins(config.server.trusted_origins.clone()))
+        .app_context(Inbound { sessions: services.sessions.clone(), streams });
+    let router = pa_web::pages(http::routes(builder)).build();
+    Ok(App { router, services })
+}
+
+/// ADR 0015, Restart: queues the Extraction of every reply that has none, before the server takes batches, then
+/// writes the pending Thread summaries and embeds the Facts without an embedding in the background.
+pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
+    let pending = services.replies.resume_pending_extractions()?;
+    tracing::info!(pending, "queued pending extractions");
+    let services = services.clone();
+    tokio::spawn(async move {
+        services.consolidation.write_pending_summaries().await;
+        let embedded = services.backfill.embed_missing().await;
+        tracing::info!(embedded, "start-up work done");
+    });
+    Ok(())
+}

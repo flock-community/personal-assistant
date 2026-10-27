@@ -92,7 +92,7 @@ impl Inner {
         }
     }
 
-    async fn try_write_summary(&self, thread_id: ThreadId) -> Result<(), &'static str> {
+    async fn try_write_summary(&self, thread_id: ThreadId) -> Result<(), String> {
         let ports = &self.ports;
         let current: Vec<_> = ports
             .facts
@@ -114,7 +114,7 @@ impl Inner {
             .threads
             .find(thread_id)
             .map_err(|e| kind(&e))?
-            .ok_or("no Thread for a pending consolidation")?;
+            .ok_or_else(|| "no Thread for a pending consolidation".to_string())?;
         let text =
             ports.model.summarize(&thread_summary_prompt(&thread, &current)).await.map_err(|e| kind(&e))?;
         let summary = ThreadSummary {

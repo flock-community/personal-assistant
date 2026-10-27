@@ -1,0 +1,57 @@
+# Copy to config.toml (git-ignored) or point PA_CONFIG at a file. Every field is optional; these are the defaults.
+# Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL.
+# API keys come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx).
+
+[server]
+# No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
+host = "127.0.0.1"
+port = 8080
+# Exact origins (scheme, host, port) whose pages may post and open the reply stream besides the server's own.
+trusted_origins = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173"]
+
+[database]
+path = "personal-assistant.db"
+
+[inference]
+# llama-cpp (ADR 0005) or omlx. llama-server serves one model and takes no model name; oMLX needs both names.
+engine = "llama-cpp"
+base_url = "http://127.0.0.1:8000"
+embedding_base_url = "http://127.0.0.1:8001"
+# model = "Qwen3-14B-4bit"
+# embedding_model = "Qwen3-Embedding-0.6B-8bit"
+enable_thinking = false
+
+[place]
+location = "Mykonos"
+zone = "Europe/Athens"
+
+[onboarding]
+user_messages = 8
+minutes = 15
+
+# Context Assembly budgets in tokens. Part 5 gets what the window has left after the others.
+[context]
+window = 16000
+reply = 2000
+framing = 800
+preferences = 800
+backstory = 600
+thread = 800
+recalled = 1200
+session_state = 800
+min_turns = 8
+drop_block = 8
+part5_floor = 1500
+chunk = 2000
+
+[context.recall]
+limit = 50
+min_score = 0.0
+max_distance = 0.55
+window_turns = 4
+
+[context.parts]
+backstory = true
+recalled = true
+session_state = true
+thread_summaries = true

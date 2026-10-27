@@ -133,7 +133,7 @@ impl Core {
             Job::Barrier(_) => Ok(()),
         };
         if let Err(failure) = result {
-            tracing::warn!(session = %session_id, error = kind(&failure), cause = failure_kind(&failure), "queued work failed");
+            tracing::warn!(session = %session_id, error = kind(&failure), "queued work failed");
         }
     }
 
@@ -711,15 +711,6 @@ struct ExtractionRun<'a> {
     recalled: &'a [Fact],
     input: &'a [UserMessage],
     chunk: Option<ChunkPosition>,
-}
-
-fn failure_kind(failure: &Failure) -> &'static str {
-    match failure {
-        Failure::Store(_) => "store",
-        Failure::Model(ModelError::UnparseableExtraction) => "unparseable extraction",
-        Failure::Model(ModelError::Failed(_)) => "model",
-        Failure::Invariant(_) => "invariant",
-    }
 }
 
 /// Counts one streamed reply for the meters. Until the model reports its own counts, the prompt is the estimate
