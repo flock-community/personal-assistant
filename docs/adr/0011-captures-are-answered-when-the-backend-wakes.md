@@ -51,4 +51,4 @@ This keeps the rejection of a timeout close in Considered options. The 30 minute
 
 ## Amendment: the contract moved (ADR 0027)
 
-The Wirespec contract is `rust/contract/session.ws`.
+The Wirespec contract is `contract/session.ws`.

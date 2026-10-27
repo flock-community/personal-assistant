@@ -48,4 +48,4 @@ current Message, before the part 6 block. The location and the time zone are con
 
 ## Amendment: configuration file (ADR 0027)
 
-`place.location` and `place.zone` are the `[place]` table of the backend's `config.toml` (`rust/config.example.toml`).
+`place.location` and `place.zone` are the `[place]` table of the backend's `config.toml` (`config.example.toml`).

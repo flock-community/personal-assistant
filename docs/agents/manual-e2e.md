@@ -36,16 +36,16 @@ cp /Users/julius.van.dis/IdeaProjects/Flock/personal-assistant/.model "$WT/.mode
 
 ## Start the backend on your own port and store
 
-The backend is the Rust workspace in `rust/` and reads its settings from `PA_*` environment variables (see
-`rust/config.example.toml`). Its default port is 8080, which collides with the user's backend, so set `PA_PORT` and
-`PA_DB_PATH`. Point `PA_CONFIG` at the example file so a `rust/config.toml` in the worktree cannot change the run.
+The backend is the Rust workspace at the repository root and reads its settings from `PA_*` environment variables
+(see `config.example.toml`). Its default port is 8080, which collides with the user's backend, so set `PA_PORT` and
+`PA_DB_PATH`. Point `PA_CONFIG` at the example file so a `config.toml` in the worktree cannot change the run.
 On the Mac, name the engine and the model `make serve` chose. Build first, then run the binary in the background with
 output to a log file; it never returns on its own:
 
 ```bash
 DB=<scratch dir>/personal-assistant.db   # e.g. under your scratchpad, never in the repo
-(cd "$WT/rust" && CARGO_INCREMENTAL=0 cargo build --bins)
-(cd "$WT/rust" && PA_CONFIG=config.example.toml PA_PORT=8099 PA_DB_PATH="$DB" \
+(cd "$WT" && CARGO_INCREMENTAL=0 cargo build --bin connector-gmail --bin personal-assistant)
+(cd "$WT" && PA_CONFIG=config.example.toml PA_PORT=8099 PA_DB_PATH="$DB" \
   PA_ENGINE=omlx PA_MODEL="$(cat "$WT/.model")" PA_EMBEDDING_URL=http://127.0.0.1:8000 \
   PA_EMBEDDING_MODEL=Qwen3-Embedding-0.6B-8bit \
   ./target/debug/personal-assistant > <scratch dir>/backend.log 2>&1 &)
@@ -63,7 +63,7 @@ The first build of a worktree takes a few minutes; later starts take seconds.
 
 ## Drive it with curl
 
-`rust/crates/adapters/tests/http_api.rs` shows every request shape against fake ports; the same shapes work
+`crates/adapters/tests/http_api.rs` shows every request shape against fake ports; the same shapes work
 against the real server on your port.
 
 Send a message (opens a session when `sessionId` is `null`; `messageId` must be a lowercase UUID):
@@ -118,4 +118,4 @@ kill "$(lsof -nP -iTCP:8099 -sTCP:LISTEN -t)"
 ```
 
 Leave the user's app (5173/8080) and the model server (8000) untouched, and delete nothing from the repo except
-your worktree's `rust/target` when you are done with it.
+your worktree's `target/` when you are done with it.

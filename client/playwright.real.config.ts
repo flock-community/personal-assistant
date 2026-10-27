@@ -10,9 +10,9 @@ export default defineConfig({
     // Google's token endpoint and the Gmail API, for the Gmail Connector (ADR 0022). Invented mail only.
     { command: "node e2e-real/fake-gmail.mjs", port: 18081, reuseExistingServer: false },
     {
-      // PA_CONFIG names the example file so a local rust/config.toml cannot change the run.
-      command: "rm -f target/e2e.sqlite* && cargo build --bins && cargo run --bin personal-assistant",
-      cwd: "../rust",
+      // PA_CONFIG names the example file so a local config.toml cannot change the run.
+      command: "rm -f target/e2e.sqlite* && cargo build --bin connector-gmail && cargo run --bin personal-assistant",
+      cwd: "..",
       env: {
         PA_CONFIG: "config.example.toml",
         PA_PORT: "18080",

@@ -36,7 +36,7 @@ Flyway applies versioned SQL migrations at startup, before the repositories use 
 
 ## Amendment: the Rust backend applies the migrations itself (ADR 0027)
 
-The backend no longer uses Flyway. The Rust store applies the same versioned SQL files (`rust/crates/adapters/migrations/`,
+The backend no longer uses Flyway. The Rust store applies the same versioned SQL files (`crates/adapters/migrations/`,
 V1 onward) at startup, in order, and records each applied version in a `schema_history` table. On a database that the
 Kotlin backend migrated, it counts the successful versions in `flyway_schema_history` as applied, so that database
 gets only the migrations it lacks. The rules stand: one new file for each schema change, and a merged migration is not edited.

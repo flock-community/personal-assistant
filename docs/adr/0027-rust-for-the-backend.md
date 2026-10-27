@@ -13,15 +13,15 @@ Supersedes ADR 0004.
 - The terminal client (ADR 0026) is already Rust.
 - The work does not need an agent framework (ADR 0004). It needs an HTTP server, SQLite with sqlite-vec, a streaming
   OpenAI-compatible client, an ICS parser and an MCP client over stdio. Rust has a library for each.
-- A Rust port of the backend now exists in `rust/`. It serves the same contract, runs the same migrations, passes the
-  ported tests of the Kotlin backend and the client's end-to-end tests against a real backend, and has the Gmail
-  Connector and the evaluation harness.
+- A Rust port of the backend now exists in the Cargo workspace at the repository root. It serves the same contract,
+  runs the same migrations, passes the ported tests of the Kotlin backend and the client's end-to-end tests against a
+  real backend, and has the Gmail Connector and the evaluation harness.
 
 ## Decision
 
-We write the backend in Rust. It is the Cargo workspace in `rust/`: a domain crate without IO, an application crate
-that owns the ports, an adapter crate, a server-rendered web crate, the `personal-assistant` binary, the
-`connector-gmail` program and the evaluation harness. We remove the Kotlin backend in `server/`.
+We write the backend in Rust. It is the Cargo workspace at the repository root, with its crates in `crates/`: a
+domain crate without IO, an application crate that owns the ports, an adapter crate, a server-rendered web crate, the
+`personal-assistant` binary, the `connector-gmail` program and the evaluation harness. We remove the Kotlin backend in `server/`.
 
 ## Why
 
@@ -44,13 +44,14 @@ that owns the ports, an adapter crate, a server-rendered web crate, the `persona
 
 ## Consequences
 
-- The wire contract is `rust/contract/session.ws`. The PWA client generates its types from it. The backend and the
+- The wire contract is `contract/session.ws`. The PWA client generates its types from it. The backend and the
   terminal client write the types out by hand, because Wirespec has no Rust emitter.
 - The store applies the versioned migrations of ADR 0016 itself and adopts the Flyway history of a database that the
   Kotlin backend wrote. Existing databases open as they are.
-- The Gmail Connector of ADR 0022 is a Rust program in the same workspace.
+- The Gmail Connector of ADR 0022 is a Rust program in the same workspace, and so is the terminal client of
+  ADR 0026 (`crates/tui`). One `Cargo.lock` and one `target/` serve them all.
 - Configuration is `config.toml` and `PA_*` environment variables in place of `application.yml`. Secrets come from the
   environment only, as before.
-- CI runs `make -C rust check`: `cargo fmt --check`, clippy with warnings denied, and the tests.
+- CI runs `make check`: `cargo fmt --check`, clippy with warnings denied, and the tests.
 - The Rust toolchain must be 1.99 or newer.
 - We open this decision again if a library the backend needs has no maintained Rust crate.

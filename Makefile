@@ -85,7 +85,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend build test check gmail-consent tui eval-prefix-reuse
+.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend build release test lint fmt check gmail-consent tui eval-prefix-reuse
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -256,29 +256,48 @@ dev: choose client/node_modules ## Run the model server, the backend (:8080) and
 	  sleep 1; \
 	done
 
-# The Rust backend (rust/), against the model server `make serve` runs: the engine and model follow the platform and the
-# stored choice. Loads .env, and turns the Gmail Connector on when it holds GMAIL_REFRESH_TOKEN (ADR 0022). config.toml
-# and PA_* in rust/ still apply; the database is rust/personal-assistant.db unless PA_DB_PATH says otherwise.
+# The Rust backend (the Cargo workspace in crates/), against the model server `make serve` runs: the engine and model
+# follow the platform and the stored choice. Loads .env, and turns the Gmail Connector on when it holds
+# GMAIL_REFRESH_TOKEN (ADR 0022). Reads config.toml at the repository root when present (see config.example.toml) and
+# the PA_* overrides. The database is personal-assistant.db at the repository root unless PA_DB_PATH says otherwise; a
+# database from before the workspace moved to the root is rust/personal-assistant.db, so move it up or set
+# PA_DB_PATH=rust/personal-assistant.db. The Gmail Connector is built first, so the backend finds it next to its own
+# binary.
 backend: ## Run the backend on :8080 against the model server
 	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
 	set -a; [ -f .env ] && . ./.env; set +a; \
 	[ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && export PA_GMAIL_ENABLED=true; \
-	$(BACKEND_ENV) $(MAKE) --no-print-directory -C rust run
+	cargo build --bin connector-gmail; \
+	$(BACKEND_ENV) cargo run --bin personal-assistant
 
-build: ## Build the backend and the Gmail Connector
-	$(MAKE) -C rust build
+build: ## Build the backend, the Gmail Connector, the evaluations and the terminal client
+	cargo build --workspace
 
-test: ## Run the backend's tests
-	$(MAKE) -C rust test
+release: ## Build the workspace with optimisations
+	cargo build --workspace --release
 
-check: ## What CI runs for the backend: rustfmt, clippy -D warnings, tests
-	$(MAKE) -C rust check
+test: ## Run the workspace's tests
+	cargo test --workspace
 
-# Evaluations (rust/crates/eval): `make eval-sparring ARGS="--runs 2"`. Serves the model when nothing answers on
-# MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab line
-# `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Rows go to
-# rust/crates/eval/results/; commit the appended rows. prefix-reuse runs on a stub model and needs no server.
+lint: ## Run clippy with warnings as errors
+	cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+fmt: ## Format the workspace
+	cargo fmt --all
+
+check: ## What CI runs for the workspace: rustfmt, clippy -D warnings, tests
+	cargo fmt --all --check
+	@$(MAKE) --no-print-directory lint test
+
+# Evaluations (crates/eval): `make eval-sparring ARGS="--runs 2"`. `cargo run --bin pa-eval` lists each suite's flags.
+# Serves the model when nothing answers on MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the
+# crontab line `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Rows go to
+# crates/eval/results/, reports to target/eval/; commit the appended rows. prefix-reuse runs on a stub model and needs
+# no server. The commit is worked out here so the harness itself starts no process (crates/app/tests/egress.rs); it is
+# "-dirty" when the Rust sources have changes besides the results files.
 EVAL_SUITES := session-state extraction sparring recall backstory-cost replay lookup injection router-lookup router-injection
+EVAL_COMMIT = $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)$(shell test -n "$$(git status --porcelain -- crates contract Cargo.toml Cargo.lock ':!crates/eval/results' 2>/dev/null)" && echo -dirty)
+EVAL_RUN    = PA_EVAL_COMMIT=$(EVAL_COMMIT) cargo run --bin pa-eval --
 .PHONY: $(addprefix eval-,$(EVAL_SUITES))
 
 # `make help` lists eval-sparring for all of them.
@@ -290,20 +309,20 @@ $(addprefix eval-,$(EVAL_SUITES)): eval-%: choose
 	  $(MODEL_UP) || { echo "the model server did not start in 10 minutes"; exit 1; }; \
 	fi; \
 	set -a; [ -f .env ] && . ./.env; set +a; \
-	$(BACKEND_ENV) $(MAKE) --no-print-directory -C rust eval-$* ARGS='$(ARGS)'
+	$(BACKEND_ENV) $(EVAL_RUN) $* $(ARGS)
 
 eval-sparring: ## Run an evaluation suite against the model server: eval-sparring, eval-extraction, eval-recall, ...
 
 eval-prefix-reuse: ## Run the prefix reuse evaluation (stub model)
-	$(MAKE) --no-print-directory -C rust eval-prefix-reuse ARGS='$(ARGS)'
+	$(EVAL_RUN) prefix-reuse $(ARGS)
 
 # The terminal client (ADR 0026) talks to a backend that is already running. PA_BACKEND_URL points it elsewhere.
 tui: ## Run the terminal client against the backend on :8080
-	cd tui && cargo run --release --quiet
+	cargo run --release --quiet --bin pa-tui
 
 gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the refresh token for .env
 	@set -a; [ -f .env ] && . ./.env; set +a; \
-	$(MAKE) --no-print-directory -C rust gmail-consent
+	cargo run --bin gmail-consent
 
 client/node_modules: client/package-lock.json
 	cd client && npm ci
@@ -313,6 +332,6 @@ forget-model: ## Forget the stored model choice
 	@rm -f $(CHOICE_FILE)
 	@echo "forgotten -- make serve will ask again"
 
-clean: ## Remove the vendored llama.cpp and the backend's build output
+clean: ## Remove the vendored llama.cpp and the workspace's build output
 	rm -rf vendor
-	$(MAKE) -C rust clean
+	cargo clean

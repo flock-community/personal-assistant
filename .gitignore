@@ -8,3 +8,8 @@ node_modules/
 build/
 target/
 .env
+# The backend's database (personal-assistant.db at the root, or rust/ from before the workspace moved) and its local config.
+*.db
+*.db-shm
+*.db-wal
+config.toml

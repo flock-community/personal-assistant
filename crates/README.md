@@ -1,0 +1,190 @@
+# The Rust workspace
+
+The deep reference for the Cargo workspace at the repository root: the crates, the ports, the HTTP surface, the
+tests and the evaluations. The [root README](../README.md) covers getting a model serving and running everything.
+
+A private, at-hand personal assistant: a sparring conversation in Sessions, Recall over the Facts extracted from
+them, the Notebook the user reads in Obsidian, and Connectors that leave the machine only with the user's Approval.
+This workspace is the backend and a server-rendered client in one binary, the Gmail Connector, the evaluation harness
+and the terminal client. It runs against a local model server
+(llama-server or oMLX) and keeps everything in one SQLite file.
+
+The vocabulary (Session, Message, Fact, Thread, Recall, Extraction, Consolidation, Braindump, Notebook, Page sources,
+Page edit, Connector, Lookup, Outward Act, Approval, Disclosure, Calendar, Audit Export, ...) is the domain's own; the
+names in the code use it as is.
+
+## Run
+
+Requirements: Rust 1.99 or newer (topcoat 0.11 needs it), a C compiler (SQLite and sqlite-vec are compiled in), and
+an OpenAI-compatible model server for replies. Without a model server the app still starts and serves pages; replies
+fail and are reported as failed.
+
+From the repository root:
+
+```sh
+cp config.example.toml config.toml   # optional; every field has a default
+make backend                          # builds connector-gmail, then cargo run --bin personal-assistant
+open http://127.0.0.1:8080
+```
+
+Configuration is `config.toml` in the working directory (the repository root under `make`), or the file `PA_CONFIG` names, with environment overrides:
+`PA_HOST`, `PA_PORT`, `PA_DB_PATH`, `PA_ENGINE` (`llama-cpp` or `omlx`), `PA_MODEL_URL`, `PA_EMBEDDING_URL`,
+`PA_MODEL`, `PA_EMBEDDING_MODEL` (the model names oMLX needs), `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`. Secrets come from
+the environment only, never from a file: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` (the calendar's secret
+address), and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` for the Gmail Connector. `RUST_LOG` sets
+the log filter; log lines carry ids, counts and timings only.
+
+- **Notebook** (ADR 0025): set `notebook.path` (or `NOTEBOOK_PATH`, `~` expanded) to a folder such as an Obsidian
+  vault. The model writes a page about the user, a page and a Lexicon page per Thread and a page per Relation, with an
+  index and a log, and writes or deletes only files that carry `owned-by: personal-assistant`. Blank turns it off.
+- **Calendar** (ADR 0023): set `CALENDAR_ICS_URL` to the calendar's secret iCal address (https only). The next
+  `calendar.days` days lead the first current Message, between `<calendar>` markers.
+- **Gmail** (ADR 0021, 0022): off by default. The Connector is the `connector-gmail` binary of this workspace
+  (`crates/connector-gmail`); `make build` (or `cargo build --bin connector-gmail`) puts it next to `personal-assistant`, where the
+  backend looks for it unless `connectors.gmail.command` names another program. To set it up:
+
+  ```sh
+  # 1. In Google Cloud, create an OAuth client of type "Desktop app" for the Gmail API and put its
+  #    GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in the git-ignored .env at the repository root.
+  # 2. One-time consent: opens nothing itself, prints a URL to open, listens on a loopback port for the
+  #    redirect (PKCE, gmail.modify scope) and prints the refresh token. It writes no files.
+  make gmail-consent                    # loads .env, then cargo run --bin gmail-consent
+  # 3. Add the printed GMAIL_REFRESH_TOKEN=... line to .env. make backend then starts with the Connector on.
+  make backend
+  ```
+
+  The backend starts the Connector and speaks MCP to it over stdio, with only the three credentials, the optional
+  `GMAIL_API_BASE_URL`/`GMAIL_OAUTH_BASE_URL` (https, or http for 127.0.0.1 or localhost only; for tests and demos)
+  and a minimal `PATH` in its environment. The start fails when it is enabled but missing a credential or the
+  program. The Connector serves four tools, `search_messages`, `get_message`, `list_labels` and `modify_labels`;
+  the last applies or removes existing user labels and STARRED, IMPORTANT and UNREAD only, so it cannot archive,
+  delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, and logs tool names, outcomes
+  and durations to stderr, never arguments or mail.
+
+The server has no authentication, so it listens on `127.0.0.1` by default. A state-changing request or a WebSocket
+handshake from a page of another origin is refused unless a pattern of `server.trusted_origins` matches its origin;
+the defaults trust `http://localhost:[*]`, `http://127.0.0.1:[*]` (the dev server and `vite preview` on any port) and
+`https://*.ts.net` (the tailnet name `tailscale serve` fronts them with), as the Kotlin backend did. The React client
+(`client/`) and the terminal client (`crates/tui`) talk to it unchanged: the JSON API and the reply stream keep the
+paths and wire types of `contract/session.ws` at the repository root.
+
+`make check` runs what CI runs: `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -D warnings`
+and `cargo test --workspace`. `rust-toolchain.toml` pins the stable channel with rustfmt and clippy.
+
+## Architecture
+
+Hexagonal: a pure domain, an application core that owns the ports, adapters on both sides, and a composition root.
+Dependencies point inward only.
+
+```
+            pa-web (pages)          pa-adapters::inbound (JSON API, reply stream)
+                      \                 /
+                       v               v
+                 pa-application  (inbound ports, services, OutboundPort, outbound ports)
+                       |                ^
+                       v                |
+                   pa-domain    pa-adapters::outbound (SQLite, model server, calendar, Connectors, Notebook folder)
+
+                 pa-app: configuration, wiring, start-up
+```
+
+| Crate | What it holds |
+| --- | --- |
+| `crates/domain` (`pa-domain`) | No IO. The model (Session, Message, Fact, Thread, Thread summary, Connector exchange), Context Assembly with its budgets, System Framing, the Braindump line, the calendar block and Connector exchanges in part 5 (ADR 0012, 0018, 0019, 0021, 0023), chunking of long input, Recall queries and reciprocal rank fusion (ADR 0015, 0017), the Extraction prompt, plan, next session state and Session title, the Thread summary prompt, Approvals, Disclosures and Connector content (ADR 0020), the Notebook's page plan, Page sources, page prompt, Page edit and page files (ADR 0025), and the Audit Export. The framing and prompt texts are files in `framing/` and `prompts/`, compiled in with `include_str!`. |
+| `crates/application` (`pa-application`) | Inbound ports (`Sessions`, `Approvals`, `Models`, `Notebook`, `Erase`, `Consolidation`), outbound ports (`FactStore`, `SessionRepository`, `SessionStateStore`, `ThreadStore`, `ThreadSummaryStore`, `ApprovalStore`, `DisclosureStore`, `PageSources`, `Transactions`, `ModelGateway`, `Connector`, `Calendar`, `NotebookFolder`, `ReplyStreams`, `Clock`) and the services: `ReplyService` (Recall, the model turn with tool calls, Extraction, one queue per Session, resume after an answer), `OutboundPort` (the one place a Connector call leaves from), `ApprovalService`, `NotebookService`, `ModelService`, `SessionService`, `ConsolidationService`, `EraseService`, `EmbeddingBackfill`. The `testing` feature holds in-memory fakes of every outbound port, a stub Connector, a fake calendar, an in-memory folder, and `Logs`, which captures the log lines a test causes. |
+| `crates/adapters` (`pa-adapters`) | Outbound: `SqliteStore` implements every store port over one connection (FTS5 for keyword Recall, sqlite-vec's `vec_distance_cosine` for vector Recall, the schema of `migrations/`); `ModelServerGateway` streams replies and tool calls, writes pages and lists and switches models (ADR 0002, 0024); `IcsCalendar` reads the secret ICS address, resolves a TZID as an IANA name, a Windows name or the calendar's own VTIMEZONE, and expands recurrences; `GmailConnector` runs the Connector program as an MCP server over stdio (`ConnectorProcess`); `NotebookDirectory` keeps the vault. Inbound: the `session.ws` JSON API and the ReplyStream WebSocket as topcoat routes, `ReplyStreamHub`, the `ReplyStreams` adapter they read from, and `TrustedOrigins`, the cross-origin check of every request with origin patterns. |
+| `crates/web` (`pa-web`) | The topcoat pages: session list, conversation with the reply streamed over server-sent events, the Approval prompt with the arguments in full, Disclosures under each reply, the Braindump switch, the Notebook, the Audit Export, and settings (model switcher, Always Approvals, every Disclosure). No client build step: one small script and one stylesheet. |
+| `crates/app` (`pa-app`) | The `personal-assistant` binary: configuration, wiring, start-up work, serving. |
+| `crates/connector-gmail` (`pa-connector-gmail`) | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent, both in `src/bin/` over the library. `http.rs` is its only module that opens a connection. |
+| `crates/eval` (`pa-eval`) | The `pa-eval` binary: the evaluation harness (see Evaluations). |
+| `crates/tui` (`pa-tui`) | The `pa-tui` binary: the terminal client of ADR 0026 on ratatui. It depends on no other crate here and writes the wire types of `contract/session.ws` out by hand in `src/api.rs`. The egress test leaves it out: it is a client of the backend, not part of it. |
+
+### Ports
+
+Storage ports are synchronous: the store is a local SQLite file and each write is short. `Transactions::run` makes
+several store writes one (SQLite savepoints on a re-entrant connection lock, so a store method called inside a
+transaction joins it). The model, Connector and calendar ports are async; they are the only ones that leave the
+process. The egress test (`crates/app/tests/egress.rs`) fails the build when any module but the model gateway, the
+calendar adapter and the Gmail Connector's `http.rs` could open an outbound connection, when anything but the Connector process starts a process, or when
+anything but the `OutboundPort` calls a Connector.
+
+`ReplyService` keeps the Kotlin backend's ordering rule: the batches of one Session run one at a time, in the order
+they arrived, and batches of different Sessions run in parallel. A model turn may ask for Connector calls: one a
+standing Approval covers is sent at once, after its Disclosure; one that needs an Approval ends the turn, is stored
+and streamed as `APPROVAL_NEEDED`, and the answer resumes the turn in the Session's queue. While the context holds
+Connector content, every Outward Act asks again (ADR 0020 amendment). At start, every reply whose Extraction did not
+run and every turn whose Approval was answered is queued before the server takes batches (ADR 0015, ADR 0020).
+
+### HTTP surface
+
+| Path | What |
+| --- | --- |
+| `POST /messages`, `POST /sessions`, `GET /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit` | The Session API of `contract/session.ws`; a user Message carries `braindump`. |
+| `GET /models`, `PUT /models/current` | The model switcher (ADR 0024). |
+| `POST /approvals/{id}/answer`, `GET /approvals/pending`, `GET /approvals/standing`, `DELETE /approvals/standing/{id}`, `GET /disclosures`, `DELETE /disclosures/{id}` | Approvals and Disclosures (ADR 0020). |
+| `GET /sessions/{id}/stream` | The ReplyStream channel over a WebSocket: SNAPSHOT for a client that connects mid-reply, then DELTA, DONE, FAILED or APPROVAL_NEEDED (with the request in `approval`). Pages of other origins are refused unless a pattern of `server.trusted_origins` matches them. |
+| `/`, `/s/{id}`, `/log`, `/export`, `/settings` | The server-rendered pages. Forms post to `/s`, `/s/{id}/messages`, `/s/{id}/close`, `/s/{id}/approvals/{approval}`, `/settings/model`, `/approvals/standing/{id}/revoke` and `/disclosures/{id}/erase`; `/s/{id}/events` streams the reply to the page. |
+
+## Tests
+
+Tests go through public interfaces and fake only the outbound ports:
+
+- `pa-domain`: the Kotlin domain specs (Context Assembly with Connector exchanges, the calendar cap and the Braindump
+  line, System Framing, the calendar block, Connector content, chunking, Recall, Extraction, the Notebook's pages,
+  Audit Export with Disclosures) ported as Rust tests.
+- `pa-application`: the services against the in-memory fakes: replies, Recall, Extraction, durable parts,
+  Onboarding, long input, restart, Consolidation, Erase, embedding backfill, context parts, and the port of
+  `OutboundApprovalTest` (Approvals, Disclosures, taint, withdrawal, restart), `NotebookTest`, `CalendarInPromptTest`,
+  Braindump and the model switcher, and the port of `CapCutLoggingTest`: a cap cut and a turn window drop log
+  counts, never a Fact or a Message.
+- `pa-adapters`: `SqliteStore` against real SQLite files (including that an erased Fact leaves no bytes in the file,
+  and the Approval, Disclosure, exchange and page stores), `ModelServerGateway` against wiremock (streaming, tool
+  calls, page writing, model listing and switching, the prompt token log line), the ICS calendar against
+  `tests/fixtures/fixture.ics` (Google) and `tests/fixtures/outlook.ics` (Windows zone names, VTIMEZONE-only zones),
+  with its log lines, the Notebook folder against a temporary directory, the Gmail Connector adapter against the real
+  `connector-gmail` binary and a wiremock Google (a stand-in in POSIX shell, `tests/fixtures/fake-connector.sh`, shows
+  only a crash and the cleared environment), the JSON API and the WebSocket through the topcoat router, and the origin
+  patterns of `TrustedOrigins` on both.
+- `pa-web`: the pages and forms through the router.
+- `pa-app`: configuration, loopback by default, the egress rules, and one end-to-end run from HTTP to SQLite, a mocked
+  model server and a Notebook folder.
+- `pa-connector-gmail`: the Kotlin Connector's tests, ported: the binary over MCP against a wiremock Google (the four
+  tools, every argument refusal, the one modify POST, fixed error messages, nothing secret on stderr), the HTML
+  stripper and body decoding, the base-URL rules, the access-token cache, the consent flow's loopback redirect, and
+  its egress source checks.
+- `pa-eval`: the scoring of every suite on canned replies, the case files' invariants, and Recall, prefix reuse and
+  the Session replay through the real services with the scripted or stub model.
+- `pa-tui`: the wire types against the contract's JSON, the reply stream, the input line, the Markdown rendering and
+  the views, as unit tests in the crate.
+
+## Evaluations
+
+`crates/eval` (`pa-eval`) is the port of the Kotlin `server/src/eval`. It replays the cases in `crates/eval/cases/`
+through the real Recall, Context Assembly, reply and Extraction over an in-memory SQLite store, or sends them straight
+to a model server or a router, and scores what comes back. It measures; a low score does not fail it. Run a suite
+with `make eval-<suite> ARGS="..."`; `cargo run --bin pa-eval` lists the suites and their flags:
+
+| Suite | What it measures | Results file |
+|---|---|---|
+| `session-state` | Constraints from the first Message kept with and without part 6 (ADR 0012) | report only |
+| `extraction` | What Extraction stores and the session state it keeps (ADR 0012, 0014) | `extraction-results.md` |
+| `sparring` | Two Sessions per case, per context-part variant (PER-29) | `sparring-results.md` |
+| `recall` | Which seeded Facts reach parts 2 and 4, over a sweep of Recall settings (PER-67); no chat model | `recall-results.md` |
+| `backstory-cost` | Recitation of Backstory on unrelated questions and its use where it matters (PER-84) | `backstory-cost-results.md` |
+| `prefix-reuse` | How much of each prompt a prefix cache reuses (PER-66); stub model, no server | report only |
+| `replay` | A recorded Session replayed on copies of a snapshot, per variant; Personal Data, stays under `target/` | report only |
+| `lookup`, `injection` | The Lookup decision and injection detection of the chat model (PER-118, ADR 0021) | `lookup-results.md`, `lookup-injection-results.md` |
+| `router-lookup`, `router-injection` | The same, by a yes/no router at `--router-url` | the same files |
+
+The model server, API key and Recall settings come from `config.toml` and `PA_*`, as for the backend. Reports go to
+`target/eval/`; the results files are append-only, so commit the rows a run adds. The Makefile passes the commit in
+`PA_EVAL_COMMIT`, with `-dirty` when the Rust sources have changes besides the results files, because the harness starts no
+process of its own (the egress test covers it too). The calls outside the gateway (`lookup`, `injection` and the
+router suites) go through `JsonEndpoint` in the model adapter.
+
+## Not ported
+
+- The Spring wiring tests that one gateway bean exists per engine: here `ModelServerGateway` serves both engines, and
+  the default engine is `llama-cpp` (the Kotlin `bootRun` picked oMLX or llama.cpp by platform).
+- The non-streaming `reply` call of the Kotlin `ModelGateway`: replies always stream; a server that ignores `stream`
+  still works, as one piece.

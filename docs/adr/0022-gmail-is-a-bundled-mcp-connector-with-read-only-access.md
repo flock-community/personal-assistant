@@ -92,7 +92,7 @@ for `gmail.readonly` does not allow the label calls: Gmail answers them with HTT
 
 ## Amendment: the Connector is a Rust program (ADR 0027)
 
-The Connector is the `connector-gmail` binary of the Rust workspace (`rust/crates/connector-gmail`), with the same four
+The Connector is the `connector-gmail` binary of the Rust workspace (`crates/connector-gmail`), with the same four
 tools, the same allow-list and the same two hosts. `cargo build` puts it next to the backend binary, where the backend
 looks for it unless `connectors.gmail.command` names another program. The one-time consent is the `gmail-consent`
 binary (`make gmail-consent`). The setting that turns the Connector on is `connectors.gmail.enabled` in `config.toml`

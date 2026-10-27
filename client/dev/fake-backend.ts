@@ -224,7 +224,7 @@ export function listSessions(store: Store): SessionSummary[] {
 
 // The same file the backend compiles in, so the fake and the real opening read alike.
 const OPENING_MESSAGE = readFileSync(
-  new URL("../../rust/crates/domain/framing/opening-message.md", import.meta.url),
+  new URL("../../crates/domain/framing/opening-message.md", import.meta.url),
   "utf8",
 ).trimEnd();
 
