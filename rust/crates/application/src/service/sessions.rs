@@ -1,0 +1,196 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
+use pa_domain::context::opening_message;
+use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId};
+use pa_domain::notebook::session_log;
+
+use super::{ConsolidationService, Ports, ReplyService};
+use crate::port::inbound::{
+    Consolidation, SendMessages, SendOutcome, SessionListItem, SessionView, Sessions,
+};
+use crate::port::outbound::StoreError;
+
+pub struct SessionService {
+    ports: Ports,
+    replies: Arc<ReplyService>,
+    consolidation: ConsolidationService,
+}
+
+impl SessionService {
+    pub fn new(ports: Ports, replies: Arc<ReplyService>, consolidation: ConsolidationService) -> Self {
+        Self { ports, replies, consolidation }
+    }
+
+    fn view(&self, session: Session) -> Result<SessionView, StoreError> {
+        let thread = match session.thread_id {
+            Some(id) => self.ports.threads.find(id)?.map(|t| t.name),
+            None => None,
+        };
+        let mut recalled = HashMap::new();
+        for message in &session.messages {
+            if let Message::Assistant(reply) = message {
+                for id in &reply.recalled {
+                    if !recalled.contains_key(id)
+                        && let Some(fact) = self.ports.facts.find_by_id(*id)?
+                    {
+                        recalled.insert(*id, fact);
+                    }
+                }
+            }
+        }
+        Ok(SessionView { session, thread, recalled })
+    }
+
+    fn found(&self, id: &SessionId) -> Result<Session, StoreError> {
+        self.ports
+            .sessions
+            .find(id)?
+            .ok_or_else(|| StoreError(format!("session {id} vanished after a write")))
+    }
+
+    fn stored_facts(&self, sessions: &[Session]) -> Result<Vec<Fact>, StoreError> {
+        let ids: Vec<MessageId> = sessions.iter().flat_map(|s| s.messages.iter().map(Message::id)).collect();
+        self.ports.facts.find_by_messages(&ids)
+    }
+
+    fn threads_by_id(&self) -> Result<HashMap<ThreadId, Thread>, StoreError> {
+        Ok(self.ports.threads.all()?.into_iter().map(|t| (t.id, t)).collect())
+    }
+}
+
+#[async_trait]
+impl Sessions for SessionService {
+    async fn open(&self, onboarding: bool) -> Result<SessionView, StoreError> {
+        let now = self.ports.clock.now();
+        let id = self.ports.sessions.open(&Session::new(SessionId::mint(), now, None))?;
+        if onboarding {
+            let opening = AssistantMessage {
+                id: MessageId::mint(),
+                authored_at: now,
+                text: opening_message().to_string(),
+                answers: Vec::new(),
+                recalled: Vec::new(),
+            };
+            self.ports.sessions.append(&id, &[Message::Assistant(opening)])?;
+        }
+        tracing::debug!(session = %id, onboarding, "opened session");
+        self.view(self.found(&id)?)
+    }
+
+    async fn send(&self, command: SendMessages) -> Result<SendOutcome, StoreError> {
+        let sessions = &self.ports.sessions;
+        let session_id = match command.session_id {
+            Some(id) => {
+                if sessions.find(&id)?.is_none() {
+                    return Ok(SendOutcome::UnknownSession(id));
+                }
+                id
+            }
+            None => {
+                // A Session minted for a batch opens no later than its earliest Message (ADR 0011).
+                let opened_at = command
+                    .messages
+                    .iter()
+                    .map(|m| m.authored_at)
+                    .chain([self.ports.clock.now()])
+                    .min()
+                    .expect("the clock gives one instant");
+                sessions.open(&Session::new(
+                    SessionId::mint(),
+                    opened_at,
+                    command.client_group_ref.clone(),
+                ))?
+            }
+        };
+        if sessions.find(&session_id)?.is_some_and(|s| s.is_closed()) {
+            return Ok(SendOutcome::ClosedSession(session_id));
+        }
+        let messages: Vec<Message> = command.messages.iter().cloned().map(Message::User).collect();
+        let new: Vec<_> = sessions
+            .append(&session_id, &messages)?
+            .into_iter()
+            .filter_map(|m| m.as_user().cloned())
+            .collect();
+        tracing::debug!(session = %session_id, messages = command.messages.len(), new = new.len(), "received batch");
+        if !new.is_empty() {
+            self.replies.reply_to(&session_id, new);
+        }
+        Ok(SendOutcome::Accepted { session_id, accepted: command.messages.iter().map(|m| m.id).collect() })
+    }
+
+    async fn get(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError> {
+        self.ports.sessions.find(id)?.map(|session| self.view(session)).transpose()
+    }
+
+    async fn list(&self) -> Result<Vec<SessionListItem>, StoreError> {
+        let threads = self.threads_by_id()?;
+        Ok(self
+            .ports
+            .sessions
+            .listed()?
+            .into_iter()
+            .map(|listed| SessionListItem {
+                thread: listed.thread_id.and_then(|id| threads.get(&id)).map(|t| t.name.clone()),
+                id: listed.id,
+                opened_at: listed.opened_at,
+                closed_at: listed.closed_at,
+                title: listed.title,
+            })
+            .collect())
+    }
+
+    async fn close(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError> {
+        let was_open = self.ports.sessions.find(id)?.is_some_and(|s| !s.is_closed());
+        let now = self.ports.clock.now();
+        let Some(closed) = self.ports.sessions.update(id, &mut |session| {
+            session.closed_at.get_or_insert(now);
+        })?
+        else {
+            return Ok(None);
+        };
+        if was_open {
+            self.consolidation.consolidate(&closed).await?;
+        }
+        self.view(closed).map(Some)
+    }
+
+    async fn notebook(&self) -> Result<String, StoreError> {
+        let all = self.ports.sessions.all()?;
+        Ok(session_log(&all, &self.stored_facts(&all)?, &self.threads_by_id()?))
+    }
+
+    async fn audit(&self) -> Result<Vec<AuditPage>, StoreError> {
+        let all = self.ports.sessions.all()?;
+        let facts = self.stored_facts(&all)?;
+        let threads = self.threads_by_id()?;
+        let mut summaries = HashMap::new();
+        for id in threads.keys() {
+            if let Some(summary) = self.ports.summaries.find(*id)? {
+                summaries.insert(*id, summary);
+            }
+        }
+        let mut states = HashMap::new();
+        for session in &all {
+            if let Some(state) = self.ports.session_states.find(&session.id)? {
+                states.insert(session.id.clone(), state);
+            }
+        }
+        let pages = audit_export(&AuditRecords {
+            sessions: &all,
+            facts: &facts,
+            threads: &threads,
+            summaries: &summaries,
+            session_states: &states,
+        });
+        tracing::debug!(
+            pages = pages.len(),
+            sessions = all.len(),
+            facts = facts.len(),
+            "rendered audit export"
+        );
+        Ok(pages)
+    }
+}

@@ -1,0 +1,25 @@
+[package]
+name = "pa-application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# In-memory fakes of the outbound ports, for tests of this crate and of the inbound adapters.
+testing = []
+
+[dependencies]
+pa-domain.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+pa-application = { path = ".", features = ["testing"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

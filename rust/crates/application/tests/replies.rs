@@ -1,0 +1,552 @@
+mod support;
+
+use pa_application::port::inbound::{SendMessages, SendOutcome, Sessions};
+use pa_application::port::outbound::{ModelError, SessionRepository};
+use pa_application::testing::StreamEvent;
+use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
+use pa_domain::model::{ClientGroupRef, Message, ModelPart, SessionId};
+use support::{App, extraction, replies, says};
+
+#[tokio::test]
+async fn a_batch_without_session_opens_one_and_is_answered_by_the_model() {
+    let app = App::new();
+    app.fakes.model.reply(Ok("Hello there"));
+    let message = app.message("hi");
+
+    let id = app.send_messages(None, vec![message.clone()]).await;
+
+    let view = app.session(&id).await;
+    assert_eq!(view.session.messages[0], Message::User(message.clone()));
+    let reply = &replies(&view)[0];
+    assert_eq!(reply.text, "Hello there");
+    assert_eq!(reply.answers, [message.id]);
+    assert!(app.last_input().ends_with("hi"));
+    assert!(app.last_input().starts_with("Current time: "));
+}
+
+#[tokio::test]
+async fn a_later_batch_is_answered_with_the_earlier_turns_of_the_session() {
+    let app = App::new();
+    app.fakes.model.reply(Ok("first answer"));
+    let id = app.send(None, "first").await;
+    app.send(Some(&id), "second").await;
+
+    let texts: Vec<String> =
+        app.fakes.model.last_context().messages.iter().map(|m| m.text().to_string()).collect();
+    assert_eq!(texts[..2], ["first".to_string(), "first answer".to_string()]);
+    assert!(texts[2].ends_with("second"));
+}
+
+#[tokio::test]
+async fn each_piece_the_model_streams_reaches_the_stream_then_the_stored_reply() {
+    let app = App::new();
+    app.fakes.model.reply(Ok("one two three"));
+    let id = app.send(None, "hi").await;
+
+    let events = app.fakes.streams.events.lock().unwrap().clone();
+    let pieces: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            StreamEvent::Delta { piece, .. } => Some(piece.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pieces, ["one ", "two ", "three"]);
+    let StreamEvent::Done { session_id, reply, stats } = events.last().unwrap() else {
+        panic!("no done event")
+    };
+    assert_eq!(session_id, &id);
+    assert_eq!(reply.text, "one two three");
+    assert_eq!(stats.completion_tokens, 3);
+    assert_eq!(stats.window, 16_000);
+}
+
+#[tokio::test]
+async fn a_reply_the_model_fails_is_void_the_stream_is_told_and_nothing_is_stored() {
+    let app = App::new();
+    app.fakes.model.reply(Err(ModelError::Failed("cut off".into())));
+    let message = app.message("hi");
+    let id = app.send_messages(None, vec![message.clone()]).await;
+
+    assert!(replies(&app.session(&id).await).is_empty());
+    let events = app.fakes.streams.events.lock().unwrap().clone();
+    assert_eq!(events.last(), Some(&StreamEvent::Failed { session_id: id, answers: vec![message.id] }));
+}
+
+#[tokio::test]
+async fn a_client_group_ref_maps_to_one_session() {
+    let app = App::new();
+    let send = |text: &str| SendMessages {
+        session_id: None,
+        client_group_ref: Some(ClientGroupRef("capture-1".into())),
+        messages: vec![app.message(text)],
+    };
+    let first = app.sessions.send(send("one")).await.unwrap();
+    let second = app.sessions.send(send("two")).await.unwrap();
+
+    let (SendOutcome::Accepted { session_id: a, .. }, SendOutcome::Accepted { session_id: b, .. }) =
+        (first, second)
+    else {
+        panic!("not accepted")
+    };
+    assert_eq!(a, b);
+}
+
+#[tokio::test]
+async fn a_resent_message_is_accepted_but_stored_and_answered_once() {
+    let app = App::new();
+    let message = app.message("hi");
+    let id = app.send_messages(None, vec![message.clone()]).await;
+    app.send_messages(Some(&id), vec![message.clone(), message.clone()]).await;
+
+    let view = app.session(&id).await;
+    assert_eq!(view.session.user_messages().count(), 1);
+    assert_eq!(replies(&view).len(), 1);
+}
+
+#[tokio::test]
+async fn an_unknown_session_is_refused() {
+    let app = App::new();
+    let unknown = SessionId("nope".into());
+    let outcome = app
+        .sessions
+        .send(SendMessages {
+            session_id: Some(unknown.clone()),
+            client_group_ref: None,
+            messages: vec![app.message("hi")],
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, SendOutcome::UnknownSession(unknown));
+}
+
+#[tokio::test]
+async fn a_closed_session_takes_no_new_messages() {
+    let app = App::new();
+    let id = app.send(None, "hi").await;
+    app.close(&id).await;
+
+    let outcome = app
+        .sessions
+        .send(SendMessages {
+            session_id: Some(id.clone()),
+            client_group_ref: None,
+            messages: vec![app.message("again")],
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, SendOutcome::ClosedSession(id));
+}
+
+#[tokio::test]
+async fn closing_twice_keeps_the_first_close_time() {
+    let app = App::new();
+    let id = app.send(None, "hi").await;
+    let first = app.sessions.close(&id).await.unwrap().unwrap().session.closed_at;
+    let second = app.sessions.close(&id).await.unwrap().unwrap().session.closed_at;
+
+    assert!(first.is_some());
+    assert_eq!(first, second);
+}
+
+#[tokio::test]
+async fn a_session_the_user_opens_as_onboarding_starts_with_the_opening_message_and_the_onboarding_instructions()
+ {
+    let app = App::new();
+    let view = app.sessions.open(true).await.unwrap();
+    let Message::Assistant(opening) = &view.session.messages[0] else { panic!("no opening Message") };
+    assert!(opening.text.starts_with("Hi"));
+
+    app.send(Some(&view.session.id), "I'm Jules").await;
+    assert!(app.last_system().contains("This is the user's first session"));
+}
+
+#[tokio::test]
+async fn an_onboarding_reply_carries_the_statements_extracted_from_the_sessions_messages_for_the_read_back() {
+    let app = App::new();
+    let id = app.sessions.open(true).await.unwrap().session.id;
+    app.fakes.model.extraction(Ok(extraction("", vec![says(0, "I want to be called Jules.")])));
+    app.send(Some(&id), "Call me Jules").await;
+    app.send(Some(&id), "That's all").await;
+
+    assert!(
+        app.last_input().contains("Statements you recorded in this session:\n- I want to be called Jules.")
+    );
+}
+
+#[tokio::test]
+async fn a_session_opened_without_onboarding_is_empty() {
+    let app = App::new();
+    assert!(app.sessions.open(false).await.unwrap().session.messages.is_empty());
+}
+
+#[tokio::test]
+async fn the_extraction_turn_continues_the_replys_conversation() {
+    let app = App::new();
+    app.fakes.model.reply(Ok("Tell me more."));
+    app.send(None, "I bought a canoe").await;
+
+    let prompt = app.fakes.model.last_extraction_prompt();
+    assert_eq!(prompt.conversation, app.fakes.model.last_context());
+    assert_eq!(prompt.reply, "Tell me more.");
+    assert!(prompt.instruction.contains("Messages:\n[0] I bought a canoe"));
+}
+
+#[tokio::test]
+async fn a_statement_points_to_the_message_of_the_batch_it_came_from_and_is_asserted_about_the_user() {
+    let app = App::new();
+    let (first, second) = (app.message("one"), app.message("I bought a canoe"));
+    app.fakes.model.extraction(Ok(extraction("Boats", vec![says(1, "I bought a canoe.")])));
+    app.send_messages(None, vec![first, second.clone()]).await;
+
+    let fact = &app.fakes.store.facts()[0];
+    assert_eq!(fact.message_id, second.id);
+    assert_eq!(fact.valid_from, second.authored_at);
+    assert_eq!(fact.provenance, pa_domain::model::Provenance::Asserted);
+    assert!(fact.thread_id.is_some());
+}
+
+#[tokio::test]
+async fn a_thread_name_is_reused_regardless_of_case() {
+    let app = App::new();
+    app.fakes.model.extraction(Ok(extraction("House move", vec![says(0, "We move in March.")])));
+    let first = app.send(None, "We move in March").await;
+    app.fakes.model.extraction(Ok(extraction("house MOVE", vec![])));
+    let second = app.send(None, "About the move").await;
+
+    assert_eq!(app.session(&first).await.thread.as_deref(), Some("House move"));
+    assert_eq!(app.session(&second).await.thread.as_deref(), Some("House move"));
+}
+
+#[tokio::test]
+async fn a_correct_rewrites_the_statement_in_place_and_closes_nothing() {
+    let app = App::new();
+    app.fakes.model.extraction(Ok(extraction("Work", vec![says(0, "I work at Akme.")])));
+    let id = app.send(None, "I work at Akme").await;
+    app.fakes.model.extraction(Ok(ExtractionReply {
+        corrects: vec![Correction { fact: 0, statement: "I work at Acme.".into() }],
+        ..extraction("Work", vec![])
+    }));
+    app.send(Some(&id), "Acme, with a c").await;
+
+    let facts = app.fakes.store.facts();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].statement, "I work at Acme.");
+    assert!(facts[0].is_current());
+}
+
+#[tokio::test]
+async fn a_supersede_closes_the_fact_at_the_batchs_time_and_an_index_outside_the_listed_facts_is_ignored() {
+    let app = App::new();
+    app.fakes.model.extraction(Ok(extraction("Commute", vec![says(0, "I bike to work.")])));
+    let id = app.send(None, "I bike to work").await;
+    app.fakes.model.extraction(Ok(ExtractionReply {
+        supersedes: vec![0, 9],
+        ..extraction("Commute", vec![says(0, "I take the train to work.")])
+    }));
+    let train = app.message("Since Monday I take the train");
+    app.send_messages(Some(&id), vec![train.clone()]).await;
+
+    let facts = app.fakes.store.facts();
+    assert_eq!(facts[0].valid_to, Some(train.authored_at));
+    assert!(facts[1].is_current());
+}
+
+#[tokio::test]
+async fn a_failed_extraction_still_gets_a_reply_and_stays_pending() {
+    let app = App::new();
+    app.fakes.model.extraction(Err(ModelError::Failed("down".into())));
+    let id = app.send(None, "hi").await;
+
+    assert_eq!(replies(&app.session(&id).await).len(), 1);
+    assert_eq!(app.fakes.store.pending_extractions().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_first_extraction_names_the_session_and_a_later_one_does_not_rename_it() {
+    let app = App::new();
+    app.fakes
+        .model
+        .extraction(Ok(ExtractionReply { title: "Choosing a bike".into(), ..extraction("Bikes", vec![]) }));
+    let id = app.send(None, "Help me pick a bike").await;
+    app.fakes
+        .model
+        .extraction(Ok(ExtractionReply { title: "Bike insurance".into(), ..extraction("Bikes", vec![]) }));
+    app.send(Some(&id), "And insurance?").await;
+
+    assert_eq!(app.session(&id).await.session.title.as_deref(), Some("Choosing a bike"));
+}
+
+#[tokio::test]
+async fn the_session_list_names_each_session_the_user_spoke_in_newest_first() {
+    let app = App::new();
+    app.sessions.open(false).await.unwrap();
+    app.fakes.model.extraction(Ok(ExtractionReply { title: "First".into(), ..extraction("One", vec![]) }));
+    let first = app.send(None, "one").await;
+    let second = app.send(None, "two").await;
+
+    let listed = app.sessions.list().await.unwrap();
+    assert_eq!(listed.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), [second, first]);
+    assert_eq!(listed[1].title.as_deref(), Some("First"));
+    assert_eq!(listed[1].thread.as_deref(), Some("One"));
+}
+
+#[tokio::test]
+async fn two_batches_run_in_order_and_reply_2_sees_the_session_state_extraction_1_wrote() {
+    let app = App::new();
+    app.fakes.model.extraction(Ok(ExtractionReply {
+        constraints: vec![ExtractedConstraint { message: 0, text: "under 800 euros".into() }],
+        ..extraction("Bikes", vec![])
+    }));
+    let id = app.send(None, "Find a bike under 800 euros").await;
+    let (a, b) = (app.message("road or gravel?"), app.message("and colour?"));
+    let send = |m| SendMessages { session_id: Some(id.clone()), client_group_ref: None, messages: vec![m] };
+    app.sessions.send(send(a)).await.unwrap();
+    app.sessions.send(send(b)).await.unwrap();
+    app.replies.idle(&id).await;
+
+    let contexts = app.fakes.model.contexts.lock().unwrap().clone();
+    assert_eq!(contexts.len(), 3);
+    assert!(contexts[1].messages.last().unwrap().text().contains("Constraints:\n- under 800 euros"));
+    assert!(contexts[1].messages.last().unwrap().text().ends_with("road or gravel?"));
+    assert!(contexts[2].messages.last().unwrap().text().ends_with("and colour?"));
+}
+
+#[tokio::test]
+async fn a_constraint_the_user_took_back_leaves_the_session_state_and_the_next_reply_is_asked_to_name_it() {
+    let app = App::new();
+    app.fakes.model.extraction(Ok(ExtractionReply {
+        constraints: vec![ExtractedConstraint { message: 0, text: "no e-bikes".into() }],
+        ..extraction("Bikes", vec![])
+    }));
+    let id = app.send(None, "Find a bike, no e-bikes").await;
+    app.fakes.model.extraction(Ok(ExtractionReply { retracted: vec![0], ..extraction("Bikes", vec![]) }));
+    app.send(Some(&id), "Actually an e-bike is fine").await;
+    app.send(Some(&id), "So?").await;
+
+    let input = app.last_input();
+    assert!(input.contains("Constraints the user took back. Name each one in your reply, so the user can correct it:\n- no e-bikes"));
+    assert!(!input.contains("Constraints:\n"));
+}
+
+mod recall {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_fact_from_another_session_is_recalled_when_the_users_words_match_it() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Health", vec![says(0, "My knee hurts when cycling.")])));
+        let first = app.send(None, "my knee hurts when cycling").await;
+        app.close(&first).await;
+        let second = app.send(None, "Should I go cycling today?").await;
+
+        assert!(app.last_input().contains("Facts the user stated earlier, one per line (date · provenance · statement):\n2026-09-20 · asserted · My knee hurts when cycling."));
+        let view = app.session(&second).await;
+        assert_eq!(replies(&view)[0].recalled.len(), 1);
+        assert_eq!(view.recalled.len(), 1);
+        assert!(
+            app.last_input().contains("Other threads that match")
+                || app.last_input().contains("Threads that match this conversation:\n- Health")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fact_from_a_message_in_part_5_is_not_recalled() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Health", vec![says(0, "My knee hurts when cycling.")])));
+        let id = app.send(None, "my knee hurts when cycling").await;
+        app.send(Some(&id), "cycling again tomorrow?").await;
+
+        assert!(!app.last_input().contains("Facts the user stated earlier"));
+    }
+
+    #[tokio::test]
+    async fn a_superseded_fact_is_not_recalled_its_successor_is() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Commute", vec![says(0, "I bike to work daily.")])));
+        let id = app.send(None, "I bike to work").await;
+        app.fakes.model.extraction(Ok(ExtractionReply {
+            supersedes: vec![0],
+            ..extraction("Commute", vec![says(0, "I take the train to work daily.")])
+        }));
+        app.send(Some(&id), "now the train").await;
+        app.close(&id).await;
+        app.send(None, "how do I get to work daily?").await;
+
+        let input = app.last_input();
+        assert!(input.contains("I take the train to work daily."));
+        assert!(!input.contains("I bike to work daily."));
+    }
+
+    #[tokio::test]
+    async fn recall_merges_a_fact_that_matches_by_keyword_only_with_one_that_matches_by_embedding_only() {
+        let app = App::new();
+        // Two dimensions: anything about water points one way, everything else the other.
+        app.fakes.model.embed_with(|text| {
+            if text.contains("swim") || text.contains("pool") { vec![1.0, 0.0] } else { vec![0.0, 1.0] }
+        });
+        app.fakes.model.extraction(Ok(extraction(
+            "Sport",
+            vec![says(0, "I swim on Mondays."), says(0, "Tennis is my weekend thing.")],
+        )));
+        app.send(None, "sport").await;
+        app.send(None, "Is the pool open for tennis?").await;
+
+        let input = app.last_input();
+        assert!(input.contains("I swim on Mondays."), "by embedding: {input}");
+        assert!(input.contains("Tennis is my weekend thing."), "by keyword: {input}");
+    }
+
+    #[tokio::test]
+    async fn without_the_embedding_model_a_fact_is_saved_without_an_embedding_and_recall_uses_the_keyword_search()
+     {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "canoe").await;
+        app.send(None, "Where is my canoe?").await;
+
+        assert_eq!(app.fakes.store.facts()[0].embedding, None);
+        assert!(app.last_input().contains("I own a canoe."));
+    }
+
+    #[tokio::test]
+    async fn a_new_statement_gets_its_embedding_and_a_correct_replaces_it_with_the_embedding_of_the_new_text()
+    {
+        let app = App::new();
+        app.fakes.model.embed_with(|text| vec![text.len() as f32, 1.0]);
+        app.fakes.model.extraction(Ok(extraction("Work", vec![says(0, "I work at Akme.")])));
+        let id = app.send(None, "I work at Akme").await;
+        assert_eq!(app.fakes.store.facts()[0].embedding, Some(vec![15.0, 1.0]));
+
+        app.fakes.model.extraction(Ok(ExtractionReply {
+            corrects: vec![Correction { fact: 0, statement: "I work at Acme Corp.".into() }],
+            ..extraction("Work", vec![])
+        }));
+        app.send(Some(&id), "Acme Corp").await;
+        assert_eq!(app.fakes.store.facts()[0].embedding, Some(vec![20.0, 1.0]));
+    }
+}
+
+mod durable_parts {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_preference_has_no_thread_shows_in_part_2_is_not_recalled_and_is_a_known_fact_to_extraction() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction(
+            "Intro",
+            vec![ExtractedStatement { preference: true, ..says(0, "I want to be called Jules.") }],
+        )));
+        app.send(None, "Call me Jules").await;
+        app.send(None, "Hello, it's Jules called again").await;
+
+        let fact = &app.fakes.store.facts()[0];
+        assert_eq!((fact.thread_id, fact.part), (None, Some(ModelPart::Preference)));
+        assert!(app.last_system().contains("The user's preferences, one per line (date · provenance · statement):\n2026-09-20 · asserted · I want to be called Jules."));
+        assert!(!app.last_input().contains("I want to be called Jules."));
+        assert!(
+            app.fakes
+                .model
+                .last_extraction_prompt()
+                .instruction
+                .contains("Known facts:\n[0] I want to be called Jules.")
+        );
+    }
+
+    #[tokio::test]
+    async fn backstory_has_no_thread_shows_in_part_2_and_erase_takes_it_out_of_the_next_reply() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction(
+            "Work",
+            vec![ExtractedStatement { backstory: true, ..says(0, "I am a nurse.") }],
+        )));
+        app.send(None, "I'm a nurse").await;
+        app.send(None, "Long shift today").await;
+        assert!(app.last_system().contains("What the user has told you about their life"));
+        assert!(app.last_system().contains("I am a nurse."));
+
+        use pa_application::port::inbound::Erase;
+        let fact = app.fakes.store.facts()[0].clone();
+        assert_eq!((fact.thread_id, fact.part), (None, Some(ModelPart::Backstory)));
+        app.erase.erase(fact.id).await.unwrap();
+        app.send(None, "Another shift").await;
+        assert!(!app.last_system().contains("I am a nurse."));
+    }
+
+    #[tokio::test]
+    async fn a_term_is_bound_to_the_thread_of_its_extraction_and_shows_in_part_3_of_the_next_reply() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction(
+            "Work",
+            vec![ExtractedStatement { term: true, ..says(0, "At work, a PI is a program increment.") }],
+        )));
+        let id = app.send(None, "a PI is a program increment").await;
+        app.send(Some(&id), "the PI ends Friday").await;
+
+        assert_eq!(app.fakes.store.facts()[0].part, Some(ModelPart::Term));
+        assert!(app.last_input().contains("Lexicon of Work, one term per line (date · provenance · statement):\n2026-09-20 · asserted · At work, a PI is a program increment."));
+        assert!(!app.last_input().contains("Facts the user stated earlier"));
+    }
+
+    #[tokio::test]
+    async fn a_term_without_a_thread_is_stored_as_an_ordinary_fact() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction(
+            "",
+            vec![ExtractedStatement { term: true, ..says(0, "A PI is a program increment.") }],
+        )));
+        app.send(None, "a PI is a program increment").await;
+
+        assert_eq!(app.fakes.store.facts()[0].part, None);
+    }
+}
+
+#[tokio::test]
+async fn a_long_input_gets_one_reply_and_one_extraction_per_chunk_in_order() {
+    let mut settings = support::settings();
+    settings.budget = pa_domain::context::Budget {
+        window: 1_800,
+        reply: 100,
+        framing: 800,
+        preferences: 100,
+        backstory: 100,
+        thread: 100,
+        recalled: 100,
+        session_state: 100,
+        min_turns: 8,
+        drop_block: 8,
+        part5_floor: 100,
+        chunk: 200,
+    };
+    let app = App::with_settings(settings);
+    let paragraph = |name: &str| format!("{name} {}", "word ".repeat(120)).trim_end().to_string();
+    let long = [paragraph("alpha"), paragraph("beta"), paragraph("gamma")].join("\n\n");
+    let id = app.send(None, &long).await;
+
+    assert_eq!(replies(&app.session(&id).await).len(), 1);
+    let prompts = app.fakes.model.extraction_prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 3);
+    for (i, (prompt, name)) in prompts.iter().zip(["alpha", "beta", "gamma"]).enumerate() {
+        assert!(prompt.instruction.contains(&format!("part {} of 3", i + 1)));
+        assert!(prompt.instruction.contains(&format!("[0] {name} word")));
+        assert_eq!(prompt.conversation, app.fakes.model.last_context());
+    }
+    assert!(app.fakes.store.pending_extractions().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_notebook_and_the_audit_export_render_the_stored_facts() {
+    let app = App::new();
+    app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I bought a canoe.")])));
+    app.send(None, "I bought a canoe").await;
+
+    assert!(
+        app.sessions.notebook().await.unwrap().contains("## 2026-09-20 · Boats\n\nOpened 2026-09-20 08:01.")
+    );
+    assert!(app.sessions.notebook().await.unwrap().contains("- 2026-09-20: I bought a canoe."));
+    let audit = app.sessions.audit().await.unwrap();
+    assert_eq!(audit[0].title, "Index");
+    assert!(audit.iter().any(|page| page.markdown.contains("> I bought a canoe\n\nStatements:\n\n- ")));
+}
