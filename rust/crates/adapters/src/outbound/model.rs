@@ -98,7 +98,11 @@ impl ModelServerGateway {
             .await
             .map_err(|e| self.unreachable(&e))?;
         if !response.status().is_success() {
-            return Err(ModelError::Failed(format!("{} replied {}", self.name(), response.status().as_u16())));
+            return Err(ModelError::Failed(format!(
+                "{} replied {}",
+                self.name(),
+                response.status().as_u16()
+            )));
         }
         let list: ModelListResponse = response.json().await.map_err(|_| self.malformed())?;
         Ok(list.data.into_iter().map(|m| m.id).collect())
@@ -370,10 +374,8 @@ impl ModelGateway for ModelServerGateway {
     }
 
     async fn summarize(&self, prompt: &ThreadSummaryPrompt) -> Result<String, ModelError> {
-        let messages = vec![
-            ChatMessage::text("system", &prompt.instruction),
-            ChatMessage::text("user", &prompt.facts),
-        ];
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.facts)];
         self.complete(&self.request(messages, false), "summary").await
     }
 

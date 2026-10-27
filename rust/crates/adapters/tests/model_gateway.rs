@@ -330,3 +330,195 @@ async fn an_unreachable_server_is_a_failure() {
     let (result, _) = stream(&gateway).await;
     assert!(matches!(result, Err(ModelError::Failed(_))));
 }
+
+mod tool_calling {
+    use pa_application::port::outbound::{ModelSwitch, ModelTurn, ServedModels};
+    use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
+    use pa_domain::model::ConnectorExchange;
+    use pa_domain::notebook::PagePrompt;
+
+    use super::*;
+
+    fn tools() -> Vec<ModelTool> {
+        vec![ModelTool {
+            name: "stub_search".into(),
+            description: "Search the mailbox.".into(),
+            parameters_schema: r#"{"type":"object","properties":{"query":{"type":"string"}}}"#.into(),
+        }]
+    }
+
+    async fn turn(gateway: &ModelServerGateway, exchanges: &[ToolExchange]) -> ModelTurn {
+        gateway.stream_turn(&context(), &tools(), exchanges, &|_| {}).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_call_streamed_in_pieces_is_put_together_and_the_tools_are_offered_as_functions() {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions"))
+            .respond_with(sse(&[
+                r#"{"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"stub_search","arguments":"{\"query\":"}}]}}]}"#,
+                r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"visa\"}"}}]}}]}"#,
+                r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+                "[DONE]",
+            ]))
+            .mount(&mock)
+            .await;
+
+        let ModelTurn::ToolRequest { call, ignored_calls } = turn(&gateway, &[]).await else {
+            panic!("a call")
+        };
+
+        assert_eq!(
+            call,
+            ToolCall {
+                id: "call_1".into(),
+                name: "stub_search".into(),
+                arguments: r#"{"query":"visa"}"#.into()
+            }
+        );
+        assert_eq!(ignored_calls, 0);
+        let request = body(&mock.received_requests().await.unwrap()[0]);
+        assert_eq!(request["tools"][0]["type"], "function");
+        assert_eq!(request["tools"][0]["function"]["name"], "stub_search");
+        assert_eq!(request["tools"][0]["function"]["parameters"]["properties"]["query"]["type"], "string");
+    }
+
+    #[tokio::test]
+    async fn of_two_calls_in_one_message_the_first_is_kept_and_the_other_counted() {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions"))
+            .respond_with(sse(&[
+                r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"stub_search","arguments":"{\"query\":\"one\"}"}},{"index":1,"id":"call_2","function":{"name":"stub_search","arguments":"{\"query\":\"two\"}"}}]}}]}"#,
+                r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+                "[DONE]",
+            ]))
+            .mount(&mock)
+            .await;
+
+        let ModelTurn::ToolRequest { call, ignored_calls } = turn(&gateway, &[]).await else {
+            panic!("a call")
+        };
+
+        assert_eq!((call.arguments.as_str(), ignored_calls), (r#"{"query":"one"}"#, 1));
+    }
+
+    #[tokio::test]
+    async fn a_whole_response_with_a_call_is_a_call() {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{ "message": { "role": "assistant", "content": null, "tool_calls": [
+                    { "id": "c", "type": "function", "function": { "name": "stub_search", "arguments": "" } }
+                ] } }]
+            })))
+            .mount(&mock)
+            .await;
+
+        let ModelTurn::ToolRequest { call, .. } = turn(&gateway, &[]).await else { panic!("a call") };
+
+        assert_eq!((call.id.as_str(), call.arguments.as_str()), ("c", "{}"));
+    }
+
+    #[tokio::test]
+    async fn exchanges_follow_the_conversation_as_a_call_and_the_tool_message_that_answers_it() {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions")).respond_with(whole("Found it.")).mount(&mock).await;
+        let exchange = ToolExchange {
+            call: ToolCall {
+                id: "call_1".into(),
+                name: "stub_search".into(),
+                arguments: r#"{"query":"visa"}"#.into(),
+            },
+            result: "<connector-data>mail</connector-data>".into(),
+            connector_content: true,
+        };
+        let mut stored = context();
+        stored.messages.insert(
+            1,
+            Message::Exchange(ConnectorExchange {
+                id: MessageId::mint(),
+                authored_at: DateTime::UNIX_EPOCH,
+                exchange: exchange.clone(),
+            }),
+        );
+
+        let reply =
+            gateway.stream_turn(&stored, &tools(), std::slice::from_ref(&exchange), &|_| {}).await.unwrap();
+
+        assert!(matches!(reply, ModelTurn::Reply(r) if r.text == "Found it."));
+        let messages = body(&mock.received_requests().await.unwrap()[0])["messages"].clone();
+        let roles: Vec<&str> =
+            messages.as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["system", "user", "assistant", "tool", "assistant", "user", "assistant", "tool"]);
+        assert_eq!(messages[2]["content"], Value::Null);
+        assert_eq!(messages[2]["tool_calls"][0]["function"]["arguments"], r#"{"query":"visa"}"#);
+        assert_eq!(messages[3]["tool_call_id"], "call_1");
+        assert_eq!(messages[3]["content"], "<connector-data>mail</connector-data>");
+    }
+
+    #[tokio::test]
+    async fn a_notebook_page_is_written_from_its_instruction_and_input_with_thinking_off() {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions")).respond_with(whole("# Work")).mount(&mock).await;
+
+        let page = gateway
+            .write_page(&PagePrompt { instruction: "Write one page".into(), input: "Page: Work".into() })
+            .await
+            .unwrap();
+
+        assert_eq!(page, "# Work");
+        let request = body(&mock.received_requests().await.unwrap()[0]);
+        assert_eq!(
+            roles(&request),
+            [("system", "Write one page"), ("user", "Page: Work")]
+                .map(|(r, c)| (r.to_string(), c.to_string()))
+        );
+        assert_eq!(request["chat_template_kwargs"]["enable_thinking"], false);
+    }
+
+    fn models() -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({ "object": "list", "data": [
+            { "id": "qwen", "object": "model" }, { "id": "embedder", "object": "model" }, { "id": "gemma", "object": "model" }
+        ] }))
+    }
+
+    #[tokio::test]
+    async fn omlx_lists_its_chat_models_without_the_embedding_model_and_the_next_request_names_the_switched_one()
+     {
+        let mock = MockServer::start().await;
+        let gateway = ModelServerGateway::new(ModelServer {
+            model: Some("qwen".into()),
+            embedding_model: Some("embedder".into()),
+            ..server(Engine::Omlx, &mock.uri())
+        })
+        .unwrap();
+        Mock::given(method("GET")).and(path("/v1/models")).respond_with(models()).mount(&mock).await;
+        Mock::given(path("/v1/chat/completions")).respond_with(whole("stub reply")).mount(&mock).await;
+        let served =
+            ServedModels { current: Some("qwen".into()), available: vec!["qwen".into(), "gemma".into()] };
+
+        assert_eq!(gateway.models().await.unwrap(), served);
+        assert!(matches!(gateway.switch_model("embedder").await.unwrap(), ModelSwitch::NotServed(_)));
+        assert_eq!(
+            gateway.switch_model("gemma").await.unwrap(),
+            ModelSwitch::Switched(ServedModels { current: Some("gemma".into()), ..served })
+        );
+        stream(&gateway).await.0.unwrap();
+        let requests = mock.received_requests().await.unwrap();
+        let chat = requests.iter().find(|r| r.url.path() == "/v1/chat/completions").unwrap();
+        assert_eq!(body(chat)["model"], "gemma");
+    }
+
+    #[tokio::test]
+    async fn llama_server_serves_only_the_model_it_started_with_and_an_unreachable_server_fails() {
+        let (mock, gateway) = llama().await;
+        Mock::given(method("GET")).and(path("/v1/models")).respond_with(models()).mount(&mock).await;
+
+        assert_eq!(gateway.models().await.unwrap().current.as_deref(), Some("qwen"));
+        assert_eq!(gateway.switch_model("gemma").await.unwrap(), ModelSwitch::Fixed);
+        assert!(matches!(gateway.switch_model("qwen").await.unwrap(), ModelSwitch::Switched(_)));
+
+        let down = ModelServerGateway::new(server(Engine::Omlx, "http://127.0.0.1:9")).unwrap();
+        assert!(down.models().await.is_err());
+    }
+}

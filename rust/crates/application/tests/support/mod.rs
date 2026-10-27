@@ -5,8 +5,8 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView, Sessions};
 use pa_application::service::{
-    ApprovalService, ConsolidationService, EraseService, ModelService, NotebookService, ReplyService, Services,
-    SessionService,
+    ApprovalService, ConsolidationService, EraseService, ModelService, NotebookService, ReplyService,
+    Services, SessionService,
 };
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;

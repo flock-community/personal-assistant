@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, ToolCall, ToolExchange,
-    ToolKind, wrap_connector_content,
+    ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, ToolCall,
+    ToolExchange, ToolKind, wrap_connector_content,
 };
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use serde_json::Value;
@@ -192,7 +192,8 @@ impl OutboundPort {
             return Ok(ToolExchange::told(call, refusal));
         }
         let (Some(target), Some(choice)) = (target, choice) else { unreachable!("checked above") };
-        let exchange = self.send(&pending.session_id, pending.reply_id, target, &call, pending.id, choice).await?;
+        let exchange =
+            self.send(&pending.session_id, pending.reply_id, target, &call, pending.id, choice).await?;
         self.approvals.record_result(pending.id, &exchange.result)?;
         Ok(exchange)
     }
@@ -231,7 +232,11 @@ impl OutboundPort {
                 // An Outward Act that failed or timed out may still have been made. The note says so and the exchange
                 // counts as Connector content, so a retry under a standing Approval asks the user again.
                 if target.tool.kind == ToolKind::OutwardAct {
-                    ToolExchange { call: call.clone(), result: MAY_HAVE_BEEN_MADE.into(), connector_content: true }
+                    ToolExchange {
+                        call: call.clone(),
+                        result: MAY_HAVE_BEEN_MADE.into(),
+                        connector_content: true,
+                    }
                 } else {
                     ToolExchange::told(call.clone(), "The call failed, so there is no result.")
                 }

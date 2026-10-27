@@ -140,7 +140,13 @@ impl ReplyStreams for ReplyStreamHub {
             stream.in_flight = None;
             let event = ReplyEvent {
                 approval: Some(super::http::approval_request(approval)),
-                ..ReplyEvent::new(ReplyEventKind::ApprovalNeeded, session_id, answers, "", ReplyStats::default())
+                ..ReplyEvent::new(
+                    ReplyEventKind::ApprovalNeeded,
+                    session_id,
+                    answers,
+                    "",
+                    ReplyStats::default(),
+                )
             };
             let _ = stream.sender.send(event);
         });

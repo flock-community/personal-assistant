@@ -168,7 +168,11 @@ fn uuid_param(cx: &Cx) -> Option<uuid::Uuid> {
 }
 
 fn models_unavailable() -> JsonResponse {
-    problem(StatusCode::SERVICE_UNAVAILABLE, "models-unavailable", Some("The model server did not answer".into()))
+    problem(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "models-unavailable",
+        Some("The model server did not answer".into()),
+    )
 }
 
 /// The chat models the model server serves, and the one the assistant uses now (ADR 0024).

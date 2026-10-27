@@ -6,7 +6,6 @@ use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement,
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-
 /// An assistant message that asks for a tool has no content, and a tool message answers one call by its id.
 #[derive(Serialize)]
 pub(super) struct ChatMessage<'a> {
@@ -37,7 +36,12 @@ impl<'a> ChatMessage<'a> {
                 }]),
                 tool_call_id: None,
             },
-            Self { role: "tool", content: Some(&exchange.result), tool_calls: None, tool_call_id: Some(&call.id) },
+            Self {
+                role: "tool",
+                content: Some(&exchange.result),
+                tool_calls: None,
+                tool_call_id: Some(&call.id),
+            },
         ]
     }
 }
@@ -280,10 +284,13 @@ pub(super) struct FunctionDelta {
     pub arguments: Option<String>,
 }
 
+/// A call being put together: its id, name and arguments so far.
+type Partial = (Option<String>, String, String);
+
 /// The calls of one streamed reply, put together from their fragments. Only the first is kept.
 #[derive(Default)]
 pub(super) struct ToolCallFragments {
-    partials: std::collections::BTreeMap<usize, (Option<String>, String, String)>,
+    partials: std::collections::BTreeMap<usize, Partial>,
 }
 
 impl ToolCallFragments {
@@ -298,7 +305,7 @@ impl ToolCallFragments {
 
     /// The first call and how many more the model asked for.
     pub fn first(self) -> Option<(ToolCall, usize)> {
-        let named: Vec<(usize, (Option<String>, String, String))> =
+        let named: Vec<(usize, Partial)> =
             self.partials.into_iter().filter(|(_, p)| !p.1.is_empty()).collect();
         let others = named.len().saturating_sub(1);
         let (index, (id, name, arguments)) = named.into_iter().next()?;

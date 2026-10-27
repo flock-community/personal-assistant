@@ -7,7 +7,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{
-    ApprovalChoice, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval, ToolCall, ToolExchange,
+    ApprovalChoice, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval, ToolCall,
+    ToolExchange,
 };
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
@@ -140,8 +141,12 @@ pub trait SessionRepository: Send + Sync {
 
     /// Blanks what the exchanges of the reply that made `model_tool` with `arguments` hold of the result and the
     /// request (Erase of a Disclosure).
-    fn erase_exchange_content(&self, reply_id: MessageId, model_tool: &str, arguments: &str)
-    -> Result<(), StoreError>;
+    fn erase_exchange_content(
+        &self,
+        reply_id: MessageId,
+        model_tool: &str,
+        arguments: &str,
+    ) -> Result<(), StoreError>;
 
     /// The replies whose Extraction has not run, in the order they were appended.
     fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError>;

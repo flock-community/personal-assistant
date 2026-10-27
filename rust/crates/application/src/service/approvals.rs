@@ -35,7 +35,8 @@ impl Approvals for ApprovalService {
             return Ok(AnswerOutcome::NotOffered);
         }
         let now = ports.clock.now();
-        let reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty() && choice == ApprovalChoice::Deny);
+        let reason =
+            reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty() && choice == ApprovalChoice::Deny);
         let first = in_transaction(ports.transactions.as_ref(), || {
             let first = ports.approvals.answer(id, choice, reason.as_deref(), now)?;
             // A closed Session has ended its Session Approvals: this answer allows the one call.

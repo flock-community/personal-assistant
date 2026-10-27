@@ -12,20 +12,24 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use topcoat::router::{Body, Router};
 
 struct Api {
+    fakes: Fakes,
     router: Router,
     services: Services,
     streams: Arc<ReplyStreamHub>,
 }
 
 fn api() -> Api {
-    let fakes = Fakes::new();
+    api_on(Fakes::new())
+}
+
+fn api_on(fakes: Fakes) -> Api {
     let streams = Arc::new(ReplyStreamHub::default());
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
+    let fakes = fakes.clone();
     let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router = http::routes(Router::builder())
-        .app_context(Inbound::over(&services, streams.clone()))
-        .build();
-    Api { router, services, streams }
+    let router =
+        http::routes(Router::builder()).app_context(Inbound::over(&services, streams.clone())).build();
+    Api { fakes, router, services, streams }
 }
 
 impl Api {
@@ -182,4 +186,179 @@ async fn a_page_from_another_origin_cannot_open_the_stream() {
         panic!("the handshake was accepted")
     };
     assert_eq!(response.status().as_u16(), 403);
+}
+
+#[tokio::test]
+async fn a_message_sent_with_braindump_on_reaches_the_model_with_the_braindump_line_and_reads_back_with_the_flag()
+ {
+    let api = api();
+    let body = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "groceries, call mum", "braindump": true }] });
+    let (_, receipt) = api.call("POST", "/messages", Some(body)).await;
+    let id = receipt["sessionId"].as_str().unwrap().to_string();
+    api.services.replies.idle(&SessionId(id.clone())).await;
+
+    let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+
+    assert_eq!(session["messages"][0]["braindump"], true);
+    let current = api.fakes.model.last_context().messages.last().unwrap().text().to_string();
+    assert!(current.ends_with("Braindump mode: on\n\ngroceries, call mum"));
+}
+
+mod models {
+    use pa_application::port::outbound::ServedModels;
+
+    use super::*;
+
+    fn served() -> ServedModels {
+        ServedModels { current: Some("qwen".into()), available: vec!["qwen".into(), "gemma".into()] }
+    }
+
+    #[tokio::test]
+    async fn get_models_lists_the_chat_models_and_the_current_one_and_put_switches_it() {
+        let api = api();
+        api.fakes.model.serve(Ok(served()), true);
+
+        let (status, list) = api.call("GET", "/models", None).await;
+        assert_eq!((status, list), (200, json!({ "current": "qwen", "available": ["qwen", "gemma"] })));
+
+        let (status, switched) = api.call("PUT", "/models/current", Some(json!({ "name": "gemma" }))).await;
+        assert_eq!((status, switched["current"].as_str()), (200, Some("gemma")));
+        assert_eq!(api.call("GET", "/models", None).await.1["current"], "gemma");
+    }
+
+    #[tokio::test]
+    async fn a_model_not_served_is_400_a_fixed_server_409_and_an_unreachable_one_503() {
+        let api = api();
+        api.fakes.model.serve(Ok(served()), true);
+        let (status, problem) = api.call("PUT", "/models/current", Some(json!({ "name": "embedder" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("model-not-served")));
+        assert_eq!(api.call("GET", "/models", None).await.1["current"], "qwen");
+
+        api.fakes.model.serve(Ok(served()), false);
+        let (status, problem) = api.call("PUT", "/models/current", Some(json!({ "name": "gemma" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("model-fixed")));
+
+        api.fakes.model.serve(Err("down".into()), true);
+        let (status, problem) = api.call("GET", "/models", None).await;
+        assert_eq!((status, problem["code"].as_str()), (503, Some("models-unavailable")));
+        assert_eq!(api.call("PUT", "/models/current", Some(json!({ "name": "gemma" }))).await.0, 503);
+    }
+}
+
+mod approvals {
+    use pa_application::testing::StubConnector;
+
+    use super::*;
+
+    async fn waiting(api: &Api, tool: &str) -> (String, Value) {
+        api.fakes.model.call(&format!("stub_{tool}"), r#"{"query":"visa","limit":3}"#);
+        let (_, receipt) = api.send(None, "find my visa mail").await;
+        let id = receipt["sessionId"].as_str().unwrap().to_string();
+        api.services.replies.idle(&SessionId(id.clone())).await;
+        let (_, pending) = api.call("GET", "/approvals/pending", None).await;
+        (id, pending[0].clone())
+    }
+
+    #[tokio::test]
+    async fn a_pending_request_answers_with_its_wire_type_and_leaves_no_reply_in_flight() {
+        let api = api_on(Fakes::new().with_connector(StubConnector::new()));
+        let (id, request) = waiting(&api, "search").await;
+
+        assert_eq!(request["sessionId"], id);
+        assert_eq!(request["connector"], "stub");
+        assert_eq!(request["tool"], "search");
+        assert_eq!(request["kind"], "LOOKUP");
+        assert_eq!(request["arguments"], r#"{"limit":3,"query":"visa"}"#);
+        assert_eq!(request["offered"], json!(["ONCE", "SESSION", "ALWAYS", "DENY"]));
+        assert!(request["requestedAt"].is_string());
+        let mut stream = api.streams.subscribe(&SessionId(id.clone()));
+        assert!(stream.snapshot.is_none());
+        assert!(stream.events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_recorded_once_continues_the_turn_and_writes_a_disclosure() {
+        let api = api_on(Fakes::new().with_connector(StubConnector::new()));
+        let (id, request) = waiting(&api, "search").await;
+        let approval = request["approvalId"].as_str().unwrap();
+        let path = format!("/approvals/{approval}/answer");
+
+        let (status, problem) = api.call("POST", &path, Some(json!({ "choice": "NEVER" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        let (status, decision) = api.call("POST", &path, Some(json!({ "choice": "ALWAYS" }))).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            decision,
+            json!({ "approvalId": approval, "status": "ALLOWED", "choice": "ALWAYS", "reason": null })
+        );
+        api.services.replies.idle(&SessionId(id.clone())).await;
+
+        let (status, again) =
+            api.call("POST", &path, Some(json!({ "choice": "DENY", "reason": "late" }))).await;
+        assert_eq!((status, again["status"].as_str()), (409, Some("ALLOWED")));
+        let (_, disclosures) = api.call("GET", "/disclosures", None).await;
+        let disclosure = &disclosures[0];
+        assert_eq!(disclosure["approvalId"], approval);
+        assert_eq!(disclosure["choice"], "ALWAYS");
+        assert_eq!(disclosure["arguments"], r#"{"limit":3,"query":"visa"}"#);
+        let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+        assert_eq!(disclosure["replyId"], session["messages"][1]["messageId"]);
+        assert_eq!(session["messages"].as_array().unwrap().len(), 2);
+
+        let (_, standing) = api.call("GET", "/approvals/standing", None).await;
+        let standing_id = standing[0]["standingId"].as_str().unwrap().to_string();
+        assert_eq!(
+            (standing[0]["connector"].as_str(), standing[0]["tool"].as_str()),
+            (Some("stub"), Some("search"))
+        );
+        assert_eq!(api.call("DELETE", &format!("/approvals/standing/{standing_id}"), None).await.0, 200);
+        assert_eq!(api.call("DELETE", &format!("/approvals/standing/{standing_id}"), None).await.0, 404);
+
+        let disclosure_id = disclosure["disclosureId"].as_str().unwrap().to_string();
+        let (status, erased) = api.call("DELETE", &format!("/disclosures/{disclosure_id}"), None).await;
+        assert_eq!((status, erased["disclosureId"].as_str()), (200, Some(disclosure_id.as_str())));
+        assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
+        let (status, problem) = api.call("DELETE", &format!("/disclosures/{disclosure_id}"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (404, Some("disclosure-not-found")));
+    }
+
+    #[tokio::test]
+    async fn a_choice_the_tool_does_not_offer_is_400_and_an_unknown_request_404() {
+        let api = api_on(Fakes::new().with_connector(StubConnector::new()));
+        let (_, request) = waiting(&api, "send").await;
+        let approval = request["approvalId"].as_str().unwrap();
+
+        let (status, problem) = api
+            .call("POST", &format!("/approvals/{approval}/answer"), Some(json!({ "choice": "ALWAYS" })))
+            .await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("approval-choice-not-offered")));
+        let unknown = format!("/approvals/{}/answer", MessageId::mint());
+        let (status, problem) = api.call("POST", &unknown, Some(json!({ "choice": "ONCE" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (404, Some("approval-not-found")));
+        assert_eq!(
+            api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "ONCE" }))).await.0,
+            404
+        );
+    }
+
+    #[tokio::test]
+    async fn the_stream_carries_approval_needed_with_the_request_in_full() {
+        let api = api_on(Fakes::new().with_connector(StubConnector::new()));
+        let address = serve(&api).await;
+        let (_, receipt) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+        let id = receipt["sessionId"].as_str().unwrap().to_string();
+        let (mut socket, _) =
+            tokio_tungstenite::connect_async(format!("ws://{address}/sessions/{id}/stream")).await.unwrap();
+        api.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+
+        api.send(Some(&id), "find my visa mail").await;
+
+        let frame: Value =
+            serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(frame["kind"], "APPROVAL_NEEDED");
+        assert_eq!(frame["text"], "");
+        assert_eq!(frame["approval"]["tool"], "search");
+        assert_eq!(frame["approval"]["arguments"], r#"{"query":"visa"}"#);
+        assert_eq!(frame["answers"].as_array().unwrap().len(), 1);
+    }
 }

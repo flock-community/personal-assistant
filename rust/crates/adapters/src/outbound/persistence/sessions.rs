@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use pa_application::port::outbound::{
     ListedSession, PendingExtraction, SessionRepository, SessionStateStore, StoreError,
 };
-use pa_domain::context::SessionState;
 use pa_domain::connector::{ToolCall, ToolExchange};
+use pa_domain::context::SessionState;
 use pa_domain::model::{
-    AssistantMessage, ClientGroupRef, ConnectorExchange, FactId, Message, MessageId, Session, SessionId, UserMessage,
+    AssistantMessage, ClientGroupRef, ConnectorExchange, FactId, Message, MessageId, Session, SessionId,
+    UserMessage,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 

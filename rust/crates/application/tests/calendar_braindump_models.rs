@@ -13,7 +13,8 @@ const QUESTION: &str = "What do I have today?";
 const TITLE: &str = "Viewing the flat";
 
 #[tokio::test]
-async fn the_reply_sees_the_calendar_block_after_the_time_line_and_neither_the_store_nor_extraction_holds_it() {
+async fn the_reply_sees_the_calendar_block_after_the_time_line_and_neither_the_store_nor_extraction_holds_it()
+{
     let calendar = FakeCalendar { events: vec![(TITLE.into(), Some("Kerkstraat 3".into()))] };
     let app = App::on(Fakes::new().with_calendar(calendar), settings());
 
@@ -32,7 +33,8 @@ async fn the_reply_sees_the_calendar_block_after_the_time_line_and_neither_the_s
         "The calendar block in the conversation lists events from the user's calendar, not something the user said"
     ));
     assert!(!extraction.instruction.split("Messages:").nth(1).unwrap_or_default().contains(TITLE));
-    let stored: Vec<String> = app.session(&id).await.session.user_messages().map(|m| m.text.clone()).collect();
+    let stored: Vec<String> =
+        app.session(&id).await.session.user_messages().map(|m| m.text.clone()).collect();
     assert_eq!(stored, [QUESTION]);
 }
 
@@ -45,7 +47,8 @@ async fn without_a_calendar_there_is_no_block_and_part_5_keeps_its_cap() {
 }
 
 #[tokio::test]
-async fn a_message_sent_with_braindump_on_reaches_the_model_with_the_braindump_line_and_is_stored_with_the_flag() {
+async fn a_message_sent_with_braindump_on_reaches_the_model_with_the_braindump_line_and_is_stored_with_the_flag()
+ {
     let app = App::new();
     let message = UserMessage { braindump: true, ..app.message("groceries, call mum") };
 

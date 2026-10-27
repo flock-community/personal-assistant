@@ -1,7 +1,8 @@
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{ApprovalStore, DisclosureStore, StoreError};
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange, ToolKind,
+    ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
+    ToolKind,
 };
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -36,8 +37,9 @@ fn to_json(exchanges: &[ToolExchange]) -> String {
 }
 
 fn from_json(text: &str) -> rusqlite::Result<Vec<ToolExchange>> {
-    let stored: Vec<StoredExchange> = serde_json::from_str(text)
-        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
+    let stored: Vec<StoredExchange> = serde_json::from_str(text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    })?;
     Ok(stored
         .into_iter()
         .map(|s| ToolExchange {
@@ -67,14 +69,19 @@ fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
         connector: row.get(2)?,
         tool: row.get(3)?,
         kind: ToolKind::parse(&row.get::<_, String>(4)?).ok_or_else(|| invalid(4, "unknown kind"))?,
-        offered: offered.split(' ').filter(|c| !c.is_empty()).map(|c| choice(c, 5)).collect::<Result<_, _>>()?,
+        offered: offered
+            .split(' ')
+            .filter(|c| !c.is_empty())
+            .map(|c| choice(c, 5))
+            .collect::<Result<_, _>>()?,
         call: ToolCall { id: row.get(6)?, name: row.get(7)?, arguments: row.get(8)? },
         arguments_hash: row.get(9)?,
         answers: split_ids(&row.get::<_, String>(10)?).into_iter().map(MessageId).collect(),
         reply_id: message_id(row.get(11)?),
         exchanges: from_json(&row.get::<_, String>(12)?)?,
         requested_at: decode_instant(row.get(13)?),
-        status: ApprovalStatus::parse(&row.get::<_, String>(14)?).ok_or_else(|| invalid(14, "unknown status"))?,
+        status: ApprovalStatus::parse(&row.get::<_, String>(14)?)
+            .ok_or_else(|| invalid(14, "unknown status"))?,
         choice: row.get::<_, Option<String>>(15)?.map(|c| choice(&c, 15)).transpose()?,
         reason: row.get(16)?,
         result: row.get(17)?,
@@ -135,6 +142,17 @@ fn blanked(stored: Option<String>, model_tool: &str, arguments: &str) -> rusqlit
         .transpose()
 }
 
+/// A request of the Session as Erase of a Disclosure reads it. `own` is true when the request is for the erased call.
+struct ErasableRow {
+    id: String,
+    own: bool,
+    status: String,
+    resumed: bool,
+    result: Option<String>,
+    exchanges: String,
+    progress: Option<String>,
+}
+
 impl ApprovalStore for SqliteStore {
     fn save(&self, a: &PendingApproval) -> Result<(), StoreError> {
         self.with(|c| {
@@ -179,7 +197,8 @@ impl ApprovalStore for SqliteStore {
         reason: Option<&str>,
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
-        let status = if choice == ApprovalChoice::Deny { ApprovalStatus::Denied } else { ApprovalStatus::Allowed };
+        let status =
+            if choice == ApprovalChoice::Deny { ApprovalStatus::Denied } else { ApprovalStatus::Allowed };
         self.with(|c| {
             c.execute(
                 "UPDATE approvals SET status = ?1, choice = ?2, reason = ?3, answered_at = ?4
@@ -225,7 +244,10 @@ impl ApprovalStore for SqliteStore {
 
     fn record_progress(&self, id: ApprovalId, exchanges: &[ToolExchange]) -> Result<(), StoreError> {
         self.with(|c| {
-            c.execute("UPDATE approvals SET progress = ?1 WHERE id = ?2", params![to_json(exchanges), Id(id.0)])
+            c.execute(
+                "UPDATE approvals SET progress = ?1 WHERE id = ?2",
+                params![to_json(exchanges), Id(id.0)],
+            )
         })
         .map(drop)
     }
@@ -239,16 +261,24 @@ impl ApprovalStore for SqliteStore {
     ) -> Result<(), StoreError> {
         let model_tool = format!("{connector}_{tool}");
         self.atomic(|c| {
-            let rows: Vec<(String, bool, String, bool, Option<String>, String, Option<String>)> = c
+            let rows: Vec<ErasableRow> = c
                 .prepare(
                     "SELECT id, connector = ?2 AND tool = ?3 AND arguments = ?4, status, resumed, result, exchanges, progress
                      FROM approvals WHERE session_id = ?1",
                 )?
                 .query_map(params![session_id.0, connector, tool, arguments], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? == 1, r.get(4)?, r.get(5)?, r.get(6)?))
+                    Ok(ErasableRow {
+                        id: r.get(0)?,
+                        own: r.get(1)?,
+                        status: r.get(2)?,
+                        resumed: r.get::<_, i64>(3)? == 1,
+                        result: r.get(4)?,
+                        exchanges: r.get(5)?,
+                        progress: r.get(6)?,
+                    })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
-            for (id, own, status, resumed, result, exchanges, progress) in rows {
+            for ErasableRow { id, own, status, resumed, result, exchanges, progress } in rows {
                 let clear_arguments = own && (resumed || status == "WITHDRAWN");
                 c.execute(
                     "UPDATE approvals SET result = ?1, exchanges = ?2, progress = ?3,
@@ -267,7 +297,8 @@ impl ApprovalStore for SqliteStore {
     }
 
     fn end_session_approvals(&self, session_id: &SessionId) -> Result<(), StoreError> {
-        self.with(|c| c.execute("DELETE FROM standing_approvals WHERE session_id = ?1", [&session_id.0])).map(drop)
+        self.with(|c| c.execute("DELETE FROM standing_approvals WHERE session_id = ?1", [&session_id.0]))
+            .map(drop)
     }
 
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError> {

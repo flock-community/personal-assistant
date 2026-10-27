@@ -10,8 +10,8 @@ use pa_domain::context::{
 };
 use pa_domain::extraction::{ChunkPosition, ExtractionInput, ExtractionPlan, extraction_prompt};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, Fact, FactId, Message, MessageId, ModelPart, Provenance, Session, SessionId,
-    Subject, Thread, ThreadId, UserMessage,
+    ApprovalId, AssistantMessage, Fact, FactId, Message, MessageId, ModelPart, Provenance, Session,
+    SessionId, Subject, Thread, ThreadId, UserMessage,
 };
 use pa_domain::recall::{fuse, recall_queries};
 use tokio::sync::{mpsc, oneshot};
@@ -211,16 +211,25 @@ impl Core {
     }
 
     async fn resume(&self, approval: ApprovalId) -> Result<(), Failure> {
-        let Some(approval) = self.ports.approvals.find(approval)?.filter(|a| {
-            matches!(a.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) && !a.resumed
-        }) else {
+        let Some(approval) =
+            self.ports.approvals.find(approval)?.filter(|a| {
+                matches!(a.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) && !a.resumed
+            })
+        else {
             return Ok(());
         };
         let Some(session) = self.ports.sessions.find(&approval.session_id)? else { return Ok(()) };
         let batch: Vec<UserMessage> =
             session.user_messages().filter(|m| approval.answers.contains(&m.id)).cloned().collect();
-        self.run_turn(&approval.session_id, &batch, approval.reply_id, approval.exchanges.clone(), Some(&approval), &[])
-            .await
+        self.run_turn(
+            &approval.session_id,
+            &batch,
+            approval.reply_id,
+            approval.exchanges.clone(),
+            Some(&approval),
+            &[],
+        )
+        .await
     }
 
     /// One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs
@@ -239,10 +248,11 @@ impl Core {
         let ports = &self.ports;
         let Some(session) = ports.sessions.find(session_id)? else { return Ok(()) };
         let in_batch: HashSet<MessageId> = batch.iter().map(|m| m.id).collect();
-        let history: Vec<Message> = with_connector_exchanges(&session.messages, &ports.sessions.exchanges(session_id)?)
-            .into_iter()
-            .filter(|m| !in_batch.contains(&m.id()))
-            .collect();
+        let history: Vec<Message> =
+            with_connector_exchanges(&session.messages, &ports.sessions.exchanges(session_id)?)
+                .into_iter()
+                .filter(|m| !in_batch.contains(&m.id()))
+                .collect();
         let state = self.session_state(session_id)?;
         let read_back = self.read_back(&session, &history)?;
         let verbatim_turns = self.assembler().verbatim_turns(&history, state.as_ref(), batch, &read_back);
@@ -397,7 +407,9 @@ impl Core {
                         context_tainted: turn.tainted,
                     };
                     let exchange = match self.outbound.assess(&in_turn, &call)? {
-                        Assessment::NeedsApproval(approval) => return Ok(Conversation::NeedsApproval(approval)),
+                        Assessment::NeedsApproval(approval) => {
+                            return Ok(Conversation::NeedsApproval(approval));
+                        }
                         Assessment::Covered { call, standing, choice } => {
                             self.outbound.send_covered(&in_turn, &call, standing, choice).await?
                         }
@@ -427,7 +439,13 @@ impl Core {
         }
         let days = self.settings.calendar_days;
         let events = calendar.upcoming(now, days).await;
-        Some(calendar_block(events.as_deref(), days, self.settings.place.zone, self.budget.calendar, self.tokens.as_ref()))
+        Some(calendar_block(
+            events.as_deref(),
+            days,
+            self.settings.place.zone,
+            self.budget.calendar,
+            self.tokens.as_ref(),
+        ))
     }
 
     /// Runs the Extraction of a stored reply on the conversation the reply had. Context Assembly is pure (ADR 0012),

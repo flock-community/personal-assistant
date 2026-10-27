@@ -10,7 +10,9 @@ use pa_application::port::outbound::{ApprovalStore, FactStore, SessionRepository
 use pa_application::service::OutboundPort;
 use pa_application::service::outbound::MAY_HAVE_BEEN_MADE;
 use pa_application::testing::{Answer, Fakes, StreamEvent, StubConnector};
-use pa_domain::connector::{ApprovalChoice, ApprovalStatus, ConnectorTool, PendingApproval, StandingApproval, ToolKind};
+use pa_domain::connector::{
+    ApprovalChoice, ApprovalStatus, ConnectorTool, PendingApproval, StandingApproval, ToolKind,
+};
 use pa_domain::model::{ApprovalId, Fact, FactId, Message, MessageId, Provenance, SessionId, Subject};
 use support::{App, settings};
 
@@ -98,7 +100,8 @@ impl App {
 }
 
 #[tokio::test]
-async fn a_call_without_an_approval_never_reaches_the_connector_the_stream_carries_the_request_and_the_turn_ends() {
+async fn a_call_without_an_approval_never_reaches_the_connector_the_stream_carries_the_request_and_the_turn_ends()
+ {
     let app = app();
     let id = app.open().await;
     app.fakes.model.call("stub_search", r#"{"query":"visa","limit":3}"#);
@@ -144,7 +147,8 @@ async fn modify_labels_offers_once_session_and_deny_never_always_and_an_answer_o
 }
 
 #[tokio::test]
-async fn a_session_approval_for_modify_labels_does_not_cover_a_later_call_while_gmail_results_are_in_the_context() {
+async fn a_session_approval_for_modify_labels_does_not_cover_a_later_call_while_gmail_results_are_in_the_context()
+ {
     let app = gmail_app();
     let id = app.open().await;
     app.fakes.model.call("gmail_search_messages", r#"{"query":"invoice"}"#);
@@ -227,7 +231,8 @@ async fn without_a_connector_the_model_is_offered_no_tools() {
 }
 
 #[tokio::test]
-async fn allowing_once_calls_the_connector_once_after_its_disclosure_and_the_reply_is_stored_and_extracted_once() {
+async fn allowing_once_calls_the_connector_once_after_its_disclosure_and_the_reply_is_stored_and_extracted_once()
+ {
     let app = app();
     let id = app.open().await;
     app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
@@ -453,15 +458,22 @@ async fn a_request_nobody_answered_survives_a_restart_and_its_answer_then_contin
 }
 
 #[tokio::test]
-async fn an_answer_given_before_a_restart_continues_its_turn_when_the_backend_starts_and_calls_the_connector_once() {
+async fn an_answer_given_before_a_restart_continues_its_turn_when_the_backend_starts_and_calls_the_connector_once()
+ {
     let before = app();
     let id = before.open().await;
     before.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
     before.send(Some(&id), "find my visa mail").await;
     let approval = before.the_pending().await.id;
     // The state the backend leaves when it stops between the answer and the rest of the turn.
-    ApprovalStore::answer(before.fakes.store.as_ref(), approval, ApprovalChoice::Once, None, chrono::Utc::now())
-        .unwrap();
+    ApprovalStore::answer(
+        before.fakes.store.as_ref(),
+        approval,
+        ApprovalChoice::Once,
+        None,
+        chrono::Utc::now(),
+    )
+    .unwrap();
     before.fakes.model.reply(Ok("Found it."));
 
     let app = before.restarted();
@@ -489,7 +501,11 @@ async fn a_message_sent_while_a_turn_is_still_being_asked_for_withdraws_the_requ
     for text in ["find my visa mail", "never mind, what is the capital of Greece"] {
         let message = app.message(text);
         app.sessions
-            .send(SendMessages { session_id: Some(id.clone()), client_group_ref: None, messages: vec![message] })
+            .send(SendMessages {
+                session_id: Some(id.clone()),
+                client_group_ref: None,
+                messages: vec![message],
+            })
             .await
             .unwrap();
     }
@@ -507,7 +523,8 @@ async fn a_message_sent_while_a_turn_is_still_being_asked_for_withdraws_the_requ
 }
 
 #[tokio::test]
-async fn a_session_approval_ends_when_the_session_closes_and_an_answer_after_the_close_allows_the_one_call_only() {
+async fn a_session_approval_ends_when_the_session_closes_and_an_answer_after_the_close_allows_the_one_call_only()
+ {
     let app = app();
     let store = app.fakes.store.as_ref();
     let granted = app.open().await;
@@ -579,7 +596,10 @@ async fn the_result_of_a_lookup_is_stored_with_the_session_and_stays_in_part_5_b
     }
     let stored = app.fakes.store.stored_exchanges();
     assert_eq!(stored.len(), 1);
-    assert_eq!((stored[0].call.arguments.as_str(), stored[0].connector_content), (r#"{"query":"visa"}"#, true));
+    assert_eq!(
+        (stored[0].call.arguments.as_str(), stored[0].connector_content),
+        (r#"{"query":"visa"}"#, true)
+    );
 }
 
 #[tokio::test]
@@ -616,14 +636,18 @@ async fn an_erased_disclosure_is_gone_from_the_list_and_the_audit_export_with_wh
     assert!(!audit().await.contains("zq-secret-7"));
     assert!(!audit().await.contains("Connector · stub search"));
     let stored = app.fakes.store.stored_exchanges().remove(0);
-    assert_eq!((stored.call.arguments.as_str(), stored.result.as_str(), stored.connector_content), ("{}", "", false));
+    assert_eq!(
+        (stored.call.arguments.as_str(), stored.result.as_str(), stored.connector_content),
+        ("{}", "", false)
+    );
     let request = app.fakes.store.approvals().remove(0);
     assert_eq!((request.call.arguments.as_str(), request.exchanges.len(), request.result), ("{}", 0, None));
     assert!(app.approvals.erase_disclosure(disclosure).await.unwrap().is_none());
 }
 
 #[tokio::test]
-async fn erasing_the_disclosure_of_a_lookup_also_blanks_its_result_where_another_request_of_the_turn_holds_it() {
+async fn erasing_the_disclosure_of_a_lookup_also_blanks_its_result_where_another_request_of_the_turn_holds_it()
+ {
     let app = app();
     let id = app.open().await;
     app.fakes.model.call("stub_search", r#"{"query":"one"}"#);
@@ -668,7 +692,8 @@ async fn a_withdrawn_request_keeps_nothing_of_the_earlier_calls_of_its_turn() {
 }
 
 #[tokio::test]
-async fn a_call_a_standing_approval_covered_in_a_turn_the_backend_stopped_is_not_sent_again_after_the_restart() {
+async fn a_call_a_standing_approval_covered_in_a_turn_the_backend_stopped_is_not_sent_again_after_the_restart()
+ {
     let before = app();
     before
         .fakes
@@ -702,7 +727,10 @@ async fn a_call_a_standing_approval_covered_in_a_turn_the_backend_stopped_is_not
     assert_eq!(app.messages(&id).await.last().unwrap().text(), "Done.");
     assert_eq!(
         app.calls(),
-        [("label".to_string(), r#"{"mail":"1"}"#.to_string()), ("search".to_string(), r#"{"query":"one"}"#.to_string())]
+        [
+            ("label".to_string(), r#"{"mail":"1"}"#.to_string()),
+            ("search".to_string(), r#"{"query":"one"}"#.to_string())
+        ]
     );
 }
 
@@ -738,7 +766,10 @@ async fn when_the_model_asks_for_more_than_one_call_it_is_told_that_only_the_fir
 async fn a_connector_name_outside_lowercase_letters_digits_and_dashes_or_used_twice_is_refused() {
     let fakes = Fakes::new();
     let named = |name: &str| -> Arc<dyn pa_application::port::outbound::Connector> {
-        Arc::new(StubConnector::with_tools(name, pa_application::port::outbound::Connector::tools(&StubConnector::new())))
+        Arc::new(StubConnector::with_tools(
+            name,
+            pa_application::port::outbound::Connector::tools(&StubConnector::new()),
+        ))
     };
     let port = |connectors: Vec<Arc<dyn pa_application::port::outbound::Connector>>| {
         OutboundPort::new(&connectors, fakes.store.clone(), fakes.store.clone(), fakes.ports().clock)

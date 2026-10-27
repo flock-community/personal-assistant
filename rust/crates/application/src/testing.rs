@@ -15,16 +15,16 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId, ModelPart,
-    Provenance, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId,
+    ModelPart, Provenance, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
 
 use crate::port::outbound::{
     ApprovalStore, Calendar, Clock, Connector, ConnectorError, DisclosureStore, FactStore, ListedSession,
-    ModelError, ModelGateway, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, ReplyStats,
-    ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply, ThreadStore,
-    ThreadSummaryStore, Transactions, WrittenPage,
+    ModelError, ModelGateway, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction,
+    ReplyStats, ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
+    ThreadStore, ThreadSummaryStore, Transactions, WrittenPage,
 };
 use crate::service::Ports;
 
@@ -518,7 +518,8 @@ impl ApprovalStore for InMemoryStore {
     }
 
     fn pending(&self) -> Result<Vec<PendingApproval>, StoreError> {
-        Ok(self.with(|s| s.approvals.iter().filter(|a| a.status == ApprovalStatus::Pending).cloned().collect()))
+        Ok(self
+            .with(|s| s.approvals.iter().filter(|a| a.status == ApprovalStatus::Pending).cloned().collect()))
     }
 
     fn answer(
@@ -562,7 +563,9 @@ impl ApprovalStore for InMemoryStore {
         Ok(self.with(|s| {
             s.approvals
                 .iter()
-                .filter(|a| matches!(a.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) && !a.resumed)
+                .filter(|a| {
+                    matches!(a.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) && !a.resumed
+                })
                 .cloned()
                 .collect()
         }))
@@ -573,7 +576,9 @@ impl ApprovalStore for InMemoryStore {
             s.approvals
                 .iter()
                 .filter(|a| {
-                    &a.session_id == session_id && a.status == ApprovalStatus::Withdrawn && !s.told.contains(&a.id)
+                    &a.session_id == session_id
+                        && a.status == ApprovalStatus::Withdrawn
+                        && !s.told.contains(&a.id)
                 })
                 .cloned()
                 .collect()
@@ -581,7 +586,9 @@ impl ApprovalStore for InMemoryStore {
     }
 
     fn record_result(&self, id: ApprovalId, result: &str) -> Result<(), StoreError> {
-        self.with(|s| s.approvals.iter_mut().filter(|a| a.id == id).for_each(|a| a.result = Some(result.into())));
+        self.with(|s| {
+            s.approvals.iter_mut().filter(|a| a.id == id).for_each(|a| a.result = Some(result.into()))
+        });
         Ok(())
     }
 
@@ -602,7 +609,9 @@ impl ApprovalStore for InMemoryStore {
         let model_tool = format!("{connector}_{tool}");
         self.with(|s| {
             for approval in s.approvals.iter_mut().filter(|a| &a.session_id == session_id) {
-                let own = approval.connector == connector && approval.tool == tool && approval.call.arguments == arguments;
+                let own = approval.connector == connector
+                    && approval.tool == tool
+                    && approval.call.arguments == arguments;
                 if own {
                     approval.result = None;
                     if approval.resumed || approval.status == ApprovalStatus::Withdrawn {
@@ -648,7 +657,9 @@ impl ApprovalStore for InMemoryStore {
     fn grant(&self, approval: &StandingApproval) -> Result<StandingApproval, StoreError> {
         Ok(self.with(|s| {
             let same = |a: &&StandingApproval| {
-                a.connector == approval.connector && a.tool == approval.tool && a.session_id == approval.session_id
+                a.connector == approval.connector
+                    && a.tool == approval.tool
+                    && a.session_id == approval.session_id
             };
             if let Some(existing) = s.standing.iter().find(same) {
                 return existing.clone();
@@ -1051,7 +1062,8 @@ impl ModelGateway for ScriptedModel {
             tools: tools.to_vec(),
             exchanges: exchanges.to_vec(),
         });
-        let answer = self.replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(Answer::Text("ok".into())))?;
+        let answer =
+            self.replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(Answer::Text("ok".into())))?;
         let call = |name: String, arguments: String| ToolCall { id: "call_1".into(), name, arguments };
         Ok(match answer {
             Answer::Text(text) => {
@@ -1060,8 +1072,12 @@ impl ModelGateway for ScriptedModel {
                 }
                 ModelTurn::Reply(StreamedReply { text, prompt_tokens: None, completion_tokens: None })
             }
-            Answer::Call(name, arguments) => ModelTurn::ToolRequest { call: call(name, arguments), ignored_calls: 0 },
-            Answer::TwoCalls(name, first, _) => ModelTurn::ToolRequest { call: call(name, first), ignored_calls: 1 },
+            Answer::Call(name, arguments) => {
+                ModelTurn::ToolRequest { call: call(name, arguments), ignored_calls: 0 }
+            }
+            Answer::TwoCalls(name, first, _) => {
+                ModelTurn::ToolRequest { call: call(name, first), ignored_calls: 1 }
+            }
         })
     }
 
@@ -1075,7 +1091,9 @@ impl ModelGateway for ScriptedModel {
             .lock()
             .unwrap()
             .clone()
-            .unwrap_or_else(|| Ok(ServedModels { current: Some("test-model".into()), available: vec!["test-model".into()] }))
+            .unwrap_or_else(|| {
+                Ok(ServedModels { current: Some("test-model".into()), available: vec!["test-model".into()] })
+            })
             .map_err(ModelError::Failed)
     }
 

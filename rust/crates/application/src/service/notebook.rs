@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use pa_domain::model::{ClientGroupRef, Message, MessageId, Session, SessionId, UserMessage};
 use pa_domain::notebook::{
-    INDEX, LOG, NotebookPage, PageEdit, empty_log, index_file, is_owned, link, log_entry, page_body, page_file,
-    page_prompt, plan_pages, readable,
+    INDEX, LOG, NotebookPage, PageEdit, empty_log, index_file, is_owned, link, log_entry, page_body,
+    page_file, page_prompt, plan_pages, readable,
 };
 use tokio::sync::Mutex;
 
@@ -183,10 +183,14 @@ impl<'a> Update<'a> {
                 }
                 Some(on_disk) => {
                     let edit = PageEdit::between(&page.content, &on_disk);
-                    let pending =
-                        if edit.is_empty() { page.pending_edit.clone() } else { Some(self.read_back(&page.title, &edit)?) };
+                    let pending = if edit.is_empty() {
+                        page.pending_edit.clone()
+                    } else {
+                        Some(self.read_back(&page.title, &edit)?)
+                    };
                     if !edit.is_empty() {
-                        self.entries.push(format!("read your edit of {} back", link(&page.path, &page.title)));
+                        self.entries
+                            .push(format!("read your edit of {} back", link(&page.path, &page.title)));
                         self.count("read");
                     }
                     self.save(WrittenPage { content: on_disk, pending_edit: pending, ..page })?;
@@ -241,17 +245,18 @@ impl<'a> Update<'a> {
             return Ok(());
         }
         let current = last.as_ref().filter(|l| !l.from_sources_only).map(|l| page_body(&l.content));
-        let body = match self.inner.ports.model.write_page(&page_prompt(page, planned, current.as_deref())).await {
-            Ok(body) => body,
-            Err(e) => {
-                tracing::warn!(error = %e, "Notebook page failed; it is written at the next update");
-                self.count("failed");
-                if let Some(last) = last.filter(|l| l.from_sources_only) {
-                    self.remove(&last)?;
+        let body =
+            match self.inner.ports.model.write_page(&page_prompt(page, planned, current.as_deref())).await {
+                Ok(body) => body,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Notebook page failed; it is written at the next update");
+                    self.count("failed");
+                    if let Some(last) = last.filter(|l| l.from_sources_only) {
+                        self.remove(&last)?;
+                    }
+                    return Ok(());
                 }
-                return Ok(());
-            }
-        };
+            };
         let content = page_file(page, &body, self.now);
         let expected = match &last {
             Some(last) if !self.missing.contains(&page.path) => Some(last.content.as_str()),
@@ -314,7 +319,11 @@ impl<'a> Update<'a> {
         let existing = self.folder.read(LOG)?;
         let base = existing.clone().filter(|e| is_owned(e)).unwrap_or_else(empty_log);
         let entries: String = self.entries.iter().map(|e| log_entry(self.now, e)).collect();
-        self.folder.write(LOG, &format!("{}\n{entries}", base.trim_end_matches('\n')), existing.as_deref())?;
+        self.folder.write(
+            LOG,
+            &format!("{}\n{entries}", base.trim_end_matches('\n')),
+            existing.as_deref(),
+        )?;
         Ok(())
     }
 
