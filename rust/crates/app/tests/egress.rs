@@ -81,9 +81,32 @@ fn the_calendar_adapter_does_not_follow_redirects() {
     assert!(calendar.contains("redirect::Policy::none()"));
 }
 
+/// Calls a Connector: through a binding named like one, through any binding where the `Connector` trait is in scope,
+/// or through the trait's method as a path.
+fn calls_a_connector(source: &str) -> bool {
+    let named = Regex::new(r"connector\w*(\(\))?\s*\.\s*call\s*\(").unwrap();
+    let in_scope = Regex::new(r"\bConnector\b").unwrap();
+    let method = Regex::new(r"\.\s*call\s*\(").unwrap();
+    let path = Regex::new(r"Connector\s*>?\s*::\s*call\b").unwrap();
+    named.is_match(source) || path.is_match(source) || (in_scope.is_match(source) && method.is_match(source))
+}
+
+#[test]
+fn a_call_to_a_connector_from_any_other_place_breaks_that_rule_also_through_another_name_or_the_method_as_a_path()
+ {
+    let direct = "target.connector.call(tool, &call.arguments)";
+    let renamed =
+        "use pa_application::port::outbound::Connector;\nlet gmail = &connectors[0];\ngmail.call(tool, args)";
+    let path = "connectors.iter().map(|c| Connector::call(c.as_ref(), tool, args))";
+    let reference = "let send = <dyn Connector>::call;";
+    for violator in [direct, renamed, path, reference] {
+        assert!(calls_a_connector(violator), "{violator}");
+    }
+    assert!(!calls_a_connector("use pa_domain::connector::ConnectorTool;\nclient.call(request)"));
+}
+
 #[test]
 fn only_the_outbound_port_calls_a_connector_which_is_how_every_call_gets_its_approval_and_disclosure() {
-    let call = Regex::new(r"connector\w*(\(\))?\s*\.\s*call\s*\(").unwrap();
     let root = workspace();
     let allowed = [
         root.join("crates/application/src/service/outbound.rs"),
@@ -93,11 +116,24 @@ fn only_the_outbound_port_calls_a_connector_which_is_how_every_call_gets_its_app
     let found: Vec<String> = all_sources()
         .into_iter()
         .filter(|file| !allowed.iter().any(|path| file.starts_with(path)))
-        .filter(|file| call.is_match(&std::fs::read_to_string(file).unwrap()))
+        .filter(|file| calls_a_connector(&std::fs::read_to_string(file).unwrap()))
         .map(|file| file.strip_prefix(&root).unwrap().display().to_string())
         .collect();
     assert!(found.is_empty(), "{found:?}");
-    assert!(call.is_match("target.connector.call(tool, &call.arguments)"));
+}
+
+#[test]
+fn only_the_connector_adapters_and_the_wiring_name_them_so_the_application_reaches_a_connector_through_its_port()
+ {
+    let found = offenders(
+        &["outbound::connector", "GmailConnector", "ConnectorProcess"],
+        &[
+            "crates/adapters/src/outbound/connector",
+            "crates/adapters/src/outbound/connector.rs",
+            "crates/app/src/lib.rs",
+        ],
+    );
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
