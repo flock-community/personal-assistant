@@ -6,6 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
 use pa_adapters::outbound::calendar::{Fetch, HttpGet, IcsCalendar, occurrences, parse_ics};
 use pa_application::port::outbound::Calendar;
+use pa_application::testing::Logs;
 use pa_domain::calendar::CalendarEvent;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -173,6 +174,24 @@ async fn a_failed_read_keeps_the_last_events_and_is_not_tried_again_until_five_m
     calendar.upcoming(later + Duration::minutes(1), 7).await;
     assert_eq!(fetch.fetches(), 2);
     assert_eq!(first.len(), 6);
+}
+
+#[tokio::test]
+async fn a_read_logs_the_number_of_events_and_its_time_and_neither_names_the_address_nor_an_event() {
+    let fetch = Scripted::new(FIXTURE);
+    let calendar = IcsCalendar::new(ADDRESS, zone(), fetch.clone()).unwrap();
+    let (logs, _guard) = Logs::capture();
+
+    calendar.upcoming(now(), 7).await;
+    fetch.reachable.store(false, Ordering::SeqCst);
+    calendar.upcoming(now() + Duration::minutes(5), 7).await;
+
+    let lines = logs.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("calendar read events=10 took_ms="), "{}", lines[0]);
+    assert!(lines[1].starts_with("calendar read failed took_ms="), "{}", lines[1]);
+    assert!(lines[1].ends_with(" cause=unreachable kept=true"), "{}", lines[1]);
+    assert!(lines.iter().all(|line| !line.contains("secret-token") && !line.contains("Standup")));
 }
 
 #[tokio::test]

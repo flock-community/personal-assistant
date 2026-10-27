@@ -1,6 +1,8 @@
 //! In-memory fakes of the outbound ports. They keep the contracts the ports document, so the services can be
 //! tested through their own interfaces without SQLite or a model server.
 
+mod logs;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -27,6 +29,8 @@ use crate::port::outbound::{
     ThreadStore, ThreadSummaryStore, Transactions, WrittenPage,
 };
 use crate::service::Ports;
+
+pub use logs::Logs;
 
 #[derive(Default)]
 struct State {

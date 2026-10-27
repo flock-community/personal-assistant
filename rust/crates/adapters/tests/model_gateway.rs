@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use chrono::DateTime;
 use pa_adapters::outbound::model::{Engine, ModelServer, ModelServerGateway};
 use pa_application::port::outbound::{ModelError, ModelGateway};
+use pa_application::testing::Logs;
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
 use pa_domain::extraction::ExtractionPrompt;
@@ -135,6 +136,41 @@ async fn a_server_that_ignores_stream_and_answers_with_one_body_gives_one_piece(
 
     assert_eq!(result.unwrap().text, "stub reply");
     assert_eq!(pieces, ["stub reply"]);
+}
+
+#[tokio::test]
+async fn a_reply_logs_the_prompt_tokens_llama_server_processed_and_reused_and_its_prompt_time_and_no_text() {
+    let (mock, gateway) = llama().await;
+    Mock::given(path("/v1/chat/completions")).respond_with(whole("stub reply")).mount(&mock).await;
+    let (logs, _guard) = Logs::capture();
+
+    stream(&gateway).await.0.unwrap();
+
+    assert_eq!(
+        logs.lines(),
+        ["model prompt server=llama-server call=reply reused_tokens=3400 processed_tokens=12 prompt_ms=85.5"]
+    );
+}
+
+#[tokio::test]
+async fn a_streamed_reply_logs_the_prompt_tokens_of_its_last_events() {
+    let (mock, gateway) = llama().await;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(sse(&[
+            r#"{"choices":[{"delta":{"content":"Hel"}}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":40}}}"#,
+            "[DONE]",
+        ]))
+        .mount(&mock)
+        .await;
+    let (logs, _guard) = Logs::capture();
+
+    stream(&gateway).await.0.unwrap();
+
+    assert_eq!(
+        logs.lines(),
+        ["model prompt server=llama-server call=reply prompt_tokens=42 reused_tokens=40"]
+    );
 }
 
 #[tokio::test]
