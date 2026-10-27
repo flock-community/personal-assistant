@@ -33,6 +33,8 @@ pub struct Settings {
     pub place: Place,
     pub recall: RecallSettings,
     pub parts: ContextParts,
+    /// How many days ahead the calendar block reads (ADR 0023).
+    pub calendar_days: u32,
 }
 
 impl Default for Settings {
@@ -59,6 +61,7 @@ impl Default for Settings {
             place: Place::new("Mykonos", "Europe/Athens").expect("a known time zone"),
             recall: RecallSettings { limit: 50, min_score: 0.0, max_distance: 0.55, window_turns: 4 },
             parts: ContextParts::ALL,
+            calendar_days: 7,
         }
     }
 }

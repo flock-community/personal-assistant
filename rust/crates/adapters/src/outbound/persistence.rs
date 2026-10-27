@@ -1,10 +1,12 @@
 //! SQLite persistence for every store port: one file, one connection, the schema of the Flyway migrations, FTS5 for
 //! keyword Recall and sqlite-vec for vector Recall (ADR 0006, ADR 0016, ADR 0017).
 
+mod approvals;
 mod codec;
 mod facts;
 mod fts;
 mod migrations;
+mod pages;
 mod sessions;
 mod summaries;
 mod threads;

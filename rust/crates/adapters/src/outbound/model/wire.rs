@@ -1,16 +1,59 @@
 //! The OpenAI-compatible wire format the model servers speak.
 
 use pa_application::port::outbound::ModelError;
+use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::ModelServer;
 
+/// An assistant message that asks for a tool has no content, and a tool message answers one call by its id.
 #[derive(Serialize)]
 pub(super) struct ChatMessage<'a> {
     pub role: &'static str,
-    pub content: &'a str,
+    pub content: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<WireToolCall<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<&'a str>,
+}
+
+impl<'a> ChatMessage<'a> {
+    pub fn text(role: &'static str, content: &'a str) -> Self {
+        Self { role, content: Some(content), tool_calls: None, tool_call_id: None }
+    }
+
+    /// A Connector exchange is the call the model made and the tool message that answered it.
+    pub fn exchange(exchange: &'a ToolExchange) -> [Self; 2] {
+        let call = &exchange.call;
+        [
+            Self {
+                role: "assistant",
+                content: None,
+                tool_calls: Some(vec![WireToolCall {
+                    id: &call.id,
+                    kind: "function",
+                    function: WireFunction { name: &call.name, arguments: &call.arguments },
+                }]),
+                tool_call_id: None,
+            },
+            Self { role: "tool", content: Some(&exchange.result), tool_calls: None, tool_call_id: Some(&call.id) },
+        ]
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct WireToolCall<'a> {
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    function: WireFunction<'a>,
+}
+
+#[derive(Serialize)]
+struct WireFunction<'a> {
+    name: &'a str,
+    arguments: &'a str,
 }
 
 #[derive(Serialize)]
@@ -26,7 +69,7 @@ struct StreamOptions {
 #[derive(Serialize)]
 pub(super) struct ChatCompletionRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<&'a str>,
+    model: Option<String>,
     messages: Vec<ChatMessage<'a>>,
     chat_template_kwargs: ChatTemplateKwargs,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -36,18 +79,38 @@ pub(super) struct ChatCompletionRequest<'a> {
     // include_usage: the last event carries the token counts the meters show.
     #[serde(skip_serializing_if = "Option::is_none")]
     stream_options: Option<StreamOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<Value>>,
 }
 
 impl<'a> ChatCompletionRequest<'a> {
-    pub fn new(server: &'a ModelServer, messages: Vec<ChatMessage<'a>>, enable_thinking: bool) -> Self {
+    pub fn new(model: Option<String>, messages: Vec<ChatMessage<'a>>, enable_thinking: bool) -> Self {
         Self {
-            model: server.model.as_deref(),
+            model,
             messages,
             chat_template_kwargs: ChatTemplateKwargs { enable_thinking },
             response_format: None,
             stream: None,
             stream_options: None,
+            tools: None,
         }
+    }
+
+    pub fn with_tools(self, tools: &[ModelTool]) -> Self {
+        if tools.is_empty() {
+            return self;
+        }
+        let definitions = tools
+            .iter()
+            .map(|tool| {
+                let parameters: Value = serde_json::from_str(&tool.parameters_schema).unwrap_or_else(|_| json!({}));
+                json!({
+                    "type": "function",
+                    "function": { "name": tool.name, "description": tool.description, "parameters": parameters },
+                })
+            })
+            .collect();
+        Self { tools: Some(definitions), ..self }
     }
 
     pub fn streamed(self) -> Self {
@@ -123,6 +186,21 @@ impl ChatCompletionResponse {
     pub fn first_content(&self) -> Option<String> {
         self.choices.first().and_then(|c| c.message.as_ref()).and_then(|m| m.content.clone())
     }
+
+    /// The first call the model asked for, and how many more it asked for.
+    pub fn first_call(&self) -> Option<(ToolCall, usize)> {
+        let calls = self.choices.first()?.message.as_ref()?.tool_calls.as_ref()?;
+        let first = calls.first()?;
+        let arguments = first.function.arguments.clone().unwrap_or_default();
+        Some((
+            ToolCall {
+                id: first.id.clone().unwrap_or_else(|| "call_0".into()),
+                name: first.function.name.clone().unwrap_or_default(),
+                arguments: if arguments.trim().is_empty() { "{}".into() } else { arguments },
+            },
+            calls.len() - 1,
+        ))
+    }
 }
 
 #[derive(Deserialize)]
@@ -133,6 +211,7 @@ struct Choice {
 #[derive(Deserialize)]
 struct ResponseMessage {
     content: Option<String>,
+    tool_calls: Option<Vec<ToolCallDelta>>,
 }
 
 /// `usage` is the OpenAI field; `timings` is llama-server's own. Both report how much of the prompt the engine took
@@ -181,6 +260,68 @@ pub(super) struct ChunkChoice {
 #[derive(Deserialize)]
 pub(super) struct Delta {
     pub content: Option<String>,
+    pub tool_calls: Option<Vec<ToolCallDelta>>,
+}
+
+/// A fragment of a call the model writes: the calls of a reply are told apart by `index`, and the arguments arrive
+/// in pieces.
+#[derive(Deserialize)]
+pub(super) struct ToolCallDelta {
+    #[serde(default)]
+    pub index: usize,
+    pub id: Option<String>,
+    #[serde(default)]
+    pub function: FunctionDelta,
+}
+
+#[derive(Default, Deserialize)]
+pub(super) struct FunctionDelta {
+    pub name: Option<String>,
+    pub arguments: Option<String>,
+}
+
+/// The calls of one streamed reply, put together from their fragments. Only the first is kept.
+#[derive(Default)]
+pub(super) struct ToolCallFragments {
+    partials: std::collections::BTreeMap<usize, (Option<String>, String, String)>,
+}
+
+impl ToolCallFragments {
+    pub fn add(&mut self, delta: ToolCallDelta) {
+        let partial = self.partials.entry(delta.index).or_default();
+        if delta.id.is_some() {
+            partial.0 = delta.id;
+        }
+        partial.1.push_str(delta.function.name.as_deref().unwrap_or_default());
+        partial.2.push_str(delta.function.arguments.as_deref().unwrap_or_default());
+    }
+
+    /// The first call and how many more the model asked for.
+    pub fn first(self) -> Option<(ToolCall, usize)> {
+        let named: Vec<(usize, (Option<String>, String, String))> =
+            self.partials.into_iter().filter(|(_, p)| !p.1.is_empty()).collect();
+        let others = named.len().saturating_sub(1);
+        let (index, (id, name, arguments)) = named.into_iter().next()?;
+        Some((
+            ToolCall {
+                id: id.unwrap_or_else(|| format!("call_{index}")),
+                name,
+                arguments: if arguments.trim().is_empty() { "{}".into() } else { arguments },
+            },
+            others,
+        ))
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct ModelListResponse {
+    #[serde(default)]
+    pub data: Vec<ModelEntry>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ModelEntry {
+    pub id: String,
 }
 
 #[derive(Serialize)]

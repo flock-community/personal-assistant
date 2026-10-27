@@ -437,7 +437,7 @@ mod sessions {
             answers: vec![question.id],
             recalled: vec![FactId::mint(), FactId::mint()],
         };
-        db.store.append_reply(&id, &reply).unwrap();
+        db.store.append_reply(&id, &reply, &[]).unwrap();
         db.store
             .update(&id, &mut |s| {
                 s.thread_id = Some(thread.id);
@@ -465,7 +465,7 @@ mod sessions {
             answers: vec![],
             recalled: vec![],
         };
-        db.store.append_reply(&id, &reply).unwrap();
+        db.store.append_reply(&id, &reply, &[]).unwrap();
         db.store.chunk_extracted(reply.id).unwrap();
         db.store.chunk_extracted(reply.id).unwrap();
         assert_eq!(db.store.pending_extractions().unwrap()[0].chunks_done, 2);

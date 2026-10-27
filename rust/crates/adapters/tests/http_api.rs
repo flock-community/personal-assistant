@@ -21,9 +21,9 @@ fn api() -> Api {
     let fakes = Fakes::new();
     let streams = Arc::new(ReplyStreamHub::default());
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
-    let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4));
+    let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4)).unwrap();
     let router = http::routes(Router::builder())
-        .app_context(Inbound { sessions: services.sessions.clone(), streams: streams.clone() })
+        .app_context(Inbound::over(&services, streams.clone()))
         .build();
     Api { router, services, streams }
 }

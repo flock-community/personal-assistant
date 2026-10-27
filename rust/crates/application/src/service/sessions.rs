@@ -6,7 +6,7 @@ use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::opening_message;
 use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId};
 
-use super::{ConsolidationService, Ports, ReplyService};
+use super::{ConsolidationService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
     Consolidation, SendMessages, SendOutcome, SessionListItem, SessionView, Sessions,
 };
@@ -16,11 +16,17 @@ pub struct SessionService {
     ports: Ports,
     replies: Arc<ReplyService>,
     consolidation: ConsolidationService,
+    notebook: Arc<NotebookService>,
 }
 
 impl SessionService {
-    pub fn new(ports: Ports, replies: Arc<ReplyService>, consolidation: ConsolidationService) -> Self {
-        Self { ports, replies, consolidation }
+    pub fn new(
+        ports: Ports,
+        replies: Arc<ReplyService>,
+        consolidation: ConsolidationService,
+        notebook: Arc<NotebookService>,
+    ) -> Self {
+        Self { ports, replies, consolidation, notebook }
     }
 
     fn view(&self, session: Session) -> Result<SessionView, StoreError> {
@@ -40,7 +46,14 @@ impl SessionService {
                 }
             }
         }
-        Ok(SessionView { session, thread, recalled })
+        let mut disclosures: HashMap<MessageId, Vec<_>> = HashMap::new();
+        let replies: Vec<MessageId> = session.messages.iter().map(Message::id).collect();
+        for disclosure in self.ports.disclosures.all()?.into_iter().rev() {
+            if disclosure.session_id == session.id && replies.contains(&disclosure.reply_id) {
+                disclosures.entry(disclosure.reply_id).or_default().push(disclosure);
+            }
+        }
+        Ok(SessionView { session, thread, recalled, disclosures })
     }
 
     fn found(&self, id: &SessionId) -> Result<Session, StoreError> {
@@ -150,14 +163,12 @@ impl Sessions for SessionService {
         else {
             return Ok(None);
         };
+        self.ports.approvals.end_session_approvals(id)?;
         if was_open {
             self.consolidation.consolidate(&closed).await?;
+            self.notebook.update_in_background();
         }
         self.view(closed).map(Some)
-    }
-
-    async fn notebook(&self) -> Result<String, StoreError> {
-        Ok("# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n".into())
     }
 
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError> {
@@ -176,14 +187,19 @@ impl Sessions for SessionService {
                 states.insert(session.id.clone(), state);
             }
         }
+        let mut exchanges = HashMap::new();
+        for session in &all {
+            exchanges.extend(self.ports.sessions.exchanges(&session.id)?);
+        }
+        let disclosures = self.ports.disclosures.all()?;
         let pages = audit_export(&AuditRecords {
             sessions: &all,
             facts: &facts,
             threads: &threads,
             summaries: &summaries,
             session_states: &states,
-            disclosures: &[],
-            exchanges: &HashMap::new(),
+            disclosures: &disclosures,
+            exchanges: &exchanges,
         });
         tracing::debug!(
             pages = pages.len(),

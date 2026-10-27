@@ -3,8 +3,11 @@
 
 mod dto;
 
-use pa_application::port::inbound::SendOutcome;
-use pa_domain::model::SessionId;
+pub(crate) use dto::{approval_request, disclosure};
+use pa_application::port::inbound::{AnswerOutcome, SendOutcome};
+use pa_application::port::outbound::ModelSwitch;
+use pa_domain::connector::ApprovalChoice;
+use pa_domain::model::{ApprovalId, DisclosureId, SessionId};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
@@ -15,7 +18,7 @@ use topcoat::router::response::Response;
 use topcoat::router::{RouterBuilder, StatusCode, path_param, route};
 
 use super::Inbound;
-use dto::{OpenSessionRequest, SendMessagesDto};
+use dto::{ApprovalAnswerDto, ModelChoiceDto, OpenSessionRequest, SendMessagesDto};
 
 mod params {
     topcoat::router::path_param!(pub id);
@@ -32,6 +35,14 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(get_notebook)
         .route(get_audit)
         .route(reply_stream)
+        .route(list_models)
+        .route(switch_model)
+        .route(answer_approval)
+        .route(pending_approvals)
+        .route(standing_approvals)
+        .route(revoke_standing_approval)
+        .route(list_disclosures)
+        .route(erase_disclosure)
 }
 
 type JsonResponse = (StatusCode, Json<Value>);
@@ -104,7 +115,7 @@ async fn close_session(cx: &Cx) -> Result<JsonResponse> {
 
 #[route(GET "/notebook")]
 async fn get_notebook(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(json!({ "markdown": inbound(cx).sessions.notebook().await? })))
+    Ok(ok(json!({ "markdown": inbound(cx).notebook.read().await? })))
 }
 
 #[route(GET "/audit")]
@@ -150,4 +161,105 @@ async fn reply_stream(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
 
 fn frame(event: &super::stream::ReplyEvent) -> Frame {
     Frame::text(serde_json::to_string(event).expect("a reply event serialises"))
+}
+
+fn uuid_param(cx: &Cx) -> Option<uuid::Uuid> {
+    path_param::<params::Id>(cx).parse().ok()
+}
+
+fn models_unavailable() -> JsonResponse {
+    problem(StatusCode::SERVICE_UNAVAILABLE, "models-unavailable", Some("The model server did not answer".into()))
+}
+
+/// The chat models the model server serves, and the one the assistant uses now (ADR 0024).
+#[route(GET "/models")]
+async fn list_models(cx: &Cx) -> Result<JsonResponse> {
+    Ok(match inbound(cx).models.list().await {
+        Ok(models) => ok(dto::model_list(&models)),
+        Err(_) => models_unavailable(),
+    })
+}
+
+#[route(PUT "/models/current")]
+async fn switch_model(cx: &Cx, Json(body): Json<ModelChoiceDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).models.switch(&body.name).await {
+        Ok(ModelSwitch::Switched(models)) => ok(dto::model_list(&models)),
+        Ok(ModelSwitch::NotServed(_)) => problem(
+            StatusCode::BAD_REQUEST,
+            "model-not-served",
+            Some(format!("The model server serves no model named {}", body.name)),
+        ),
+        Ok(ModelSwitch::Fixed) => problem(
+            StatusCode::CONFLICT,
+            "model-fixed",
+            Some("The model server serves only the model it started with".into()),
+        ),
+        Err(_) => models_unavailable(),
+    })
+}
+
+/// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.
+#[route(POST "/approvals/{id}/answer")]
+async fn answer_approval(cx: &Cx, Json(body): Json<ApprovalAnswerDto>) -> Result<JsonResponse> {
+    let not_found = || problem(StatusCode::NOT_FOUND, "approval-not-found", None);
+    let Some(id) = uuid_param(cx).map(ApprovalId) else { return Ok(not_found()) };
+    let Some(choice) = ApprovalChoice::parse(&body.choice) else {
+        return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("choice".into())));
+    };
+    Ok(match inbound(cx).approvals.answer(id, choice, body.reason).await? {
+        AnswerOutcome::Unknown => not_found(),
+        AnswerOutcome::NotOffered => problem(
+            StatusCode::BAD_REQUEST,
+            "approval-choice-not-offered",
+            Some(format!("The tool does not offer {}", choice.name())),
+        ),
+        AnswerOutcome::Recorded(approval) => ok(dto::approval_decision(&approval)),
+        AnswerOutcome::Conflict(approval) => (StatusCode::CONFLICT, Json(dto::approval_decision(&approval))),
+    })
+}
+
+/// Requests waiting for an answer, oldest first, for a device that missed the APPROVAL_NEEDED event.
+#[route(GET "/approvals/pending")]
+async fn pending_approvals(cx: &Cx) -> Result<JsonResponse> {
+    let pending = inbound(cx).approvals.pending().await?;
+    Ok(ok(Value::Array(pending.iter().map(approval_request).collect())))
+}
+
+#[route(GET "/approvals/standing")]
+async fn standing_approvals(cx: &Cx) -> Result<JsonResponse> {
+    let standing = inbound(cx).approvals.standing_always().await?;
+    Ok(ok(Value::Array(standing.iter().map(dto::standing_approval).collect())))
+}
+
+/// A revoke applies to the next call.
+#[route(DELETE "/approvals/standing/{id}")]
+async fn revoke_standing_approval(cx: &Cx) -> Result<JsonResponse> {
+    let revoked = match uuid_param(cx) {
+        Some(id) => inbound(cx).approvals.revoke(ApprovalId(id)).await?,
+        None => None,
+    };
+    Ok(match revoked {
+        Some(standing) => ok(dto::standing_approval(&standing)),
+        None => problem(StatusCode::NOT_FOUND, "approval-not-found", None),
+    })
+}
+
+/// Every Disclosure, newest first.
+#[route(GET "/disclosures")]
+async fn list_disclosures(cx: &Cx) -> Result<JsonResponse> {
+    let disclosures = inbound(cx).approvals.disclosures().await?;
+    Ok(ok(Value::Array(disclosures.iter().map(disclosure).collect())))
+}
+
+/// Erasing a Fact does not reach a Disclosure: the Connector still holds what it received.
+#[route(DELETE "/disclosures/{id}")]
+async fn erase_disclosure(cx: &Cx) -> Result<JsonResponse> {
+    let erased = match uuid_param(cx) {
+        Some(id) => inbound(cx).approvals.erase_disclosure(DisclosureId(id)).await?,
+        None => None,
+    };
+    Ok(match erased {
+        Some(erased) => ok(disclosure(&erased)),
+        None => problem(StatusCode::NOT_FOUND, "disclosure-not-found", None),
+    })
 }

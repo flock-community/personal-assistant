@@ -1,9 +1,12 @@
+use std::collections::HashMap;
+
 use pa_application::port::outbound::{
     ListedSession, PendingExtraction, SessionRepository, SessionStateStore, StoreError,
 };
 use pa_domain::context::SessionState;
+use pa_domain::connector::{ToolCall, ToolExchange};
 use pa_domain::model::{
-    AssistantMessage, ClientGroupRef, FactId, Message, MessageId, Session, SessionId, UserMessage,
+    AssistantMessage, ClientGroupRef, ConnectorExchange, FactId, Message, MessageId, Session, SessionId, UserMessage,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -178,13 +181,83 @@ impl SessionRepository for SqliteStore {
         self.atomic(|c| append(c, id, messages))
     }
 
-    fn append_reply(&self, id: &SessionId, reply: &AssistantMessage) -> Result<(), StoreError> {
+    fn append_reply(
+        &self,
+        id: &SessionId,
+        reply: &AssistantMessage,
+        exchanges: &[ToolExchange],
+    ) -> Result<(), StoreError> {
         self.atomic(|c| {
-            if !append(c, id, &[Message::Assistant(reply.clone())])?.is_empty() {
-                c.execute("INSERT INTO pending_extractions (reply_id) VALUES (?1)", [Id(reply.id.0)])?;
+            if append(c, id, &[Message::Assistant(reply.clone())])?.is_empty() {
+                return Ok(());
             }
+            for (position, exchange) in exchanges.iter().enumerate() {
+                c.execute(
+                    "INSERT INTO connector_exchanges (id, session_id, reply_id, position, call_id, model_tool, arguments, result, connector_content, authored_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![
+                        Id(uuid::Uuid::new_v4()),
+                        id.0,
+                        Id(reply.id.0),
+                        position as i64,
+                        exchange.call.id,
+                        exchange.call.name,
+                        exchange.call.arguments,
+                        exchange.result,
+                        exchange.connector_content,
+                        encode_instant(reply.authored_at),
+                    ],
+                )?;
+            }
+            c.execute("INSERT INTO pending_extractions (reply_id) VALUES (?1)", [Id(reply.id.0)])?;
             Ok(())
         })
+    }
+
+    fn exchanges(&self, id: &SessionId) -> Result<HashMap<MessageId, Vec<ConnectorExchange>>, StoreError> {
+        self.with(|c| {
+            let rows: Vec<(MessageId, ConnectorExchange)> = c
+                .prepare(
+                    "SELECT reply_id, id, authored_at, call_id, model_tool, arguments, result, connector_content
+                     FROM connector_exchanges WHERE session_id = ?1 ORDER BY rowid",
+                )?
+                .query_map([&id.0], |r| {
+                    Ok((
+                        message_id(r.get(0)?),
+                        ConnectorExchange {
+                            id: message_id(r.get(1)?),
+                            authored_at: decode_instant(r.get(2)?),
+                            exchange: ToolExchange {
+                                call: ToolCall { id: r.get(3)?, name: r.get(4)?, arguments: r.get(5)? },
+                                result: r.get(6)?,
+                                connector_content: r.get::<_, i64>(7)? == 1,
+                            },
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut by_reply: HashMap<MessageId, Vec<ConnectorExchange>> = HashMap::new();
+            for (reply, exchange) in rows {
+                by_reply.entry(reply).or_default().push(exchange);
+            }
+            Ok(by_reply)
+        })
+    }
+
+    fn erase_exchange_content(
+        &self,
+        reply_id: MessageId,
+        model_tool: &str,
+        arguments: &str,
+    ) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0
+                 WHERE reply_id = ?1 AND model_tool = ?2 AND arguments = ?3",
+                params![Id(reply_id.0), model_tool, arguments],
+            )
+        })
+        .map(drop)
     }
 
     fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError> {

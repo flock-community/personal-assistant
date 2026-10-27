@@ -228,7 +228,7 @@ fn transcript(view: &SessionView) -> Vec<Entry> {
 /// The Notebook's Session log: a template over Facts (ADR 0008).
 #[page("/log")]
 async fn session_log(cx: &Cx) -> Result<impl View> {
-    let markdown = inbound(cx).sessions.notebook().await?;
+    let markdown = inbound(cx).notebook.read().await?;
     Ok(view! {
         <section>
             <pre class="markdown">(markdown)</pre>

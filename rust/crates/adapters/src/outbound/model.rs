@@ -4,18 +4,27 @@
 
 mod wire;
 
+use std::sync::RwLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use pa_application::port::outbound::{ModelError, ModelGateway, StreamedReply};
+use pa_application::port::outbound::{
+    ModelError, ModelGateway, ModelSwitch, ModelTurn, ServedModels, StreamedReply,
+};
+use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, TokenCounter};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
+use pa_domain::model::Message;
+use pa_domain::notebook::PagePrompt;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WARNING};
 use reqwest::{Client, Response};
 
-use wire::{ChatCompletionChunk, ChatCompletionResponse, ChatMessage, EmbeddingResponse, Timings, Usage};
+use wire::{
+    ChatCompletionChunk, ChatCompletionResponse, ChatMessage, EmbeddingResponse, ModelListResponse, Timings,
+    ToolCallFragments, Usage,
+};
 
 // Qwen3-Embedding embeds a query with a task instruction, and a Statement without one (ADR 0017).
 const RECALL_TASK: &str = "Given what the user says in a conversation, retrieve the statements about the user's life that are relevant to it";
@@ -47,6 +56,8 @@ pub struct ModelServerGateway {
     server: ModelServer,
     chat: Client,
     embeddings: Client,
+    /// ADR 0024: oMLX serves every model on disk, so a switch only changes the name the next request carries.
+    model: RwLock<Option<String>>,
 }
 
 impl ModelServerGateway {
@@ -66,7 +77,36 @@ impl ModelServerGateway {
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|_| ModelError::Failed("could not build the HTTP client".into()))?;
-        Ok(Self { server, chat, embeddings })
+        let model = RwLock::new(server.model.clone());
+        Ok(Self { server, chat, embeddings, model })
+    }
+
+    fn model(&self) -> Option<String> {
+        self.model.read().expect("model lock").clone()
+    }
+
+    fn request<'a>(&self, messages: Vec<ChatMessage<'a>>, thinking: bool) -> wire::ChatCompletionRequest<'a> {
+        wire::ChatCompletionRequest::new(self.model(), messages, thinking)
+    }
+
+    /// The ids of the models the server serves, in its order.
+    async fn model_ids(&self) -> Result<Vec<String>, ModelError> {
+        let response = self
+            .embeddings
+            .get(format!("{}/v1/models", self.server.base_url.trim_end_matches('/')))
+            .send()
+            .await
+            .map_err(|e| self.unreachable(&e))?;
+        if !response.status().is_success() {
+            return Err(ModelError::Failed(format!("{} replied {}", self.name(), response.status().as_u16())));
+        }
+        let list: ModelListResponse = response.json().await.map_err(|_| self.malformed())?;
+        Ok(list.data.into_iter().map(|m| m.id).collect())
+    }
+
+    async fn chat_models(&self) -> Result<Vec<String>, ModelError> {
+        let embedding = self.server.embedding_model.as_deref();
+        Ok(self.model_ids().await?.into_iter().filter(|id| Some(id.as_str()) != embedding).collect())
     }
 
     fn name(&self) -> &'static str {
@@ -187,12 +227,15 @@ fn authorization(api_key: Option<&str>) -> Result<HeaderMap, ModelError> {
 }
 
 fn conversation(context: &Context) -> Vec<ChatMessage<'_>> {
-    std::iter::once(ChatMessage { role: "system", content: &context.system })
-        .chain(context.messages.iter().map(|message| ChatMessage {
-            role: if message.as_user().is_some() { "user" } else { "assistant" },
-            content: message.text(),
-        }))
-        .collect()
+    let mut messages = vec![ChatMessage::text("system", &context.system)];
+    for message in &context.messages {
+        match message {
+            Message::User(m) => messages.push(ChatMessage::text("user", &m.text)),
+            Message::Assistant(m) => messages.push(ChatMessage::text("assistant", &m.text)),
+            Message::Exchange(m) => messages.extend(ChatMessage::exchange(&m.exchange)),
+        }
+    }
+    messages
 }
 
 #[async_trait]
@@ -202,12 +245,24 @@ impl ModelGateway for ModelServerGateway {
         context: &Context,
         on_delta: &(dyn for<'p> Fn(&'p str) + Send + Sync),
     ) -> Result<StreamedReply, ModelError> {
-        let body = wire::ChatCompletionRequest::new(
-            &self.server,
-            conversation(context),
-            self.server.enable_thinking,
-        )
-        .streamed();
+        match self.stream_turn(context, &[], &[], on_delta).await? {
+            ModelTurn::Reply(reply) => Ok(reply),
+            ModelTurn::ToolRequest { .. } => {
+                Err(ModelError::Failed(format!("{} asked for a tool that was not offered", self.name())))
+            }
+        }
+    }
+
+    async fn stream_turn(
+        &self,
+        context: &Context,
+        tools: &[ModelTool],
+        exchanges: &[ToolExchange],
+        on_delta: &(dyn for<'p> Fn(&'p str) + Send + Sync),
+    ) -> Result<ModelTurn, ModelError> {
+        let mut messages = conversation(context);
+        messages.extend(exchanges.iter().flat_map(ChatMessage::exchange));
+        let body = self.request(messages, self.server.enable_thinking).streamed().with_tools(tools);
         let response = self.post_chat(&body).await?;
         let event_stream = response
             .headers()
@@ -217,22 +272,26 @@ impl ModelGateway for ModelServerGateway {
         if !event_stream {
             // A server that ignores `stream` answers with one JSON body: one piece.
             let whole: ChatCompletionResponse = response.json().await.map_err(|_| self.malformed())?;
+            if let Some((call, ignored_calls)) = whole.first_call() {
+                return Ok(ModelTurn::ToolRequest { call, ignored_calls });
+            }
             let text = whole
                 .first_content()
                 .ok_or_else(|| ModelError::Failed(format!("{} replied without choices", self.name())))?;
             on_delta(&text);
             self.log_usage("reply", whole.usage.as_ref(), whole.timings.as_ref());
-            return Ok(StreamedReply {
+            return Ok(ModelTurn::Reply(StreamedReply {
                 text,
                 prompt_tokens: whole.usage.as_ref().and_then(|u| u.prompt_tokens),
                 completion_tokens: whole.usage.as_ref().and_then(|u| u.completion_tokens),
-            });
+            }));
         }
 
         let mut text = String::new();
         let mut usage: Option<Usage> = None;
         let mut timings: Option<Timings> = None;
         let mut finished = false;
+        let mut calls = ToolCallFragments::default();
         let mut buffer: Vec<u8> = Vec::new();
         let mut bytes = response.bytes_stream();
         let mut handle_line = |line: &[u8]| -> Result<(), ModelError> {
@@ -261,9 +320,14 @@ impl ModelGateway for ModelServerGateway {
                 if choice.finish_reason.is_some() {
                     finished = true;
                 }
-                if let Some(piece) = choice.delta.and_then(|d| d.content).filter(|p| !p.is_empty()) {
-                    text.push_str(&piece);
-                    on_delta(&piece);
+                if let Some(delta) = choice.delta {
+                    for fragment in delta.tool_calls.into_iter().flatten() {
+                        calls.add(fragment);
+                    }
+                    if let Some(piece) = delta.content.filter(|p| !p.is_empty()) {
+                        text.push_str(&piece);
+                        on_delta(&piece);
+                    }
                 }
             }
             Ok(())
@@ -285,29 +349,66 @@ impl ModelGateway for ModelServerGateway {
             )));
         }
         self.log_usage("reply", usage.as_ref(), timings.as_ref());
-        Ok(StreamedReply {
+        if let Some((call, ignored_calls)) = calls.first() {
+            return Ok(ModelTurn::ToolRequest { call, ignored_calls });
+        }
+        Ok(ModelTurn::Reply(StreamedReply {
             text,
             prompt_tokens: usage.as_ref().and_then(|u| u.prompt_tokens),
             completion_tokens: usage.as_ref().and_then(|u| u.completion_tokens),
-        })
+        }))
     }
 
     async fn extract(&self, prompt: &ExtractionPrompt) -> Result<ExtractionReply, ModelError> {
         let mut messages = conversation(&prompt.conversation);
-        messages.push(ChatMessage { role: "assistant", content: &prompt.reply });
-        messages.push(ChatMessage { role: "user", content: &prompt.instruction });
+        messages.push(ChatMessage::text("assistant", &prompt.reply));
+        messages.push(ChatMessage::text("user", &prompt.instruction));
         // Extraction is a copy task; thinking adds latency to every turn and no accuracy we measured.
-        let body = wire::ChatCompletionRequest::new(&self.server, messages, false).with_extraction_format();
+        let body = self.request(messages, false).with_extraction_format();
         let content = self.complete(&body, "extraction").await?;
         wire::parse_extraction(&content)
     }
 
     async fn summarize(&self, prompt: &ThreadSummaryPrompt) -> Result<String, ModelError> {
         let messages = vec![
-            ChatMessage { role: "system", content: &prompt.instruction },
-            ChatMessage { role: "user", content: &prompt.facts },
+            ChatMessage::text("system", &prompt.instruction),
+            ChatMessage::text("user", &prompt.facts),
         ];
-        self.complete(&wire::ChatCompletionRequest::new(&self.server, messages, false), "summary").await
+        self.complete(&self.request(messages, false), "summary").await
+    }
+
+    async fn write_page(&self, prompt: &PagePrompt) -> Result<String, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];
+        self.complete(&self.request(messages, false), "notebook page").await
+    }
+
+    async fn models(&self) -> Result<ServedModels, ModelError> {
+        match self.server.engine {
+            // The chat server lists only the model it started with; the embedding model is on the other server.
+            Engine::LlamaCpp => {
+                let ids = self.model_ids().await?;
+                Ok(ServedModels { current: ids.first().cloned(), available: ids })
+            }
+            Engine::Omlx => Ok(ServedModels { current: self.model(), available: self.chat_models().await? }),
+        }
+    }
+
+    async fn switch_model(&self, name: &str) -> Result<ModelSwitch, ModelError> {
+        if self.server.engine == Engine::LlamaCpp {
+            let served = self.models().await?;
+            return Ok(if served.current.as_deref() == Some(name) {
+                ModelSwitch::Switched(served)
+            } else {
+                ModelSwitch::Fixed
+            });
+        }
+        let available = self.chat_models().await?;
+        if !available.iter().any(|model| model == name) {
+            return Ok(ModelSwitch::NotServed(ServedModels { current: self.model(), available }));
+        }
+        *self.model.write().expect("model lock") = Some(name.to_string());
+        Ok(ModelSwitch::Switched(ServedModels { current: Some(name.to_string()), available }))
     }
 
     async fn embed_statements(&self, statements: &[String]) -> Result<Vec<Vec<f32>>, ModelError> {

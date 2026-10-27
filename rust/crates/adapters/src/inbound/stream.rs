@@ -2,8 +2,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use pa_application::port::outbound::{ReplyStats, ReplyStreams};
+use pa_domain::connector::PendingApproval;
 use pa_domain::model::{AssistantMessage, MessageId, SessionId};
 use serde::Serialize;
+use serde_json::Value;
 use tokio::sync::broadcast;
 
 /// About a minute of tokens at the speed the desktop writes. A client that falls further behind is dropped; it
@@ -21,6 +23,8 @@ pub enum ReplyEventKind {
     Done,
     /// The reply failed before it was stored: what was streamed of it is void.
     Failed,
+    /// The model asked for a call that leaves the machine and the turn ended without a reply (ADR 0020).
+    ApprovalNeeded,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -41,6 +45,9 @@ pub struct ReplyEvent {
     pub answers: Vec<String>,
     pub text: String,
     pub stats: ReplyStatsDto,
+    /// The request to show in full, with APPROVAL_NEEDED.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Value>,
 }
 
 impl ReplyEvent {
@@ -62,6 +69,7 @@ impl ReplyEvent {
                 window: stats.window,
                 tokens_per_second: stats.tokens_per_second,
             },
+            approval: None,
         }
     }
 }
@@ -124,6 +132,17 @@ impl ReplyStreams for ReplyStreamHub {
                 &reply.text,
                 stats,
             ));
+        });
+    }
+
+    fn approval_needed(&self, session_id: &SessionId, answers: &[MessageId], approval: &PendingApproval) {
+        self.with(session_id, |stream| {
+            stream.in_flight = None;
+            let event = ReplyEvent {
+                approval: Some(super::http::approval_request(approval)),
+                ..ReplyEvent::new(ReplyEventKind::ApprovalNeeded, session_id, answers, "", ReplyStats::default())
+            };
+            let _ = stream.sender.send(event);
         });
     }
 

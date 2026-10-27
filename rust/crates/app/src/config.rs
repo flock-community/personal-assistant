@@ -308,6 +308,7 @@ impl Config {
                 session_state: c.parts.session_state,
                 thread_summaries: c.parts.thread_summaries,
             },
+            calendar_days: 7,
         })
     }
 }

@@ -5,9 +5,12 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use pa_domain::audit::AuditPage;
-use pa_domain::model::{ClientGroupRef, Fact, FactId, MessageId, Session, SessionId, UserMessage};
+use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
+use pa_domain::model::{
+    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, Session, SessionId, UserMessage,
+};
 
-use crate::port::outbound::StoreError;
+use crate::port::outbound::{ModelError, ModelSwitch, ServedModels, StoreError};
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
 /// for the batch; a client group ref maps every batch with that ref to one Session (ADR 0011).
@@ -36,6 +39,8 @@ pub struct SessionView {
     pub thread: Option<String>,
     /// The Facts the replies recalled. An erased Fact is absent.
     pub recalled: HashMap<FactId, Fact>,
+    /// The calls that left the machine for each reply (ADR 0020), shown under it.
+    pub disclosures: HashMap<MessageId, Vec<Disclosure>>,
 }
 
 /// A Session as the session list shows it.
@@ -64,9 +69,6 @@ pub trait Sessions: Send + Sync {
     /// Only the user closes a Session (ADR 0011). Closing twice keeps the first close time and consolidates once.
     async fn close(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError>;
 
-    /// The Notebook's Session log page, as Markdown.
-    async fn notebook(&self) -> Result<String, StoreError>;
-
     /// The Audit Export: every Session, Thread and Subject as linked pages.
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError>;
 }
@@ -84,4 +86,59 @@ pub trait Consolidation: Send + Sync {
 
     /// Writes the pending summaries and returns when they are written.
     async fn write_pending_summaries(&self);
+}
+
+/// The answer to a request for an Approval.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnswerOutcome {
+    Unknown,
+    NotOffered,
+    /// Recorded: this answer is the one that counts.
+    Recorded(PendingApproval),
+    /// The request was answered or withdrawn before: the request holds what was recorded.
+    Conflict(PendingApproval),
+}
+
+/// What the user does with Approvals in the client (ADR 0020).
+#[async_trait]
+pub trait Approvals: Send + Sync {
+    /// Only the first answer counts. An answer continues the turn the request ended.
+    async fn answer(
+        &self,
+        id: ApprovalId,
+        choice: ApprovalChoice,
+        reason: Option<String>,
+    ) -> Result<AnswerOutcome, StoreError>;
+
+    /// The requests waiting for an answer, oldest first.
+    async fn pending(&self) -> Result<Vec<PendingApproval>, StoreError>;
+
+    async fn standing_always(&self) -> Result<Vec<StandingApproval>, StoreError>;
+
+    /// A revoke applies to the next call.
+    async fn revoke(&self, id: ApprovalId) -> Result<Option<StandingApproval>, StoreError>;
+
+    /// Every Disclosure, newest first.
+    async fn disclosures(&self) -> Result<Vec<Disclosure>, StoreError>;
+
+    /// The user erases a Disclosure, with what its request and the stored result still hold of what was sent.
+    async fn erase_disclosure(&self, id: DisclosureId) -> Result<Option<Disclosure>, StoreError>;
+}
+
+/// The model switcher (ADR 0024).
+#[async_trait]
+pub trait Models: Send + Sync {
+    async fn list(&self) -> Result<ServedModels, ModelError>;
+
+    async fn switch(&self, name: &str) -> Result<ModelSwitch, ModelError>;
+}
+
+/// The Notebook (ADR 0025).
+#[async_trait]
+pub trait Notebook: Send + Sync {
+    /// The pages as one Markdown page for reading outside Obsidian, links shown as page names.
+    async fn read(&self) -> Result<String, StoreError>;
+
+    /// Reads Page edits back and writes every page whose sources changed; returns when it is done.
+    async fn update(&self);
 }

@@ -9,7 +9,7 @@ use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::inbound::Consolidation;
-use pa_application::port::outbound::SystemClock;
+use pa_application::port::outbound::{NoCalendar, SystemClock};
 use pa_application::service::{Ports, Services};
 use topcoat::router::{OriginPolicy, Router};
 
@@ -32,15 +32,21 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
         facts: Arc::new(store.clone()),
         threads: Arc::new(store.clone()),
         summaries: Arc::new(store.clone()),
-        transactions: Arc::new(store),
+        transactions: Arc::new(store.clone()),
+        approvals: Arc::new(store.clone()),
+        disclosures: Arc::new(store.clone()),
+        pages: Arc::new(store),
         model: Arc::new(model),
         streams: streams.clone(),
         clock: Arc::new(SystemClock),
+        calendar: Arc::new(NoCalendar),
+        connectors: Vec::new(),
+        notebook: None,
     };
-    let services = Arc::new(Services::new(ports, config.settings()?, Arc::new(EstimatedTokenCounter)));
+    let services = Arc::new(Services::new(ports, config.settings()?, Arc::new(EstimatedTokenCounter))?);
     let builder = Router::builder()
         .origin_policy(OriginPolicy::new().trust_origins(config.server.trusted_origins.clone()))
-        .app_context(Inbound { sessions: services.sessions.clone(), streams });
+        .app_context(Inbound::over(&services, streams));
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services })
 }

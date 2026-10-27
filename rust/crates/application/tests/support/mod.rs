@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView, Sessions};
-use pa_application::service::{ConsolidationService, EraseService, ReplyService, Services, SessionService};
+use pa_application::service::{
+    ApprovalService, ConsolidationService, EraseService, ModelService, NotebookService, ReplyService, Services,
+    SessionService,
+};
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
 use pa_domain::context::TokenCounter;
@@ -25,6 +28,9 @@ pub struct App {
     pub sessions: Arc<SessionService>,
     pub consolidation: ConsolidationService,
     pub erase: Arc<EraseService>,
+    pub approvals: Arc<ApprovalService>,
+    pub notebook: Arc<NotebookService>,
+    pub models: Arc<ModelService>,
     clock: std::sync::Mutex<DateTime<Utc>>,
 }
 
@@ -37,25 +43,23 @@ impl App {
         Self::on(Fakes::new(), settings)
     }
 
-    /// A new App over the same stores and model, as after a restart.
+    /// A new App over the same stores, model and Connectors, as after a restart.
     pub fn restarted(&self) -> Self {
-        let fakes = Fakes {
-            store: self.fakes.store.clone(),
-            model: self.fakes.model.clone(),
-            streams: self.fakes.streams.clone(),
-        };
-        Self::on(fakes, settings())
+        Self::on(self.fakes.clone(), settings())
     }
 
-    fn on(fakes: Fakes, settings: Settings) -> Self {
+    pub fn on(fakes: Fakes, settings: Settings) -> Self {
         let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
-        let services = Services::new(fakes.ports(), settings, tokens);
+        let services = Services::new(fakes.ports(), settings, tokens).expect("valid Connectors");
         Self {
             fakes,
             replies: services.replies,
             sessions: services.sessions,
             consolidation: services.consolidation,
             erase: services.erase,
+            approvals: services.approvals,
+            notebook: services.notebook,
+            models: services.models,
             clock: std::sync::Mutex::new("2026-09-20T08:00:00Z".parse().unwrap()),
         }
     }
@@ -64,7 +68,7 @@ impl App {
     pub fn message(&self, text: &str) -> UserMessage {
         let mut clock = self.clock.lock().unwrap();
         *clock += Duration::minutes(1);
-        UserMessage { id: MessageId::mint(), authored_at: *clock, text: text.into(), braindump: false }
+        UserMessage::new(MessageId::mint(), *clock, text)
     }
 
     pub async fn send_messages(

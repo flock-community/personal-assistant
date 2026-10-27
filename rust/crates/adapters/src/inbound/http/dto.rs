@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::port::inbound::{SendMessages, SessionListItem, SessionView};
+use pa_application::port::outbound::ServedModels;
+use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::model::{ClientGroupRef, Message, MessageId, SessionId, UserMessage};
 use regex::Regex;
 use serde::Deserialize;
@@ -122,4 +124,66 @@ pub(super) fn session_summary(listed: &SessionListItem) -> Value {
         "thread": listed.thread,
         "title": listed.title,
     })
+}
+
+#[derive(Deserialize)]
+pub(super) struct ApprovalAnswerDto {
+    pub choice: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ModelChoiceDto {
+    pub name: String,
+}
+
+/// What the user is asked to approve: the exact arguments the Connector receives, keys sorted, to be shown in full.
+pub(crate) fn approval_request(approval: &PendingApproval) -> Value {
+    json!({
+        "approvalId": approval.id.to_string(),
+        "sessionId": approval.session_id.0,
+        "connector": approval.connector,
+        "tool": approval.tool,
+        "kind": approval.kind.name(),
+        "arguments": approval.call.arguments,
+        "offered": ApprovalChoice::ALL.iter().filter(|c| approval.offered.contains(c)).map(|c| c.name()).collect::<Vec<_>>(),
+        "requestedAt": instant(approval.requested_at),
+    })
+}
+
+/// The recorded answer. `choice` is absent for a withdrawn request.
+pub(super) fn approval_decision(approval: &PendingApproval) -> Value {
+    json!({
+        "approvalId": approval.id.to_string(),
+        "status": approval.status.name(),
+        "choice": approval.choice.map(ApprovalChoice::name),
+        "reason": approval.reason,
+    })
+}
+
+pub(super) fn standing_approval(standing: &StandingApproval) -> Value {
+    json!({
+        "standingId": standing.id.to_string(),
+        "connector": standing.connector,
+        "tool": standing.tool,
+        "grantedAt": instant(standing.granted_at),
+    })
+}
+
+pub(crate) fn disclosure(disclosure: &Disclosure) -> Value {
+    json!({
+        "disclosureId": disclosure.id.to_string(),
+        "sessionId": disclosure.session_id.0,
+        "replyId": disclosure.reply_id.to_string(),
+        "connector": disclosure.connector,
+        "tool": disclosure.tool,
+        "arguments": disclosure.arguments,
+        "approvalId": disclosure.approval_id.to_string(),
+        "choice": disclosure.choice.name(),
+        "disclosedAt": instant(disclosure.disclosed_at),
+    })
+}
+
+pub(super) fn model_list(models: &ServedModels) -> Value {
+    json!({ "current": models.current, "available": models.available })
 }
