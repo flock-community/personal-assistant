@@ -673,7 +673,7 @@ mod migrations {
     }
 
     #[test]
-    fn v3_moves_each_sessions_intent_into_session_states() {
+    fn v3_moves_each_sessions_intent_into_session_states_and_counts_no_chunks_of_a_pending_extraction_yet() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("old.db");
         let raw = Connection::open(&path).unwrap();
@@ -682,7 +682,10 @@ mod migrations {
         raw.execute_batch(
             "CREATE TABLE flyway_schema_history (installed_rank INTEGER, version TEXT, description TEXT, success INTEGER);
              INSERT INTO flyway_schema_history VALUES (1, '1', 'initial schema', 1), (2, '2', 'thread summaries', 1);
-             INSERT INTO sessions (id, opened_at, intent) VALUES ('s1', 0, 'Plan the move');",
+             INSERT INTO sessions (id, opened_at, intent) VALUES ('s1', 0, 'Plan the move'), ('s2', 0, NULL);
+             INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled)
+                 VALUES ('00000000-0000-4000-8000-000000000001', 's1', 'ASSISTANT', 0, 'Go on.', '', '');
+             INSERT INTO pending_extractions (reply_id) VALUES ('00000000-0000-4000-8000-000000000001');",
         )
         .unwrap();
         drop(raw);
@@ -691,5 +694,21 @@ mod migrations {
         let state = SessionStateStore::find(&store, &SessionId("s1".into())).unwrap().unwrap();
         assert_eq!(state.intent.as_deref(), Some("Plan the move"));
         assert!(state.constraints.is_empty());
+        assert_eq!(SessionStateStore::find(&store, &SessionId("s2".into())).unwrap(), None);
+        let pending = store.pending_extractions().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            (pending[0].reply_id.to_string(), pending[0].chunks_done),
+            ("00000000-0000-4000-8000-000000000001".to_string(), 0)
+        );
+        let raw = Connection::open(&path).unwrap();
+        let columns: Vec<String> = raw
+            .prepare("SELECT name FROM pragma_table_info('sessions')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(!columns.contains(&"intent".to_string()), "{columns:?}");
     }
 }
