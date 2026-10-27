@@ -2,7 +2,7 @@
 //! timings and never what the user or a Connector wrote.
 
 use std::fmt::{Debug, Write as _};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use tracing::field::{Field, Visit};
 use tracing::subscriber::DefaultGuard;
@@ -19,6 +19,7 @@ pub struct Logs {
 
 impl Logs {
     pub fn capture() -> (Self, DefaultGuard) {
+        install_global_subscriber();
         let logs = Self::default();
         let subscriber = tracing_subscriber::registry().with(Recorder(logs.clone()));
         (logs, tracing::subscriber::set_default(subscriber))
@@ -35,6 +36,15 @@ impl Logs {
             .filter(|line| line == message || line.starts_with(&format!("{message} ")))
             .collect()
     }
+}
+
+/// Without a global subscriber, a callsite first reached on a thread with no capture caches `Interest::never` and
+/// stays silent in the capturing test that races it.
+fn install_global_subscriber() {
+    static GLOBAL: Once = Once::new();
+    GLOBAL.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+    });
 }
 
 struct Recorder(Logs);
