@@ -401,7 +401,7 @@ impl App {
 
     fn reply(&mut self, event: ReplyEvent, fx: &mut Vec<Effect>) {
         let Some(id) = self.session_id().filter(|id| *id == event.session_id) else { return };
-        if event.kind != ReplyKind::Failed {
+        if !matches!(event.kind, ReplyKind::Failed | ReplyKind::ApprovalNeeded) {
             self.stats = Some(event.stats);
         }
         let failed_ours = event.kind == ReplyKind::Failed && self.draft.is_some();
@@ -411,6 +411,11 @@ impl App {
             ReplyKind::Failed if failed_ours || self.waiting_since.is_some() => {
                 self.waiting_since = None;
                 self.error("The reply failed before it was stored.".into());
+            }
+            // The TUI has no Approval card: the PWA shows the request in full, and the reply streams here once answered.
+            ReplyKind::ApprovalNeeded => {
+                self.waiting_since = None;
+                self.error("The assistant asks for an Approval to use a Connector. Answer it in the app; the reply follows here.".into());
             }
             _ => {}
         }
@@ -888,6 +893,18 @@ mod tests {
         app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
         assert!(app.draft.is_none());
         assert_eq!(last_text(&app), "The reply failed before it was stored.");
+        assert_eq!(app.status().0, Status::Idle);
+    }
+
+    #[test]
+    fn a_reply_that_waits_for_an_approval_says_where_to_answer_it() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let ids = vec![sent_id(&type_line(&mut app, "find the invoice"))];
+        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "Let me"));
+        app.handle(reply(ReplyKind::ApprovalNeeded, "s-1", &ids, ""));
+        assert!(app.draft.is_none());
+        assert!(last_text(&app).starts_with("The assistant asks for an Approval"));
         assert_eq!(app.status().0, Status::Idle);
     }
 
