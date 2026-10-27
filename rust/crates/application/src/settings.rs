@@ -38,7 +38,7 @@ pub struct Settings {
 }
 
 impl Default for Settings {
-    /// The values the Kotlin backend ships in its application.yml.
+    /// The values the Kotlin backend shipped in its application.yml.
     fn default() -> Self {
         Settings {
             budget: Budget {

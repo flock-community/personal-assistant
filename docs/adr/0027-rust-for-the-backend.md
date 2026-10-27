@@ -21,8 +21,7 @@ Supersedes ADR 0004.
 
 We write the backend in Rust. It is the Cargo workspace in `rust/`: a domain crate without IO, an application crate
 that owns the ports, an adapter crate, a server-rendered web crate, the `personal-assistant` binary, the
-`connector-gmail` program and the evaluation harness. The Kotlin backend in `server/` is removed once nothing depends
-on it.
+`connector-gmail` program and the evaluation harness. We remove the Kotlin backend in `server/`.
 
 ## Why
 
