@@ -218,7 +218,7 @@ export function closeSession(store: Store, sessionId: string): GetSessionResult 
   return getSession(store, sessionId);
 }
 
-/** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0023). */
+/** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0024). */
 export function switchModel(store: Store, body: ModelChoice): SwitchModelResult {
   if (!store.models.available.includes(body.name)) return { status: 400, body: problem("model-not-served") };
   store.models = { ...store.models, current: body.name };

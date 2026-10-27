@@ -29,10 +29,10 @@ interface ModelGateway {
     /** Embeds the text Recall searches with (ADR 0017). */
     fun embedQuery(query: String): FloatArray
 
-    /** The chat models the model server serves, and the one the calls above use (ADR 0023). Throws [ModelsUnavailable]. */
+    /** The chat models the model server serves, and the one the calls above use (ADR 0024). Throws [ModelsUnavailable]. */
     fun models(): ServedModels
 
-    /** Makes the calls above use [name], from the next call on and until the backend restarts (ADR 0023). Throws [ModelsUnavailable]. */
+    /** Makes the calls above use [name], from the next call on and until the backend restarts (ADR 0024). Throws [ModelsUnavailable]. */
     fun switchModel(name: String): ModelSwitch
 }
 

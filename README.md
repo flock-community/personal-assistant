@@ -50,7 +50,7 @@ Weights live in `~/models`, shared across projects rather than per-repo — over
 
 The question `make serve` asks is about what to *download*: it lists what is already on disk alongside what can be fetched, asks once, and remembers the answer in `.model`. `make forget-model` clears it, `make models` shows the same list without serving, and `make help` lists the rest.
 
-On the Mac, oMLX serves **every** model in that directory and the backend names the one in `.model` per request. The Model control in the Sessions panel lists them and switches the model the backend names, until the backend restarts ([ADR-0023](docs/adr/0023-the-user-switches-the-chat-model-among-the-models-the-model-server-serves.md)).
+On the Mac, oMLX serves **every** model in that directory and the backend names the one in `.model` per request. The Model control in the Sessions panel lists them and switches the model the backend names, until the backend restarts ([ADR-0024](docs/adr/0024-the-user-switches-the-chat-model-among-the-models-the-model-server-serves.md)).
 
 On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pacman` and `pipx`. It then builds `llama-server` from a pinned llama.cpp release tag into `vendor/`. `llama-server` serves only the model in `.model`.
 

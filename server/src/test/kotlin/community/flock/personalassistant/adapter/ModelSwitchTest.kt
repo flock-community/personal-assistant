@@ -24,7 +24,7 @@ import java.net.http.HttpResponse
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 
-// ADR 0023: the user switches the chat model among the models oMLX serves.
+// ADR 0024: the user switches the chat model among the models oMLX serves.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ModelSwitchTest : FunSpec() {
     @Value("\${local.server.port}")

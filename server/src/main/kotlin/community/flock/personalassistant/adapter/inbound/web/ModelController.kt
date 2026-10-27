@@ -10,7 +10,7 @@ import community.flock.personalassistant.application.port.outbound.ModelsUnavail
 import community.flock.personalassistant.application.port.outbound.ServedModels
 import org.springframework.web.bind.annotation.RestController
 
-/** The model switcher (ADR 0023). */
+/** The model switcher (ADR 0024). */
 @RestController
 class ModelController(
     private val model: ModelGateway,

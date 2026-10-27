@@ -132,7 +132,7 @@ endpoint GetAudit GET /audit -> {
   200 -> AuditExport
 }
 
-/* The chat models the model server serves, and the one the assistant uses now (ADR 0023). current is absent while
+/* The chat models the model server serves, and the one the assistant uses now (ADR 0024). current is absent while
    the model server serves none. The embedding model is never listed. */
 type ModelList {
   current: String?,
@@ -150,7 +150,7 @@ endpoint ListModels GET /models -> {
 }
 
 /* Replies, Extraction and Consolidation use the chosen model from the next call on, until the backend restarts
-   (ADR 0023). 400 with code model-not-served: the model server serves no model by that name. 409 with code
+   (ADR 0024). 400 with code model-not-served: the model server serves no model by that name. 409 with code
    model-fixed: the model server serves only the model it started with. 503 with code models-unavailable. */
 endpoint SwitchModel PUT ModelChoice /models/current -> {
   200 -> ModelList

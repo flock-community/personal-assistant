@@ -3,7 +3,7 @@ import type { ModelList } from "../capture/port";
 import { modelProblem } from "./models";
 
 /**
- * The model switcher (ADR 0023): a disclosure button, like the theme control, that lists the chat models the model
+ * The model switcher (ADR 0024): a disclosure button, like the theme control, that lists the chat models the model
  * server serves when it opens. Choosing the current model closes it and switches nothing.
  */
 export function ModelControl({

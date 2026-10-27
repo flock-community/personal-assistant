@@ -27,7 +27,7 @@ class OmlxModelGateway(
     private val embeddingClient = restClientBuilder.embeddingClient(properties.baseUrl, properties.apiKey)
     private val log = LoggerFactory.getLogger(javaClass)
 
-    // ADR 0023: oMLX serves every model on disk, so a switch only changes the name the next request carries.
+    // ADR 0024: oMLX serves every model on disk, so a switch only changes the name the next request carries.
     private val model = AtomicReference(properties.model)
 
     override fun reply(context: Context): String {

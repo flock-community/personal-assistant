@@ -75,7 +75,7 @@ export interface AuditPage {
   markdown: string;
 }
 
-/** The chat models the model server serves, and the one the assistant uses now (ADR 0023). */
+/** The chat models the model server serves, and the one the assistant uses now (ADR 0024). */
 export interface ModelList {
   /** Absent while the model server serves none. */
   current?: string;
@@ -139,6 +139,6 @@ export interface Transport {
   /** Every page of the Audit Export. The first is the index. */
   getAudit(): Promise<[AuditPage, ...AuditPage[]]>;
   listModels(): Promise<ModelList>;
-  /** Replies use the model from the next one on, until the backend restarts (ADR 0023). */
+  /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;
 }

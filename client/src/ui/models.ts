@@ -1,7 +1,7 @@
 import { BackendRejected, Unreachable } from "../capture/port";
 
 /**
- * What the model switcher says when listing or switching failed (ADR 0023). The transport reads a 5xx as
+ * What the model switcher says when listing or switching failed (ADR 0024). The transport reads a 5xx as
  * Unreachable, so a model server that did not answer and a backend that did not are one case here.
  */
 export function modelProblem(error: unknown): string {
