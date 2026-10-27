@@ -88,3 +88,10 @@ describe("meters", () => {
     expect([49, 50, 79, 80].map(contextLevel)).toEqual(["ok", "filling", "filling", "full"]);
   });
 });
+
+describe("approval_needed", () => {
+  it("voids the draft: the turn ended without a reply", () => {
+    const draft: Draft = { answers: ["u1"], text: "Let me look", done: false };
+    expect(applyReplyUpdate(draft, update("approval_needed", ""))).toBeUndefined();
+  });
+});

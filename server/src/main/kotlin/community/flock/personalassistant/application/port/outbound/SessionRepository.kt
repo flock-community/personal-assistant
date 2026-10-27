@@ -1,6 +1,8 @@
 package community.flock.personalassistant.application.port.outbound
 
+import community.flock.personalassistant.domain.connector.ToolExchange
 import community.flock.personalassistant.domain.model.AssistantMessage
+import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
@@ -31,8 +33,14 @@ interface SessionRepository {
 
     fun <M : Message> append(sessionId: SessionId, messages: List<M>): List<M>
 
-    /** Appends the reply and records its Extraction as pending, in one write. */
-    fun appendReply(sessionId: SessionId, reply: AssistantMessage)
+    /** Appends the reply with the [exchanges] of its turn and records its Extraction as pending, in one write. */
+    fun appendReply(sessionId: SessionId, reply: AssistantMessage, exchanges: List<ToolExchange> = emptyList())
+
+    /** The Connector exchanges of the Session by the reply they led to, in the order they were made. */
+    fun exchanges(sessionId: SessionId): Map<MessageId, List<ConnectorExchangeMessage>>
+
+    /** Blanks what the exchanges of [replyId] that made [modelTool] with [arguments] hold of the result and the request (Erase of a Disclosure). */
+    fun eraseExchangeContent(replyId: MessageId, modelTool: String, arguments: String)
 
     /** The replies whose Extraction has not run, in the order they were appended. */
     fun pendingExtractions(): List<PendingExtraction>

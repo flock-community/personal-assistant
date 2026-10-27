@@ -155,6 +155,10 @@ _Avoid_: Cloud fallback, remote inference, hybrid mode
 An outside service the user has connected, which holds the user's data and can act on their behalf, such as their mail. The assistant reads from it with a Lookup and changes it with an Outward Act. It is not a model: sending a sub-task to an outside model is a Delegated Capability.
 _Avoid_: Integration, MCP server, plugin, source
 
+**Calendar**:
+The user's calendar as a Connector. The assistant reads it with a fixed Lookup that carries nothing from the conversation, and shows the coming events at the start of the current Message. It cannot change the calendar.
+_Avoid_: Agenda, schedule
+
 **Lookup**:
 Reading from a Connector. What the request carries, such as search words, leaves the Custody Boundary; what comes back is text written by someone other than the user.
 _Avoid_: Fetch, sourcing, retrieval
