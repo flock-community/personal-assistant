@@ -22,7 +22,7 @@ class EraseService(
     /**
      * ADR 0001: destroys the Fact and every Thread summary made from it in one transaction, then writes those
      * summaries again from the Facts that remain. A summary is never edited to take one Fact out. Every Notebook page
-     * that cites the Fact is written again from its other sources, or deleted, before it returns (ADR 0023).
+     * that cites the Fact is written again from its other sources, or deleted, before it returns (ADR 0025).
      */
     fun erase(id: FactId) {
         val threadIds =

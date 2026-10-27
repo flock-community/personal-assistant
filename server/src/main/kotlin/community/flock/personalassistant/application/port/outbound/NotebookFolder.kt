@@ -1,7 +1,7 @@
 package community.flock.personalassistant.application.port.outbound
 
 /**
- * The folder the Notebook is kept in, such as an Obsidian vault (ADR 0023). Paths are relative to it. A file is owned
+ * The folder the Notebook is kept in, such as an Obsidian vault (ADR 0025). Paths are relative to it. A file is owned
  * when the folder wrote it; the folder never writes over or deletes a file it does not own.
  */
 interface NotebookFolder {

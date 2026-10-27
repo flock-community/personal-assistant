@@ -1,6 +1,6 @@
 # The Notebook is a projection, not a store
 
-Superseded by ADR 0023: the Notebook is a wiki that the model writes from Facts.
+Superseded by ADR 0025: the Notebook is a wiki that the model writes from Facts.
 
 The two memories are one store. **Recall** is what the assistant can bring into a turn; the **Notebook** is what the user opens and reads, and it is a projection computed over the same Facts rather than an artefact written alongside them. It holds nothing Recall cannot represent, and it is computed on read rather than materialised.
 

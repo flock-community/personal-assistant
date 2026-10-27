@@ -47,7 +47,7 @@ import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The model writes the Notebook's pages from their Page sources (ADR 0023). The stub model writes a page as its whole
+ * The model writes the Notebook's pages from their Page sources (ADR 0025). The stub model writes a page as its whole
  * prompt input, so a page shows exactly what the model was given.
  */
 class NotebookTest : FunSpec() {

@@ -1,4 +1,4 @@
--- Each Notebook page as the assistant last wrote it or last read it back from the vault (ADR 0023).
+-- Each Notebook page as the assistant last wrote it or last read it back from the vault (ADR 0025).
 -- source_hash is NULL while the page is due to be written again. from_sources_only is 1 after an Erase or a Correct of a
 -- source: content can still hold the wording that is gone, so the next version is written from the sources alone.
 CREATE TABLE notebook_pages (

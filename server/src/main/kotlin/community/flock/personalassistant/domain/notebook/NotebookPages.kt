@@ -16,7 +16,7 @@ enum class PageKind(val label: String) {
 }
 
 /**
- * One page of the Notebook the model writes (ADR 0023), and the Facts it is written from: its Page sources. [path]
+ * One page of the Notebook the model writes (ADR 0025), and the Facts it is written from: its Page sources. [path]
  * places it in the vault, and other pages link to it as [link]. [id] is the Thread or Relation it is about.
  */
 data class NotebookPage(

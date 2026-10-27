@@ -5,7 +5,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
- * A Notebook page as a file in the vault (ADR 0023): YAML frontmatter that names its kind and id and carries [OWNED_BY],
+ * A Notebook page as a file in the vault (ADR 0025): YAML frontmatter that names its kind and id and carries [OWNED_BY],
  * the line by which the folder knows the file is one it may write or delete, then a notice, then the body. The
  * frontmatter holds no model-written text, so it never needs quoting.
  */

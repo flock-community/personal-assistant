@@ -24,7 +24,7 @@ interface ModelGateway {
     /** Writes the text of one Thread summary (Consolidation). */
     fun summarize(prompt: ThreadSummaryPrompt): String
 
-    /** Writes the body of one Notebook page (ADR 0023). */
+    /** Writes the body of one Notebook page (ADR 0025). */
     fun writePage(prompt: PagePrompt): String
 
     /** Embeds each Statement, in the order given (ADR 0017). */

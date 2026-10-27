@@ -36,7 +36,7 @@ import java.util.concurrent.Executors
 data object FactsChanged
 
 /**
- * The Notebook (ADR 0023): pages the model writes from their Page sources, kept in the [folder]. An update reads the
+ * The Notebook (ADR 0025): pages the model writes from their Page sources, kept in the [folder]. An update reads the
  * user's Page edits back as Messages, writes again each page whose sources changed, deletes each page with no sources
  * left, and rewrites the index and appends to the log. Without a [folder] the Notebook is off.
  */

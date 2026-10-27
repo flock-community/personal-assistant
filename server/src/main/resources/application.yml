@@ -34,7 +34,7 @@ place:
   location: Mykonos
   zone: Europe/Athens
 
-# The Notebook (ADR 0023): the folder, such as an Obsidian vault, in which the model keeps the Notebook's pages. It
+# The Notebook (ADR 0025): the folder, such as an Obsidian vault, in which the model keeps the Notebook's pages. It
 # writes and deletes only the pages it wrote, and reads the user's edits to them back. Blank turns the Notebook off.
 notebook:
   path: ${NOTEBOOK_PATH:}

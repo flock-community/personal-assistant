@@ -392,7 +392,7 @@ class ReplyService(
                     // One close time for the batch: the Supersede does not name the Message that caused it. Throwaway.
                     val closedAt = input.maxOf { it.authoredAt }
                     plan.supersede.forEach { facts.supersede(it.id, closedAt) }
-                    // A Notebook page can hold the wrong wording until it is written again from its sources alone (ADR 0023).
+                    // A Notebook page can hold the wrong wording until it is written again from its sources alone (ADR 0025).
                     pages.release(plan.correct.map { it.first.id })
                     plan.correct.zip(correctEmbeddings).forEach { (correct, embedding) -> facts.correct(correct.first.id, correct.second, embedding) }
                     // A summary made from a corrected Fact holds the old wording until it is written again (ADR 0014).

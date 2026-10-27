@@ -1,7 +1,7 @@
 package community.flock.personalassistant.domain.notebook
 
 /**
- * A Page edit (ADR 0023): the lines the user removed from a Notebook page and the lines they added, against the version
+ * A Page edit (ADR 0025): the lines the user removed from a Notebook page and the lines they added, against the version
  * the assistant last wrote or last read back. Blank lines and moves do not count.
  */
 data class PageEdit(val removed: List<String>, val added: List<String>) {

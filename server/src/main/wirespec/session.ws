@@ -70,7 +70,7 @@ type SessionSummary {
   title: String?
 }
 
-/* The Notebook as one markdown page for reading outside Obsidian: the pages the model wrote, links shown as page names (ADR 0023). */
+/* The Notebook as one markdown page for reading outside Obsidian: the pages the model wrote, links shown as page names (ADR 0025). */
 type Notebook {
   markdown: String
 }

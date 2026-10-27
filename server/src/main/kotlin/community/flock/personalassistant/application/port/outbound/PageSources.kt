@@ -5,7 +5,7 @@ import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.SessionId
 
 /**
- * A Notebook page as the assistant last wrote it or last read it back, and its Page sources (ADR 0023). [sourceHash]
+ * A Notebook page as the assistant last wrote it or last read it back, and its Page sources (ADR 0025). [sourceHash]
  * is null when the page is due to be written again. [fromSourcesOnly] is set when a source was erased or corrected:
  * [content] can still hold the wording that is gone, so the next version is written from the sources alone.
  * [pendingEdit] is the Message a Page edit was read back as, while its Extraction has not run.

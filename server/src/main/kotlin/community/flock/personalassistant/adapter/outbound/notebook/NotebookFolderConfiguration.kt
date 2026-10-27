@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.nio.file.Path
 
-/** The folder the Notebook is kept in (ADR 0023). A blank path turns the Notebook off. */
+/** The folder the Notebook is kept in (ADR 0025). A blank path turns the Notebook off. */
 @ConfigurationProperties("notebook")
 data class NotebookProperties(
     val path: String = "",
