@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("a message reaches the Kotlin backend and the model's reply shows", async ({ page }) => {
+test("a message reaches the backend and the model's reply shows", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Start onboarding" }).click();
   await expect(page.getByText("Hi, I'm Milo.")).toBeVisible({ timeout: 15_000 });

@@ -23,7 +23,7 @@ import type {
 } from "../src/generated/model/index.ts";
 
 /**
- * Throwaway. Stands in for the Kotlin backend when FAKE_BACKEND=1. e2e/
+ * Throwaway. Stands in for the backend when FAKE_BACKEND=1. e2e/
  * uses it to put the backend to sleep, which the real backend cannot do.
  */
 
@@ -222,9 +222,9 @@ export function listSessions(store: Store): SessionSummary[] {
     .map(summary);
 }
 
-// The same resource the Kotlin backend serves, so the fake and the real opening read alike.
+// The same file the backend compiles in, so the fake and the real opening read alike.
 const OPENING_MESSAGE = readFileSync(
-  new URL("../../server/src/main/resources/framing/opening-message.md", import.meta.url),
+  new URL("../../rust/crates/domain/framing/opening-message.md", import.meta.url),
   "utf8",
 ).trimEnd();
 

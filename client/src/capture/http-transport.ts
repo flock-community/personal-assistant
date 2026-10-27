@@ -68,7 +68,7 @@ function toMessage(message: WireMessage): Message {
       };
 }
 
-// The Kotlin backend sends an absent optional field as null, where the wire types say undefined.
+// The backend sends an absent optional field as null, where the wire types say undefined.
 function toSessionSummary(session: WireSessionSummary): SessionSummary {
   return {
     sessionId: session.sessionId,
