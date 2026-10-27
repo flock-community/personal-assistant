@@ -35,7 +35,11 @@ async fn a_message_is_answered_by_the_model_server_and_its_facts_are_stored_in_s
     Mock::given(path("/v1/chat/completions"))
         .respond_with(move |request: &wiremock::Request| {
             let body: Value = serde_json::from_slice(&request.body).unwrap();
-            if body.get("stream").is_some() {
+            let page = body["messages"][0]["content"].as_str().is_some_and(|c| c.starts_with("Write one page"));
+            if page {
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "choices": [{ "message": { "content": "# Boats\n\nYou own a canoe." } }] }))
+            } else if body.get("stream").is_some() {
                 ResponseTemplate::new(200).set_body_raw(
                     "data: {\"choices\":[{\"delta\":{\"content\":\"Nice canoe.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
                     "text/event-stream",
@@ -51,6 +55,7 @@ async fn a_message_is_answered_by_the_model_server_and_its_facts_are_stored_in_s
     config.database.path = dir.path().join("e2e.db");
     config.inference.base_url = model.uri();
     config.inference.embedding_base_url = model.uri();
+    config.notebook.path = dir.path().join("vault").to_string_lossy().to_string();
     let app = pa_app::compose(&config, &NoVars).unwrap();
 
     let receipt = call(
@@ -69,6 +74,11 @@ async fn a_message_is_answered_by_the_model_server_and_its_facts_are_stored_in_s
     assert_eq!(session["title"], "My canoe");
     let audit = call(&app.router, "GET", "/audit", None).await;
     assert!(audit.to_string().contains("I own a canoe."));
+    pa_application::port::inbound::Notebook::update(app.services.notebook.as_ref()).await;
+    let notebook = call(&app.router, "GET", "/notebook", None).await;
+    assert!(notebook["markdown"].as_str().unwrap().contains("You own a canoe."));
+    let page = std::fs::read_to_string(dir.path().join("vault/Threads/Boats.md")).unwrap();
+    assert!(page.contains("owned-by: personal-assistant"));
 }
 
 #[tokio::test]
