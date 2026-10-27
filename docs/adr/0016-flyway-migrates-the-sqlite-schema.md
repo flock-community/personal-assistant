@@ -33,3 +33,11 @@ Flyway applies versioned SQL migrations at startup, before the repositories use 
 - There are no down migrations. To undo a change, write a new migration.
 - A database created before this decision has no Flyway history table. Flyway does not start on it. Delete that database once.
 - The Flyway history table holds migration names and checksums only. It must not hold user data.
+
+## Amendment: the Rust backend applies the migrations itself (ADR 0027)
+
+The backend no longer uses Flyway. The Rust store applies the same versioned SQL files (`rust/crates/adapters/migrations/`,
+V1 onward) at startup, in order, and records each applied version in a `schema_history` table. On a database that the
+Kotlin backend migrated, it counts the successful versions in `flyway_schema_history` as applied, so that database
+gets only the migrations it lacks. The rules stand: one new file for each schema change, and a merged migration is not edited.
+The Rust store does not compare checksums.

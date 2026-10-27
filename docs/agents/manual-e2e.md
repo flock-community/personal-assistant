@@ -24,53 +24,47 @@ with 401 and Extraction and Recall degrade or fail.
 `git fetch origin` before creating the worktree, and branch it from `origin/main`, not local `main` — local `main`
 lags behind merged PRs.
 
-## A worktree needs two gitignored files
+## A worktree needs the model choice
 
-`vendor/sqlite-vec/darwin-arm64/vec0.dylib` (the sqlite-vec extension) and `.model` (the model choice
-`make serve` wrote) are both gitignored, so a fresh `git worktree add` does not carry them. Copy them
-from the main checkout:
+`.model` (the model choice `make serve` wrote) is not committed, so a fresh `git worktree add` does not carry it.
+Copy it from the main checkout. sqlite-vec is compiled into the backend; there is no extension file to copy.
 
 ```bash
 WT=<your worktree path>
-mkdir -p "$WT/vendor/sqlite-vec/darwin-arm64"
-cp /Users/julius.van.dis/IdeaProjects/Flock/personal-assistant/vendor/sqlite-vec/darwin-arm64/vec0.dylib "$WT/vendor/sqlite-vec/darwin-arm64/"
 cp /Users/julius.van.dis/IdeaProjects/Flock/personal-assistant/.model "$WT/.model"
 ```
 
 ## Start the backend on your own port and store
 
-`server/build.gradle.kts`'s `bootRun` task hardcodes `personal-assistant.db-path` and
-`personal-assistant.sqlite-vec-path` as Gradle-configured system properties, which command-line
-arguments override (Spring Boot's command-line property source outranks system properties).
-`server.port` isn't set there at all — Spring Boot's own default of 8080 is what collides with the
-user's backend. Pass `--server.port` and `--personal-assistant.db-path` through `--args` to
-`gradlew bootRun`, and run it backgrounded with output to a log file — `bootRun` never returns on
-its own:
+The backend is the Rust workspace in `rust/` and reads its settings from `PA_*` environment variables (see
+`rust/config.example.toml`). Its default port is 8080, which collides with the user's backend, so set `PA_PORT` and
+`PA_DB_PATH`. Point `PA_CONFIG` at the example file so a `rust/config.toml` in the worktree cannot change the run.
+On the Mac, name the engine and the model `make serve` chose. Build first, then run the binary in the background with
+output to a log file; it never returns on its own:
 
 ```bash
-DB=<scratch dir>/personal-assistant.sqlite   # e.g. under your scratchpad, never in the repo
-"$WT/server/gradlew" -p "$WT/server" bootRun \
-  --args="--server.port=8099 --personal-assistant.db-path=$DB" \
-  > <scratch dir>/bootrun.log 2>&1 &
-disown
+DB=<scratch dir>/personal-assistant.db   # e.g. under your scratchpad, never in the repo
+(cd "$WT/rust" && CARGO_INCREMENTAL=0 cargo build --bins)
+(cd "$WT/rust" && PA_CONFIG=config.example.toml PA_PORT=8099 PA_DB_PATH="$DB" \
+  PA_ENGINE=omlx PA_MODEL="$(cat "$WT/.model")" PA_EMBEDDING_URL=http://127.0.0.1:8000 \
+  PA_EMBEDDING_MODEL=Qwen3-Embedding-0.6B-8bit \
+  ./target/debug/personal-assistant > <scratch dir>/backend.log 2>&1 &)
 ```
 
-`sqlite-vec-path` and the model (`omlx.model`, from `.model`) stay at the values `bootRun` derives
-from the worktree, and `omlx.base-url` already points at `127.0.0.1:8000`, so nothing else needs
-overriding. Confirm it's up before sending anything — Flyway migrates the schema on startup, so a
-successful response means the schema exists too:
+On the llama.cpp desktop, leave out the four engine and embedding variables: the defaults are `llama-cpp` on
+`127.0.0.1:8000` with embeddings on `127.0.0.1:8001`. Confirm the backend is up before sending anything. It applies
+the migrations on startup, so a successful response means the schema exists too:
 
 ```bash
-until curl -sf -m 2 http://127.0.0.1:8099/sessions >/dev/null 2>&1; do sleep 5; done
+until curl -sf -m 2 http://127.0.0.1:8099/sessions >/dev/null 2>&1; do sleep 2; done
 ```
 
-It typically takes well under a minute (mostly Gradle/Kotlin compilation) once the model server is
-already warm.
+The first build of a worktree takes a few minutes; later starts take seconds.
 
 ## Drive it with curl
 
-`SessionApiTest` (`server/src/test/kotlin/.../adapter/SessionApiTest.kt`) shows every request shape
-against a stubbed model; the same shapes work against the real server on your port.
+`rust/crates/adapters/tests/http_api.rs` shows every request shape against fake ports; the same shapes work
+against the real server on your port.
 
 Send a message (opens a session when `sessionId` is `null`; `messageId` must be a lowercase UUID):
 
@@ -117,12 +111,11 @@ Useful columns on `facts`:
 
 ## Clean up
 
-Stop your backend (find it by the port, not by name — several `java` processes can be running):
+Stop your backend (find it by the port, not by name: the user's own `personal-assistant` can be running):
 
 ```bash
 kill "$(lsof -nP -iTCP:8099 -sTCP:LISTEN -t)"
 ```
 
-Gradle reports `BUILD FAILED` for `bootRun` after a `kill` — that's expected; it means the process
-actually stopped rather than shutting down cleanly. Leave the user's app (5173/8080) and the model
-server (8000) untouched, and delete nothing from the repo.
+Leave the user's app (5173/8080) and the model server (8000) untouched, and delete nothing from the repo except
+your worktree's `rust/target` when you are done with it.

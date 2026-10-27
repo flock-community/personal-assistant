@@ -20,7 +20,9 @@ Sovereignty is what licenses the depth of input that makes the assistant worth h
 
 ## Architecture (v0)
 
-![v0 architecture: mobile client over Tailscale to the web adapter, Kotlin hexagon core, egress chokepoint to a local model, bitemporal fact store](docs/architecture-v0.webp)
+![v0 architecture: mobile client over Tailscale to the web adapter, hexagon core, egress chokepoint to a local model, bitemporal fact store](docs/architecture-v0.webp)
+
+The diagram predates the move to Rust and still labels the core "Kotlin". The shape is the same: the backend is the Rust workspace in [`rust/`](rust/) ([ADR-0027](docs/adr/0027-rust-for-the-backend.md)), a pure domain crate, an application crate that owns the ports, adapter crates on both sides (the JSON API and reply stream the clients speak, SQLite, the model server, the calendar, the Gmail Connector, the Notebook folder) and a composition root that builds one `personal-assistant` binary. Every outbound call still leaves through one port, and a test fails the build when anything else could open a connection. [`rust/README.md`](rust/README.md) has the crate map and the HTTP surface.
 
 ## Where the thinking lives
 
@@ -30,7 +32,7 @@ Sovereignty is what licenses the depth of input that makes the assistant worth h
 | [`docs/adr/`](docs/adr/) | Architecture decisions — the context, the options weighed, and what each choice costs. Append-only. |
 | [`docs/threat-model.md`](docs/threat-model.md) | What "private" actually claims, and against whom. |
 | Linear — team `Personal Assistant` | The live map of open questions, and the reasoning behind every decision already made. |
-| [`Makefile`](Makefile) | The one piece of machinery so far: getting a model serving on your own hardware. |
+| [`Makefile`](Makefile) | Getting a model serving on your own hardware, and running the backend, the client and the evaluations against it. |
 
 The glossary is the place to start. The terms in it are opinionated on purpose: where several words exist for the same thing, one is chosen and the others are listed as ones to avoid. Drifting to a synonym usually means drifting to a different concept.
 
@@ -42,7 +44,7 @@ Sovereignty means the model runs on your hardware, so the first step is having o
 - **Linux desktop with an NVIDIA GPU** (Linux/x86_64, Arch-based such as CachyOS): llama.cpp's `llama-server` serves GGUF models with CUDA.
 
 ```
-make setup    # the model server and sqlite-vec
+make setup    # the model server
 make serve    # asks which model to fetch, then serves 127.0.0.1:8000
 ```
 
@@ -58,16 +60,45 @@ The default Linux model is Gemma 4 26B-A4B, a mixture-of-experts model. Its atte
 
 ## Running the assistant
 
-Run each command in its own terminal, after `make serve`:
+The backend is the Rust workspace in `rust/`. It needs Rust 1.99 or newer and a C compiler (SQLite and sqlite-vec are compiled in). The quickest way to run everything is one command after `make setup`:
 
 ```
-cd server && ./gradlew bootRun    # backend on :8080, talks to oMLX (Mac) or llama-server (Linux)
-cd client && npm run dev          # client on :5173, proxies /messages, /sessions, /audit, /notebook and /models to :8080
+make dev       # the model server, the backend on :8080 and the client on :5173
 ```
 
-To give the assistant your calendar, set `CALENDAR_ICS_URL` before `./gradlew bootRun` to the calendar's secret address: in Google Calendar, Settings, your calendar, "Secret address in iCal format". Anyone with that address reads the whole calendar, so keep it out of committed files. The backend reads it at most once every 5 minutes and shows the model the next 7 days on every turn ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)). Without it, the calendar is off.
+Or run each part in its own terminal, after `make serve`:
 
-`FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub model server.
+```
+make backend                  # backend on :8080, talks to oMLX (Mac) or llama-server (Linux)
+cd client && npm run dev      # client on :5173, proxies /messages, /sessions, /audit, /notebook and /models to :8080
+```
+
+`make backend` picks the engine from the platform, as `make serve` does, and on the Mac names the model in `.model`. It runs `make -C rust run`, which builds the Gmail Connector next to the backend and starts it. The database is `rust/personal-assistant.db`. A database the Kotlin backend wrote (`server/build/personal-assistant.sqlite` in older checkouts) opens as is: copy it there, or point `PA_DB_PATH` at it.
+
+### Configuration
+
+Every setting has a default. To change one, copy `rust/config.example.toml` to `rust/config.toml` (not committed), or set the matching environment variable: `PA_PORT`, `PA_DB_PATH`, `PA_ENGINE`, `PA_MODEL_URL`, `PA_MODEL`, `PA_EMBEDDING_URL`, `PA_EMBEDDING_MODEL`, `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`. Secrets come from the environment only: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` and the three `GMAIL_*` values. `make backend` and `make dev` load `.env` from the repository root first, so that is the place for them.
+
+**Calendar.** To give the assistant your calendar, set `CALENDAR_ICS_URL` to the calendar's secret address: in Google Calendar, Settings, your calendar, "Secret address in iCal format". Anyone with that address reads the whole calendar, so keep it out of committed files. The backend reads it at most once every 5 minutes and shows the model the next 7 days on every turn ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)). Without it, the calendar is off.
+
+**Gmail.** The Gmail Connector is off by default ([ADR-0022](docs/adr/0022-gmail-is-a-bundled-mcp-connector-with-read-only-access.md)). To turn it on:
+
+1. In Google Cloud Console, create an OAuth client of type "Desktop app" for the Gmail API. Copy `.env.example` to `.env` and put the client ID and secret in it.
+2. Run `make gmail-consent`. It prints a URL to open, takes the redirect on a loopback port and prints the refresh token. It writes no files.
+3. Put `GMAIL_REFRESH_TOKEN` in `.env`. From then on `make backend` and `make dev` start the backend with the Connector on.
+
+Nothing reaches Gmail until you allow it: the model asks, and you answer the Approval in the client ([ADR-0020](docs/adr/0020-every-outbound-call-goes-through-one-port-with-approval-and-disclosure.md)).
+
+### Tests
+
+```
+make check                    # the backend: cargo fmt --check, clippy -D warnings, cargo test (make -C rust check)
+cd client && npm run check    # the client: types, unit tests, build
+cd client && npm run e2e      # the client against an in-process fake backend
+cd client && npm run e2e:real # the client, the Rust backend, a stub model server and a fake Gmail
+```
+
+`FAKE_BACKEND=1 npm run dev` replaces the backend with the same in-process fake. The evaluations run against the model server you serve: `make eval-sparring`, `make eval-extraction` and the others in [`rust/README.md`](rust/README.md#evaluations). They measure and do not fail; commit the rows they append to `rust/crates/eval/results/`.
 
 ### Running the TUI
 
@@ -84,7 +115,7 @@ make tui    # builds tui/ and opens a Session against the backend on :8080
 The Notebook is a wiki the model writes from what you tell it, kept in a folder that Obsidian opens as a vault ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)). Set the folder before you start the backend:
 
 ```
-NOTEBOOK_PATH=~/vaults/notebook ./gradlew bootRun    # or notebook.path in application.yml
+NOTEBOOK_PATH=~/vaults/notebook make backend    # or notebook.path in rust/config.toml
 ```
 
 In Obsidian, choose "Open folder as vault" and pick that folder, or point the path at a folder inside a vault you already use. The backend writes `index.md`, `log.md`, `About you.md`, `Threads/`, `Lexicon/` and `Relations/`. After each Extraction, when a Session closes and when a Fact is erased, the model writes again each page whose Facts changed. An erased Fact is gone from every page when Erase returns.
@@ -116,7 +147,7 @@ The backend, the dev server and the preview listen on loopback only, so `tailsca
 
 Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are built, and parts of the later slices:
 
-- Sessions and Facts are stored in SQLite and survive a restart. Flyway migrates the schema ([ADR-0016](docs/adr/0016-flyway-migrates-the-sqlite-schema.md)).
+- Sessions and Facts are stored in SQLite and survive a restart. The backend applies the versioned migrations itself at start ([ADR-0016](docs/adr/0016-flyway-migrates-the-sqlite-schema.md), [ADR-0027](docs/adr/0027-rust-for-the-backend.md)).
 - Extraction writes Facts after each reply, and Recall finds them before the next one, by keyword and by embedding ([ADR-0015](docs/adr/0015-recall-runs-before-the-reply-and-extraction-after-it.md), [ADR-0017](docs/adr/0017-recall-merges-vector-and-keyword-search.md)).
 - Context Assembly builds what the model sees at each turn ([spec](docs/spec/context-assembly.md)). Onboarding starts the Fact store with a seed ([spec](docs/spec/onboarding.md)).
 - Consolidation writes Thread summaries.

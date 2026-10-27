@@ -1,4 +1,4 @@
-//! The HTTP contract of `server/src/main/wirespec/session.ws`, written out by hand: Wirespec has no Rust emitter.
+//! The HTTP contract of `rust/contract/session.ws`, written out by hand: Wirespec has no Rust emitter.
 
 use std::time::Duration;
 

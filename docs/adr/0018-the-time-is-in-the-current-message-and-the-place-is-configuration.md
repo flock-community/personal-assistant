@@ -45,3 +45,7 @@ current Message, before the part 6 block. The location and the time zone are con
 - We did not measure reply latency with a stable and a changing prefix. Measure it on both engines before we tune the
   caps.
 - A user who moves must change the configuration and restart the backend.
+
+## Amendment: configuration file (ADR 0027)
+
+`place.location` and `place.zone` are the `[place]` table of the backend's `config.toml` (`rust/config.example.toml`).

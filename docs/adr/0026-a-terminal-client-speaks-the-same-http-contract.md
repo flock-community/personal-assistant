@@ -43,3 +43,9 @@ written by hand in `tui/src/api.rs`.
 - **The terminal holds Personal Data on screen and in its scrollback** until the user closes it. This is the same
   exposure as a browser tab.
 - The repository now has a third toolchain: Rust beside the JDK and Node. `make tui` builds and runs the client.
+
+## Amendment: the backend is Rust too (ADR 0027)
+
+The contract is `rust/contract/session.ws`. The backend is now a Rust workspace as well. The terminal client stays a
+crate of its own in `tui/` and still writes the wire types out by hand: it does not depend on the backend crates, so
+the two can change apart.
