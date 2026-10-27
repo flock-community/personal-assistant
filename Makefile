@@ -6,7 +6,6 @@ MODEL_DIR   ?= $(HOME)/models
 CHOICE_FILE := .model
 MODEL_PORT  ?= $(or $(OMLX_PORT),8000)
 
-VEC_VERSION := 0.1.9
 UNAME_S     := $(shell uname -s)
 UNAME_M     := $(shell uname -m)
 
@@ -31,12 +30,9 @@ SIZE_gemma-4-26b-a4b-it-4bit := 15.4 GB
 EMBED_MODEL   := Qwen3-Embedding-0.6B-8bit
 EMBED_REPO    := mlx-community/Qwen3-Embedding-0.6B-8bit
 EMBED_FILE    :=
-
-VEC_PLATFORM  := darwin-arm64
-VEC_LIB_NAME  := vec0.dylib
-VEC_ASSET     := sqlite-vec-$(VEC_VERSION)-loadable-macos-aarch64.tar.gz
-VEC_SHA256    := 8282126333399ddfe98bbbcc7a1936e7252625aac49df056a98be602e46bfd29
-VEC_SHASUM    := shasum -a 256
+# The backend names both models in each request; oMLX serves every model in MODEL_DIR on one port.
+BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+              PA_EMBEDDING_URL=http://127.0.0.1:$(MODEL_PORT) PA_EMBEDDING_MODEL=$(EMBED_MODEL)
 else ifeq ($(UNAME_S)/$(UNAME_M),Linux/x86_64)
 ENGINE      := llama-cpp
 SERVE_PREREQ = $(LLAMA_SERVER)
@@ -63,12 +59,7 @@ CACHED_NAMES := $(foreach m,$(MODELS_ALL),$(if $(call cached_gguf,$(m)),$(m)))
 EMBED_MODEL   := Qwen3-Embedding-0.6B-Q8_0
 EMBED_REPO    := Qwen/Qwen3-Embedding-0.6B-GGUF
 EMBED_FILE    := Qwen3-Embedding-0.6B-Q8_0.gguf
-
-VEC_PLATFORM  := linux-x86_64
-VEC_LIB_NAME  := vec0.so
-VEC_ASSET     := sqlite-vec-$(VEC_VERSION)-loadable-linux-x86_64.tar.gz
-VEC_SHA256    := b959baa1d8dc88861b1edb337b8587178cdcb12d60b4998f9d10b6a82052d5d7
-VEC_SHASUM    := sha256sum
+BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
 
 LLAMA_CPP_TAG := v0.5.0
@@ -89,26 +80,22 @@ LLAMA_CTX       ?= 32768
 LLAMA_KV_TYPE   ?= q8_0
 LLAMA_THREADS   ?= 8
 
-VEC_DIR     := vendor/sqlite-vec/$(VEC_PLATFORM)
-VEC_LIB     := $(VEC_DIR)/$(VEC_LIB_NAME)
-VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VERSION)/$(VEC_ASSET)
-
 # Models live in the *direct* subdirectories of MODEL_DIR. Searching deeper would report
 # models the server cannot load.
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev eval-sparring tui
+.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend build test check gmail-consent tui eval-prefix-reuse
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
 	@echo ""
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
-		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 	@echo ""
 	@echo "Variables:  MODEL_DIR=$(MODEL_DIR)  MODEL_PORT=$(MODEL_PORT)"
 
-setup: deps vec ## Install the model server (oMLX or llama.cpp) and sqlite-vec
+setup: deps ## Install the model server (oMLX or llama.cpp)
 	@echo ""
 	@echo "Setup complete. Next: make serve"
 
@@ -257,29 +244,58 @@ MODEL_UP = { code=$$(curl -s -m 5 -o /dev/null -w '%{http_code}' $${$(MODEL_API_
 
 # macOS ships bash 3.2, which has no `wait -n`; poll the three processes instead.
 # Check each pid on its own: `kill -0 a b c` succeeds while any one of them is alive.
-dev: choose vec client/node_modules ## Run the model server, the backend (:8080) and the client (:5173)
+dev: choose client/node_modules ## Run the model server, the backend (:8080) and the client (:5173)
 	@trap 'kill 0' EXIT; \
 	(make serve) & pids=$$!; \
 	(echo "==> the backend starts when the model server answers on :$(MODEL_PORT)"; \
 	 until $(MODEL_UP); do sleep 2; done; \
-	 set -a; [ -f .env ] && . ./.env; set +a; \
-	 cd server && ./gradlew bootRun $$([ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && echo "--args=--connectors.gmail.enabled=true")) & pids="$$pids $$!"; \
+	 $(MAKE) --no-print-directory backend) & pids="$$pids $$!"; \
 	(cd client && npm run dev) & pids="$$pids $$!"; \
 	while :; do \
 	  for p in $$pids; do kill -0 $$p 2>/dev/null || { echo "a dev process stopped -- stopping the others"; exit 1; }; done; \
 	  sleep 1; \
 	done
 
-# Serves the model when nothing answers on MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab
-# line `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Commit the appended rows.
-eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/eval/sparring-results.md
+# The Rust backend (rust/), against the model server `make serve` runs: the engine and model follow the platform and the
+# stored choice. Loads .env, and turns the Gmail Connector on when it holds GMAIL_REFRESH_TOKEN (ADR 0022). config.toml
+# and PA_* in rust/ still apply; the database is rust/personal-assistant.db unless PA_DB_PATH says otherwise.
+backend: ## Run the backend on :8080 against the model server
+	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
+	set -a; [ -f .env ] && . ./.env; set +a; \
+	[ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && export PA_GMAIL_ENABLED=true; \
+	$(BACKEND_ENV) $(MAKE) --no-print-directory -C rust run
+
+build: ## Build the backend and the Gmail Connector
+	$(MAKE) -C rust build
+
+test: ## Run the backend's tests
+	$(MAKE) -C rust test
+
+check: ## What CI runs for the backend: rustfmt, clippy -D warnings, tests
+	$(MAKE) -C rust check
+
+# Evaluations (rust/crates/eval): `make eval-sparring ARGS="--runs 2"`. Serves the model when nothing answers on
+# MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab line
+# `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Rows go to
+# rust/crates/eval/results/; commit the appended rows. prefix-reuse runs on a stub model and needs no server.
+EVAL_SUITES := session-state extraction sparring recall backstory-cost replay lookup injection router-lookup router-injection
+.PHONY: $(addprefix eval-,$(EVAL_SUITES))
+
+# `make help` lists eval-sparring for all of them.
+$(addprefix eval-,$(EVAL_SUITES)): eval-%: choose
 	@trap 'kill 0' EXIT; \
 	if ! $(MODEL_UP); then \
 	  (make serve >/dev/null 2>&1) & \
 	  for i in $$(seq 120); do $(MODEL_UP) && break; sleep 5; done; \
 	  $(MODEL_UP) || { echo "the model server did not start in 10 minutes"; exit 1; }; \
 	fi; \
-	cd server && ./gradlew evalSparring
+	set -a; [ -f .env ] && . ./.env; set +a; \
+	$(BACKEND_ENV) $(MAKE) --no-print-directory -C rust eval-$* ARGS='$(ARGS)'
+
+eval-sparring: ## Run an evaluation suite against the model server: eval-sparring, eval-extraction, eval-recall, ...
+
+eval-prefix-reuse: ## Run the prefix reuse evaluation (stub model)
+	$(MAKE) --no-print-directory -C rust eval-prefix-reuse ARGS='$(ARGS)'
 
 # The terminal client (ADR 0026) talks to a backend that is already running. PA_BACKEND_URL points it elsewhere.
 tui: ## Run the terminal client against the backend on :8080
@@ -287,8 +303,7 @@ tui: ## Run the terminal client against the backend on :8080
 
 gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the refresh token for .env
 	@set -a; [ -f .env ] && . ./.env; set +a; \
-	./server/gradlew -p server :connector-gmail:installDist && \
-	server/connector-gmail/build/install/connector-gmail/bin/gmail-consent
+	$(MAKE) --no-print-directory -C rust gmail-consent
 
 client/node_modules: client/package-lock.json
 	cd client && npm ci
@@ -298,30 +313,6 @@ forget-model: ## Forget the stored model choice
 	@rm -f $(CHOICE_FILE)
 	@echo "forgotten -- make serve will ask again"
 
-vec: $(VEC_LIB) ## Vendor the sqlite-vec extension and clear its quarantine
-
-check-vec-platform:
-	@[ -n "$(VEC_PLATFORM)" ] || { \
-	  echo "sqlite-vec has no vendored build for $(UNAME_S)/$(UNAME_M)."; \
-	  echo "Supported: Darwin/arm64, Linux/x86_64."; \
-	  exit 1; \
-	}
-
-$(VEC_LIB): | check-vec-platform
-	@echo "==> sqlite-vec v$(VEC_VERSION) ($(VEC_PLATFORM))"
-	@mkdir -p $(VEC_DIR)
-	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
-	curl -fsSL "$(VEC_URL)" -o "$$tmp/vec.tar.gz"; \
-	echo "$(VEC_SHA256)  $$tmp/vec.tar.gz" | $(VEC_SHASUM) -c - >/dev/null || { \
-	  echo "checksum mismatch for $(VEC_URL)"; \
-	  echo "expected $(VEC_SHA256)"; \
-	  echo "got      $$($(VEC_SHASUM) "$$tmp/vec.tar.gz" | cut -d' ' -f1)"; \
-	  exit 1; \
-	}; \
-	tar -xzf "$$tmp/vec.tar.gz" -C $(VEC_DIR)
-	@if [ "$(UNAME_S)" = "Darwin" ]; then xattr -dr com.apple.quarantine $(VEC_DIR) 2>/dev/null || true; fi
-	@test -f "$(VEC_LIB)" || { echo "$(VEC_LIB_NAME) not found after extract"; ls -la $(VEC_DIR); exit 1; }
-	@echo "    $(VEC_LIB)  (sha256 verified)"
-
-clean: ## Remove vendored binaries
+clean: ## Remove the vendored llama.cpp and the backend's build output
 	rm -rf vendor
+	$(MAKE) -C rust clean
