@@ -3,6 +3,7 @@
 const reply = document.getElementById("reply");
 if (reply) {
   const rendered = Number(reply.dataset.messages);
+  const asked = Number(reply.dataset.approvals);
   const text = reply.querySelector(".text");
   const stats = reply.querySelector(".stats");
   let soFar = "";
@@ -15,7 +16,9 @@ if (reply) {
   };
   const source = new EventSource(reply.dataset.events);
   source.addEventListener("state", (event) => {
-    if (JSON.parse(event.data).messages !== rendered) location.reload();
+    // A request for an Approval made before this stream opened changes no Message, so it is counted too.
+    const state = JSON.parse(event.data);
+    if (state.messages !== rendered || state.approvals !== asked) location.reload();
   });
   source.addEventListener("snapshot", (event) => {
     soFar = JSON.parse(event.data).text;

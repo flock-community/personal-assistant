@@ -178,7 +178,7 @@ async fn the_reply_events_start_with_the_number_of_stored_messages() {
     assert_eq!(response.headers()["content-type"], "text/event-stream");
     let first = response.into_body().into_data_stream().next().await.unwrap().unwrap();
 
-    assert_eq!(String::from_utf8_lossy(&first), "event: state\ndata: {\"messages\":1}\n\n");
+    assert_eq!(String::from_utf8_lossy(&first), "event: state\ndata: {\"messages\":1,\"approvals\":0}\n\n");
 }
 
 #[tokio::test]

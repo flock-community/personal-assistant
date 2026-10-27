@@ -147,6 +147,7 @@ async fn conversation(cx: &Cx) -> Result<impl View> {
         .map(|approval| ApprovalCard::of(approval, &id))
         .collect();
     let message_count = view.session.messages.len();
+    let approval_count = approvals.len();
     let closed = view.session.is_closed();
     let entries = transcript(&view);
     let heading = view.session.title.clone().unwrap_or_else(|| "Untitled session".into());
@@ -223,6 +224,7 @@ async fn conversation(cx: &Cx) -> Result<impl View> {
                 hidden=""
                 data-events=(format!("{url}/events"))
                 data-messages=(message_count.to_string())
+                data-approvals=(approval_count.to_string())
             >
                 <div class="text"></div>
                 <div class="meta stats"></div>
@@ -427,9 +429,12 @@ async fn close_session(cx: &Cx) -> Result<SeeOther> {
 #[route(GET "/s/{id}/events")]
 async fn reply_events(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>> + use<>>> {
     let id = session_id(cx);
-    let messages = inbound(cx).sessions.get(&id).await?.ok_or_not_found()?.session.messages.len();
+    // Subscribed before the counts are read: an event after this point arrives on the stream, one before it is counted.
     let subscription = inbound(cx).streams.subscribe(&id);
-    let state = Event::new().event("state").data(format!("{{\"messages\":{messages}}}"));
+    let messages = inbound(cx).sessions.get(&id).await?.ok_or_not_found()?.session.messages.len();
+    let approvals = inbound(cx).approvals.pending().await?.iter().filter(|a| a.session_id == id).count();
+    let state =
+        Event::new().event("state").data(format!("{{\"messages\":{messages},\"approvals\":{approvals}}}"));
     let first: Vec<Event> = std::iter::once(state).chain(subscription.snapshot.iter().map(event)).collect();
     let rest = futures_util::stream::unfold(subscription.events, |mut events| async move {
         loop {
