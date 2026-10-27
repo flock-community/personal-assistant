@@ -91,6 +91,7 @@ Dependencies point inward only.
 | `crates/web` (`pa-web`) | The topcoat pages: session list, conversation with the reply streamed over server-sent events, the Approval prompt with the arguments in full, Disclosures under each reply, the Braindump switch, the Notebook, the Audit Export, and settings (model switcher, Always Approvals, every Disclosure). No client build step: one small script and one stylesheet. |
 | `crates/app` (`pa-app`) | The `personal-assistant` binary: configuration, wiring, start-up work, serving. |
 | `crates/connector-gmail` | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent. `http.rs` is its only module that opens a connection. |
+| `crates/eval` (`pa-eval`) | The `pa-eval` binary: the evaluation harness (see Evaluations). |
 
 ### Ports
 
@@ -146,14 +147,37 @@ Tests go through public interfaces and fake only the outbound ports:
   stripper and body decoding, the base-URL rules, the access-token cache, the consent flow's loopback redirect, and
   its egress source checks.
 
+- `pa-eval`: the scoring of every suite on canned replies, the case files' invariants, and Recall, prefix reuse and
+  the Session replay through the real services with the scripted or stub model.
+
+## Evaluations
+
+`crates/eval` (`pa-eval`) is the port of the Kotlin `server/src/eval`. It replays the cases in `crates/eval/cases/`
+through the real Recall, Context Assembly, reply and Extraction over an in-memory SQLite store, or sends them straight
+to a model server or a router, and scores what comes back. It measures; a low score does not fail it. Run a suite
+with `make eval-<suite> ARGS="..."`; `cargo run --bin pa-eval` lists the suites and their flags:
+
+| Suite | What it measures | Results file |
+|---|---|---|
+| `session-state` | Constraints from the first Message kept with and without part 6 (ADR 0012) | report only |
+| `extraction` | What Extraction stores and the session state it keeps (ADR 0012, 0014) | `extraction-results.md` |
+| `sparring` | Two Sessions per case, per context-part variant (PER-29) | `sparring-results.md` |
+| `recall` | Which seeded Facts reach parts 2 and 4, over a sweep of Recall settings (PER-67); no chat model | `recall-results.md` |
+| `backstory-cost` | Recitation of Backstory on unrelated questions and its use where it matters (PER-84) | `backstory-cost-results.md` |
+| `prefix-reuse` | How much of each prompt a prefix cache reuses (PER-66); stub model, no server | report only |
+| `replay` | A recorded Session replayed on copies of a snapshot, per variant; Personal Data, stays under `target/` | report only |
+| `lookup`, `injection` | The Lookup decision and injection detection of the chat model (PER-118, ADR 0021) | `lookup-results.md`, `lookup-injection-results.md` |
+| `router-lookup`, `router-injection` | The same, by a yes/no router at `--router-url` | the same files |
+
+The model server, API key and Recall settings come from `config.toml` and `PA_*`, as for the backend. Reports go to
+`target/eval/`; the results files are append-only, so commit the rows a run adds. The Makefile passes the commit in
+`PA_EVAL_COMMIT`, with `-dirty` when anything besides the results files changed, because the harness starts no
+process of its own (the egress test covers it too). The calls outside the gateway (`lookup`, `injection` and the
+router suites) go through `JsonEndpoint` in the model adapter.
+
 ## Not ported
 
-- The evaluation harness (`server/src/eval` in the Kotlin backend): it replays recorded cases against a live model.
-  calls, page writing, model listing and switching, the prompt token log line), the ICS calendar against
-  `tests/fixtures/fixture.ics` (Google) and `tests/fixtures/outlook.ics` (Windows zone names, VTIMEZONE-only zones),
-  with its log lines, the Notebook folder against a temporary directory, the Gmail Connector adapter against the real
-  `connector-gmail` binary and a wiremock Google (a stand-in in POSIX shell, `tests/fixtures/fake-connector.sh`, shows
-  only a crash and the cleared environment), the JSON API and the WebSocket through the topcoat router, and the origin
-  patterns of `TrustedOrigins` on both.
+- The Spring wiring tests that one gateway bean exists per engine: here `ModelServerGateway` serves both engines, and
+  the default engine is `llama-cpp` (the Kotlin `bootRun` picked oMLX or llama.cpp by platform).
 - The non-streaming `reply` call of the Kotlin `ModelGateway`: replies always stream; a server that ignores `stream`
   still works, as one piece.
