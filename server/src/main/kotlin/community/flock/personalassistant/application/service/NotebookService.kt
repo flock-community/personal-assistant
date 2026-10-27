@@ -19,6 +19,7 @@ import community.flock.personalassistant.domain.notebook.NotebookPages
 import community.flock.personalassistant.domain.notebook.PageEdit
 import community.flock.personalassistant.domain.notebook.PageFile
 import community.flock.personalassistant.domain.notebook.PagePrompts
+import io.micrometer.observation.ObservationRegistry
 import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
@@ -50,6 +51,7 @@ class NotebookService(
     private val replies: ReplyService,
     private val clock: Clock,
     private val folder: NotebookFolder?,
+    private val observations: ObservationRegistry,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -91,7 +93,7 @@ class NotebookService(
                 sources.all().filter { it.fromSourcesOnly }.forEach { sources.delete(it.path) }
                 return
             }
-            Update(folder, clock.instant()).run()
+            observations.step("notebook.update") { step -> Update(folder, clock.instant()).run().forEach { (key, value) -> step.count(key, value) } }
         } catch (e: Exception) {
             // Only the type: a path or message can name a Thread, and logs hold no Personal Data.
             log.warn("Notebook update failed after {} ms: {}; it runs again at the next change", Duration.between(started, Instant.now()).toMillis(), e.javaClass.name)
@@ -104,7 +106,7 @@ class NotebookService(
         private val missing = mutableSetOf<String>()
         private val counts = mutableMapOf("read" to 0, "written" to 0, "deleted" to 0, "held" to 0, "failed" to 0, "foreign" to 0)
 
-        fun run() {
+        fun run(): Map<String, Int> {
             readEditsBack()
             val all = sessions.all()
             val planned = NotebookPages.plan(facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } }), threads.all().associateBy { it.id })
@@ -116,6 +118,7 @@ class NotebookService(
             folder.read(NotebookPages.INDEX).let { folder.write(NotebookPages.INDEX, PageFile.index(planned.filter { it.path in written }), it) }
             appendToLog()
             log.debug("notebook updated pages={} {}", written.size, counts)
+            return counts
         }
 
         /** A changed page is a Page edit: it goes to a Session as a Message, and the page waits for its Extraction. */
@@ -176,7 +179,7 @@ class NotebookService(
             val current = last?.takeUnless { it.fromSourcesOnly }?.content?.let(PageFile::body)
             val body =
                 try {
-                    model.writePage(PagePrompts.build(page, planned, current))
+                    observations.step("model.page", "sources" to page.sources.size) { model.writePage(PagePrompts.build(page, planned, current)) }
                 } catch (e: RuntimeException) {
                     log.warn("Notebook page failed: {}; it is written at the next update", e.javaClass.name)
                     counts.merge("failed", 1, Int::plus)

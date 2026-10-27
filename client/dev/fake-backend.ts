@@ -371,6 +371,35 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+type TelemetryEvent = { kind: "start" | "stop"; id: number; parent?: number; name: string; at: number; keys: Record<string, string>; tookMs?: number };
+
+/**
+ * The steps of one turn as GET /telemetry streams them (docs/live-architecture.md), timed from the batch: the model
+ * call lasts as long as the fake takes to reply. The fake runs no Recall or Extraction, but the steps show where they go.
+ */
+export function turnSteps(sessionId: string, replyDelayMs: number, firstId: number): { atMs: number; event: TelemetryEvent }[] {
+  const reply = Math.max(10, replyDelayMs - 20);
+  const steps: [number, number, string, boolean][] = [
+    [0, 2, "batch.receive", false],
+    [3, reply + 15, "turn", false],
+    [4, 2, "recall", true],
+    [7, 1, "context.assemble", true],
+    [9, reply - 4, "model.reply", true],
+    [reply + 6, 2, "reply.store", true],
+    [reply + 9, 2, "facts.write", true],
+  ];
+  const turnId = firstId + 1;
+  return steps
+    .flatMap(([start, took, name, inTurn], index) => {
+      const base = { id: firstId + index, parent: inTurn ? turnId : undefined, name, keys: { session: sessionId } };
+      return [
+        { atMs: start, event: { ...base, kind: "start" as const, at: 0 } },
+        { atMs: start + took, event: { ...base, kind: "stop" as const, at: 0, tookMs: took } },
+      ];
+    })
+    .sort((a, b) => a.atMs - b.atMs);
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
@@ -380,6 +409,25 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 export function fakeBackend(): Plugin {
   const store = createStore();
   let asleep = false;
+  const watchers = new Set<ServerResponse>();
+  let nextStepId = 1;
+
+  function handleTelemetry(res: ServerResponse): void {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    res.write(`data: ${JSON.stringify({ kind: "hello", at: Date.now() })}\n\n`);
+    watchers.add(res);
+    res.on("close", () => watchers.delete(res));
+    log({ method: "GET", path: "/telemetry", status: 200, watchers: watchers.size });
+  }
+
+  function streamTurn(sessionId: string): void {
+    if (watchers.size === 0) return;
+    const steps = turnSteps(sessionId, store.replyDelayMs, nextStepId);
+    nextStepId += steps.length;
+    for (const { atMs, event } of steps) {
+      setTimeout(() => watchers.forEach((watcher) => watcher.write(`data: ${JSON.stringify({ ...event, at: Date.now() })}\n\n`)), atMs);
+    }
+  }
 
   async function handlePostMessages(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const start = Date.now();
@@ -388,6 +436,7 @@ export function fakeBackend(): Plugin {
 
     const result = postMessages(store, body);
     sendJson(res, result.status, result.body);
+    if (result.status === 200) streamTurn(result.body.sessionId);
     log({
       method: "POST",
       path: "/messages",
@@ -466,6 +515,12 @@ export function fakeBackend(): Plugin {
           store.disclosures = [];
           log({ method, path: url });
           sendJson(res, 200, {});
+          return;
+        }
+
+        if (method === "GET" && url === "/telemetry") {
+          if (asleep) req.socket.destroy();
+          else handleTelemetry(res);
           return;
         }
 

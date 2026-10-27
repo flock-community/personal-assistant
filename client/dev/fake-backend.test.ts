@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, closeSession, createStore, getSession, listSessions, openSession, pendingApprovals, postMessages, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, closeSession, createStore, getSession, listSessions, openSession, pendingApprovals, postMessages, switchModel, turnSteps } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -173,5 +173,20 @@ describe("switching the model", () => {
     });
     expect(switchModel(store, { name: "nope" })).toEqual({ status: 400, body: { code: "model-not-served", description: undefined } });
     expect(store.models.current).toBe("gemma-4-26b-a4b-it-4bit");
+  });
+});
+
+describe("the telemetry of a turn", () => {
+  it("starts and stops each step once, the model call lasting until the reply, the steps of the turn under it", () => {
+    const steps = turnSteps("s1", REPLY_DELAY_MS, 10);
+    const turn = steps.find(({ event }) => event.name === "turn")!.event;
+    const reply = steps.filter(({ event }) => event.name === "model.reply");
+
+    for (const id of new Set(steps.map(({ event }) => event.id))) {
+      expect(steps.filter(({ event }) => event.id === id).map(({ event }) => event.kind)).toEqual(["start", "stop"]);
+    }
+    expect(reply[1]!.atMs).toBeLessThan(REPLY_DELAY_MS);
+    expect(reply[0]!.event.parent).toBe(turn.id);
+    expect(steps.every(({ event }) => event.keys.session === "s1")).toBe(true);
   });
 });

@@ -1359,6 +1359,18 @@ body {
   animation: ring-plop var(--enter-ms) both;
 }
 
+/* The live architecture: a lit arrow flows the way its call goes. */
+.arch-flow {
+  stroke-dasharray: 4 3;
+  animation: arch-flow 520ms linear infinite;
+}
+
+@keyframes arch-flow {
+  to {
+    stroke-dashoffset: -7;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition-duration: 0.001ms !important;

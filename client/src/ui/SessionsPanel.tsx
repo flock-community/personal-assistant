@@ -1,5 +1,8 @@
+import { useId, useState } from "react";
 import type { PersistenceState } from "../capture/buffer";
 import type { ModelList, SessionId } from "../capture/port";
+import { loadArchitectureOpen, saveArchitectureOpen } from "./architecture";
+import { ArchitectureMini } from "./ArchitectureMini";
 import { ModelControl } from "./ModelControl";
 import type { SessionListItem } from "./sessions";
 import { ThemeControl } from "./ThemeControl";
@@ -60,8 +63,16 @@ export function SessionsPanel({
   onSwitchModel: (name: string) => Promise<unknown>;
   className?: string;
 }) {
+  const [architectureOpen, setArchitectureOpen] = useState(loadArchitectureOpen);
+  const architectureId = useId();
+
+  function toggleArchitecture() {
+    setArchitectureOpen(!architectureOpen);
+    saveArchitectureOpen(!architectureOpen);
+  }
+
   return (
-    <nav aria-label="Sessions" className={`flex flex-col gap-4 bg-panel p-4 text-sm ${className}`}>
+    <nav aria-label="Sessions" className={`flex flex-col gap-4 bg-panel p-4 text-sm md:relative ${className}`}>
       <h2 className="m-0 flex-none text-xs font-semibold tracking-wide text-muted uppercase">Sessions</h2>
       {/* The list scrolls on its own, so a long one never pushes the controls below out of reach. */}
       <ul className="m-0 flex min-h-0 shrink list-none flex-col gap-1 overflow-y-auto p-0">
@@ -112,7 +123,11 @@ export function SessionsPanel({
         <button type="button" aria-pressed={privacyOpen} onClick={onTogglePrivacy} className={BUTTON}>
           Privacy Status
         </button>
+        <button type="button" aria-expanded={architectureOpen} aria-controls={architectureId} onClick={toggleArchitecture} className={BUTTON}>
+          Architecture
+        </button>
       </div>
+      <ArchitectureMini id={architectureId} open={architectureOpen} />
       {viewError && (
         <p role="alert" className="m-0 break-words text-ink">
           {viewError}

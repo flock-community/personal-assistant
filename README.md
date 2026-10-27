@@ -22,6 +22,8 @@ Sovereignty is what licenses the depth of input that makes the assistant worth h
 
 ![v0 architecture: mobile client over Tailscale to the web adapter, Kotlin hexagon core, egress chokepoint to a local model, bitemporal fact store](docs/architecture-v0.webp)
 
+To watch it work, open **Architecture** in the Sessions panel. A miniature of the topology lights each arrow while the step that crosses it runs: Recall, Context Assembly, the model call, a Connector or calendar read, the Fact writes. It reads a telemetry stream of step names, identifiers, counts and timings, never text. See [`docs/live-architecture.md`](docs/live-architecture.md).
+
 ## Where the thinking lives
 
 | | |
@@ -62,7 +64,7 @@ Run each command in its own terminal, after `make serve`:
 
 ```
 cd server && ./gradlew bootRun    # backend on :8080, talks to oMLX (Mac) or llama-server (Linux)
-cd client && npm run dev          # client on :5173, proxies /messages, /sessions, /audit, /notebook and /models to :8080
+cd client && npm run dev          # client on :5173, proxies the API and /telemetry to :8080
 ```
 
 To give the assistant your calendar, set `CALENDAR_ICS_URL` before `./gradlew bootRun` to the calendar's secret address: in Google Calendar, Settings, your calendar, "Secret address in iCal format". Anyone with that address reads the whole calendar, so keep it out of committed files. The backend reads it at most once every 5 minutes and shows the model the next 7 days on every turn ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)). Without it, the calendar is off.
@@ -96,7 +98,7 @@ You can edit a page. At the next update the backend reads your edit back as a Me
 The installed app needs HTTPS. Serve the build on the tailnet with a MagicDNS certificate:
 
 ```
-cd client && npm run build && npm run preview   # build on :4173, proxies /messages, /sessions, /audit, /notebook and /models to :8080
+cd client && npm run build && npm run preview   # build on :4173, proxies the API and /telemetry to :8080
 tailscale serve --bg 4173                        # https://<machine>.<tailnet>.ts.net
 ```
 

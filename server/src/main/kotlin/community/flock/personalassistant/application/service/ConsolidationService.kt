@@ -10,6 +10,7 @@ import community.flock.personalassistant.domain.model.ModelPart
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.ThreadSummary
+import io.micrometer.observation.ObservationRegistry
 import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
@@ -28,6 +29,7 @@ class ConsolidationService(
     private val summaries: ThreadSummaryStore,
     private val model: ModelGateway,
     private val transactions: TransactionTemplate,
+    private val observations: ObservationRegistry,
 ) : Consolidation {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -71,20 +73,30 @@ class ConsolidationService(
     private fun writeSummary(threadId: ThreadId) {
         val started = Instant.now()
         try {
-            val current = facts.findCurrentByThread(threadId, FACTS_PER_SUMMARY).filter { it.part != ModelPart.TERM }
+            val current =
+                observations.step("consolidation.read", "thread" to threadId.value) { step ->
+                    facts.findCurrentByThread(threadId, FACTS_PER_SUMMARY).filter { it.part != ModelPart.TERM }.also { step.count("facts", it.size) }
+                }
             if (current.isEmpty()) {
-                transactions.execute {
-                    summaries.erase(threadId)
-                    summaries.consolidated(threadId)
+                observations.step("consolidation.save", "thread" to threadId.value) {
+                    transactions.execute {
+                        summaries.erase(threadId)
+                        summaries.consolidated(threadId)
+                    }
                 }
                 log.debug("thread summary erased thread={} facts=0", threadId.value)
                 return
             }
             val thread = checkNotNull(threads.find(threadId)) { "no thread ${threadId.value} for a pending consolidation" }
-            val text = model.summarize(ThreadSummaryPrompts.build(thread, current)).trim()
-            transactions.execute {
-                summaries.save(ThreadSummary(threadId, text, current.map { it.id }))
-                summaries.consolidated(threadId)
+            val text =
+                observations.step("model.summarize", "thread" to threadId.value, "facts" to current.size) {
+                    model.summarize(ThreadSummaryPrompts.build(thread, current)).trim()
+                }
+            observations.step("consolidation.save", "thread" to threadId.value) {
+                transactions.execute {
+                    summaries.save(ThreadSummary(threadId, text, current.map { it.id }))
+                    summaries.consolidated(threadId)
+                }
             }
             log.debug("thread summary written thread={} facts={} tookMs={}", threadId.value, current.size, Duration.between(started, Instant.now()).toMillis())
         } catch (e: RuntimeException) {
