@@ -5,6 +5,7 @@ import community.flock.personalassistant.application.port.outbound.Calendar
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
 import community.flock.personalassistant.application.port.outbound.ModelTurn
+import community.flock.personalassistant.application.port.outbound.PageSources
 import community.flock.personalassistant.application.port.outbound.PendingExtraction
 import community.flock.personalassistant.application.port.outbound.ReplyStats
 import community.flock.personalassistant.application.port.outbound.ReplyStreams
@@ -62,6 +63,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.event.EventListener
 import org.springframework.core.NestedExceptionUtils
 import org.springframework.core.env.Environment
@@ -91,6 +93,8 @@ class ReplyService(
     private val threads: ThreadStore,
     private val summaries: ThreadSummaryStore,
     private val consolidation: ConsolidationService,
+    private val pages: PageSources,
+    private val events: ApplicationEventPublisher,
     private val streams: ReplyStreams,
     private val outbound: OutboundPort,
     private val approvals: ApprovalStore,
@@ -484,6 +488,7 @@ class ReplyService(
                     e.cause?.javaClass?.name,
                 )
                 done()
+                events.publishEvent(FactsChanged)
                 return true
             } catch (e: RuntimeException) {
                 log.warn(
@@ -522,6 +527,8 @@ class ReplyService(
                     // One close time for the batch: the Supersede does not name the Message that caused it. Throwaway.
                     val closedAt = input.maxOf { it.authoredAt }
                     plan.supersede.forEach { facts.supersede(it.id, closedAt) }
+                    // A Notebook page can hold the wrong wording until it is written again from its sources alone (ADR 0025).
+                    pages.release(plan.correct.map { it.first.id })
                     plan.correct.zip(correctEmbeddings).forEach { (correct, embedding) -> facts.correct(correct.first.id, correct.second, embedding) }
                     // A summary made from a corrected Fact holds the old wording until it is written again (ADR 0014).
                     summaries.markPending(plan.correct.flatMap { (fact, _) -> summaries.threadsMadeFrom(fact.id) }.distinct())
@@ -556,6 +563,7 @@ class ReplyService(
                 },
             )
         if (plan.correct.isNotEmpty()) consolidation.writePendingSummariesInBackground()
+        events.publishEvent(FactsChanged)
         // Thread ids only: a Thread name is model-written text about the user's life.
         log.debug(
             "extracted session={} saved={} superseded={} corrected={} dropped={} thread={}->{} constraints={}->{} removedConstraints={} tookMs={}",

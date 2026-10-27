@@ -9,7 +9,7 @@ import type { Theme } from "./theme";
 const BUTTON =
   "cursor-pointer rounded-md border border-line bg-page px-3 py-2 text-ink enabled:hover:bg-crust aria-pressed:bg-crust aria-pressed:font-semibold disabled:cursor-default disabled:opacity-50";
 
-/** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Notebook. */
+/** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Audit. */
 export function SessionsPanel({
   sessions,
   onShowSession,
@@ -118,7 +118,7 @@ export function SessionsPanel({
           {viewError}
         </p>
       )}
-      <p className="m-0 text-muted">Closed sessions are in the Notebook.</p>
+      <p className="m-0 text-muted">Closed sessions are in the Audit.</p>
       <button
         type="button"
         onClick={onStartOnboarding}

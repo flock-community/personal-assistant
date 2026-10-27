@@ -187,7 +187,7 @@ export interface Transport {
   listSessions(): Promise<SessionSummary[]>;
   getSession(id: SessionId): Promise<SessionView>;
   closeSession(id: SessionId): Promise<SessionView>;
-  /** The Notebook's Session log, as markdown. */
+  /** The Notebook: the pages the model wrote, as one markdown page. */
   getNotebook(): Promise<string>;
   /** Every page of the Audit Export. The first is the index. */
   getAudit(): Promise<[AuditPage, ...AuditPage[]]>;

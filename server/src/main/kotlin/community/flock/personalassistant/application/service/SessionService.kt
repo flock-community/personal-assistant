@@ -19,7 +19,6 @@ import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.audit.AuditExport
 import community.flock.personalassistant.domain.audit.AuditPage
-import community.flock.personalassistant.domain.notebook.SessionLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Instant
@@ -34,6 +33,7 @@ class SessionService(
     private val threads: ThreadStore,
     private val consolidation: Consolidation,
     private val summaries: ThreadSummaryStore,
+    private val notebook: NotebookService,
     private val approvals: ApprovalStore,
     private val disclosures: DisclosureStore,
 ) {
@@ -80,17 +80,11 @@ class SessionService(
         val wasOpen = sessions.find(id)?.isClosed == false
         val closed = sessions.update(id) { it.copy(closedAt = it.closedAt ?: Instant.now().truncatedTo(ChronoUnit.MICROS)) } ?: return null
         approvals.endSessionApprovals(id)
-        if (wasOpen) consolidation.consolidate(closed)
+        if (wasOpen) {
+            consolidation.consolidate(closed)
+            notebook.updateInBackground()
+        }
         return closed
-    }
-
-    fun notebook(): String {
-        val all = sessions.all()
-        return SessionLog.render(
-            all,
-            facts.findByMessages(all.flatMap { session -> session.messages.map { it.id } }),
-            threads.all().associateBy { it.id },
-        )
     }
 
     /** The Audit Export: every Session, Thread and Subject as linked pages, inferred and superseded Facts and Thread summaries included. */

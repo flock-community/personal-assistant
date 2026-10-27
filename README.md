@@ -69,6 +69,18 @@ To give the assistant your calendar, set `CALENDAR_ICS_URL` before `./gradlew bo
 
 `FAKE_BACKEND=1 npm run dev` replaces the backend with an in-process fake. `npm run e2e` uses the fake. `npm run e2e:real` runs the real backend against a stub model server.
 
+### The Notebook in Obsidian
+
+The Notebook is a wiki the model writes from what you tell it, kept in a folder that Obsidian opens as a vault ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)). Set the folder before you start the backend:
+
+```
+NOTEBOOK_PATH=~/vaults/notebook ./gradlew bootRun    # or notebook.path in application.yml
+```
+
+In Obsidian, choose "Open folder as vault" and pick that folder, or point the path at a folder inside a vault you already use. The backend writes `index.md`, `log.md`, `About you.md`, `Threads/`, `Lexicon/` and `Relations/`. After each Extraction, when a Session closes and when a Fact is erased, the model writes again each page whose Facts changed. An erased Fact is gone from every page when Erase returns.
+
+You can edit a page. At the next update the backend reads your edit back as a Message in that day's Notebook edits Session, the assistant answers it, and what the edit states becomes Facts through Extraction. The next version of the page keeps your edit. Each page carries `owned-by: personal-assistant` in its frontmatter; the backend writes and deletes only those pages, so your own notes and the `.obsidian` settings are left alone. Remove that line from a page and it is yours. Leave the path unset and the Notebook is off.
+
 ### Installing on a phone
 
 The installed app needs HTTPS. Serve the build on the tailnet with a MagicDNS certificate:
@@ -98,6 +110,7 @@ Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are bui
 - Extraction writes Facts after each reply, and Recall finds them before the next one, by keyword and by embedding ([ADR-0015](docs/adr/0015-recall-runs-before-the-reply-and-extraction-after-it.md), [ADR-0017](docs/adr/0017-recall-merges-vector-and-keyword-search.md)).
 - Context Assembly builds what the model sees at each turn ([spec](docs/spec/context-assembly.md)). Onboarding starts the Fact store with a seed ([spec](docs/spec/onboarding.md)).
 - Consolidation writes Thread summaries.
+- The model keeps the Notebook as a wiki in an Obsidian vault, and reads your edits back ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)).
 - The phone captures while the laptop sleeps, and replies stream while the model writes them ([spec](docs/spec/streaming.md)).
 
 Not built yet: Erase as something the user can request ([ADR-0013](docs/adr/0013-erase-is-requested-in-a-session-and-confirmed-outside-the-model.md); the backend path exists, per [ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md)) and Privacy Status. Local inference is scripted; the map is being worked, and the glossary, threat model and ADRs grow as questions close.

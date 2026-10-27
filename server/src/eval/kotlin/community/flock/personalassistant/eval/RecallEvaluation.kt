@@ -23,6 +23,7 @@ import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.notebook.PagePrompt
 import io.kotest.core.spec.style.FunSpec
 import org.springframework.beans.factory.config.BeanDefinitionCustomizer
 import org.springframework.boot.builder.SpringApplicationBuilder
@@ -122,6 +123,8 @@ private class CapturingGateway : ModelGateway {
     override fun extract(prompt: ExtractionPrompt): ExtractionReply = throw UnsupportedOperationException()
 
     override fun summarize(prompt: ThreadSummaryPrompt): String = throw UnsupportedOperationException()
+
+    override fun writePage(prompt: PagePrompt): String = throw UnsupportedOperationException()
 
     override fun embedStatements(statements: List<String>): List<FloatArray> = checkNotNull(embedder) { "keyword search only" }.embedStatements(statements)
 

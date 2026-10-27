@@ -11,6 +11,7 @@ import community.flock.personalassistant.domain.consolidation.ThreadSummaryPromp
 import community.flock.personalassistant.domain.context.Context
 import community.flock.personalassistant.domain.extraction.ExtractionPrompt
 import community.flock.personalassistant.domain.extraction.ExtractionReply
+import community.flock.personalassistant.domain.notebook.PagePrompt
 import java.util.concurrent.atomic.AtomicReference
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -59,6 +60,12 @@ class OmlxModelGateway(
 
     override fun summarize(prompt: ThreadSummaryPrompt): String {
         val response = restClient.threadSummary(model.get(), prompt)
+        checkNoWarning(response.headers)
+        return response.body.firstContent("oMLX")
+    }
+
+    override fun writePage(prompt: PagePrompt): String {
+        val response = restClient.notebookPage(properties.model, prompt)
         checkNoWarning(response.headers)
         return response.body.firstContent("oMLX")
     }

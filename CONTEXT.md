@@ -1,6 +1,6 @@
 # Personal Assistant
 
-A private, at-hand personal assistant: voice and text capture, a sparring conversation, and two surfaces onto one store — the Recall the assistant draws on, and the Notebook the user reads.
+A private, at-hand personal assistant: voice and text capture, a sparring conversation, and two surfaces over one store of Facts — the Recall the assistant draws on, and the Notebook the user reads.
 
 ## Language
 
@@ -32,15 +32,23 @@ _Avoid_: Prompt building, context window management, RAG
 
 ### Recall and the Notebook
 
-Two surfaces onto one store. Neither of them is called "memory".
+Two surfaces over one store of Facts. Neither of them is called "memory".
 
 **Recall**:
 What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only through Extraction or Consolidation, never by the user filing one directly. The user's verbs over it are Supersede, Correct, Erase and Suppress.
 _Avoid_: Memory, the memory store, long-term memory
 
 **Notebook**:
-What the user opens and reads: a projection computed over the same Facts, never a second store. It therefore cannot contradict Recall, and can hold nothing Recall cannot represent. Its pages are the model of the user — one per Thread, one per Relation, a Lexicon page per Thread, and a dated Session log — rather than an imported note-taking method.
-_Avoid_: Knowledge base, wiki, vault, second brain, notes
+What the user opens and reads: a wiki the model writes from Facts and keeps in a folder the user opens in Obsidian, their vault. Its pages follow the model of the user — one about the user, one per Thread, a Lexicon page per Thread and one per Relation — with an index and a log that no model writes. It is not Recall: Context Assembly never reads a page, and a Fact enters Recall only through Extraction, a Page edit included. A page is written again whenever its Page sources change.
+_Avoid_: Knowledge base, second brain, notes, export
+
+**Page sources**:
+The Facts one Notebook page is written from, recorded with the page, so Erase and Correct know exactly which pages to write again. Only `asserted` and `confirmed` Facts are sources.
+_Avoid_: Citations, references, backlinks
+
+**Page edit**:
+A change the user made to a Notebook page in the vault. The assistant reads it back as a Message from the user, framed as page text, so what it states enters Recall through Extraction; the next version of the page keeps it.
+_Avoid_: Sync, import, write-back
 
 **Statement**:
 A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written when the Fact is extracted, rewritten only by Correct, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term. It says one thing, in the first person for what the user says about themself ("I bike to work"), and names anyone else ("Anouk lives in Lisbon").

@@ -16,6 +16,7 @@ import community.flock.personalassistant.domain.model.AssistantMessage
 import community.flock.personalassistant.domain.model.ConnectorExchangeMessage
 import community.flock.personalassistant.domain.model.Message
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.notebook.PagePrompt
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -337,6 +338,15 @@ fun RestClient.threadSummary(model: String?, prompt: ThreadSummaryPrompt) =
         ChatCompletionRequest(
             model,
             listOf(ChatMessage("system", prompt.instruction), ChatMessage("user", prompt.facts)),
+            ChatTemplateKwargs(false),
+        ),
+    )
+
+fun RestClient.notebookPage(model: String?, prompt: PagePrompt) =
+    chatCompletion(
+        ChatCompletionRequest(
+            model,
+            listOf(ChatMessage("system", prompt.instruction), ChatMessage("user", prompt.input)),
             ChatTemplateKwargs(false),
         ),
     )

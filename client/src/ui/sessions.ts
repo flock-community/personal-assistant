@@ -20,7 +20,7 @@ export function sessionLabel(session: { title?: string; thread?: string }, at: s
 
 /**
  * The open Sessions, in the backend's order (newest first). Closed ones are in
- * the Notebook. The current Session is always listed: one the backend leaves
+ * the Audit. The current Session is always listed: one the backend leaves
  * out, because the user has not said anything in it yet, comes first as new.
  */
 export function sessionList(sessions: SessionSummary[], current: SessionId | undefined): SessionListItem[] {

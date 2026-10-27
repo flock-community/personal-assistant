@@ -286,7 +286,7 @@ class SessionApiTest : FunSpec() {
 
             val session = awaitMessages(a, 2)
             val longId = UUID.fromString(session["messages"][0]["messageId"].asString())
-            awaitNotebook(statement)
+            awaitStatements(statement)
             val requests = eventually(5.seconds) { extractionRequests().filter { request -> paragraphs.any { request.lastContent().contains("[0] $it") } }.also { it.size shouldBe 6 } }
             requests.map { request -> paragraphs.indexOfFirst { request.lastContent().contains("Messages:\n[0] $it") } } shouldContainExactly (0..5).toList()
             requests.forEachIndexed { index, request -> request.lastContent() shouldContain "part ${index + 1} of 6" }
@@ -368,7 +368,7 @@ class SessionApiTest : FunSpec() {
             awaitThread(a, thread)
             extractionsFor["Not Acme, Globex"] = { extraction(thread, listOf("I start at Globex."), supersedes = listOf(knownFact(it, "I start at Acme."))) }
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Not Acme, Globex")))
-            awaitNotebook("- 2026-09-01: I start at Acme. (superseded 2026-09-02)")
+            awaitStatements("2026-09-01 08:00 – 2026-09-02 08:00 · asserted · I start at Acme. ·")
             close(a)
 
             extractions["Start date?"] = extraction(thread, emptyList())
@@ -423,7 +423,7 @@ class SessionApiTest : FunSpec() {
             extractionsFor["Initech, with ch"] = { extraction(thread, emptyList(), corrects = listOf(knownFact(it, "I joined Initek.") to "I joined Initech.")) }
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-07-01T08:01:00Z", "Initech, with ch")))
 
-            awaitNotebook("- 2026-07-01: I joined Initech.\n")
+            awaitStatements("2026-07-01 08:00 – current · asserted · I joined Initech. ·")
             facts.findByMessages(listOf(MessageId(UUID.fromString(id)))).single().embedding shouldBe floatArrayOf(-1f, 0f, 0f)
         }
 
@@ -464,7 +464,7 @@ class SessionApiTest : FunSpec() {
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-09-02T08:00:00Z", "Also a bike")))
 
             awaitMessages(a, 4)
-            awaitNotebook("I ride a bike.") shouldContain "- 2026-09-01: I drive a Volvo.\n"
+            awaitStatements("I ride a bike.") shouldContain "2026-09-01 08:00 – current · asserted · I drive a Volvo. ·"
         }
 
         test("the Extraction turn continues the reply's conversation") {
@@ -487,7 +487,7 @@ class SessionApiTest : FunSpec() {
             extractions[first] = extraction("Batch ${UUID.randomUUID()}", listOf("I bought a canoe."), message = 1)
             post(sendMessages(null, null, message(UUID.randomUUID().toString(), "2026-08-01T08:00:00Z", first), message(UUID.randomUUID().toString(), "2026-08-02T08:00:00Z", "and a paddle")))
 
-            awaitNotebook("- 2026-08-02: I bought a canoe.")
+            awaitStatements("2026-08-02 08:00 – current · asserted · I bought a canoe. ·")
         }
 
         test("a Correct rewrites the Statement in place and closes nothing") {
@@ -498,8 +498,7 @@ class SessionApiTest : FunSpec() {
             extractionsFor["Acme, with a c"] = { extraction(thread, emptyList(), corrects = listOf(knownFact(it, "I joined Akme.") to "I joined Acme.")) }
             post(sendMessages("\"$a\"", null, message(UUID.randomUUID().toString(), "2026-07-01T08:01:00Z", "Acme, with a c")))
 
-            val notebook = awaitNotebook("- 2026-07-01: I joined Acme.\n")
-            notebook shouldNotContain "Akme"
+            awaitStatements("2026-07-01 08:00 – current · asserted · I joined Acme. ·") shouldNotContain "Akme"
         }
 
         test("a failed extraction still gets a reply") {
@@ -733,8 +732,8 @@ class SessionApiTest : FunSpec() {
     private fun listSessions(): JsonNode =
         json.readTree(http.send(HttpRequest.newBuilder(URI("http://localhost:$port/sessions")).build(), HttpResponse.BodyHandlers.ofString()).body())
 
-    private fun notebook(): String =
-        json.readTree(http.send(HttpRequest.newBuilder(URI("http://localhost:$port/notebook")).build(), HttpResponse.BodyHandlers.ofString()).body())["markdown"].asString()
+    /** The Audit Export's page about the user: every Statement about the user, with its interval and provenance, and no Message. */
+    private fun statements(): String = audit()["pages"].values().single { it["title"].asString() == "The user" }["markdown"].asString()
 
     private fun audit(): JsonNode =
         json.readTree(http.send(HttpRequest.newBuilder(URI("http://localhost:$port/audit")).build(), HttpResponse.BodyHandlers.ofString()).body())
@@ -760,8 +759,8 @@ class SessionApiTest : FunSpec() {
             getSession(sessionId).second.shouldNotBeNull().also { it["thread"].asString() shouldBe thread }
         }
 
-    private suspend fun awaitNotebook(text: String): String =
-        eventually(5.seconds) { notebook().also { it shouldContain text } }
+    private suspend fun awaitStatements(text: String): String =
+        eventually(5.seconds) { statements().also { it shouldContain text } }
 
     private suspend fun awaitMessages(sessionId: String, count: Int): JsonNode =
         eventually(5.seconds) {
