@@ -29,6 +29,11 @@ if (reply) {
     source.close();
     location.reload();
   });
+  // The turn ended in a request for an Approval: the page shows it once reloaded.
+  source.addEventListener("approval_needed", () => {
+    source.close();
+    location.reload();
+  });
   source.addEventListener("failed", () => {
     reply.hidden = false;
     reply.classList.add("failed");

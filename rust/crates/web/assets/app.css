@@ -121,3 +121,62 @@ button.secondary { background: transparent; color: var(--accent); }
 }
 
 .audit-page summary { cursor: pointer; padding: 6px 0; }
+
+.composer .send { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.braindump { font-size: 0.85rem; color: var(--muted); cursor: pointer; }
+.message.braindump { border-style: dashed; }
+
+.approval {
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  padding: 12px;
+  margin: 12px 0;
+  background: var(--surface);
+}
+.approval p { margin: 4px 0; }
+.approval input[type="text"] {
+  width: 100%;
+  font: inherit;
+  padding: 6px 8px;
+  margin: 6px 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+.choices { display: flex; gap: 8px; flex-wrap: wrap; }
+button.danger { border-color: #b4483c; color: #b4483c; }
+button.small { padding: 2px 8px; font-size: 0.8rem; }
+
+.arguments {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin: 4px 0;
+}
+
+.disclosures { margin-top: 6px; font-size: 0.85rem; color: var(--muted); }
+.disclosures ul, .disclosure-list, .standing { list-style: none; padding: 0; margin: 4px 0; }
+.disclosure-list li, .standing li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+
+.model { display: flex; gap: 8px; flex-wrap: wrap; }
+.model select {
+  font: inherit;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.problem { color: #b4483c; }
+
+@media (max-width: 520px) {
+  .top { flex-direction: column; align-items: flex-start; gap: 6px; }
+  .top nav { flex-wrap: wrap; gap: 10px; }
+  .message { max-width: 100%; }
+}

@@ -992,6 +992,11 @@ impl ScriptedModel {
         *self.switchable.lock().unwrap() = switchable;
     }
 
+    /// The models as the server serves them now.
+    pub fn models_now(&self) -> ServedModels {
+        self.served.lock().unwrap().clone().and_then(Result::ok).expect("served models")
+    }
+
     pub fn last_turn(&self) -> TurnRequest {
         self.turns.lock().unwrap().last().cloned().expect("the model was asked for a turn")
     }

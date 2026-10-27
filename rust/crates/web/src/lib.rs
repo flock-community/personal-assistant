@@ -1,5 +1,7 @@
-//! The server-rendered client: the session list, a Session's conversation with its streamed reply, and the
-//! Notebook's Session log, rendered by topcoat over the same inbound port the JSON API uses.
+//! The server-rendered client: the session list, a Session's conversation with its streamed reply, the Approval
+//! prompts and the Disclosures under each reply (ADR 0020), the Braindump switch, the Notebook, the Audit Export, and
+//! the settings with the model switcher (ADR 0024), the Always Approvals and every Disclosure. Rendered by topcoat
+//! over the same inbound ports the JSON API uses.
 
 use std::convert::Infallible;
 
@@ -7,7 +9,9 @@ use chrono::{DateTime, Utc};
 use futures_util::Stream;
 use pa_adapters::inbound::Inbound;
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView};
-use pa_domain::model::{Message, MessageId, SessionId, UserMessage};
+use pa_application::port::outbound::ModelSwitch;
+use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, ToolKind};
+use pa_domain::model::{ApprovalId, DisclosureId, Message, MessageId, SessionId, UserMessage};
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
@@ -20,6 +24,7 @@ use topcoat::view::{View, class, view};
 
 mod params {
     topcoat::router::path_param!(pub id);
+    topcoat::router::path_param!(pub approval);
 }
 
 const STYLESHEET: &str = include_str!("../assets/app.css");
@@ -33,6 +38,11 @@ pub fn pages(builder: RouterBuilder) -> RouterBuilder {
         .page(conversation)
         .page(session_log)
         .page(audit_export)
+        .page(settings)
+        .route(answer_approval)
+        .route(switch_model)
+        .route(revoke_standing)
+        .route(erase_disclosure)
         .route(open_session)
         .route(send_message)
         .route(close_session)
@@ -76,6 +86,7 @@ async fn root_layout(slot: Slot<'_>) -> Result<impl View> {
                         <a href="/">"Sessions"</a>
                         <a href="/log">"Notebook"</a>
                         <a href="/export">"Audit Export"</a>
+                        <a href="/settings">"Settings"</a>
                     </nav>
                 </header>
                 <main>(slot)</main>
@@ -127,6 +138,14 @@ async fn home(cx: &Cx) -> Result<impl View> {
 async fn conversation(cx: &Cx) -> Result<impl View> {
     let id = session_id(cx);
     let view = inbound(cx).sessions.get(&id).await?.ok_or_not_found()?;
+    let approvals: Vec<ApprovalCard> = inbound(cx)
+        .approvals
+        .pending()
+        .await?
+        .iter()
+        .filter(|approval| approval.session_id == id)
+        .map(|approval| ApprovalCard::of(approval, &id))
+        .collect();
     let message_count = view.session.messages.len();
     let closed = view.session.is_closed();
     let entries = transcript(&view);
@@ -156,6 +175,22 @@ async fn conversation(cx: &Cx) -> Result<impl View> {
                     <li class=(entry.class)>
                         <div class="text">(entry.text)</div>
                         <div class="meta">(entry.at)</div>
+                        if !entry.sent.is_empty() {
+                            <details class="disclosures">
+                                <summary>"Sent out " (entry.sent.len()) " time(s)"</summary>
+                                <ul>
+                                    for sent in entry.sent {
+                                        <li>
+                                            <code>(sent.what)</code>
+                                            <pre class="arguments">(sent.arguments)</pre>
+                                            <form method="post" action=(sent.erase)>
+                                                <button type="submit" class="secondary small">"Erase this Disclosure"</button>
+                                            </form>
+                                        </li>
+                                    }
+                                </ul>
+                            </details>
+                        }
                         if !entry.recalled.is_empty() {
                             <details class="recalled">
                                 <summary>"Recalled " (entry.recalled.len()) " earlier facts"</summary>
@@ -169,6 +204,19 @@ async fn conversation(cx: &Cx) -> Result<impl View> {
                     </li>
                 }
             </ol>
+            for card in approvals {
+                <form class="approval" method="post" action=(card.action)>
+                    <p><strong>"The assistant asks to " (card.verb) " " (card.connector) "."</strong></p>
+                    <p class="meta">"Tool: " (card.tool) ". Nothing is sent until you answer. These are the exact arguments it would send:"</p>
+                    <pre class="arguments">(card.arguments)</pre>
+                    <input type="text" name="reason" placeholder="Reason, if you refuse (optional)">
+                    <div class="choices">
+                        for choice in card.choices {
+                            <button type="submit" name="choice" value=(choice.0) class=(choice.2)>(choice.1)</button>
+                        }
+                    </div>
+                </form>
+            }
             <div
                 id="reply"
                 class="message assistant streaming"
@@ -184,7 +232,13 @@ async fn conversation(cx: &Cx) -> Result<impl View> {
             } else {
                 <form class="composer" method="post" action=(format!("{url}/messages"))>
                     <textarea name="text" rows="3" required="" placeholder="Say something" autofocus=""></textarea>
-                    <button type="submit">"Send"</button>
+                    <div class="send">
+                        <label class="braindump" title="Record loose thoughts: the assistant lists them back and adds nothing">
+                            <input type="checkbox" name="braindump" value="true">
+                            " Braindump"
+                        </label>
+                        <button type="submit">"Send"</button>
+                    </div>
                 </form>
             }
         </section>
@@ -196,6 +250,62 @@ struct Entry {
     text: String,
     at: String,
     recalled: Vec<String>,
+    sent: Vec<Sent>,
+}
+
+/// One Disclosure under the reply it was made for.
+struct Sent {
+    what: String,
+    arguments: String,
+    erase: String,
+}
+
+impl Sent {
+    fn of(disclosure: &Disclosure, back: &str) -> Self {
+        Self {
+            what: format!(
+                "{} · {} {} · {}",
+                day(disclosure.disclosed_at),
+                disclosure.connector,
+                disclosure.tool,
+                disclosure.choice.name().to_lowercase()
+            ),
+            arguments: disclosure.arguments.clone(),
+            erase: format!("/disclosures/{}/erase?back={back}", disclosure.id),
+        }
+    }
+}
+
+/// A request for an Approval, shown in full with the choices its tool offers. The model cannot press these.
+struct ApprovalCard {
+    action: String,
+    verb: &'static str,
+    connector: String,
+    tool: String,
+    arguments: String,
+    choices: Vec<(&'static str, &'static str, &'static str)>,
+}
+
+impl ApprovalCard {
+    fn of(approval: &PendingApproval, session: &SessionId) -> Self {
+        Self {
+            action: format!("{}/approvals/{}", conversation_url(session), approval.id),
+            verb: if approval.kind == ToolKind::Lookup { "read from" } else { "change something in" },
+            connector: approval.connector.clone(),
+            tool: approval.tool.clone(),
+            arguments: approval.call.arguments.clone(),
+            choices: approval
+                .offered
+                .iter()
+                .map(|choice| match choice {
+                    ApprovalChoice::Once => ("ONCE", "Allow once", ""),
+                    ApprovalChoice::Session => ("SESSION", "Allow for this session", "secondary"),
+                    ApprovalChoice::Always => ("ALWAYS", "Always allow", "secondary"),
+                    ApprovalChoice::Deny => ("DENY", "Refuse", "secondary danger"),
+                })
+                .collect(),
+        }
+    }
 }
 
 fn transcript(view: &SessionView) -> Vec<Entry> {
@@ -205,10 +315,15 @@ fn transcript(view: &SessionView) -> Vec<Entry> {
         .filter_map(|message| match message {
             Message::Exchange(_) => None,
             Message::User(m) => Some(Entry {
-                class: "message user",
+                class: if m.braindump { "message user braindump" } else { "message user" },
                 text: m.text.clone(),
-                at: day(m.authored_at),
+                at: if m.braindump {
+                    format!("{} · braindump", day(m.authored_at))
+                } else {
+                    day(m.authored_at)
+                },
                 recalled: Vec::new(),
+                sent: Vec::new(),
             }),
             Message::Assistant(m) => Some(Entry {
                 class: "message assistant",
@@ -220,12 +335,19 @@ fn transcript(view: &SessionView) -> Vec<Entry> {
                     .filter_map(|id| view.recalled.get(id))
                     .map(|f| format!("{} · {}", f.valid_from.format("%Y-%m-%d"), f.statement))
                     .collect(),
+                sent: view
+                    .disclosures
+                    .get(&m.id)
+                    .into_iter()
+                    .flatten()
+                    .map(|d| Sent::of(d, &conversation_url(&view.session.id)))
+                    .collect(),
             }),
         })
         .collect()
 }
 
-/// The Notebook's Session log: a template over Facts (ADR 0008).
+/// The Notebook: the pages the model wrote from Facts (ADR 0025), links shown as page names.
 #[page("/log")]
 async fn session_log(cx: &Cx) -> Result<impl View> {
     let markdown = inbound(cx).notebook.read().await?;
@@ -267,6 +389,8 @@ async fn open_session(cx: &Cx, Form(form): Form<OpenForm>) -> Result<SeeOther> {
 #[derive(Deserialize)]
 struct ComposeForm {
     text: String,
+    #[serde(default)]
+    braindump: Option<String>,
 }
 
 /// One Utterance from the composer, sent as a Message. The reply streams in on the conversation page.
@@ -280,7 +404,7 @@ async fn send_message(cx: &Cx, Form(form): Form<ComposeForm>) -> Result<SeeOther
             id: MessageId::mint(),
             authored_at: DateTime::from_timestamp_micros(now.timestamp_micros()).unwrap_or(now),
             text: text.to_string(),
-            braindump: false,
+            braindump: form.braindump.as_deref() == Some("true"),
         };
         let command =
             SendMessages { session_id: Some(id.clone()), client_group_ref: None, messages: vec![message] };
@@ -326,6 +450,147 @@ fn event(reply: &pa_adapters::inbound::stream::ReplyEvent) -> Event {
         .and_then(|v| v.as_str().map(str::to_lowercase))
         .unwrap_or_default();
     Event::new().event(name).data(serde_json::to_string(reply).unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct AnswerForm {
+    choice: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// The user's answer to a request for an Approval. The reply then streams in on the conversation page.
+#[route(POST "/s/{id}/approvals/{approval}")]
+async fn answer_approval(cx: &Cx, Form(form): Form<AnswerForm>) -> Result<SeeOther> {
+    let id = session_id(cx);
+    let approval = path_param::<params::Approval>(cx).parse().map(ApprovalId).ok().ok_or_not_found()?;
+    let choice = ApprovalChoice::parse(&form.choice).ok_or_not_found()?;
+    inbound(cx).approvals.answer(approval, choice, form.reason).await?;
+    Ok(see_other(conversation_url(&id)))
+}
+
+#[derive(Deserialize, Default)]
+struct SettingsQuery {
+    #[serde(default)]
+    problem: Option<String>,
+}
+
+/// The model switcher (ADR 0024), the Always Approvals the user can revoke, and every Disclosure (ADR 0020).
+#[page("/settings")]
+async fn settings(cx: &Cx) -> Result<impl View> {
+    let problem = topcoat::router::parse_query_params::<SettingsQuery>(cx).unwrap_or_default().problem;
+    let problem = problem.map(|code| match code.as_str() {
+        "model-not-served" => "The model server serves no model by that name.",
+        "model-fixed" => "The model server serves only the model it started with.",
+        _ => "The model server did not answer.",
+    });
+    let models = inbound(cx).models.list().await.ok();
+    let standing = inbound(cx).approvals.standing_always().await?;
+    let disclosures: Vec<Sent> =
+        inbound(cx).approvals.disclosures().await?.iter().map(|d| Sent::of(d, "/settings")).collect();
+    Ok(view! {
+        <section>
+            <h1>"Model"</h1>
+            if let Some(problem) = problem {
+                <p class="problem">(problem)</p>
+            }
+            if let Some(models) = models {
+                <form class="model" method="post" action="/settings/model">
+                    <select name="name">
+                        for name in models.available.clone() {
+                            if models.current.as_deref() == Some(name.as_str()) {
+                                <option value=(name.clone()) selected="">(name)</option>
+                            } else {
+                                <option value=(name.clone())>(name)</option>
+                            }
+                        }
+                    </select>
+                    <button type="submit">"Use this model"</button>
+                </form>
+                <p class="meta">"Replies, Extraction and Consolidation use it from the next call on, until the backend restarts."</p>
+            } else {
+                <p class="empty">"The model server did not list its models."</p>
+            }
+        </section>
+        <section>
+            <h1>"Always allowed"</h1>
+            if standing.is_empty() {
+                <p class="empty">"No tool is always allowed."</p>
+            }
+            <ul class="standing">
+                for approval in standing {
+                    <li>
+                        (approval.connector.clone()) " " (approval.tool.clone()) " · since " (day(approval.granted_at))
+                        <form method="post" action=(format!("/approvals/standing/{}/revoke", approval.id))>
+                            <button type="submit" class="secondary small">"Revoke"</button>
+                        </form>
+                    </li>
+                }
+            </ul>
+        </section>
+        <section>
+            <h1>"Disclosures"</h1>
+            <p class="meta">"Everything that left this machine, newest first. Erasing a Fact does not reach these: the Connector still holds what it received."</p>
+            if disclosures.is_empty() {
+                <p class="empty">"Nothing has left this machine."</p>
+            }
+            <ul class="disclosure-list">
+                for sent in disclosures {
+                    <li>
+                        <code>(sent.what)</code>
+                        <pre class="arguments">(sent.arguments)</pre>
+                        <form method="post" action=(sent.erase)>
+                            <button type="submit" class="secondary small">"Erase this Disclosure"</button>
+                        </form>
+                    </li>
+                }
+            </ul>
+        </section>
+    })
+}
+
+#[derive(Deserialize)]
+struct ModelForm {
+    name: String,
+}
+
+#[route(POST "/settings/model")]
+async fn switch_model(cx: &Cx, Form(form): Form<ModelForm>) -> Result<SeeOther> {
+    let problem = match inbound(cx).models.switch(&form.name).await {
+        Ok(ModelSwitch::Switched(_)) => return Ok(see_other("/settings")),
+        Ok(ModelSwitch::NotServed(_)) => "model-not-served",
+        Ok(ModelSwitch::Fixed) => "model-fixed",
+        Err(_) => "models-unavailable",
+    };
+    Ok(see_other(format!("/settings?problem={problem}")))
+}
+
+#[route(POST "/approvals/standing/{id}/revoke")]
+async fn revoke_standing(cx: &Cx) -> Result<SeeOther> {
+    if let Ok(id) = path_param::<params::Id>(cx).parse() {
+        inbound(cx).approvals.revoke(ApprovalId(id)).await?;
+    }
+    Ok(see_other("/settings"))
+}
+
+#[derive(Deserialize, Default)]
+struct BackQuery {
+    #[serde(default)]
+    back: Option<String>,
+}
+
+#[route(POST "/disclosures/{id}/erase")]
+async fn erase_disclosure(cx: &Cx) -> Result<SeeOther> {
+    if let Ok(id) = path_param::<params::Id>(cx).parse() {
+        inbound(cx).approvals.erase_disclosure(DisclosureId(id)).await?;
+    }
+    // Only a page of this server: an outside address is never a target.
+    let back = topcoat::router::parse_query_params::<BackQuery>(cx)
+        .unwrap_or_default()
+        .back
+        .filter(|back| back.starts_with('/') && !back.starts_with("//"))
+        .unwrap_or_else(|| "/settings".into());
+    Ok(see_other(back))
 }
 
 #[route(GET "/assets/app.css")]
