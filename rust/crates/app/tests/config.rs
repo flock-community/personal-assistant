@@ -47,6 +47,8 @@ fn the_environment_overrides_the_file_and_carries_the_api_key() {
         ("PA_DB_PATH", "/tmp/x.db"),
         ("PA_ENGINE", "omlx"),
         ("PA_MODEL_URL", "http://127.0.0.1:9100"),
+        ("PA_MODEL", "Qwen3.8-27B-4bit"),
+        ("PA_EMBEDDING_MODEL", "Qwen3-Embedding-0.6B-8bit"),
         ("OMLX_API_KEY", "s3cret"),
     ]));
     let mut config = Config::default();
@@ -61,6 +63,8 @@ fn the_environment_overrides_the_file_and_carries_the_api_key() {
     config.database.path = "/tmp/x.db".into();
     config.inference.engine = "omlx".into();
     config.inference.base_url = "http://127.0.0.1:9100".into();
+    config.inference.model = Some("Qwen3.8-27B-4bit".into());
+    config.inference.embedding_model = Some("Qwen3-Embedding-0.6B-8bit".into());
 
     assert_eq!(loaded, config);
     let server = loaded.model_server(&vars).unwrap();

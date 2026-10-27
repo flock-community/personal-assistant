@@ -23,10 +23,10 @@ open http://127.0.0.1:8080
 
 Configuration is `config.toml` in the working directory, or the file `PA_CONFIG` names, with environment overrides:
 `PA_HOST`, `PA_PORT`, `PA_DB_PATH`, `PA_ENGINE` (`llama-cpp` or `omlx`), `PA_MODEL_URL`, `PA_EMBEDDING_URL`,
-`NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`. Secrets come from the environment only, never from a file: `LLAMA_API_KEY` or
-`OMLX_API_KEY`, `CALENDAR_ICS_URL` (the calendar's secret address), and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`,
-`GMAIL_REFRESH_TOKEN` for the Gmail Connector. `RUST_LOG` sets the log filter; log lines carry ids, counts and
-timings only.
+`PA_MODEL`, `PA_EMBEDDING_MODEL` (the model names oMLX needs), `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`. Secrets come from
+the environment only, never from a file: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` (the calendar's secret
+address), and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` for the Gmail Connector. `RUST_LOG` sets
+the log filter; log lines carry ids, counts and timings only.
 
 - **Notebook** (ADR 0025): set `notebook.path` (or `NOTEBOOK_PATH`, `~` expanded) to a folder such as an Obsidian
   vault. The model writes a page about the user, a page and a Lexicon page per Thread and a page per Relation, with an

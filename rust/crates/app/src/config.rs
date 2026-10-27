@@ -304,6 +304,12 @@ impl Config {
         if let Some(url) = environment.var("PA_EMBEDDING_URL") {
             self.inference.embedding_base_url = url;
         }
+        if let Some(model) = environment.var("PA_MODEL") {
+            self.inference.model = Some(model);
+        }
+        if let Some(model) = environment.var("PA_EMBEDDING_MODEL") {
+            self.inference.embedding_model = Some(model);
+        }
         if let Some(path) = environment.var("NOTEBOOK_PATH") {
             self.notebook.path = path;
         }
