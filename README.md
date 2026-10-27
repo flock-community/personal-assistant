@@ -69,7 +69,7 @@ cd client && npm run dev          # client on :5173, proxies /messages, /session
 
 ### Running the TUI
 
-At a desk, the terminal client is the other way in ([ADR-0023](docs/adr/0023-a-terminal-client-speaks-the-same-http-contract.md)). It speaks the same HTTP contract as the PWA, so it needs the backend running and nothing else. It needs a Rust toolchain.
+At a desk, the terminal client is the other way in ([ADR-0026](docs/adr/0026-a-terminal-client-speaks-the-same-http-contract.md)). It speaks the same HTTP contract as the PWA, so it needs the backend running and nothing else. It needs a Rust toolchain.
 
 ```
 make tui    # builds tui/ and opens a Session against the backend on :8080

@@ -280,7 +280,7 @@ eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/
 	fi; \
 	cd server && ./gradlew evalSparring
 
-# The terminal client (ADR 0023) talks to a backend that is already running. PA_BACKEND_URL points it elsewhere.
+# The terminal client (ADR 0026) talks to a backend that is already running. PA_BACKEND_URL points it elsewhere.
 tui: ## Run the terminal client against the backend on :8080
 	cd tui && cargo run --release --quiet
 
