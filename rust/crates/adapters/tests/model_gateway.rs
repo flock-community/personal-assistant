@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use chrono::DateTime;
-use pa_adapters::outbound::model::{Engine, ModelServer, ModelServerGateway};
+use pa_adapters::outbound::model::{Engine, JsonEndpoint, ModelServer, ModelServerGateway};
 use pa_application::port::outbound::{ModelError, ModelGateway};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
@@ -521,4 +521,35 @@ mod tool_calling {
         let down = ModelServerGateway::new(server(Engine::Omlx, "http://127.0.0.1:9")).unwrap();
         assert!(down.models().await.is_err());
     }
+}
+
+#[tokio::test]
+async fn a_json_endpoint_posts_the_body_with_the_key_and_returns_the_answer_as_it_came() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/decide"))
+        .and(header("authorization", "Bearer secret"))
+        .and(wiremock::matchers::body_json(json!({"state": "s", "question": "q"})))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"p_yes":0.25}"#))
+        .mount(&mock)
+        .await;
+    let endpoint = JsonEndpoint::new(format!("{}/decide", mock.uri()), Some("secret")).unwrap();
+
+    let body = endpoint.post(&json!({"state": "s", "question": "q"})).await.unwrap();
+
+    assert_eq!(body, r#"{"p_yes":0.25}"#);
+}
+
+#[tokio::test]
+async fn a_json_endpoint_fails_on_another_status_and_names_only_the_status() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("model output"))
+        .mount(&mock)
+        .await;
+    let endpoint = JsonEndpoint::new(mock.uri(), None).unwrap();
+
+    let failure = endpoint.post(&json!({})).await.unwrap_err();
+
+    assert!(matches!(&failure, ModelError::Failed(text) if text == "HTTP 500"), "{failure}");
 }

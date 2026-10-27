@@ -1367,6 +1367,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pa-eval"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "pa-adapters",
+ "pa-app",
+ "pa-application",
+ "pa-domain",
+ "regex",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "pa-web"
 version = "0.1.0"
 dependencies = [

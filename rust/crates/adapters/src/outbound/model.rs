@@ -2,6 +2,7 @@
 //! ModelGateway port, to an OpenAI-compatible server (llama-server, ADR 0005, or oMLX). No other module of the
 //! workspace opens an outbound connection; the egress test checks it.
 
+mod endpoint;
 mod wire;
 
 use std::sync::RwLock;
@@ -21,6 +22,7 @@ use pa_domain::notebook::PagePrompt;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WARNING};
 use reqwest::{Client, Response};
 
+pub use endpoint::JsonEndpoint;
 use wire::{
     ChatCompletionChunk, ChatCompletionResponse, ChatMessage, EmbeddingResponse, ModelListResponse, Timings,
     ToolCallFragments, Usage,
