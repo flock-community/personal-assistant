@@ -129,5 +129,7 @@ Tests go through public interfaces and fake only the outbound ports:
 - The evaluation harness (`server/src/eval` in the Kotlin backend): it replays recorded cases against a live model.
 - The Gmail Connector program itself (`connector-gmail/`): the Rust backend runs the Kotlin program over MCP, as the
   Kotlin backend does. Its own tests (against a fake Google) stay with it; here a shell script stands in for it.
+- The Spring wiring tests that one gateway bean exists per engine: here `ModelServerGateway` serves both engines, and
+  the default engine is `llama-cpp` (the Kotlin `bootRun` picked oMLX or llama.cpp by platform).
 - The non-streaming `reply` call of the Kotlin `ModelGateway`: replies always stream; a server that ignores `stream`
   still works, as one piece.
