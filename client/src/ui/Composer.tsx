@@ -10,13 +10,15 @@ export function Composer({
 }: {
   family: ThemeFamily;
   /** Resolves true once the text is captured; the field clears only then. */
-  onCapture: (text: string) => Promise<boolean>;
+  onCapture: (text: string, braindump: boolean) => Promise<boolean>;
   autoFocus: boolean;
   /** Emptiness, not content: the cat's posture
    * reads whether the field is blank, never what is in it. */
   onHasTextChange: (hasText: boolean) => void;
 }) {
   const [text, setText] = useState("");
+  // Stays on for every utterance until the user switches it off.
+  const [braindump, setBraindump] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
 
   /*
@@ -40,7 +42,7 @@ export function Composer({
   async function capture() {
     const trimmed = text.trim();
     if (!trimmed) return;
-    if (await onCapture(trimmed)) setTextAndReportEmptiness("");
+    if (await onCapture(trimmed, braindump)) setTextAndReportEmptiness("");
     fieldRef.current?.focus();
   }
 
@@ -79,6 +81,20 @@ export function Composer({
     </button>
   );
 
+  const braindumpToggle = (
+    <button
+      type="button"
+      aria-pressed={braindump}
+      title="Braindump: Milo lists your thoughts back instead of sparring"
+      onClick={() => setBraindump(!braindump)}
+      className={`min-h-11 flex-none px-3 text-sm ${family === "terminal" ? "rounded-sm" : "rounded-full"} ${
+        braindump ? "bg-accent text-on-send" : "text-muted"
+      }`}
+    >
+      Braindump
+    </button>
+  );
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     void capture();
@@ -94,6 +110,7 @@ export function Composer({
         <span aria-hidden="true" className="hidden py-3 text-xs whitespace-pre text-muted md:inline">
           ⏎ send  ⇧⏎ newline
         </span>
+        {braindumpToggle}
         {send}
       </form>
     );
@@ -105,6 +122,7 @@ export function Composer({
       <StrayCat className="absolute right-8 bottom-full h-9" />
       <div className="mx-auto flex max-w-[70ch] items-end gap-2 rounded-[1.75rem] border border-accent bg-page py-1.5 pr-1.5 pl-4 shadow-[0_1px_2px_rgba(27,29,33,0.06)] transition-shadow focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_28%,transparent)]">
         <div className="min-w-0 flex-1">{field}</div>
+        {braindumpToggle}
         {send}
       </div>
     </form>

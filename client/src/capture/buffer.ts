@@ -26,6 +26,7 @@ export class BufferFull extends Error {}
 export interface CaptureOptions {
   /** Injected so authoredAt is testable without a real clock. */
   now: () => string;
+  braindump?: boolean;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
 }
@@ -48,6 +49,7 @@ export class CaptureBuffer {
       messageId: crypto.randomUUID(),
       authoredAt: options.now(),
       text,
+      braindump: options.braindump,
       sessionId: options.sessionId,
       clientGroupRef: options.clientGroupRef,
     };

@@ -53,6 +53,7 @@ fun UserMessageDto.toDomain() =
         id = messageId.toDomain(),
         authoredAt = Instant.parse(authoredAt.value),
         text = text,
+        braindump = braindump == true,
     )
 
 fun MessageIdDto.toDomain() = MessageId(UUID.fromString(value))
@@ -86,7 +87,7 @@ fun ListedSession.toDto(threadName: String?) =
 
 fun Message.toDto(facts: Map<FactId, Fact>): MessageDto =
     when (this) {
-        is UserMessage -> UserMessageDto(role = Role.USER, messageId = id.toDto(), authoredAt = authoredAt.toDto(), text = text)
+        is UserMessage -> UserMessageDto(role = Role.USER, messageId = id.toDto(), authoredAt = authoredAt.toDto(), text = text, braindump = braindump)
         is AssistantMessage ->
             AssistantMessageDto(
                 role = Role.ASSISTANT,

@@ -462,7 +462,7 @@ export function App() {
   }, []);
 
   /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
-  async function onCapture(text: string): Promise<boolean> {
+  async function onCapture(text: string, braindump: boolean): Promise<boolean> {
     if (!askedToPersist.current) {
       askedToPersist.current = true;
       void persistenceState(navigator.storage).then(setPersistence);
@@ -473,6 +473,7 @@ export function App() {
       const buffer = await bufferReady;
       capture = await buffer.capture(text, {
         now: () => new Date().toISOString(),
+        braindump: braindump || undefined,
         sessionId: sessionIdRef.current,
         clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
       });

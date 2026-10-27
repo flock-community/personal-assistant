@@ -107,7 +107,9 @@ object ContextAssembler {
             ).joinToString("\n\n")
 
         val part5 = deriveVerbatimTurns(history, sessionState, current, budget, tokens, readBack)
-        val part7 = splitCurrent(current, budget, tokens).second
+        val part7 = splitCurrent(current, budget, tokens).second.map {
+            if (it.braindump) it.copy(text = SystemFraming.BRAINDUMP_LINE + "\n\n" + it.text) else it
+        }
         val matchingThreads = render(threads, budget.thread, tokens)
         val recalledFacts = section(RECALLED, recalled.map(::record), budget.recalled, tokens)
         val state = sessionState?.let { render(it, readBack, budget.sessionState, tokens) }

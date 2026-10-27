@@ -49,6 +49,9 @@ When a calendar address is configured, the calendar block follows the time line:
 `calendar.days` days, such as `2026-10-26 Mon 09:30 · Standup · Zoom`, between `<calendar>` and `</calendar>` markers.
 It holds at most 20 events and `context.calendar` tokens (ADR 0023). A stored Message does not hold it.
 
+A current Message the user sent with braindump mode on starts with the line `Braindump mode: on` (PER-70). The line is
+only in part 7. Part 5 shows the stored Message without it, like the time line.
+
 ## Preferences and Backstory
 
 Part 2 holds two lists: the Preferences, then the Backstory (ADR 0019). Each list is newest first and has its own cap.
@@ -184,7 +187,8 @@ The assembler takes each part already selected. The application service calls `R
 passes their results in, and calls `ModelGateway` (ADR 0002) with the result. The assembler also takes the
 `TokenCounter` and the budgets as arguments, so the same inputs always give the same prompt.
 
-The caller loads the System Framing and appends the Onboarding instructions to it.
+The caller loads the System Framing and appends the Onboarding instructions to it in the Onboarding Session, and the
+braindump instructions in every other Session. With both, the framing is over its cap.
 
 The first `TokenCounter` estimates 3.5 characters per token. It overcounts English, which keeps the prompt inside the
 window. An exact counter for each engine can replace it without changing the assembler.

@@ -23,7 +23,7 @@ pub fn apply(draft: Option<Draft>, event: &ReplyEvent) -> Option<Draft> {
             _ => fresh(false),
         },
         ReplyKind::Done => fresh(true),
-        ReplyKind::Failed => draft.filter(|d| d.answers != event.answers),
+        ReplyKind::Failed | ReplyKind::ApprovalNeeded => draft.filter(|d| d.answers != event.answers),
     }
 }
 

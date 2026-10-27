@@ -64,6 +64,15 @@ describe("httpTransport", () => {
     await expect(httpTransport().getNotebook()).rejects.toBeInstanceOf(BackendRejected);
   });
 
+  it("sends braindump on a message the user sent with braindump mode on", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ sessionId: "s1", accepted: ["a"] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+
+    await httpTransport().postMessages({ messages: [{ ...batch.messages[0]!, braindump: true }] });
+
+    expect(JSON.parse(fetch.mock.calls[0]![1].body).messages[0].braindump).toBe(true);
+  });
+
   it("maps a 200 receipt to the port's Receipt shape", async () => {
     vi.stubGlobal(
       "fetch",
