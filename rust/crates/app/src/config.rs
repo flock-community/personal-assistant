@@ -1,7 +1,7 @@
 //! Configuration: a TOML file, every field optional, with environment overrides for what differs per machine.
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
@@ -48,26 +48,27 @@ pub struct ConnectorsConfig {
 }
 
 /// The Gmail Connector (ADR 0021, ADR 0022), off by default. `command` is trusted local configuration: the backend runs
-/// the program it names, with the credentials in its environment. The credentials come from the environment only.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+/// the program it names, with the credentials in its environment. Unset, it is the `connector-gmail` the workspace
+/// builds next to the backend's own binary. The credentials come from the environment only.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct GmailConfig {
     pub enabled: bool,
-    pub command: PathBuf,
+    pub command: Option<PathBuf>,
+}
+
+impl GmailConfig {
+    pub fn program(&self) -> PathBuf {
+        self.command.clone().unwrap_or_else(|| {
+            let here = std::env::current_exe().ok();
+            here.as_deref().and_then(Path::parent).unwrap_or(Path::new(".")).join("connector-gmail")
+        })
+    }
 }
 
 impl Default for CalendarConfig {
     fn default() -> Self {
         Self { days: 7, ics_url: String::new() }
-    }
-}
-
-impl Default for GmailConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            command: PathBuf::from("../connector-gmail/build/install/connector-gmail/bin/connector-gmail"),
-        }
     }
 }
 
@@ -346,9 +347,9 @@ impl Config {
         }
     }
 
-    /// The environment of the Gmail Connector process when it is enabled: the credentials, the optional base URLs, a
-    /// minimal PATH and the JAVA_HOME its start script needs. Nothing else of this process's environment goes along.
-    /// Fails when a credential is blank or the Connector is not installed.
+    /// The environment of the Gmail Connector process when it is enabled: the credentials, the optional base URLs and a
+    /// minimal PATH. Nothing else of this process's environment goes along. Fails when a credential is blank or the
+    /// Connector program is not there.
     pub fn gmail_environment(
         &self,
         environment: &dyn Environment,
@@ -357,10 +358,11 @@ impl Config {
         if !gmail.enabled {
             return Ok(None);
         }
-        if !gmail.command.is_file() {
+        let program = gmail.program();
+        if !program.is_file() {
             bail!(
-                "connectors.gmail.enabled is true, but the Connector is not installed at {}",
-                gmail.command.display()
+                "connectors.gmail.enabled is true, but the Connector is not installed at {}; build it with cargo build --bin connector-gmail",
+                program.display()
             );
         }
         let blank: Vec<&str> =
@@ -374,9 +376,6 @@ impl Config {
             .filter_map(|name| environment.var(name).map(|value| (name.to_string(), value)))
             .collect();
         variables.insert("PATH".into(), "/usr/bin:/bin".into());
-        if let Some(java) = environment.var("JAVA_HOME") {
-            variables.insert("JAVA_HOME".into(), java);
-        }
         Ok(Some(variables))
     }
 

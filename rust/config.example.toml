@@ -72,8 +72,9 @@ path = ""
 [calendar]
 days = 7
 
-# The Gmail Connector (ADR 0021, ADR 0022), off by default. command is the installed Connector program (build it in the
-# repository with ./gradlew :connector-gmail:installDist); the backend runs it with the credentials in its environment.
+# The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
+# credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the
+# personal-assistant binary.
 [connectors.gmail]
 enabled = false
-command = "../connector-gmail/build/install/connector-gmail/bin/connector-gmail"
+# command = "/path/to/connector-gmail"

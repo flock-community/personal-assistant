@@ -17,7 +17,7 @@ fail and are reported as failed.
 
 ```sh
 cp config.example.toml config.toml   # optional; every field has a default
-make run                              # cargo run --bin personal-assistant
+make run                              # builds connector-gmail, then cargo run --bin personal-assistant
 open http://127.0.0.1:8080
 ```
 
@@ -33,12 +33,28 @@ timings only.
   index and a log, and writes or deletes only files that carry `owned-by: personal-assistant`. Blank turns it off.
 - **Calendar** (ADR 0023): set `CALENDAR_ICS_URL` to the calendar's secret iCal address (https only). The next
   `calendar.days` days lead the first current Message, between `<calendar>` markers.
-- **Gmail** (ADR 0021, 0022): off by default. Build the Connector in the repository
-  (`./gradlew :connector-gmail:installDist`), set the three credentials, and set `connectors.gmail.enabled = true`
-  (or `PA_GMAIL_ENABLED=true`). `connectors.gmail.command` names the installed program; the backend starts it and
-  speaks MCP to it over stdio, with only the credentials, the optional `GMAIL_API_BASE_URL`/`GMAIL_OAUTH_BASE_URL`,
-  `JAVA_HOME` and a minimal `PATH` in its environment. The start fails when it is enabled but missing a credential
-  or the program.
+- **Gmail** (ADR 0021, 0022): off by default. The Connector is the `connector-gmail` binary of this workspace
+  (`crates/connector-gmail`); `make build` (or `cargo build --bins`) puts it next to `personal-assistant`, where the
+  backend looks for it unless `connectors.gmail.command` names another program. To set it up:
+
+  ```sh
+  # 1. In Google Cloud, create an OAuth client of type "Desktop app" for the Gmail API, put its
+  #    GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in the git-ignored .env, then load it:
+  set -a; source .env; set +a
+  # 2. One-time consent: opens nothing itself, prints a URL to open, listens on a loopback port for the
+  #    redirect (PKCE, gmail.modify scope) and prints the refresh token. It writes no files.
+  make gmail-consent                    # cargo run --bin gmail-consent
+  # 3. Add the printed GMAIL_REFRESH_TOKEN=... line to .env, load it again, and start with the Connector on:
+  PA_GMAIL_ENABLED=true make run
+  ```
+
+  The backend starts the Connector and speaks MCP to it over stdio, with only the three credentials, the optional
+  `GMAIL_API_BASE_URL`/`GMAIL_OAUTH_BASE_URL` (https, or http for 127.0.0.1 or localhost only; for tests and demos)
+  and a minimal `PATH` in its environment. The start fails when it is enabled but missing a credential or the
+  program. The Connector serves four tools, `search_messages`, `get_message`, `list_labels` and `modify_labels`;
+  the last applies or removes existing user labels and STARRED, IMPORTANT and UNREAD only, so it cannot archive,
+  delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, and logs tool names, outcomes
+  and durations to stderr, never arguments or mail.
 
 The server has no authentication, so it listens on `127.0.0.1` by default. The React client and the terminal client
 (`tui/`) of the repository can talk to it unchanged: the JSON API and the reply stream keep the paths and wire types of
@@ -71,14 +87,15 @@ Dependencies point inward only.
 | `crates/adapters` (`pa-adapters`) | Outbound: `SqliteStore` implements every store port over one connection (FTS5 for keyword Recall, sqlite-vec's `vec_distance_cosine` for vector Recall, the schema of `migrations/`); `ModelServerGateway` streams replies and tool calls, writes pages and lists and switches models (ADR 0002, 0024); `IcsCalendar` reads the secret ICS address and expands recurrences; `GmailConnector` runs the Connector program as an MCP server over stdio (`ConnectorProcess`); `NotebookDirectory` keeps the vault. Inbound: the `session.ws` JSON API and the ReplyStream WebSocket as topcoat routes, and `ReplyStreamHub`, the `ReplyStreams` adapter they read from. |
 | `crates/web` (`pa-web`) | The topcoat pages: session list, conversation with the reply streamed over server-sent events, the Approval prompt with the arguments in full, Disclosures under each reply, the Braindump switch, the Notebook, the Audit Export, and settings (model switcher, Always Approvals, every Disclosure). No client build step: one small script and one stylesheet. |
 | `crates/app` (`pa-app`) | The `personal-assistant` binary: configuration, wiring, start-up work, serving. |
+| `crates/connector-gmail` | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent. `http.rs` is its only module that opens a connection. |
 
 ### Ports
 
 Storage ports are synchronous: the store is a local SQLite file and each write is short. `Transactions::run` makes
 several store writes one (SQLite savepoints on a re-entrant connection lock, so a store method called inside a
 transaction joins it). The model, Connector and calendar ports are async; they are the only ones that leave the
-process. The egress test (`crates/app/tests/egress.rs`) fails the build when any module but the model gateway and the
-calendar adapter could open an outbound connection, when anything but the Connector process starts a process, or when
+process. The egress test (`crates/app/tests/egress.rs`) fails the build when any module but the model gateway, the
+calendar adapter and the Gmail Connector's `http.rs` could open an outbound connection, when anything but the Connector process starts a process, or when
 anything but the `OutboundPort` calls a Connector.
 
 `ReplyService` keeps the Kotlin backend's ordering rule: the batches of one Session run one at a time, in the order
@@ -112,17 +129,20 @@ Tests go through public interfaces and fake only the outbound ports:
 - `pa-adapters`: `SqliteStore` against real SQLite files (including that an erased Fact leaves no bytes in the file,
   and the Approval, Disclosure, exchange and page stores), `ModelServerGateway` against wiremock (streaming, tool
   calls, page writing, model listing and switching), the ICS calendar against `tests/fixtures/fixture.ics`, the
-  Notebook folder against a temporary directory, the Gmail Connector against `tests/fixtures/fake-connector.sh` (an
-  MCP server in POSIX shell), and the JSON API and the WebSocket through the topcoat router.
+  Notebook folder against a temporary directory, the Gmail Connector adapter against the real `connector-gmail`
+  binary and a wiremock Google (a stand-in in POSIX shell, `tests/fixtures/fake-connector.sh`, shows only a crash and
+  the cleared environment), and the JSON API and the WebSocket through the topcoat router.
 - `pa-web`: the pages and forms through the router.
 - `pa-app`: configuration, loopback by default, the egress rules, and one end-to-end run from HTTP to SQLite, a mocked
   model server and a Notebook folder.
+- `connector-gmail`: the Kotlin Connector's tests, ported: the binary over MCP against a wiremock Google (the four
+  tools, every argument refusal, the one modify POST, fixed error messages, nothing secret on stderr), the HTML
+  stripper and body decoding, the base-URL rules, the access-token cache, the consent flow's loopback redirect, and
+  its egress source checks.
 
 ## Not ported
 
 - The evaluation harness (`server/src/eval` in the Kotlin backend): it replays recorded cases against a live model.
-- The Gmail Connector program itself (`connector-gmail/`): the Rust backend runs the Kotlin program over MCP, as the
-  Kotlin backend does. Its own tests (against a fake Google) stay with it; here a shell script stands in for it.
 - Wildcard trusted origins (`http://localhost:[*]`, `https://*.ts.net`): topcoat's origin policy matches exact
   origins, so they are listed one by one in `server.trusted_origins`.
 - The non-streaming `reply` call of the Kotlin `ModelGateway`: replies always stream; a server that ignores `stream`

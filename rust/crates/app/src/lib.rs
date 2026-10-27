@@ -37,7 +37,7 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
     )?);
     let mut connectors: Vec<Arc<dyn Connector>> = Vec::new();
     if let Some(variables) = config.gmail_environment(environment)? {
-        let command = config.connectors.gmail.command.canonicalize()?.to_string_lossy().to_string();
+        let command = config.connectors.gmail.program().canonicalize()?.to_string_lossy().to_string();
         let process = ConnectorProcess::new(vec![command], variables, std::time::Duration::from_secs(30));
         connectors.push(Arc::new(GmailConnector::new(process)));
     }

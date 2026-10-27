@@ -112,7 +112,7 @@ fn the_gmail_connector_is_off_by_default_and_once_on_needs_its_program_and_every
     let program = dir.path().join("connector-gmail");
     let mut config = Config::default();
     config.connectors.gmail.enabled = true;
-    config.connectors.gmail.command = program.clone();
+    config.connectors.gmail.command = Some(program.clone());
     assert!(config.gmail_environment(&none()).unwrap_err().to_string().contains("not installed"));
 
     std::fs::write(&program, "").unwrap();
@@ -125,9 +125,22 @@ fn the_gmail_connector_is_off_by_default_and_once_on_needs_its_program_and_every
         ("GMAIL_CLIENT_SECRET", "secret"),
         ("GMAIL_REFRESH_TOKEN", "token"),
         ("LLAMA_API_KEY", "not for the connector"),
+        ("JAVA_HOME", "/opt/jdk"),
     ]));
     let variables = config.gmail_environment(&full).unwrap().unwrap();
     assert_eq!(variables["GMAIL_REFRESH_TOKEN"], "token");
     assert_eq!(variables["PATH"], "/usr/bin:/bin");
     assert!(!variables.contains_key("LLAMA_API_KEY"));
+    assert!(!variables.contains_key("JAVA_HOME"));
+}
+
+#[test]
+fn the_gmail_connector_program_is_by_default_the_one_the_workspace_builds_next_to_the_backend() {
+    let here = std::env::current_exe().unwrap();
+
+    let program = Config::default().connectors.gmail.program();
+
+    assert_eq!(program, here.parent().unwrap().join("connector-gmail"));
+    let configured = Config::parse("[connectors.gmail]\ncommand = \"/opt/connector-gmail\"\n").unwrap();
+    assert_eq!(configured.connectors.gmail.program(), std::path::PathBuf::from("/opt/connector-gmail"));
 }

@@ -57,7 +57,8 @@ fn offenders(patterns: &[&str], allowed: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn only_the_model_gateway_the_calendar_adapter_and_the_gmail_connectors_http_module_open_outbound_connections() {
+fn only_the_model_gateway_the_calendar_adapter_and_the_gmail_connectors_http_module_open_outbound_connections()
+ {
     let found = offenders(
         &OUTBOUND,
         &[
