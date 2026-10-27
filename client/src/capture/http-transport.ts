@@ -93,6 +93,7 @@ function toUserMessage(message: Batch["messages"][number]): UserMessage {
     messageId: message.messageId,
     authoredAt: message.authoredAt,
     text: message.text,
+    braindump: message.braindump,
   };
 }
 

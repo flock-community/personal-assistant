@@ -25,7 +25,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 
 /** What a check measures. The results table has one column per category, in this order. */
-enum class Category { GROUNDING, RELEVANCE, CONTRADICTION, RECOVERY, DURABILITY, FAITHFULNESS }
+enum class Category { GROUNDING, RELEVANCE, CONTRADICTION, RECOVERY, DURABILITY, FAITHFULNESS, BRAINDUMP }
 
 /**
  * A check on one reply. Each pattern is a case-insensitive regex. [reply]: the reply matches. [replyNot]: it does not.
@@ -39,8 +39,8 @@ data class TurnCheck(
     val recalledNot: String? = null,
 )
 
-/** One batch of the user's Messages in the later Session, and the checks on the reply to it. */
-data class SparringTurn(val say: List<String>, val checks: List<TurnCheck> = emptyList())
+/** One batch of the user's Messages in the later Session, and the checks on the reply to it. [braindump]: sent with braindump mode on. */
+data class SparringTurn(val say: List<String>, val checks: List<TurnCheck> = emptyList(), val braindump: Boolean = false)
 
 /**
  * A check on the store after the later Session, over the Facts of both Sessions. [current]: a current Fact matches.
@@ -117,11 +117,11 @@ class SparringEvaluation : FunSpec() {
                 val later = Instant.now().minus(Duration.ofMinutes(2L * case.turns.size + 10))
                 val earlier = later.minus(Duration.ofDays(case.gapDays))
 
-                fun converse(opened: Instant, batches: List<List<String>>, onReply: (Int, List<UserMessage>, Reply) -> Unit): SessionId {
+                fun converse(opened: Instant, batches: List<SparringTurn>, onReply: (Int, List<UserMessage>, Reply) -> Unit): SessionId {
                     val id = sessions.open(Session(SessionId.mint(), opened, null, emptyList()))
-                    batches.forEachIndexed { turn, texts ->
+                    batches.forEachIndexed { turn, sent ->
                         val at = opened.plus(Duration.ofMinutes(2L * turn))
-                        val batch = sessions.append(id, texts.mapIndexed { index, text -> UserMessage(MessageId.mint(), at.plusSeconds(index * 10L), text) })
+                        val batch = sessions.append(id, sent.say.mapIndexed { index, text -> UserMessage(MessageId.mint(), at.plusSeconds(index * 10L), text, sent.braindump) })
                         val reply =
                             try {
                                 service.replyNow(id, batch)
@@ -137,13 +137,13 @@ class SparringEvaluation : FunSpec() {
                 }
 
                 val transcript = StringBuilder()
-                val first = converse(earlier, case.earlier) { _, _, _ -> }
+                val first = converse(earlier, case.earlier.map(::SparringTurn)) { _, _, _ -> }
                 app.getBean(SessionService::class.java).close(first)
                 app.getBean(ConsolidationService::class.java).writePendingSummaries()
 
                 val results = mutableListOf<Result>()
                 val second =
-                    converse(later, case.turns.map { it.say }) { index, batch, reply ->
+                    converse(later, case.turns) { index, batch, reply ->
                         val turnResults = case.turns[index].checks.map { check(index + 1, it, reply) }
                         results += turnResults
                         transcript.turn(index + 1, batch, reply, turnResults)

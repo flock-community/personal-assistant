@@ -103,7 +103,7 @@ function groupBySessionOrRef(captures: Capture[]): Batch[] {
       batch = { sessionId: capture.sessionId, clientGroupRef: capture.clientGroupRef, messages: [] };
       byKey.set(key, batch);
     }
-    batch.messages.push({ messageId: capture.messageId, authoredAt: capture.authoredAt, text: capture.text });
+    batch.messages.push({ messageId: capture.messageId, authoredAt: capture.authoredAt, text: capture.text, braindump: capture.braindump });
   }
   return [...byKey.values()];
 }
