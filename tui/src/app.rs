@@ -1,0 +1,1053 @@
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use chrono::{SecondsFormat, Utc};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use uuid::Uuid;
+
+use crate::api::{
+    AuditPage, Message, Receipt, ReplyEvent, ReplyKind, ReplyStats, Role as Author, SendMessages, Session,
+    UserMessage, clock_of,
+};
+use crate::input::Prompt;
+use crate::markdown::render_markdown;
+use crate::palette::{CARNELIAN, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
+use crate::reply::{self, Draft};
+
+pub const COMMANDS: [&str; 9] =
+    ["/help", "/new", "/onboarding", "/sessions", "/close", "/notebook", "/audit", "/quit", "/exit"];
+
+const HELP_LINES: [(&str, &str); 8] = [
+    ("/help", "this help"),
+    ("/new", "open a new Session (also Ctrl+N)"),
+    ("/onboarding", "open the Onboarding Session"),
+    ("/sessions", "return to another open Session (also Ctrl+O)"),
+    ("/close", "close this Session; the next Message opens a new one"),
+    ("/notebook", "read the Notebook"),
+    ("/audit", "read the Audit Export"),
+    ("/quit", "quit (also Ctrl+Q)"),
+];
+
+const KEY_LINES: [(&str, &str); 6] = [
+    ("Esc", "close the Notebook, the Audit Export or the Session list"),
+    ("Ctrl+O", "open Sessions"),
+    ("Ctrl+N", "new Session"),
+    ("Ctrl+B", "show or hide the sidebar"),
+    ("Ctrl+Q", "quit"),
+    ("↑ / ↓", "earlier Messages in the prompt · PgUp/PgDn scrolls"),
+];
+
+const TOAST_FOR: Duration = Duration::from_secs(4);
+pub const SIDEBAR_MIN_WIDTH: u16 = 90;
+pub const SIDEBAR_WIDTH: u16 = 34;
+const PAGE_STEP: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    You,
+    Assistant,
+    Info,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    /// Streams as plain text; turned into markdown once the reply is stored.
+    Streaming(String),
+    Lines(Vec<Line<'static>>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    Chat {
+        role: Role,
+        label: String,
+        when: String,
+        body: Body,
+        meta: String,
+    },
+    /// Pushes the previous Session out of view while keeping it in the scrollback.
+    Spacer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Idle,
+    Working,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Key(KeyEvent),
+    Paste(String),
+    Resize(u16),
+    Tick {
+        now: Instant,
+        clock: String,
+    },
+    PollDue,
+    RefreshDue,
+    /// A Session opened, or one the user returned to.
+    Shown(Result<Session, String>),
+    Polled(Result<Session, String>),
+    Sent {
+        message_id: String,
+        result: Result<Receipt, String>,
+    },
+    Closed(Result<Session, String>),
+    Sessions(Result<Vec<Session>, String>),
+    StreamUp,
+    StreamDown,
+    Reply(ReplyEvent),
+    Notebook(Result<String, String>),
+    Audit(Result<Vec<AuditPage>, String>),
+}
+
+/// What the UI asks of the backend; the driver runs these and answers with events.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    OpenSession {
+        onboarding: bool,
+    },
+    LoadSession(String),
+    Poll(String),
+    Send(SendMessages),
+    Close(String),
+    ListSessions,
+    /// Streams the replies of this Session, and of no other.
+    Follow(Option<String>),
+    Notebook,
+    Audit,
+    Quit,
+}
+
+#[derive(Debug)]
+pub struct Picker {
+    /// `None` for the Session on screen while the backend leaves it out: nothing has been said in it yet.
+    pub items: Vec<(Option<String>, String)>,
+    pub current: Option<String>,
+    pub selected: usize,
+}
+
+#[derive(Debug)]
+pub struct Page {
+    pub title: &'static str,
+    pub lines: Vec<Line<'static>>,
+    pub scroll: usize,
+}
+
+pub fn ellipsize(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(width.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn muted(text: impl Into<String>) -> Vec<Line<'static>> {
+    vec![Line::styled(text.into(), Style::new().fg(MUTED))]
+}
+
+/// The open Sessions in the backend's order, newest first. The one on screen is always listed.
+pub fn session_list(sessions: &[Session], current: Option<&Session>) -> Vec<(Option<String>, String)> {
+    let open: Vec<_> =
+        sessions.iter().filter(|s| s.is_open()).map(|s| (Some(s.session_id.clone()), s.label())).collect();
+    match current {
+        Some(c) if !open.iter().any(|(id, _)| id.as_deref() == Some(c.session_id.as_str())) => {
+            let mut items = vec![(None, "New Session".to_string())];
+            items.extend(open);
+            items
+        }
+        _ => open,
+    }
+}
+
+pub struct App {
+    pub base_url: String,
+    pub entries: Vec<Entry>,
+    pub prompt: Prompt,
+    pub session: Option<Session>,
+    pub sessions: Vec<Session>,
+    pub stats: Option<ReplyStats>,
+    pub draft: Option<Draft>,
+    pub picker: Option<Picker>,
+    pub page: Option<Page>,
+    pub toast: Option<(String, Instant)>,
+    pub backend_error: Option<String>,
+    pub stream_live: bool,
+    pub waiting_since: Option<Instant>,
+    /// Lines scrolled up from the bottom; 0 follows the reply.
+    pub scroll_back: usize,
+    pub width: u16,
+    pub now: Instant,
+    pub clock: String,
+    pub quit: bool,
+    sidebar_override: Option<bool>,
+    shown_any: bool,
+    seen: HashSet<String>,
+    /// The user's Messages in this Session, and the ones a stored reply answers.
+    asked: Vec<String>,
+    answered: HashSet<String>,
+    /// Sent and not yet acknowledged: the entry that shows it, and its text.
+    sending: HashMap<String, (usize, String)>,
+    /// Groups the Messages sent while no Session is open into the one the backend mints for them.
+    group: String,
+}
+
+impl App {
+    pub fn new(base_url: &str, now: Instant, clock: String) -> Self {
+        let mut app = Self {
+            base_url: base_url.to_string(),
+            entries: Vec::new(),
+            prompt: Prompt::default(),
+            session: None,
+            sessions: Vec::new(),
+            stats: None,
+            draft: None,
+            picker: None,
+            page: None,
+            toast: None,
+            backend_error: None,
+            stream_live: false,
+            waiting_since: None,
+            scroll_back: 0,
+            width: 0,
+            now,
+            clock,
+            quit: false,
+            sidebar_override: None,
+            shown_any: false,
+            seen: HashSet::new(),
+            asked: Vec::new(),
+            answered: HashSet::new(),
+            sending: HashMap::new(),
+            group: Uuid::new_v4().to_string(),
+        };
+        app.info(masthead(base_url));
+        app
+    }
+
+    /// The user opens a Session (ADR 0011); the client does the same on start.
+    pub fn start(&self) -> Vec<Effect> {
+        vec![Effect::OpenSession { onboarding: false }]
+    }
+
+    pub fn sidebar_shown(&self) -> bool {
+        self.sidebar_override.unwrap_or(self.width >= SIDEBAR_MIN_WIDTH)
+    }
+
+    pub fn session_id(&self) -> Option<String> {
+        self.session.as_ref().map(|s| s.session_id.clone())
+    }
+
+    pub fn status(&self) -> (Status, &'static str) {
+        if self.backend_error.is_some() {
+            (Status::Error, "backend error")
+        } else if self.waiting_since.is_some() {
+            (Status::Working, "waiting for the reply")
+        } else {
+            (Status::Idle, "ready")
+        }
+    }
+
+    fn unanswered(&self) -> bool {
+        self.asked.iter().any(|id| !self.answered.contains(id))
+    }
+
+    /// The draft shows until a stored reply to the same Messages is on screen, so the text never blinks out.
+    pub fn draft_entry(&self) -> Option<Entry> {
+        let d = self.draft.as_ref().filter(|d| !d.text.is_empty())?;
+        if d.answers.iter().any(|a| self.answered.contains(a)) {
+            return None;
+        }
+        let body =
+            if d.done { Body::Lines(render_markdown(&d.text)) } else { Body::Streaming(d.text.clone()) };
+        Some(self.chat(Role::Assistant, self.clock.clone(), body))
+    }
+
+    pub fn handle(&mut self, event: Event) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        match event {
+            Event::Key(key) => self.key(key, &mut fx),
+            Event::Paste(text) if self.page.is_none() && self.picker.is_none() => self.prompt.insert(&text),
+            Event::Paste(_) => {}
+            Event::Resize(width) => self.width = width,
+            Event::Tick { now, clock } => {
+                self.now = now;
+                self.clock = clock;
+                if self.toast.as_ref().is_some_and(|(_, until)| *until <= now) {
+                    self.toast = None;
+                }
+            }
+            Event::PollDue => {
+                if let Some(id) = self.session_id().filter(|_| self.unanswered()) {
+                    fx.push(Effect::Poll(id));
+                }
+            }
+            Event::RefreshDue => fx.push(Effect::ListSessions),
+            Event::Shown(Ok(session)) => self.show(session, &mut fx),
+            Event::Polled(Ok(session)) => self.polled(session),
+            Event::Sent { message_id, result } => self.sent(&message_id, result, &mut fx),
+            Event::Closed(Ok(session)) => self.closed(&session, &mut fx),
+            Event::Sessions(Ok(sessions)) => {
+                self.backend_error = None;
+                self.sessions = sessions;
+            }
+            Event::Shown(Err(e)) | Event::Closed(Err(e)) | Event::Notebook(Err(e)) | Event::Audit(Err(e)) => {
+                self.error(e)
+            }
+            Event::Polled(Err(e)) | Event::Sessions(Err(e)) => self.backend_error = Some(e),
+            Event::StreamUp => {
+                self.stream_live = true;
+                self.draft = reply::on_reconnect(self.draft.take());
+                fx.extend(self.session_id().map(Effect::Poll));
+            }
+            Event::StreamDown => self.stream_live = false,
+            Event::Reply(event) => self.reply(event, &mut fx),
+            Event::Notebook(Ok(markdown)) => {
+                let mut lines = render_markdown(&markdown);
+                if lines.is_empty() {
+                    lines = muted("(the Notebook is empty)");
+                }
+                self.page = Some(Page { title: "NOTEBOOK", lines, scroll: 0 });
+            }
+            Event::Audit(Ok(pages)) => {
+                self.page = Some(Page { title: "AUDIT EXPORT", lines: audit_lines(&pages), scroll: 0 })
+            }
+        }
+        fx
+    }
+
+    fn show(&mut self, session: Session, fx: &mut Vec<Effect>) {
+        self.backend_error = None;
+        self.draft = None;
+        self.stats = None;
+        self.seen.clear();
+        self.asked.clear();
+        self.answered.clear();
+        self.scroll_back = 0;
+        if self.shown_any {
+            self.push(Entry::Spacer);
+        }
+        self.shown_any = true;
+        self.info(vec![Line::from(vec![
+            Span::styled("── ", Style::new().fg(GOLD_DIM)),
+            Span::styled(session.label(), Style::new().fg(GOLD)),
+            Span::styled(format!(" · opened {} ──", clock_of(&session.opened_at)), Style::new().fg(GOLD_DIM)),
+        ])]);
+        if session.messages.is_empty() {
+            self.info(muted("A new Session. Say what is on your mind."));
+        }
+        for message in &session.messages {
+            self.add(message);
+        }
+        self.waiting_since = self.unanswered().then_some(self.now);
+        fx.push(Effect::Follow(Some(session.session_id.clone())));
+        fx.push(Effect::ListSessions);
+        self.session = Some(session);
+    }
+
+    fn polled(&mut self, session: Session) {
+        self.backend_error = None;
+        if self.session_id().as_deref() != Some(session.session_id.as_str()) {
+            return;
+        }
+        for message in &session.messages {
+            self.add(message);
+        }
+        if !self.unanswered() {
+            self.waiting_since = None;
+        }
+        if self.draft.as_ref().is_some_and(|d| d.answers.iter().any(|a| self.answered.contains(a))) {
+            self.draft = None;
+        }
+        self.session = Some(session);
+    }
+
+    fn add(&mut self, message: &Message) {
+        if !self.seen.insert(message.message_id.clone()) {
+            return;
+        }
+        let when = clock_of(&message.authored_at);
+        match message.role {
+            Author::User => {
+                self.asked.push(message.message_id.clone());
+                let body = Body::Lines(message.text.lines().map(|l| Line::raw(l.to_string())).collect());
+                self.push(self.chat(Role::You, when, body));
+            }
+            Author::Assistant => {
+                self.answered.extend(message.answers.iter().cloned());
+                let mut lines = render_markdown(&message.text);
+                lines.extend(
+                    message
+                        .recalled
+                        .iter()
+                        .map(|f| Line::styled(format!("↳ {}", f.statement), Style::new().fg(FAINT))),
+                );
+                let mut entry = self.chat(Role::Assistant, when, Body::Lines(lines));
+                if let Entry::Chat { meta, .. } = &mut entry
+                    && !message.recalled.is_empty()
+                {
+                    *meta = format!("{} recalled", message.recalled.len());
+                }
+                self.push(entry);
+            }
+        }
+    }
+
+    fn reply(&mut self, event: ReplyEvent, fx: &mut Vec<Effect>) {
+        let Some(id) = self.session_id().filter(|id| *id == event.session_id) else { return };
+        if event.kind != ReplyKind::Failed {
+            self.stats = Some(event.stats);
+        }
+        let failed_ours = event.kind == ReplyKind::Failed && self.draft.is_some();
+        self.draft = reply::apply(self.draft.take(), &event);
+        match event.kind {
+            ReplyKind::Done => fx.push(Effect::Poll(id)),
+            ReplyKind::Failed if failed_ours || self.waiting_since.is_some() => {
+                self.waiting_since = None;
+                self.error("The reply failed before it was stored.".into());
+            }
+            _ => {}
+        }
+    }
+
+    fn sent(&mut self, message_id: &str, result: Result<Receipt, String>, fx: &mut Vec<Effect>) {
+        let Some((index, text)) = self.sending.remove(message_id) else { return };
+        let meta = match &result {
+            Ok(_) => "",
+            Err(_) => "not sent",
+        };
+        if let Some(Entry::Chat { meta: m, .. }) = self.entries.get_mut(index) {
+            *m = meta.to_string();
+        }
+        match result {
+            Ok(receipt) => {
+                self.backend_error = None;
+                if self.session.is_none() {
+                    let opened_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+                    self.session = Some(Session {
+                        session_id: receipt.session_id.clone(),
+                        opened_at,
+                        ..Default::default()
+                    });
+                    fx.push(Effect::Follow(Some(receipt.session_id)));
+                }
+                fx.push(Effect::ListSessions);
+            }
+            Err(e) => {
+                self.asked.retain(|id| id != message_id);
+                if !self.unanswered() {
+                    self.waiting_since = None;
+                }
+                self.backend_error = Some(e.clone());
+                let back = self.prompt.text().is_empty();
+                if back {
+                    self.prompt.set(&text);
+                }
+                let hint = if back { " The text is back in the prompt." } else { "" };
+                self.push(self.chat(
+                    Role::Error,
+                    self.clock.clone(),
+                    Body::Lines(vec![Line::raw(format!("Not sent: {e}.{hint}"))]),
+                ));
+            }
+        }
+    }
+
+    fn closed(&mut self, session: &Session, fx: &mut Vec<Effect>) {
+        if self.session_id().as_deref() == Some(session.session_id.as_str()) {
+            self.session = None;
+            self.draft = None;
+            self.waiting_since = None;
+            self.group = Uuid::new_v4().to_string();
+            fx.push(Effect::Follow(None));
+        }
+        self.info(muted(format!("Closed {}. The next Message opens a new Session.", session.label())));
+        fx.push(Effect::ListSessions);
+    }
+
+    fn key(&mut self, key: KeyEvent, fx: &mut Vec<Effect>) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && key.code == KeyCode::Char('q') {
+            return self.quit(fx);
+        }
+        if self.page.is_some() {
+            return self.page_key(key);
+        }
+        if self.picker.is_some() {
+            return self.picker_key(key, fx);
+        }
+        match key.code {
+            KeyCode::Char('d') if ctrl && self.prompt.text().is_empty() => self.quit(fx),
+            KeyCode::Char('b') if ctrl => self.sidebar_override = Some(!self.sidebar_shown()),
+            KeyCode::Char('n') if ctrl => fx.push(Effect::OpenSession { onboarding: false }),
+            KeyCode::Char('o') if ctrl => self.open_picker(),
+            KeyCode::Char('a') if ctrl => self.prompt.home(),
+            KeyCode::Char('e') if ctrl => self.prompt.end(),
+            KeyCode::Char('u') if ctrl => self.prompt.kill_to_start(),
+            KeyCode::Char('k') if ctrl => self.prompt.kill_to_end(),
+            KeyCode::Char('w') if ctrl => self.prompt.kill_word(),
+            KeyCode::Char(c) if !ctrl => self.prompt.insert(c.encode_utf8(&mut [0; 4])),
+            KeyCode::Enter => self.submit(fx),
+            KeyCode::Backspace => self.prompt.backspace(),
+            KeyCode::Delete => self.prompt.delete(),
+            KeyCode::Left => self.prompt.left(),
+            KeyCode::Right => self.prompt.right(),
+            KeyCode::Home => self.prompt.home(),
+            KeyCode::End => self.prompt.end(),
+            KeyCode::Tab => {
+                self.prompt.accept_suggestion(&COMMANDS);
+            }
+            KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) => self.scroll_back += 1,
+            KeyCode::Down if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.scroll_back = self.scroll_back.saturating_sub(1)
+            }
+            KeyCode::Up => self.prompt.recall(-1),
+            KeyCode::Down => self.prompt.recall(1),
+            KeyCode::PageUp => self.scroll_back += PAGE_STEP,
+            KeyCode::PageDown => self.scroll_back = self.scroll_back.saturating_sub(PAGE_STEP),
+            _ => {}
+        }
+    }
+
+    fn page_key(&mut self, key: KeyEvent) {
+        let Some(page) = self.page.as_mut() else { return };
+        let last = page.lines.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.page = None,
+            KeyCode::Up => page.scroll = page.scroll.saturating_sub(1),
+            KeyCode::Down => page.scroll = (page.scroll + 1).min(last),
+            KeyCode::PageUp => page.scroll = page.scroll.saturating_sub(PAGE_STEP),
+            KeyCode::PageDown | KeyCode::Char(' ') => page.scroll = (page.scroll + PAGE_STEP).min(last),
+            KeyCode::Home => page.scroll = 0,
+            KeyCode::End => page.scroll = last,
+            _ => {}
+        }
+    }
+
+    fn open_picker(&mut self) {
+        let items = session_list(&self.sessions, self.session.as_ref());
+        if items.is_empty() {
+            self.toast = Some(("No open Sessions yet".into(), self.now + TOAST_FOR));
+            return;
+        }
+        let current = self.session_id();
+        let selected = items.iter().position(|(id, _)| id.is_none() || *id == current).unwrap_or(0);
+        self.picker = Some(Picker { items, current, selected });
+    }
+
+    fn picker_key(&mut self, key: KeyEvent, fx: &mut Vec<Effect>) {
+        let Some(picker) = self.picker.as_mut() else { return };
+        match key.code {
+            KeyCode::Esc => self.picker = None,
+            KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Down => picker.selected = (picker.selected + 1).min(picker.items.len() - 1),
+            KeyCode::Enter => {
+                let chosen = picker.items[picker.selected].0.clone();
+                let current = picker.current.clone();
+                self.picker = None;
+                if let Some(id) = chosen.filter(|id| Some(id) != current.as_ref()) {
+                    fx.push(Effect::LoadSession(id));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn quit(&mut self, fx: &mut Vec<Effect>) {
+        self.quit = true;
+        fx.push(Effect::Quit);
+    }
+
+    fn submit(&mut self, fx: &mut Vec<Effect>) {
+        let text = self.prompt.submit();
+        if text.is_empty() {
+            return;
+        }
+        if text.starts_with('/') {
+            self.command(&text, fx);
+        } else {
+            self.send(text, fx);
+        }
+    }
+
+    fn send(&mut self, text: String, fx: &mut Vec<Effect>) {
+        let message_id = Uuid::new_v4().to_string();
+        self.scroll_back = 0;
+        self.seen.insert(message_id.clone());
+        self.asked.push(message_id.clone());
+        self.waiting_since.get_or_insert(self.now);
+        let body = Body::Lines(text.lines().map(|l| Line::raw(l.to_string())).collect());
+        let mut entry = self.chat(Role::You, self.clock.clone(), body);
+        if let Entry::Chat { meta, .. } = &mut entry {
+            *meta = "sending".into();
+        }
+        self.push(entry);
+        self.sending.insert(message_id.clone(), (self.entries.len() - 1, text.clone()));
+        let (session_id, client_group_ref) = match self.session_id() {
+            Some(id) => (Some(id), None),
+            None => (None, Some(self.group.clone())),
+        };
+        fx.push(Effect::Send(SendMessages {
+            session_id,
+            client_group_ref,
+            messages: vec![UserMessage {
+                role: Author::User,
+                message_id,
+                authored_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                text,
+            }],
+        }));
+    }
+
+    fn command(&mut self, text: &str, fx: &mut Vec<Effect>) {
+        match text.split_whitespace().next().unwrap_or_default() {
+            "/quit" | "/exit" => self.quit(fx),
+            "/help" => self.info(help()),
+            "/new" => fx.push(Effect::OpenSession { onboarding: false }),
+            "/onboarding" => fx.push(Effect::OpenSession { onboarding: true }),
+            "/sessions" => self.open_picker(),
+            "/close" => match self.session_id() {
+                Some(id) => fx.push(Effect::Close(id)),
+                None => self.info(muted("No Session is open. The next Message opens one.")),
+            },
+            "/notebook" => fx.push(Effect::Notebook),
+            "/audit" => fx.push(Effect::Audit),
+            c => self.info(muted(format!("Unknown command: {c}. Type /help."))),
+        }
+    }
+
+    fn chat(&self, role: Role, when: String, body: Body) -> Entry {
+        let label = match role {
+            Role::You => "you",
+            Role::Assistant => "assistant",
+            Role::Error => "error",
+            Role::Info => "",
+        };
+        Entry::Chat { role, label: label.into(), when, body, meta: String::new() }
+    }
+
+    fn error(&mut self, text: String) {
+        self.push(self.chat(Role::Error, self.clock.clone(), Body::Lines(vec![Line::raw(text)])));
+    }
+
+    fn info(&mut self, lines: Vec<Line<'static>>) {
+        self.push(self.chat(Role::Info, self.clock.clone(), Body::Lines(lines)));
+    }
+
+    fn push(&mut self, entry: Entry) {
+        self.entries.push(entry);
+    }
+}
+
+fn audit_lines(pages: &[AuditPage]) -> Vec<Line<'static>> {
+    let mut out = Vec::new();
+    for page in pages {
+        if !out.is_empty() {
+            out.push(Line::raw(""));
+        }
+        out.push(Line::styled(page.title.clone(), Style::new().fg(GOLD).add_modifier(Modifier::BOLD)));
+        out.push(Line::styled(page.path.clone(), Style::new().fg(FAINT)));
+        out.extend(render_markdown(&page.markdown));
+    }
+    if out.is_empty() {
+        out = muted("(the Audit Export is empty)");
+    }
+    out
+}
+
+fn masthead(base_url: &str) -> Vec<Line<'static>> {
+    vec![
+        Line::styled("◇────────────◇", Style::new().fg(GOLD_DIM)),
+        Line::from(vec![Span::styled(
+            "p e r s o n a l   a s s i s t a n t",
+            Style::new().fg(GOLD).add_modifier(Modifier::BOLD),
+        )]),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled("· ", Style::new().fg(RULE)),
+            Span::styled(format!("{:<8}", "backend"), Style::new().fg(GOLD_DIM)),
+            Span::styled(base_url.to_string(), Style::new().fg(MUTED)),
+        ]),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled("type ", Style::new().fg(MUTED)),
+            Span::styled("/help", Style::new().fg(GOLD)),
+            Span::styled(" for commands and keys", Style::new().fg(MUTED)),
+        ]),
+    ]
+}
+
+fn help() -> Vec<Line<'static>> {
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let row = |(k, d): &(&str, &str)| {
+        Line::from(vec![
+            Span::styled(format!("  {k:<12}"), Style::new().fg(GOLD)),
+            Span::raw(format!(" {d}")),
+        ])
+    };
+    let mut out = vec![Line::styled("Commands", bold)];
+    out.extend(HELP_LINES.iter().map(row));
+    out.push(Line::raw(""));
+    out.push(Line::styled("Keys", bold));
+    out.extend(KEY_LINES.iter().map(row));
+    out.push(Line::raw(""));
+    out.push(Line::styled("Anything else is a Message.", Style::new().fg(MUTED)));
+    out
+}
+
+pub fn role_color(role: Role) -> Option<Color> {
+    match role {
+        Role::You => Some(LAPIS),
+        Role::Assistant => Some(GOLD),
+        Role::Error => Some(CARNELIAN),
+        Role::Info => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::RecalledFact;
+
+    pub(crate) fn app() -> App {
+        App::new("http://127.0.0.1:8080", Instant::now(), "09:30".into())
+    }
+
+    fn key(code: KeyCode) -> Event {
+        Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn ctrl(c: char) -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL))
+    }
+
+    pub(crate) fn type_line(app: &mut App, text: &str) -> Vec<Effect> {
+        app.handle(Event::Paste(text.into()));
+        app.handle(key(KeyCode::Enter))
+    }
+
+    fn last_text(app: &App) -> String {
+        match app.entries.last().unwrap() {
+            Entry::Chat { body: Body::Lines(lines), .. } => {
+                lines.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+            }
+            Entry::Chat { body: Body::Streaming(s), .. } => s.clone(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    fn message(role: Author, id: &str, text: &str, answers: &[&str]) -> Message {
+        Message {
+            role,
+            message_id: id.into(),
+            authored_at: "2026-10-25T09:00:00Z".into(),
+            text: text.into(),
+            answers: answers.iter().map(|a| a.to_string()).collect(),
+            recalled: Vec::new(),
+        }
+    }
+
+    fn session(id: &str, messages: Vec<Message>) -> Session {
+        Session {
+            session_id: id.into(),
+            opened_at: "2026-10-25T09:00:00Z".into(),
+            messages,
+            ..Default::default()
+        }
+    }
+
+    fn reply(kind: ReplyKind, session: &str, answers: &[String], text: &str) -> Event {
+        Event::Reply(ReplyEvent {
+            kind,
+            session_id: session.into(),
+            answers: answers.to_vec(),
+            text: text.into(),
+            stats: ReplyStats {
+                prompt_tokens: 800,
+                completion_tokens: 3,
+                window: 16000,
+                tokens_per_second: 20.0,
+            },
+        })
+    }
+
+    fn sent_id(fx: &[Effect]) -> String {
+        match fx {
+            [Effect::Send(batch)] => batch.messages[0].message_id.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn opened(app: &mut App, id: &str) {
+        app.handle(Event::Shown(Ok(session(id, vec![]))));
+    }
+
+    #[test]
+    fn the_client_opens_a_session_on_start() {
+        assert_eq!(app().start(), vec![Effect::OpenSession { onboarding: false }]);
+    }
+
+    #[test]
+    fn a_shown_session_lists_its_messages_and_follows_its_replies() {
+        let mut app = app();
+        let mut s = session(
+            "s-1",
+            vec![
+                message(Author::User, "m1", "I bike to work", &[]),
+                message(Author::Assistant, "m2", "**Every** day?", &["m1"]),
+            ],
+        );
+        s.messages[1].recalled =
+            vec![RecalledFact { valid_from: "x".into(), statement: "I live in Utrecht".into() }];
+        let fx = app.handle(Event::Shown(Ok(s)));
+        assert_eq!(fx, vec![Effect::Follow(Some("s-1".into())), Effect::ListSessions]);
+        assert_eq!(last_text(&app), "Every day?\n↳ I live in Utrecht");
+        assert!(
+            matches!(app.entries.last(), Some(Entry::Chat { role: Role::Assistant, meta, .. }) if meta == "1 recalled")
+        );
+        assert_eq!(app.status(), (Status::Idle, "ready"));
+    }
+
+    #[test]
+    fn a_message_goes_to_the_session_on_screen() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let fx = type_line(&mut app, "hello");
+        let [Effect::Send(batch)] = fx.as_slice() else { panic!("{fx:?}") };
+        assert_eq!((batch.session_id.as_deref(), batch.client_group_ref.as_deref()), (Some("s-1"), None));
+        assert_eq!(batch.messages[0].text, "hello");
+        assert_eq!(batch.messages[0].message_id.len(), 36);
+        assert!(batch.messages[0].authored_at.ends_with('Z'));
+        assert_eq!(app.status(), (Status::Working, "waiting for the reply"));
+        assert!(
+            matches!(app.entries.last(), Some(Entry::Chat { role: Role::You, meta, .. }) if meta == "sending")
+        );
+    }
+
+    #[test]
+    fn a_streamed_reply_gives_way_to_the_stored_one_without_a_duplicate() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let id = sent_id(&type_line(&mut app, "hello"));
+        app.handle(Event::Sent {
+            message_id: id.clone(),
+            result: Ok(Receipt { session_id: "s-1".into(), accepted: vec![id.clone()] }),
+        });
+        let ids = vec![id.clone()];
+        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "**Hel"));
+        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "lo**"));
+        assert!(
+            matches!(app.draft_entry(), Some(Entry::Chat { body: Body::Streaming(t), .. }) if t == "**Hello**")
+        );
+        assert!(
+            app.handle(reply(ReplyKind::Delta, "other", &ids, "x")).is_empty(),
+            "another Session's reply"
+        );
+        assert_eq!(
+            app.handle(reply(ReplyKind::Done, "s-1", &ids, "**Hello**")),
+            vec![Effect::Poll("s-1".into())]
+        );
+        assert!(app.draft_entry().is_some(), "still on screen until the stored reply is");
+        let before = app.entries.len();
+        let stored = session(
+            "s-1",
+            vec![
+                message(Author::User, &id, "hello", &[]),
+                message(Author::Assistant, "r1", "**Hello**", &[&id]),
+            ],
+        );
+        app.handle(Event::Polled(Ok(stored)));
+        assert_eq!(app.entries.len(), before + 1, "the user's own Message is not listed twice");
+        assert_eq!(last_text(&app), "Hello");
+        assert!(app.draft_entry().is_none() && app.draft.is_none());
+        assert_eq!(app.status(), (Status::Idle, "ready"));
+        assert_eq!(app.stats.unwrap().window, 16000);
+    }
+
+    #[test]
+    fn polling_runs_only_while_a_message_waits_for_its_reply() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        assert!(app.handle(Event::PollDue).is_empty());
+        type_line(&mut app, "hello");
+        assert_eq!(app.handle(Event::PollDue), vec![Effect::Poll("s-1".into())]);
+    }
+
+    #[test]
+    fn a_failed_reply_is_said_and_voids_the_draft() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let ids = vec![sent_id(&type_line(&mut app, "hello"))];
+        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "half"));
+        app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
+        assert!(app.draft.is_none());
+        assert_eq!(last_text(&app), "The reply failed before it was stored.");
+        assert_eq!(app.status().0, Status::Idle);
+    }
+
+    #[test]
+    fn a_reconnect_drops_the_draft_and_polls() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        app.handle(reply(ReplyKind::Delta, "s-1", &["m".into()], "half"));
+        assert_eq!(app.handle(Event::StreamUp), vec![Effect::Poll("s-1".into())]);
+        assert!(app.draft.is_none() && app.stream_live);
+    }
+
+    #[test]
+    fn a_message_that_was_not_sent_comes_back_to_the_prompt() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let id = sent_id(&type_line(&mut app, "hello"));
+        app.handle(Event::Sent { message_id: id, result: Err("the backend at x does not answer".into()) });
+        assert_eq!(app.prompt.text(), "hello");
+        assert_eq!(
+            last_text(&app),
+            "Not sent: the backend at x does not answer. The text is back in the prompt."
+        );
+        assert_eq!(app.status(), (Status::Error, "backend error"));
+        assert!(app.handle(Event::PollDue).is_empty());
+    }
+
+    #[test]
+    fn after_close_the_next_message_opens_a_new_session() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        assert_eq!(type_line(&mut app, "/close"), vec![Effect::Close("s-1".into())]);
+        let fx = app
+            .handle(Event::Closed(Ok(Session { title: Some("Pay rise".into()), ..session("s-1", vec![]) })));
+        assert_eq!(fx, vec![Effect::Follow(None), Effect::ListSessions]);
+        assert_eq!(last_text(&app), "Closed Pay rise. The next Message opens a new Session.");
+        let fx = type_line(&mut app, "again");
+        let [Effect::Send(batch)] = fx.as_slice() else { panic!("{fx:?}") };
+        assert!(batch.session_id.is_none() && batch.client_group_ref.is_some());
+        let id = batch.messages[0].message_id.clone();
+        let fx = app.handle(Event::Sent {
+            message_id: id.clone(),
+            result: Ok(Receipt { session_id: "s-2".into(), accepted: vec![id] }),
+        });
+        assert_eq!(fx, vec![Effect::Follow(Some("s-2".into())), Effect::ListSessions]);
+        assert_eq!(app.session_id().as_deref(), Some("s-2"));
+        assert!(type_line(&mut app, "/close").contains(&Effect::Close("s-2".into())));
+    }
+
+    #[test]
+    fn the_session_list_returns_to_another_open_session() {
+        let mut app = app();
+        opened(&mut app, "s-new");
+        let titled = |id: &str, title: &str, closed: bool| Session {
+            title: Some(title.into()),
+            closed_at: closed.then(|| "y".into()),
+            ..session(id, vec![])
+        };
+        app.handle(Event::Sessions(Ok(vec![titled("s-2", "Pay rise", false), titled("s-1", "Move", true)])));
+        assert_eq!(app.handle(ctrl('o')), vec![]);
+        let picker = app.picker.as_ref().unwrap();
+        assert_eq!(picker.items, vec![(None, "New Session".into()), (Some("s-2".into()), "Pay rise".into())]);
+        assert_eq!(picker.selected, 0);
+        app.handle(key(KeyCode::Down));
+        assert_eq!(app.handle(key(KeyCode::Enter)), vec![Effect::LoadSession("s-2".into())]);
+        assert!(app.picker.is_none());
+    }
+
+    #[test]
+    fn picking_the_session_on_screen_or_esc_loads_nothing() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        app.handle(Event::Sessions(Ok(vec![session("s-1", vec![])])));
+        app.handle(ctrl('o'));
+        assert!(app.handle(key(KeyCode::Enter)).is_empty());
+        app.handle(ctrl('o'));
+        assert!(app.handle(key(KeyCode::Esc)).is_empty());
+        assert!(app.picker.is_none());
+    }
+
+    #[test]
+    fn returning_to_a_session_wipes_the_screen_but_keeps_the_scrollback() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let before = app.entries.len();
+        opened(&mut app, "s-2");
+        assert_eq!(app.entries[before], Entry::Spacer);
+        assert_eq!(app.session_id().as_deref(), Some("s-2"));
+    }
+
+    #[test]
+    fn the_notebook_opens_as_a_page_that_scrolls_and_closes() {
+        let mut app = app();
+        assert_eq!(type_line(&mut app, "/notebook"), vec![Effect::Notebook]);
+        app.handle(Event::Notebook(Ok("# Session log\n\n- I bike to work\n- I live in Utrecht".into())));
+        let page = app.page.as_ref().unwrap();
+        assert_eq!(page.title, "NOTEBOOK");
+        assert_eq!(page.lines[2].to_string(), "• I bike to work");
+        app.handle(key(KeyCode::End));
+        assert_eq!(app.page.as_ref().unwrap().scroll, 3);
+        app.handle(Event::Paste("ignored".into()));
+        app.handle(key(KeyCode::Esc));
+        assert!(app.page.is_none() && app.prompt.text().is_empty());
+    }
+
+    #[test]
+    fn the_audit_export_lists_every_page() {
+        let mut app = app();
+        assert_eq!(type_line(&mut app, "/audit"), vec![Effect::Audit]);
+        app.handle(Event::Audit(Ok(vec![
+            AuditPage { path: "index.md".into(), title: "Index".into(), markdown: "[[Me]]".into() },
+            AuditPage { path: "subjects/me.md".into(), title: "Me".into(), markdown: "- I bike".into() },
+        ])));
+        let lines: Vec<String> = app.page.as_ref().unwrap().lines.iter().map(ToString::to_string).collect();
+        assert_eq!(lines, vec!["Index", "index.md", "[[Me]]", "", "Me", "subjects/me.md", "• I bike"]);
+    }
+
+    #[test]
+    fn onboarding_and_new_sessions_are_opened_by_the_user() {
+        let mut app = app();
+        assert_eq!(type_line(&mut app, "/onboarding"), vec![Effect::OpenSession { onboarding: true }]);
+        assert_eq!(app.handle(ctrl('n')), vec![Effect::OpenSession { onboarding: false }]);
+    }
+
+    #[test]
+    fn unknown_commands_and_closing_nothing_are_explained() {
+        let mut app = app();
+        type_line(&mut app, "/bogus");
+        assert_eq!(last_text(&app), "Unknown command: /bogus. Type /help.");
+        assert!(type_line(&mut app, "/close").is_empty());
+        assert_eq!(last_text(&app), "No Session is open. The next Message opens one.");
+    }
+
+    #[test]
+    fn an_empty_session_list_says_so_in_a_toast() {
+        let mut app = app();
+        app.handle(ctrl('o'));
+        assert!(app.picker.is_none() && app.toast.is_some());
+        let later = app.now + Duration::from_secs(5);
+        app.handle(Event::Tick { now: later, clock: "09:31".into() });
+        assert!(app.toast.is_none());
+    }
+
+    #[test]
+    fn sidebar_follows_width_until_toggled() {
+        let mut app = app();
+        app.handle(Event::Resize(120));
+        assert!(app.sidebar_shown());
+        app.handle(Event::Resize(80));
+        assert!(!app.sidebar_shown());
+        app.handle(ctrl('b'));
+        app.handle(Event::Resize(60));
+        assert!(app.sidebar_shown(), "the user's choice sticks");
+    }
+
+    #[test]
+    fn quit_by_key_or_command() {
+        let mut app = app();
+        assert_eq!(app.handle(ctrl('q')), vec![Effect::Quit]);
+        assert!(app.quit);
+        assert_eq!(type_line(&mut super::tests::app(), "/exit"), vec![Effect::Quit]);
+    }
+}
