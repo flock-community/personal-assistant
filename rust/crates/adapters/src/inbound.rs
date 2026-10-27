@@ -1,6 +1,7 @@
 //! Inbound adapters: the JSON API of `session.ws` and the reply stream, served by topcoat.
 
 pub mod http;
+pub mod origin;
 pub mod stream;
 
 use std::sync::Arc;

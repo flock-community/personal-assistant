@@ -56,7 +56,10 @@ timings only.
   delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, and logs tool names, outcomes
   and durations to stderr, never arguments or mail.
 
-The server has no authentication, so it listens on `127.0.0.1` by default. The React client and the terminal client
+The server has no authentication, so it listens on `127.0.0.1` by default. A state-changing request or a WebSocket
+handshake from a page of another origin is refused unless a pattern of `server.trusted_origins` matches its origin;
+the defaults trust `http://localhost:[*]`, `http://127.0.0.1:[*]` (the dev server and `vite preview` on any port) and
+`https://*.ts.net` (the tailnet name `tailscale serve` fronts them with), as the Kotlin backend did. The React client and the terminal client
 (`tui/`) of the repository can talk to it unchanged: the JSON API and the reply stream keep the paths and wire types of
 `contract/session.ws`.
 
@@ -83,8 +86,8 @@ Dependencies point inward only.
 | Crate | What it holds |
 | --- | --- |
 | `crates/domain` (`pa-domain`) | No IO. The model (Session, Message, Fact, Thread, Thread summary, Connector exchange), Context Assembly with its budgets, System Framing, the Braindump line, the calendar block and Connector exchanges in part 5 (ADR 0012, 0018, 0019, 0021, 0023), chunking of long input, Recall queries and reciprocal rank fusion (ADR 0015, 0017), the Extraction prompt, plan, next session state and Session title, the Thread summary prompt, Approvals, Disclosures and Connector content (ADR 0020), the Notebook's page plan, Page sources, page prompt, Page edit and page files (ADR 0025), and the Audit Export. The framing and prompt texts are files in `framing/` and `prompts/`, compiled in with `include_str!`. |
-| `crates/application` (`pa-application`) | Inbound ports (`Sessions`, `Approvals`, `Models`, `Notebook`, `Erase`, `Consolidation`), outbound ports (`FactStore`, `SessionRepository`, `SessionStateStore`, `ThreadStore`, `ThreadSummaryStore`, `ApprovalStore`, `DisclosureStore`, `PageSources`, `Transactions`, `ModelGateway`, `Connector`, `Calendar`, `NotebookFolder`, `ReplyStreams`, `Clock`) and the services: `ReplyService` (Recall, the model turn with tool calls, Extraction, one queue per Session, resume after an answer), `OutboundPort` (the one place a Connector call leaves from), `ApprovalService`, `NotebookService`, `ModelService`, `SessionService`, `ConsolidationService`, `EraseService`, `EmbeddingBackfill`. The `testing` feature holds in-memory fakes of every outbound port, a stub Connector, a fake calendar and an in-memory folder. |
-| `crates/adapters` (`pa-adapters`) | Outbound: `SqliteStore` implements every store port over one connection (FTS5 for keyword Recall, sqlite-vec's `vec_distance_cosine` for vector Recall, the schema of `migrations/`); `ModelServerGateway` streams replies and tool calls, writes pages and lists and switches models (ADR 0002, 0024); `IcsCalendar` reads the secret ICS address and expands recurrences; `GmailConnector` runs the Connector program as an MCP server over stdio (`ConnectorProcess`); `NotebookDirectory` keeps the vault. Inbound: the `session.ws` JSON API and the ReplyStream WebSocket as topcoat routes, and `ReplyStreamHub`, the `ReplyStreams` adapter they read from. |
+| `crates/application` (`pa-application`) | Inbound ports (`Sessions`, `Approvals`, `Models`, `Notebook`, `Erase`, `Consolidation`), outbound ports (`FactStore`, `SessionRepository`, `SessionStateStore`, `ThreadStore`, `ThreadSummaryStore`, `ApprovalStore`, `DisclosureStore`, `PageSources`, `Transactions`, `ModelGateway`, `Connector`, `Calendar`, `NotebookFolder`, `ReplyStreams`, `Clock`) and the services: `ReplyService` (Recall, the model turn with tool calls, Extraction, one queue per Session, resume after an answer), `OutboundPort` (the one place a Connector call leaves from), `ApprovalService`, `NotebookService`, `ModelService`, `SessionService`, `ConsolidationService`, `EraseService`, `EmbeddingBackfill`. The `testing` feature holds in-memory fakes of every outbound port, a stub Connector, a fake calendar, an in-memory folder, and `Logs`, which captures the log lines a test causes. |
+| `crates/adapters` (`pa-adapters`) | Outbound: `SqliteStore` implements every store port over one connection (FTS5 for keyword Recall, sqlite-vec's `vec_distance_cosine` for vector Recall, the schema of `migrations/`); `ModelServerGateway` streams replies and tool calls, writes pages and lists and switches models (ADR 0002, 0024); `IcsCalendar` reads the secret ICS address, resolves a TZID as an IANA name, a Windows name or the calendar's own VTIMEZONE, and expands recurrences; `GmailConnector` runs the Connector program as an MCP server over stdio (`ConnectorProcess`); `NotebookDirectory` keeps the vault. Inbound: the `session.ws` JSON API and the ReplyStream WebSocket as topcoat routes, `ReplyStreamHub`, the `ReplyStreams` adapter they read from, and `TrustedOrigins`, the cross-origin check of every request with origin patterns. |
 | `crates/web` (`pa-web`) | The topcoat pages: session list, conversation with the reply streamed over server-sent events, the Approval prompt with the arguments in full, Disclosures under each reply, the Braindump switch, the Notebook, the Audit Export, and settings (model switcher, Always Approvals, every Disclosure). No client build step: one small script and one stylesheet. |
 | `crates/app` (`pa-app`) | The `personal-assistant` binary: configuration, wiring, start-up work, serving. |
 | `crates/connector-gmail` | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent. `http.rs` is its only module that opens a connection. |
@@ -112,7 +115,7 @@ run and every turn whose Approval was answered is queued before the server takes
 | `POST /messages`, `POST /sessions`, `GET /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit` | The Session API of `contract/session.ws`; a user Message carries `braindump`. |
 | `GET /models`, `PUT /models/current` | The model switcher (ADR 0024). |
 | `POST /approvals/{id}/answer`, `GET /approvals/pending`, `GET /approvals/standing`, `DELETE /approvals/standing/{id}`, `GET /disclosures`, `DELETE /disclosures/{id}` | Approvals and Disclosures (ADR 0020). |
-| `GET /sessions/{id}/stream` | The ReplyStream channel over a WebSocket: SNAPSHOT for a client that connects mid-reply, then DELTA, DONE, FAILED or APPROVAL_NEEDED (with the request in `approval`). Pages of other origins are refused unless listed in `server.trusted_origins`. |
+| `GET /sessions/{id}/stream` | The ReplyStream channel over a WebSocket: SNAPSHOT for a client that connects mid-reply, then DELTA, DONE, FAILED or APPROVAL_NEEDED (with the request in `approval`). Pages of other origins are refused unless a pattern of `server.trusted_origins` matches them. |
 | `/`, `/s/{id}`, `/log`, `/export`, `/settings` | The server-rendered pages. Forms post to `/s`, `/s/{id}/messages`, `/s/{id}/close`, `/s/{id}/approvals/{approval}`, `/settings/model`, `/approvals/standing/{id}/revoke` and `/disclosures/{id}/erase`; `/s/{id}/events` streams the reply to the page. |
 
 ## Tests
@@ -125,13 +128,16 @@ Tests go through public interfaces and fake only the outbound ports:
 - `pa-application`: the services against the in-memory fakes: replies, Recall, Extraction, durable parts,
   Onboarding, long input, restart, Consolidation, Erase, embedding backfill, context parts, and the port of
   `OutboundApprovalTest` (Approvals, Disclosures, taint, withdrawal, restart), `NotebookTest`, `CalendarInPromptTest`,
-  Braindump and the model switcher.
+  Braindump and the model switcher, and the port of `CapCutLoggingTest`: a cap cut and a turn window drop log
+  counts, never a Fact or a Message.
 - `pa-adapters`: `SqliteStore` against real SQLite files (including that an erased Fact leaves no bytes in the file,
   and the Approval, Disclosure, exchange and page stores), `ModelServerGateway` against wiremock (streaming, tool
-  calls, page writing, model listing and switching), the ICS calendar against `tests/fixtures/fixture.ics`, the
-  Notebook folder against a temporary directory, the Gmail Connector adapter against the real `connector-gmail`
-  binary and a wiremock Google (a stand-in in POSIX shell, `tests/fixtures/fake-connector.sh`, shows only a crash and
-  the cleared environment), and the JSON API and the WebSocket through the topcoat router.
+  calls, page writing, model listing and switching, the prompt token log line), the ICS calendar against
+  `tests/fixtures/fixture.ics` (Google) and `tests/fixtures/outlook.ics` (Windows zone names, VTIMEZONE-only zones),
+  with its log lines, the Notebook folder against a temporary directory, the Gmail Connector adapter against the real
+  `connector-gmail` binary and a wiremock Google (a stand-in in POSIX shell, `tests/fixtures/fake-connector.sh`, shows
+  only a crash and the cleared environment), the JSON API and the WebSocket through the topcoat router, and the origin
+  patterns of `TrustedOrigins` on both.
 - `pa-web`: the pages and forms through the router.
 - `pa-app`: configuration, loopback by default, the egress rules, and one end-to-end run from HTTP to SQLite, a mocked
   model server and a Notebook folder.
@@ -143,7 +149,11 @@ Tests go through public interfaces and fake only the outbound ports:
 ## Not ported
 
 - The evaluation harness (`server/src/eval` in the Kotlin backend): it replays recorded cases against a live model.
-- Wildcard trusted origins (`http://localhost:[*]`, `https://*.ts.net`): topcoat's origin policy matches exact
-  origins, so they are listed one by one in `server.trusted_origins`.
+  calls, page writing, model listing and switching, the prompt token log line), the ICS calendar against
+  `tests/fixtures/fixture.ics` (Google) and `tests/fixtures/outlook.ics` (Windows zone names, VTIMEZONE-only zones),
+  with its log lines, the Notebook folder against a temporary directory, the Gmail Connector adapter against the real
+  `connector-gmail` binary and a wiremock Google (a stand-in in POSIX shell, `tests/fixtures/fake-connector.sh`, shows
+  only a crash and the cleared environment), the JSON API and the WebSocket through the topcoat router, and the origin
+  patterns of `TrustedOrigins` on both.
 - The non-streaming `reply` call of the Kotlin `ModelGateway`: replies always stream; a server that ignores `stream`
   still works, as one piece.

@@ -64,6 +64,33 @@ mod extraction_at_start {
     }
 
     #[tokio::test]
+    async fn a_long_input_continues_after_the_chunks_whose_extraction_ran_before_the_restart() {
+        let app = App::new();
+        // Six paragraphs of 1,715 estimated tokens: over part 7's limit, so Extraction reads them as six chunks.
+        let paragraphs: Vec<String> =
+            (1..=6).map(|n| format!("{:w<6000}", format!("Paragraph {n} "))).collect();
+        app.fakes.model.extraction(Err(ModelError::Failed("down".into())));
+        let id = app.send(None, &paragraphs.join("\n\n")).await;
+        let reply = replies(&app.session(&id).await)[0].id;
+        for _ in 0..4 {
+            app.fakes.store.chunk_extracted(reply).unwrap();
+        }
+        let before = app.fakes.model.extraction_prompts.lock().unwrap().len();
+
+        let restarted = app.restarted();
+        restarted.replies.resume_pending_extractions().unwrap();
+        restarted.replies.idle(&id).await;
+
+        assert!(restarted.fakes.store.pending_extractions().unwrap().is_empty());
+        let prompts = restarted.fakes.model.extraction_prompts.lock().unwrap()[before..].to_vec();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts[0].instruction.contains("part 5 of 6"));
+        assert!(prompts[0].instruction.contains(&format!("Messages:\n[0] {}", paragraphs[4])));
+        assert!(prompts[1].instruction.contains("part 6 of 6"));
+        assert!(prompts[1].instruction.contains(&format!("Messages:\n[0] {}", paragraphs[5])));
+    }
+
+    #[tokio::test]
     async fn output_that_does_not_parse_marks_the_extraction_done_and_writes_nothing() {
         let app = App::new();
         app.fakes.model.extraction(Err(ModelError::UnparseableExtraction));
@@ -88,6 +115,32 @@ mod extraction_at_start {
 
 mod consolidation {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_write_after_a_close_and_a_write_the_caller_waits_for_run_one_at_a_time() {
+        use pa_application::port::inbound::Sessions;
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("House move", vec![says(0, "We move in March.")])));
+        let house = app.send(None, "We move in March").await;
+        app.fakes.model.extraction(Ok(extraction("Work", vec![says(0, "I work at Acme.")])));
+        app.send(None, "I work at Acme").await;
+        let thread_of = |statement: &str| {
+            app.fakes.store.facts().into_iter().find(|f| f.statement == statement).unwrap().thread_id.unwrap()
+        };
+        let (house_thread, work_thread) = (thread_of("We move in March."), thread_of("I work at Acme."));
+        app.fakes.model.summaries_take(std::time::Duration::from_millis(200));
+
+        app.sessions.close(&house).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        ThreadSummaryStore::mark_pending(app.fakes.store.as_ref(), &[work_thread]).unwrap();
+        app.consolidation_idle().await;
+        app.consolidation_idle().await;
+
+        let store = app.fakes.store.as_ref();
+        assert!(ThreadSummaryStore::find(store, house_thread).unwrap().is_some());
+        assert!(ThreadSummaryStore::find(store, work_thread).unwrap().is_some());
+        assert_eq!(app.fakes.model.most_summaries_in_flight.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 
     #[tokio::test]
     async fn closing_a_session_writes_the_summary_of_its_thread_without_its_terms_and_the_next_reply_shows_it()

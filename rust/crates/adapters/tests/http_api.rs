@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use futures_util::StreamExt;
+use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_application::port::outbound::ReplyStreams;
 use pa_application::service::{Ports, Services};
@@ -186,6 +187,112 @@ async fn a_page_from_another_origin_cannot_open_the_stream() {
         panic!("the handshake was accepted")
     };
     assert_eq!(response.status().as_u16(), 403);
+}
+
+fn trusting(patterns: &[&str]) -> Api {
+    let mut api = api();
+    let trusted = TrustedOrigins::new(patterns.iter().copied()).unwrap();
+    api.router = trusted
+        .guard(http::routes(Router::builder()))
+        .app_context(Inbound::over(&api.services, api.streams.clone()))
+        .build();
+    api
+}
+
+async fn status_of(api: &Api, method: &str, headers: &[(&str, &str)]) -> u16 {
+    let mut request = topcoat::router::request::Request::builder().method(method).uri("/sessions");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = request.header("content-type", "application/json").body(Body::empty()).unwrap();
+    api.router.handle(request).await.status().as_u16()
+}
+
+#[tokio::test]
+async fn a_post_from_an_origin_a_trusted_pattern_matches_passes_and_one_it_does_not_match_is_refused() {
+    let api = trusting(&["http://localhost:[*]", "https://*.ts.net"]);
+    let from = |origin| [("origin", origin), ("sec-fetch-site", "cross-site")];
+
+    for origin in [
+        "http://localhost:5173",
+        "http://LOCALHOST:4173",
+        "http://localhost",
+        "https://phone.tail1234.ts.net",
+    ] {
+        assert_ne!(status_of(&api, "POST", &from(origin)).await, 403, "{origin}");
+    }
+    for origin in [
+        "https://evil.example",
+        "https://ts.net",
+        "http://phone.tail1234.ts.net",
+        "https://phone.ts.net.evil.example",
+        "https://phone.ts.net:8443",
+        "http://localhost.evil.example:5173",
+        "http://127.0.0.1:5173",
+    ] {
+        assert_eq!(status_of(&api, "POST", &from(origin)).await, 403, "{origin}");
+    }
+}
+
+#[tokio::test]
+async fn a_listed_port_trusts_only_that_port_and_an_exact_origin_only_itself() {
+    let api = trusting(&["http://127.0.0.1:[5173,4173]", "https://assistant.example"]);
+    let from = |origin| [("origin", origin), ("sec-fetch-site", "cross-site")];
+
+    for origin in ["http://127.0.0.1:5173", "http://127.0.0.1:4173", "https://assistant.example"] {
+        assert_ne!(status_of(&api, "POST", &from(origin)).await, 403, "{origin}");
+    }
+    for origin in ["http://127.0.0.1:8080", "http://127.0.0.1", "https://assistant.example:444"] {
+        assert_eq!(status_of(&api, "POST", &from(origin)).await, 403, "{origin}");
+    }
+}
+
+#[tokio::test]
+async fn the_own_origin_a_safe_method_and_a_client_without_browser_headers_pass_untrusted() {
+    let api = trusting(&[]);
+
+    assert_ne!(status_of(&api, "POST", &[("sec-fetch-site", "same-origin")]).await, 403);
+    assert_ne!(
+        status_of(&api, "POST", &[("origin", "http://pa.local:8080"), ("host", "pa.local:8080")]).await,
+        403
+    );
+    assert_ne!(status_of(&api, "POST", &[]).await, 403);
+    assert_ne!(
+        status_of(&api, "GET", &[("origin", "https://evil.example"), ("sec-fetch-site", "cross-site")]).await,
+        403
+    );
+    assert_eq!(
+        status_of(&api, "POST", &[("origin", "https://evil.example"), ("host", "pa.local:8080")]).await,
+        403
+    );
+    assert_eq!(status_of(&api, "POST", &[("sec-fetch-site", "same-site")]).await, 403);
+}
+
+#[tokio::test]
+async fn a_page_of_a_trusted_pattern_opens_the_stream_and_another_is_refused() {
+    let api = trusting(&["https://*.ts.net"]);
+    let address = serve(&api).await;
+    let handshake = |origin: &str| {
+        let mut request = format!("ws://{address}/sessions/s1/stream").into_client_request().unwrap();
+        request.headers_mut().insert("origin", origin.parse().unwrap());
+        tokio_tungstenite::connect_async(request)
+    };
+
+    let (mut socket, _) = handshake("https://phone.tail1234.ts.net").await.unwrap();
+    socket.close(None).await.unwrap();
+    let Err(tokio_tungstenite::tungstenite::Error::Http(response)) = handshake("https://evil.example").await
+    else {
+        panic!("the handshake was accepted")
+    };
+    assert_eq!(response.status().as_u16(), 403);
+}
+
+#[test]
+fn a_trusted_origin_that_is_not_an_origin_or_pattern_stops_the_start() {
+    for pattern in ["localhost:5173", "http://localhost:[x]", "https://*.ts.net/", "http://localhost:[]", ""]
+    {
+        assert!(TrustedOrigins::new([pattern]).is_err(), "{pattern}");
+    }
 }
 
 #[tokio::test]

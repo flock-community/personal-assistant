@@ -85,7 +85,8 @@ pub struct ServerConfig {
     pub host: IpAddr,
     pub port: u16,
     /// The origins whose pages may post to the API and open the reply stream, besides the server's own: the dev
-    /// server and `vite preview` of the React client, and the tailnet name a proxy fronts them with.
+    /// server and `vite preview` of the React client on any port, and the tailnet name a proxy fronts them with.
+    /// Patterns as `pa_adapters::inbound::origin` reads them: `*` in the host, `[*]` or `[5173,4173]` as the port.
     pub trusted_origins: Vec<String>,
 }
 
@@ -167,10 +168,9 @@ impl Default for ServerConfig {
         Self {
             host: IpAddr::V4(Ipv4Addr::LOCALHOST),
             port: 8080,
-            trusted_origins: [5173, 4173]
-                .iter()
-                .flat_map(|port| [format!("http://localhost:{port}"), format!("http://127.0.0.1:{port}")])
-                .collect(),
+            trusted_origins: ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net"]
+                .map(String::from)
+                .to_vec(),
         }
     }
 }

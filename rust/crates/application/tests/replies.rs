@@ -331,8 +331,110 @@ async fn a_constraint_the_user_took_back_leaves_the_session_state_and_the_next_r
     assert!(!input.contains("Constraints:\n"));
 }
 
+#[tokio::test]
+async fn onboarding_can_be_opened_again() {
+    let app = App::new();
+    app.sessions.open(true).await.unwrap();
+
+    let again = app.sessions.open(true).await.unwrap();
+
+    assert_eq!(again.session.messages.len(), 1);
+}
+
+#[tokio::test]
+async fn the_session_state_a_reply_sees_is_the_one_the_previous_extraction_wrote_without_statements_outside_onboarding()
+ {
+    let app = App::new();
+    app.fakes.model.extraction(Ok(ExtractionReply {
+        intent: "Talk it through".into(),
+        ..extraction("State", vec![says(0, "Quokka rota agreed.")])
+    }));
+    let id = app.send(None, "Plan the week").await;
+    app.send(Some(&id), "Monday first").await;
+
+    let input = app.last_input();
+    let state = input.split_once("\n\nSession state:").map(|(_, rest)| rest).expect("a session state");
+    assert_eq!(state, "\nIntent: Talk it through\n\nMonday first");
+}
+
+#[tokio::test]
+async fn the_audit_export_shows_the_title_of_a_session() {
+    let app = App::new();
+    app.fakes.model.extraction(Ok(ExtractionReply {
+        title: "Sorting out the attic".into(),
+        ..extraction("Attic", vec![])
+    }));
+    app.send(None, "Sort out the attic").await;
+
+    let audit = app.sessions.audit().await.unwrap();
+    let page =
+        audit.iter().find(|page| page.markdown.contains("Sort out the attic")).expect("the Session's page");
+    assert!(page.markdown.contains("Title: Sorting out the attic"), "{}", page.markdown);
+}
+
 mod recall {
     use super::*;
+
+    fn recalled_statements(app: &App, reply: &pa_domain::model::AssistantMessage) -> Vec<String> {
+        let facts = app.fakes.store.facts();
+        reply
+            .recalled
+            .iter()
+            .map(|id| facts.iter().find(|f| f.id == *id).unwrap().statement.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_users_earlier_messages_in_the_session_take_part_in_the_search() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Bikes", vec![says(0, "Gerrit fixes bikes.")])));
+        let a = app.send(None, "Gerrit fixes bikes").await;
+        app.close(&a).await;
+        app.fakes.model.extraction(Ok(extraction("Errands", vec![])));
+        let b = app.send(None, "Ask Gerrit").await;
+        app.send(Some(&b), "yes, and when?").await;
+
+        let view = app.session(&b).await;
+        let recalled: Vec<String> = recalled_statements(&app, &replies(&view)[1]);
+        assert_eq!(recalled, ["Gerrit fixes bikes."]);
+    }
+
+    #[tokio::test]
+    async fn a_fact_from_a_closed_session_is_recalled_in_a_later_session_on_the_same_thread() {
+        let app = App::new();
+        app.fakes
+            .model
+            .extraction(Ok(extraction("House move", vec![says(0, "The move is planned for March.")])));
+        let a = app.send(None, "We move house in March").await;
+        app.close(&a).await;
+        app.fakes.model.extraction(Ok(extraction("house move", vec![])));
+        let b = app.send(None, "Back to the move").await;
+
+        let view = app.session(&b).await;
+        let recalled: Vec<String> = recalled_statements(&app, &replies(&view)[0]);
+        assert_eq!(recalled, ["The move is planned for March."]);
+        let input = app.last_input();
+        assert!(input.contains("Threads that match this conversation:\n- House move"), "{input}");
+        assert!(input.contains("\n\nFacts the user stated earlier, one per line (date · provenance · statement):\n2026-09-20 · asserted · The move is planned for March.\n\nBack to the move"), "{input}");
+    }
+
+    #[tokio::test]
+    async fn a_fact_from_a_message_that_has_left_part_5_is_recalled() {
+        let app = App::new();
+        // Two Messages of about 6,800 tokens each do not fit part 5 together, so the first one leaves it.
+        let first = format!("Bartholomeus repairs clocks. {}", "filler ".repeat(3400));
+        app.fakes.model.extraction(Ok(extraction("Clocks", vec![says(0, "Bartholomeus repairs clocks.")])));
+        let id = app.send(None, &first).await;
+        app.fakes.model.extraction(Ok(extraction("Clocks", vec![])));
+        app.send(Some(&id), &format!("More {}", "filler ".repeat(3400))).await;
+        app.send(Some(&id), "Ask Bartholomeus").await;
+
+        let view = app.session(&id).await;
+        let recalled: Vec<String> = recalled_statements(&app, &replies(&view)[2]);
+        assert!(recalled.contains(&"Bartholomeus repairs clocks.".to_string()), "{recalled:?}");
+        let context = app.fakes.model.last_context();
+        assert!(context.messages.iter().all(|m| m.text() != first));
+    }
 
     #[tokio::test]
     async fn a_fact_from_another_session_is_recalled_when_the_users_words_match_it() {

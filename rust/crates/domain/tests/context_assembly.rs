@@ -781,6 +781,12 @@ mod connector_exchanges_in_part_5 {
     }
 
     #[test]
+    fn a_context_without_exchanges_contains_no_connector_content() {
+        let context = Assembly { history: turns(3), ..Assembly::default() }.assemble();
+        assert!(!contains_connector_content(&context));
+    }
+
+    #[test]
     fn a_blanked_result_or_a_refusal_the_model_was_told_of_is_not_connector_content() {
         let assemble = |history: Vec<Message>| Assembly { history, ..Assembly::default() }.assemble();
         assert!(!contains_connector_content(&assemble(concat(&[

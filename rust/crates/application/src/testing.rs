@@ -1,6 +1,8 @@
 //! In-memory fakes of the outbound ports. They keep the contracts the ports document, so the services can be
 //! tested through their own interfaces without SQLite or a model server.
 
+mod logs;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -27,6 +29,8 @@ use crate::port::outbound::{
     ThreadStore, ThreadSummaryStore, Transactions, WrittenPage,
 };
 use crate::service::Ports;
+
+pub use logs::Logs;
 
 #[derive(Default)]
 struct State {
@@ -964,6 +968,10 @@ pub struct ScriptedModel {
     pub contexts: Mutex<Vec<Context>>,
     pub extraction_prompts: Mutex<Vec<ExtractionPrompt>>,
     pub summary_prompts: Mutex<Vec<ThreadSummaryPrompt>>,
+    summary_time: Mutex<std::time::Duration>,
+    summaries_in_flight: std::sync::atomic::AtomicUsize,
+    /// The most summaries the model was writing at once.
+    pub most_summaries_in_flight: std::sync::atomic::AtomicUsize,
 }
 
 impl ScriptedModel {
@@ -1016,6 +1024,11 @@ impl ScriptedModel {
 
     pub fn summary(&self, summary: Result<&str, ModelError>) {
         self.summaries.lock().unwrap().push_back(summary.map(str::to_string));
+    }
+
+    /// Each summary takes this long to write.
+    pub fn summaries_take(&self, time: std::time::Duration) {
+        *self.summary_time.lock().unwrap() = time;
     }
 
     pub fn embed_with(&self, embedder: impl Fn(&str) -> Vec<f32> + Send + Sync + 'static) {
@@ -1125,7 +1138,13 @@ impl ModelGateway for ScriptedModel {
     }
 
     async fn summarize(&self, prompt: &ThreadSummaryPrompt) -> Result<String, ModelError> {
+        use std::sync::atomic::Ordering::SeqCst;
         self.summary_prompts.lock().unwrap().push(prompt.clone());
+        let in_flight = self.summaries_in_flight.fetch_add(1, SeqCst) + 1;
+        self.most_summaries_in_flight.fetch_max(in_flight, SeqCst);
+        let time = *self.summary_time.lock().unwrap();
+        tokio::time::sleep(time).await;
+        self.summaries_in_flight.fetch_sub(1, SeqCst);
         self.summaries.lock().unwrap().pop_front().unwrap_or_else(|| Ok("Summary.".into()))
     }
 

@@ -82,6 +82,48 @@ async fn a_message_is_answered_by_the_model_server_and_its_facts_are_stored_in_s
 }
 
 #[tokio::test]
+async fn by_default_the_dev_server_on_any_port_and_the_tailnet_name_may_post_and_another_site_may_not() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("origins.db");
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    let post_from = |origin: &'static str| {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/sessions")
+            .header("origin", origin)
+            .header("sec-fetch-site", "cross-site")
+            .body(Body::empty())
+            .unwrap();
+        let router = app.router.clone();
+        async move { router.handle(request).await.status().as_u16() }
+    };
+
+    for origin in [
+        "http://localhost:5173",
+        "http://127.0.0.1:4173",
+        "http://localhost:3000",
+        "https://mac.tail1234.ts.net",
+    ] {
+        assert_ne!(post_from(origin).await, 403, "{origin}");
+    }
+    for origin in ["https://evil.example", "http://mac.tail1234.ts.net"] {
+        assert_eq!(post_from(origin).await, 403, "{origin}");
+    }
+}
+
+#[tokio::test]
+async fn a_trusted_origin_that_is_not_an_origin_pattern_stops_the_start() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("origins.db");
+    config.server.trusted_origins = vec!["localhost:5173".into()];
+
+    let refused = pa_app::compose(&config, &NoVars).err().expect("refused");
+    assert!(refused.to_string().contains("trusted_origins"));
+}
+
+#[tokio::test]
 async fn the_composed_server_binds_loopback_with_the_default_host() {
     let host = Config::default().server.host;
     let listener = tokio::net::TcpListener::bind((host, 0)).await.unwrap();

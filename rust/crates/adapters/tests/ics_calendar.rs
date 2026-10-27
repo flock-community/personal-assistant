@@ -6,11 +6,13 @@ use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
 use pa_adapters::outbound::calendar::{Fetch, HttpGet, IcsCalendar, occurrences, parse_ics};
 use pa_application::port::outbound::Calendar;
+use pa_application::testing::Logs;
 use pa_domain::calendar::CalendarEvent;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIXTURE: &str = include_str!("fixtures/fixture.ics");
+const OUTLOOK: &str = include_str!("fixtures/outlook.ics");
 const ADDRESS: &str = "https://calendar.example.com/calendar/ical/secret-token/basic.ics";
 
 fn zone() -> Tz {
@@ -91,6 +93,44 @@ fn an_ics_text_with_crlf_line_ends_parses_the_same() {
     assert_eq!(titles, ["Early call", "Standup", "Day off"]);
 }
 
+fn outlook(title: &str) -> Vec<String> {
+    let from = "2026-10-20T00:00:00Z".parse().unwrap();
+    let until = "2026-11-03T00:00:00Z".parse().unwrap();
+    occurrences(&parse_ics(OUTLOOK).unwrap(), from, until, zone())
+        .into_iter()
+        .filter(|e| e.title == title)
+        .map(|e| e.start.to_rfc3339())
+        .collect()
+}
+
+#[test]
+fn a_windows_zone_name_with_its_vtimezone_recurs_across_the_change_to_winter_time() {
+    assert_eq!(outlook("Planning"), ["2026-10-23T08:00:00+00:00", "2026-10-30T09:00:00+00:00"]);
+}
+
+#[test]
+fn a_windows_zone_name_without_a_vtimezone_resolves_to_its_iana_zone() {
+    assert_eq!(outlook("Call with Seattle"), ["2026-10-28T15:00:00+00:00"]);
+}
+
+#[test]
+fn a_zone_only_the_calendar_defines_follows_its_vtimezone_rules_and_a_utc_until_ends_the_recurrence() {
+    assert_eq!(
+        outlook("Review"),
+        ["2026-10-31T08:00:00+00:00", "2026-11-01T09:00:00+00:00", "2026-11-02T09:00:00+00:00"]
+    );
+}
+
+#[test]
+fn a_quoted_zone_name_with_a_fixed_offset_vtimezone_resolves() {
+    assert_eq!(outlook("Call with Mumbai"), ["2026-10-29T09:00:00+00:00"]);
+}
+
+#[test]
+fn a_zone_name_nothing_defines_is_a_floating_time_in_the_configured_zone() {
+    assert_eq!(outlook("Lunch"), ["2026-10-27T11:00:00+00:00"]);
+}
+
 #[tokio::test]
 async fn a_calendar_with_an_empty_address_is_off_and_fetches_nothing() {
     let fetch = Scripted::new(FIXTURE);
@@ -134,6 +174,24 @@ async fn a_failed_read_keeps_the_last_events_and_is_not_tried_again_until_five_m
     calendar.upcoming(later + Duration::minutes(1), 7).await;
     assert_eq!(fetch.fetches(), 2);
     assert_eq!(first.len(), 6);
+}
+
+#[tokio::test]
+async fn a_read_logs_the_number_of_events_and_its_time_and_neither_names_the_address_nor_an_event() {
+    let fetch = Scripted::new(FIXTURE);
+    let calendar = IcsCalendar::new(ADDRESS, zone(), fetch.clone()).unwrap();
+    let (logs, _guard) = Logs::capture();
+
+    calendar.upcoming(now(), 7).await;
+    fetch.reachable.store(false, Ordering::SeqCst);
+    calendar.upcoming(now() + Duration::minutes(5), 7).await;
+
+    let lines = logs.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("calendar read events=10 took_ms="), "{}", lines[0]);
+    assert!(lines[1].starts_with("calendar read failed took_ms="), "{}", lines[1]);
+    assert!(lines[1].ends_with(" cause=unreachable kept=true"), "{}", lines[1]);
+    assert!(lines.iter().all(|line| !line.contains("secret-token") && !line.contains("Standup")));
 }
 
 #[tokio::test]

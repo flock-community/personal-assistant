@@ -5,6 +5,7 @@ pub mod config;
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
 use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector};
@@ -14,7 +15,7 @@ use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::inbound::{Consolidation, Notebook};
 use pa_application::port::outbound::{Calendar, Connector, NotebookFolder, SystemClock};
 use pa_application::service::{Ports, Services};
-use topcoat::router::{OriginPolicy, Router};
+use topcoat::router::Router;
 
 use config::{Config, Environment};
 
@@ -62,9 +63,8 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
         notebook,
     };
     let services = Arc::new(Services::new(ports, settings, Arc::new(EstimatedTokenCounter))?);
-    let builder = Router::builder()
-        .origin_policy(OriginPolicy::new().trust_origins(config.server.trusted_origins.clone()))
-        .app_context(Inbound::over(&services, streams));
+    let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
+    let builder = trusted.guard(Router::builder()).app_context(Inbound::over(&services, streams));
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services })
 }
