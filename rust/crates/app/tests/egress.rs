@@ -1,7 +1,8 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
-//! calendar adapter is the one exception that reaches its configured host (ADR 0023). Not covered: libraries that open
-//! their own connections, and a base URL overridden at start-up.
+//! calendar adapter is the one exception that reaches its configured host (ADR 0023). The Gmail Connector is a program
+//! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). Not
+//! covered: libraries that open their own connections, and a base URL overridden at start-up.
 
 use std::path::{Path, PathBuf};
 
@@ -56,13 +57,14 @@ fn offenders(patterns: &[&str], allowed: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn only_the_model_gateway_and_the_calendar_adapter_open_outbound_connections() {
+fn only_the_model_gateway_the_calendar_adapter_and_the_gmail_connectors_http_module_open_outbound_connections() {
     let found = offenders(
         &OUTBOUND,
         &[
             "crates/adapters/src/outbound/model",
             "crates/adapters/src/outbound/model.rs",
             "crates/adapters/src/outbound/calendar.rs",
+            "crates/connector-gmail/src/http.rs",
         ],
     );
     assert!(found.is_empty(), "{found:?}");

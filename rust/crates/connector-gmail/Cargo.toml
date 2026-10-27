@@ -1,0 +1,33 @@
+[package]
+name = "connector-gmail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "connector-gmail"
+path = "src/main.rs"
+
+[[bin]]
+name = "gmail-consent"
+path = "src/bin/gmail-consent.rs"
+
+[dependencies]
+base64 = "0.22"
+encoding_rs = "0.8"
+getrandom = "0.3"
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
+url = "2"
+
+[dev-dependencies]
+wiremock.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
