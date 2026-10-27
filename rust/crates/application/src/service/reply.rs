@@ -313,6 +313,7 @@ impl Core {
             session_state: state,
             current: batch,
             time: Some(&time),
+            calendar: None,
             read_back,
         };
         let assembler = self.assembler();

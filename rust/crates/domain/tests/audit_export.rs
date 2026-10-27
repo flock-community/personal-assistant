@@ -55,6 +55,7 @@ fn records() -> Records {
         id: MessageId(uuid("11111111")),
         authored_at: at(16, 0),
         text: "we move in march".into(),
+        braindump: false,
     };
     let march_fact = fact(
         "The move is planned for March.",
@@ -75,6 +76,7 @@ fn records() -> Records {
         id: MessageId(uuid("33333333")),
         authored_at: at(23, 0),
         text: "it's april now, and I dread it".into(),
+        braindump: false,
     };
     let april_fact = fact(
         "The move is planned for April.",
@@ -125,6 +127,8 @@ fn render(records: &Records) -> Vec<AuditPage> {
         threads: &threads,
         summaries: &summaries,
         session_states: &states,
+        disclosures: &[],
+        exchanges: &HashMap::new(),
     })
 }
 
@@ -277,6 +281,8 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         threads: &threads,
         summaries: &HashMap::new(),
         session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
     });
     assert!(
         page(&pages, "Thread House move 7a7a")
@@ -337,6 +343,8 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         threads: &HashMap::new(),
         summaries: &HashMap::new(),
         session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
     });
 
     assert_eq!(
@@ -348,4 +356,55 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
 - 2026-09-16 08:00 – current · asserted · My sister lives in Utrecht. · [[Session 2026-09-16 aaaa#User · 11111111]] · No thread
 "
     );
+}
+
+#[test]
+fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_does_a_stored_result() {
+    use pa_domain::connector::{ApprovalChoice, Disclosure, ToolCall, ToolExchange};
+    use pa_domain::model::{ApprovalId, ConnectorExchange, DisclosureId};
+
+    let records = records();
+    let close_reply = records.first.messages[1].id();
+    let disclosure = Disclosure {
+        id: DisclosureId(uuid("d15c0000")),
+        session_id: records.first.id.clone(),
+        reply_id: close_reply,
+        connector: "mail".into(),
+        tool: "search".into(),
+        arguments: r#"{"query":"visa"}"#.into(),
+        approval_id: ApprovalId(uuid("a0a00000")),
+        choice: ApprovalChoice::Once,
+        disclosed_at: at(16, 1),
+    };
+    let exchange = |result: &str| ConnectorExchange {
+        id: MessageId::mint(),
+        authored_at: at(16, 1),
+        exchange: ToolExchange {
+            call: ToolCall { id: "c".into(), name: "mail_search".into(), arguments: "{}".into() },
+            result: result.into(),
+            connector_content: true,
+        },
+    };
+    let threads = HashMap::from([(records.r#move.id, records.r#move.clone())]);
+    let exchanges = HashMap::from([(close_reply, vec![exchange("mail says: visa"), exchange("")])]);
+    let pages = audit_export(&AuditRecords {
+        sessions: &[records.first.clone(), records.second.clone()],
+        facts: &records.facts,
+        threads: &threads,
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: std::slice::from_ref(&disclosure),
+        exchanges: &exchanges,
+    });
+
+    let first = page(&pages, "Session 2026-09-16 aaaa");
+    assert!(first.contains(
+        "Sent out:\n\n- 2026-09-16 08:01 · mail search · {\"query\":\"visa\"} · once · [[Session 2026-09-16 aaaa#Assistant · 22222222]]\n"
+    ));
+    assert_eq!(first.matches("## Connector · mail search\n\n> mail says: visa").count(), 1);
+    assert_eq!(first.matches("## Connector").count(), 1);
+    assert!(!page(&pages, "Session 2026-09-23 bbbb").contains("Sent out"));
+    assert!(page(&pages, "Disclosures").contains(r#"{"query":"visa"}"#));
+    assert!(page(&pages, "Index").contains("## Disclosures (1)\n\n- [[Disclosures]]"));
+    assert!(render(&records).iter().all(|p| p.title != "Disclosures"));
 }

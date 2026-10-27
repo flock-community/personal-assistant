@@ -33,7 +33,7 @@ minutes = 15
 [context]
 window = 16000
 reply = 2000
-framing = 800
+framing = 950
 preferences = 800
 backstory = 600
 thread = 800
@@ -43,6 +43,10 @@ min_turns = 8
 drop_block = 8
 part5_floor = 1500
 chunk = 2000
+# The calendar block (ADR 0023), at most 20 events. Part 5 keeps it when no calendar is configured.
+calendar = 400
+# A Connector result is stored with the Session and stays in part 5 (ADR 0021); a longer one is cut to this many tokens.
+connector_result = 1500
 
 [context.recall]
 limit = 50

@@ -134,7 +134,7 @@ async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wi
         json!([{ "sessionId": id, "openedAt": "2026-09-24T08:00:00Z", "closedAt": null, "thread": null, "title": null }])
     );
     let (_, notebook) = api.call("GET", "/notebook", None).await;
-    assert!(notebook["markdown"].as_str().unwrap().starts_with("# Session log"));
+    assert!(notebook["markdown"].as_str().unwrap().starts_with("# Notebook"));
     let (_, audit) = api.call("GET", "/audit", None).await;
     assert_eq!(audit["pages"][0]["path"], "Index.md");
 }

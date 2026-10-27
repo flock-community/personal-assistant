@@ -31,6 +31,8 @@ fn budget_with(window: usize, chunk: usize) -> Budget {
         drop_block: 4,
         part5_floor: 10,
         chunk,
+        connector_result: 1_500,
+        calendar: 0,
     }
 }
 
@@ -43,7 +45,7 @@ fn at() -> DateTime<Utc> {
 }
 
 fn user(text: &str) -> UserMessage {
-    UserMessage { id: MessageId::mint(), authored_at: at(), text: text.into() }
+    UserMessage { id: MessageId::mint(), authored_at: at(), text: text.into(), braindump: false }
 }
 
 fn thread(name: &str) -> Thread {
@@ -85,6 +87,7 @@ struct Assembly {
     session_state: Option<SessionState>,
     budget: Budget,
     time: Option<String>,
+    calendar: Option<String>,
 }
 
 impl Default for Assembly {
@@ -100,6 +103,7 @@ impl Default for Assembly {
             session_state: None,
             budget: budget(),
             time: None,
+            calendar: None,
         }
     }
 }
@@ -116,6 +120,7 @@ impl Assembly {
             session_state: self.session_state.as_ref(),
             current: &self.current,
             time: self.time.as_deref(),
+            calendar: self.calendar.as_deref(),
             read_back: &[],
         })
     }
@@ -654,5 +659,192 @@ mod part_7_is_the_current_input_and_is_never_cut {
         });
         let context = Assembly { history: vec![reply.clone()], ..Assembly::default() }.assemble();
         assert_eq!(context.messages[0], reply);
+    }
+}
+
+mod connector_exchanges_in_part_5 {
+    use pa_domain::connector::{ToolCall, ToolExchange};
+    use pa_domain::context::{contains_connector_content, with_connector_exchanges};
+    use pa_domain::model::ConnectorExchange;
+
+    use super::*;
+
+    fn exchange_of(result: &str, connector_content: bool) -> Message {
+        Message::Exchange(ConnectorExchange {
+            id: MessageId::mint(),
+            authored_at: at(),
+            exchange: ToolExchange {
+                call: ToolCall {
+                    id: "call_1".into(),
+                    name: "gmail_search_messages".into(),
+                    arguments: "{}".into(),
+                },
+                result: result.into(),
+                connector_content,
+            },
+        })
+    }
+
+    fn exchange() -> Message {
+        exchange_of(&"r".repeat(10), true)
+    }
+
+    fn reply_with(text: &str) -> Message {
+        Message::Assistant(AssistantMessage {
+            id: MessageId::mint(),
+            authored_at: at(),
+            text: text.into(),
+            answers: vec![],
+            recalled: vec![],
+        })
+    }
+
+    fn reply() -> Message {
+        reply_with(&"a".repeat(10))
+    }
+
+    fn part5(history: &[Message], window: usize) -> Vec<Message> {
+        let mut messages =
+            Assembly { history: history.to_vec(), budget: budget_with(window, 10), ..Assembly::default() }
+                .assemble()
+                .messages;
+        messages.pop();
+        messages
+    }
+
+    fn concat(parts: &[Vec<Message>]) -> Vec<Message> {
+        parts.concat()
+    }
+
+    #[test]
+    fn an_exchange_sits_in_part_5_before_its_reply_as_messages_that_count_against_the_budget() {
+        let history = concat(&[turns(2), vec![exchange(), reply()]]);
+        assert_eq!(part5(&history, 1_000), history);
+    }
+
+    #[test]
+    fn part_5_never_starts_on_an_exchange_it_starts_after_the_reply_the_exchange_led_to() {
+        let history = concat(&[turns(4), vec![exchange(), reply()], turns(2)]);
+        assert_eq!(part5(&history, 198), history[6..]);
+    }
+
+    #[test]
+    fn min_turns_does_not_pull_part_5_back_onto_a_reply_without_its_exchange() {
+        let history = concat(&[turns(6), vec![exchange(), reply(), Message::User(user("last      "))]]);
+        assert_eq!(part5(&history, 158), history[8..]);
+    }
+
+    #[test]
+    fn min_turns_is_kept_past_the_skip_over_an_exchange_when_an_earlier_start_fits() {
+        let history =
+            concat(&[turns(6), vec![exchange_of("r", true), reply(), Message::User(user("last      "))]]);
+        assert_eq!(part5(&history, 168), history[5..]);
+    }
+
+    #[test]
+    fn a_history_that_begins_with_an_exchange_starts_part_5_after_its_reply() {
+        let history = vec![exchange(), reply(), Message::User(user("m0        "))];
+        assert_eq!(part5(&history, 1_000), history[2..]);
+    }
+
+    #[test]
+    fn an_exchange_whose_reply_stays_in_part_5_stays_with_it() {
+        let history = concat(&[turns(3), vec![exchange(), reply()], turns(1)]);
+        assert_eq!(part5(&history, 198), history);
+    }
+
+    #[test]
+    fn with_connector_exchanges_puts_the_exchanges_of_each_reply_in_front_of_it() {
+        let first = reply_with("first");
+        let second = reply_with("second");
+        let calls = vec![exchange_of("one", true), exchange_of("two", true)];
+        let messages =
+            vec![Message::User(user("hi")), first.clone(), Message::User(user("again")), second.clone()];
+        let by_reply = HashMap::from([(
+            first.id(),
+            calls.iter().map(|m| m.as_exchange().unwrap().clone()).collect::<Vec<_>>(),
+        )]);
+
+        let expected = concat(&[vec![messages[0].clone()], calls, vec![first, messages[2].clone(), second]]);
+        assert_eq!(with_connector_exchanges(&messages, &by_reply), expected);
+    }
+
+    #[test]
+    fn the_context_contains_connector_content_while_a_result_is_in_part_5_and_not_once_it_left() {
+        let with_result = concat(&[turns(2), vec![exchange(), reply()]]);
+        let assemble = |history: Vec<Message>, window: usize| {
+            Assembly { history, budget: budget_with(window, 10), ..Assembly::default() }.assemble()
+        };
+
+        assert!(contains_connector_content(&assemble(with_result.clone(), 1_000)));
+        assert!(!contains_connector_content(&assemble(concat(&[with_result, turns(4)]), 198)));
+    }
+
+    #[test]
+    fn a_blanked_result_or_a_refusal_the_model_was_told_of_is_not_connector_content() {
+        let assemble = |history: Vec<Message>| Assembly { history, ..Assembly::default() }.assemble();
+        assert!(!contains_connector_content(&assemble(concat(&[
+            turns(1),
+            vec![exchange_of("", false), reply()]
+        ]))));
+        assert!(!contains_connector_content(&assemble(concat(&[
+            turns(1),
+            vec![exchange_of("no", false), reply()]
+        ]))));
+        assert!(!contains_connector_content(&assemble(turns(3))));
+    }
+}
+
+mod the_calendar_block_and_braindump {
+    use super::*;
+
+    #[test]
+    fn the_calendar_cap_comes_out_of_part_5_like_the_other_caps() {
+        let history = turns(6);
+        let mut budget = budget_with(220, 10);
+        budget.drop_block = 2;
+        let without = Assembly { history: history.clone(), budget, ..Assembly::default() }.assemble();
+        budget.calendar = 30;
+        let with = Assembly { history, budget, ..Assembly::default() }.assemble();
+
+        assert_eq!(without.messages.len(), 7);
+        assert_eq!(with.messages.len(), 5);
+    }
+
+    #[test]
+    fn the_calendar_block_follows_the_time_line_and_leads_part_3() {
+        let mut budget = budget();
+        budget.thread = 100;
+        let context = Assembly {
+            threads: MatchingThreads { current: Some(thread("Move")), ..MatchingThreads::default() },
+            time: Some("Current time: 16:40".into()),
+            calendar: Some("Calendar, next 7 days: nothing planned.".into()),
+            budget,
+            ..Assembly::default()
+        }
+        .assemble();
+
+        assert_eq!(
+            context.messages.last().unwrap().text(),
+            "Current time: 16:40\n\nCalendar, next 7 days: nothing planned.\n\nThe thread of this conversation:\n- Move\n\nnow"
+        );
+    }
+
+    #[test]
+    fn a_message_sent_with_braindump_on_leads_with_the_braindump_line_in_part_7_only() {
+        let earlier = UserMessage { braindump: true, ..user("old dump") };
+        let context = Assembly {
+            history: vec![Message::User(earlier)],
+            current: vec![UserMessage { braindump: true, ..user("groceries, call mum") }],
+            time: Some("Current time: 16:40".into()),
+            ..Assembly::default()
+        }
+        .assemble();
+
+        assert_eq!(context.messages[0].text(), "old dump");
+        assert_eq!(
+            context.messages[1].text(),
+            "Current time: 16:40\n\nBraindump mode: on\n\ngroceries, call mum"
+        );
     }
 }

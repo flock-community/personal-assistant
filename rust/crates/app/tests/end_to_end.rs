@@ -67,8 +67,8 @@ async fn a_message_is_answered_by_the_model_server_and_its_facts_are_stored_in_s
     assert_eq!(session["messages"][1]["text"], "Nice canoe.");
     assert_eq!(session["thread"], "Boats");
     assert_eq!(session["title"], "My canoe");
-    let notebook = call(&app.router, "GET", "/notebook", None).await;
-    assert!(notebook["markdown"].as_str().unwrap().contains("- 2026-09-24: I own a canoe."));
+    let audit = call(&app.router, "GET", "/audit", None).await;
+    assert!(audit.to_string().contains("I own a canoe."));
 }
 
 #[tokio::test]

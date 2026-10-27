@@ -30,7 +30,7 @@ fn to_message(row: &Row<'_>) -> rusqlite::Result<Message> {
     let text: String = row.get(3)?;
     let role: String = row.get(1)?;
     match role.as_str() {
-        "USER" => Ok(Message::User(UserMessage { id, authored_at, text })),
+        "USER" => Ok(Message::User(UserMessage { id, authored_at, text, braindump: row.get(6)? })),
         "ASSISTANT" => Ok(Message::Assistant(AssistantMessage {
             id,
             authored_at,
@@ -55,7 +55,7 @@ fn find_session(c: &Connection, id: &SessionId) -> rusqlite::Result<Option<Sessi
     };
     // The rowid keeps the order in which Messages were appended.
     session.messages = c
-        .prepare("SELECT id, role, authored_at, text, answers, recalled FROM messages WHERE session_id = ?1 ORDER BY rowid")?
+        .prepare("SELECT id, role, authored_at, text, answers, recalled, braindump FROM messages WHERE session_id = ?1 ORDER BY rowid")?
         .query_map([&id.0], to_message)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(Some(session))
@@ -69,15 +69,17 @@ fn append(c: &Connection, id: &SessionId, messages: &[Message]) -> rusqlite::Res
     }
     let mut appended = Vec::new();
     for message in messages {
-        let (role, answers, recalled) = match message {
-            Message::User(_) => ("USER", None, None),
+        // A Connector exchange is stored with its reply, not as a Message.
+        let (role, answers, recalled, braindump) = match message {
+            Message::User(user) => ("USER", None, None, user.braindump),
             Message::Assistant(reply) => {
-                ("ASSISTANT", Some(join_ids(&reply.answers)), Some(join_ids(&reply.recalled)))
+                ("ASSISTANT", Some(join_ids(&reply.answers)), Some(join_ids(&reply.recalled)), false)
             }
+            Message::Exchange(_) => continue,
         };
         let inserted = c.execute(
-            "INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled, braindump)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (id) DO NOTHING",
             params![
                 Id(message.id().0),
                 id.0,
@@ -85,7 +87,8 @@ fn append(c: &Connection, id: &SessionId, messages: &[Message]) -> rusqlite::Res
                 encode_instant(message.authored_at()),
                 message.text(),
                 answers,
-                recalled
+                recalled,
+                braindump
             ],
         )?;
         if inserted == 1 {

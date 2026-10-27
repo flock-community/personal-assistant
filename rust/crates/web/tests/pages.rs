@@ -158,8 +158,7 @@ async fn the_notebook_and_the_audit_export_render_as_pages() {
     web.say(&url, "canoe").await;
 
     let log = web.get("/log").await.body;
-    assert!(log.contains("# Session log"));
-    assert!(log.contains("I own a canoe."));
+    assert!(log.contains("# Notebook"));
     let export = web.get("/export").await.body;
     assert!(export.contains("Index.md"));
 }

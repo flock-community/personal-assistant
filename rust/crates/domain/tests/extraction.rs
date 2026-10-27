@@ -8,7 +8,7 @@ fn at() -> DateTime<Utc> {
 }
 
 fn message(text: &str) -> UserMessage {
-    UserMessage { id: MessageId::mint(), authored_at: at(), text: text.into() }
+    UserMessage { id: MessageId::mint(), authored_at: at(), text: text.into(), braindump: false }
 }
 
 fn fact(statement: &str) -> Fact {

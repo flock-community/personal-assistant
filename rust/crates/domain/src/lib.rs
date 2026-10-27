@@ -2,6 +2,8 @@
 //! planning, Consolidation prompts and the Notebook and Audit Export templates. No IO lives here (ADR 0012).
 
 pub mod audit;
+pub mod calendar;
+pub mod connector;
 pub mod consolidation;
 pub mod context;
 pub mod extraction;

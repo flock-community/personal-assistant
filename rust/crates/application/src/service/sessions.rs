@@ -5,7 +5,6 @@ use async_trait::async_trait;
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::opening_message;
 use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId};
-use pa_domain::notebook::session_log;
 
 use super::{ConsolidationService, Ports, ReplyService};
 use crate::port::inbound::{
@@ -158,8 +157,7 @@ impl Sessions for SessionService {
     }
 
     async fn notebook(&self) -> Result<String, StoreError> {
-        let all = self.ports.sessions.all()?;
-        Ok(session_log(&all, &self.stored_facts(&all)?, &self.threads_by_id()?))
+        Ok("# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n".into())
     }
 
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError> {
@@ -184,6 +182,8 @@ impl Sessions for SessionService {
             threads: &threads,
             summaries: &summaries,
             session_states: &states,
+            disclosures: &[],
+            exchanges: &HashMap::new(),
         });
         tracing::debug!(
             pages = pages.len(),

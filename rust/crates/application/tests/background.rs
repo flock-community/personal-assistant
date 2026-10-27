@@ -283,7 +283,7 @@ mod context_parts {
         let sessions = app.fakes.store.all().unwrap();
         assert!(sessions.iter().flat_map(|s| s.messages.iter()).all(|m| match m {
             pa_domain::model::Message::Assistant(reply) => reply.recalled.is_empty(),
-            pa_domain::model::Message::User(_) => true,
+            _ => true,
         }));
     }
 

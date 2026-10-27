@@ -202,14 +202,15 @@ fn transcript(view: &SessionView) -> Vec<Entry> {
     view.session
         .messages
         .iter()
-        .map(|message| match message {
-            Message::User(m) => Entry {
+        .filter_map(|message| match message {
+            Message::Exchange(_) => None,
+            Message::User(m) => Some(Entry {
                 class: "message user",
                 text: m.text.clone(),
                 at: day(m.authored_at),
                 recalled: Vec::new(),
-            },
-            Message::Assistant(m) => Entry {
+            }),
+            Message::Assistant(m) => Some(Entry {
                 class: "message assistant",
                 text: m.text.clone(),
                 at: day(m.authored_at),
@@ -219,7 +220,7 @@ fn transcript(view: &SessionView) -> Vec<Entry> {
                     .filter_map(|id| view.recalled.get(id))
                     .map(|f| format!("{} · {}", f.valid_from.format("%Y-%m-%d"), f.statement))
                     .collect(),
-            },
+            }),
         })
         .collect()
 }
@@ -279,6 +280,7 @@ async fn send_message(cx: &Cx, Form(form): Form<ComposeForm>) -> Result<SeeOther
             id: MessageId::mint(),
             authored_at: DateTime::from_timestamp_micros(now.timestamp_micros()).unwrap_or(now),
             text: text.to_string(),
+            braindump: false,
         };
         let command =
             SendMessages { session_id: Some(id.clone()), client_group_ref: None, messages: vec![message] };

@@ -7,14 +7,16 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::connector::Disclosure;
 use crate::context::SessionState;
 use crate::format::{day, minute};
 use crate::model::{
-    Fact, FactId, Message, MessageId, Provenance, Session, SessionId, Subject, Thread, ThreadId,
-    ThreadSummary,
+    ConnectorExchange, Fact, FactId, Message, MessageId, Provenance, Session, SessionId, Subject, Thread,
+    ThreadId, ThreadSummary,
 };
 
 const NO_THREAD: &str = "No thread";
+const DISCLOSURES: &str = "Disclosures";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +33,9 @@ pub struct AuditRecords<'a> {
     pub threads: &'a HashMap<ThreadId, Thread>,
     pub summaries: &'a HashMap<ThreadId, ThreadSummary>,
     pub session_states: &'a HashMap<SessionId, SessionState>,
+    pub disclosures: &'a [Disclosure],
+    /// The Connector exchanges by the reply they led to.
+    pub exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
 }
 
 pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
@@ -39,6 +44,7 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.sessions.iter().map(|session| pages.session_page(session)));
     result.extend(pages.threads.iter().map(|thread| pages.thread_page(thread)));
     result.extend(pages.subjects.iter().map(|subject| pages.subject_page(*subject)));
+    result.extend(pages.disclosures_page());
     result
 }
 
@@ -50,6 +56,8 @@ struct Pages<'a> {
     thread_by_id: &'a HashMap<ThreadId, Thread>,
     summaries: &'a HashMap<ThreadId, ThreadSummary>,
     session_states: &'a HashMap<SessionId, SessionState>,
+    disclosures: Vec<&'a Disclosure>,
+    exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -78,6 +86,8 @@ impl<'a> Pages<'a> {
             facts_by_message.entry(fact.message_id).or_default().push(fact);
         }
         let fact_by_id = facts.iter().map(|fact| (fact.id, *fact)).collect();
+        let mut disclosures: Vec<&Disclosure> = records.disclosures.iter().collect();
+        disclosures.sort_by_key(|disclosure| disclosure.disclosed_at);
         Self {
             sessions,
             facts,
@@ -86,6 +96,8 @@ impl<'a> Pages<'a> {
             thread_by_id: records.threads,
             summaries: records.summaries,
             session_states: records.session_states,
+            disclosures,
+            exchanges: records.exchanges,
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -128,6 +140,10 @@ impl<'a> Pages<'a> {
             let count = self.facts.iter().filter(|fact| fact.subject == *subject).count();
             let _ = writeln!(body, "- {} · Facts: {count}", link(&subject_title(*subject)));
         }
+        if !self.disclosures.is_empty() {
+            let _ =
+                write!(body, "\n## Disclosures ({})\n\n- {}\n", self.disclosures.len(), link(DISCLOSURES));
+        }
         page("Index".into(), "Index.md".into(), body)
     }
 
@@ -145,6 +161,17 @@ impl<'a> Pages<'a> {
             let _ = writeln!(body, "\nIntent: {intent}");
         }
         for message in &session.messages {
+            // An erased result is blank: nothing of it is left to show.
+            for exchange in self.exchanges.get(&message.id()).into_iter().flatten() {
+                if !exchange.exchange.result.trim().is_empty() {
+                    let _ = write!(
+                        body,
+                        "\n## Connector · {}\n\n{}\n",
+                        exchange.exchange.call.name.replacen('_', " ", 1),
+                        quote(&exchange.exchange.result)
+                    );
+                }
+            }
             let _ = write!(
                 body,
                 "\n## {}\n\n{}\n\n{}\n\n",
@@ -159,8 +186,17 @@ impl<'a> Pages<'a> {
                 Message::Assistant(reply) => {
                     let recalled: Vec<&Fact> =
                         reply.recalled.iter().filter_map(|id| self.fact_by_id.get(id).copied()).collect();
-                    self.fact_list(&mut body, "Recalled:", "Recalled nothing.", &recalled)
+                    self.fact_list(&mut body, "Recalled:", "Recalled nothing.", &recalled);
+                    let sent: Vec<&&Disclosure> =
+                        self.disclosures.iter().filter(|d| d.reply_id == reply.id).collect();
+                    if !sent.is_empty() {
+                        body.push_str("\nSent out:\n\n");
+                        for disclosure in sent {
+                            let _ = writeln!(body, "- {}", self.disclosure_line(disclosure));
+                        }
+                    }
                 }
+                Message::Exchange(_) => {}
             }
         }
         page(title.clone(), format!("Sessions/{title}.md"), body)
@@ -225,6 +261,29 @@ impl<'a> Pages<'a> {
             self.fact_lines(&mut body, thread_facts);
         }
         page(title.clone(), format!("Subjects/{title}.md"), body)
+    }
+
+    fn disclosures_page(&self) -> Option<AuditPage> {
+        if self.disclosures.is_empty() {
+            return None;
+        }
+        let mut body = String::new();
+        for disclosure in &self.disclosures {
+            let _ = writeln!(body, "- {}", self.disclosure_line(disclosure));
+        }
+        Some(page(DISCLOSURES.into(), format!("{DISCLOSURES}.md"), body))
+    }
+
+    fn disclosure_line(&self, disclosure: &Disclosure) -> String {
+        format!(
+            "{} · {} {} · {} · {} · {}",
+            minute(disclosure.disclosed_at),
+            disclosure.connector,
+            disclosure.tool,
+            disclosure.arguments,
+            disclosure.choice.name().to_lowercase(),
+            self.message_link(disclosure.reply_id)
+        )
     }
 
     fn fact_list(&self, body: &mut String, label: &str, none: &str, facts: &[&Fact]) {

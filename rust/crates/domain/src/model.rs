@@ -3,6 +3,8 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use crate::connector::ToolExchange;
+
 macro_rules! uuid_id {
     ($name:ident) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -26,6 +28,8 @@ uuid_id!(FactId);
 uuid_id!(RelationId);
 uuid_id!(MessageId);
 uuid_id!(ThreadId);
+uuid_id!(ApprovalId);
+uuid_id!(DisclosureId);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub String);
@@ -104,6 +108,14 @@ pub struct UserMessage {
     pub id: MessageId,
     pub authored_at: DateTime<Utc>,
     pub text: String,
+    /// The user switched Braindump mode on for this Message.
+    pub braindump: bool,
+}
+
+impl UserMessage {
+    pub fn new(id: MessageId, authored_at: DateTime<Utc>, text: impl Into<String>) -> Self {
+        Self { id, authored_at, text: text.into(), braindump: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,11 +129,22 @@ pub struct AssistantMessage {
     pub recalled: Vec<FactId>,
 }
 
-/// One turn in a Session, in either direction.
+/// A Connector call and its result, stored with the Session and kept in part 5 before the reply it led to (ADR
+/// 0021). A Session does not list these: they are read apart and put in front of their reply when the history is
+/// assembled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectorExchange {
+    pub id: MessageId,
+    pub authored_at: DateTime<Utc>,
+    pub exchange: ToolExchange,
+}
+
+/// One turn in a Session, in either direction, or a Connector exchange in an assembled history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
     User(UserMessage),
     Assistant(AssistantMessage),
+    Exchange(ConnectorExchange),
 }
 
 impl Message {
@@ -129,6 +152,7 @@ impl Message {
         match self {
             Message::User(m) => m.id,
             Message::Assistant(m) => m.id,
+            Message::Exchange(m) => m.id,
         }
     }
 
@@ -136,6 +160,7 @@ impl Message {
         match self {
             Message::User(m) => m.authored_at,
             Message::Assistant(m) => m.authored_at,
+            Message::Exchange(m) => m.authored_at,
         }
     }
 
@@ -143,13 +168,21 @@ impl Message {
         match self {
             Message::User(m) => &m.text,
             Message::Assistant(m) => &m.text,
+            Message::Exchange(m) => &m.exchange.result,
         }
     }
 
     pub fn as_user(&self) -> Option<&UserMessage> {
         match self {
             Message::User(m) => Some(m),
-            Message::Assistant(_) => None,
+            _ => None,
+        }
+    }
+
+    pub fn as_exchange(&self) -> Option<&ConnectorExchange> {
+        match self {
+            Message::Exchange(m) => Some(m),
+            _ => None,
         }
     }
 }

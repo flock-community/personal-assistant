@@ -389,7 +389,7 @@ mod sessions {
     use super::*;
 
     fn user(text: &str, at: &str) -> UserMessage {
-        UserMessage { id: MessageId::mint(), authored_at: instant(at), text: text.into() }
+        UserMessage { id: MessageId::mint(), authored_at: instant(at), text: text.into(), braindump: false }
     }
 
     fn session(at: &str) -> Session {
@@ -669,7 +669,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 4);
+        assert_eq!(versions, 8);
     }
 
     #[test]

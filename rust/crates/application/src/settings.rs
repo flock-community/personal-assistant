@@ -42,7 +42,7 @@ impl Default for Settings {
             budget: Budget {
                 window: 16_000,
                 reply: 2_000,
-                framing: 800,
+                framing: 950,
                 preferences: 800,
                 backstory: 600,
                 thread: 800,
@@ -52,6 +52,8 @@ impl Default for Settings {
                 drop_block: 8,
                 part5_floor: 1_500,
                 chunk: 2_000,
+                connector_result: 1_500,
+                calendar: 400,
             },
             onboarding: OnboardingLength { user_messages: 8, minutes: 15 },
             place: Place::new("Mykonos", "Europe/Athens").expect("a known time zone"),

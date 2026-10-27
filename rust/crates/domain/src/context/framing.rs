@@ -5,8 +5,12 @@ use crate::model::Session;
 
 pub const ASSISTANT_NAME: &str = "Milo";
 
+/// Leads a current Message the user sent with Braindump mode on. The framing says what it means.
+pub const BRAINDUMP_LINE: &str = "Braindump mode: on";
+
 const STANDING: &str = include_str!("../../framing/system-framing.md");
 const ONBOARDING_INSTRUCTIONS: &str = include_str!("../../framing/onboarding-instructions.md");
+const BRAINDUMP_INSTRUCTIONS: &str = include_str!("../../framing/braindump-instructions.md");
 const OPENING_MESSAGE: &str = include_str!("../../framing/opening-message.md");
 
 /// The soft length of an Onboarding Session: after either, the assistant opens no new topics.
@@ -31,12 +35,15 @@ impl Place {
     }
 }
 
-/// Part 1 of ADR 0012. The framing holds no value that changes between turns, so it stays the same between turns
+/// Part 1 of ADR 0012, with the Onboarding instructions in the Onboarding Session and the Braindump instructions in
+/// every other Session. The framing holds no value that changes between turns, so it stays the same between turns
 /// (ADR 0018); the current time goes at the start of the first current Message, from [`time_line`].
 pub fn system_framing(session: &Session, place: &Place, length: OnboardingLength) -> String {
     let framing = STANDING.replace("{assistant name}", ASSISTANT_NAME).replace("{location}", &place.location);
+    // Onboarding leaves no room under the framing cap for the Braindump instructions.
     if !session.is_onboarding() {
-        return framing;
+        let braindump = BRAINDUMP_INSTRUCTIONS.replace("{braindump line}", BRAINDUMP_LINE);
+        return format!("{framing}\n{braindump}");
     }
     let instructions = ONBOARDING_INSTRUCTIONS
         .replace("{started}", &clock(session.opened_at, place))

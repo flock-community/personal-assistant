@@ -28,6 +28,7 @@ struct UserMessageDto {
     message_id: String,
     authored_at: String,
     text: String,
+    braindump: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -56,7 +57,12 @@ impl SendMessagesDto {
                     .map_err(|e| ("invalid-authored-at", e.to_string()))?
                     .with_timezone(&Utc);
                 let id = m.message_id.parse().map_err(|_| ("invalid-fields", "messageId".to_string()))?;
-                Ok(UserMessage { id: MessageId(id), authored_at, text: m.text })
+                Ok(UserMessage {
+                    id: MessageId(id),
+                    authored_at,
+                    text: m.text,
+                    braindump: m.braindump == Some(true),
+                })
             })
             .collect::<Result<_, _>>()?;
         Ok(SendMessages {
@@ -79,18 +85,21 @@ pub(super) fn session(view: &SessionView) -> Value {
         "closedAt": session.closed_at.map(instant),
         "thread": view.thread,
         "title": session.title,
-        "messages": session.messages.iter().map(|m| message(m, view)).collect::<Vec<_>>(),
+        "messages": session.messages.iter().filter_map(|m| message(m, view)).collect::<Vec<_>>(),
     })
 }
 
-fn message(message: &Message, view: &SessionView) -> Value {
-    match message {
+// A Session does not list its Connector exchanges: they are not part of the client contract.
+fn message(message: &Message, view: &SessionView) -> Option<Value> {
+    Some(match message {
         Message::User(m) => json!({
             "role": "USER",
             "messageId": m.id.to_string(),
             "authoredAt": instant(m.authored_at),
             "text": m.text,
+            "braindump": m.braindump,
         }),
+        Message::Exchange(_) => return None,
         Message::Assistant(m) => json!({
             "role": "ASSISTANT",
             "messageId": m.id.to_string(),
@@ -102,7 +111,7 @@ fn message(message: &Message, view: &SessionView) -> Value {
                 "statement": f.statement,
             })).collect::<Vec<_>>(),
         }),
-    }
+    })
 }
 
 pub(super) fn session_summary(listed: &SessionListItem) -> Value {

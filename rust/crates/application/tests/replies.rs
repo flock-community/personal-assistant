@@ -519,6 +519,8 @@ async fn a_long_input_gets_one_reply_and_one_extraction_per_chunk_in_order() {
         drop_block: 8,
         part5_floor: 100,
         chunk: 200,
+        connector_result: 1_500,
+        calendar: 0,
     };
     let app = App::with_settings(settings);
     let paragraph = |name: &str| format!("{name} {}", "word ".repeat(120)).trim_end().to_string();
@@ -537,15 +539,11 @@ async fn a_long_input_gets_one_reply_and_one_extraction_per_chunk_in_order() {
 }
 
 #[tokio::test]
-async fn the_notebook_and_the_audit_export_render_the_stored_facts() {
+async fn the_audit_export_renders_the_stored_facts() {
     let app = App::new();
     app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I bought a canoe.")])));
     app.send(None, "I bought a canoe").await;
 
-    assert!(
-        app.sessions.notebook().await.unwrap().contains("## 2026-09-20 · Boats\n\nOpened 2026-09-20 08:01.")
-    );
-    assert!(app.sessions.notebook().await.unwrap().contains("- 2026-09-20: I bought a canoe."));
     let audit = app.sessions.audit().await.unwrap();
     assert_eq!(audit[0].title, "Index");
     assert!(audit.iter().any(|page| page.markdown.contains("> I bought a canoe\n\nStatements:\n\n- ")));

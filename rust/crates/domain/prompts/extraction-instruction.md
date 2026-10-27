@@ -1,4 +1,4 @@
-Stop the conversation here. The user does not see this turn. Read the user's messages listed below and return JSON.
+Stop the conversation here. The user does not see this turn. Read the user's messages listed below and return JSON. The calendar block in the conversation lists events from the user's calendar, not something the user said: take nothing from it.
 - thread: the strand of the user's life that the messages are about, for example "house move". Reuse the name of an existing thread when it fits. Keep the active thread unless the messages are clearly about something else. Otherwise give a short new name.
 - intent: one sentence that states what the user wants now in this Session.
 - title: a name for this Session of at most five words, for what the user came to do, in the language of the user's messages, for example "Choosing a new bike".

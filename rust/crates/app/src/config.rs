@@ -79,6 +79,10 @@ pub struct ContextConfig {
     pub drop_block: usize,
     pub part5_floor: usize,
     pub chunk: usize,
+    /// The cap of the calendar block (ADR 0023); part 5 keeps it when no calendar is configured.
+    pub calendar: usize,
+    /// A Connector result stored with the Session is cut to this many tokens (ADR 0021).
+    pub connector_result: usize,
     pub recall: RecallConfig,
     pub parts: PartsConfig,
 }
@@ -163,6 +167,8 @@ impl Default for ContextConfig {
             drop_block: b.drop_block,
             part5_floor: b.part5_floor,
             chunk: b.chunk,
+            calendar: b.calendar,
+            connector_result: b.connector_result,
             recall: RecallConfig::default(),
             parts: PartsConfig::default(),
         }
@@ -279,6 +285,8 @@ impl Config {
             drop_block: c.drop_block,
             part5_floor: c.part5_floor,
             chunk: c.chunk,
+            connector_result: c.connector_result,
+            calendar: c.calendar,
         }
         .checked()?;
         Ok(Settings {

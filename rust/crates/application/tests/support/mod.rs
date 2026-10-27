@@ -64,7 +64,7 @@ impl App {
     pub fn message(&self, text: &str) -> UserMessage {
         let mut clock = self.clock.lock().unwrap();
         *clock += Duration::minutes(1);
-        UserMessage { id: MessageId::mint(), authored_at: *clock, text: text.into() }
+        UserMessage { id: MessageId::mint(), authored_at: *clock, text: text.into(), braindump: false }
     }
 
     pub async fn send_messages(
@@ -135,7 +135,7 @@ pub fn replies(view: &SessionView) -> Vec<pa_domain::model::AssistantMessage> {
         .iter()
         .filter_map(|m| match m {
             Message::Assistant(reply) => Some(reply.clone()),
-            Message::User(_) => None,
+            _ => None,
         })
         .collect()
 }

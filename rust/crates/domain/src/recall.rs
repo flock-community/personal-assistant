@@ -64,6 +64,7 @@ mod tests {
             id: MessageId::mint(),
             authored_at: Utc.timestamp_opt(0, 0).unwrap(),
             text: text.into(),
+            braindump: false,
         }
     }
 

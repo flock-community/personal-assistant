@@ -34,7 +34,12 @@ fn context() -> Context {
     Context {
         system: "framing".into(),
         messages: vec![
-            Message::User(UserMessage { id: MessageId::mint(), authored_at: at, text: "one".into() }),
+            Message::User(UserMessage {
+                id: MessageId::mint(),
+                authored_at: at,
+                text: "one".into(),
+                braindump: false,
+            }),
             Message::Assistant(AssistantMessage {
                 id: MessageId::mint(),
                 authored_at: at,
@@ -42,7 +47,12 @@ fn context() -> Context {
                 answers: vec![],
                 recalled: vec![],
             }),
-            Message::User(UserMessage { id: MessageId::mint(), authored_at: at, text: "two".into() }),
+            Message::User(UserMessage {
+                id: MessageId::mint(),
+                authored_at: at,
+                text: "two".into(),
+                braindump: false,
+            }),
         ],
     }
 }

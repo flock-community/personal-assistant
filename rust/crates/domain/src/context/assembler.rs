@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use super::{TokenCounter, split};
+use super::{BRAINDUMP_LINE, TokenCounter, split};
 use crate::format::day;
-use crate::model::{Fact, Message, Thread, ThreadId, UserMessage};
+use crate::model::{ConnectorExchange, Fact, Message, MessageId, Thread, ThreadId, UserMessage};
 
 const PREFERENCES: &str = "The user's preferences, one per line (date · provenance · statement):";
 const BACKSTORY: &str = "What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:";
 const RECALLED: &str = "Facts the user stated earlier, one per line (date · provenance · statement):";
 
 /// Context Assembly budgets in tokens. Parts 1 to 4 and 6 have fixed caps; part 5 gets what the window has left.
+/// `calendar` caps the calendar block in the first current Message (ADR 0023), 0 when no calendar is configured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
     pub window: usize,
@@ -24,6 +25,9 @@ pub struct Budget {
     pub drop_block: usize,
     pub part5_floor: usize,
     pub chunk: usize,
+    /// The most tokens of a Connector result that is stored with the Session (ADR 0021).
+    pub connector_result: usize,
+    pub calendar: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +78,8 @@ impl Budget {
             + self.backstory
             + self.thread
             + self.recalled
-            + self.session_state) as i64
+            + self.session_state
+            + self.calendar) as i64
     }
 
     pub fn part7_limit(&self) -> i64 {
@@ -129,6 +134,8 @@ pub struct Turn<'a> {
     pub current: &'a [UserMessage],
     /// The time line at the start of the first current Message (ADR 0018).
     pub time: Option<&'a str>,
+    /// The calendar block after the time line (ADR 0023).
+    pub calendar: Option<&'a str>,
     /// For Onboarding only: the Statements extracted from the Session's Messages, for the Read-back.
     pub read_back: &'a [String],
 }
@@ -192,20 +199,37 @@ impl<'t> ContextAssembler<'t> {
 
         let part5 = self.verbatim_turns(turn.history, turn.session_state, turn.current, turn.read_back);
         let (_, part7) = self.split_current(turn.current);
+        let part7: Vec<UserMessage> = part7
+            .into_iter()
+            .map(|message| {
+                if message.braindump {
+                    UserMessage { text: format!("{BRAINDUMP_LINE}\n\n{}", message.text), ..message }
+                } else {
+                    message
+                }
+            })
+            .collect();
         let matching_threads = self.render_threads(turn.threads, budget.thread as i64);
         let recalled = self.section(RECALLED, &records(turn.recalled), budget.recalled);
         let state = turn.session_state.and_then(|state| self.render_state(state, turn.read_back));
 
-        // The time line, parts 3 and 4, and part 6 lead the first current Message, after the cached prefix
-        // (ADR 0018, ADR 0012 amendment).
+        // The time line, the calendar block, parts 3 and 4, and part 6 lead the first current Message, after the
+        // cached prefix (ADR 0018, ADR 0023, ADR 0012 amendment).
         let mut part7 = part7.into_iter();
         let mut messages = part5;
         if let Some(mut first) = part7.next() {
-            first.text = [turn.time.map(str::to_string), matching_threads, recalled, state, Some(first.text)]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join("\n\n");
+            first.text = [
+                turn.time.map(str::to_string),
+                turn.calendar.map(str::to_string),
+                matching_threads,
+                recalled,
+                state,
+                Some(first.text),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n");
             messages.push(Message::User(first));
         }
         messages.extend(part7.map(Message::User));
@@ -340,6 +364,23 @@ impl<'t> ContextAssembler<'t> {
         while candidates.len() - start < self.budget.min_turns && start > 0 && fits(start - 1) {
             start -= 1;
         }
+        // An exchange stays with its reply: the window neither starts on an exchange nor between one and its reply.
+        let splits_exchange = |index: usize| {
+            index < candidates.len()
+                && (matches!(candidates[index], Message::Exchange(_))
+                    || (index > 0 && matches!(candidates[index - 1], Message::Exchange(_))))
+        };
+        while splits_exchange(start) {
+            start += 1;
+        }
+        // Skipping forward can leave fewer than min-turns: start at the nearest earlier place that keeps them and fits.
+        if candidates.len() - start < self.budget.min_turns
+            && let Some(earlier) = (0..start).rev().find(|index| {
+                !splits_exchange(*index) && fits(*index) && candidates.len() - index >= self.budget.min_turns
+            })
+        {
+            start = earlier;
+        }
         candidates[start..].to_vec()
     }
 
@@ -425,6 +466,31 @@ impl<'t> ContextAssembler<'t> {
         }
         lines.len()
     }
+}
+
+/// The messages with the Connector exchanges of each reply put in front of it (ADR 0021).
+pub fn with_connector_exchanges(
+    messages: &[Message],
+    exchanges: &HashMap<MessageId, Vec<ConnectorExchange>>,
+) -> Vec<Message> {
+    messages
+        .iter()
+        .flat_map(|message| {
+            exchanges
+                .get(&message.id())
+                .into_iter()
+                .flatten()
+                .cloned()
+                .map(Message::Exchange)
+                .chain(std::iter::once(message.clone()))
+        })
+        .collect()
+}
+
+/// True when the Context holds the text of a Connector result: ADR 0020 asks again before an Outward Act while it
+/// does.
+pub fn contains_connector_content(context: &Context) -> bool {
+    context.messages.iter().any(|m| m.as_exchange().is_some_and(|e| e.exchange.connector_content))
 }
 
 /// A Fact as a dated record with its provenance, the form every list part uses.
