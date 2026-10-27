@@ -84,3 +84,50 @@ fn an_unknown_engine_a_bad_zone_or_a_budget_without_room_stops_the_start() {
     assert!(Config::parse("[server]\nprot = 1\n").is_err());
     assert!(Config::default().settings().is_ok());
 }
+
+#[test]
+fn the_notebook_folder_comes_from_the_file_or_notebook_path_with_home_expanded_and_blank_is_off() {
+    assert_eq!(Config::default().notebook_folder(&none()), None);
+    let vars = Vars(HashMap::from([("NOTEBOOK_PATH", "~/vault"), ("HOME", "/home/me")]));
+    let config = Config::load(&vars).unwrap();
+    assert_eq!(config.notebook_folder(&vars), Some("/home/me/vault".into()));
+    let file = Config::parse("[notebook]\npath = \"/srv/vault\"\n").unwrap();
+    assert_eq!(file.notebook_folder(&none()), Some("/srv/vault".into()));
+}
+
+#[test]
+fn the_calendar_address_comes_from_the_environment_only() {
+    assert!(Config::parse("[calendar]\nics_url = \"https://x\"\n").is_err());
+    let vars = Vars(HashMap::from([("CALENDAR_ICS_URL", "https://calendar.example.com/secret.ics")]));
+    let config = Config::load(&vars).unwrap();
+    assert_eq!(config.calendar.ics_url, "https://calendar.example.com/secret.ics");
+    assert_eq!(config.settings().unwrap().calendar_days, 7);
+}
+
+#[test]
+fn the_gmail_connector_is_off_by_default_and_once_on_needs_its_program_and_every_credential() {
+    assert_eq!(Config::default().gmail_environment(&none()).unwrap(), None);
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let program = dir.path().join("connector-gmail");
+    let mut config = Config::default();
+    config.connectors.gmail.enabled = true;
+    config.connectors.gmail.command = program.clone();
+    assert!(config.gmail_environment(&none()).unwrap_err().to_string().contains("not installed"));
+
+    std::fs::write(&program, "").unwrap();
+    let partial = Vars(HashMap::from([("GMAIL_CLIENT_ID", "id")]));
+    let missing = config.gmail_environment(&partial).unwrap_err().to_string();
+    assert!(missing.contains("GMAIL_CLIENT_SECRET") && missing.contains("GMAIL_REFRESH_TOKEN"));
+
+    let full = Vars(HashMap::from([
+        ("GMAIL_CLIENT_ID", "id"),
+        ("GMAIL_CLIENT_SECRET", "secret"),
+        ("GMAIL_REFRESH_TOKEN", "token"),
+        ("LLAMA_API_KEY", "not for the connector"),
+    ]));
+    let variables = config.gmail_environment(&full).unwrap().unwrap();
+    assert_eq!(variables["GMAIL_REFRESH_TOKEN"], "token");
+    assert_eq!(variables["PATH"], "/usr/bin:/bin");
+    assert!(!variables.contains_key("LLAMA_API_KEY"));
+}

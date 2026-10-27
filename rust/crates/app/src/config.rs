@@ -18,7 +18,63 @@ pub struct Config {
     pub place: PlaceConfig,
     pub onboarding: OnboardingConfig,
     pub context: ContextConfig,
+    pub notebook: NotebookConfig,
+    pub calendar: CalendarConfig,
+    pub connectors: ConnectorsConfig,
 }
+
+/// The folder, such as an Obsidian vault, the model keeps the Notebook's pages in (ADR 0025). It writes and deletes
+/// only the pages it wrote, and reads the user's edits to them back. Blank turns the Notebook off.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct NotebookConfig {
+    pub path: String,
+}
+
+/// The user's calendar (ADR 0023). Its secret address is a credential, so it comes from `CALENDAR_ICS_URL` only and is
+/// never in a file or a log. `days` is how far ahead the calendar block reads.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CalendarConfig {
+    pub days: u32,
+    #[serde(skip)]
+    pub ics_url: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConnectorsConfig {
+    pub gmail: GmailConfig,
+}
+
+/// The Gmail Connector (ADR 0021, ADR 0022), off by default. `command` is trusted local configuration: the backend runs
+/// the program it names, with the credentials in its environment. The credentials come from the environment only.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct GmailConfig {
+    pub enabled: bool,
+    pub command: PathBuf,
+}
+
+impl Default for CalendarConfig {
+    fn default() -> Self {
+        Self { days: 7, ics_url: String::new() }
+    }
+}
+
+impl Default for GmailConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            command: PathBuf::from("../connector-gmail/build/install/connector-gmail/bin/connector-gmail"),
+        }
+    }
+}
+
+/// The credentials of the Gmail Connector, passed to its process and nothing else.
+pub const GMAIL_CREDENTIALS: [&str; 3] = ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN"];
+/// For tests and the demo: unset, the Connector talks to Google.
+pub const GMAIL_URLS: [&str; 2] = ["GMAIL_API_BASE_URL", "GMAIL_OAUTH_BASE_URL"];
 
 /// The backend has no authentication, so it listens on loopback only by default. The phone reaches it through a
 /// proxy on this machine (threat model: a network attacker).
@@ -247,6 +303,13 @@ impl Config {
         if let Some(url) = environment.var("PA_EMBEDDING_URL") {
             self.inference.embedding_base_url = url;
         }
+        if let Some(path) = environment.var("NOTEBOOK_PATH") {
+            self.notebook.path = path;
+        }
+        if let Some(enabled) = environment.var("PA_GMAIL_ENABLED") {
+            self.connectors.gmail.enabled = enabled == "true";
+        }
+        self.calendar.ics_url = environment.var("CALENDAR_ICS_URL").unwrap_or_default();
         Ok(())
     }
 
@@ -267,6 +330,54 @@ impl Config {
             api_key: environment.var(key_variable),
             enable_thinking: self.inference.enable_thinking,
         })
+    }
+
+    /// The Notebook folder, with `~` expanded, or None when the Notebook is off.
+    pub fn notebook_folder(&self, environment: &dyn Environment) -> Option<PathBuf> {
+        let path = self.notebook.path.trim();
+        if path.is_empty() {
+            return None;
+        }
+        match (path.strip_prefix('~'), environment.var("HOME")) {
+            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+                Some(PathBuf::from(home).join(rest.trim_start_matches('/')))
+            }
+            _ => Some(PathBuf::from(path)),
+        }
+    }
+
+    /// The environment of the Gmail Connector process when it is enabled: the credentials, the optional base URLs, a
+    /// minimal PATH and the JAVA_HOME its start script needs. Nothing else of this process's environment goes along.
+    /// Fails when a credential is blank or the Connector is not installed.
+    pub fn gmail_environment(
+        &self,
+        environment: &dyn Environment,
+    ) -> anyhow::Result<Option<std::collections::HashMap<String, String>>> {
+        let gmail = &self.connectors.gmail;
+        if !gmail.enabled {
+            return Ok(None);
+        }
+        if !gmail.command.is_file() {
+            bail!(
+                "connectors.gmail.enabled is true, but the Connector is not installed at {}",
+                gmail.command.display()
+            );
+        }
+        let blank: Vec<&str> =
+            GMAIL_CREDENTIALS.into_iter().filter(|name| environment.var(name).is_none()).collect();
+        if !blank.is_empty() {
+            bail!("connectors.gmail.enabled is true, but {} is not set", blank.join(", "));
+        }
+        let mut variables: std::collections::HashMap<String, String> = GMAIL_CREDENTIALS
+            .into_iter()
+            .chain(GMAIL_URLS)
+            .filter_map(|name| environment.var(name).map(|value| (name.to_string(), value)))
+            .collect();
+        variables.insert("PATH".into(), "/usr/bin:/bin".into());
+        if let Some(java) = environment.var("JAVA_HOME") {
+            variables.insert("JAVA_HOME".into(), java);
+        }
+        Ok(Some(variables))
     }
 
     /// The application settings; fails on a budget without room for the current Message or an unknown time zone.
@@ -308,7 +419,7 @@ impl Config {
                 session_state: c.parts.session_state,
                 thread_summaries: c.parts.thread_summaries,
             },
-            calendar_days: 7,
+            calendar_days: self.calendar.days,
         })
     }
 }

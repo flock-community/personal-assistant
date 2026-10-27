@@ -10,6 +10,7 @@ pa-domain.workspace = true
 pa-application.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 futures-util.workspace = true
 regex.workspace = true
 reqwest.workspace = true
@@ -23,6 +24,7 @@ tokio.workspace = true
 topcoat.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+rrule = "0.14"
 
 [dev-dependencies]
 pa-application = { workspace = true, features = ["testing"] }

@@ -6,10 +6,13 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
+use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
+use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector};
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
+use pa_adapters::outbound::notebook::NotebookDirectory;
 use pa_adapters::outbound::persistence::SqliteStore;
-use pa_application::port::inbound::Consolidation;
-use pa_application::port::outbound::{NoCalendar, SystemClock};
+use pa_application::port::inbound::{Consolidation, Notebook};
+use pa_application::port::outbound::{Calendar, Connector, NotebookFolder, SystemClock};
 use pa_application::service::{Ports, Services};
 use topcoat::router::{OriginPolicy, Router};
 
@@ -26,6 +29,21 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
         .with_context(|| format!("opening the database at {}", config.database.path.display()))?;
     let model = ModelServerGateway::new(config.model_server(environment)?)?;
     let streams = Arc::new(ReplyStreamHub::default());
+    let settings = config.settings()?;
+    let calendar: Arc<dyn Calendar> = Arc::new(IcsCalendar::new(
+        &config.calendar.ics_url,
+        settings.place.zone,
+        Arc::new(HttpGet::new().map_err(anyhow::Error::msg)?),
+    )?);
+    let mut connectors: Vec<Arc<dyn Connector>> = Vec::new();
+    if let Some(variables) = config.gmail_environment(environment)? {
+        let command = config.connectors.gmail.command.canonicalize()?.to_string_lossy().to_string();
+        let process = ConnectorProcess::new(vec![command], variables, std::time::Duration::from_secs(30));
+        connectors.push(Arc::new(GmailConnector::new(process)));
+    }
+    let notebook = config
+        .notebook_folder(environment)
+        .map(|path| Arc::new(NotebookDirectory::new(path)) as Arc<dyn NotebookFolder>);
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),
@@ -39,11 +57,11 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
         model: Arc::new(model),
         streams: streams.clone(),
         clock: Arc::new(SystemClock),
-        calendar: Arc::new(NoCalendar),
-        connectors: Vec::new(),
-        notebook: None,
+        calendar,
+        connectors,
+        notebook,
     };
-    let services = Arc::new(Services::new(ports, config.settings()?, Arc::new(EstimatedTokenCounter))?);
+    let services = Arc::new(Services::new(ports, settings, Arc::new(EstimatedTokenCounter))?);
     let builder = Router::builder()
         .origin_policy(OriginPolicy::new().trust_origins(config.server.trusted_origins.clone()))
         .app_context(Inbound::over(&services, streams));
@@ -51,8 +69,9 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
     Ok(App { router, services })
 }
 
-/// ADR 0015, Restart: queues the Extraction of every reply that has none, before the server takes batches, then
-/// writes the pending Thread summaries and embeds the Facts without an embedding in the background.
+/// ADR 0015, Restart: queues the Extraction of every reply that has none and the turns of the Approvals answered
+/// before the stop (ADR 0020), before the server takes batches; then writes the pending Thread summaries, embeds the
+/// Facts without an embedding and updates the Notebook in the background.
 pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let pending = services.replies.resume_pending_extractions()?;
     tracing::info!(pending, "queued pending extractions");
@@ -60,6 +79,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     tokio::spawn(async move {
         services.consolidation.write_pending_summaries().await;
         let embedded = services.backfill.embed_missing().await;
+        services.notebook.update().await;
         tracing::info!(embedded, "start-up work done");
     });
     Ok(())
