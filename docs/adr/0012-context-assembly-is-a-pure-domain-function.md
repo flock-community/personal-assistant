@@ -77,3 +77,32 @@ before the part 6 block. The System Framing holds no value that changes between 
 
 ADR 0019 opens part 2 again. Part 2 holds the Preferences and then the Backstory, each with its own cap. Recall leaves
 out only the Facts that part 2 shows. The consequence "Backstory is absent unless recall finds it" no longer holds.
+
+## Amendment: parts 3 and 4 move to the current Message (PER-74)
+
+The system message is parts 1 and 2 only. Parts 3 (matching Threads), 4 (recalled Facts) and 6 (session state) are
+labelled blocks at the start of the first current Message, in that order, after the time line and before the user's
+text.
+
+Recall fires before every reply and searches all Statements (ADR 0015), so parts 3 and 4 change on almost every turn.
+With them in the system message, a cached prompt prefix broke at part 3 or 4 on 35 of 39 turns of a 40-turn synthetic
+Session, and 71% of prompt tokens were reprocessed each turn (109,957 of 155,809). With recall disabled, the same
+Session reprocessed 6%. Recall placement was the whole difference.
+
+This applies this ADR's "parts that change least come first" rule; it does not overturn it. Parts 3 and 4 change with
+almost every turn, so they belong beside part 6, not in the prefix that parts 1, 2 and 5 keep stable. Moving them also
+puts the Facts most specific to the current question next to it, instead of in the middle of the prompt.
+
+The part 5 budget rule is unchanged: part 5 uses the caps of parts 1 to 4 and 6, not their actual sizes, so its start
+does not move when those parts change size.
+
+## Amendment: Connector tools (ADR 0021)
+
+ADR 0021 gives the sparring model the tools of the user's Connectors. The rejection of a memory tool stands: Recall
+is still pre-injected. A Connector's result is a tool result in the conversation, stored with the Session, and it
+stays in part 5 for later turns.
+
+## Amendment: the calendar block (ADR 0023)
+
+ADR 0023 adds a calendar block to the first current Message, after the time line and before part 3. It has its own
+cap, `context.calendar`, which part 5 gives up like the caps of parts 1 to 4 and 6. The System Framing cap is 900, and 950 with the outside-content line of ADR 0021.

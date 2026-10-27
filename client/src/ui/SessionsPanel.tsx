@@ -1,5 +1,6 @@
 import type { PersistenceState } from "../capture/buffer";
-import type { SessionId } from "../capture/port";
+import type { ModelList, SessionId } from "../capture/port";
+import { ModelControl } from "./ModelControl";
 import type { SessionListItem } from "./sessions";
 import { ThemeControl } from "./ThemeControl";
 import type { Theme } from "./theme";
@@ -8,7 +9,7 @@ import type { Theme } from "./theme";
 const BUTTON =
   "cursor-pointer rounded-md border border-line bg-page px-3 py-2 text-ink enabled:hover:bg-crust aria-pressed:bg-crust aria-pressed:font-semibold disabled:cursor-default disabled:opacity-50";
 
-/** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Notebook. */
+/** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Audit. */
 export function SessionsPanel({
   sessions,
   onShowSession,
@@ -18,11 +19,16 @@ export function SessionsPanel({
   pendingCount,
   theme,
   onThemeChange,
+  models,
+  onListModels,
+  onSwitchModel,
   onCloseSession,
   onToggleNotebook,
   notebookOpen,
   onToggleAudit,
   auditOpen,
+  onTogglePrivacy,
+  privacyOpen,
   viewError,
   onStartOnboarding,
   className = "",
@@ -40,6 +46,8 @@ export function SessionsPanel({
   notebookOpen: boolean;
   onToggleAudit: () => void;
   auditOpen: boolean;
+  onTogglePrivacy: () => void;
+  privacyOpen: boolean;
   /** Why the Notebook or Audit the user asked for did not open. */
   viewError?: string;
   onStartOnboarding: () => void;
@@ -47,6 +55,9 @@ export function SessionsPanel({
   pendingCount: number;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
+  models?: ModelList;
+  onListModels: () => Promise<unknown>;
+  onSwitchModel: (name: string) => Promise<unknown>;
   className?: string;
 }) {
   return (
@@ -98,13 +109,16 @@ export function SessionsPanel({
         <button type="button" aria-pressed={auditOpen} onClick={onToggleAudit} className={BUTTON}>
           Audit
         </button>
+        <button type="button" aria-pressed={privacyOpen} onClick={onTogglePrivacy} className={BUTTON}>
+          Privacy Status
+        </button>
       </div>
       {viewError && (
         <p role="alert" className="m-0 break-words text-ink">
           {viewError}
         </p>
       )}
-      <p className="m-0 text-muted">Closed sessions are in the Notebook.</p>
+      <p className="m-0 text-muted">Closed sessions are in the Audit.</p>
       <button
         type="button"
         onClick={onStartOnboarding}
@@ -119,6 +133,7 @@ export function SessionsPanel({
         <dd className="m-0 text-ink">{pendingCount}</dd>
       </dl>
       <div className="border-t border-line pt-2">
+        <ModelControl models={models} onList={onListModels} onSwitch={onSwitchModel} openUp />
         <ThemeControl theme={theme} onChange={onThemeChange} openUp />
       </div>
     </nav>

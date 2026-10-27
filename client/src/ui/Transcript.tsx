@@ -1,11 +1,14 @@
 import { useId, useState } from "react";
 import type { PersistenceState } from "../capture/buffer";
-import type { RecalledFact } from "../capture/port";
+import type { Disclosure, RecalledFact } from "../capture/port";
+import { DisclosureDot, DisclosureList } from "./DisclosureList";
 import { CatGlyph, CatMedallion, ColdOpenScene } from "./Cat";
 import { Markdown } from "./Markdown";
 import { Plate } from "./Plate";
 import { ReplyStage } from "./ReplyStage";
 import type { Phase } from "./choreography";
+import { closeOpenMarkdown } from "./partial-markdown";
+import type { Draft } from "./streaming";
 import type { BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
 import type { Posture } from "./posture";
@@ -65,6 +68,8 @@ export function Reply({
   answered,
   posture,
   departed = false,
+  streaming = false,
+  disclosures = [],
 }: {
   family: Family;
   message: LocalMessage;
@@ -72,12 +77,16 @@ export function Reply({
   posture: Posture;
   /** The cat has left this reply's medallion for the strip (Mykonos only). */
   departed?: boolean;
+  /** The model is still writing it: open markdown is closed as it renders, and a caret (app.css) marks where text arrives. */
+  streaming?: boolean;
+  /** What left the machine for this reply (ADR 0020). */
+  disclosures?: Disclosure[];
 }) {
   const re = answered.map((utterance) => formatClock(utterance.authoredAt)).join(", ");
   const text = (
-    <div className="text-[1.0625rem] leading-[1.45] break-words" data-message-text>
+    <div className="text-[1.0625rem] leading-[1.45] break-words" data-message-text data-streaming={streaming || undefined}>
       <span className="sr-only">Assistant: </span>
-      <Markdown text={message.text} />
+      <Markdown text={streaming ? closeOpenMarkdown(message.text) : message.text} />
     </div>
   );
 
@@ -87,6 +96,18 @@ export function Reply({
   const dot = (
     <RecalledDot count={facts.length} expanded={showRecalled} controls={recalledId} onToggle={() => setShowRecalled(!showRecalled)} />
   );
+  const [showDisclosures, setShowDisclosures] = useState(true);
+  const disclosuresId = useId();
+  const disclosureDot = (
+    <DisclosureDot
+      count={disclosures.length}
+      expanded={showDisclosures}
+      controls={disclosuresId}
+      onToggle={() => setShowDisclosures(!showDisclosures)}
+    />
+  );
+  const sent = (className = "") =>
+    disclosures.length > 0 && <DisclosureList id={disclosuresId} disclosures={disclosures} hidden={!showDisclosures} className={className} />;
   const recalled = (className = "") =>
     facts.length > 0 && <RecalledList id={recalledId} facts={facts} hidden={!showRecalled} className={className} />;
 
@@ -101,8 +122,10 @@ export function Reply({
               {re && ` re ${re}`}
             </span>
             {dot}
+            {disclosureDot}
           </p>
           {recalled("mb-2")}
+          {sent("mb-2")}
           <div className="text-ink">{text}</div>
         </div>
       </div>
@@ -114,14 +137,36 @@ export function Reply({
       <CatMedallion posture={posture} empty={departed} />
       <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-1">
         <div className="max-w-full rounded-[1.25rem] border-2 border-line bg-panel px-4 py-3 text-ink">{text}</div>
-        {(re || facts.length > 0) && (
+        {(re || facts.length > 0 || disclosures.length > 0) && (
           <div className="flex items-center gap-1">
             {re && <p className="m-0 text-xs text-muted">Re {re}</p>}
             {dot}
+            {disclosureDot}
           </div>
         )}
         {recalled()}
+        {sent()}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The reply the model is still writing (docs/spec/streaming.md), drawn as the reply it becomes. It stays until the
+ * stored reply is on screen, which under the Mykonos choreography is when the cat is home.
+ */
+export function DraftReply({ family, posture, draft }: { family: Family; posture: Posture; draft: Draft }) {
+  const message: LocalMessage = {
+    messageId: `draft-${draft.answers.join("-")}`,
+    authoredAt: new Date().toISOString(),
+    text: draft.text,
+    role: "assistant",
+    answers: draft.answers,
+    status: "answered",
+  };
+  return (
+    <div data-draft-reply>
+      <Reply family={family} message={message} answered={[]} posture={posture} streaming={!draft.done} />
     </div>
   );
 }

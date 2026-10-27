@@ -19,6 +19,11 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+# The backend has no authentication, so it listens on loopback only. The phone reaches it through `vite preview` behind
+# `tailscale serve`, which proxies to it on this machine (threat model: a network attacker).
+server:
+  address: 127.0.0.1
+
 # Onboarding length (docs/spec/onboarding.md): after this many user messages or minutes, the assistant opens no new topics.
 onboarding:
   user-messages: 8
@@ -28,6 +33,18 @@ onboarding:
 place:
   location: Mykonos
   zone: Europe/Athens
+
+# The Notebook (ADR 0025): the folder, such as an Obsidian vault, in which the model keeps the Notebook's pages. It
+# writes and deletes only the pages it wrote, and reads the user's edits to them back. Blank turns the Notebook off.
+notebook:
+  path: ${NOTEBOOK_PATH:}
+
+# The user's calendar (ADR 0023), read from its secret address in iCal format: Google Calendar, Settings, your calendar,
+# "Secret address in iCal format". Anyone with the address reads the whole calendar, so it comes from the environment
+# only and is never logged. Empty switches it off. days is how far ahead the block in the current Message reads.
+calendar:
+  ics-url: ${CALENDAR_ICS_URL:}
+  days: 7
 
 # Debug lines carry ids, counts and timings only (threat model, logging requirement 1).
 logging:
@@ -39,31 +56,48 @@ logging:
 omlx:
   base-url: http://127.0.0.1:8000
   embedding-model: Qwen3-Embedding-0.6B-8bit
+  # Sent as Authorization: Bearer; unset here so the value never lands in a committed file.
+  api-key: ${OMLX_API_KEY:}
 llama-cpp:
   base-url: http://127.0.0.1:8000
   embedding-base-url: http://127.0.0.1:8001
+  # Sent as Authorization: Bearer; unset here so the value never lands in a committed file.
+  api-key: ${LLAMA_API_KEY:}
+
+# Connectors (ADR 0021, ADR 0022). Gmail is off by default; 'make dev' turns it on when GMAIL_REFRESH_TOKEN is set in .env.
+# api-url and oauth-url are for tests and the demo: unset, the Connector talks to Google.
+connectors:
+  gmail:
+    enabled: false
+    command: connector-gmail/build/install/connector-gmail/bin/connector-gmail
+    client-id: ${GMAIL_CLIENT_ID:}
+    client-secret: ${GMAIL_CLIENT_SECRET:}
+    refresh-token: ${GMAIL_REFRESH_TOKEN:}
 
 # Context Assembly budgets in tokens (docs/spec/context-assembly.md). Part 5 gets what the window has left after the others.
 context:
   window: 16000
   reply: 2000
-  framing: 800
+  framing: 950
   preferences: 800
   backstory: 600
   thread: 800
   recalled: 1200
   session-state: 800
+  # The calendar block (ADR 0023), at most 20 events. Part 5 keeps it when no calendar is configured.
+  calendar: 400
   min-turns: 8
   drop-block: 8
   part5-floor: 1500
   chunk: 2000
+  # A Connector result is stored with the Session and stays in part 5 (ADR 0021); a longer one is cut to this many tokens.
+  connector-result: 1500
   # Recall (ADR 0015, ADR 0017): at most limit Facts, merged from a batch and a window query, each keyword and vector.
   # A keyword match needs a full-text (bm25) score of at least min-score; 0 keeps every match.
   # A vector match needs a cosine distance of at most max-distance. The value is a guess: calibrate it on recorded Sessions.
   # window-turns is how many of the user's last turns before the batch form the window query (ADR 0015 amendment).
-  # window-limit caps candidates from the window lists only, before fusion; the batch lists still use limit (ADR 0015
-  # amendment). Unset here: no swept value cleared both the history-Abstention and physio bars (src/eval/recall-results.md),
-  # so it falls back to limit, i.e. no extra restriction, pending that decision.
+  # A separate window-limit cap on the window lists was tried and removed (PER-90): no swept value cleared both the
+  # history-Abstention and physio bars without hurting another kind (src/eval/recall-results.md); limit is the lever.
   recall:
     limit: 50
     min-score: 0.0
@@ -76,3 +110,11 @@ context:
     recalled: true
     session-state: true
     thread-summaries: true
+
+# The reply stream (docs/spec/streaming.md): the origins whose pages may open the WebSocket. The dev server and `vite
+# preview` on this machine, and the tailnet name `tailscale serve` fronts them with.
+streaming:
+  allowed-origins:
+    - http://localhost:[*]
+    - http://127.0.0.1:[*]
+    - https://*.ts.net

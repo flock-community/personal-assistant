@@ -2,6 +2,8 @@ package community.flock.personalassistant.eval
 
 import community.flock.personalassistant.Application
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelSwitch
+import community.flock.personalassistant.application.port.outbound.ServedModels
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.service.ConsolidationService
 import community.flock.personalassistant.application.service.ReplyService
@@ -18,6 +20,7 @@ import community.flock.personalassistant.domain.model.MessageId
 import community.flock.personalassistant.domain.model.Session
 import community.flock.personalassistant.domain.model.SessionId
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.notebook.PagePrompt
 import io.kotest.core.spec.style.FunSpec
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.builder.SpringApplicationBuilder
@@ -121,9 +124,15 @@ class PrefixReuse : FunSpec() {
 
         override fun summarize(prompt: ThreadSummaryPrompt) = SUMMARY
 
+        override fun writePage(prompt: PagePrompt): String = throw UnsupportedOperationException()
+
         override fun embedStatements(statements: List<String>): List<FloatArray> = throw UnsupportedOperationException("no embedding model")
 
         override fun embedQuery(query: String): FloatArray = throw UnsupportedOperationException("no embedding model")
+
+        override fun models(): ServedModels = throw UnsupportedOperationException("no model server")
+
+        override fun switchModel(name: String): ModelSwitch = throw UnsupportedOperationException("no model server")
     }
 
     /** The prefix reuse of each turn of the earlier and the later Session of the [case], on an empty store. */

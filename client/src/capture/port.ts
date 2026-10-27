@@ -77,6 +77,89 @@ export interface AuditPage {
   markdown: string;
 }
 
+/** The chat models the model server serves, and the one the assistant uses now (ADR 0024). */
+export interface ModelList {
+  /** Absent while the model server serves none. */
+  current?: string;
+  available: string[];
+}
+
+/** The meters of one reply (docs/spec/streaming.md). */
+export interface ReplyStats {
+  /** The model input: the backend's estimate until the model reports its own count at "done". */
+  promptTokens: number;
+  completionTokens: number;
+  /** The context window Context Assembly fills. */
+  window: number;
+  /** Counted from the first token: a cold model loading does not count against the speed. */
+  tokensPerSecond: number;
+}
+
+/**
+ * One event of a reply the model is writing. "snapshot": the reply so far, on (re)connecting mid-reply. "delta": the
+ * next piece, to append. "done": the stored reply, whole. "failed": the reply failed and what streamed of it is void.
+ */
+export interface ReplyUpdate {
+  kind: "snapshot" | "delta" | "done" | "failed" | "approval_needed";
+  /** The user messages the reply answers. */
+  answers: MessageId[];
+  text: string;
+  stats: ReplyStats;
+  /** Present on "approval_needed": the request to show in full. */
+  approval?: ApprovalRequest;
+}
+
+export type ApprovalId = string;
+export type ApprovalChoice = "ONCE" | "SESSION" | "ALWAYS" | "DENY";
+
+/** What the user is asked to approve (ADR 0020). `arguments` is the exact JSON the Connector would receive. */
+export interface ApprovalRequest {
+  approvalId: ApprovalId;
+  sessionId: SessionId;
+  connector: string;
+  tool: string;
+  kind: "LOOKUP" | "OUTWARD_ACT";
+  arguments: string;
+  /** Always includes "DENY". */
+  offered: ApprovalChoice[];
+  requestedAt: string;
+}
+
+/** The recorded answer. `choice` is absent when a new Message from the user withdrew the request. */
+export interface ApprovalDecision {
+  approvalId: ApprovalId;
+  status: "PENDING" | "ALLOWED" | "DENIED" | "WITHDRAWN";
+  choice?: ApprovalChoice;
+  reason?: string;
+}
+
+/** `alreadyRecorded`: another answer (this device's or another's) came first, and `decision` is that one. */
+export interface AnswerResult {
+  decision: ApprovalDecision;
+  alreadyRecorded: boolean;
+}
+
+/** An "always" Approval: keyed by Connector and tool, not by arguments. */
+export interface StandingApproval {
+  standingId: ApprovalId;
+  connector: string;
+  tool: string;
+  grantedAt: string;
+}
+
+/** One thing that left the machine: the exact arguments sent, and the Approval it went out under. */
+export interface Disclosure {
+  disclosureId: string;
+  sessionId: SessionId;
+  replyId: MessageId;
+  connector: string;
+  tool: string;
+  arguments: string;
+  approvalId: ApprovalId;
+  choice: ApprovalChoice;
+  disclosedAt: string;
+}
+
 /**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
@@ -106,8 +189,20 @@ export interface Transport {
   listSessions(): Promise<SessionSummary[]>;
   getSession(id: SessionId): Promise<SessionView>;
   closeSession(id: SessionId): Promise<SessionView>;
-  /** The Notebook's Session log, as markdown. */
+  /** The Notebook: the pages the model wrote, as one markdown page. */
   getNotebook(): Promise<string>;
   /** Every page of the Audit Export. The first is the index. */
   getAudit(): Promise<[AuditPage, ...AuditPage[]]>;
+  /** Requests waiting for an answer, oldest first, in every Session. */
+  listPendingApprovals(): Promise<ApprovalRequest[]>;
+  answerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string): Promise<AnswerResult>;
+  listStandingApprovals(): Promise<StandingApproval[]>;
+  revokeStandingApproval(id: ApprovalId): Promise<void>;
+  /** Every Disclosure, newest first. */
+  listDisclosures(): Promise<Disclosure[]>;
+  /** The user erases a Disclosure. The Connector still holds what it received. */
+  eraseDisclosure(id: string): Promise<void>;
+  listModels(): Promise<ModelList>;
+  /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
+  switchModel(name: string): Promise<ModelList>;
 }

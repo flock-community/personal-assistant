@@ -67,7 +67,7 @@ All parts below are foundation, except where stated.
 ### Limits
 
 - One search method: full-text search.
-- One Notebook page: the Session log.
+- One Notebook page: the Session log. (ADR 0025 replaced it with the wiki the model writes.)
 - One way to end a Session: the user closes it.
 
 ### Acceptance

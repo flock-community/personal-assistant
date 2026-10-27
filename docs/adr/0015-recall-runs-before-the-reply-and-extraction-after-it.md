@@ -70,9 +70,42 @@ a query (ADR 0012).
 
 **Accepted cost.** A subject named only in a part 5 turn older than the window is no longer recalled by keyword.
 
-`context.recall.window-limit` caps candidates from the window lists only, before fusion; the batch lists keep
-`context.recall.limit`. A sweep at (limit 15, min-score 2, keyword) over {3, 5, 10} did not find a value clearing both
-bars the evaluation tracks: the history-carrying Abstention cases (electrician quote, Mila's room colour) still held
-6-13 unexpected Facts against a bar of 3, and the physio case never reached rank <= 3 (unreached at window-limit 3,
-rank 5 at 5 and 10). Most of that noise comes from the batch list, which window-limit does not touch. Left unset
-(`src/eval/recall-results.md`), it falls back to `limit`, unchanged from before this amendment, pending that decision.
+## Amendment: window-limit removed, final k is the lever (PER-90)
+
+The two-query amendment above added `context.recall.window-limit` to cap the window lists' candidates separately
+from `context.recall.limit`. Three sweeps, at (limit 15, min-score 2) before the PER-88 query-builder fix and at
+(limit 15, min-score 0.0 and 2) after it, tried {3, 5, 10} and found no value that cleared the Abstention bar without
+also dropping a reached Fact below rank 3 elsewhere (`src/eval/recall-results.md`). Most of the noise `window-limit`
+was meant to cut comes from the batch list, which it never touched.
+
+`context.recall.limit` (the final k applied to the fused, deduplicated result) is the only lever that bounds part 4
+on a query nothing answers, because it is the one cap every list passes through. A sweep of it alone (`recall.limit`
+at 3, 5, 8, 15, 50; keyword, min-score 0.0) is the first setting to bring both history-carrying Abstention cases
+(electrician quote, Mila's room colour) under the bar of 3 unexpected Facts — at k=3 only, where it also holds
+Temporal to 3/6 (from 6/6 at k >= 8), Multi-fact to 2/6 (from 3/6), Single fact to 10/16 (from 11/16), and
+Cross-language to 0/6 (from 2/6). No k in {5, 8, 15, 50} clears the Abstention bar for either case. `window-limit`,
+`RecallSettings.windowLimit` and the evaluation's Window limit column are removed; the window lists are capped by
+`context.recall.limit` like the batch lists.
+
+## Amendment: naming withdrawn, the client dot carries the date instead (PER-102)
+
+The Consequences section's "Recalled Facts named to the user" line is withdrawn. The reply uses a recalled Fact
+without stating where it came from.
+
+On 2026-09-25, a day after this ADR and the first framing prompt were written together, commit `7c5de0b` reverted the
+naming behaviour: the framing showed the record format (date · provenance · statement) in every prompt, and the model
+copied that format into replies, fabricated records against a fresh database, and presented the user's own message
+back as something recalled. The framing prompt was rewritten so the reply uses records without citing them, and names
+the date, in everyday words, only if the user asks how it knows.
+
+The same PR (`b25dcec`) added the client's info dot on the reply. It shows every Fact in the reply's recalled list,
+each with its date, whether or not the model names it in the text. That is what keeps recall from being silent in
+ADR 0012's sense now, in place of the wording rule this ADR originally relied on.
+
+**Accepted cost.** A user who never opens the dot is not told in-flow that a Fact is old.
+
+## Amendment: Connector tools (ADR 0021)
+
+The rejection of search queries that the model writes holds for Recall. ADR 0021 lets the model write the arguments of
+a Connector Lookup, such as mail search words. Each such call leaves only with the user's Approval (ADR 0020).
+Extraction writes no Facts from a Connector's result.

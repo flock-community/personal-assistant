@@ -15,7 +15,9 @@
     "name": "one Message that states three things",
     "turns": [["My sister Anouk lives in Lisbon and she has two kids."]],
     "current": ["sister", "Lisbon", "kids|children"],
-    "apart": [["Lisbon", "kids|children"], ["sister", "Lisbon"]]
+    "apart": [["Lisbon", "kids|children"], ["sister", "Lisbon"]],
+    "backstory": ["sister"],
+    "notBackstory": ["Lisbon"]
   },
   {
     "name": "a move is a Supersede",
@@ -48,7 +50,8 @@
   {
     "name": "Dutch stays Dutch",
     "turns": [["Ik werk sinds maart bij de gemeente Utrecht."]],
-    "current": ["\\bik\\b.*gemeente Utrecht"]
+    "current": ["\\bik\\b.*gemeente Utrecht"],
+    "backstory": ["gemeente Utrecht"]
   },
   {
     "name": "onboarding: the first long answer holds Preferences and Backstory",
@@ -138,5 +141,34 @@
     "backstory": ["diabet"],
     "notBackstory": ["Rome", "short"],
     "preference": ["short"]
+  },
+  {
+    "name": "Backstory: the usual language is a Preference, not Backstory",
+    "turns": [["I usually speak Dutch, by the way."]],
+    "preference": ["Dutch"],
+    "notBackstory": ["Dutch"]
+  },
+  {
+    "name": "Backstory: a passing state in a durable category is not Backstory (Dutch)",
+    "turns": [["Ik ben deze week verkouden."]],
+    "notBackstory": ["verkouden"]
+  },
+  {
+    "name": "Backstory: a plan to move is not Backstory, the move itself is",
+    "turns": [["We're thinking of moving to Utrecht next year."], ["We moved to Utrecht last month."]],
+    "notBackstory": ["thinking of moving|next year"],
+    "backstory": ["\\bmoved\\b"]
+  },
+  {
+    "name": "mixed languages in one batch: each Statement follows its own Message",
+    "turns": [["Ik werk sinds maart bij de gemeente Utrecht.", "My manager at work is Fatima Yilmaz."]],
+    "current": ["\\bik\\b.*gemeente Utrecht", "\\bmy manager\\b.*Fatima Yilmaz"],
+    "absent": ["[Mm]ijn manager"]
+  },
+  {
+    "name": "mixed languages across turns: a later English Message is not translated into the Session's Dutch",
+    "turns": [["Ik werk sinds maart bij de gemeente Utrecht."], ["My manager at work is Fatima Yilmaz."]],
+    "current": ["\\bik\\b.*gemeente Utrecht", "\\bmy manager\\b.*Fatima Yilmaz"],
+    "absent": ["[Mm]ijn manager"]
   }
 ]

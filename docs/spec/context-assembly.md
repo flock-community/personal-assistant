@@ -9,15 +9,18 @@ Every prompt has seven parts, in this order.
 
 | # | Part                          | Presence                         | Budget at 16k              |
 |---|-------------------------------|----------------------------------|----------------------------|
-| 1 | System framing                | always                           | 800                        |
+| 1 | System framing                | always                           | 950                        |
 | 2 | Preferences, then Backstory   | always                           | 800, then 600              |
 | 3 | Matching Threads and Lexicon  | when a Thread matches            | 800                        |
 | 4 | Recalled prior conclusions    | when recall finds Facts          | 1,200                      |
-| 5 | Verbatim turns                | always                           | the remainder, about 8,900 |
+| 5 | Verbatim turns                | always                           | the remainder, about 8,400 |
 | 6 | Session state                 | always                           | 800                        |
 | 7 | Current Message               | always, in chunks over its limit | up to its limit            |
 
 Parts that change least come first, so a normal turn processes only the previous reply, parts 6 and 7.
+
+The calendar block (ADR 0023) is not a part. It sits in part 7 with the time line and has a cap of 400. With no calendar
+configured, part 5 keeps those 400 tokens.
 
 ## Window and budgets
 
@@ -29,15 +32,22 @@ part 7. It uses the caps rather than the actual sizes of parts 1 to 4 and 6, so 
 those parts change size. The one exception is part 6 over its cap (see Session state): part 5 then also gives up the
 tokens part 6 uses beyond its cap, so the prompt stays inside the window.
 
-On a machine that runs only 8k, set smaller caps. On a machine that runs 32k, part 5 holds about 24,400 tokens.
+On a machine that runs only 8k, set smaller caps. On a machine that runs 32k, part 5 holds about 23,900 tokens.
 
 ## Chat messages
 
-Parts 1 to 4 are the system message. Chat templates reject a system message after the first turn, so part 6 is a
-labelled block at the start of the first current Message. This keeps the order 5, 6, 7 and keeps parts 1 to 5 cached.
+Parts 1 and 2 are the system message. Chat templates reject a system message after the first turn, so parts 3, 4 and 6
+are labelled blocks at the start of the first current Message, not part of the system message (ADR 0012 amendment,
+PER-74). The order there is the time line, then the calendar block, then part 3, then part 4, then part 6, then the
+user's text. This keeps
+parts 1, 2 and 5 cached across a turn where only those blocks change.
 
-The current time is a line before the part 6 block, such as `Current time: 2026-09-24 16:40 (Europe/Athens)`. Part 1
-holds no time, so it does not change between turns (ADR 0018). The time line has no cap. It is under 20 tokens.
+The current time is the first of those lines, such as `Current time: 2026-09-24 16:40 (Europe/Athens)`. Part 1 holds
+no time, so it does not change between turns (ADR 0018). The time line has no cap. It is under 20 tokens.
+
+When a calendar address is configured, the calendar block follows the time line: one line per event of the next
+`calendar.days` days, such as `2026-10-26 Mon 09:30 · Standup · Zoom`, between `<calendar>` and `</calendar>` markers.
+It holds at most 20 events and `context.calendar` tokens (ADR 0023). A stored Message does not hold it.
 
 A current Message the user sent with braindump mode on starts with the line `Braindump mode: on` (PER-70). The line is
 only in part 7. Part 5 shows the stored Message without it, like the time line.
@@ -61,6 +71,23 @@ that does not fit in part 5 leaves it like any other turn.
 
 The assistant does not summarize a dropped turn. Its content survives only through session state, which Extraction
 updated after each reply, and through the Statements extracted from it. The turn itself stays in the store.
+
+## Connector exchanges
+
+A Lookup result is stored with the Session (ADR 0021). Part 5 holds each exchange before the reply it led to, as the
+call the model made and the result that answered it, in the form chat templates give a tool call and a tool message.
+Exchanges count against part 5 by the tokens of their result, and they leave part 5 with their reply: the window never
+starts on an exchange or between an exchange and its reply. When the aligned start falls on an exchange, the window
+starts after the reply.
+
+A stored result is cut to `context.connector-result` tokens (default 1,500), with a note where it was cut. The model
+reads the whole result in the turn that made the call.
+
+Recall does not search exchanges, and Extraction does not read them: the Extraction prompt is built from the context
+without them. What the reply says about a result can still become a Fact, because the reply is part of the Extraction
+input. A Context that holds an exchange with Connector content
+makes the next turn tainted (ADR 0020 amendment). Erase of the Disclosure blanks the result, and the Context then holds
+no Connector content for that call.
 
 ## Long input
 
@@ -101,11 +128,22 @@ Recall does not search the Messages that have left part 5. A subject named only 
 window is no longer found by keyword (ADR 0015 amendment). Recall does not weight by age within a query; that is a
 later decision.
 
+Recall runs with `context.recall.min-score` at 0.0 and `limit` at 50. A sweep on a 43-Fact synthetic evaluation corpus
+(PER-73) favoured min-score 2 with limit 15, and min-score 2 was approved. That approval is now withdrawn, and no
+absolute bm25 score floor will be applied. PER-88 (the `toFtsMatchQuery` fix, which drops stopwords and stops
+punctuation from folding into phrases) removed the floor's only purpose: Abstention scores identically at min-score 2
+and at 0.0 once that fix lands (6/8, up from 2/8 before it). A floor also remains wrong in kind for a store that starts
+empty: idf is exactly `ln(1) = 0` on a store as small as two Facts, so any floor above 0 makes keyword search return
+nothing during a new user's first sessions — a production defect, not a test artefact. Seven tests against stores of
+one to three Facts already failed with min-score 2 set. PER-79 (the tokenizer change) still changes every bm25 score
+and may need its own evaluation.
+
 ## Presentation
 
 The model sees neutral records: `2026-08-14 · asserted · <Statement>`. Only currently valid Facts, no confidence score,
-no "you concluded". Suppressed Facts never enter. The reply names a recalled Fact once in a Session, with its date, the
-first time it enters part 4, so the user can correct it.
+no "you concluded". Suppressed Facts never enter. The reply uses a recalled Fact without saying where it came from,
+and names its date only if the user asks how it knows. The client shows every recalled Fact beside the reply with its
+date, whether or not the reply names it, so the user can still correct it (ADR 0015 amendment, PER-102).
 
 ## Session state
 
@@ -157,7 +195,7 @@ window. An exact counter for each engine can replace it without changing the ass
 
 ## Configuration
 
-Window, reply reserve, caps (the Backstory cap is `context.backstory`), minimum turns, drop block, part 5 floor and chunk size are `context.*` values in
+Window, reply reserve, caps (the Backstory cap is `context.backstory`, the calendar block cap `context.calendar`), minimum turns, drop block, part 5 floor, chunk size and the cap on a stored Connector result (`context.connector-result`) are `context.*` values in
 `application.yml`. The location in the System Framing and the time zone of the time line are `place.location` and
 `place.zone` (ADR 0018). The backend refuses to start when part 7's limit is not positive or a chunk does not fit in
 it.

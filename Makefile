@@ -14,6 +14,7 @@ UNAME_M     := $(shell uname -m)
 ifeq ($(UNAME_S)/$(UNAME_M),Darwin/arm64)
 ENGINE      := omlx
 SERVE_PREREQ := check-grammar
+MODEL_API_KEY_VAR := OMLX_API_KEY
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
@@ -39,6 +40,7 @@ VEC_SHASUM    := shasum -a 256
 else ifeq ($(UNAME_S)/$(UNAME_M),Linux/x86_64)
 ENGINE      := llama-cpp
 SERVE_PREREQ = $(LLAMA_SERVER)
+MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
 # Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and does not fit.
@@ -79,7 +81,10 @@ EMBED_PORT    ?= 8001
 
 # llama-server tuning for the desktop: RTX 4070 12 GB, Ryzen 7 7800X3D (8 cores), 32 GB RAM.
 # ponytail: every expert layer on the CPU is safe on 12 GB; lower LLAMA_N_CPU_MOE until VRAM is full for speed.
-LLAMA_N_CPU_MOE ?= 99
+# Measured on the 4070 next to the embedding server and ~2.3 GB of desktop apps: 32 fills 11.5 GB; 30 does not load.
+# Alone on the GPU, 28 filled 10.4 GB and wrote 62 tok/s instead of 48.
+CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M := 32
+LLAMA_N_CPU_MOE ?= $(or $(CPU_MOE_$(MODEL)),99)
 LLAMA_CTX       ?= 32768
 LLAMA_KV_TYPE   ?= q8_0
 LLAMA_THREADS   ?= 8
@@ -93,7 +98,7 @@ VEC_URL     := https://github.com/asg017/sqlite-vec/releases/download/v$(VEC_VER
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev eval-sparring
+.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models vec check-vec-platform clean dev eval-sparring tui
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -225,12 +230,12 @@ else
 	@trap 'kill $$(jobs -p) 2>/dev/null' EXIT; \
 	$(LLAMA_SERVER) -m "$(MODEL_DIR)/$(EMBED_MODEL)/$(EMBED_FILE)" \
 		--host 127.0.0.1 --port $(EMBED_PORT) \
-		--embedding --pooling last -ngl 99 -c 8192 -b 8192 -ub 8192 & \
+		--embedding --pooling last -ngl 99 -fa on -c 2048 -b 2048 -ub 2048 & \
 	gguf=$$({ find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
 	[ -n "$$gguf" ] || gguf="$(call cached_gguf,$(MODEL))"; \
 	[ -n "$$gguf" ] || { echo "no .gguf in $(MODEL_PATH) or the HF cache -- run 'make forget-model' to pick again."; exit 1; }; \
 	set -x; $(LLAMA_SERVER) \
-		-m "$$gguf" \
+		-m "$$gguf" --alias $(MODEL) \
 		--host 127.0.0.1 --port $(MODEL_PORT) \
 		-ngl 99 --n-cpu-moe $(LLAMA_N_CPU_MOE) -fa on \
 		-ctk $(LLAMA_KV_TYPE) -ctv $(LLAMA_KV_TYPE) -c $(LLAMA_CTX) \
@@ -245,23 +250,45 @@ run:
 
 endif
 
+# Succeeds when the model server answers on MODEL_PORT. oMLX binds the port about a minute before it accepts connections,
+# and a connection in that window hangs until the backend's 2 s connect timeout. Any status counts as an answer except
+# 503, which llama-server sends while it loads the model; a 401 for a missing API key must not keep the backend waiting.
+MODEL_UP = { code=$$(curl -s -m 5 -o /dev/null -w '%{http_code}' $${$(MODEL_API_KEY_VAR):+-H "Authorization: Bearer $$$(MODEL_API_KEY_VAR)"} http://127.0.0.1:$(MODEL_PORT)/v1/models); [ "$$code" != 000 ] && [ "$$code" != 503 ]; }
+
+# macOS ships bash 3.2, which has no `wait -n`; poll the three processes instead.
+# Check each pid on its own: `kill -0 a b c` succeeds while any one of them is alive.
 dev: choose vec client/node_modules ## Run the model server, the backend (:8080) and the client (:5173)
 	@trap 'kill 0' EXIT; \
-	(make serve) & \
-	(cd server && ./gradlew bootRun) & \
-	(cd client && npm run dev) & \
-	wait
+	(make serve) & pids=$$!; \
+	(echo "==> the backend starts when the model server answers on :$(MODEL_PORT)"; \
+	 until $(MODEL_UP); do sleep 2; done; \
+	 set -a; [ -f .env ] && . ./.env; set +a; \
+	 cd server && ./gradlew bootRun $$([ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && echo "--args=--connectors.gmail.enabled=true")) & pids="$$pids $$!"; \
+	(cd client && npm run dev) & pids="$$pids $$!"; \
+	while :; do \
+	  for p in $$pids; do kill -0 $$p 2>/dev/null || { echo "a dev process stopped -- stopping the others"; exit 1; }; done; \
+	  sleep 1; \
+	done
 
 # Serves the model when nothing answers on MODEL_PORT, and stops it afterwards. Suits a weekly job, for example the crontab
 # line `0 3 * * 1 cd ~/personal-assistant && make eval-sparring >> ~/sparring-eval.log 2>&1`. Commit the appended rows.
 eval-sparring: choose vec ## Run the sparring evaluation; appends to server/src/eval/sparring-results.md
 	@trap 'kill 0' EXIT; \
-	if ! curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null; then \
+	if ! $(MODEL_UP); then \
 	  (make serve >/dev/null 2>&1) & \
-	  for i in $$(seq 120); do curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null && break; sleep 5; done; \
-	  curl -sf http://127.0.0.1:$(MODEL_PORT)/v1/models >/dev/null || { echo "the model server did not start in 10 minutes"; exit 1; }; \
+	  for i in $$(seq 120); do $(MODEL_UP) && break; sleep 5; done; \
+	  $(MODEL_UP) || { echo "the model server did not start in 10 minutes"; exit 1; }; \
 	fi; \
 	cd server && ./gradlew evalSparring
+
+# The terminal client (ADR 0026) talks to a backend that is already running. PA_BACKEND_URL points it elsewhere.
+tui: ## Run the terminal client against the backend on :8080
+	cd tui && cargo run --release --quiet
+
+gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the refresh token for .env
+	@set -a; [ -f .env ] && . ./.env; set +a; \
+	./server/gradlew -p server :connector-gmail:installDist && \
+	server/connector-gmail/build/install/connector-gmail/bin/gmail-consent
 
 client/node_modules: client/package-lock.json
 	cd client && npm ci

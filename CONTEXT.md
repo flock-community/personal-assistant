@@ -1,6 +1,6 @@
 # Personal Assistant
 
-A private, at-hand personal assistant: voice and text capture, a sparring conversation, and two surfaces onto one store — the Recall the assistant draws on, and the Notebook the user reads.
+A private, at-hand personal assistant: voice and text capture, a sparring conversation, and two surfaces over one store of Facts — the Recall the assistant draws on, and the Notebook the user reads.
 
 ## Language
 
@@ -36,15 +36,23 @@ _Avoid_: Prompt building, context window management, RAG
 
 ### Recall and the Notebook
 
-Two surfaces onto one store. Neither of them is called "memory".
+Two surfaces over one store of Facts. Neither of them is called "memory".
 
 **Recall**:
 What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only through Extraction or Consolidation, never by the user filing one directly. The user's verbs over it are Supersede, Correct, Erase and Suppress.
 _Avoid_: Memory, the memory store, long-term memory
 
 **Notebook**:
-What the user opens and reads: a projection computed over the same Facts, never a second store. It therefore cannot contradict Recall, and can hold nothing Recall cannot represent. Its pages are the model of the user — one per Thread, one per Relation, a Lexicon page per Thread, and a dated Session log — rather than an imported note-taking method.
-_Avoid_: Knowledge base, wiki, vault, second brain, notes
+What the user opens and reads: a wiki the model writes from Facts and keeps in a folder the user opens in Obsidian, their vault. Its pages follow the model of the user — one about the user, one per Thread, a Lexicon page per Thread and one per Relation — with an index and a log that no model writes. It is not Recall: Context Assembly never reads a page, and a Fact enters Recall only through Extraction, a Page edit included. A page is written again whenever its Page sources change.
+_Avoid_: Knowledge base, second brain, notes, export
+
+**Page sources**:
+The Facts one Notebook page is written from, recorded with the page, so Erase and Correct know exactly which pages to write again. Only `asserted` and `confirmed` Facts are sources.
+_Avoid_: Citations, references, backlinks
+
+**Page edit**:
+A change the user made to a Notebook page in the vault. The assistant reads it back as a Message from the user, framed as page text, so what it states enters Recall through Extraction; the next version of the page keeps it.
+_Avoid_: Sync, import, write-back
 
 **Statement**:
 A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written when the Fact is extracted, rewritten only by Correct, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term. It says one thing, in the first person for what the user says about themself ("I bike to work"), and names anyone else ("Anouk lives in Lisbon").
@@ -52,17 +60,17 @@ _Avoid_: Summary, paraphrase, rendering, description
 
 ### The model of the user
 
-Eight parts, split by lifetime. Durable: Backstory, Preferences, Relations, Patterns, Lexicon. Ephemeral: Threads, Priorities, Commitments.
+Seven parts, split by lifetime. Durable: Backstory, Preferences, Relations, Lexicon. Ephemeral: Threads, Priorities, Commitments.
 
 **Fact**:
 One thing the assistant holds, carrying its Statement, its Subject, its Provenance and the interval over which it is true.
 
 **Backstory**:
-The durable Facts about the user's life that matter in any Session, whatever the Thread: work, where and with whom they live, health, history. What a friend of years would know without asking. It is present in every turn, where an ordinary Fact enters only when Recall finds it.
+The durable Facts about the user's life that matter in any Session, whatever the Thread: work, where and with whom they live, family, health, history. What a friend of years would know without asking. A Fact whose Subject is a Relation is not Backstory; the user's relation to that person is. It is present in every turn, where an ordinary Fact enters only when Recall finds it.
 _Avoid_: Profile, biography, user summary, core memory
 
 **Preference**:
-A durable Fact about how the user wants the assistant to work with them: the language they usually speak, what to call them and the assistant, how hard to push back, how long replies are. Backstory is what is true about the user; a Preference is how they want to be treated.
+A durable Fact about how the user wants the assistant to work with them: the language they usually speak, what to call them and the assistant, how hard to push back, how long replies are. Backstory is what is true about the user; a Preference is how they want to be treated. When a Fact reads as both, such as the language they usually speak or their name, it is filed as a Preference, never Backstory.
 _Avoid_: Setting, option, persona
 
 **Subject**:
@@ -127,7 +135,7 @@ _Avoid_: Distillation, summarisation, background processing
 ### Privacy and custody
 
 **Sovereign**:
-The property that the user's data exists in readable form only under their own custody: nothing leaves their control in a form a third party can read.
+The property that the user's data stays under their own custody: nothing leaves their control unless they let it, and they can see everything that did.
 _Avoid_: Local-only, self-hosted, offline
 
 **Personal Data**:
@@ -144,6 +152,32 @@ _Avoid_: Trust boundary, perimeter
 **Delegated Capability**:
 Sending a bounded sub-task to a model outside the Custody Boundary, carrying only what that sub-task needs. Named so the architecture can leave room for it; the rule governing what may cross is not yet decided.
 _Avoid_: Cloud fallback, remote inference, hybrid mode
+
+### Connectors
+
+**Connector**:
+An outside service the user has connected, which holds the user's data and can act on their behalf, such as their mail. The assistant reads from it with a Lookup and changes it with an Outward Act. It is not a model: sending a sub-task to an outside model is a Delegated Capability.
+_Avoid_: Integration, MCP server, plugin, source
+
+**Calendar**:
+The user's calendar as a Connector. The assistant reads it with a fixed Lookup that carries nothing from the conversation, and shows the coming events at the start of the current Message. It cannot change the calendar.
+_Avoid_: Agenda, schedule
+
+**Lookup**:
+Reading from a Connector. What the request carries, such as search words, leaves the Custody Boundary; what comes back is text written by someone other than the user.
+_Avoid_: Fetch, sourcing, retrieval
+
+**Outward Act**:
+Anything the assistant causes to happen outside the Custody Boundary that changes something there: a label, a draft, a sent mail. Acting outward on an Inference is Presumptuous; an Outward Act on the user's Approval is not.
+_Avoid_: Action, side effect, write
+
+**Approval**:
+The user's answer to a request to let something leave the Custody Boundary, given in a control the model cannot trigger. It holds once, for a Session, or always, or it is a refusal; what is approved is the exact request shown.
+_Avoid_: Consent, permission, confirmation
+
+**Disclosure**:
+The record of one thing that left the Custody Boundary: what was sent, to which Connector, when, and under which Approval. It is Personal Data. Erasing a Fact does not reach it, because the Connector still holds what it received.
+_Avoid_: Egress log, audit log, outbound record
 
 ### Memory operations
 

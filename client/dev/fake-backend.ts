@@ -2,9 +2,17 @@ import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import type {
+  ApprovalAnswer,
+  ApprovalChoice,
+  ApprovalDecision,
+  ApprovalRequest,
   AssistantMessage,
+  Disclosure,
+  StandingApproval,
   AuditPage,
   Message,
+  ModelChoice,
+  ModelList,
   OpenSessionRequest,
   Problem,
   Session,
@@ -35,6 +43,28 @@ export interface Store {
   nextSessionSeq: number;
   /** Adjustable over POST /__dev/backend/reply-delay/<ms>, so the reply choreography can be watched at length. */
   replyDelayMs: number;
+  /** Set over POST /__dev/backend/approval-next: the next reply the fake would write becomes this request instead. */
+  nextApproval?: ApprovalTemplate;
+  approvals: Map<string, StoredApproval>;
+  standing: StandingApproval[];
+  disclosures: Disclosure[];
+  nextApprovalSeq: number;
+  models: ModelList;
+}
+
+export interface ApprovalTemplate {
+  connector: string;
+  tool: string;
+  kind: ApprovalRequest["kind"];
+  arguments: string;
+  offered: ApprovalChoice[];
+}
+
+interface StoredApproval {
+  request: ApprovalRequest;
+  decision: ApprovalDecision;
+  /** The user messages the turn answers, so the resumed reply answers them. */
+  answers: string[];
 }
 
 export function createStore(): Store {
@@ -44,12 +74,19 @@ export function createStore(): Store {
     storedMessageIds: new Set(),
     nextSessionSeq: 1,
     replyDelayMs: REPLY_DELAY_MS,
+    approvals: new Map(),
+    standing: [],
+    disclosures: [],
+    nextApprovalSeq: 1,
+    models: { current: "Qwen3.8-27B-4bit", available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"] },
   };
 }
 
 type PostMessagesResult =
   | { status: 200; body: SendMessagesReceipt }
   | { status: 400; body: Problem };
+
+type SwitchModelResult = { status: 200; body: ModelList } | { status: 400; body: Problem };
 
 type GetSessionResult = { status: 200; body: Session } | { status: 404; body: Problem };
 
@@ -213,11 +250,99 @@ export function closeSession(store: Store, sessionId: string): GetSessionResult 
   return getSession(store, sessionId);
 }
 
+export function pendingApprovals(store: Store): ApprovalRequest[] {
+  return [...store.approvals.values()].filter((stored) => stored.decision.status === "PENDING").map((stored) => stored.request);
+}
+
+type AnswerResult =
+  | { status: 200 | 409; body: ApprovalDecision }
+  | { status: 400 | 404; body: Problem };
+
+/** Only the first answer counts. An allowed answer resumes the turn: the reply is written and the call disclosed. */
+export function answerApproval(store: Store, approvalId: string, answer: ApprovalAnswer): AnswerResult {
+  const stored = store.approvals.get(approvalId);
+  if (!stored) return { status: 404, body: problem("unknown-approval") };
+  if (stored.decision.status !== "PENDING") return { status: 409, body: stored.decision };
+  if (!stored.request.offered.includes(answer.choice)) return { status: 400, body: problem("approval-choice-not-offered") };
+
+  const allowed = answer.choice !== "DENY";
+  stored.decision = allowed
+    ? { approvalId, status: "ALLOWED", choice: answer.choice, reason: undefined }
+    : { approvalId, status: "DENIED", choice: "DENY", reason: answer.reason };
+  if (answer.choice === "ALWAYS") {
+    store.standing.push({
+      standingId: `st-${store.nextApprovalSeq++}`,
+      connector: stored.request.connector,
+      tool: stored.request.tool,
+      grantedAt: new Date().toISOString(),
+    });
+  }
+  resumeTurn(store, stored, answer.choice);
+  return { status: 200, body: stored.decision };
+}
+
+function resumeTurn(store: Store, stored: StoredApproval, choice: ApprovalChoice): void {
+  setTimeout(() => {
+    const session = store.sessions.get(stored.request.sessionId);
+    if (!session) return;
+    const reply: AssistantMessage = {
+      role: "ASSISTANT",
+      messageId: crypto.randomUUID(),
+      authoredAt: new Date().toISOString(),
+      text: choice === "DENY" ? "Understood, I did not look." : "Found two matching messages.",
+      answers: stored.answers,
+      recalled: [],
+    };
+    session.messages.push(reply);
+    session.messages.sort(byAuthoredAt);
+    if (choice !== "DENY") {
+      store.disclosures.unshift({
+        disclosureId: `d-${store.nextApprovalSeq++}`,
+        sessionId: session.sessionId,
+        replyId: reply.messageId,
+        connector: stored.request.connector,
+        tool: stored.request.tool,
+        arguments: stored.request.arguments,
+        approvalId: stored.request.approvalId,
+        choice,
+        disclosedAt: new Date().toISOString(),
+      });
+    }
+    log({ event: "approval-resumed", sessionId: session.sessionId, choice });
+  }, store.replyDelayMs);
+}
+
+export function revokeStanding(store: Store, standingId: string): { status: 200; body: StandingApproval } | { status: 404; body: Problem } {
+  const found = store.standing.find((approval) => approval.standingId === standingId);
+  if (!found) return { status: 404, body: problem("unknown-standing-approval") };
+  store.standing = store.standing.filter((approval) => approval !== found);
+  return { status: 200, body: found };
+}
+
+function requestApproval(store: Store, sessionId: string, answers: string[], template: ApprovalTemplate): void {
+  const approvalId = `ap-${store.nextApprovalSeq++}`;
+  const request: ApprovalRequest = { approvalId, sessionId, ...template, requestedAt: new Date().toISOString() };
+  store.approvals.set(approvalId, { request, decision: { approvalId, status: "PENDING", choice: undefined, reason: undefined }, answers });
+  log({ event: "approval-requested", sessionId });
+}
+
+/** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0024). */
+export function switchModel(store: Store, body: ModelChoice): SwitchModelResult {
+  if (!store.models.available.includes(body.name)) return { status: 400, body: problem("model-not-served") };
+  store.models = { ...store.models, current: body.name };
+  return { status: 200, body: store.models };
+}
+
 /** One AssistantMessage per session per batch, answering every message just accepted. */
 function scheduleReply(store: Store, sessionId: string, answers: string[]): void {
   setTimeout(() => {
     const session = store.sessions.get(sessionId);
     if (!session) return;
+    if (store.nextApproval) {
+      requestApproval(store, sessionId, answers, store.nextApproval);
+      store.nextApproval = undefined;
+      return;
+    }
     const reply: AssistantMessage = {
       role: "ASSISTANT",
       messageId: crypto.randomUUID(),
@@ -281,6 +406,12 @@ export function fakeBackend(): Plugin {
     log({ method: "POST", path: "/sessions", status: 200, count: session.messages.length, durationMs: Date.now() - start });
   }
 
+  async function handleSwitchModel(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const result = switchModel(store, JSON.parse(await readBody(req)) as ModelChoice);
+    sendJson(res, result.status, result.body);
+    log({ method: "PUT", path: "/models/current", status: result.status });
+  }
+
   function handleGetSession(res: ServerResponse, sessionId: string): void {
     const start = Date.now();
     const result = getSession(store, sessionId);
@@ -321,12 +452,61 @@ export function fakeBackend(): Plugin {
           return;
         }
 
+        if (method === "POST" && url === "/__dev/backend/approval-next") {
+          void readBody(req).then((body) => {
+            store.nextApproval = JSON.parse(body) as ApprovalTemplate;
+            log({ method, path: url });
+            sendJson(res, 200, store.nextApproval);
+          });
+          return;
+        }
+        if (method === "POST" && url === "/__dev/backend/approvals-reset") {
+          store.nextApproval = undefined;
+          store.approvals.clear();
+          store.standing = [];
+          store.disclosures = [];
+          log({ method, path: url });
+          sendJson(res, 200, {});
+          return;
+        }
+
+        const answerMatch = /^\/approvals\/([^/]+)\/answer$/.exec(url);
+        const disclosureMatch = /^\/disclosures\/([^/]+)$/.exec(url);
+        const standingMatch = /^\/approvals\/standing\/([^/]+)$/.exec(url);
+        const isApprovalRoute = answerMatch || standingMatch || disclosureMatch || url === "/approvals/pending" || url === "/approvals/standing" || url === "/disclosures";
+        if (isApprovalRoute && !asleep) {
+          if (method === "GET" && url === "/approvals/pending") sendJson(res, 200, pendingApprovals(store));
+          else if (method === "GET" && url === "/approvals/standing") sendJson(res, 200, store.standing);
+          else if (method === "GET" && url === "/disclosures") sendJson(res, 200, store.disclosures);
+          else if (method === "DELETE" && disclosureMatch?.[1] !== undefined) {
+            const id = decodeURIComponent(disclosureMatch[1]);
+            const found = store.disclosures.find((disclosure) => disclosure.disclosureId === id);
+            if (found) store.disclosures = store.disclosures.filter((disclosure) => disclosure !== found);
+            sendJson(res, found ? 200 : 404, found ?? problem("unknown-disclosure"));
+          } else if (method === "DELETE" && standingMatch?.[1] !== undefined) {
+            const result = revokeStanding(store, decodeURIComponent(standingMatch[1]));
+            sendJson(res, result.status, result.body);
+          } else if (method === "POST" && answerMatch?.[1] !== undefined) {
+            const id = decodeURIComponent(answerMatch[1]);
+            void readBody(req).then((body) => {
+              const result = answerApproval(store, id, JSON.parse(body) as ApprovalAnswer);
+              sendJson(res, result.status, result.body);
+            });
+          } else next();
+          return;
+        }
+        if (isApprovalRoute) {
+          req.socket.destroy();
+          return;
+        }
+
         const sessionMatch = /^\/sessions\/([^/]+)(\/close)?$/.exec(url);
         const isMessagesRoute = url === "/messages";
         const isNotebookRoute = url === "/notebook";
         const isAuditRoute = url === "/audit";
         const isSessionsRoute = url === "/sessions";
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute) {
+        const isModelsRoute = url === "/models" || url === "/models/current";
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute) {
           next();
           return;
         }
@@ -354,15 +534,23 @@ export function fakeBackend(): Plugin {
           return;
         }
         if (method === "GET" && isNotebookRoute) {
-          // The fake backend extracts no Facts, so its Notebook lists Sessions only.
-          const lines = [...store.sessions.values()].map((session) => `## ${session.openedAt.slice(0, 10)} · No thread`);
-          sendJson(res, 200, { markdown: ["# Session log", ...lines].join("\n\n") });
+          // The fake backend extracts no Facts, so its Notebook has no pages.
+          sendJson(res, 200, { markdown: "# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n" });
           log({ method, path: url, status: 200 });
           return;
         }
         if (method === "GET" && isAuditRoute) {
           sendJson(res, 200, { pages: auditPages(store) });
           log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "GET" && url === "/models") {
+          sendJson(res, 200, store.models);
+          log({ method, path: url, status: 200, count: store.models.available.length });
+          return;
+        }
+        if (method === "PUT" && url === "/models/current") {
+          void handleSwitchModel(req, res);
           return;
         }
         const sessionId = sessionMatch?.[1];

@@ -3,6 +3,8 @@ package community.flock.personalassistant.eval
 import community.flock.personalassistant.Application
 import community.flock.personalassistant.application.port.outbound.FactStore
 import community.flock.personalassistant.application.port.outbound.ModelGateway
+import community.flock.personalassistant.application.port.outbound.ModelSwitch
+import community.flock.personalassistant.application.port.outbound.ServedModels
 import community.flock.personalassistant.application.port.outbound.SessionRepository
 import community.flock.personalassistant.application.port.outbound.ThreadStore
 import community.flock.personalassistant.application.service.ReplyService
@@ -21,6 +23,7 @@ import community.flock.personalassistant.domain.model.Subject
 import community.flock.personalassistant.domain.model.Thread
 import community.flock.personalassistant.domain.model.ThreadId
 import community.flock.personalassistant.domain.model.UserMessage
+import community.flock.personalassistant.domain.notebook.PagePrompt
 import io.kotest.core.spec.style.FunSpec
 import org.springframework.beans.factory.config.BeanDefinitionCustomizer
 import org.springframework.boot.builder.SpringApplicationBuilder
@@ -100,7 +103,7 @@ private enum class Search(val key: String, val label: String) {
     HYBRID("hybrid", "keyword+vector"),
 }
 
-private data class Settings(val search: Search, val limit: String?, val minScore: String?, val maxDistance: String?, val windowLimit: String?)
+private data class Settings(val search: Search, val limit: String?, val minScore: String?, val maxDistance: String?)
 
 /**
  * Stands in for the model. It holds the Context of the reply and throws, so the reply and its Extraction never run.
@@ -121,9 +124,15 @@ private class CapturingGateway : ModelGateway {
 
     override fun summarize(prompt: ThreadSummaryPrompt): String = throw UnsupportedOperationException()
 
+    override fun writePage(prompt: PagePrompt): String = throw UnsupportedOperationException()
+
     override fun embedStatements(statements: List<String>): List<FloatArray> = checkNotNull(embedder) { "keyword search only" }.embedStatements(statements)
 
     override fun embedQuery(query: String): FloatArray = checkNotNull(embedder) { "keyword search only" }.embedQuery(query)
+
+    override fun models(): ServedModels = throw UnsupportedOperationException()
+
+    override fun switchModel(name: String): ModelSwitch = throw UnsupportedOperationException()
 }
 
 /**
@@ -151,11 +160,9 @@ class RecallEvaluation : FunSpec() {
                 searches.flatMap { search ->
                     values("recall.limit").flatMap { limit ->
                         values("recall.min-score").flatMap { minScore ->
-                            values("recall.window-limit").flatMap { windowLimit ->
-                                // The keyword search has no distance, so a sweep over it runs once.
-                                val distances = if (search == Search.HYBRID) values("recall.max-distance") else listOf(null)
-                                distances.map { Settings(search, limit, minScore, it, windowLimit) }
-                            }
+                            // The keyword search has no distance, so a sweep over it runs once.
+                            val distances = if (search == Search.HYBRID) values("recall.max-distance") else listOf(null)
+                            distances.map { Settings(search, limit, minScore, it) }
                         }
                     }
                 }
@@ -169,7 +176,7 @@ class RecallEvaluation : FunSpec() {
         }
     }
 
-    private data class Run(val search: Search, val limit: String, val minScore: String, val maxDistance: String, val windowLimit: String, val outcomes: List<Outcome>)
+    private data class Run(val search: Search, val limit: String, val minScore: String, val maxDistance: String, val outcomes: List<Outcome>)
 
     /** Null when the search uses vectors and the embedding model does not answer. */
     private fun run(settings: Settings, background: List<SeededFact>, cases: List<RecallCase>): Run? {
@@ -180,7 +187,6 @@ class RecallEvaluation : FunSpec() {
                 settings.limit?.let { "--context.recall.limit=$it" },
                 settings.minScore?.let { "--context.recall.min-score=$it" },
                 settings.maxDistance?.let { "--context.recall.max-distance=$it" },
-                settings.windowLimit?.let { "--context.recall.window-limit=$it" },
             )
         return SpringApplicationBuilder(Application::class.java)
             .initializers(
@@ -208,7 +214,6 @@ class RecallEvaluation : FunSpec() {
                     environment.getProperty("context.recall.limit").orEmpty(),
                     environment.getProperty("context.recall.min-score").orEmpty(),
                     if (settings.search == Search.HYBRID) environment.getProperty("context.recall.max-distance").orEmpty() else "-",
-                    environment.getProperty("context.recall.window-limit").orEmpty(),
                     outcomes,
                 )
             }
@@ -268,7 +273,7 @@ class RecallEvaluation : FunSpec() {
         } catch (_: CapturingGateway.Captured) {
         }
 
-        val (shownStatements, recalledStatements) = shownAndRecalled(checkNotNull(gateway.context).system)
+        val (shownStatements, recalledStatements) = shownAndRecalled(checkNotNull(gateway.context))
         val shown = shownStatements.map { keyOf[it] ?: "?$it" }
         val recalled = recalledStatements.map { keyOf[it] ?: "?$it" }
         val ranks = case.expected.associateWith { key -> recalled.indexOf(key).takeIf { it >= 0 }?.plus(1) }
@@ -297,20 +302,22 @@ class RecallEvaluation : FunSpec() {
     /**
      * The Statements shown in part 2 (Backstory) and those recalled into part 4, each in order. A Backstory Fact is in
      * every prompt, so it reaches the reply without Recall (ADR 0019). Each line is "date · provenance · statement".
+     * Part 4 is a block of the first current Message, not the system text (ADR 0012 amendment PER-74).
      */
-    private fun shownAndRecalled(system: String): Pair<List<String>, List<String>> {
-        fun statements(header: String, lines: (String) -> List<String>): List<String> {
-            val start = system.indexOf(header).takeIf { it >= 0 } ?: return emptyList()
-            return lines(system.substring(start + header.length)).map { it.split(" · ", limit = 3)[2] }
+    private fun shownAndRecalled(context: Context): Pair<List<String>, List<String>> {
+        fun statements(text: String, header: String): List<String> {
+            val start = text.indexOf(header).takeIf { it >= 0 } ?: return emptyList()
+            return text.substring(start + header.length).substringBefore("\n\n").lines().map { it.split(" · ", limit = 3)[2] }
         }
-        val shown = statements("What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:\n") { it.substringBefore("\n\n").lines() }
-        // Part 4 is the last part of the system text.
-        val recalled = statements("Facts the user stated earlier, one per line (date · provenance · statement):\n") { it.lines() }
+        val shown = statements(context.system, "What the user has told you about their life, one per line (date · provenance · statement). Let it shape your replies; do not recite it:\n")
+        val recalledHeader = "Facts the user stated earlier, one per line (date · provenance · statement):\n"
+        val recalledText = context.messages.map { it.text }.firstOrNull { it.contains(recalledHeader) }.orEmpty()
+        val recalled = statements(recalledText, recalledHeader)
         return shown to recalled
     }
 
     private fun Run.label() =
-        "${search.label}, limit $limit, min-score $minScore, window-limit $windowLimit" + if (search == Search.HYBRID) ", max-distance $maxDistance" else ""
+        "${search.label}, limit $limit, min-score $minScore" + if (search == Search.HYBRID) ", max-distance $maxDistance" else ""
 
     private fun render(runs: List<Run>) =
         buildString {
@@ -357,14 +364,14 @@ class RecallEvaluation : FunSpec() {
                     "Abstention, that is everything in part 4. The max is over the same cases as the mean; a mean hides one bad\n" +
                     "case, a max cannot.\n" +
                     "Compare rows with the same cases: when recall-cases.json changes, the totals change with it.\n\n" +
-                    "| Date | Commit | Search | Limit | Min score | Max distance | Window limit | ${RecallKind.entries.joinToString(" | ") { it.label }} | Total |\n" +
-                    "|---|---|---|---|---|---|---|${RecallKind.entries.joinToString("") { "---|" }}---|\n",
+                    "| Date | Commit | Search | Limit | Min score | Max distance | ${RecallKind.entries.joinToString(" | ") { it.label }} | Total |\n" +
+                    "|---|---|---|---|---|---|${RecallKind.entries.joinToString("") { "---|" }}---|\n",
             )
         }
         val date = LocalDate.now(ZoneOffset.UTC)
         runs.forEach { run ->
             history.appendText(
-                "| $date | ${commit()} | ${run.search.label} | ${run.limit} | ${run.minScore} | ${run.maxDistance} | ${run.windowLimit} | ${scores(run.outcomes).joinToString(" | ")} |\n",
+                "| $date | ${commit()} | ${run.search.label} | ${run.limit} | ${run.minScore} | ${run.maxDistance} | ${scores(run.outcomes).joinToString(" | ")} |\n",
             )
         }
         println("Appended to ${history.absolutePath}")

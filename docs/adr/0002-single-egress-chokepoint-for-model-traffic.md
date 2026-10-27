@@ -17,3 +17,9 @@ Each call to a model goes through one outbound port. This includes calls to the 
 - The claim "nothing leaves your machine" becomes a property we can test.
 - A future rule for Delegated Capability needs one place to be enforced. This port is that place.
 - In v0 only one adapter is behind the port, so the cost is small. If we add the port later, after many adapters exist, the work is much larger.
+
+## Amendment: Connector calls use the same port (ADR 0020)
+
+ADR 0020 widens this decision from model traffic to every call that leaves the machine. Connector calls go through the
+same port. The port also refuses a Connector call without an Approval, and writes a Disclosure for each call that
+leaves.
