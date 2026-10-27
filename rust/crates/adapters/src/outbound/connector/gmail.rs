@@ -1,0 +1,107 @@
+use std::time::Instant;
+
+use async_trait::async_trait;
+use pa_application::port::outbound::{Connector, ConnectorError};
+use pa_domain::connector::{ApprovalChoice, ConnectorTool, ToolKind};
+use serde_json::Value;
+
+use super::ConnectorProcess;
+
+const LOOKUP: [ApprovalChoice; 3] = [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Always];
+const OUTWARD_ACT: [ApprovalChoice; 2] = [ApprovalChoice::Once, ApprovalChoice::Session];
+
+/// Gmail (ADR 0022). The tool list is fixed here and not read from the process: the process cannot offer the model a
+/// tool this adapter does not name. Three tools are Lookups. Applying and removing labels is the one Outward Act, and
+/// it does not offer Always (ADR 0020).
+pub struct GmailConnector {
+    process: ConnectorProcess,
+}
+
+impl GmailConnector {
+    pub fn new(process: ConnectorProcess) -> Self {
+        Self { process }
+    }
+
+    pub async fn stop(&self) {
+        self.process.stop().await;
+    }
+}
+
+fn tool(
+    name: &str,
+    description: &str,
+    schema: &str,
+    kind: ToolKind,
+    choices: &[ApprovalChoice],
+) -> ConnectorTool {
+    ConnectorTool {
+        name: name.into(),
+        description: description.into(),
+        parameters_schema: schema.into(),
+        kind,
+        choices: choices.to_vec(),
+    }
+}
+
+#[async_trait]
+impl Connector for GmailConnector {
+    fn name(&self) -> &str {
+        "gmail"
+    }
+
+    fn tools(&self) -> Vec<ConnectorTool> {
+        vec![
+            tool(
+                "search_messages",
+                "Search the user's Gmail with Gmail search syntax. Returns id, from, subject, date and snippet per hit.",
+                r#"{"type":"object","properties":{"query":{"type":"string","description":"Gmail search query, for example: from:anna newer_than:7d"},"max_results":{"type":"integer","description":"Number of hits, 1 to 25. Default 10."}},"required":["query"]}"#,
+                ToolKind::Lookup,
+                &LOOKUP,
+            ),
+            tool(
+                "get_message",
+                "Read one Gmail message by id. Returns its headers and plain-text body.",
+                r#"{"type":"object","properties":{"id":{"type":"string","description":"Message id from search_messages"}},"required":["id"]}"#,
+                ToolKind::Lookup,
+                &LOOKUP,
+            ),
+            tool(
+                "list_labels",
+                "List the user's Gmail labels. Returns id, name and type (system or user) per label.",
+                r#"{"type":"object","properties":{}}"#,
+                ToolKind::Lookup,
+                &LOOKUP,
+            ),
+            tool(
+                "modify_labels",
+                "Apply and remove existing Gmail labels on one message, by label name. User labels, STARRED, IMPORTANT and UNREAD are allowed. Cannot create labels, archive or delete.",
+                r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"},"add":{"type":"array","items":{"type":"string"},"description":"Names of labels to apply, at most 5"},"remove":{"type":"array","items":{"type":"string"},"description":"Names of labels to remove, at most 5"}},"required":["message_id"]}"#,
+                ToolKind::OutwardAct,
+                &OUTWARD_ACT,
+            ),
+        ]
+    }
+
+    async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError> {
+        let started = Instant::now();
+        let text = if arguments.trim().is_empty() { "{}" } else { arguments };
+        let parsed: Value = serde_json::from_str(text)
+            .ok()
+            .filter(Value::is_object)
+            .ok_or_else(|| ConnectorError("The arguments are not a JSON object".into()))?;
+        let result = self.process.call_tool(tool, parsed).await;
+        let ok = matches!(&result, Ok(r) if !r.is_error);
+        tracing::debug!(
+            connector = "gmail",
+            tool,
+            ok,
+            ms = started.elapsed().as_millis() as u64,
+            "connector call"
+        );
+        let result = result?;
+        if result.is_error {
+            return Err(ConnectorError("The Connector reported an error".into()));
+        }
+        Ok(result.text)
+    }
+}

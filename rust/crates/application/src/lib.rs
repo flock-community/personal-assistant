@@ -1,0 +1,9 @@
+//! The application core: inbound ports (the use cases the adapters drive), outbound ports (what the core needs from
+//! storage, the model and the reply stream) and the services that implement the use cases over those ports.
+
+pub mod port;
+pub mod service;
+pub mod settings;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;

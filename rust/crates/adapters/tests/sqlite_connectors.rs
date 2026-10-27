@@ -1,0 +1,295 @@
+//! The SQLite stores of Approvals, Disclosures, Connector exchanges, Notebook pages and the Braindump flag, against
+//! a real database file.
+
+use chrono::{DateTime, Utc};
+use pa_adapters::outbound::persistence::SqliteStore;
+use pa_application::port::outbound::{
+    ApprovalStore, DisclosureStore, FactStore, PageSources, PendingEdit, SessionRepository, WrittenPage,
+};
+use pa_domain::connector::{
+    ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
+    ToolKind,
+};
+use pa_domain::model::{
+    ApprovalId, AssistantMessage, DisclosureId, Fact, FactId, Message, MessageId, Provenance, Session,
+    SessionId, Subject, UserMessage,
+};
+use tempfile::TempDir;
+
+fn at(text: &str) -> DateTime<Utc> {
+    text.parse().unwrap()
+}
+
+struct Db {
+    _dir: TempDir,
+    path: std::path::PathBuf,
+    store: SqliteStore,
+}
+
+fn db() -> Db {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("assistant.db");
+    let store = SqliteStore::open(&path).unwrap();
+    Db { _dir: dir, path, store }
+}
+
+fn session(db: &Db) -> SessionId {
+    db.store.open(&Session::new(SessionId::mint(), at("2026-09-25T06:00:00Z"), None)).unwrap()
+}
+
+fn exchange(name: &str, arguments: &str, result: &str) -> ToolExchange {
+    ToolExchange {
+        call: ToolCall { id: "call_1".into(), name: name.into(), arguments: arguments.into() },
+        result: result.into(),
+        connector_content: true,
+    }
+}
+
+fn request(session_id: &SessionId, tool: &str, arguments: &str) -> PendingApproval {
+    PendingApproval {
+        id: ApprovalId::mint(),
+        session_id: session_id.clone(),
+        connector: "stub".into(),
+        tool: tool.into(),
+        kind: ToolKind::Lookup,
+        offered: vec![ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Deny],
+        call: ToolCall { id: "call_9".into(), name: format!("stub_{tool}"), arguments: arguments.into() },
+        arguments_hash: "hash".into(),
+        answers: vec![MessageId::mint()],
+        reply_id: MessageId::mint(),
+        exchanges: vec![exchange("stub_search", r#"{"query":"one"}"#, "mail one")],
+        requested_at: at("2026-09-25T06:00:01.123456Z"),
+        status: ApprovalStatus::Pending,
+        choice: None,
+        reason: None,
+        result: None,
+        resumed: false,
+        progress: None,
+    }
+}
+
+#[test]
+fn a_request_round_trips_and_only_the_first_answer_counts() {
+    let db = db();
+    let id = session(&db);
+    let pending = request(&id, "search", r#"{"query":"visa"}"#);
+    ApprovalStore::save(&db.store, &pending).unwrap();
+
+    assert_eq!(ApprovalStore::find(&db.store, pending.id).unwrap(), Some(pending.clone()));
+    assert_eq!(db.store.pending().unwrap(), std::slice::from_ref(&pending));
+    assert!(
+        db.store.answer(pending.id, ApprovalChoice::Deny, Some("no"), at("2026-09-25T07:00:00Z")).unwrap()
+    );
+    assert!(!db.store.answer(pending.id, ApprovalChoice::Once, None, at("2026-09-25T07:00:00Z")).unwrap());
+
+    let answered = ApprovalStore::find(&db.store, pending.id).unwrap().unwrap();
+    assert_eq!(
+        (answered.status, answered.choice, answered.reason.as_deref()),
+        (ApprovalStatus::Denied, Some(ApprovalChoice::Deny), Some("no"))
+    );
+    assert!(db.store.pending().unwrap().is_empty());
+    assert_eq!(db.store.answered_not_resumed().unwrap().len(), 1);
+    db.store.mark_resumed(pending.id).unwrap();
+    let resumed = ApprovalStore::find(&db.store, pending.id).unwrap().unwrap();
+    assert!(resumed.resumed && resumed.exchanges.is_empty());
+    assert!(db.store.answered_not_resumed().unwrap().is_empty());
+}
+
+#[test]
+fn a_withdrawn_request_keeps_nothing_of_its_turn_and_is_told_once() {
+    let db = db();
+    let id = session(&db);
+    let pending = request(&id, "search", "{}");
+    ApprovalStore::save(&db.store, &pending).unwrap();
+    db.store.record_progress(pending.id, &[exchange("stub_search", "{}", "x")]).unwrap();
+
+    assert_eq!(db.store.withdraw_pending(&id).unwrap().len(), 1);
+    let withdrawn = db.store.withdrawn_not_told(&id).unwrap();
+    assert_eq!(withdrawn.len(), 1);
+    assert_eq!(withdrawn[0].status, ApprovalStatus::Withdrawn);
+    assert!(withdrawn[0].exchanges.is_empty() && withdrawn[0].progress.is_none());
+    db.store.mark_told(&[pending.id]).unwrap();
+    assert!(db.store.withdrawn_not_told(&id).unwrap().is_empty());
+}
+
+#[test]
+fn erase_content_blanks_the_call_wherever_a_request_of_the_session_holds_it() {
+    let db = db();
+    let id = session(&db);
+    let own = request(&id, "search", r#"{"query":"one"}"#);
+    let other = request(&id, "label", r#"{"mail":"9"}"#);
+    ApprovalStore::save(&db.store, &own).unwrap();
+    ApprovalStore::save(&db.store, &other).unwrap();
+    db.store.record_result(own.id, "mail one").unwrap();
+
+    db.store.erase_content(&id, "stub", "search", r#"{"query":"one"}"#).unwrap();
+
+    let own = ApprovalStore::find(&db.store, own.id).unwrap().unwrap();
+    assert_eq!(own.result, None);
+    let other = ApprovalStore::find(&db.store, other.id).unwrap().unwrap();
+    assert_eq!(other.exchanges[0].result, "");
+    assert_eq!(other.exchanges[0].call.arguments, "{}");
+    assert!(!other.exchanges[0].connector_content);
+    assert_eq!(other.call.arguments, r#"{"mail":"9"}"#);
+}
+
+#[test]
+fn standing_approvals_are_unique_by_scope_and_a_session_approval_ends_with_its_session() {
+    let db = db();
+    let id = session(&db);
+    let grant = |session_id: Option<SessionId>| StandingApproval {
+        id: ApprovalId::mint(),
+        connector: "stub".into(),
+        tool: "search".into(),
+        session_id,
+        granted_at: at("2026-09-25T06:00:00Z"),
+    };
+    let first = db.store.grant(&grant(Some(id.clone()))).unwrap();
+    assert_eq!(db.store.grant(&grant(Some(id.clone()))).unwrap(), first);
+    assert_eq!(db.store.standing("stub", "search", &id).unwrap(), Some(first));
+    assert!(db.store.standing_always().unwrap().is_empty());
+
+    db.store.end_session_approvals(&id).unwrap();
+    assert_eq!(db.store.standing("stub", "search", &id).unwrap(), None);
+
+    let always = db.store.grant(&grant(None)).unwrap();
+    assert_eq!(db.store.standing("stub", "search", &id).unwrap(), Some(always.clone()));
+    assert_eq!(db.store.standing_always().unwrap(), std::slice::from_ref(&always));
+    assert_eq!(db.store.revoke_always(always.id).unwrap(), Some(always.clone()));
+    assert_eq!(db.store.revoke_always(always.id).unwrap(), None);
+}
+
+#[test]
+fn disclosures_list_newest_first_name_their_approval_and_can_be_erased() {
+    let db = db();
+    let id = session(&db);
+    let disclosure = |arguments: &str| Disclosure {
+        id: DisclosureId::mint(),
+        session_id: id.clone(),
+        reply_id: MessageId::mint(),
+        connector: "stub".into(),
+        tool: "search".into(),
+        arguments: arguments.into(),
+        approval_id: ApprovalId::mint(),
+        choice: ApprovalChoice::Once,
+        disclosed_at: at("2026-09-25T06:00:00Z"),
+    };
+    let (first, second) = (disclosure("1"), disclosure("2"));
+    DisclosureStore::save(&db.store, &first).unwrap();
+    DisclosureStore::save(&db.store, &second).unwrap();
+
+    assert_eq!(DisclosureStore::all(&db.store).unwrap(), [second.clone(), first.clone()]);
+    assert!(db.store.exists_for(first.approval_id).unwrap());
+    assert_eq!(DisclosureStore::delete(&db.store, first.id).unwrap(), Some(first.clone()));
+    assert_eq!(DisclosureStore::delete(&db.store, first.id).unwrap(), None);
+    assert!(!db.store.exists_for(first.approval_id).unwrap());
+}
+
+#[test]
+fn a_reply_is_stored_with_its_exchanges_in_order_and_erasing_a_disclosure_blanks_the_one_it_names() {
+    let db = db();
+    let id = session(&db);
+    let reply = AssistantMessage {
+        id: MessageId::mint(),
+        authored_at: at("2026-09-25T06:01:00Z"),
+        text: "Found it.".into(),
+        answers: vec![],
+        recalled: vec![],
+    };
+    let first = exchange("stub_search", r#"{"query":"one"}"#, "mail one");
+    let second = exchange("stub_search", r#"{"query":"two"}"#, "mail two");
+    db.store.append_reply(&id, &reply, &[first.clone(), second.clone()]).unwrap();
+
+    let stored = db.store.exchanges(&id).unwrap();
+    let exchanges: Vec<&ToolExchange> = stored[&reply.id].iter().map(|e| &e.exchange).collect();
+    assert_eq!(exchanges, [&first, &second]);
+
+    db.store.erase_exchange_content(reply.id, "stub_search", r#"{"query":"one"}"#).unwrap();
+
+    let stored = db.store.exchanges(&id).unwrap();
+    let blanked = &stored[&reply.id][0].exchange;
+    assert_eq!(
+        (blanked.call.arguments.as_str(), blanked.result.as_str(), blanked.connector_content),
+        ("{}", "", false)
+    );
+    assert_eq!(stored[&reply.id][1].exchange, second);
+    assert_eq!(SessionRepository::find(&db.store, &id).unwrap().unwrap().messages.len(), 1);
+}
+
+#[test]
+fn a_user_message_keeps_its_braindump_flag() {
+    let db = db();
+    let id = session(&db);
+    let message = UserMessage {
+        braindump: true,
+        ..UserMessage::new(MessageId::mint(), at("2026-09-25T06:00:00Z"), "groceries")
+    };
+    db.store.append(&id, &[Message::User(message.clone())]).unwrap();
+
+    assert_eq!(SessionRepository::find(&db.store, &id).unwrap().unwrap().messages, [Message::User(message)]);
+}
+
+fn saved_fact(db: &Db) -> FactId {
+    let fact = Fact {
+        id: FactId::mint(),
+        statement: "I work at Acme.".into(),
+        subject: Subject::User,
+        provenance: Provenance::Asserted,
+        valid_from: at("2026-09-25T06:00:00Z"),
+        valid_to: None,
+        thread_id: None,
+        message_id: MessageId::mint(),
+        embedding: None,
+        part: None,
+    };
+    FactStore::save(&db.store, &fact).unwrap();
+    fact.id
+}
+
+#[test]
+fn a_page_round_trips_with_its_sources_and_release_marks_it_to_be_written_from_its_sources_alone() {
+    let db = db();
+    let (kept, released) = (saved_fact(&db), saved_fact(&db));
+    let page = WrittenPage {
+        path: "Threads/Work.md".into(),
+        title: "Work".into(),
+        content: "---\nowned-by: personal-assistant\n---\n# Work\n".into(),
+        source_hash: Some("abc".into()),
+        sources: vec![kept, released],
+        from_sources_only: false,
+        pending_edit: Some(PendingEdit { session_id: SessionId("s".into()), message_id: MessageId::mint() }),
+    };
+    PageSources::save(&db.store, &page).unwrap();
+
+    let mut stored = PageSources::all(&db.store).unwrap();
+    stored[0].sources.sort();
+    let mut expected = page.clone();
+    expected.sources.sort();
+    assert_eq!(stored, [expected]);
+    assert_eq!(db.store.citing(released).unwrap(), ["Threads/Work.md"]);
+    assert!(FactStore::erase(&db.store, released).is_err(), "a page that cites the Fact refuses its Erase");
+
+    assert_eq!(db.store.release(&[released]).unwrap(), ["Threads/Work.md"]);
+
+    let after = PageSources::all(&db.store).unwrap().remove(0);
+    assert_eq!((after.source_hash, after.from_sources_only, after.sources), (None, true, vec![kept]));
+    FactStore::erase(&db.store, released).unwrap();
+    PageSources::delete(&db.store, "Threads/Work.md").unwrap();
+    assert!(PageSources::all(&db.store).unwrap().is_empty());
+    let _ = &db.path;
+}
+
+#[test]
+fn a_page_cannot_cite_a_fact_that_does_not_exist() {
+    let db = db();
+    let page = WrittenPage {
+        path: "About you.md".into(),
+        title: "About you".into(),
+        content: String::new(),
+        source_hash: None,
+        sources: vec![FactId::mint()],
+        from_sources_only: false,
+        pending_edit: None,
+    };
+    assert!(PageSources::save(&db.store, &page).is_err());
+}

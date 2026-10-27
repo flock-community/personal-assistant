@@ -1,0 +1,107 @@
+mod approvals;
+mod backfill;
+mod consolidation;
+mod erase;
+mod models;
+mod notebook;
+pub mod outbound;
+mod reply;
+mod sessions;
+
+pub use approvals::ApprovalService;
+pub use backfill::EmbeddingBackfill;
+pub use consolidation::ConsolidationService;
+pub use erase::EraseService;
+pub use models::ModelService;
+pub use notebook::NotebookService;
+pub use outbound::OutboundPort;
+pub use reply::ReplyService;
+pub use sessions::SessionService;
+
+use std::sync::Arc;
+
+use crate::port::outbound::{
+    ApprovalStore, Calendar, Clock, Connector, DisclosureStore, FactStore, ModelGateway, NotebookFolder,
+    PageSources, ReplyStreams, SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore,
+    Transactions,
+};
+
+/// The outbound ports the services share, as the composition root wires them.
+#[derive(Clone)]
+pub struct Ports {
+    pub sessions: Arc<dyn SessionRepository>,
+    pub session_states: Arc<dyn SessionStateStore>,
+    pub facts: Arc<dyn FactStore>,
+    pub threads: Arc<dyn ThreadStore>,
+    pub summaries: Arc<dyn ThreadSummaryStore>,
+    pub transactions: Arc<dyn Transactions>,
+    pub approvals: Arc<dyn ApprovalStore>,
+    pub disclosures: Arc<dyn DisclosureStore>,
+    pub pages: Arc<dyn PageSources>,
+    pub model: Arc<dyn ModelGateway>,
+    pub streams: Arc<dyn ReplyStreams>,
+    pub clock: Arc<dyn Clock>,
+    pub calendar: Arc<dyn Calendar>,
+    /// The Connectors the user connected. Empty: the model is offered no tools.
+    pub connectors: Vec<Arc<dyn Connector>>,
+    /// None turns the Notebook off.
+    pub notebook: Option<Arc<dyn NotebookFolder>>,
+}
+
+/// A failure as a log line may show it. The ports' errors carry an operation, a status or a cause by contract, never
+/// model output or stored text (threat model, logging requirement 1).
+pub(crate) fn kind(error: &impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+/// The services wired over one set of ports.
+pub struct Services {
+    pub replies: Arc<ReplyService>,
+    pub sessions: Arc<SessionService>,
+    pub consolidation: ConsolidationService,
+    pub erase: Arc<EraseService>,
+    pub backfill: EmbeddingBackfill,
+    pub approvals: Arc<ApprovalService>,
+    pub notebook: Arc<NotebookService>,
+    pub models: Arc<ModelService>,
+}
+
+impl Services {
+    pub fn new(
+        ports: Ports,
+        settings: crate::settings::Settings,
+        tokens: Arc<dyn pa_domain::context::TokenCounter>,
+    ) -> Result<Self, outbound::ConnectorSetupError> {
+        let outbound = Arc::new(OutboundPort::new(
+            &ports.connectors,
+            ports.approvals.clone(),
+            ports.disclosures.clone(),
+            ports.clock.clone(),
+        )?);
+        let consolidation = ConsolidationService::new(ports.clone());
+        let replies =
+            Arc::new(ReplyService::new(ports.clone(), settings, tokens, consolidation.clone(), outbound));
+        let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone()));
+        let on_facts_changed = Arc::downgrade(&notebook);
+        replies.on_facts_changed(Arc::new(move || {
+            if let Some(notebook) = on_facts_changed.upgrade() {
+                notebook.update_in_background();
+            }
+        }));
+        Ok(Self {
+            sessions: Arc::new(SessionService::new(
+                ports.clone(),
+                replies.clone(),
+                consolidation.clone(),
+                notebook.clone(),
+            )),
+            erase: Arc::new(EraseService::new(ports.clone(), consolidation.clone(), notebook.clone())),
+            approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
+            models: Arc::new(ModelService::new(ports.model.clone())),
+            backfill: EmbeddingBackfill::new(ports),
+            replies,
+            consolidation,
+            notebook,
+        })
+    }
+}
