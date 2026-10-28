@@ -21,20 +21,19 @@ import { PrivacyView } from "./PrivacyView";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
+import { BootSequence } from "./BootSequence";
 import { Header, type BackendStatus } from "./Header";
 import { Markdown } from "./Markdown";
-import { Vine } from "./Mykonos";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
+import { deriveReactorState } from "./reactor";
 import { sessionLabel, sessionList } from "./sessions";
-import { loadTheme, saveTheme, themeFamily, type Theme } from "./theme";
+import { Telemetry } from "./Telemetry";
+import { loadTheme, saveTheme, type Theme } from "./theme";
 import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
 import { Meters } from "./Meters";
 import { applyReplyUpdate, onReconnect, showsDraft, type Draft } from "./streaming";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
-import { useReplyChoreography } from "./useReplyChoreography";
-import { CELL } from "./CatSprites";
-import { LAND_OVERHANG, RING } from "./ReplyStage";
 
 const POLL_INTERVAL_MS = 3000;
 // A request waits for the user, not for the backend: the poll then runs every 18 s.
@@ -42,49 +41,7 @@ const APPROVAL_POLL_EVERY = 6;
 // The title arrives with the first Extraction, after the reply that stops the poll.
 const SESSION_LIST_INTERVAL_MS = 15_000;
 
-type CatSource = "reply" | "header";
-
 type DevWindow = Window & { __seedLongSession?: () => void };
-
-/**
- * The medallion the reply choreography's cat jumps out of: the last reply's
- * if at least its centre is inside the transcript's visible area, otherwise
- * the header's.
- */
-function departureMedallion(transcript: HTMLElement): { kind: CatSource; element: Element | null } {
-  const replies = transcript.querySelectorAll("[data-cat-medallion]");
-  const last = replies[replies.length - 1];
-  if (last) {
-    const box = transcript.getBoundingClientRect();
-    const icon = last.getBoundingClientRect();
-    const middle = icon.top + icon.height / 2;
-    if (middle > box.top && middle < box.bottom) return { kind: "reply", element: last };
-  }
-  return { kind: "header", element: document.querySelector("header [data-cat-medallion]") };
-}
-
-/** Where the cat falls from and lands, decided once per departure. */
-interface CatPlacement {
-  ring: { left: number; top: number };
-  cellLeft: number;
-  land: { x: number; y: number };
-}
-
-function placeCat(strip: DOMRect, medallion: DOMRect | undefined): CatPlacement {
-  // With no medallion to leave, the cat drops in from above the strip.
-  const ring = medallion ?? { left: strip.left, top: strip.top - 160 };
-  // The landing spot: straight below the ring (the cat drops, it is not
-  // thrown), on the strip's floor. The strip carries on from there.
-  const ringX = ring.left + RING / 2 - strip.left - CELL.width / 2;
-  const cellLeft = Math.min(Math.max(ringX, -LAND_OVERHANG), strip.width - CELL.width);
-  const landX = strip.left + cellLeft + CELL.width / 2;
-  const landY = strip.bottom - CELL.height / 2;
-  return {
-    ring: { left: ring.left, top: ring.top },
-    cellLeft,
-    land: { x: landX - (ring.left + RING / 2), y: landY - (ring.top + RING / 2) },
-  };
-}
 
 /** Replaceable (ADR 0009): the surface over the capture buffer. */
 export function App() {
@@ -113,6 +70,7 @@ export function App() {
   const [bufferFull, setBufferFull] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string | undefined>(undefined);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -136,7 +94,6 @@ export function App() {
     saveTheme(theme);
   }, [theme]);
 
-  const family = themeFamily(theme);
   // While a request waits for the user, the assistant is not replying: the turn is held on the answer.
   const awaitingApproval = approvals.some((card) => !card.outcome && card.request.sessionId === streamedSession);
   approvalWaiting.current = awaitingApproval;
@@ -147,50 +104,14 @@ export function App() {
     if (storedReplies > 0) void refreshDisclosures();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storedReplies, streamedSession]);
-  // The reply indicator is the cat leaving its medallion for the windmill
-  // (choreography.ts). Replies it has not carried home yet are not rendered.
-  const { phase, visible } = useReplyChoreography({
-    active: replyInProgress(messages, backend) && !awaitingApproval,
-    messages,
-    enabled: family === "mykonos",
-  });
+  const replyActive = replyInProgress(messages, backend) && !awaitingApproval;
+  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined;
 
-  // Re-pins on the stage's mount and collapse as well as on new items.
+  // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
-  }, [visible, phase, theme, draft?.text, approvals]);
-
-  // Which medallion the cat leaves: the last reply's, when it is on screen,
-  // otherwise the header's (a long reply has scrolled it away, or there is
-  // no reply yet). Decided once per departure, after the pin above so it
-  // sees the final scroll, and before paint so the fall starts in place.
-  // The open Notebook or Audit unmounts the strip: then the decision waits until the
-  // strip is back, and a strip remounted mid-trip gets the same placement.
-  const [catSource, setCatSource] = useState<CatSource>("reply");
-  const placement = useRef<CatPlacement | undefined>(undefined);
-  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined;
-  useLayoutEffect(() => {
-    if (phase === "home") {
-      placement.current = undefined;
-      return;
-    }
-    const stage = document.querySelector<HTMLElement>("[data-reply-stage]");
-    const drop = document.querySelector<HTMLElement>("[data-cat-drop]");
-    const transcript = transcriptRef.current;
-    if (!stage || !drop || !transcript) return;
-    if (!placement.current) {
-      const source = departureMedallion(transcript);
-      setCatSource(source.kind);
-      placement.current = placeCat(stage.getBoundingClientRect(), source.element?.getBoundingClientRect());
-    }
-    const { ring, cellLeft, land } = placement.current;
-    drop.style.left = `${ring.left}px`;
-    drop.style.top = `${ring.top}px`;
-    stage.style.setProperty("--x-land", `${cellLeft}px`);
-    drop.style.setProperty("--land-x", `${land.x}px`);
-    drop.style.setProperty("--land-y", `${land.y}px`);
-  }, [phase, pageOpen]);
+  }, [messages, replyActive, theme, draft?.text, approvals]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;
@@ -490,8 +411,8 @@ export function App() {
     }
 
     // Sending brings the transcript back to the bottom, even from far up,
-    // so the new utterance and the reply choreography under it are in view.
-    // The pin itself is the layout effect on `visible`, which now follows.
+    // so the new utterance and the reply indicator under it are in view.
+    // The pin itself is the layout effect on `messages`, which now follows.
     followTranscript.current = true;
 
     // The honesty condition on Send: PENDING appears on the utterance as
@@ -665,11 +586,18 @@ export function App() {
   const sentByReply = disclosuresByReply(disclosures);
   const askedElsewhere = waitingElsewhere(approvals, streamedSession);
   const byId = new Map(messages.map((message) => [message.messageId, message]));
-  // While the cat is out on the strip it is missing from the last reply's
-  // medallion, which is where it jumped out. It lands in the new reply's.
-  const lastReply = [...visible].reverse().find((message) => message.role === "assistant");
-  const catAway = phase !== "home";
-  const departedReplyId = catAway && catSource === "reply" ? lastReply?.messageId : undefined;
+  const lastReply = [...messages].reverse().find((message) => message.role === "assistant");
+  const streaming = showsDraft(draft, messages) && !draft.done;
+  const reactor = deriveReactorState({
+    unreachable: backend.kind === "unreachable",
+    awaitingApproval,
+    streaming,
+    replying: replyActive,
+    composerHasText,
+    posture,
+  });
+  const flow = draft?.text.length ?? 0;
+  const sessionDisclosures = disclosures.filter((disclosure) => disclosure.sessionId === streamedSession).reverse();
 
   /*
    * The dock (notices and composer) moves between mid-height and the bottom
@@ -720,158 +648,166 @@ export function App() {
     />
   );
 
+  function closeDrawers() {
+    setSessionsOpen(false);
+    setTelemetryOpen(false);
+  }
+
+  useEffect(() => {
+    if (!sessionsOpen && !telemetryOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeDrawers();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sessionsOpen, telemetryOpen]);
+
+  const telemetry = (className: string) => (
+    <Telemetry
+      reactor={reactor}
+      flow={flow}
+      showCore={!isColdOpen}
+      posture={posture}
+      backend={backend}
+      models={models}
+      sessionId={streamedSession}
+      persistence={persistence}
+      pendingCount={pendingCount}
+      stats={stats}
+      facts={lastReply?.recalled ?? []}
+      disclosures={sessionDisclosures}
+      className={className}
+    />
+  );
+
   return (
-    <div className="app flex flex-col bg-page text-ink">
+    <div className="app flex flex-col text-ink" data-reactor-state={reactor}>
+      <div aria-hidden="true" className="hud-backdrop" />
       <Header
-        family={family}
         title={sessionTitle}
-        posture={posture}
-        showCat={!isColdOpen && family === "mykonos"}
-        catAway={catAway && catSource === "header"}
+        showReactor={!isColdOpen}
+        reactor={reactor}
+        flow={flow}
+        tokensPerSecond={stats?.tokensPerSecond ?? 0}
         backend={backend}
         pendingCount={pendingCount}
         theme={theme}
         onThemeChange={setTheme}
         sessionsOpen={sessionsOpen}
-        onToggleSessions={() => setSessionsOpen((open) => !open)}
+        onToggleSessions={() => {
+          setTelemetryOpen(false);
+          setSessionsOpen((open) => !open);
+        }}
+        telemetryOpen={telemetryOpen}
+        onToggleTelemetry={() => {
+          setSessionsOpen(false);
+          setTelemetryOpen((open) => !open);
+        }}
       />
-      <div className={`relative flex min-h-0 ${composerCentred ? "flex-auto" : "flex-1"}`}>
-        {sessionsPanel(`hidden w-64 flex-none md:flex ${family === "terminal" ? "border-r border-line" : ""}`)}
-        {family === "mykonos" &&
-          (isColdOpen ? (
-            /*
-              The cold open gets the comp's corner overhang instead of the
-              vine. DESIGN.md fences bougainvillea to the Send control and
-              "one overhang at the cold open", and a vine running the full
-              height would also cross the painted scene and cover the pot
-              at its right end.
-            */
-            <img
-              src="/scene/overhang.png"
-              alt=""
-              aria-hidden="true"
-              // A third of this asset is opaque: its cast shadow was
-              // generated on a near-white ground, which reads as a pale
-              // rectangle over the plaster. Multiplying puts the shadow on
-              // the wall and the ground back to nothing, where keying the
-              // near-white out would take the shadow with it.
-              className="pointer-events-none absolute top-0 right-0 z-10 h-auto w-[40%] max-w-60 mix-blend-multiply"
-              width={597}
-              height={622}
-            />
-          ) : (
-            <>
-              {/* Desktop: the vine grows up the border between the Sessions panel and the transcript. Phone: it hangs from the top right down to the composer. */}
-              <Vine className="absolute top-0 left-64 z-10 hidden h-full w-16 -translate-x-1/2 md:block" />
-              <Vine hanging className="absolute top-0 right-0 z-10 h-full w-12 md:hidden" />
-            </>
-          ))}
-        {sessionsOpen && sessionsPanel("absolute inset-0 z-20 md:hidden")}
-        <main
-          ref={transcriptRef}
-          onScroll={onTranscriptScroll}
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto"
-        >
-          {privacy !== undefined ? (
-            <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
-          ) : audit !== undefined ? (
-            <AuditView pages={audit} />
-          ) : notebook !== undefined ? (
-            <article aria-label="Notebook" className="mx-auto w-full max-w-[70ch] p-4">
-              <div className="leading-relaxed break-words text-ink">
-                <Markdown text={notebook} />
+      <div className="relative flex min-h-0 flex-1">
+        {sessionsPanel("hidden w-68 flex-none border-r md:flex")}
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <main
+            ref={transcriptRef}
+            onScroll={onTranscriptScroll}
+            className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
+          >
+            {privacy !== undefined ? (
+              <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
+            ) : audit !== undefined ? (
+              <AuditView pages={audit} />
+            ) : notebook !== undefined ? (
+              <article aria-label="Notebook" className="page hud-frame">
+                <p aria-hidden="true" className="hud-label page-kicker">
+                  Notebook <span className="text-accent">//</span> vault projection
+                </p>
+                <div className="prose-hud leading-relaxed break-words text-ink">
+                  <Markdown text={notebook} />
+                </div>
+              </article>
+            ) : isColdOpen ? (
+              <ColdOpen reactor={reactor} backend={backend} persistence={persistence} pendingCount={pendingCount} />
+            ) : (
+              <div className="transcript mx-auto flex w-full max-w-[76ch] flex-col gap-5 px-4 py-5">
+                {messages.map((message) =>
+                  message.role === "assistant" ? (
+                    <Reply
+                      key={message.messageId}
+                      message={message}
+                      answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
+                      disclosures={sentByReply.get(message.messageId)}
+                    />
+                  ) : (
+                    <Utterance key={message.messageId} message={message} />
+                  ),
+                )}
+                {approvals
+                  .filter((card) => card.request.sessionId === streamedSession)
+                  .map((card) => (
+                    <ApprovalCard
+                      key={card.request.approvalId}
+                      card={card}
+                      onAnswer={(choice, reason) => onAnswerApproval(card.request.approvalId, choice, reason)}
+                    />
+                  ))}
+                <ReplyIndicator active={replyActive} streaming={streaming} />
+                {showsDraft(draft, messages) && <DraftReply draft={draft} />}
               </div>
-            </article>
-          ) : isColdOpen ? (
-            <ColdOpen family={family} posture={posture} backend={backend} persistence={persistence} pendingCount={pendingCount} />
-          ) : (
-            <div
-              className={`mx-auto flex w-full max-w-[70ch] flex-col p-4 ${
-                family === "terminal" ? "gap-3" : "gap-5 pr-10 md:pr-4 md:pl-6"
-              }`}
-            >
-              {visible.map((message) =>
-                message.role === "assistant" ? (
-                  <Reply
-                    key={message.messageId}
-                    family={family}
-                    message={message}
-                    posture={posture}
-                    answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
-                    departed={message.messageId === departedReplyId}
-                    disclosures={sentByReply.get(message.messageId)}
-                  />
-                ) : (
-                  <Utterance key={message.messageId} family={family} message={message} />
-                ),
+            )}
+          </main>
+          <div ref={dockRef} className="dock relative z-10 flex-none">
+            <div className="notices space-y-1 px-4 pb-1 empty:hidden">
+              {stats && !pageOpen && <Meters stats={stats} />}
+              {persistence !== "granted" && <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>}
+              {bufferFull && (
+                <p role="alert" className="notice-danger m-0">
+                  Buffer full. Nothing new is captured until the backend takes the pending captures.
+                </p>
               )}
-              {approvals
-                .filter((card) => card.request.sessionId === streamedSession)
-                .map((card) => (
-                  <ApprovalCard
-                    key={card.request.approvalId}
-                    family={family}
-                    card={card}
-                    onAnswer={(choice, reason) => onAnswerApproval(card.request.approvalId, choice, reason)}
-                  />
-                ))}
-              <ReplyIndicator family={family} active={replyInProgress(messages, backend) && !awaitingApproval} phase={phase} />
-              {showsDraft(draft, visible) && <DraftReply family={family} posture={posture} draft={draft} />}
+              {askedElsewhere[0] && (
+                <p className="notice-warn m-0">
+                  {askedElsewhere.length === 1 ? "A request is" : `${askedElsewhere.length} requests are`} waiting for your answer in another Session.{" "}
+                  <button
+                    type="button"
+                    onClick={() => void selectSession(askedElsewhere[0]!.request.sessionId)}
+                    className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-warn underline underline-offset-2"
+                  >
+                    Open that Session
+                  </button>
+                </p>
+              )}
+              {(backend.kind === "unreachable" || pendingCount > 0) && (
+                <p className="m-0">
+                  {backend.kind === "unreachable" && <span className="text-danger">Backend unreachable</span>}
+                  {backend.kind === "unreachable" && pendingCount > 0 && " · "}
+                  {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
+                </p>
+              )}
             </div>
-          )}
-        </main>
-      </div>
-      <div ref={dockRef} className="relative z-10 flex-none">
-        <div className={`space-y-1 pb-1 pl-4 text-sm text-muted empty:hidden ${family === "mykonos" ? "pr-32" : "pr-4"}`}>
-          {stats && !pageOpen && <Meters stats={stats} />}
-          {persistence !== "granted" && (
-            <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>
-          )}
-          {bufferFull && (
-            <p role="alert" className="m-0 font-semibold text-ink">
-              Buffer full. Nothing new is captured until the backend takes the pending captures.
-            </p>
-          )}
-          {askedElsewhere[0] && (
-            <p className="m-0 text-ink">
-              {askedElsewhere.length === 1 ? "A request is" : `${askedElsewhere.length} requests are`} waiting for your answer in another Session.{" "}
-              <button
-                type="button"
-                onClick={() => void selectSession(askedElsewhere[0]!.request.sessionId)}
-                className="cursor-pointer border-0 bg-transparent p-0 text-accent underline"
-              >
-                Open that Session
-              </button>
-            </p>
-          )}
-          {(backend.kind === "unreachable" || pendingCount > 0) && (
-            <p className="m-0">
-              {backend.kind === "unreachable" && "Backend unreachable"}
-              {backend.kind === "unreachable" && pendingCount > 0 && " · "}
-              {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
-            </p>
-          )}
+            {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
+            <div hidden={pageOpen}>
+              <Composer onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+            </div>
+          </div>
+          {/*
+            At the cold open this spacer holds the composer at mid-height, under
+            the cold-open content. When the content and the spacer do not both
+            fit (a short window, a phone keyboard), the spacer shrinks first and
+            the transcript only after it, so the composer stays on screen. The
+            first utterance collapses the spacer and the dock moves to the bottom
+            edge. The Composer is not remounted, so the field keeps its focus
+            and its text through the move.
+          */}
+          <div aria-hidden="true" className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"}`} />
         </div>
-        {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
-        <div hidden={pageOpen}>
-          <Composer family={family} onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
-        </div>
+        {telemetry("hidden w-76 flex-none border-l lg:flex")}
+        {(sessionsOpen || telemetryOpen) && (
+          <div aria-hidden="true" className={`drawer-scrim ${sessionsOpen ? "md:hidden" : "lg:hidden"}`} onClick={closeDrawers} />
+        )}
+        {sessionsOpen && sessionsPanel("drawer drawer-left flex md:hidden")}
+        {telemetryOpen && telemetry("drawer drawer-right flex lg:hidden")}
       </div>
-      {/*
-        At the cold open this spacer holds the composer at mid-height, under
-        the cold-open content. When the content and the spacer do not both
-        fit (a short window, a phone keyboard), the spacer shrinks first and
-        the transcript only after it, so the composer stays on screen. The
-        first utterance collapses the spacer and the dock moves to the bottom
-        edge. The Composer is not remounted, so the field keeps its focus
-        and its text through the move.
-      */}
-      <div
-        aria-hidden="true"
-        className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"} ${
-          family === "mykonos" ? "bg-crust" : ""
-        }`}
-      />
+      <BootSequence />
     </div>
   );
 }
