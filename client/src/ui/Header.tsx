@@ -2,7 +2,6 @@ import { CatMedallion } from "./Cat";
 import { Plate } from "./Plate";
 import type { Posture } from "./posture";
 import { ThemeControl } from "./ThemeControl";
-import { useVaultControl } from "../vault/VaultGate";
 import type { Theme, ThemeFamily } from "./theme";
 
 export type BackendStatus = { kind: "unknown" } | { kind: "unreachable" } | { kind: "reachable"; at: string };
@@ -48,16 +47,6 @@ function SessionsToggle({ open, onToggle }: { open: boolean; onToggle: () => voi
   );
 }
 
-function LockButton() {
-  const vault = useVaultControl();
-  if (!vault) return null;
-  return (
-    <button type="button" onClick={vault.lock} className="min-h-11 rounded-full px-2 text-sm text-muted hover:text-ink sm:px-3">
-      Lock
-    </button>
-  );
-}
-
 export function Header(props: HeaderProps) {
   return props.family === "terminal" ? <TabBar {...props} /> : <MykonosHeader {...props} />;
 }
@@ -93,7 +82,6 @@ function MykonosHeader({
         </Plate>
       )}
       <SessionsToggle open={sessionsOpen} onToggle={onToggleSessions} />
-      <LockButton />
       <ThemeControl theme={theme} onChange={onThemeChange} />
     </header>
   );
@@ -123,7 +111,6 @@ function TabBar({ title, backend, pendingCount, theme, onThemeChange, sessionsOp
         )}
       </div>
       <SessionsToggle open={sessionsOpen} onToggle={onToggleSessions} />
-      <LockButton />
       <ThemeControl theme={theme} onChange={onThemeChange} />
     </header>
   );

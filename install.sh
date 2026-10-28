@@ -31,24 +31,24 @@ die() {
 write_env() {
   {
     if [ "$(uname -s)" = Linux ]; then
-      echo "INFERENCE_ENGINE=llama-cpp"
+      echo "PA_ENGINE=llama-cpp"
       echo "COMPOSE_FILE=compose.yaml:compose.linux.yaml"
     else
-      echo "INFERENCE_ENGINE=omlx"
-      model=$(detect_model)
-      if [ -n "$model" ]; then echo "OMLX_MODEL=$model"; else echo "# OMLX_MODEL=  <- the model name your oMLX server serves"; fi
+      echo "PA_ENGINE=omlx"
+      model=$(chosen_model)
+      if [ -n "$model" ]; then echo "PA_MODEL=$model"; else echo "# PA_MODEL=  <- the chat model 'make serve' serves"; fi
+      echo "PA_EMBEDDING_MODEL=Qwen3-Embedding-0.6B-8bit"
     fi
     zone=$(timezone)
-    [ -n "$zone" ] && echo "PLACE_ZONE=$zone"
+    [ -n "$zone" ] && echo "PA_PLACE_ZONE=$zone"
     location=$(ask "Where are you based, as a city? (the assistant is told this) ")
-    if [ -n "$location" ]; then echo "PLACE_LOCATION=$location"; else echo "# PLACE_LOCATION=Amsterdam"; fi
+    if [ -n "$location" ]; then echo "PA_PLACE_LOCATION=$location"; else echo "# PA_PLACE_LOCATION=Amsterdam"; fi
   } >.env
 }
 
-# The first chat model the local oMLX server lists, if it is running without an API key.
-detect_model() {
-  curl -fsS -m 3 http://127.0.0.1:8000/v1/models 2>/dev/null |
-    grep -o '"id": *"[^"]*"' | sed 's/.*: *"\(.*\)"/\1/' | grep -vi embedding | head -n 1 || true
+# The model `make serve` chose, which it writes to .model.
+chosen_model() {
+  if [ -f .model ]; then tr -d '\n' <.model; fi
 }
 
 timezone() {

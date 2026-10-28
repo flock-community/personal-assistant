@@ -6,8 +6,7 @@ services:
     ports: !reset []
     extra_hosts: !reset []
     environment:
-      SERVER_ADDRESS: 127.0.0.1
-      SERVER_PORT: ${ASSISTANT_PORT:-8080}
-      OMLX_BASE_URL: http://127.0.0.1:8000
-      LLAMA_CPP_BASE_URL: http://127.0.0.1:8000
-      LLAMA_CPP_EMBEDDING_BASE_URL: http://127.0.0.1:8001
+      PA_HOST: 127.0.0.1
+      PA_PORT: ${ASSISTANT_PORT:-8080}
+      PA_MODEL_URL: http://127.0.0.1:8000
+      PA_EMBEDDING_URL: http://127.0.0.1:8001

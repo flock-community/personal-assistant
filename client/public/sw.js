@@ -2,7 +2,7 @@
 // Stale-while-revalidate: serve the cached copy, refresh it from the network in the background.
 // API calls pass through uncached; the Capture Buffer (ADR 0010) owns offline writes.
 const CACHE = "shell";
-const API = ["/messages", "/sessions", "/vault"];
+const API = ["/messages", "/sessions"];
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));

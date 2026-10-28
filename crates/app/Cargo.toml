@@ -16,7 +16,9 @@ pa-application.workspace = true
 pa-adapters.workspace = true
 pa-web.workspace = true
 anyhow.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 toml.workspace = true
 topcoat.workspace = true
@@ -26,6 +28,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 chrono.workspace = true
 regex.workspace = true
+reqwest.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 wiremock.workspace = true

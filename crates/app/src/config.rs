@@ -94,6 +94,11 @@ pub struct ServerConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct DatabaseConfig {
     pub path: PathBuf,
+    /// Encrypts the file with a passphrase the user types when the backend starts (SQLCipher). The backend then
+    /// serves only the unlock page until it is given.
+    pub encrypted: bool,
+    /// With `encrypted`: the backend stops, and so locks, after this many minutes without a request. 0 never.
+    pub idle_lock_minutes: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -177,7 +182,7 @@ impl Default for ServerConfig {
 
 impl Default for DatabaseConfig {
     fn default() -> Self {
-        Self { path: PathBuf::from("personal-assistant.db") }
+        Self { path: PathBuf::from("personal-assistant.db"), encrypted: false, idle_lock_minutes: 15 }
     }
 }
 
@@ -294,6 +299,19 @@ impl Config {
         }
         if let Some(path) = environment.var("PA_DB_PATH") {
             self.database.path = PathBuf::from(path);
+        }
+        if let Some(encrypted) = environment.var("PA_DB_ENCRYPTED") {
+            self.database.encrypted = encrypted == "true";
+        }
+        if let Some(minutes) = environment.var("PA_IDLE_LOCK_MINUTES") {
+            self.database.idle_lock_minutes =
+                minutes.parse().context("PA_IDLE_LOCK_MINUTES is not a number")?;
+        }
+        if let Some(location) = environment.var("PA_PLACE_LOCATION") {
+            self.place.location = location;
+        }
+        if let Some(zone) = environment.var("PA_PLACE_ZONE") {
+            self.place.zone = zone;
         }
         if let Some(engine) = environment.var("PA_ENGINE") {
             self.inference.engine = engine;

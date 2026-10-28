@@ -15,7 +15,7 @@ use pa_domain::model::{ApprovalId, DisclosureId, Message, MessageId, SessionId, 
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, app_context, try_app_context};
 use topcoat::router::content::sse::{Event, KeepAlive, Sse};
 use topcoat::router::content::{Css, Form, Js};
 use topcoat::router::error::{RouterErrorExt, SeeOther, see_other};
@@ -67,8 +67,13 @@ fn day(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%d %H:%M").to_string()
 }
 
+/// In the app context of a backend whose database is encrypted: the pages show a Lock button. The route it posts to
+/// is the composition root's.
+pub struct Lockable;
+
 #[layout("/")]
-async fn root_layout(slot: Slot<'_>) -> Result<impl View> {
+async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
+    let lockable = try_app_context::<Lockable>(cx).is_some();
     Ok(view! {
         <!DOCTYPE html>
         <html lang="en">
@@ -88,6 +93,11 @@ async fn root_layout(slot: Slot<'_>) -> Result<impl View> {
                         <a href="/export">"Audit Export"</a>
                         <a href="/settings">"Settings"</a>
                     </nav>
+                    if lockable {
+                        <form method="post" action="/vault/lock" class="lock">
+                            <button type="submit" class="secondary">"Lock"</button>
+                        </form>
+                    }
                 </header>
                 <main>(slot)</main>
             </body>

@@ -5,38 +5,34 @@ services:
     image: personal-assistant:local
     build: .
     restart: unless-stopped
-    # Shutdown seals the database one last time.
     stop_grace_period: 30s
-    # Loopback only: the backend has no authentication of its own beyond the passphrase (threat model).
+    # Loopback only: the unlocked backend has no authentication beyond the passphrase (threat model).
     ports:
       - "127.0.0.1:${ASSISTANT_PORT:-8080}:8080"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      INFERENCE_ENGINE: ${INFERENCE_ENGINE:-omlx}
-      OMLX_BASE_URL: http://host.docker.internal:8000
-      LLAMA_CPP_BASE_URL: http://host.docker.internal:8000
-      LLAMA_CPP_EMBEDDING_BASE_URL: http://host.docker.internal:8001
+      PA_ENGINE: ${PA_ENGINE:-omlx}
+      PA_MODEL_URL: http://host.docker.internal:8000
+      # oMLX serves the embedding model on the same port as the chat model; llama-server uses a second one.
+      PA_EMBEDDING_URL: ${ASSISTANT_EMBEDDING_URL:-http://host.docker.internal:8000}
       # Passed on only when set in .env or the shell: an empty value would override the defaults.
-      OMLX_MODEL:
+      PA_MODEL:
+      PA_EMBEDDING_MODEL:
       OMLX_API_KEY:
       LLAMA_API_KEY:
-      PLACE_LOCATION:
-      # How long without activity before the vault locks itself, e.g. 30m; 0 turns it off. Default 15m.
-      PERSONAL_ASSISTANT_VAULT_IDLE_TIMEOUT:
-      PLACE_ZONE:
+      PA_PLACE_LOCATION:
+      PA_PLACE_ZONE:
+      # How long without a request before the backend locks itself, in minutes; 0 never. Default 15.
+      PA_IDLE_LOCK_MINUTES:
     volumes:
-      - vault:/data
-    # The decrypted database lives here, in memory, and is gone when the container stops. A tmpfs can reach swap on
-    # the host: keep swap encrypted, or off, if that matters to you.
+      - data:/data
     tmpfs:
-      - /run/vault:mode=0700,uid=10001,gid=10001,size=1g
-      # exec: sqlite-jdbc unpacks its native library here and loads it.
-      - /tmp:exec,mode=1777
+      - /tmp
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
 
 volumes:
-  vault:
+  data:

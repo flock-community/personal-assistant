@@ -28,10 +28,48 @@ pub struct SqliteStore {
     connection: Arc<ReentrantMutex<RefCell<Connection>>>,
 }
 
+/// Why an encrypted database did not open.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    #[error("wrong passphrase")]
+    WrongPassphrase,
+    #[error("the database at this path is not encrypted")]
+    NotEncrypted,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// What every SQLite file starts with. An encrypted one does not, so its bytes say nothing about its content.
+const PLAIN_HEADER: &[u8] = b"SQLite format 3\0";
+
 impl SqliteStore {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         register_sqlite_vec();
         Self::configure(Connection::open(path).map_err(failed("open the database"))?)
+    }
+
+    /// Opens the database under SQLCipher, which encrypts every page with a key derived from the passphrase; a new
+    /// file is created encrypted. A wrong passphrase is only noticed on the first read, so this reads once.
+    pub fn open_encrypted(path: &Path, passphrase: &str) -> Result<Self, OpenError> {
+        if std::fs::File::open(path).is_ok_and(|mut file| {
+            let mut head = [0u8; 16];
+            std::io::Read::read_exact(&mut file, &mut head).is_ok() && head == *PLAIN_HEADER
+        }) {
+            return Err(OpenError::NotEncrypted);
+        }
+        register_sqlite_vec();
+        let connection = Connection::open(path).map_err(failed("open the database"))?;
+        // execute_batch, not pragma_update: the latter fails on an existing encrypted file. The key goes first.
+        connection
+            .execute_batch(&format!("PRAGMA key = '{}';", passphrase.replace('\'', "''")))
+            .map_err(failed("key the database"))?;
+        match connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0)) {
+            Ok(_) => Ok(Self::configure(connection)?),
+            Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::NotADatabase => {
+                Err(OpenError::WrongPassphrase)
+            }
+            Err(e) => Err(failed("read the database")(e).into()),
+        }
     }
 
     pub fn open_in_memory() -> Result<Self, StoreError> {

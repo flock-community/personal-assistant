@@ -1,6 +1,7 @@
 # Copy to config.toml (git-ignored) or point PA_CONFIG at a file. Every field is optional; these are the defaults.
 # Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
-# PA_EMBEDDING_MODEL, NOTEBOOK_PATH, PA_GMAIL_ENABLED.
+# PA_EMBEDDING_MODEL, PA_DB_ENCRYPTED, PA_IDLE_LOCK_MINUTES, PA_PLACE_LOCATION, PA_PLACE_ZONE, NOTEBOOK_PATH,
+# PA_GMAIL_ENABLED.
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 
@@ -18,6 +19,11 @@ trusted_origins = ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts
 # Relative to the directory the backend runs in: the repository root under `make backend`. A database from before the
 # workspace moved to the root is rust/personal-assistant.db; move it up, or point PA_DB_PATH at it.
 path = "personal-assistant.db"
+# Encrypts the file (SQLCipher) with a passphrase typed on the unlock page each time the backend starts. There is no
+# way to recover a lost passphrase. A database created without it stays unencrypted and is refused when this is on.
+encrypted = false
+# With encrypted: the backend stops, and so locks, after this many minutes without a request. 0 never.
+idle_lock_minutes = 15
 
 [inference]
 # llama-cpp (ADR 0005) or omlx. llama-server serves one model and takes no model name; oMLX needs both names.
