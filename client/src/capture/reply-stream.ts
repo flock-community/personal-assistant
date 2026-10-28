@@ -19,6 +19,7 @@ export function toReplyUpdate(event: ReplyEvent): ReplyUpdate {
     answers: event.answers,
     text: event.text,
     stats: event.stats,
+    approval: event.approval ?? undefined,
   };
 }
 

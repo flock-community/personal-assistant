@@ -1,0 +1,51 @@
+# A terminal client in Rust speaks the same HTTP contract as the PWA
+
+## Context
+
+- The user spars at a desk, in a terminal, on the machine that runs the backend. The PWA (ADR 0009) needs a browser tab.
+- ADR 0009 names the HTTP contract as foundation, which a later client speaks without change.
+- maat, a sibling project, has a terminal client in Rust on ratatui. Its layout, key bindings and markdown rendering
+  carry over.
+- Wirespec has no Rust emitter. The contract is `server/src/main/wirespec/session.ws`.
+- Replies stream over a WebSocket at `/sessions/{id}/stream` (docs/spec/streaming.md). The server checks the Origin
+  header against `streaming.allowed-origins`. A client that is not a browser sends no Origin header, and the server
+  accepts the handshake.
+- The backend listens on loopback only and has no authentication.
+
+## Decision
+
+A second client lives in `crates/tui/`: a Rust crate on ratatui, crossterm, tokio, reqwest and tokio-tungstenite. It
+uses the endpoints of `session.ws` and the reply stream, and nothing else. The backend does not change for it. Its wire
+types are written by hand in `crates/tui/src/api.rs`.
+
+## Why
+
+- The contract is the foundation. A second client that uses it without backend changes shows that it holds.
+- The structure of maat's client (state, view, driver, input) is tested and ports with small changes.
+- A terminal client on the backend's machine adds no new network path.
+
+## Considered options
+
+- **A Kotlin terminal client in the server's Gradle build.** Rejected. The JVM start time is long for a tool the user
+  opens many times a day. The JVM has no terminal UI library at the level of ratatui.
+- **Generate the Rust types from Wirespec.** Rejected. Wirespec has no Rust emitter. Seven endpoints and one channel are
+  few enough to write by hand.
+
+## Consequences
+
+- **Throwaway:** the terminal client, the same as the PWA in ADR 0009. **Foundation:** nothing new.
+- **No Capture Buffer.** A Message that the backend does not acknowledge goes back into the prompt. It is not stored on
+  the device. The terminal client is for the desk, where the backend is reachable.
+- **Hand-written types.** A change to `session.ws` needs the same change in `crates/tui/src/api.rs`. Its tests parse
+  the wire shapes and catch a field that is renamed in one place.
+- **Live text needs `ws://`.** The client opens the reply stream only for an `http://` backend URL. Behind `tailscale
+  serve` (`https://`), replies arrive by the poll, without live text or meters.
+- **The terminal holds Personal Data on screen and in its scrollback** until the user closes it. This is the same
+  exposure as a browser tab.
+- The repository now has a third toolchain: Rust beside the JDK and Node. `make tui` builds and runs the client.
+
+## Amendment: the backend is Rust too (ADR 0027)
+
+The contract is `contract/session.ws`. The backend is now a Rust workspace as well, at the repository root. The
+terminal client is a member of that workspace (`crates/tui`) and still writes the wire types out by hand: it does not
+depend on the backend crates, so the two can change apart.

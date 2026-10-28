@@ -1,5 +1,7 @@
 # The backend is Kotlin on the JVM
 
+Superseded by ADR 0027: the backend is written in Rust.
+
 ## Context
 
 - We looked at the languages that other personal assistants use. The shortlist was TypeScript, Python, Kotlin and Rust.

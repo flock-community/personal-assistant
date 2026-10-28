@@ -20,7 +20,7 @@ The user runs the install scripts on the dev laptop. The user opens the client i
 ### What is in the slice
 
 - **Install scripts** for the backend, the model and the client. Foundation.
-- **Backend** in Kotlin (ADR 0004). Foundation.
+- **Backend** in Rust (ADR 0027; first built in Kotlin, ADR 0004). Foundation.
 - **Model** on one of two engines (ADR 0005). Foundation.
   - An Apple Silicon Mac runs MLX models on oMLX with the `grammar` extra.
   - A Linux desktop with an NVIDIA GPU runs GGUF models on llama.cpp with CUDA.
@@ -67,7 +67,7 @@ All parts below are foundation, except where stated.
 ### Limits
 
 - One search method: full-text search.
-- One Notebook page: the Session log.
+- One Notebook page: the Session log. (ADR 0025 replaced it with the wiki the model writes.)
 - One way to end a Session: the user closes it.
 
 ### Acceptance

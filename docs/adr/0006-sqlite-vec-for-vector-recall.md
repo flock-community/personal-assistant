@@ -29,3 +29,9 @@ sqlite-vec has no JVM binding. One adapter does this work:
 - Ship the binary for each platform.
 - Remove the macOS quarantine attribute.
 - Load the extension on each connection.
+
+## Amendment: the Rust backend compiles sqlite-vec in (ADR 0027)
+
+The backend no longer runs on the JVM. The `sqlite-vec` crate compiles the extension into the binary, and the store
+registers it with SQLite as an auto extension. No extension file is downloaded or loaded at run time. The rest of this decision
+stands: one adapter, `vec_distance_cosine` over stored vectors.

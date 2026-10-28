@@ -37,6 +37,25 @@ describe("drain", () => {
     expect(groupB?.messages.map((m) => m.text)).toEqual(["b1"]);
   });
 
+  it("sends a capture made with braindump on as a braindump message", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    await buffer.capture("passport, dentist, tyres", { now: fixedClock("2026-09-23T08:00:00Z"), braindump: true });
+    await buffer.capture("what do you think?", { now: fixedClock("2026-09-23T08:01:00Z") });
+
+    const seen: Batch[] = [];
+    await drain(buffer, {
+      postMessages: async (batch: Batch): Promise<Receipt> => {
+        seen.push(batch);
+        return { sessionId: "minted-session", accepted: batch.messages.map((m) => m.messageId) };
+      },
+    });
+
+    expect(seen.flatMap((b) => b.messages).map((m) => [m.text, m.braindump])).toEqual([
+      ["passport, dentist, tyres", true],
+      ["what do you think?", undefined],
+    ]);
+  });
+
   it("on receipt, acks the group and rewrites its remaining entries with the returned sessionId", async () => {
     const buffer = await CaptureBuffer.open(dbName());
     const first = await buffer.capture("keep captures cheap", {

@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "generate": "wirespec compile -i ../server/src/main/wirespec -o src/generated -l TypeScript --shared && node scripts/patch-generated.mjs",
+    "generate": "wirespec compile -i ../contract -o src/generated -l TypeScript --shared && node scripts/patch-generated.mjs",
     "check": "tsc --noEmit && vitest run && vite build",
     "e2e": "playwright test",
     "e2e:real": "playwright test -c playwright.real.config.ts"
@@ -31,7 +31,7 @@
     "fake-indexeddb": "^6.2.5",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite": "^8.3.0",
-    "vitest": "^5.0.1"
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5"
   }
 }

@@ -53,3 +53,48 @@ it over stdio. The server calls the Gmail REST API. Its tools are an allow-list 
   OAuth hosts. The backend's test checks that it reaches the Connector only through the port.
 - **Reachability.** The backend listens on loopback only. A Gmail token makes this a precondition: the backend must
   not be reachable from another device except through the tailnet.
+
+## Amendment: how the backend starts the Connector
+
+The backend starts the Connector only when `connectors.gmail.enabled` is true. `application.yml` sets it to false (ADR
+0021). `make dev` loads `.env` into the environment of the backend, and enables the Connector with
+`--connectors.gmail.enabled=true` only when `GMAIL_REFRESH_TOKEN` is set there. `.env.example` lists the three names
+without values.
+
+The backend gives the child process only the three credentials, the two optional base URLs, a `JAVA_HOME` and a minimal
+`PATH`. It does not pass its own environment on. When the Connector is enabled and a credential is blank, or the
+installed Connector is missing, the backend does not start.
+
+`connectors.gmail.command` is trusted local configuration: the backend runs the file it names, with the credentials in
+its environment. Whoever can change `application.yml`, the start arguments or the environment of the backend can make it
+run any program. This is the same trust as the `.env` file. The user starts the Connector setup with `make gmail-consent`.
+
+## Note: labels shipped (PER-119)
+
+The consent scope is now `https://www.googleapis.com/auth/gmail.modify`, replacing `gmail.readonly`. The Connector has
+two new tools: `list_labels` (a Lookup) and `modify_labels` (the first Outward Act). `modify_labels` takes a message id
+and up to 5 label names to add and up to 5 to remove. It applies only labels that already exist and resolves names
+through `users.labels.list`. It allows user labels and the system labels STARRED, IMPORTANT and UNREAD. It refuses
+every other system label, including TRASH, SPAM, INBOX, SENT, DRAFT, CHAT and the CATEGORY_* labels, so it cannot
+archive or delete. A label that Gmail lists without a type is treated as a system label. It cannot create labels. Its one POST goes to
+`users.messages.modify`.
+
+`modify_labels` offers once, this Session and deny. It does not offer always (ADR 0020). While the model's Context holds
+a Connector result, including the result of an earlier `modify_labels`, a standing SESSION Approval does not cover it
+and the user is asked again.
+
+The token now also allows sending and deleting. No tool does either, and the egress test limits the Connector to GET
+requests and that one POST path. Nothing else stops a send if a tool were added, so the allow-list and the Approval are
+the controls (threat model, Connector provider row).
+
+Existing users must run `make gmail-consent` again and replace `GMAIL_REFRESH_TOKEN` in `.env`. A refresh token granted
+for `gmail.readonly` does not allow the label calls: Gmail answers them with HTTP 403.
+
+## Amendment: the Connector is a Rust program (ADR 0027)
+
+The Connector is the `connector-gmail` binary of the Rust workspace (`crates/connector-gmail`), with the same four
+tools, the same allow-list and the same two hosts. `cargo build` puts it next to the backend binary, where the backend
+looks for it unless `connectors.gmail.command` names another program. The one-time consent is the `gmail-consent`
+binary (`make gmail-consent`). The setting that turns the Connector on is `connectors.gmail.enabled` in `config.toml`
+or `PA_GMAIL_ENABLED`; it stays false by default. The child process gets the three credentials, the two optional base
+URLs and a minimal `PATH`. It no longer gets a `JAVA_HOME`.

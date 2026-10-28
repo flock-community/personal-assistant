@@ -11,6 +11,7 @@ import { client as wirespecClient } from "../generated/client";
 import type {
   AssistantMessage,
   Message as WireMessage,
+  ModelList as WireModelList,
   Session as WireSession,
   SessionSummary as WireSessionSummary,
   UserMessage,
@@ -18,8 +19,16 @@ import type {
 import {
   BackendRejected,
   Unreachable,
+  type AnswerResult,
+  type ApprovalChoice,
+  type ApprovalDecision,
+  type ApprovalId,
+  type ApprovalRequest,
   type AuditPage,
   type Batch,
+  type Disclosure,
+  type ModelList,
+  type StandingApproval,
   type Receipt,
   type SessionId,
   type SessionSummary,
@@ -59,7 +68,7 @@ function toMessage(message: WireMessage): Message {
       };
 }
 
-// The Kotlin backend sends an absent optional field as null, where the wire types say undefined.
+// The backend sends an absent optional field as null, where the wire types say undefined.
 function toSessionSummary(session: WireSessionSummary): SessionSummary {
   return {
     sessionId: session.sessionId,
@@ -74,12 +83,17 @@ function toSessionView(session: WireSession): SessionView {
   return { ...toSessionSummary(session), messages: session.messages.map(toMessage) };
 }
 
+function toModelList(list: WireModelList): ModelList {
+  return { current: list.current ?? undefined, available: list.available };
+}
+
 function toUserMessage(message: Batch["messages"][number]): UserMessage {
   return {
     role: "USER",
     messageId: message.messageId,
     authoredAt: message.authoredAt,
     text: message.text,
+    braindump: message.braindump,
   };
 }
 
@@ -122,6 +136,10 @@ async function answered<T>(call: () => Promise<T>): Promise<T> {
     if (error instanceof Unreachable || error instanceof BackendRejected) throw error;
     throw new BackendRejected("unexpected-response", error instanceof Error ? error.message : String(error));
   }
+}
+
+function toDecision(decision: { approvalId: ApprovalId; status: ApprovalDecision["status"]; choice?: ApprovalChoice | null; reason?: string | null }): ApprovalDecision {
+  return { approvalId: decision.approvalId, status: decision.status, choice: decision.choice ?? undefined, reason: decision.reason ?? undefined };
 }
 
 export function httpTransport(): Transport {
@@ -170,6 +188,47 @@ export function httpTransport(): Transport {
       const [index, ...rest] = (await answered(() => api.GetAudit())).body.pages;
       if (!index) throw new Error("The Audit Export has no index page");
       return [index, ...rest];
+    },
+
+    async listPendingApprovals(): Promise<ApprovalRequest[]> {
+      return (await answered(() => api.ListPendingApprovals())).body;
+    },
+
+    async answerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string): Promise<AnswerResult> {
+      const response = await answered(() => api.AnswerApproval({ id, body: { choice, reason } }));
+      if (response.status === 200) return { decision: toDecision(response.body), alreadyRecorded: false };
+      if (response.status === 409) return { decision: toDecision(response.body), alreadyRecorded: true };
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listStandingApprovals(): Promise<StandingApproval[]> {
+      return (await answered(() => api.ListStandingApprovals())).body;
+    },
+
+    async revokeStandingApproval(id: ApprovalId): Promise<void> {
+      const response = await answered(() => api.RevokeStandingApproval({ id }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listDisclosures(): Promise<Disclosure[]> {
+      return (await answered(() => api.ListDisclosures())).body;
+    },
+
+    async eraseDisclosure(id: string): Promise<void> {
+      const response = await answered(() => api.EraseDisclosure({ id }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listModels(): Promise<ModelList> {
+      const response = await answered(() => api.ListModels());
+      if (response.status === 200) return toModelList(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async switchModel(name: string): Promise<ModelList> {
+      const response = await answered(() => api.SwitchModel({ body: { name } }));
+      if (response.status === 200) return toModelList(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
   };
 }

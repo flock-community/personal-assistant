@@ -1,0 +1,290 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use pa_domain::connector::{
+    ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, ToolCall,
+    ToolExchange, ToolKind, wrap_connector_content,
+};
+use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::port::outbound::{ApprovalStore, Clock, Connector, DisclosureStore, StoreError};
+
+pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
+pub const WITHDRAWN_NOTE: &str = "The user went on without approving this request, so it was not made.";
+pub const NOT_ON_OFFER: &str =
+    "That is not a tool on offer, or its arguments are not a JSON object. Nothing was sent.";
+
+/// The turn a call is made in: the Messages it answers, the id its reply will get, and the calls it made before.
+/// `context_tainted` is true when the Context the model reads holds a Connector result.
+pub struct TurnInProgress<'a> {
+    pub session_id: &'a SessionId,
+    pub answers: &'a [MessageId],
+    pub reply_id: MessageId,
+    pub exchanges: &'a [ToolExchange],
+    pub context_tainted: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Assessment {
+    /// The model asked for something that is not on offer, or arguments that are not a JSON object.
+    Refused,
+    /// A standing Approval covers the call.
+    Covered { call: ToolCall, standing: ApprovalId, choice: ApprovalChoice },
+    /// The user must answer before the call is made: the request is to be stored, and the turn ends.
+    NeedsApproval(Box<PendingApproval>),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectorSetupError {
+    #[error("a Connector name is lowercase letters, digits and dashes: '{0}'")]
+    Name(String),
+    #[error("two Connectors have the name '{0}'")]
+    Duplicate(String),
+    #[error("two Connector tools have the name '{0}' for the model")]
+    DuplicateTool(String),
+}
+
+struct Offered {
+    connector: Arc<dyn Connector>,
+    tool: ConnectorTool,
+}
+
+/// The one place a call to a Connector leaves from (ADR 0020). It refuses a call without an Approval for that exact
+/// request, writes the Disclosure before the call is sent, and wraps what comes back as data. Model calls go through
+/// the ModelGateway, which ADR 0002 made their one port. Without a Connector the model is offered no tools. Logs
+/// carry connector and tool names, ids and counts only; never arguments or content.
+pub struct OutboundPort {
+    offered: HashMap<String, Offered>,
+    order: Vec<String>,
+    approvals: Arc<dyn ApprovalStore>,
+    disclosures: Arc<dyn DisclosureStore>,
+    clock: Arc<dyn Clock>,
+}
+
+impl OutboundPort {
+    pub fn new(
+        connectors: &[Arc<dyn Connector>],
+        approvals: Arc<dyn ApprovalStore>,
+        disclosures: Arc<dyn DisclosureStore>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, ConnectorSetupError> {
+        let mut names = Vec::new();
+        let mut offered = HashMap::new();
+        let mut order = Vec::new();
+        for connector in connectors {
+            let name = connector.name().to_string();
+            if name.is_empty()
+                || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            {
+                return Err(ConnectorSetupError::Name(name));
+            }
+            if names.contains(&name) {
+                return Err(ConnectorSetupError::Duplicate(name));
+            }
+            names.push(name.clone());
+            for tool in connector.tools() {
+                let model_name = format!("{name}_{}", tool.name);
+                if offered.contains_key(&model_name) {
+                    return Err(ConnectorSetupError::DuplicateTool(model_name));
+                }
+                order.push(model_name.clone());
+                offered.insert(model_name, Offered { connector: connector.clone(), tool });
+            }
+        }
+        Ok(Self { offered, order, approvals, disclosures, clock })
+    }
+
+    pub fn tools(&self) -> Vec<ModelTool> {
+        self.order
+            .iter()
+            .map(|name| {
+                let offered = &self.offered[name];
+                ModelTool {
+                    name: name.clone(),
+                    description: offered.tool.description.clone(),
+                    parameters_schema: offered.tool.parameters_schema.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// Decides what the model's call needs in the turn. Nothing is sent.
+    pub fn assess(&self, turn: &TurnInProgress<'_>, call: &ToolCall) -> Result<Assessment, StoreError> {
+        let Some(target) = self.offered.get(&call.name) else { return Ok(Assessment::Refused) };
+        let Some(arguments) = canonical_json(&call.arguments) else { return Ok(Assessment::Refused) };
+        let call = ToolCall { arguments: arguments.clone(), ..call.clone() };
+        // ADR 0020 amendment: while the model reads Connector content, in its Context or from a call of this turn,
+        // an Outward Act is asked again, even under Always.
+        let ask_again = target.tool.kind == ToolKind::OutwardAct
+            && (turn.context_tainted || turn.exchanges.iter().any(|e| e.connector_content));
+        let connector = target.connector.name();
+        if !ask_again
+            && let Some(standing) = self.approvals.standing(connector, &target.tool.name, turn.session_id)?
+        {
+            let choice =
+                if standing.session_id.is_none() { ApprovalChoice::Always } else { ApprovalChoice::Session };
+            return Ok(Assessment::Covered { call, standing: standing.id, choice });
+        }
+        Ok(Assessment::NeedsApproval(Box::new(PendingApproval {
+            id: ApprovalId::mint(),
+            session_id: turn.session_id.clone(),
+            connector: connector.to_string(),
+            tool: target.tool.name.clone(),
+            kind: target.tool.kind,
+            offered: target.tool.offered(),
+            arguments_hash: hash(&arguments),
+            call,
+            answers: turn.answers.to_vec(),
+            reply_id: turn.reply_id,
+            exchanges: turn.exchanges.to_vec(),
+            requested_at: self.clock.now(),
+            status: ApprovalStatus::Pending,
+            choice: None,
+            reason: None,
+            result: None,
+            resumed: false,
+            progress: None,
+        })))
+    }
+
+    /// Sends a call a standing Approval covers.
+    pub async fn send_covered(
+        &self,
+        turn: &TurnInProgress<'_>,
+        call: &ToolCall,
+        standing: ApprovalId,
+        choice: ApprovalChoice,
+    ) -> Result<ToolExchange, StoreError> {
+        let target = &self.offered[&call.name];
+        self.send(turn.session_id, turn.reply_id, target, call, standing, choice).await
+    }
+
+    /// What the model is told about a request the user answered. A refusal gives the reason. An allowance sends the
+    /// call, unless it was sent before a restart, or the stored arguments no longer match their hash: then nothing is
+    /// sent.
+    pub async fn resolve(&self, pending: &PendingApproval) -> Result<ToolExchange, StoreError> {
+        let call = pending.call.clone();
+        if pending.status == ApprovalStatus::Denied {
+            let reason = pending.reason.as_ref().map(|r| format!(" Their reason: {r}")).unwrap_or_default();
+            return Ok(ToolExchange::told(call, format!("The user declined this request.{reason}")));
+        }
+        if let Some(result) = &pending.result {
+            return Ok(ToolExchange { call, result: result.clone(), connector_content: true });
+        }
+        let target = self
+            .offered
+            .get(&call.name)
+            .filter(|t| t.connector.name() == pending.connector && t.tool.name == pending.tool);
+        let choice = pending.choice.filter(|c| *c != ApprovalChoice::Deny);
+        let refusal = if target.is_none() || choice.is_none() {
+            Some("That call is no longer on offer, so nothing was sent.")
+        } else if hash(&call.arguments) != pending.arguments_hash {
+            Some("The request changed after the user approved it, so nothing was sent.")
+        } else if self.disclosures.exists_for(pending.id)? {
+            Some("The call may have been sent before the backend restarted. It was not sent again.")
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            tracing::warn!(approval = %pending.id, connector = pending.connector, tool = pending.tool, "refused approved call");
+            return Ok(ToolExchange::told(call, refusal));
+        }
+        let (Some(target), Some(choice)) = (target, choice) else { unreachable!("checked above") };
+        let exchange =
+            self.send(&pending.session_id, pending.reply_id, target, &call, pending.id, choice).await?;
+        self.approvals.record_result(pending.id, &exchange.result)?;
+        Ok(exchange)
+    }
+
+    async fn send(
+        &self,
+        session_id: &SessionId,
+        reply_id: MessageId,
+        target: &Offered,
+        call: &ToolCall,
+        approval: ApprovalId,
+        choice: ApprovalChoice,
+    ) -> Result<ToolExchange, StoreError> {
+        let connector = target.connector.name();
+        let tool = &target.tool.name;
+        self.disclosures.save(&Disclosure {
+            id: DisclosureId::mint(),
+            session_id: session_id.clone(),
+            reply_id,
+            connector: connector.to_string(),
+            tool: tool.clone(),
+            arguments: call.arguments.clone(),
+            approval_id: approval,
+            choice,
+            disclosed_at: self.clock.now(),
+        })?;
+        tracing::debug!(session = %session_id, connector, tool, approval = %approval, "sending");
+        Ok(match target.connector.call(tool, &call.arguments).await {
+            Ok(content) => ToolExchange {
+                call: call.clone(),
+                result: wrap_connector_content(connector, tool, &content),
+                connector_content: true,
+            },
+            Err(_) => {
+                tracing::warn!(session = %session_id, connector, tool, "connector call failed");
+                // An Outward Act that failed or timed out may still have been made. The note says so and the exchange
+                // counts as Connector content, so a retry under a standing Approval asks the user again.
+                if target.tool.kind == ToolKind::OutwardAct {
+                    ToolExchange {
+                        call: call.clone(),
+                        result: MAY_HAVE_BEEN_MADE.into(),
+                        connector_content: true,
+                    }
+                } else {
+                    ToolExchange::told(call.clone(), "The call failed, so there is no result.")
+                }
+            }
+        })
+    }
+}
+
+/// The JSON object with its keys in order at every level, so the same arguments always have the same hash. None
+/// when the arguments are not an object.
+pub fn canonical_json(arguments: &str) -> Option<String> {
+    let text = if arguments.trim().is_empty() { "{}" } else { arguments };
+    let value: Value = serde_json::from_str(text).ok()?;
+    value.is_object().then(|| write_sorted(&value))
+}
+
+fn write_sorted(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let fields: Vec<String> = keys
+                .into_iter()
+                .map(|key| format!("{}:{}", Value::String(key.clone()), write_sorted(&map[key])))
+                .collect();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(items) => format!("[{}]", items.iter().map(write_sorted).collect::<Vec<_>>().join(",")),
+        other => other.to_string(),
+    }
+}
+
+pub fn hash(canonical_arguments: &str) -> String {
+    Sha256::digest(canonical_arguments.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_json_sorts_keys_at_every_level_and_refuses_what_is_not_an_object() {
+        assert_eq!(
+            canonical_json(r#"{"query":"visa","limit":3,"in":{"b":1,"a":[{"d":1,"c":2}]}}"#).unwrap(),
+            r#"{"in":{"a":[{"c":2,"d":1}],"b":1},"limit":3,"query":"visa"}"#
+        );
+        assert_eq!(canonical_json(" ").unwrap(), "{}");
+        assert!(canonical_json("[1]").is_none());
+        assert!(canonical_json("not json").is_none());
+    }
+}

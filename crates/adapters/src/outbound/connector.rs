@@ -1,0 +1,8 @@
+//! Connector adapters (ADR 0022): each Connector is a program the backend starts and speaks MCP to over its stdin
+//! and stdout. Nothing here opens a network connection; the Connector process does, to its own service only.
+
+mod gmail;
+mod process;
+
+pub use gmail::GmailConnector;
+pub use process::ConnectorProcess;

@@ -4,7 +4,12 @@ docs/plans
 vendor/
 .model
 node_modules/
+# server/build/ of a checkout from before the Rust switch holds the Kotlin backend's database.
 build/
-.gradle/
-.kotlin/
+target/
 .env
+# The backend's database (personal-assistant.db at the root, or rust/ from before the workspace moved) and its local config.
+*.db
+*.db-shm
+*.db-wal
+config.toml

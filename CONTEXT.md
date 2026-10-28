@@ -1,6 +1,6 @@
 # Personal Assistant
 
-A private, at-hand personal assistant: voice and text capture, a sparring conversation, and two surfaces onto one store — the Recall the assistant draws on, and the Notebook the user reads.
+A private, at-hand personal assistant: voice and text capture, a sparring conversation, and two surfaces over one store of Facts — the Recall the assistant draws on, and the Notebook the user reads.
 
 ## Language
 
@@ -9,6 +9,10 @@ A private, at-hand personal assistant: voice and text capture, a sparring conver
 **Sparring**:
 The assistant's primary mode: questioning, pushing back, and holding a thread while the user thinks something through. Its value is the user reaching a better conclusion, not the assistant supplying one.
 _Avoid_: Chat, brainstorming, consultation
+
+**Braindump**:
+The mode in which the assistant records the user's loose thoughts instead of Sparring about them: it lists back what it understood, structured, and adds nothing. The assistant infers it from a Message, or the user switches it on for a Message in the client. The thoughts enter Recall as Facts through Extraction, like any other Message.
+_Avoid_: Brain dump, note mode, dictation
 
 **Session**:
 One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Only the user closes one; after a period without a Message from the user, the assistant processes it as if closed, and again after any later activity. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
@@ -32,15 +36,23 @@ _Avoid_: Prompt building, context window management, RAG
 
 ### Recall and the Notebook
 
-Two surfaces onto one store. Neither of them is called "memory".
+Two surfaces over one store of Facts. Neither of them is called "memory".
 
 **Recall**:
 What the assistant can bring into a turn: the user's Messages, Facts, and the Consolidation summaries derived from them. The assistant is its sole author — a Fact enters only through Extraction or Consolidation, never by the user filing one directly. The user's verbs over it are Supersede, Correct, Erase and Suppress.
 _Avoid_: Memory, the memory store, long-term memory
 
 **Notebook**:
-What the user opens and reads: a projection computed over the same Facts, never a second store. It therefore cannot contradict Recall, and can hold nothing Recall cannot represent. Its pages are the model of the user — one per Thread, one per Relation, a Lexicon page per Thread, and a dated Session log — rather than an imported note-taking method.
-_Avoid_: Knowledge base, wiki, vault, second brain, notes
+What the user opens and reads: a wiki the model writes from Facts and keeps in a folder the user opens in Obsidian, their vault. Its pages follow the model of the user — one about the user, one per Thread, a Lexicon page per Thread and one per Relation — with an index and a log that no model writes. It is not Recall: Context Assembly never reads a page, and a Fact enters Recall only through Extraction, a Page edit included. A page is written again whenever its Page sources change.
+_Avoid_: Knowledge base, second brain, notes, export
+
+**Page sources**:
+The Facts one Notebook page is written from, recorded with the page, so Erase and Correct know exactly which pages to write again. Only `asserted` and `confirmed` Facts are sources.
+_Avoid_: Citations, references, backlinks
+
+**Page edit**:
+A change the user made to a Notebook page in the vault. The assistant reads it back as a Message from the user, framed as page text, so what it states enters Recall through Extraction; the next version of the page keeps it.
+_Avoid_: Sync, import, write-back
 
 **Statement**:
 A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written when the Fact is extracted, rewritten only by Correct, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term. It says one thing, in the first person for what the user says about themself ("I bike to work"), and names anyone else ("Anouk lives in Lisbon").
@@ -146,6 +158,10 @@ _Avoid_: Cloud fallback, remote inference, hybrid mode
 **Connector**:
 An outside service the user has connected, which holds the user's data and can act on their behalf, such as their mail. The assistant reads from it with a Lookup and changes it with an Outward Act. It is not a model: sending a sub-task to an outside model is a Delegated Capability.
 _Avoid_: Integration, MCP server, plugin, source
+
+**Calendar**:
+The user's calendar as a Connector. The assistant reads it with a fixed Lookup that carries nothing from the conversation, and shows the coming events at the start of the current Message. It cannot change the calendar.
+_Avoid_: Agenda, schedule
 
 **Lookup**:
 Reading from a Connector. What the request carries, such as search words, leaves the Custody Boundary; what comes back is text written by someone other than the user.

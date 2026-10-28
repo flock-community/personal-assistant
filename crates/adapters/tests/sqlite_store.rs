@@ -1,0 +1,714 @@
+use std::path::PathBuf;
+
+use chrono::{DateTime, Utc};
+use pa_adapters::outbound::persistence::SqliteStore;
+use pa_application::port::outbound::{
+    FactStore, SessionRepository, SessionStateStore, StoreError, ThreadStore, ThreadSummaryStore,
+    Transactions, in_transaction,
+};
+use pa_domain::context::SessionState;
+use pa_domain::model::{
+    AssistantMessage, ClientGroupRef, Fact, FactId, Message, MessageId, ModelPart, Provenance, RelationId,
+    Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+};
+use rusqlite::Connection;
+use tempfile::TempDir;
+
+struct Db {
+    _dir: TempDir,
+    path: PathBuf,
+    store: SqliteStore,
+}
+
+fn db() -> Db {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("assistant.db");
+    let store = SqliteStore::open(&path).unwrap();
+    Db { _dir: dir, path, store }
+}
+
+impl Db {
+    fn raw(&self) -> Connection {
+        Connection::open(&self.path).unwrap()
+    }
+
+    fn fts_rows(&self, id: FactId) -> i64 {
+        self.raw()
+            .query_row("SELECT count(*) FROM facts_fts WHERE id = ?1", [id.to_string()], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn fts_index_contains(&self, token: &str) -> bool {
+        let raw = self.raw();
+        let mut statement = raw.prepare("SELECT block FROM facts_fts_data").unwrap();
+        let blocks: Vec<Option<Vec<u8>>> =
+            statement.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        blocks.into_iter().flatten().any(|block| contains(&block, token.as_bytes()))
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|window| window == needle)
+}
+
+fn instant(text: &str) -> DateTime<Utc> {
+    text.parse().unwrap()
+}
+
+fn fact(statement: &str) -> Fact {
+    Fact {
+        id: FactId::mint(),
+        statement: statement.into(),
+        subject: Subject::User,
+        provenance: Provenance::Asserted,
+        valid_from: instant("2026-01-01T00:00:00Z"),
+        valid_to: None,
+        thread_id: None,
+        message_id: MessageId::mint(),
+        embedding: Some(vec![0.1, -0.2, 0.3]),
+        part: None,
+    }
+}
+
+fn ids(facts: &[Fact]) -> Vec<FactId> {
+    facts.iter().map(|f| f.id).collect()
+}
+
+mod facts {
+    use super::*;
+
+    #[test]
+    fn round_trips_a_fact_without_embedding_with_its_thread_and_message() {
+        let db = db();
+        let thread = Thread { id: ThreadId::mint(), name: "Move".into() };
+        ThreadStore::save(&db.store, &thread).unwrap();
+        let saved = Fact { embedding: None, thread_id: Some(thread.id), ..fact("We move in March") };
+        FactStore::save(&db.store, &saved).unwrap();
+
+        assert_eq!(db.store.find_by_id(saved.id).unwrap(), Some(saved));
+    }
+
+    #[test]
+    fn round_trips_a_relation_subject_with_a_closed_validity_interval_and_an_embedding() {
+        let db = db();
+        let saved = Fact {
+            subject: Subject::Relation(RelationId::mint()),
+            valid_to: Some(instant("2026-06-01T00:00:00Z")),
+            ..fact("Anouk lives in Lisbon")
+        };
+        FactStore::save(&db.store, &saved).unwrap();
+
+        assert_eq!(db.store.find_by_id(saved.id).unwrap(), Some(saved));
+    }
+
+    #[test]
+    fn a_superseded_fact_keeps_its_history_but_leaves_the_current_facts_of_its_thread() {
+        let db = db();
+        let thread = Thread { id: ThreadId::mint(), name: "Move".into() };
+        ThreadStore::save(&db.store, &thread).unwrap();
+        let old = Fact { thread_id: Some(thread.id), ..fact("March") };
+        let new =
+            Fact { thread_id: Some(thread.id), valid_from: instant("2026-02-01T00:00:00Z"), ..fact("May") };
+        FactStore::save(&db.store, &old).unwrap();
+        FactStore::save(&db.store, &new).unwrap();
+
+        db.store.supersede(old.id, instant("2026-02-01T00:00:00Z")).unwrap();
+
+        assert_eq!(ids(&db.store.find_current_by_thread(thread.id, 10).unwrap()), [new.id]);
+        assert_eq!(
+            db.store.find_by_id(old.id).unwrap().unwrap().valid_to,
+            Some(instant("2026-02-01T00:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn the_current_preferences_backstory_and_terms_are_those_not_superseded_newest_first() {
+        let db = db();
+        let thread = Thread { id: ThreadId::mint(), name: "Work".into() };
+        ThreadStore::save(&db.store, &thread).unwrap();
+        let at = |day: &str| instant(&format!("2026-01-{day}T00:00:00Z"));
+        let older = Fact { part: Some(ModelPart::Preference), valid_from: at("01"), ..fact("tea") };
+        let newer = Fact { part: Some(ModelPart::Preference), valid_from: at("02"), ..fact("coffee") };
+        let gone = Fact { part: Some(ModelPart::Preference), valid_to: Some(at("03")), ..fact("water") };
+        let backstory = Fact { part: Some(ModelPart::Backstory), ..fact("nurse") };
+        let inferred =
+            Fact { part: Some(ModelPart::Backstory), provenance: Provenance::Inferred, ..fact("tired") };
+        let term = Fact { part: Some(ModelPart::Term), thread_id: Some(thread.id), ..fact("PI") };
+        for f in [&older, &newer, &gone, &backstory, &inferred, &term] {
+            FactStore::save(&db.store, f).unwrap();
+        }
+
+        assert_eq!(ids(&db.store.find_current_preferences().unwrap()), [newer.id, older.id]);
+        assert_eq!(ids(&db.store.find_current_backstory().unwrap()), [backstory.id]);
+        assert_eq!(ids(&db.store.find_current_terms(thread.id).unwrap()), [term.id]);
+    }
+
+    #[test]
+    fn keyword_search_finds_a_fact_that_shares_one_word_with_a_message() {
+        let db = db();
+        let saved = fact("The move is planned for March");
+        FactStore::save(&db.store, &fact("The user prefers tea")).unwrap();
+        FactStore::save(&db.store, &saved).unwrap();
+
+        assert_eq!(
+            ids(&db.store.search_by_keyword("When do we move house again?", 10, 0.0).unwrap()),
+            [saved.id]
+        );
+    }
+
+    #[test]
+    fn keyword_search_leaves_out_a_superseded_fact() {
+        let db = db();
+        let superseded =
+            Fact { valid_to: Some(instant("2026-02-01T00:00:00Z")), ..fact("The move is planned for March") };
+        let current = fact("The move is planned for May");
+        FactStore::save(&db.store, &superseded).unwrap();
+        FactStore::save(&db.store, &current).unwrap();
+
+        assert_eq!(ids(&db.store.search_by_keyword("move", 10, 0.0).unwrap()), [current.id]);
+    }
+
+    #[test]
+    fn keyword_search_puts_the_fact_that_shares_the_most_words_first() {
+        let db = db();
+        let weak = fact("The user bought a house in Utrecht last year");
+        let strong = fact("The house move to Amsterdam is planned for March");
+        FactStore::save(&db.store, &weak).unwrap();
+        FactStore::save(&db.store, &strong).unwrap();
+
+        assert_eq!(
+            ids(&db.store.search_by_keyword("house move Amsterdam", 10, 0.0).unwrap()),
+            [strong.id, weak.id]
+        );
+    }
+
+    #[test]
+    fn keyword_search_keeps_every_match_at_a_minimum_score_of_zero_and_none_above_the_best_score() {
+        let db = db();
+        let saved = fact("The move is planned for March");
+        FactStore::save(&db.store, &saved).unwrap();
+
+        assert_eq!(ids(&db.store.search_by_keyword("move", 10, 0.0).unwrap()), [saved.id]);
+        assert!(db.store.search_by_keyword("move", 10, 1_000.0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn keyword_search_returns_at_most_limit_facts() {
+        let db = db();
+        for i in 0..3 {
+            FactStore::save(&db.store, &fact(&format!("The move is planned, note {i}"))).unwrap();
+        }
+        assert_eq!(db.store.search_by_keyword("move", 2, 0.0).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn keyword_search_handles_punctuation_and_reserved_words_without_failing() {
+        for token in ["secret-code", "x:y", "user's", "\"quoted", "NEAR"] {
+            let db = db();
+            let saved = fact(&format!("A fact mentioning {token} in its statement"));
+            FactStore::save(&db.store, &saved).unwrap();
+
+            assert_eq!(ids(&db.store.search_by_keyword(token, 10, 0.0).unwrap()), [saved.id], "{token}");
+        }
+    }
+
+    #[test]
+    fn keyword_search_returns_nothing_for_blank_input_or_only_stopwords() {
+        let db = db();
+        FactStore::save(&db.store, &fact("The move is planned for March")).unwrap();
+        for query in ["", "   ", "? - !", "What did we do?"] {
+            assert!(db.store.search_by_keyword(query, 10, 0.0).unwrap().is_empty(), "{query}");
+        }
+    }
+
+    #[test]
+    fn keyword_search_no_longer_matches_on_shared_stopwords_alone() {
+        let db = db();
+        FactStore::save(&db.store, &fact("I practise the cello for half an hour most evenings")).unwrap();
+        let saved = fact("My physio wants me to check my knee exercises");
+        FactStore::save(&db.store, &saved).unwrap();
+
+        assert_eq!(
+            ids(&db.store.search_by_keyword("What did the physio say I should be doing?", 10, 0.0).unwrap()),
+            [saved.id]
+        );
+    }
+
+    #[test]
+    fn correct_rewrites_the_statement_and_its_full_text_entry_and_keeps_the_validity_interval() {
+        let db = db();
+        let misheard = Fact { embedding: Some(vec![1.0, 0.0, 0.0]), ..fact("I start at Akme") };
+        FactStore::save(&db.store, &misheard).unwrap();
+
+        db.store.correct(misheard.id, "I start at Acme", None).unwrap();
+
+        assert_eq!(
+            db.store.find_by_id(misheard.id).unwrap(),
+            Some(Fact { statement: "I start at Acme".into(), embedding: None, ..misheard.clone() })
+        );
+        assert_eq!(ids(&db.store.search_by_keyword("Acme", 10, 0.0).unwrap()), [misheard.id]);
+        assert!(!db.fts_index_contains("akme"));
+    }
+
+    #[test]
+    fn correct_with_an_embedding_stores_the_embedding_of_the_new_statement() {
+        let db = db();
+        let misheard = Fact { embedding: Some(vec![1.0, 0.0, 0.0]), ..fact("I start at Akme") };
+        FactStore::save(&db.store, &misheard).unwrap();
+
+        db.store.correct(misheard.id, "I start at Acme", Some(&[0.0, 1.0, 0.0])).unwrap();
+
+        assert_eq!(db.store.find_by_id(misheard.id).unwrap().unwrap().embedding, Some(vec![0.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn erase_removes_the_fact_and_its_fts_entry_and_it_no_longer_appears_in_search() {
+        let db = db();
+        let kept = fact("The user prefers dark mode");
+        let erased = fact("The user prefers tea");
+        FactStore::save(&db.store, &kept).unwrap();
+        FactStore::save(&db.store, &erased).unwrap();
+
+        FactStore::erase(&db.store, erased.id).unwrap();
+        FactStore::erase(&db.store, FactId::mint()).unwrap();
+
+        assert_eq!(db.store.find_by_id(erased.id).unwrap(), None);
+        assert_eq!(db.store.find_by_id(kept.id).unwrap(), Some(kept));
+        assert!(db.store.search_by_keyword("tea", 10, 0.0).unwrap().is_empty());
+        assert_eq!(db.fts_rows(erased.id), 0);
+    }
+
+    #[test]
+    fn erase_leaves_no_trace_of_the_statement_or_the_embedding_in_the_fts_index_or_the_database_file() {
+        let db = db();
+        let token = "zzzquockerwodger";
+        let embedding = vec![123.456f32, -654.321, 42.4242];
+        let erased = Fact {
+            embedding: Some(embedding.clone()),
+            ..fact(&format!("A fact mentioning {token} in its statement"))
+        };
+        FactStore::save(&db.store, &erased).unwrap();
+        for i in 0..5 {
+            FactStore::save(&db.store, &fact(&format!("A filler fact number {i}"))).unwrap();
+        }
+
+        FactStore::erase(&db.store, erased.id).unwrap();
+
+        assert!(!db.fts_index_contains(token));
+        let file = std::fs::read(&db.path).unwrap();
+        let bytes: Vec<u8> = embedding.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert!(!contains(&file, token.as_bytes()));
+        assert!(!contains(&file, &bytes));
+    }
+
+    #[test]
+    fn saving_a_duplicate_id_fails_and_leaves_exactly_one_fts_row() {
+        let db = db();
+        let saved = fact("The user prefers dark mode");
+        FactStore::save(&db.store, &saved).unwrap();
+
+        assert!(
+            FactStore::save(&db.store, &Fact { statement: "A different statement".into(), ..saved.clone() })
+                .is_err()
+        );
+        assert_eq!(db.fts_rows(saved.id), 1);
+    }
+
+    #[test]
+    fn save_refuses_an_inferred_fact_about_a_relation_and_accepts_the_other_combinations() {
+        let db = db();
+        let refused = Fact {
+            subject: Subject::Relation(RelationId::mint()),
+            provenance: Provenance::Inferred,
+            ..fact("x")
+        };
+        assert!(FactStore::save(&db.store, &refused).is_err());
+        assert_eq!(db.store.find_by_id(refused.id).unwrap(), None);
+        assert_eq!(db.fts_rows(refused.id), 0);
+
+        let about_user = Fact { provenance: Provenance::Inferred, ..fact("y") };
+        let about_relation = Fact { subject: Subject::Relation(RelationId::mint()), ..fact("z") };
+        FactStore::save(&db.store, &about_user).unwrap();
+        FactStore::save(&db.store, &about_relation).unwrap();
+        assert_eq!(db.store.find_by_id(about_user.id).unwrap(), Some(about_user));
+        assert_eq!(db.store.find_by_id(about_relation.id).unwrap(), Some(about_relation));
+    }
+
+    #[test]
+    fn search_by_embedding_orders_facts_by_cosine_distance_to_the_query_vector() {
+        let db = db();
+        let close = Fact { embedding: Some(vec![1.0, 0.0, 0.0]), ..fact("Close") };
+        let medium = Fact { embedding: Some(vec![0.0, 1.0, 0.0]), ..fact("Medium") };
+        let far = Fact { embedding: Some(vec![-1.0, 0.0, 0.0]), ..fact("Far") };
+        for f in [&medium, &far, &close] {
+            FactStore::save(&db.store, f).unwrap();
+        }
+
+        let found = db.store.search_by_embedding(&[0.9, 0.1, 0.0], 3, 2.0).unwrap();
+        assert_eq!(ids(&found), [close.id, medium.id, far.id]);
+    }
+
+    #[test]
+    fn search_by_embedding_leaves_out_superseded_facts_facts_without_embedding_and_facts_beyond_the_maximum_distance()
+     {
+        let db = db();
+        let close = Fact { embedding: Some(vec![1.0, 0.0, 0.0]), ..fact("Close") };
+        let superseded = Fact {
+            embedding: Some(vec![1.0, 0.0, 0.0]),
+            valid_to: Some(instant("2026-02-01T00:00:00Z")),
+            ..fact("Old")
+        };
+        let far = Fact { embedding: Some(vec![0.0, 1.0, 0.0]), ..fact("Far") };
+        let none = Fact { embedding: None, ..fact("None") };
+        for f in [&close, &superseded, &far, &none] {
+            FactStore::save(&db.store, f).unwrap();
+        }
+
+        assert_eq!(ids(&db.store.search_by_embedding(&[1.0, 0.0, 0.0], 10, 0.5).unwrap()), [close.id]);
+    }
+
+    #[test]
+    fn find_current_without_embedding_returns_current_facts_without_one_and_set_embedding_gives_them_one() {
+        let db = db();
+        let missing = Fact { embedding: None, ..fact("No vector yet") };
+        let superseded =
+            Fact { embedding: None, valid_to: Some(instant("2026-02-01T00:00:00Z")), ..fact("Old") };
+        let embedded = fact("Has a vector");
+        for f in [&missing, &superseded, &embedded] {
+            FactStore::save(&db.store, f).unwrap();
+        }
+
+        assert_eq!(ids(&db.store.find_current_without_embedding(10).unwrap()), [missing.id]);
+        db.store.set_embedding(missing.id, &[0.5, 0.5, 0.0]).unwrap();
+        assert_eq!(db.store.find_by_id(missing.id).unwrap().unwrap().embedding, Some(vec![0.5, 0.5, 0.0]));
+        assert!(db.store.find_current_without_embedding(10).unwrap().is_empty());
+    }
+}
+
+mod sessions {
+    use super::*;
+
+    fn user(text: &str, at: &str) -> UserMessage {
+        UserMessage { id: MessageId::mint(), authored_at: instant(at), text: text.into(), braindump: false }
+    }
+
+    fn session(at: &str) -> Session {
+        Session::new(SessionId::mint(), instant(at), None)
+    }
+
+    #[test]
+    fn an_unknown_session_is_not_found_and_takes_no_messages() {
+        let db = db();
+        let id = SessionId("nope".into());
+        assert_eq!(SessionRepository::find(&db.store, &id).unwrap(), None);
+        assert!(
+            db.store.append(&id, &[Message::User(user("hi", "2026-01-01T00:00:00Z"))]).unwrap().is_empty()
+        );
+    }
+
+    #[test]
+    fn stores_a_session_and_its_messages_in_append_order_and_appends_only_new_ids() {
+        let db = db();
+        let opened = session("2026-01-01T00:00:00Z");
+        let id = db.store.open(&opened).unwrap();
+        let (later, earlier) =
+            (user("later", "2026-01-02T00:00:00Z"), user("earlier", "2026-01-01T00:00:00Z"));
+        db.store.append(&id, &[Message::User(later.clone()), Message::User(earlier.clone())]).unwrap();
+        let appended = db.store.append(&id, &[Message::User(later.clone())]).unwrap();
+
+        assert!(appended.is_empty());
+        let found = SessionRepository::find(&db.store, &id).unwrap().unwrap();
+        assert_eq!(found.messages, [Message::User(later), Message::User(earlier)]);
+        assert_eq!(found.opened_at, opened.opened_at);
+    }
+
+    #[test]
+    fn stores_the_thread_title_and_close_time_and_the_recalled_fact_ids_of_a_reply() {
+        let db = db();
+        let thread = Thread { id: ThreadId::mint(), name: "Move".into() };
+        ThreadStore::save(&db.store, &thread).unwrap();
+        let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        let question = user("hi", "2026-01-01T00:00:01Z");
+        db.store.append(&id, &[Message::User(question.clone())]).unwrap();
+        let reply = AssistantMessage {
+            id: MessageId::mint(),
+            authored_at: instant("2026-01-01T00:00:02.123456Z"),
+            text: "hello".into(),
+            answers: vec![question.id],
+            recalled: vec![FactId::mint(), FactId::mint()],
+        };
+        db.store.append_reply(&id, &reply, &[]).unwrap();
+        db.store
+            .update(&id, &mut |s| {
+                s.thread_id = Some(thread.id);
+                s.title = Some("Moving".into());
+                s.closed_at = Some(instant("2026-01-02T00:00:00Z"));
+            })
+            .unwrap();
+
+        let found = SessionRepository::find(&db.store, &id).unwrap().unwrap();
+        assert_eq!(found.messages[1], Message::Assistant(reply.clone()));
+        assert_eq!((found.thread_id, found.title.as_deref()), (Some(thread.id), Some("Moving")));
+        assert_eq!(found.closed_at, Some(instant("2026-01-02T00:00:00Z")));
+        let pending = db.store.pending_extractions().unwrap();
+        assert_eq!((pending[0].session_id.clone(), pending[0].reply_id), (id, reply.id));
+    }
+
+    #[test]
+    fn a_pending_extraction_counts_the_chunks_whose_extraction_ran_until_it_is_done() {
+        let db = db();
+        let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        let reply = AssistantMessage {
+            id: MessageId::mint(),
+            authored_at: instant("2026-01-01T00:00:00Z"),
+            text: "ok".into(),
+            answers: vec![],
+            recalled: vec![],
+        };
+        db.store.append_reply(&id, &reply, &[]).unwrap();
+        db.store.chunk_extracted(reply.id).unwrap();
+        db.store.chunk_extracted(reply.id).unwrap();
+        assert_eq!(db.store.pending_extractions().unwrap()[0].chunks_done, 2);
+
+        db.store.extraction_done(reply.id).unwrap();
+        assert!(db.store.pending_extractions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_second_session_with_the_same_client_group_ref_returns_the_first_session() {
+        let db = db();
+        let reference = Some(ClientGroupRef("capture-1".into()));
+        let first = Session { client_group_ref: reference.clone(), ..session("2026-01-01T00:00:00Z") };
+        let second = Session { client_group_ref: reference, ..session("2026-01-02T00:00:00Z") };
+
+        assert_eq!(db.store.open(&first).unwrap(), first.id);
+        assert_eq!(db.store.open(&second).unwrap(), first.id);
+    }
+
+    #[test]
+    fn lists_the_sessions_with_a_message_from_the_user_newest_first() {
+        let db = db();
+        let old = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        let new = db.store.open(&session("2026-01-03T00:00:00Z")).unwrap();
+        db.store.open(&session("2026-01-05T00:00:00Z")).unwrap();
+        db.store.append(&old, &[Message::User(user("a", "2026-01-01T00:00:00Z"))]).unwrap();
+        db.store.append(&new, &[Message::User(user("b", "2026-01-03T00:00:00Z"))]).unwrap();
+
+        let listed: Vec<SessionId> = db.store.listed().unwrap().into_iter().map(|s| s.id).collect();
+        assert_eq!(listed, [new, old]);
+    }
+
+    #[test]
+    fn a_session_without_an_extraction_has_no_session_state_and_a_later_save_replaces_it() {
+        let db = db();
+        let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        assert_eq!(SessionStateStore::find(&db.store, &id).unwrap(), None);
+
+        let first = SessionState {
+            intent: Some("Find a bike".into()),
+            language: Some("Dutch".into()),
+            constraints: vec!["under 800".into()],
+            decisions: vec!["used".into()],
+            open_questions: vec!["size?".into()],
+            removed_constraints: vec!["no e-bikes".into()],
+        };
+        SessionStateStore::save(&db.store, &id, &first).unwrap();
+        assert_eq!(SessionStateStore::find(&db.store, &id).unwrap(), Some(first));
+
+        let second = SessionState { intent: Some("Pick".into()), ..SessionState::default() };
+        SessionStateStore::save(&db.store, &id, &second).unwrap();
+        assert_eq!(SessionStateStore::find(&db.store, &id).unwrap(), Some(second));
+    }
+}
+
+mod summaries {
+    use super::*;
+
+    fn thread(db: &Db, name: &str) -> ThreadId {
+        let thread = Thread { id: ThreadId::mint(), name: name.into() };
+        ThreadStore::save(&db.store, &thread).unwrap();
+        thread.id
+    }
+
+    fn saved_fact(db: &Db) -> FactId {
+        let f = fact("x");
+        FactStore::save(&db.store, &f).unwrap();
+        f.id
+    }
+
+    #[test]
+    fn a_thread_is_unique_by_name_ignoring_case() {
+        let db = db();
+        let first = thread(&db, "House move");
+        ThreadStore::save(&db.store, &Thread { id: ThreadId::mint(), name: "house MOVE".into() }).unwrap();
+
+        assert_eq!(ThreadStore::all(&db.store).unwrap(), [Thread { id: first, name: "House move".into() }]);
+    }
+
+    #[test]
+    fn round_trips_a_summary_with_the_facts_it_was_made_from_and_a_new_summary_replaces_it() {
+        let db = db();
+        let id = thread(&db, "Move");
+        let (a, b) = (saved_fact(&db), saved_fact(&db));
+        let mut made_from = vec![a, b];
+        made_from.sort();
+        let first = ThreadSummary { thread_id: id, text: "First.".into(), made_from: made_from.clone() };
+        ThreadSummaryStore::save(&db.store, &first).unwrap();
+        assert_eq!(ThreadSummaryStore::find(&db.store, id).unwrap(), Some(first));
+
+        let second = ThreadSummary { thread_id: id, text: "Second.".into(), made_from: vec![a] };
+        ThreadSummaryStore::save(&db.store, &second).unwrap();
+        assert_eq!(ThreadSummaryStore::find(&db.store, id).unwrap(), Some(second));
+    }
+
+    #[test]
+    fn erasing_what_was_made_from_a_fact_destroys_only_the_summaries_made_from_it() {
+        let db = db();
+        let (one, two) = (thread(&db, "One"), thread(&db, "Two"));
+        let (a, b) = (saved_fact(&db), saved_fact(&db));
+        ThreadSummaryStore::save(
+            &db.store,
+            &ThreadSummary { thread_id: one, text: "1".into(), made_from: vec![a] },
+        )
+        .unwrap();
+        ThreadSummaryStore::save(
+            &db.store,
+            &ThreadSummary { thread_id: two, text: "2".into(), made_from: vec![b] },
+        )
+        .unwrap();
+
+        assert_eq!(db.store.erase_made_from(a).unwrap(), [one]);
+        assert_eq!(ThreadSummaryStore::find(&db.store, one).unwrap(), None);
+        assert!(ThreadSummaryStore::find(&db.store, two).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_fact_cannot_be_erased_while_a_summary_made_from_it_exists() {
+        let db = db();
+        let id = thread(&db, "Move");
+        let a = saved_fact(&db);
+        ThreadSummaryStore::save(
+            &db.store,
+            &ThreadSummary { thread_id: id, text: "1".into(), made_from: vec![a] },
+        )
+        .unwrap();
+
+        assert!(FactStore::erase(&db.store, a).is_err());
+        assert!(db.store.find_by_id(a).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_summary_cannot_be_made_from_a_fact_that_does_not_exist() {
+        let db = db();
+        let id = thread(&db, "Move");
+        let summary = ThreadSummary { thread_id: id, text: "1".into(), made_from: vec![FactId::mint()] };
+        assert!(ThreadSummaryStore::save(&db.store, &summary).is_err());
+        assert_eq!(ThreadSummaryStore::find(&db.store, id).unwrap(), None);
+    }
+
+    #[test]
+    fn a_thread_stays_pending_until_it_is_consolidated() {
+        let db = db();
+        let id = thread(&db, "Move");
+        db.store.mark_pending(&[id, id]).unwrap();
+        assert_eq!(db.store.pending().unwrap(), [id]);
+
+        db.store.consolidated(id).unwrap();
+        assert!(db.store.pending().unwrap().is_empty());
+    }
+}
+
+mod transactions {
+    use super::*;
+
+    #[test]
+    fn a_failed_transaction_writes_nothing() {
+        let db = db();
+        let kept = fact("before");
+        FactStore::save(&db.store, &kept).unwrap();
+        let rolled_back = fact("inside");
+
+        let result: Result<(), StoreError> = in_transaction(&db.store, || {
+            FactStore::save(&db.store, &rolled_back)?;
+            db.store.supersede(kept.id, instant("2026-02-01T00:00:00Z"))?;
+            Err(StoreError("stop".into()))
+        });
+
+        assert!(result.is_err());
+        assert_eq!(db.store.find_by_id(rolled_back.id).unwrap(), None);
+        assert!(db.store.find_by_id(kept.id).unwrap().unwrap().is_current());
+        assert_eq!(db.fts_rows(rolled_back.id), 0);
+    }
+
+    #[test]
+    fn a_committed_transaction_writes_everything() {
+        let db = db();
+        let (a, b) = (fact("a"), fact("b"));
+        in_transaction(&db.store, || {
+            FactStore::save(&db.store, &a)?;
+            FactStore::save(&db.store, &b)
+        })
+        .unwrap();
+        db.store.run(&mut || Ok(())).unwrap();
+
+        assert!(db.store.find_by_id(a.id).unwrap().is_some());
+        assert!(db.store.find_by_id(b.id).unwrap().is_some());
+    }
+}
+
+mod migrations {
+    use super::*;
+
+    #[test]
+    fn a_reopened_database_keeps_its_data_and_applies_no_migration_twice() {
+        let db = db();
+        let saved = fact("kept");
+        FactStore::save(&db.store, &saved).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
+        let versions: i64 =
+            db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(versions, 8);
+    }
+
+    #[test]
+    fn v3_moves_each_sessions_intent_into_session_states_and_counts_no_chunks_of_a_pending_extraction_yet() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(include_str!("../migrations/V1__initial_schema.sql")).unwrap();
+        raw.execute_batch(include_str!("../migrations/V2__thread_summaries.sql")).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE flyway_schema_history (installed_rank INTEGER, version TEXT, description TEXT, success INTEGER);
+             INSERT INTO flyway_schema_history VALUES (1, '1', 'initial schema', 1), (2, '2', 'thread summaries', 1);
+             INSERT INTO sessions (id, opened_at, intent) VALUES ('s1', 0, 'Plan the move'), ('s2', 0, NULL);
+             INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled)
+                 VALUES ('00000000-0000-4000-8000-000000000001', 's1', 'ASSISTANT', 0, 'Go on.', '', '');
+             INSERT INTO pending_extractions (reply_id) VALUES ('00000000-0000-4000-8000-000000000001');",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+        let state = SessionStateStore::find(&store, &SessionId("s1".into())).unwrap().unwrap();
+        assert_eq!(state.intent.as_deref(), Some("Plan the move"));
+        assert!(state.constraints.is_empty());
+        assert_eq!(SessionStateStore::find(&store, &SessionId("s2".into())).unwrap(), None);
+        let pending = store.pending_extractions().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            (pending[0].reply_id.to_string(), pending[0].chunks_done),
+            ("00000000-0000-4000-8000-000000000001".to_string(), 0)
+        );
+        let raw = Connection::open(&path).unwrap();
+        let columns: Vec<String> = raw
+            .prepare("SELECT name FROM pragma_table_info('sessions')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(!columns.contains(&"intent".to_string()), "{columns:?}");
+    }
+}

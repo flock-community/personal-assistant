@@ -143,12 +143,12 @@ test("the transcript opens at the newest item", async ({ page }) => {
   await expect(page.getByText("Dev seed message 1,")).not.toBeInViewport();
 });
 
-test("the Sessions view marks the current session by its title and says closed ones are in the Notebook", async ({ page }) => {
+test("the Sessions view marks the current session by its title and says closed ones are in the Audit", async ({ page }) => {
   await page.goto("/");
   await send(page, "first capture");
   await page.getByRole("banner").getByRole("button", { name: "Sessions" }).click();
 
   const sessions = page.getByRole("navigation", { name: "Sessions" }).last();
   await expect(sessions.locator("[aria-current=true]")).toHaveText("first capture");
-  await expect(sessions.getByText("Closed sessions are in the Notebook.", { exact: false })).toBeVisible();
+  await expect(sessions.getByText("Closed sessions are in the Audit.", { exact: false })).toBeVisible();
 });
