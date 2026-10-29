@@ -4,7 +4,7 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 const backend = "http://127.0.0.1:18080";
 
 test("a question about mail asks for an Approval in the UI, and the allowed Lookup runs against the fake Gmail and is disclosed", async ({ page, request }) => {
-  // The streamed text shows first; the stored reply, which carries the Disclosure, waits for the cat's trip unless motion is reduced.
+  // The stored reply shows as soon as it lands; reduced motion avoids any animation that could delay visibility.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await page.getByPlaceholder("Say the thing").fill("Any mail about the invoice?");

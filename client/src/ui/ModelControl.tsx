@@ -59,7 +59,7 @@ export function ModelControl({
     <div
       className="relative"
       onKeyDown={(event) => {
-        if (event.key === "Escape") setOpen(false);
+        if (event.key === "Escape") { setOpen(false); event.preventDefault(); }
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);

@@ -4,8 +4,8 @@
  *
  * Two kinds of state meet here. The resting ones (standby, attending, listening) come from layout booleans only,
  * through derivePosture and the composer's emptiness, so PER-32's rule holds: nothing the user typed and no reply
- * latency reaches them. The active ones (thinking, speaking, approval, offline) are the reply indicator's, as the
- * cat's trip was: they say what the turn is doing, not what the assistant makes of the user.
+ * latency reaches them. The active ones (thinking, speaking, approval, offline) are the reply indicator's:
+ * they say what the turn is doing, not what the assistant makes of the user.
  */
 
 import type { Posture } from "./posture";

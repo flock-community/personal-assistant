@@ -3,11 +3,11 @@ import type { PersistenceState } from "../capture/buffer";
 import type { Disclosure, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
 import { DISCLOSED_LABEL } from "./approvals";
 import { Clock, DateStamp } from "./Clock";
-import type { BackendStatus } from "./Header";
+import { backendStatusText, type BackendStatus } from "./Header";
 import type { Posture } from "./posture";
 import { Reactor } from "./Reactor";
 import { REACTOR_LABEL, type ReactorState } from "./reactor";
-import { contextLevel, meters } from "./streaming";
+import { contextLevel, filledCells, meters } from "./streaming";
 import { formatClock, RecalledList } from "./Transcript";
 
 const GAUGE_CELLS = 20;
@@ -21,14 +21,11 @@ function Section({ label, children, className = "" }: { label: string; children:
   );
 }
 
-function linkReadout(backend: BackendStatus): { text: string; tone: string } {
+function linkTone(backend: BackendStatus): string {
   switch (backend.kind) {
-    case "unknown":
-      return { text: "Not contacted", tone: "" };
-    case "unreachable":
-      return { text: "No answer", tone: "text-danger" };
-    case "reachable":
-      return { text: `Answered ${backend.at}`, tone: "text-accent" };
+    case "unknown": return "";
+    case "unreachable": return "text-danger";
+    case "reachable": return "text-accent";
   }
 }
 
@@ -36,7 +33,7 @@ function linkReadout(backend: BackendStatus): { text: string; tone: string } {
 function Throughput({ stats }: { stats?: ReplyStats }) {
   const shown = stats && meters(stats);
   if (!stats || !shown) return <p className="m-0 font-mono text-xs text-muted">No reply measured in this Session yet.</p>;
-  const filled = Math.round((shown.contextPercent * GAUGE_CELLS) / 100);
+  const filled = filledCells(shown.contextPercent, GAUGE_CELLS);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between font-mono text-xs">
@@ -97,7 +94,6 @@ export function Telemetry({
   disclosures: Disclosure[];
   className?: string;
 }) {
-  const link = linkReadout(backend);
   return (
     <aside aria-label="Telemetry" className={`hud-rail hud-rail-right flex-col gap-5 overflow-y-auto p-4 ${className}`}>
       {showCore && (
@@ -117,7 +113,7 @@ export function Telemetry({
             <DateStamp />
           </dd>
           <dt>Backend</dt>
-          <dd className={link.tone}>{link.text}</dd>
+          <dd className={linkTone(backend)}>{backendStatusText(backend)}</dd>
           <dt>Model</dt>
           <dd className="truncate" title={models?.current}>
             {models?.current ?? "unknown"}

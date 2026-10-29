@@ -6,7 +6,7 @@ Labels: the events and the meters are **foundation**. The WebSocket is **throwaw
 
 ## Why
 
-Today the client polls `GET /sessions/{id}` every 3 seconds and shows a reply only once it is whole and stored. On a warm model a short reply takes a few seconds to write; on a cold one, loading the model comes first. In both cases the user looks at a waiting cat for the whole time, then gets all the text at once, up to 3 seconds after it was stored.
+Today the client polls `GET /sessions/{id}` every 3 seconds and shows a reply only once it is whole and stored. On a warm model a short reply takes a few seconds to write; on a cold one, loading the model comes first. The reply appears as soon as it is stored, but the user sees nothing until that point.
 
 Streaming shows the first words as soon as the model writes them. The reply is no faster to finish, but the wait before something happens drops to the time before the first token.
 

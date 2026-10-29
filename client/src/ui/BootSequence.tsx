@@ -18,7 +18,6 @@ function markSeen() {
   try {
     sessionStorage.setItem(SEEN_KEY, "1");
   } catch {
-    // See seen.
   }
 }
 

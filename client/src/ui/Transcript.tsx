@@ -7,7 +7,7 @@ import { Reactor } from "./Reactor";
 import { REACTOR_LABEL, type ReactorState } from "./reactor";
 import { closeOpenMarkdown } from "./partial-markdown";
 import type { Draft } from "./streaming";
-import type { BackendStatus } from "./Header";
+import { backendStatusText, type BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
 
 export function formatClock(date: Date | string): string {
@@ -167,7 +167,7 @@ export function ColdOpen({
   persistence: PersistenceState;
   pendingCount: number;
 }) {
-  const link = backend.kind === "unreachable" ? "No answer" : backend.kind === "reachable" ? `Answered ${backend.at}` : "Not contacted yet";
+  const link = backendStatusText(backend);
   return (
     <div className="cold-open mt-auto flex flex-col items-center gap-3 px-4 pt-2 pb-4 sm:gap-4 sm:pt-6">
       <div className="relative">

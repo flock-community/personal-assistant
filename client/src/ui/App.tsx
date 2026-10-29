@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useMediaQuery } from "./motion";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
@@ -71,6 +72,7 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const isLg = useMediaQuery("(min-width: 1024px)");
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string | undefined>(undefined);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -656,7 +658,7 @@ export function App() {
   useEffect(() => {
     if (!sessionsOpen && !telemetryOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeDrawers();
+      if (event.key === "Escape" && !event.defaultPrevented) closeDrawers();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -757,7 +759,7 @@ export function App() {
           </main>
           <div ref={dockRef} className="dock relative z-10 flex-none">
             <div className="notices space-y-1 px-4 pb-1 empty:hidden">
-              {stats && !pageOpen && <Meters stats={stats} />}
+              {stats && !pageOpen && <div className="lg:hidden"><Meters stats={stats} /></div>}
               {persistence !== "granted" && <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>}
               {bufferFull && (
                 <p role="alert" className="notice-danger m-0">
@@ -800,7 +802,7 @@ export function App() {
           */}
           <div aria-hidden="true" className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"}`} />
         </div>
-        {telemetry("hidden w-76 flex-none border-l lg:flex")}
+        {isLg && telemetry("w-76 flex-none border-l flex")}
         {(sessionsOpen || telemetryOpen) && (
           <div aria-hidden="true" className={`drawer-scrim ${sessionsOpen ? "md:hidden" : "lg:hidden"}`} onClick={closeDrawers} />
         )}

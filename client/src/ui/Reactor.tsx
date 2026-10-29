@@ -37,9 +37,14 @@ export function Reactor({
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg || reduced || typeof svg.getAnimations !== "function") return;
-    for (const animation of svg.getAnimations({ subtree: true })) {
-      if (animation instanceof CSSAnimation) animation.updatePlaybackRate(rate);
-    }
+    const applyRate = () => {
+      for (const animation of svg.getAnimations({ subtree: true })) {
+        if (animation instanceof CSSAnimation) animation.updatePlaybackRate(rate);
+      }
+    };
+    applyRate();
+    svg.addEventListener("animationstart", applyRate);
+    return () => svg.removeEventListener("animationstart", applyRate);
   }, [state, rate, reduced]);
 
   useEffect(() => {

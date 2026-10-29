@@ -22,7 +22,7 @@ export function Clock({ className = "" }: { className?: string }) {
 export function DateStamp({ className = "" }: { className?: string }) {
   const now = useNow(60_000);
   return (
-    <time dateTime={now.toISOString().slice(0, 10)} className={`tabular-nums ${className}`}>
+    <time dateTime={`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`} className={`tabular-nums ${className}`}>
       {now.toLocaleDateString([], { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}
     </time>
   );

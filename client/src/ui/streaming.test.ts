@@ -84,8 +84,13 @@ describe("meters", () => {
   });
 
   it("fills eight cells and warns at maat's thresholds", () => {
-    expect([0, 25, 50, 100].map(filledCells)).toEqual([0, 2, 4, 8]);
+    expect([0, 25, 50, 100].map((v) => filledCells(v))).toEqual([0, 2, 4, 8]);
     expect([49, 50, 79, 80].map(contextLevel)).toEqual(["ok", "filling", "filling", "full"]);
+  });
+
+  it("fills a custom cell count", () => {
+    expect(filledCells(50, 20)).toBe(10);
+    expect(filledCells(100, 20)).toBe(20);
   });
 });
 

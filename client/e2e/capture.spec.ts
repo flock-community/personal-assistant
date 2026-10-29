@@ -33,7 +33,7 @@ test("a capture is stored and answered once", async ({ page }) => {
 
   await expect(page.getByText("walk the dog")).toBeVisible();
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
-  await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
 });
 
 test("claims no reachability before a request has succeeded", async ({ page }) => {
@@ -45,7 +45,7 @@ test("claims no reachability before a request has succeeded", async ({ page }) =
   await hideAndShow(page);
   await page.waitForTimeout(500);
 
-  await expect(page.getByText(/Reachable/)).toHaveCount(0);
+  await expect(page.getByRole("banner").getByText(/Reachable/)).toHaveCount(0);
 });
 
 test("shows the backend as unreachable and keeps the capture pending while it sleeps", async ({ page }) => {
@@ -265,7 +265,7 @@ test("sending from far up the transcript scrolls down to the new message and the
   await page.setViewportSize({ width: 375, height: 700 });
   await page.goto("/");
   // The seed goes in after the Session is open, whose messages would replace it.
-  await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
   await page.waitForFunction(() => "__seedLongSession" in window);
   await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
   await page.getByRole("main").evaluate((main) => main.scrollTo(0, 0));

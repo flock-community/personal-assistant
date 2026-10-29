@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
-/** The command line: the one place the user speaks. */
 export function Composer({
   onCapture,
   autoFocus,

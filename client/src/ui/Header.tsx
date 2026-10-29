@@ -9,10 +9,10 @@ export type BackendStatus = { kind: "unknown" } | { kind: "unreachable" } | { ki
 
 // The client knows a request failed, never why (Unreachable carries no
 // reason). Claiming Asleep would be a false claim under the threat model.
-function statusText(status: BackendStatus): string {
+export function backendStatusText(status: BackendStatus): string {
   switch (status.kind) {
     case "unknown":
-      return "Not contacted yet";
+      return "Not contacted";
     case "unreachable":
       return "Unreachable";
     case "reachable":
@@ -110,7 +110,7 @@ export function Header({
       </div>
       <div className="ticker flex h-7 items-center gap-4 overflow-hidden border-t border-line-soft px-4 font-mono text-[0.6875rem] tracking-[0.12em] whitespace-nowrap text-muted uppercase">
         <span data-link={backend.kind} className="link-status">
-          {statusText(backend)}
+          {backendStatusText(backend)}
         </span>
         {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
         <Clock className="ml-auto text-ink" />

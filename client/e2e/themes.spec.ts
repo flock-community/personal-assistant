@@ -26,7 +26,7 @@ async function pickTheme(page: Page, label: string) {
 /** The dev build's no-UI hook (App.tsx) that seeds a session long enough to scroll. */
 async function seedLongSession(page: Page) {
   // The seed goes in after the Session is open, whose messages would replace it.
-  await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
   await page.waitForFunction(() => "__seedLongSession" in window);
   await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
 }
@@ -171,7 +171,7 @@ test("the Telemetry drawer opens from the header on a phone and closes on Escape
 
   const rail = page.getByRole("complementary", { name: "Telemetry" });
   await expect(rail).toBeVisible();
-  await expect(rail.getByRole("region", { name: "Systems" })).toContainText(/Answered \d\d:\d\d/);
+  await expect(rail.getByRole("region", { name: "Systems" })).toContainText(/Reachable \d\d:\d\d/);
   await page.keyboard.press("Escape");
   await expect(rail).toHaveCount(0);
 });
