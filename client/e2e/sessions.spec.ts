@@ -14,7 +14,6 @@ test.afterEach(async ({ page }) => {
 });
 
 test("lists the open Sessions by title and returns to an earlier one", async ({ page }) => {
-  // Reduced motion: the reply renders without the cat's trip.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   const sessions = page.getByRole("navigation", { name: "Sessions" });

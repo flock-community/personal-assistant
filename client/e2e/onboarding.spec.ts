@@ -7,7 +7,7 @@ function startOnboarding(page: import("@playwright/test").Page) {
 test("a cold open is an ordinary empty session", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
   await expect(page.getByText("Say the thing.")).toBeVisible();
   await expect(page.getByText("Hi, I'm Milo.")).toHaveCount(0);
 });

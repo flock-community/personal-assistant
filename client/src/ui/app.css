@@ -2,101 +2,76 @@
 
 /*
  * The token layer. Every colour role is a Tailwind theme variable, and
- * nothing else in the client may use a literal colour, except the
- * illustrations (cats, vine), which draw in their own colours.
- * The values below are Mykonos, the default theme. Each Terminal flavour
- * redefines the same variables under its data-theme, so components use one
- * token name in every theme.
+ * nothing else in the client may use a literal colour. The values below are
+ * Jarvis, the default theme: arc-reactor cyan on a near-black navy. Friday
+ * redefines the primary hue under its data-theme. Amber and red are not part
+ * of a theme's hue: amber always means a request waits for the user (an
+ * Approval, a pending capture), red always means danger (erase, a lost link).
  */
 @theme {
-  /*
-   * Mykonos is The Whitewash (DESIGN.md): one job per hue, and no hue does
-   * two. The role names here are this client's; the values are that table.
-   */
-  --color-page: oklch(98.7% 0.008 85); /* Limewash plaster. The page. */
-  --color-panel: oklch(96.3% 0.02 80); /* Sun-washed sand. The assistant's reply, the Sessions panel. */
-  --color-crust: oklch(93.8% 0.02 78); /* Stone. The ledge under the composer. Terminal: the tab bar. */
-  --color-ink: #1b1d21; /* Text on the ground and on sand. */
-  --color-muted: #5a5d63; /* Meta text: times, notes, hints. */
-  --color-line: #0f6b66; /* Joinery teal. Rules and borders. */
-  --color-accent: #0f6b66; /* Joinery teal. All control chrome: composer frame, focus rings, rules. */
-  --color-signage: #123c7a; /* Enamel navy. Status plates only. Signage, never speech. */
-  --color-send: #d81b60; /* Bougainvillea. The Send control and the flowers. */
-  --color-on-send: #ffffff;
-  --color-pending: #123c7a; /* The Pending label, on its plate. */
-  --color-user: #1f5fa6; /* Aegean blue. The user's own utterance card. Nothing else. */
-  --color-on-user: #ffffff;
-  --color-status: #123c7a; /* The status plate's enamel. */
-  --color-cat-fur: #d98a4a;
-  --color-cat-light: #fbf3e8;
-  --color-cat-keyline: #1b1d21;
-  --color-glow: oklch(96% 0.05 85 / 0.9); /* The warm light at the top right of the Mykonos page. */
-  --color-sun: oklch(96% 0.05 88 / 0.35); /* The sunlight over the whole Mykonos wall. */
+  --color-page: #03070d; /* The void behind the HUD. */
+  --color-panel: #071423; /* Panels: replies, rails, popovers. */
+  --color-crust: #0a1b2e; /* Raised or inset fields. */
+  --color-chrome: #040c16e0; /* Header and rails, over the grid. */
+  --color-ink: #d6f1ff; /* Text. */
+  --color-muted: #86a9be; /* Meta text: labels, times, hints. 7.9:1 on the page. */
+  --color-line: #4fd8ff47; /* Luminous 1px rules and frames. */
+  --color-line-soft: #4fd8ff21;
+  --color-accent: #4fd8ff; /* The arc reactor. Controls, focus, the assistant. */
+  --color-accent-strong: #a8ecff;
+  --color-on-accent: #01131c;
+  --color-core: #effcff; /* The white-hot centre of the reactor. */
+  --color-glow: #4fd8ff59;
+  --color-user: #4fd8ff12; /* The user's own lines: a tint, never a card. */
+  --color-warn: #ffb547; /* Amber: an Approval, a Disclosure, the context filling. */
+  --color-on-warn: #1d1100;
+  --color-pending: #ffb547; /* A capture not yet taken by the backend. */
+  --color-danger: #ff5b6b; /* Red: erase, a lost link, a full buffer. 6:1 on the page. */
+  --color-swatch-jarvis: #4fd8ff;
+  --color-swatch-friday: #e88cff;
 
-  /*
-   * Zain: chosen by `impeccable font-match --rank` against the comp's own
-   * lettering (distance 0.501, +2% density at 400), not by taste. A
-   * humanist grotesque with open apertures and flared, slightly irregular
-   * stroke endings. Latin subset carries Dutch and English equally.
-   */
-  --font-sans: "Zain", system-ui, sans-serif;
-  --font-mono: "MesloLGS Nerd Font Mono", "MesloLGS NF", "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Rajdhani: a squared, technical display face for labels, titles and buttons. Body text stays in the system face. */
+  --font-display: "Rajdhani", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 }
 
-/* Catppuccin Mocha, the official values. */
-:root[data-theme="terminal-mocha"] {
-  color-scheme: dark;
-  --color-page: #1e1e2e; /* base */
-  --color-panel: #181825; /* mantle */
-  --color-crust: #11111b;
-  --color-ink: #cdd6f4; /* text */
-  --color-muted: #a6adc8; /* subtext0 */
-  --color-line: #313244; /* surface0 */
-  --color-accent: #cba6f7; /* mauve */
-  --color-send: #cba6f7;
-  --color-on-send: #11111b;
-  --color-pending: #f9e2af; /* yellow */
-  --color-user: transparent;
-  --color-on-user: #cdd6f4;
-  --color-signage: #cba6f7;
-  --color-status: transparent;
-  --color-cat-fur: #fab387; /* peach */
-  --color-cat-light: #f5e0dc; /* rosewater */
-  --color-cat-keyline: #11111b;
-}
-
-/* Catppuccin Latte. Peach and yellow are darkened for text contrast. */
-:root[data-theme="terminal-latte"] {
-  --color-page: #eff1f5;
-  --color-panel: #e6e9ef;
-  --color-crust: #dce0e8;
-  --color-ink: #4c4f69;
-  --color-muted: #5c5f77; /* subtext1: subtext0 is under 4.5:1 on mantle */
-  --color-line: #ccd0da;
-  --color-accent: #8839ef;
-  --color-send: #8839ef;
-  --color-on-send: #eff1f5;
-  --color-pending: #a86a0c;
-  --color-user: transparent;
-  --color-on-user: #4c4f69;
-  --color-signage: #8839ef;
-  --color-status: transparent;
-  --color-cat-fur: #d05a08;
-  --color-cat-light: #eff1f5;
-  --color-cat-keyline: #4c4f69;
+:root[data-theme="friday"] {
+  --color-page: #07040d;
+  --color-panel: #120a1d;
+  --color-crust: #1a0f29;
+  --color-chrome: #0a0512e0;
+  --color-ink: #f3e6ff;
+  --color-muted: #b49cc4;
+  --color-line: #e88cff47;
+  --color-line-soft: #e88cff21;
+  --color-accent: #e88cff;
+  --color-accent-strong: #f6c8ff;
+  --color-on-accent: #1a0322;
+  --color-core: #fff3ff;
+  --color-glow: #e88cff59;
+  --color-user: #e88cff12;
 }
 
 @font-face {
-  font-family: "Zain";
-  src: url("/fonts/zain-400.woff2") format("woff2");
-  font-weight: 400;
+  font-family: "Rajdhani";
+  src: url("/fonts/rajdhani-500.woff2") format("woff2");
+  font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Zain";
-  src: url("/fonts/zain-700.woff2") format("woff2");
+  font-family: "Rajdhani";
+  src: url("/fonts/rajdhani-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Rajdhani";
+  src: url("/fonts/rajdhani-700.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -112,7 +87,7 @@
 
 @layer base {
   html {
-    color-scheme: light;
+    color-scheme: dark;
     caret-color: var(--color-accent);
   }
 
@@ -121,24 +96,7 @@
     background: var(--color-page);
     color: var(--color-ink);
     font-family: var(--font-sans);
-  }
-
-  :root[data-theme^="terminal"] body {
-    font-family: var(--font-mono);
-    font-variant-ligatures: none;
-  }
-
-  /*
-   * Mykonos is a limewashed wall in the sun: the plaster texture (produced
-   * material, prompt embedded in the file) under a warm wash, with a soft
-   * light at the top right. Terminal keeps the flat --color-page.
-   */
-  :root[data-theme="mykonos"] .app {
-    background:
-      radial-gradient(circle at 100% 0%, var(--color-glow), transparent 55%),
-      linear-gradient(var(--color-sun), var(--color-sun)),
-      url("/scene/ground.jpg") 0 0 / 768px 768px repeat,
-      var(--color-page);
+    -webkit-font-smoothing: antialiased;
   }
 
   :focus-visible {
@@ -148,10 +106,14 @@
 
   ::selection {
     background: var(--color-accent);
-    color: var(--color-page);
+    color: var(--color-on-accent);
   }
 
-  /* Firefox */
+  ::placeholder {
+    color: var(--color-muted);
+    opacity: 1;
+  }
+
   * {
     scrollbar-color: var(--color-line) transparent;
     scrollbar-width: thin;
@@ -183,37 +145,1181 @@ body {
   inset-inline: 0;
   top: var(--vvt, 0px);
   height: var(--vvh, 100dvh);
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -8%, color-mix(in oklab, var(--color-accent) 13%, transparent), transparent 70%),
+    var(--color-page);
+}
+
+@layer components {
+  /* The room the HUD floats in: a holographic grid fading out at the edges, scanlines, and a slow sweep. */
+  .hud-backdrop {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    background-image:
+      linear-gradient(to right, var(--color-line-soft) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--color-line-soft) 1px, transparent 1px);
+    background-size: 48px 48px;
+    background-position: center top;
+    mask-image: radial-gradient(ellipse 75% 70% at 50% 45%, #000 20%, transparent 85%);
+    opacity: 0.55;
+  }
+
+  .hud-backdrop::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    height: 18%;
+    background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--color-accent) 9%, transparent), transparent);
+    animation: sweep 11s linear infinite;
+    will-change: transform;
+  }
+
+  .app::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 70;
+    background: repeating-linear-gradient(to bottom, #ffffff05 0 1px, transparent 1px 3px);
+  }
+
+  .app::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    box-shadow: inset 0 0 160px #000000cc;
+  }
+
+  .hud-label {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  /* Corner brackets: drawn by the frame's own pseudo-element, so a panel needs no extra markup for them. */
+  .hud-frame {
+    --frame: var(--color-accent);
+    --bracket: 10px;
+    position: relative;
+    border: 1px solid var(--color-line);
+    background: linear-gradient(180deg, color-mix(in oklab, var(--color-panel) 94%, transparent), color-mix(in oklab, var(--color-panel) 72%, transparent));
+  }
+
+  .hud-frame::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--frame), var(--frame)) top left / var(--bracket) 2px no-repeat,
+      linear-gradient(var(--frame), var(--frame)) top left / 2px var(--bracket) no-repeat,
+      linear-gradient(var(--frame), var(--frame)) top right / var(--bracket) 2px no-repeat,
+      linear-gradient(var(--frame), var(--frame)) top right / 2px var(--bracket) no-repeat,
+      linear-gradient(var(--frame), var(--frame)) bottom left / var(--bracket) 2px no-repeat,
+      linear-gradient(var(--frame), var(--frame)) bottom left / 2px var(--bracket) no-repeat,
+      linear-gradient(var(--frame), var(--frame)) bottom right / var(--bracket) 2px no-repeat,
+      linear-gradient(var(--frame), var(--frame)) bottom right / 2px var(--bracket) no-repeat;
+  }
+
+  /* Header */
+  .hud-header {
+    background: var(--color-chrome);
+    border-bottom: 1px solid var(--color-line);
+    box-shadow: 0 1px 18px color-mix(in oklab, var(--color-accent) 10%, transparent);
+  }
+
+  .ticker {
+    background: color-mix(in oklab, var(--color-page) 55%, transparent);
+  }
+
+  .brand-mark {
+    border-radius: 50%;
+    border: 1px solid var(--color-line);
+    background: radial-gradient(circle, var(--color-core) 0 14%, var(--color-accent) 20%, transparent 46%);
+    box-shadow:
+      inset 0 0 0 5px var(--color-page),
+      inset 0 0 0 6px var(--color-line),
+      0 0 14px var(--color-glow);
+  }
+
+  .link-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--color-ink);
+  }
+
+  .link-status::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--color-muted);
+  }
+
+  .link-status[data-link="reachable"]::before {
+    background: var(--color-accent);
+    box-shadow: 0 0 8px var(--color-accent);
+  }
+
+  .link-status[data-link="unreachable"] {
+    color: var(--color-danger);
+  }
+
+  .link-status[data-link="unreachable"]::before {
+    background: var(--color-danger);
+    box-shadow: 0 0 8px var(--color-danger);
+    animation: blink 1.1s step-end infinite;
+  }
+
+  /* Controls */
+  .hud-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0 0.875rem;
+    font-family: var(--font-display);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--color-ink);
+    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+    border: 1px solid var(--color-line);
+    cursor: pointer;
+    transition:
+      background-color 0.15s,
+      border-color 0.15s,
+      box-shadow 0.15s,
+      color 0.15s;
+  }
+
+  .hud-button:enabled:hover {
+    border-color: var(--color-accent);
+    background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+    box-shadow: 0 0 14px color-mix(in oklab, var(--color-accent) 22%, transparent);
+  }
+
+  .hud-button[aria-pressed="true"] {
+    color: var(--color-accent-strong);
+    border-color: var(--color-accent);
+    background: color-mix(in oklab, var(--color-accent) 20%, transparent);
+    box-shadow: inset 0 0 12px color-mix(in oklab, var(--color-accent) 25%, transparent);
+  }
+
+  .hud-button:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  .hud-button-quiet {
+    min-width: 2.75rem;
+    padding: 0 0.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    color: var(--color-muted);
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .hud-button-quiet:enabled:hover,
+  .hud-button-quiet[aria-expanded="true"] {
+    color: var(--color-ink);
+    border-color: var(--color-line-soft);
+    background: color-mix(in oklab, var(--color-accent) 8%, transparent);
+    box-shadow: none;
+  }
+
+  .hud-button-primary {
+    color: var(--color-on-accent);
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    box-shadow: 0 0 16px var(--color-glow);
+  }
+
+  .hud-button-primary:enabled:hover {
+    background: var(--color-accent-strong);
+    border-color: var(--color-accent-strong);
+  }
+
+  .hud-button-warn {
+    color: var(--color-warn);
+    border-color: color-mix(in oklab, var(--color-warn) 60%, transparent);
+    background: color-mix(in oklab, var(--color-warn) 8%, transparent);
+  }
+
+  .hud-button-warn:enabled:hover {
+    border-color: var(--color-warn);
+    background: color-mix(in oklab, var(--color-warn) 18%, transparent);
+    box-shadow: 0 0 14px color-mix(in oklab, var(--color-warn) 30%, transparent);
+  }
+
+  .hud-button-warn-solid {
+    color: var(--color-on-warn);
+    background: var(--color-warn);
+    border-color: var(--color-warn);
+  }
+
+  .hud-button-warn-solid:enabled:hover {
+    background: color-mix(in oklab, var(--color-warn) 80%, white);
+    border-color: var(--color-warn);
+    box-shadow: 0 0 16px color-mix(in oklab, var(--color-warn) 45%, transparent);
+  }
+
+  .hud-button-danger {
+    color: var(--color-danger);
+    border-color: color-mix(in oklab, var(--color-danger) 60%, transparent);
+    background: color-mix(in oklab, var(--color-danger) 8%, transparent);
+  }
+
+  .hud-button-danger:enabled:hover {
+    border-color: var(--color-danger);
+    background: color-mix(in oklab, var(--color-danger) 18%, transparent);
+    box-shadow: 0 0 14px color-mix(in oklab, var(--color-danger) 30%, transparent);
+  }
+
+  .back-button::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-left: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(45deg);
+  }
+
+  .hud-popover {
+    position: absolute;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    background: var(--color-panel);
+    border: 1px solid var(--color-line);
+    box-shadow:
+      0 14px 40px #000000b3,
+      0 0 18px color-mix(in oklab, var(--color-accent) 14%, transparent);
+  }
+
+  .hud-option {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    text-align: left;
+    font-size: 0.875rem;
+    color: var(--color-ink);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+
+  .hud-option:hover {
+    background: color-mix(in oklab, var(--color-accent) 10%, transparent);
+  }
+
+  .hud-option[aria-pressed="true"] {
+    color: var(--color-accent-strong);
+    font-weight: 600;
+  }
+
+  .option-pip {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border: 1px solid var(--color-line);
+  }
+
+  [aria-pressed="true"] > .option-pip {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    box-shadow: 0 0 8px var(--color-accent);
+  }
+
+  .theme-swatch {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--color-accent);
+    box-shadow: 0 0 8px var(--color-glow);
+  }
+
+  .theme-swatch[data-theme-swatch="jarvis"] {
+    background: var(--color-swatch-jarvis);
+  }
+
+  .theme-swatch[data-theme-swatch="friday"] {
+    background: var(--color-swatch-friday);
+  }
+
+  .hud-input {
+    padding: 0.5rem 0.625rem;
+    color: var(--color-ink);
+    background: color-mix(in oklab, var(--color-page) 70%, transparent);
+    border: 1px solid var(--color-line);
+  }
+
+  .hud-input:focus {
+    border-color: var(--color-accent);
+    outline: none;
+    box-shadow: 0 0 0 1px var(--color-accent);
+  }
+
+  .hud-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    font-family: var(--font-mono);
+    font-size: 0.625rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+    border: 1px solid currentColor;
+  }
+
+  .hud-chip-pending {
+    color: var(--color-pending);
+    border-style: dashed;
+  }
+
+  .hud-chip-warn {
+    color: var(--color-warn);
+  }
+
+  .hud-dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 1.75rem;
+    min-width: 1.75rem;
+    padding: 0 6px;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    color: var(--color-accent);
+    background: transparent;
+    border: 1px solid var(--color-line);
+    cursor: pointer;
+  }
+
+  .hud-dot:hover,
+  .hud-dot[aria-expanded="true"] {
+    background: color-mix(in oklab, currentColor 16%, transparent);
+    border-color: currentColor;
+  }
+
+  .hud-dot-egress {
+    color: var(--color-warn);
+    border-color: color-mix(in oklab, var(--color-warn) 45%, transparent);
+  }
+
+  .hud-link {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--color-accent) 50%, transparent);
+    text-underline-offset: 3px;
+  }
+
+  .hud-link:hover {
+    color: var(--color-accent-strong);
+  }
+
+  .hud-rail .hud-button:not(.hud-button-quiet) {
+    padding-inline: 0.5rem;
+    font-size: 0.875rem;
+    letter-spacing: 0.08em;
+  }
+
+  /* Rails and drawers */
+  .hud-rail {
+    min-height: 0;
+    background: var(--color-chrome);
+    border-color: var(--color-line);
+  }
+
+  .drawer {
+    position: absolute;
+    inset-block: 0;
+    z-index: 40;
+    width: min(20rem, 88vw);
+    background: var(--color-panel);
+    box-shadow: 0 0 48px #000000cc;
+    animation: drawer-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+
+  .drawer-left {
+    left: 0;
+    border-right-width: 1px;
+  }
+
+  .drawer-right {
+    right: 0;
+    border-left-width: 1px;
+    overflow-y: auto;
+    --drawer-from: 16px;
+  }
+
+  .drawer-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 35;
+    background: #01040899;
+  }
+
+  .session-item {
+    position: relative;
+    display: block;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem 0.5rem 1rem;
+    text-align: left;
+    font-family: var(--font-display);
+    font-size: 1rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--color-muted);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+
+  .session-item:enabled:hover {
+    color: var(--color-ink);
+    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+    border-color: var(--color-line-soft);
+  }
+
+  .session-item:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  [aria-current="true"] > .session-item {
+    color: var(--color-ink);
+    border-color: var(--color-line);
+    background: linear-gradient(90deg, color-mix(in oklab, var(--color-accent) 16%, transparent), transparent);
+  }
+
+  [aria-current="true"] > .session-item::before {
+    content: "";
+    position: absolute;
+    left: -1px;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    background: var(--color-accent);
+    box-shadow: 0 0 8px var(--color-accent);
+  }
+
+  .readout {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+
+  .readout dt {
+    align-self: center;
+    font-size: 0.625rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .readout dd {
+    margin: 0;
+    min-width: 0;
+    color: var(--color-ink);
+  }
+
+  .readout-inline {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.375rem 1.25rem;
+  }
+
+  .readout-inline > div {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+
+  .telemetry-section {
+    position: relative;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--color-line-soft);
+  }
+
+  .telemetry-section::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    left: 0;
+    width: 28px;
+    height: 1px;
+    background: var(--color-accent);
+    box-shadow: 0 0 6px var(--color-accent);
+  }
+
+  .core-state {
+    color: var(--color-accent);
+    text-shadow: 0 0 12px var(--color-glow);
+  }
+
+  .core-bay[data-state="approval"] .core-state {
+    color: var(--color-warn);
+  }
+
+  .core-bay[data-state="offline"] .core-state {
+    color: var(--color-danger);
+  }
+
+  .gauge {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    gap: 2px;
+    height: 10px;
+  }
+
+  .gauge > span {
+    background: var(--color-line-soft);
+  }
+
+  .gauge > span[data-on] {
+    background: var(--color-accent);
+    box-shadow: 0 0 6px var(--color-glow);
+  }
+
+  .gauge[data-level="filling"] > span[data-on] {
+    background: var(--color-warn);
+  }
+
+  .gauge[data-level="full"] > span[data-on] {
+    background: var(--color-danger);
+  }
+
+  .feed {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: var(--color-muted);
+  }
+
+  .feed > li {
+    padding: 0.375rem 0.5rem;
+    border-left: 2px solid var(--color-line);
+    background: color-mix(in oklab, var(--color-accent) 4%, transparent);
+    overflow-wrap: anywhere;
+  }
+
+  .feed > li + li {
+    margin-top: 0.375rem;
+  }
+
+  .feed-egress > li {
+    border-left-color: color-mix(in oklab, var(--color-warn) 70%, transparent);
+    background: color-mix(in oklab, var(--color-warn) 4%, transparent);
+  }
+
+  .code-block {
+    margin: 0;
+    padding: 0.625rem 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--color-ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: color-mix(in oklab, var(--color-page) 75%, transparent);
+    border: 1px solid var(--color-line-soft);
+    border-left: 2px solid var(--color-accent);
+  }
+
+  .code-scroll {
+    white-space: pre;
+    overflow-wrap: normal;
+    overflow-x: auto;
+  }
+
+  .code-block-warn {
+    border-left-color: var(--color-warn);
+  }
+
+  /* Transcript */
+  .utterance-body {
+    border-right: 2px solid var(--color-accent);
+    background: linear-gradient(270deg, var(--color-user), transparent);
+  }
+
+  .utterance[data-pending] .utterance-body {
+    border-right-style: dashed;
+    border-right-color: var(--color-pending);
+  }
+
+  .reply {
+    padding: 0.875rem 1.125rem 1rem;
+  }
+
+  .reply::after {
+    content: "";
+    position: absolute;
+    top: -1px;
+    left: 14px;
+    right: 14px;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--color-accent), transparent);
+    opacity: 0.8;
+  }
+
+  .reply,
+  .utterance {
+    animation: materialize 0.4s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  }
+
+  .reply-head {
+    margin-bottom: 0.625rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--color-line-soft);
+  }
+
+  .reply-sigil {
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid var(--color-accent);
+    transform: rotate(45deg);
+    box-shadow: 0 0 8px var(--color-glow);
+  }
+
+  [data-streaming-reply] .reply-sigil {
+    background: var(--color-accent);
+    animation: blink 0.8s step-end infinite;
+  }
+
+  .reply .feed {
+    margin-top: 0.75rem;
+  }
+
+  .reply-indicator {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.875rem;
+    padding: 0.625rem 0.875rem;
+    border: 1px dashed var(--color-line);
+    background: color-mix(in oklab, var(--color-accent) 4%, transparent);
+  }
+
+  .indicator-ring {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--color-accent);
+    border-top-color: transparent;
+    animation: spin 0.9s linear infinite;
+  }
+
+  .indicator-bars {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 12px;
+    margin-left: auto;
+  }
+
+  .indicator-bars > span {
+    width: 3px;
+    height: 100%;
+    background: var(--color-accent);
+    transform-origin: bottom;
+    animation: bars 0.9s ease-in-out infinite;
+  }
+
+  .indicator-bars > span:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+
+  .indicator-bars > span:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+
+  .indicator-bars > span:nth-child(4) {
+    animation-delay: 0.45s;
+  }
+
+  /* The approval: an amber alert. While it waits it dims the transcript around it, without taking the pointer. */
+  .approval {
+    --frame: var(--color-warn);
+    padding: 0 1.125rem 1.125rem;
+    border-color: color-mix(in oklab, var(--color-warn) 45%, transparent);
+    background: linear-gradient(180deg, color-mix(in oklab, var(--color-warn) 9%, var(--color-panel)), var(--color-panel));
+    animation: materialize 0.35s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  }
+
+  .approval[data-waiting] {
+    z-index: 2;
+    box-shadow:
+      0 0 32px color-mix(in oklab, var(--color-warn) 22%, transparent),
+      0 0 0 100vmax #01030799;
+  }
+
+  .approval[data-waiting]::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    pointer-events: none;
+    border: 1px solid var(--color-warn);
+    animation: alert 1.6s ease-in-out infinite;
+  }
+
+  .approval:not([data-waiting]) {
+    --frame: var(--color-line);
+    border-color: var(--color-line);
+    background: var(--color-panel);
+  }
+
+  .hazard {
+    height: 6px;
+    margin: 0 -1.125rem 0.875rem;
+    background: repeating-linear-gradient(-45deg, var(--color-warn) 0 8px, transparent 8px 16px);
+    opacity: 0.85;
+  }
+
+  .approval:not([data-waiting]) .hazard {
+    opacity: 0.2;
+  }
+
+  .approval-glyph {
+    width: 18px;
+    height: 16px;
+    background: var(--color-warn);
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  }
+
+  .approval:not([data-waiting]) .approval-glyph {
+    background: var(--color-muted);
+  }
+
+  /* The cold open */
+  .cold-reactor {
+    display: block;
+    width: min(22vh, 15rem, 60vw);
+    height: min(22vh, 15rem, 60vw);
+  }
+
+  @media (min-width: 768px) and (min-height: 720px) {
+    .cold-reactor {
+      width: min(36vh, 20rem);
+      height: min(36vh, 20rem);
+    }
+  }
+
+  .reactor-caption {
+    display: block;
+    margin-top: 0.25rem;
+    text-align: center;
+    letter-spacing: 0.32em;
+    color: var(--color-accent);
+  }
+
+  [data-reactor-state="approval"] .reactor-caption {
+    color: var(--color-warn);
+  }
+
+  [data-reactor-state="offline"] .reactor-caption {
+    color: var(--color-danger);
+  }
+
+  /* The dock and composer */
+  .notices {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    color: var(--color-muted);
+  }
+
+  .notice-danger {
+    color: var(--color-danger);
+    font-weight: 600;
+  }
+
+  .notice-warn {
+    color: var(--color-warn);
+  }
+
+  .composer {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+
+  .command-bar {
+    background: color-mix(in oklab, var(--color-panel) 88%, transparent);
+    transition:
+      border-color 0.2s,
+      box-shadow 0.2s;
+  }
+
+  .command-bar:focus-within {
+    border-color: color-mix(in oklab, var(--color-accent) 75%, transparent);
+    box-shadow:
+      0 0 0 1px color-mix(in oklab, var(--color-accent) 40%, transparent),
+      0 0 26px color-mix(in oklab, var(--color-accent) 18%, transparent);
+  }
+
+  .command-prompt {
+    font-size: 1.375rem;
+    line-height: 1;
+    text-shadow: 0 0 10px var(--color-glow);
+  }
+
+  .braindump-toggle {
+    padding-inline: 0.625rem;
+    font-size: 0.8125rem;
+  }
+
+  .send-button {
+    min-width: 4.5rem;
+  }
+
+  /* Notebook, Audit and Privacy Status */
+  .page {
+    width: calc(100% - 2rem);
+    max-width: 76ch;
+    margin: 1rem auto;
+    padding: 1.25rem 1.25rem 1.5rem;
+  }
+
+  .page-kicker {
+    margin: 0 0 1rem;
+  }
+
+  .page-heading {
+    margin: 0 0 0.75rem;
+    font-family: var(--font-display);
+    font-size: 1.125rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-accent);
+  }
+
+  .record {
+    padding: 0.75rem;
+    border: 1px solid var(--color-line-soft);
+    border-left: 2px solid var(--color-accent);
+    background: color-mix(in oklab, var(--color-accent) 4%, transparent);
+  }
+
+  .danger-zone {
+    padding: 0.5rem;
+    border: 1px dashed color-mix(in oklab, var(--color-danger) 60%, transparent);
+  }
+
+  .md-heading {
+    font-family: var(--font-display);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: 0.05em;
+    color: var(--color-accent-strong);
+  }
+
+  .hud-list > li {
+    position: relative;
+  }
+
+  .hud-list > li::before {
+    content: "";
+    position: absolute;
+    left: -0.875rem;
+    top: 0.62em;
+    width: 5px;
+    height: 5px;
+    background: var(--color-accent);
+    box-shadow: 0 0 6px var(--color-glow);
+  }
+
+  /* The boot readout */
+  .boot {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    background: radial-gradient(circle at 50% 45%, color-mix(in oklab, var(--color-page) 75%, transparent), var(--color-page) 75%);
+    animation: fade-out 0.4s ease-in 1.5s forwards;
+  }
+
+  .boot-panel {
+    width: min(22rem, calc(100% - 2rem));
+    padding: 1rem 1.125rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+    border: 1px solid var(--color-line);
+    background: color-mix(in oklab, var(--color-panel) 92%, transparent);
+  }
+
+  .boot-title {
+    margin: 0 0 0.75rem;
+    color: var(--color-ink);
+  }
+
+  .boot-lines {
+    margin: 0 0 0.875rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  .boot-lines > li {
+    display: flex;
+    justify-content: space-between;
+    opacity: 0;
+    animation: boot-line 0.2s ease-out forwards;
+  }
+
+  .boot-ok {
+    color: var(--color-accent);
+  }
+
+  .boot-bar {
+    height: 2px;
+    background: var(--color-line-soft);
+  }
+
+  .boot-bar > span {
+    display: block;
+    height: 100%;
+    background: var(--color-accent);
+    box-shadow: 0 0 8px var(--color-accent);
+    transform: scaleX(0);
+    transform-origin: left;
+    animation: boot-fill 1.3s cubic-bezier(0.3, 0.6, 0.4, 1) 0.1s forwards;
+  }
+
+  .boot-skip {
+    margin: 0.625rem 0 0;
+    font-size: 0.625rem;
+  }
 }
 
 /*
- * The cold-open scene (Mykonos). The objects and the wall are two assets
- * rather than the one picture they were produced as: the objects stay at a
- * readable size while the wall runs past both edges of the screen. Baked
- * together they arrive as a rounded slab with a drop shadow — a card on the
- * page where the comp draws a wall.
- *
- * The scene is the first viewport's subject, so it scales with the screen
- * rather than with the reading column, and the wall's height tracks it:
- * 221/1531, the band's share of the frame the objects were cut from.
+ * The arc reactor. Every ring keeps its keyframes in every state; Reactor.tsx
+ * sets their playback rate per state, so a state change never makes a ring
+ * jump. Colour carries the state too: amber waits for the user, red has lost
+ * the backend.
  */
-.stage {
-  width: min(100vw, 46rem);
-  margin-inline: calc(50% - min(50vw, 23rem));
+.reactor {
+  --reactor-color: var(--color-accent);
+  display: block;
+  overflow: visible;
+  color: var(--reactor-color);
+  transition: color 0.6s;
 }
 
-.wall {
-  width: 100vw;
-  margin-inline: calc(50% - 50vw);
-  padding-bottom: 14.435%;
-  /* The same sunlight as the page, so the wall and the plaster match. */
-  background:
-    linear-gradient(var(--color-sun), var(--color-sun)),
-    url("/scene/wall.webp") 0 0 / auto 100% repeat-x;
+.reactor[data-state="approval"] {
+  --reactor-color: var(--color-warn);
+}
+
+.reactor[data-state="offline"] {
+  --reactor-color: var(--color-danger);
+}
+
+.reactor .r-ring,
+.reactor .r-core,
+.reactor .r-flare {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.r-ticks {
+  animation: spin 80s linear infinite;
+}
+
+.r-arcs {
+  animation: spin-back 40s linear infinite;
+}
+
+.r-scan {
+  opacity: 0.9;
+  animation: spin 7s linear infinite;
+  transition: opacity 0.6s;
+}
+
+.r-dash {
+  animation: spin 26s linear infinite;
+}
+
+.r-coils {
+  animation: spin 120s linear infinite;
+}
+
+.r-tri {
+  animation: spin-back 60s linear infinite;
+}
+
+.r-core {
+  animation: breathe 5s ease-in-out infinite;
+}
+
+.r-halo {
+  animation: halo 5s ease-in-out infinite;
+}
+
+.reactor:is([data-state="standby"], [data-state="attending"], [data-state="offline"]) .r-scan {
+  opacity: 0;
+}
+
+.reactor[data-state="approval"] .r-core {
+  animation-name: alert-core;
+  animation-duration: 1.2s;
+}
+
+.reactor[data-state="offline"] .r-core {
+  animation-name: flicker;
+  animation-duration: 3s;
+  animation-timing-function: step-end;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spin-back {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes halo {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes alert-core {
+  0%,
+  100% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes flicker {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  8% {
+    opacity: 0.8;
+  }
+  12% {
+    opacity: 0.25;
+  }
+  60% {
+    opacity: 0.5;
+  }
+}
+
+@keyframes sweep {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(560%);
+  }
 }
 
 @keyframes blink {
   50% {
     opacity: 0;
+  }
+}
+
+@keyframes bars {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes alert {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes materialize {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--drawer-from, -16px));
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes boot-line {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes boot-fill {
+  to {
+    transform: scaleX(1);
   }
 }
 
@@ -226,1141 +1332,17 @@ body {
 [data-streaming] > div > :is(ul, ol):last-child > li:last-child::after {
   content: "";
   display: inline-block;
-  width: 0.5em;
-  height: 1em;
+  width: 0.55em;
+  height: 1.05em;
   margin-left: 0.15em;
-  vertical-align: -0.15em;
-  background: var(--color-muted);
-  animation: blink 1.1s step-end infinite;
-}
-
-/* A gust: the wheel picks up speed, then slows before the next one. */
-@keyframes turn {
-  0% {
-    transform: rotate(0deg);
-    animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
-  }
-  60% {
-    transform: rotate(240deg);
-    animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1);
-  }
-  100% {
-    transform: rotate(360deg);
-  }
-}
-
-.windmill-sails {
-  animation: turn 5s infinite;
-}
-
-/*
- * The reply choreography (choreography.ts): the cat leaves its medallion,
- * runs to the windmill, watches, and comes back. Each phase is one set of
- * keyframes, each `from` equal to the previous phase's `to`. Durations come
- * from PHASE_MS through the custom properties ReplyStage sets, so the timers
- * that end a phase and the keyframes that draw it agree.
- *
- * Two drawings: the side-view run (CatSprites.tsx) and the back-view rig
- * (CatRig.tsx), whose parts move separately. The cat changes between them
- * with a cartoon turn: squeezed to a sliver, swapped, opened out again.
- *
- * Under reduced motion the hook never enters the moving phases, and the
- * blanket rule at the bottom stills the rest.
- */
-.reply-stage {
-  container-type: inline-size;
-  /* Clipped at the right and the floor, open above for the pounce, and a
-     little open to the left, where the cat lands below a medallion. */
-  clip-path: inset(-100vh 0 0 -48px);
-  /* Where the cat drifts to while running, and sits (world px; the world is
-     at --far-scale by the time it sits, so it sits left of centre). */
-  --x-out: 18cqw;
-  --x-stop: 40cqw;
-  /* Where it lands, straight below the medallion it left (App.tsx sets it). */
-  --x-land: 60px;
-  /* Where it stops to ready its pounce: straight below the ring, so it jumps straight up. */
-  --x-ready: calc(var(--ring) / 2 - var(--cell-w) / 2);
-  /* The windmill stands to the right of the seated cat, a little further
-     back and higher, its wheel's bottom at the cat's ear tips. */
-  --x-mill: calc(var(--x-stop) + 36px);
-  --y-mill: 23px;
-  /* The camera pull-back: the world at rest, and the extra size the
-     windmill has when it first looms into view. */
-  --far-scale: 0.5;
-  --mill-near-scale: 1.5;
-  /* The cat at home, curled inside the ring. */
-  --ring-scale: 0.4;
-  /* The ring's centre relative to the cat's cell, which stands on the strip's 6rem floor. */
-  --x-ring: calc(var(--ring) / 2 - var(--cell-w) / 2);
-  --y-ring: calc(var(--ring) / 2 - 6rem + var(--cell-h) / 2);
-}
-
-/* ---- The two drawings ---------------------------------------------------- */
-
-.cat-sprite {
-  background-repeat: no-repeat;
-  background-size: calc(var(--cell-w) * var(--frames)) 100%;
-  background-position: 0 0;
-}
-
-/* Frames step in whole cells: px cells, not %, so the last cell is shown too.
-   An even gait with no bob: the legs carry the motion. */
-@keyframes run-cycle {
-  to {
-    background-position-x: calc(-1 * var(--cell-w) * var(--frames));
-  }
-}
-
-.cat-run {
-  animation: run-cycle var(--cycle-ms) steps(var(--frames)) infinite;
-}
-
-/* Every rig part moves about its own joint. */
-.rig g[class^="rig-"] {
-  transform-box: fill-box;
-}
-
-.rig-tail {
-  transform-origin: 8% 50%;
-}
-
-.rig-arm-l {
-  transform-origin: 85% 95%;
-  opacity: 0;
-}
-
-.rig-arm-r {
-  transform-origin: 15% 95%;
-  opacity: 0;
-}
-
-.rig-body {
-  transform-origin: 50% 100%;
-}
-
-.rig-head {
-  transform-origin: 50% 90%;
-}
-
-.cat {
-  transform-origin: 50% 50%;
-  translate: var(--x-ring) var(--y-ring);
-  scale: var(--ring-scale);
-}
-
-.pose {
-  transform-origin: 50% 100%;
-}
-
-/*
- * A turn steps once through its drawn frames (CatSprites.tsx) and holds the
- * last. With jump-none, steps(frames) is one plateau per frame, from the
- * first cell to the last (--steps cells along). --turn-ms (ReplyStage) is
- * the turn's length; --turn-delay holds its first frame until it starts.
- */
-@keyframes turn-steps {
-  to {
-    background-position-x: calc(-1 * var(--cell-w) * var(--steps));
-  }
-}
-
-.cat-turn {
-  animation: turn-steps var(--turn-ms) steps(var(--frames), jump-none) var(--turn-delay, 0ms) both;
-}
-
-.cat-turn[data-reverse] {
-  animation-direction: reverse;
-}
-
-/*
- * Two drawings in one phase hand over when the turn between them ends (or,
- * when the turn comes second, when it begins): the last frame of one is the
- * first of the other, so the swap does not show.
- */
-@keyframes vanish {
-  to {
-    visibility: hidden;
-  }
-}
-
-@keyframes appear {
-  to {
-    visibility: visible;
-  }
-}
-
-[data-slot="first"] {
-  animation: vanish 0s var(--handover, var(--turn-ms)) forwards;
-}
-
-[data-slot="then"] {
-  visibility: hidden;
-  animation: appear 0s var(--handover, var(--turn-ms)) forwards;
-}
-
-/* ---- Down: out of the medallion ------------------------------------------ */
-
-/*
- * The drop overlay (ReplyStage's DropOverlay) sits on the medallion's ring.
- * --land-x/--land-y (from App.tsx) are the touchdown point from the ring's
- * centre.
- *
- * The body's window is everything below the ring's middle minus the ring's
- * own lower half, so the cat comes out from behind the frame's bottom edge:
- * whatever has not climbed out yet is hidden behind the medallion.
- */
-.cat-drop {
-  position: fixed;
-  z-index: 40;
-  width: var(--ring);
-  height: var(--ring);
-  pointer-events: none;
-}
-
-.drop-window {
-  position: absolute;
-  inset: 0;
-  clip-path: path(evenodd, "M-4000,18 L4000,18 L4000,4000 L-4000,4000 Z M0,18 A18,18 0 0 0 36,18 Z");
-}
-
-/*
- * The leap and the hang, shared by the drop (portalled, outside the stage)
- * and the pounce: at --hang below a ring's centre the cat hangs from the
- * rim by its front paws, at --hang-scale, its head just under the frame
- * (CatRig's Leap drawing). --leap-reach is how far the leaping body's hind
- * paws reach below the seated cat's floor.
- */
-.reply-stage,
-.cat-drop {
-  --hang-scale: 0.75;
-  --hang: calc(45px * var(--hang-scale));
-  /* How far up from --hang the cat is wholly behind the frame. */
-  --hang-clear: calc(101px * var(--hang-scale));
-  --leap-reach: 31px;
-}
-
-/*
- * Home again, the camera comes back in only part of the way: the cat stays
- * smaller (--home-scale), so the leap is long beside the hang, and it hangs
- * smaller too. The cat scales about its cell's centre, 25px above its
- * floor; --home-drop keeps its paws on the floor.
- */
-.reply-stage {
-  --home-scale: 0.72;
-  --home-drop: calc(25px * (1 - var(--home-scale)));
-}
-
-[data-phase="entering"] {
-  --hang-scale: 0.58;
-}
-
-/* A front paw on the rim, over the leg reaching up behind it (CatRig's Leap). */
-.rim-paw {
-  position: absolute;
-  top: calc(var(--ring) - 7px);
-  opacity: 0;
-}
-
-/* Over the leaps' front legs, which are 6.3px either side of centre at full size. */
-.rim-paw {
-  transform-origin: 50% 4.4px;
-  scale: calc(var(--hang-scale) / 0.75);
-}
-
-.rim-l {
-  left: calc(50% - 6px - 6.3px * var(--hang-scale));
-}
-
-.rim-r {
-  left: calc(50% - 6px + 6.3px * var(--hang-scale));
-}
-
-.drop {
-  position: absolute;
-  left: calc(var(--ring) / 2 - var(--cell-w) / 2);
-  top: calc(var(--ring) / 2 - var(--cell-h) / 2);
-  transform-origin: 50% 50%;
-  animation: cat-drop var(--leave-ms) both;
-}
-
-/* Throughout the drop the cat is the leaping body. */
-.drop .rig-body,
-.drop .rig-tail {
-  opacity: 0;
-}
-
-.drop .rig-leap {
-  opacity: 1;
-}
-
-/* The portrait in the medallion ducks down out of its frame first. */
-@keyframes duck {
-  from {
-    translate: 0 0;
-  }
-  to {
-    translate: 0 110%;
-  }
-}
-
-.medallion-duck {
-  animation: duck 320ms cubic-bezier(0.5, 0, 0.8, 0.5) both;
-}
-
-/*
- * The pounce home played backwards. Behind the frame, the paws come over the
- * rim; the cat lowers itself out, a pull at a time, hind legs feeling for a
- * hold that is not there; it hangs, swaying; then it lets go and drops
- * straight down, gathering speed, onto its hind paws on the strip.
- */
-@keyframes cat-drop {
-  0%,
-  20% {
-    translate: 0 calc(var(--hang) - var(--hang-clear));
-    scale: var(--hang-scale);
-    rotate: 0deg;
-    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
-  }
-  34% {
-    translate: 0 calc(var(--hang) - 34px);
-    animation-timing-function: ease-in-out;
-  }
-  38% {
-    translate: 0 calc(var(--hang) - 36px);
-    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
-  }
-  52% {
-    translate: 0 calc(var(--hang) + 2px);
-    rotate: 0deg;
-    animation-timing-function: ease-out;
-  }
-  56% {
-    translate: 0 var(--hang);
-  }
-  62% {
-    rotate: 3deg;
-  }
-  68% {
-    rotate: -2deg;
-  }
-  /* Let go: a free fall, slow off the rim and fast at the floor. */
-  76% {
-    translate: 0 var(--hang);
-    scale: var(--hang-scale);
-    rotate: 0deg;
-    animation-timing-function: cubic-bezier(0.55, 0, 0.95, 0.5);
-  }
-  100% {
-    translate: var(--land-x) calc(var(--land-y) - var(--leap-reach));
-    scale: 1;
-    rotate: 0deg;
-  }
-}
-
-/* The hind legs paw at the air on the way out, and hang still. */
-@keyframes feel {
-  0%,
-  22% {
-    scale: 1 1;
-    rotate: 0deg;
-  }
-  28% {
-    scale: 1 0.7;
-    rotate: 8deg;
-  }
-  34% {
-    scale: 1 1;
-    rotate: -4deg;
-  }
-  42% {
-    scale: 1 0.68;
-    rotate: 6deg;
-  }
-  50%,
-  100% {
-    scale: 1 1;
-    rotate: 0deg;
-  }
-}
-
-/* The tail swings with the pulls and the sway, and streams up in the fall. */
-@keyframes drop-tail {
-  0%,
-  22% {
-    rotate: 0deg;
-  }
-  34% {
-    rotate: 10deg;
-  }
-  52% {
-    rotate: -8deg;
-  }
-  64% {
-    rotate: 6deg;
-  }
-  76% {
-    rotate: 0deg;
-  }
-  100% {
-    rotate: -24deg;
-  }
-}
-
-.drop .leap-hind-l {
-  animation: feel var(--leave-ms) ease-in-out both;
-}
-
-.drop .leap-hind-r {
-  animation: feel var(--leave-ms) ease-in-out 60ms both;
-}
-
-.drop .leap-tail {
-  animation: drop-tail var(--leave-ms) ease-in-out both;
-}
-
-/* The front paws come over the rim first, take the weight, and let go. */
-@keyframes drop-grip {
-  0%,
-  15.9% {
-    opacity: 0;
-    translate: 0 -6px;
-  }
-  16% {
-    opacity: 1;
-    translate: 0 -6px;
-    animation-timing-function: cubic-bezier(0.3, 1.5, 0.6, 1);
-  }
-  20% {
-    translate: 0 0;
-  }
-  52% {
-    translate: 0 0;
-  }
-  56% {
-    translate: 0 1px;
-  }
-  76% {
-    opacity: 1;
-    translate: 0 1px;
-  }
-  76.5%,
-  100% {
-    opacity: 0;
-  }
-}
-
-.cat-drop .rim-paw {
-  animation: drop-grip var(--leave-ms) both;
-}
-
-/* The strip shows no cat while the overlay has it. */
-[data-phase="leaving"] .cat {
-  visibility: hidden;
-}
-
-/* ---- Touchdown: a soft blob ---------------------------------------------- */
-
-[data-phase="landing"] .cat {
-  translate: var(--x-land) 0;
-  scale: 1;
-}
-
-/*
- * It comes down long, on its hind paws (--leap-reach below the seated
- * floor), folds up over them, and the seated cat takes over squashed flat:
- * the take-off in reverse. Then the jiggle.
- */
-@keyframes blob-land {
-  0% {
-    transform-origin: 50% calc(100% - 5px + var(--leap-reach));
-    translate: 0 calc(-1 * var(--leap-reach));
-    scale: 1 1;
-    animation-timing-function: cubic-bezier(0.3, 0, 0.8, 0.6);
-  }
-  7.9% {
-    transform-origin: 50% calc(100% - 5px + var(--leap-reach));
-    translate: 0 calc(-1 * var(--leap-reach));
-    scale: 1.08 0.5;
-  }
-  8% {
-    transform-origin: 50% 100%;
-    scale: 1.42 0.6;
-    translate: 0 0;
-    animation-timing-function: cubic-bezier(0.25, 0.9, 0.4, 1);
-  }
-  16% {
-    scale: 0.8 1.26;
-    translate: 0 -10px;
-    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.5);
-  }
-  30% {
-    scale: 1.2 0.84;
-    translate: 0 0;
-    animation-timing-function: cubic-bezier(0.3, 0.8, 0.5, 1);
-  }
-  44% {
-    scale: 0.92 1.08;
-  }
-  56% {
-    scale: 1.05 0.95;
-  }
-  67% {
-    scale: 0.98 1.02;
-  }
-  76%,
-  100% {
-    scale: 1 1;
-  }
-}
-
-[data-phase="landing"] .pose {
-  animation: blob-land var(--land-ms) both;
-}
-
-@keyframes land-leap {
-  0%,
-  7.9% {
-    opacity: 1;
-  }
-  8%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes land-seated {
-  0%,
-  7.9% {
-    opacity: 0;
-  }
-  8%,
-  100% {
-    opacity: 1;
-  }
-}
-
-[data-phase="landing"] .rig-leap {
-  animation: land-leap var(--land-ms) both;
-}
-
-[data-phase="landing"] .rig-body,
-[data-phase="landing"] .rig-tail {
-  animation: land-seated var(--land-ms) both;
-}
-
-/* ---- Out to the windmill -------------------------------------------------- */
-
-@keyframes cat-run-out {
-  from {
-    translate: var(--x-land) 0;
-    scale: 1;
-  }
-  to {
-    translate: var(--x-out) 0;
-    scale: 1;
-  }
-}
-
-@keyframes cat-arrive {
-  from {
-    translate: var(--x-out) 0;
-    scale: 1;
-  }
-  to {
-    translate: var(--x-stop) 0;
-    scale: 1;
-  }
-}
-
-/* It stands and turns where it landed, then runs. */
-[data-phase="running-out"] .cat {
-  animation: cat-run-out calc(var(--run-out-ms) - var(--turn-ms)) linear var(--turn-ms) both;
-}
-
-/* It runs to a stop, then turns its back to us where it stopped. */
-[data-phase="arriving"] .cat {
-  animation: cat-arrive calc(var(--arrive-ms) - var(--turn-ms)) cubic-bezier(0.3, 0.6, 0.5, 1) both;
-}
-
-[data-phase="arriving"] .pose {
-  --handover: calc(var(--arrive-ms) - var(--turn-ms));
-  --turn-delay: var(--handover);
-}
-
-/* The camera pulls back: the world shrinks about the ground line. */
-.world {
-  transform-origin: bottom left;
-  transition: scale var(--arrive-ms) cubic-bezier(0.34, 1.3, 0.64, 1);
-}
-
-[data-phase="arriving"] .world,
-[data-phase="watching"] .world {
-  scale: var(--far-scale);
-}
-
-[data-phase="running-back"] .world {
-  transition-duration: var(--run-back-ms);
-  transition-timing-function: ease-in-out;
-}
-
-/*
- * The windmill looms in from the right edge, stands still while the cat
- * watches, and goes back out to the right as the cat runs home.
- */
-.windmill-slot {
-  bottom: var(--y-mill);
-  transform-origin: bottom center;
-  translate: 110cqw 0;
-  scale: var(--mill-near-scale);
-  transition:
-    translate var(--arrive-ms) cubic-bezier(0.34, 1.25, 0.64, 1),
-    scale var(--arrive-ms) cubic-bezier(0.34, 1.25, 0.64, 1);
-}
-
-[data-phase="arriving"] .windmill-slot,
-[data-phase="watching"] .windmill-slot {
-  translate: var(--x-mill) 0;
-  scale: 1;
-}
-
-[data-phase="running-back"] .windmill-slot {
-  translate: 110cqw 0;
-  scale: 1;
-  transition-duration: var(--run-back-ms);
-  transition-timing-function: cubic-bezier(0.5, -0.3, 0.8, 0.5);
-}
-
-[data-phase="readying"] .windmill-slot,
-[data-phase="entering"] .windmill-slot {
-  translate: 110cqw 0;
-  transition: none;
-}
-
-/* ---- Watching: sitting with its back to us ------------------------------ */
-
-[data-phase="watching"] .cat {
-  translate: var(--x-stop) 0;
-  scale: 1;
-}
-
-/* The turn ends seated; the body settles onto its haunches. */
-@keyframes sit {
-  from {
-    scale: 1 1;
-  }
-  40% {
-    scale: 1.05 0.95;
-  }
-  to {
-    scale: 1 1;
-  }
-}
-
-@keyframes breathe {
-  0%,
-  100% {
-    scale: 1;
-  }
-  50% {
-    scale: 1.02 0.985;
-  }
-}
-
-/* Seen from behind, the tail sweeps across the ground. */
-@keyframes wag {
-  0%,
-  100% {
-    rotate: -16deg;
-  }
-  50% {
-    rotate: 14deg;
-  }
-}
-
-[data-phase="watching"] .rig-body {
-  animation:
-    sit 300ms ease-out,
-    breathe 2.8s ease-in-out 300ms infinite;
-}
-
-[data-phase="watching"] .rig-tail {
-  animation: wag 1.6s ease-in-out infinite;
-}
-
-/* It looks up at the sails, to its right. */
-[data-phase="watching"] .rig-head {
-  rotate: 8deg;
-}
-
-/* ---- Up: back to the ring ------------------------------------------------ */
-
-/* It shrinks as it runs home: the camera comes back in only part of the way. */
-@keyframes cat-run-back {
-  from {
-    translate: var(--x-stop) 0;
-    scale: 1;
-  }
-  to {
-    translate: var(--x-ready) var(--home-drop);
-    scale: var(--home-scale);
-  }
-}
-
-/* It turns to face home where it sat, then runs. */
-[data-phase="running-back"] .cat {
-  animation: cat-run-back calc(var(--run-back-ms) - var(--turn-ms)) cubic-bezier(0.4, 0, 0.6, 1) var(--turn-ms)
-    both;
-}
-
-/* The run home faces left: the same frames, mirrored. The turn sheets are drawn facing left already. */
-[data-phase="running-back"] .cat-run {
-  scale: -1 1;
-}
-
-/*
- * Readying, like a cat before a jump: turn its back to us, look up at the
- * ring, sink low, and wiggle the hips (the tail answers each wiggle).
- */
-[data-phase="readying"] .cat {
-  translate: var(--x-ready) var(--home-drop);
-  scale: var(--home-scale);
-}
-
-@keyframes ready-head {
-  0%,
-  10% {
-    rotate: 0deg;
-    translate: 0 0;
-  }
-  24%,
-  34% {
-    rotate: -16deg;
-    translate: 0 -1px;
-    animation-timing-function: ease-in-out;
-  }
-  46%,
-  100% {
-    rotate: -12deg;
-    translate: 0 5px;
-  }
-}
-
-@keyframes ready-body {
-  0%,
-  34% {
-    scale: 1 1;
-    rotate: 0deg;
-    animation-timing-function: ease-in-out;
-  }
-  46% {
-    scale: 1.08 0.8;
-    rotate: 0deg;
-  }
-  53% {
-    scale: 1.08 0.8;
-    rotate: -7deg;
-  }
-  60% {
-    rotate: 7deg;
-  }
-  67% {
-    rotate: -7deg;
-  }
-  74% {
-    rotate: 7deg;
-  }
-  81% {
-    rotate: -5deg;
-  }
-  88%,
-  100% {
-    scale: 1.1 0.76;
-    rotate: 0deg;
-  }
-}
-
-@keyframes ready-tail {
-  0%,
-  46% {
-    rotate: 0deg;
-  }
-  53% {
-    rotate: 22deg;
-  }
-  60% {
-    rotate: -18deg;
-  }
-  67% {
-    rotate: 22deg;
-  }
-  74% {
-    rotate: -18deg;
-  }
-  81% {
-    rotate: 14deg;
-  }
-  88%,
-  100% {
-    rotate: -6deg;
-  }
-}
-
-/* The rig takes over once the turn has brought its back round to us. */
-[data-phase="readying"] .rig {
-  --ready-rig-ms: calc(var(--ready-ms) - var(--turn-ms));
-}
-
-[data-phase="readying"] .rig-head {
-  animation: ready-head var(--ready-rig-ms) var(--turn-ms) both;
-}
-
-[data-phase="readying"] .rig-body {
-  animation: ready-body var(--ready-rig-ms) var(--turn-ms) both;
-}
-
-[data-phase="readying"] .rig-tail {
-  animation: ready-tail var(--ready-rig-ms) ease-in-out var(--turn-ms) both;
-}
-
-/*
- * The pounce, the drop in reverse. It launches out of the crouch, long in
- * the air with its front paws reaching up and its hind legs trailing,
- * catches the ring's rim with its front paws and hangs for a beat, then
- * hauls itself up behind the frame, hind legs kicking, until nothing is
- * left below it; the portrait rises back into the ring.
- *
- * The world takes the drop's window for this phase: everything below the
- * ring's middle except the ring itself, so what climbs past the rim is
- * behind the medallion. The front legs reach up behind the rim; the paws
- * gripping it are the .grip elements (ReplyStage), drawn over the edge.
- *
- * --y-hang is where the cat hangs: its cell's centre, below the ring's.
- */
-.reply-stage {
-  --y-hang: calc(var(--y-ring) + var(--hang));
-}
-
-@keyframes cat-pounce {
-  0%,
-  6.9% {
-    translate: var(--x-ready) var(--home-drop);
-    scale: var(--home-scale);
-  }
-  /* Take-off: the leaping body is longer than the seated one; its paws start on the ground. */
-  7% {
-    translate: var(--x-ready) calc(25px - (25px + var(--leap-reach)) * var(--home-scale));
-    scale: var(--home-scale);
-    animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1);
-  }
-  /* Straight up to just under the rim... */
-  30% {
-    translate: var(--x-ring) calc(var(--y-hang) - 1px);
-    scale: var(--hang-scale);
-    animation-timing-function: cubic-bezier(0.5, 0, 0.7, 0.6);
-  }
-  /* ...and the paws catch it: it drops onto its arms. */
-  36% {
-    translate: var(--x-ring) calc(var(--y-hang) + 2px);
-    scale: var(--hang-scale);
-    animation-timing-function: ease-out;
-  }
-  42% {
-    translate: var(--x-ring) var(--y-hang);
-    scale: var(--hang-scale);
-  }
-  /* A beat, then the haul up: two pulls. */
-  54% {
-    translate: var(--x-ring) calc(var(--y-hang) + 1px);
-    scale: var(--hang-scale);
-    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
-  }
-  66% {
-    translate: var(--x-ring) calc(var(--y-hang) - 14px);
-    scale: var(--hang-scale);
-    animation-timing-function: ease-in-out;
-  }
-  70% {
-    translate: var(--x-ring) calc(var(--y-hang) - 12px);
-    scale: var(--hang-scale);
-    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
-  }
-  84%,
-  100% {
-    translate: var(--x-ring) calc(var(--y-hang) - var(--hang-clear));
-    scale: var(--hang-scale);
-  }
-}
-
-/*
- * Squash to launch; then, from take-off, the leaping body (CatRig's Leap)
- * stands in for the seated one, uncoiling from its hind paws, straight up
- * at the ring above it. A sway as the paws catch.
- */
-@keyframes pounce-pose {
-  0% {
-    transform-origin: 50% 100%;
-    scale: 1.1 0.76;
-    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.5);
-  }
-  6.9% {
-    transform-origin: 50% 100%;
-    scale: 1.16 0.7;
-  }
-  /* It uncoils from its hind paws (below the cell, --leap-reach down): short at take-off, full length in the air. */
-  7% {
-    transform-origin: 50% calc(100% - 5px + var(--leap-reach));
-    scale: 1 0.5;
-    animation-timing-function: cubic-bezier(0.2, 0.8, 0.4, 1);
-  }
-  18% {
-    scale: 1 1.04;
-  }
-  26%,
-  30% {
-    scale: 1 1;
-  }
-  36% {
-    scale: 1 1.03;
-    rotate: 0deg;
-  }
-  42% {
-    scale: 1 1;
-    rotate: 3deg;
-  }
-  48% {
-    rotate: -2deg;
-  }
-  54%,
-  100% {
-    transform-origin: 50% calc(100% - 5px + var(--leap-reach));
-    scale: 1 1;
-    rotate: 0deg;
-  }
-}
-
-/* The seated drawing gives way to the leaping one at take-off. */
-@keyframes pounce-seated {
-  0%,
-  6.9% {
-    opacity: 1;
-  }
-  7%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes pounce-leap {
-  0%,
-  6.9% {
-    opacity: 0;
-  }
-  7%,
-  100% {
-    opacity: 1;
-  }
-}
-
-/* The hind legs kick at the air while it hauls itself up. */
-@keyframes kick {
-  0%,
-  54% {
-    scale: 1 1;
-    rotate: 0deg;
-  }
-  60% {
-    scale: 1 0.7;
-    rotate: 8deg;
-  }
-  66% {
-    scale: 1 1;
-    rotate: -4deg;
-  }
-  72% {
-    scale: 1 0.65;
-    rotate: 6deg;
-  }
-  78%,
-  100% {
-    scale: 1 1;
-    rotate: 0deg;
-  }
-}
-
-/* The tail swings with the leap and the pulls. */
-@keyframes leap-tail {
-  0%,
-  7% {
-    rotate: -20deg;
-  }
-  30% {
-    rotate: 10deg;
-  }
-  42% {
-    rotate: -8deg;
-  }
-  60% {
-    rotate: 10deg;
-  }
-  72% {
-    rotate: -10deg;
-  }
-  84%,
-  100% {
-    rotate: 0deg;
-  }
-}
-
-.rig-leap {
-  opacity: 0;
-}
-
-.rig-leap g {
-  transform-box: fill-box;
-}
-
-.leap-hind-l,
-.leap-hind-r {
-  transform-origin: 50% 0;
-}
-
-.leap-tail {
-  transform-origin: 50% 0;
-}
-
-[data-phase="entering"] .world {
-  clip-path: path(evenodd, "M-4000,18 L4000,18 L4000,4000 L-4000,4000 Z M0,18 A18,18 0 0 0 36,18 Z");
-}
-
-[data-phase="entering"] .cat {
-  animation: cat-pounce var(--enter-ms) both;
-}
-
-[data-phase="entering"] .pose {
-  animation: pounce-pose var(--enter-ms) both;
-}
-
-[data-phase="entering"] .rig-body,
-[data-phase="entering"] .rig-tail {
-  animation: pounce-seated var(--enter-ms) both;
-}
-
-[data-phase="entering"] .rig-leap {
-  animation: pounce-leap var(--enter-ms) both;
-}
-
-[data-phase="entering"] .leap-hind-l {
-  animation: kick var(--enter-ms) ease-in-out both;
-}
-
-[data-phase="entering"] .leap-hind-r {
-  animation: kick var(--enter-ms) ease-in-out 60ms both;
-}
-
-[data-phase="entering"] .leap-tail {
-  animation: leap-tail var(--enter-ms) ease-in-out both;
-}
-
-@keyframes grip-paw {
-  0%,
-  35.9% {
-    opacity: 0;
-    translate: 0 0;
-  }
-  36% {
-    opacity: 1;
-    translate: 0 0;
-  }
-  40% {
-    translate: 0 1px;
-  }
-  78% {
-    opacity: 1;
-    translate: 0 0;
-    animation-timing-function: ease-in;
-  }
-  83% {
-    opacity: 1;
-    translate: 0 -6px;
-  }
-  83.5%,
-  100% {
-    opacity: 0;
-    translate: 0 -6px;
-  }
-}
-
-.grip .rim-paw {
-  animation: grip-paw var(--enter-ms) both;
-}
-
-.grip .rim-r {
-  animation-delay: 30ms;
-}
-
-/* The portrait is out of the ring until the cat has gone in; then it rises back. */
-.ring-portrait {
-  translate: 0 110%;
-}
-
-@keyframes portrait-rise {
-  0%,
-  84% {
-    translate: 0 110%;
-    animation-timing-function: cubic-bezier(0.3, 1.4, 0.6, 1);
-  }
-  100% {
-    translate: 0 0;
-  }
-}
-
-[data-phase="entering"] .ring-portrait {
-  animation: portrait-rise var(--enter-ms) both;
-}
-
-/* The ring pops in for the trip home, and gives as the cat lands in it. */
-.reply-stage .ring {
-  opacity: 0;
-  scale: 0.4;
-  transition:
-    opacity 300ms ease-out,
-    scale 500ms cubic-bezier(0.34, 1.8, 0.64, 1);
-}
-
-[data-phase="running-back"] .ring,
-[data-phase="readying"] .ring,
-[data-phase="entering"] .ring {
-  opacity: 1;
-  scale: 1;
-}
-
-@keyframes ring-plop {
-  0%,
-  36% {
-    scale: 1;
-  }
-  /* It gives as the paws catch it, and as the cat goes in. */
-  40% {
-    scale: 1.04 0.97;
-  }
-  46%,
-  78% {
-    scale: 1;
-  }
-  88% {
-    scale: 1.08 0.94;
-  }
-  100% {
-    scale: 1;
-  }
-}
-
-[data-phase="entering"] .ring {
-  animation: ring-plop var(--enter-ms) both;
+  vertical-align: -0.17em;
+  background: var(--color-accent);
+  box-shadow: 0 0 8px var(--color-accent);
+  animation: blink 0.9s step-end infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *, *::before, *::after {
     transition-duration: 0.001ms !important;
     animation: none !important;
   }

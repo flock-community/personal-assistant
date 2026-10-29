@@ -5,9 +5,8 @@ const PHONE_HEIGHT = 812;
 test.use({ viewport: { width: 375, height: PHONE_HEIGHT } });
 
 const THEMES = [
-  { value: "mykonos", label: "Mykonos" },
-  { value: "terminal-mocha", label: "Terminal Mocha" },
-  { value: "terminal-latte", label: "Terminal Latte" },
+  { value: "jarvis", label: "Jarvis" },
+  { value: "friday", label: "Friday" },
 ];
 
 async function backend(page: Page, state: "asleep" | "reachable") {
@@ -27,7 +26,7 @@ async function pickTheme(page: Page, label: string) {
 /** The dev build's no-UI hook (App.tsx) that seeds a session long enough to scroll. */
 async function seedLongSession(page: Page) {
   // The seed goes in after the Session is open, whose messages would replace it.
-  await expect(page.getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
   await page.waitForFunction(() => "__seedLongSession" in window);
   await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
 }
@@ -51,9 +50,9 @@ test.afterEach(async ({ page }) => {
   await backend(page, "reachable");
 });
 
-test("opens in Mykonos on the first open", async ({ page }) => {
+test("opens in Jarvis on the first open", async ({ page }) => {
   await page.goto("/");
-  expect(await theme(page)).toBe("mykonos");
+  expect(await theme(page)).toBe("jarvis");
 });
 
 test("keeps a chosen theme after a reload", async ({ page }) => {
@@ -71,11 +70,13 @@ test("keeps a chosen theme after a reload", async ({ page }) => {
   }
 });
 
-test("opens in Mykonos when the stored theme is unknown", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("theme", "whitewash"));
-  await page.goto("/");
-  expect(await theme(page)).toBe("mykonos");
-});
+for (const stored of ["whitewash", "mykonos", "terminal-mocha"]) {
+  test(`opens in Jarvis when the stored theme is unknown: ${stored}`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem("theme", value), stored);
+    await page.goto("/");
+    expect(await theme(page)).toBe("jarvis");
+  });
+}
 
 for (const { value, label } of THEMES) {
   test(`${label}: a capture is Pending while the backend sleeps and Stored after it wakes`, async ({ page }) => {
@@ -119,12 +120,12 @@ for (const { value, label } of THEMES) {
   });
 }
 
-test("on a short viewport the cold-open scene keeps its height and the composer stays on screen", async ({ page }) => {
+test("on a short viewport the cold-open core keeps its height and the composer stays on screen", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  const scene = await page.getByRole("img", { name: /sitting on a wall/ }).boundingBox();
+  const scene = await page.getByRole("img", { name: /Milo's core/ }).boundingBox();
   const main = await page.getByRole("main").boundingBox();
-  if (!scene || !main) throw new Error("Scene or transcript is not visible");
+  if (!scene || !main) throw new Error("Core or transcript is not visible");
   // The spacer takes almost all of the shrink; the transcript's share is under a pixel.
   expect(scene.y).toBeGreaterThanOrEqual(main.y - 1);
 
@@ -151,4 +152,35 @@ test("the Sessions view marks the current session by its title and says closed o
   const sessions = page.getByRole("navigation", { name: "Sessions" }).last();
   await expect(sessions.locator("[aria-current=true]")).toHaveText("first capture");
   await expect(sessions.getByText("Closed sessions are in the Audit.", { exact: false })).toBeVisible();
+});
+
+test("nothing scrolls sideways on a phone, in the cold open or a conversation", async ({ page }) => {
+  await page.goto("/");
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  await seedLongSession(page);
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  const main = page.getByRole("main");
+  expect(await main.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test("the Telemetry drawer opens from the header on a phone and closes on Escape", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("complementary", { name: "Telemetry" })).toHaveCount(0);
+  await page.getByRole("banner").getByRole("button", { name: "Telemetry" }).click();
+
+  const rail = page.getByRole("complementary", { name: "Telemetry" });
+  await expect(rail).toBeVisible();
+  await expect(rail.getByRole("region", { name: "Systems" })).toContainText(/Reachable \d\d:\d\d/);
+  await page.keyboard.press("Escape");
+  await expect(rail).toHaveCount(0);
+});
+
+test("the core turns red when the backend stops answering", async ({ page }) => {
+  await page.goto("/");
+  await send(page, "first");
+  await backend(page, "asleep");
+  await send(page, "second");
+
+  await expect(page.getByRole("banner").locator("[data-reactor]")).toHaveAttribute("data-state", "offline");
 });

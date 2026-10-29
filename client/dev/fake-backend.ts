@@ -41,7 +41,7 @@ export interface Store {
   sessionIdByGroupRef: Map<string, string>;
   storedMessageIds: Set<string>;
   nextSessionSeq: number;
-  /** Adjustable over POST /__dev/backend/reply-delay/<ms>, so the reply choreography can be watched at length. */
+  /** Adjustable over POST /__dev/backend/reply-delay/<ms>, so the streaming sequence can be watched at length. */
   replyDelayMs: number;
   /** Set over POST /__dev/backend/approval-next: the next reply the fake would write becomes this request instead. */
   nextApproval?: ApprovalTemplate;

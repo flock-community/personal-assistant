@@ -43,16 +43,21 @@ export function AuditView({ pages }: { pages: [AuditPage, ...AuditPage[]] }) {
   };
 
   return (
-    <article ref={articleRef} aria-label="Audit" className="mx-auto w-full max-w-[70ch] p-4">
-      <button
-        type="button"
-        disabled={history.length === 1}
-        onClick={() => setHistory((earlier) => earlier.slice(0, -1))}
-        className="mb-3 rounded-md border border-line px-3 py-1 text-sm text-ink disabled:opacity-50"
-      >
-        Back
-      </button>
-      <div className="leading-relaxed break-words text-ink">
+    <article ref={articleRef} aria-label="Audit" className="page hud-frame">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={history.length === 1}
+          onClick={() => setHistory((earlier) => earlier.slice(0, -1))}
+          className="hud-button back-button"
+        >
+          Back
+        </button>
+        <p aria-hidden="true" className="hud-label m-0">
+          Audit export <span className="text-accent">//</span> {history.length === 1 ? "index" : `depth ${history.length - 1}`}
+        </p>
+      </div>
+      <div className="prose-hud leading-relaxed break-words text-ink">
         <Markdown text={linkPages(page.markdown, titles)} components={components} />
       </div>
     </article>
