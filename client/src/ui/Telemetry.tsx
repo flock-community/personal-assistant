@@ -6,7 +6,7 @@ import { Clock, DateStamp } from "./Clock";
 import { backendStatusText, type BackendStatus } from "./Header";
 import type { Posture } from "./posture";
 import { Reactor } from "./Reactor";
-import { REACTOR_LABEL, type ReactorState } from "./reactor";
+import { REACTOR_LABEL, type ReactorState } from "./reactorState";
 import { contextLevel, filledCells, meters } from "./streaming";
 import { formatClock, RecalledList } from "./Transcript";
 

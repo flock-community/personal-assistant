@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import { usePrefersReducedMotion } from "./motion";
-import { spinRate, type ReactorState } from "./reactor";
+import { spinRate, type ReactorState } from "./reactorState";
 
 const TICKS = Array.from({ length: 72 }, (_, i) => i);
 const COILS = Array.from({ length: 10 }, (_, i) => i);

@@ -4,7 +4,7 @@ import type { Disclosure, RecalledFact } from "../capture/port";
 import { DisclosureDot, DisclosureList } from "./DisclosureList";
 import { Markdown } from "./Markdown";
 import { Reactor } from "./Reactor";
-import { REACTOR_LABEL, type ReactorState } from "./reactor";
+import { REACTOR_LABEL, type ReactorState } from "./reactorState";
 import { closeOpenMarkdown } from "./partial-markdown";
 import type { Draft } from "./streaming";
 import { backendStatusText, type BackendStatus } from "./Header";

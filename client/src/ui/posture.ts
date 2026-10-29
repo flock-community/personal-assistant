@@ -1,6 +1,6 @@
 /**
  * The assistant's two resting states, which the arc reactor draws as
- * standby and online (reactor.ts). The
+ * standby and online (reactorState.ts). The
  * function signature is the enforcement: it takes exactly the two layout
  * booleans below and nothing else, so there is no parameter for
  * message content, reply latency or any inference to leak through. Content-
@@ -16,7 +16,7 @@
  * either.
  *
  * Amended 2026-09-24: PER-32's "posture identical with and without the
- * indicator" holds for posture. The reactor's active states (reactor.ts)
+ * indicator" holds for posture. The reactor's active states (reactorState.ts)
  * are the reply indicator's, not a posture, and never reach this function.
  */
 

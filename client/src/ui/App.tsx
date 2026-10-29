@@ -27,7 +27,7 @@ import { Header, type BackendStatus } from "./Header";
 import { Markdown } from "./Markdown";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
-import { deriveReactorState } from "./reactor";
+import { deriveReactorState } from "./reactorState";
 import { sessionLabel, sessionList } from "./sessions";
 import { Telemetry } from "./Telemetry";
 import { loadTheme, saveTheme, type Theme } from "./theme";

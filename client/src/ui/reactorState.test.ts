@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deriveReactorState, spinRate, type ReactorSignals } from "./reactor";
+import { deriveReactorState, spinRate, type ReactorSignals } from "./reactorState";
 
 const RESTING: ReactorSignals = {
   unreachable: false,

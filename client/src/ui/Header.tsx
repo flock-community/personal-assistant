@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Clock } from "./Clock";
 import { Reactor } from "./Reactor";
-import type { ReactorState } from "./reactor";
+import type { ReactorState } from "./reactorState";
 import { ThemeControl } from "./ThemeControl";
 import type { Theme } from "./theme";
 
