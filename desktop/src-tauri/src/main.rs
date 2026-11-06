@@ -16,8 +16,9 @@ use signal_hook::{
 };
 use stack::{CLIENT_PORT, Screen, Stack, Status};
 use tauri::{
-    AppHandle, Manager, RunEvent, State, Url,
+    AppHandle, Manager, RunEvent, Runtime, State, Url,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+    plugin::{self, TauriPlugin},
 };
 
 #[derive(Deserialize, Default)]
@@ -53,9 +54,27 @@ fn show(app: &AppHandle, status_url: &Url, screen: Screen) {
     let _ = window.navigate(url);
 }
 
-fn open_log(stack: &Stack) {
+fn open(target: &str) {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = Command::new(opener).arg(stack.log_path()).spawn();
+    let _ = Command::new(opener).arg(target).spawn();
+}
+
+fn open_log(stack: &Stack) {
+    open(&stack.log_path().to_string_lossy());
+}
+
+/// A link in a reply opens in the browser, so the window never leaves the client and the status view.
+fn external_links<R: Runtime>() -> TauriPlugin<R> {
+    plugin::Builder::new("external-links")
+        .on_navigation(|_, url| {
+            let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "tauri.localhost"));
+            let external = matches!(url.scheme(), "http" | "https" | "mailto") && !local;
+            if external {
+                open(url.as_str());
+            }
+            !external
+        })
+        .build()
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -111,6 +130,7 @@ fn quit_on_signal(app: AppHandle) {
 
 fn main() {
     let app = tauri::Builder::default()
+        .plugin(external_links())
         .invoke_handler(tauri::generate_handler![status, restart, log, assistant])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -131,7 +151,7 @@ fn main() {
         .on_menu_event(|app, event| {
             let stack = app.state::<Arc<Stack>>();
             match event.id().as_ref() {
-                "assistant" if stack.running() => show(app, &app.state::<Url>(), Screen::Assistant),
+                "assistant" if stack.assistant_up() => show(app, &app.state::<Url>(), Screen::Assistant),
                 "status" => show(app, &app.state::<Url>(), Screen::Status),
                 "restart" => stack.restart(),
                 "update" => stack.update(),

@@ -21,6 +21,7 @@ const LOG_TAIL: usize = 500;
 const LOG_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const REUSED_MODEL_SERVER_WAIT: Duration = Duration::from_secs(600);
+const REUSED_SERVICE_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -102,12 +103,12 @@ impl Stack {
             detail,
             log: self.log.tail(),
             log_path: self.log.path.clone(),
-            assistant_up: phase != Phase::Starting && backend_up() && client_up(),
+            assistant_up: assistant_up(phase),
         }
     }
 
-    pub fn running(&self) -> bool {
-        self.state.lock().unwrap().phase == Phase::Running
+    pub fn assistant_up(&self) -> bool {
+        assistant_up(self.state.lock().unwrap().phase)
     }
 
     pub fn log_path(&self) -> &Path {
@@ -214,10 +215,8 @@ impl Stack {
                 self.repo.display()
             ));
         }
-        if !self.built() {
-            self.step(Phase::Starting, "Building the backend, the Gmail Connector and the client");
-            self.run("build", "make", &["desktop-stack"])?;
-        }
+        self.step(Phase::Starting, "Building the client if its sources changed");
+        self.run("build", "make", &["desktop-client"])?;
 
         self.step(Phase::Starting, "Starting the model server");
         if model_up(model_port) {
@@ -234,24 +233,16 @@ impl Stack {
         }
 
         self.step(Phase::Starting, "Starting the backend");
-        if backend_up() {
+        if self.reused(generation, "backend", BACKEND_PORT, backend_up)? {
             self.log.line("desktop", &format!("a backend already answers on :{BACKEND_PORT}; using it"));
-        } else if port_open(BACKEND_PORT) {
-            return Err(format!(
-                ":{BACKEND_PORT} is held by a program that is not the backend. Stop it, then choose Restart."
-            ));
         } else {
             self.serve(generation, "backend", "make", &["assistant"], &self.repo)?;
             self.wait(generation, "backend", Some("backend"), None, backend_up)?;
         }
 
         self.step(Phase::Starting, "Starting the client");
-        if client_up() {
+        if self.reused(generation, "client", CLIENT_PORT, client_up)? {
             self.log.line("desktop", &format!("a client already answers on :{CLIENT_PORT}; using it"));
-        } else if port_open(CLIENT_PORT) {
-            return Err(format!(
-                ":{CLIENT_PORT} is held by a program that is not the client. Stop it, then choose Restart."
-            ));
         } else {
             let port = CLIENT_PORT.to_string();
             let backend = format!("BACKEND_URL=http://127.0.0.1:{BACKEND_PORT}");
@@ -262,15 +253,15 @@ impl Stack {
         Ok(())
     }
 
-    fn built(&self) -> bool {
-        [
-            "target/release/personal-assistant",
-            "target/release/connector-gmail",
-            "client/dist/index.html",
-            "client/node_modules/.bin/vite",
-        ]
-        .iter()
-        .all(|path| self.repo.join(path).exists())
+    /// Whether a service of ours already answers on its port. A port that is open but does not answer in time belongs
+    /// to another program.
+    fn reused(&self, generation: u64, label: &str, port: u16, up: fn() -> bool) -> Result<bool, String> {
+        if !port_open(port) {
+            return Ok(false);
+        }
+        self.wait(generation, label, None, Some(REUSED_SERVICE_WAIT), up).map(|()| true).map_err(|_| {
+            format!(":{port} is held by a program that is not the {label}. Stop it, then choose Restart.")
+        })
     }
 
     fn model_port(&self) -> u16 {
@@ -399,7 +390,7 @@ impl Stack {
             if let Some(timeout) = timeout
                 && started.elapsed() > timeout
             {
-                return Err(format!("The {label} did not answer in {} minutes.", timeout.as_secs() / 60));
+                return Err(format!("The {label} did not answer in {} seconds.", timeout.as_secs()));
             }
             thread::sleep(Duration::from_secs(1));
         }
@@ -470,10 +461,9 @@ fn http_status(port: u16, path: &str) -> Option<u16> {
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
     write!(stream, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").ok()?;
-    let mut head = [0u8; 32];
-    let read = stream.read(&mut head).ok()?;
-    let line = std::str::from_utf8(&head[..read]).ok()?;
-    line.strip_prefix("HTTP/1.")?.get(2..5)?.parse().ok()
+    let mut head = [0u8; 12];
+    stream.read_exact(&mut head).ok()?;
+    std::str::from_utf8(&head).ok()?.strip_prefix("HTTP/1.")?.get(2..5)?.parse().ok()
 }
 
 /// The Makefile's MODEL_UP: any answer but 503, which llama-server sends while it loads the model. A 401 for a
@@ -488,6 +478,16 @@ fn backend_up() -> bool {
 
 fn client_up() -> bool {
     http_status(CLIENT_PORT, "/") == Some(200)
+}
+
+/// Cheap enough for the status view to ask often: only a running stack is up, and after a failed step the stack may
+/// still be serving, which a connect tells without a request to the backend.
+fn assistant_up(phase: Phase) -> bool {
+    match phase {
+        Phase::Running => true,
+        Phase::Starting => false,
+        Phase::Updating | Phase::Failed => port_open(BACKEND_PORT) && port_open(CLIENT_PORT),
+    }
 }
 
 #[cfg(test)]
@@ -511,6 +511,21 @@ mod tests {
     fn reads_the_status_code() {
         let port = answer("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n");
         assert_eq!(http_status(port, "/v1/models"), Some(401));
+    }
+
+    #[test]
+    fn reads_a_status_line_split_across_writes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 256]);
+            stream.write_all(b"HTTP/1.1 2").unwrap();
+            stream.flush().unwrap();
+            thread::sleep(Duration::from_millis(50));
+            stream.write_all(b"00 OK\r\n\r\n").unwrap();
+        });
+        assert_eq!(http_status(port, "/"), Some(200));
     }
 
     #[test]
