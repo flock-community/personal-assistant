@@ -8,7 +8,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::api::clock_of;
 use crate::app::{
-    App, Body, COMMANDS, Entry, Page, Picker, SIDEBAR_WIDTH, Status, ellipsize, role_color, session_list,
+    App, Body, COMMANDS, Entry, ModelPicker, Page, Picker, SIDEBAR_WIDTH, Status, ellipsize, role_color,
+    session_list,
 };
 use crate::palette::{
     BAR, BORDER, CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, INK, MUTED, NIGHT, PAPYRUS, RULE, SURFACE,
@@ -44,6 +45,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
     prompt(frame, app, input_area);
     if let Some(picker) = &app.picker {
         session_picker(frame, picker, area);
+    }
+    if let Some(picker) = &app.model_picker {
+        model_picker_card(frame, picker, area);
     }
     if let Some(page) = &app.page {
         page_card(frame, page, body);
@@ -261,7 +265,7 @@ fn prompt(frame: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled(s.chars().skip(text.chars().count()).collect::<String>(), fg(FAINT)));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), field);
-    if app.picker.is_none() && app.page.is_none() {
+    if app.picker.is_none() && app.model_picker.is_none() && app.page.is_none() {
         let x = field.x + (cursor - skip) as u16;
         frame.set_cursor_position((x.min(field.right().saturating_sub(1)), field.y));
     }
@@ -296,6 +300,32 @@ fn session_picker(frame: &mut Frame, picker: &Picker, area: Rect) {
         .title(" ◈ OPEN SESSIONS ")
         .border_style(fg(GOLD_DIM))
         .style(Style::new().bg(SURFACE));
+    let top = picker.selected.saturating_sub(rect.height.saturating_sub(3) as usize);
+    frame.render_widget(Clear, rect);
+    frame.render_widget(Paragraph::new(lines).block(block).scroll((top as u16, 0)), rect);
+}
+
+fn model_picker_card(frame: &mut Frame, picker: &ModelPicker, area: Rect) {
+    let lines: Vec<Line> = picker
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let here = Some(name) == picker.current.as_ref();
+            let mut line = Line::from(vec![
+                Span::styled(if here { "● " } else { "○ " }, fg(if here { GOLD } else { FAINT })),
+                Span::styled(name.clone(), fg(if here { PAPYRUS } else { MUTED })),
+            ]);
+            if i == picker.selected {
+                line = line.style(Style::new().bg(BORDER).add_modifier(Modifier::BOLD));
+            }
+            line
+        })
+        .collect();
+    let width = picker.items.iter().map(|n| n.chars().count()).max().unwrap_or(0) as u16 + 8;
+    let rect = centered(area, width.max(28), picker.items.len() as u16 + 2);
+    let block =
+        Block::bordered().title(" ◈ MODELS ").border_style(fg(GOLD_DIM)).style(Style::new().bg(SURFACE));
     let top = picker.selected.saturating_sub(rect.height.saturating_sub(3) as usize);
     frame.render_widget(Clear, rect);
     frame.render_widget(Paragraph::new(lines).block(block).scroll((top as u16, 0)), rect);
