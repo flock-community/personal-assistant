@@ -85,7 +85,8 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse
+.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+        desktop desktop-dev desktop-client desktop-update tauri-cli
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -351,6 +352,29 @@ tui: ## Run the terminal client against the dev backend on :8090
 gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the refresh token for .env
 	@set -a; [ -f .env ] && . ./.env; set +a; \
 	cargo run --bin gmail-consent
+
+# The desktop app (ADR 0029): a macOS app that runs the model server, your own assistant (`make assistant`) and the
+# built client from this checkout, and shows the client. Its Update menu item runs desktop-update.
+DESKTOP := desktop/src-tauri
+
+desktop: desktop-client tauri-cli ## Build the desktop app into desktop/src-tauri/target/release/bundle/macos
+	cd $(DESKTOP) && cargo tauri build --bundles app
+
+desktop-dev: tauri-cli ## Run the desktop app from its sources
+	cd $(DESKTOP) && cargo tauri dev
+
+desktop-client: client/node_modules client/dist/index.html ## Build the client the desktop app serves, when its sources changed
+
+client/dist/index.html: $(shell find client/src client/public -type f) client/index.html client/vite.config.ts client/package-lock.json
+	cd client && npm run build
+
+desktop-update: ## Pull the latest sources and build what the desktop app runs (make assistant builds the backend too)
+	git pull --ff-only
+	cargo build --release --bin personal-assistant --bin connector-gmail
+	@$(MAKE) --no-print-directory desktop-client
+
+tauri-cli:
+	@cargo tauri --version >/dev/null 2>&1 || cargo install tauri-cli --version '^2' --locked
 
 client/node_modules: client/package-lock.json
 	cd client && npm ci

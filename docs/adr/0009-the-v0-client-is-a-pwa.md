@@ -37,3 +37,8 @@ The v0 client is one Progressive Web App. It serves iOS, Android and the desktop
 - **Foundation:** the HTTP contract, which a later native client speaks without change; the capture buffer contract of ADR 0010, including idempotent writes; the phone as a device inside the custody boundary; the count of pending captures in Privacy Status.
 - Android is supported and tested. The Android limits already recorded in the threat model still apply.
 - We open this decision again if the capture entry points become necessary for daily use.
+
+## Amendment: a desktop app on the Mac (ADR 0029)
+
+A Tauri app on macOS runs the stack and shows this client in a WKWebView. It does not register the service worker.
+The phone keeps the PWA, and the client code and the HTTP contract are the same in both.
