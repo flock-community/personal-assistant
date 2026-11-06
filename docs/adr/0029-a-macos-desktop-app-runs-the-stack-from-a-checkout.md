@@ -4,8 +4,8 @@ Amends ADR 0009.
 
 ## Context
 
-- At the desk, the user starts the assistant with `make dev` in a terminal: the model server, the backend and the
-  client's dev server. Closing the terminal stops them.
+- At the desk, the user runs the model server with `make serve` and their own assistant with `make assistant` (a release
+  build on 8080, its database outside the checkout), each in a terminal. Closing a terminal stops it.
 - ADR 0009 rejected native packaging for v0. It weighed native clients for the capture entry points on iOS, which need
   Swift, Xcode and a paid developer account. A desktop shell gives no capture entry point, and the phone keeps the
   PWA.
@@ -21,9 +21,9 @@ Amends ADR 0009.
 
 ## Decision
 
-A Tauri 2 app in `desktop/` runs the whole stack from a local checkout of this repository, as `make dev` does, and
-shows the client in its window. It starts the model server with `make serve`, then the backend with
-`make backend BACKEND_BIN=target/release/personal-assistant`, then `vite preview` of `client/dist`, each in a process
+A Tauri 2 app in `desktop/` runs the whole stack from a local checkout of this repository and shows the client in its
+window. It starts the model server with `make serve`, then the user's own assistant with `make assistant`, then
+`vite preview` of `client/dist` with `BACKEND_URL` on 8080, each in a process
 group of its own and with the environment of the user's login shell. It shows a status view until the client answers,
 and stops every process group it started when it quits. Its Update menu item runs `make desktop-update`
 (`git pull --ff-only`, then the release build of the backend and the Gmail Connector, then the client build), and
@@ -64,7 +64,8 @@ signed, notarized or distributed.
   ids, counts and timings only; the file is on the user's machine, inside the Custody Boundary.
 - The service worker is not registered in the app. The Capture Buffer stays in the app's IndexedDB.
 - Update rebuilds the stack, not the app. A change in `desktop/` needs `make desktop` again.
-- `make backend` takes `BACKEND_BIN`. The Makefile has four new targets: `desktop`, `desktop-dev`, `desktop-stack` and
+- The app runs the user's own assistant, not the development backend on 8090, so it holds the user's real data. The
+  Makefile has four new targets: `desktop`, `desktop-dev`, `desktop-stack` and
   `desktop-update`.
 - **Throwaway:** the desktop app, like the PWA in ADR 0009. **Foundation:** nothing new.
 - We open this decision again if the app is given to someone who does not build it from a checkout.

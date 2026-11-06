@@ -136,14 +136,14 @@ make tui    # builds crates/tui and opens a Session against the dev backend on :
 
 ### 🖥️ The desktop app on the Mac
 
-A macOS app runs what `make dev` runs from this checkout and shows the client in its own window ([ADR-0029](docs/adr/0029-a-macos-desktop-app-runs-the-stack-from-a-checkout.md)). It needs a chosen model, so run `make serve` once first.
+A macOS app runs the model server and your own assistant from this checkout and shows the client in its own window ([ADR-0029](docs/adr/0029-a-macos-desktop-app-runs-the-stack-from-a-checkout.md)). It needs a chosen model, so run `make serve` once first.
 
 ```
 make desktop    # builds the release backend, the client and the app (installs tauri-cli once)
 open "desktop/src-tauri/target/release/bundle/macos/Personal Assistant.app"
 ```
 
-Copy the app to `/Applications` to keep it in the Dock. At start it shows a status view while it starts the model server, the backend on :8080 and the built client on :4173; whatever already answers on one of those ports is used instead. Quitting the app stops what it started. The Assistant menu has Restart, Update (`git pull`, a release build of the backend, the Gmail Connector and the client, then a restart) and Open Log. The app finds the checkout it was built from; `repo_path` in `~/Library/Application Support/community.flock.personal-assistant/config.toml` points it at another. `make desktop-dev` runs it from its sources.
+Copy the app to `/Applications` to keep it in the Dock. At start it shows a status view while it starts the model server, your own assistant (`make assistant`) on :8080 and the built client on :4173; whatever already answers on one of those ports is used instead. Quitting the app stops what it started. The Assistant menu has Restart, Update (`git pull`, a release build of the backend, the Gmail Connector and the client, then a restart) and Open Log. The app finds the checkout it was built from; `repo_path` in `~/Library/Application Support/community.flock.personal-assistant/config.toml` points it at another. `make desktop-dev` runs it from its sources.
 
 ### 📓 The Notebook
 
