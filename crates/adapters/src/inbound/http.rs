@@ -39,6 +39,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(reply_stream)
         .route(list_models)
         .route(switch_model)
+        .route(get_calendar)
         .route(answer_approval)
         .route(pending_approvals)
         .route(standing_approvals)
@@ -213,6 +214,12 @@ async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Resu
         ),
         Err(_) => models_unavailable(),
     })
+}
+
+/// The coming events of the user's calendar (ADR 0023), soonest first.
+#[route(GET "/calendar")]
+async fn get_calendar(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::calendar(&inbound(cx).calendar.upcoming().await)))
 }
 
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.
