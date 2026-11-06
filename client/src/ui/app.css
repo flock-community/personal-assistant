@@ -259,6 +259,7 @@ body {
   .hud-button,
   .session-item,
   .hud-chip,
+  .hud-dot,
   .hud-input,
   .record,
   .boot-panel,
@@ -281,6 +282,7 @@ body {
   .hud-button::after,
   .session-item::after,
   .hud-chip::after,
+  .hud-dot::after,
   .hud-input,
   .record,
   .approval[data-waiting]::after {
@@ -295,12 +297,22 @@ body {
   .boot-panel::after,
   .hud-button::after,
   .session-item::after,
-  .hud-chip::after {
+  .hud-chip::after,
+  .hud-dot::after {
     content: "";
     position: absolute;
     inset: -1px;
     pointer-events: none;
     background: var(--bevel);
+  }
+
+  /* The base focus ring sits outside the box, where the cut would clip it. */
+  .hud-frame:focus-visible,
+  .hud-button:focus-visible,
+  .session-item:focus-visible,
+  .hud-chip:focus-visible,
+  .hud-dot:focus-visible {
+    outline-offset: -3px;
   }
 
   /* The frame's accent: its four cut corners, drawn brighter than its border. */
@@ -625,6 +637,9 @@ body {
   }
 
   .hud-dot {
+    --cut: 4px;
+    --edge: var(--color-line);
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -643,11 +658,13 @@ body {
   .hud-dot[aria-expanded="true"] {
     background: color-mix(in oklab, currentColor 16%, transparent);
     border-color: currentColor;
+    --edge: currentColor;
   }
 
   .hud-dot-egress {
     color: var(--color-warn);
     border-color: color-mix(in oklab, var(--color-warn) 45%, transparent);
+    --edge: color-mix(in oklab, var(--color-warn) 45%, transparent);
   }
 
   .hud-link {
