@@ -73,3 +73,12 @@ tool: the backend includes the block on every turn when an address is configured
   network. It reaches only the host of the configured address, over HTTPS, and does not follow redirects.
 - **Latency.** A read waits before the reply, once per 5 minutes, at most 15 seconds with the timeouts.
 - We open this decision again when the ADR 0020 port exists, or when the user wants more than one calendar.
+
+## Amendment: the clients list the events too
+
+`GET /calendar` returns the events the block shows the model, soonest first, from the same read (no second fetch, the
+same 5 minute cache). `configured` is false when no address is set; `events` is absent until a read has worked.
+`start` carries the offset of `place.zone`, and both clients slice the date and time from it, so the browser's or the
+terminal's own zone cannot move an event. The React client and the terminal client show the same AGENDA list: six rows
+of `MM-DD HH:MM` (or `all day`) and the title cut to 15 characters, and `/agenda` in the terminal lists every event.
+The list is Personal Data on screen, as the transcript is.
