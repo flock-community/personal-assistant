@@ -4,6 +4,24 @@ A personal assistant you can spar with: one that remembers what you concluded la
 
 **Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are built**: the client, the backend and a local model are connected end to end, Sessions are stored, and Facts extracted from one Session are recalled in the next. Alongside the code the repository holds the thinking: a glossary, a threat model, and the decisions made so far. It is still in the wayfinding phase, where open questions are answered one at a time before the code that rests on them is written.
 
+## 🚀 Install
+
+`install.sh` is a setup wizard for macOS on Apple Silicon and Linux. It checks the build tools (Homebrew, Rust, Node, a C compiler), clones the repository, installs the model server (oMLX or llama.cpp), picks and downloads a model, and asks where the Notebook vault, your place and time zone, and the optional calendar and Gmail Connector go. It builds your own assistant and the terminal client, and on the Mac the desktop app. It asks before installing anything, writes `config.toml` and `.env`, and keeps what you entered when you run it again.
+
+Once the repository is public:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/flock-community/personal-assistant/main/install.sh)"
+```
+
+While it is private, fetch it through an authenticated `gh`:
+
+```bash
+bash -c "$(gh api repos/flock-community/personal-assistant/contents/install.sh -H 'Accept: application/vnd.github.raw')"
+```
+
+From a checkout, `./install.sh`. `PA_REPO` and `PA_REF` point it at another remote or branch. The sections "Getting the machine ready" and "Running the assistant" below are what it does, step by step.
+
 ## 🧠 What it is
 
 You say something, into a phone, on a walk, at a desk. The assistant takes it in, argues with you about it, and keeps what you landed on. Weeks later, when the subject comes back, the conversation opens already grounded in where you left it.
@@ -51,7 +69,7 @@ The glossary is the place to start. The terms in it are opinionated on purpose: 
 Sovereignty means the model runs on your hardware, so the first step is having one serving locally. The `Makefile` supports two machines and picks the path from the platform:
 
 - **Apple Silicon Mac** (Darwin/arm64): oMLX serves MLX models.
-- **Linux desktop with an NVIDIA GPU** (Linux/x86_64, Arch-based such as CachyOS): llama.cpp's `llama-server` serves GGUF models with CUDA.
+- **Linux desktop with an NVIDIA GPU** (Arch-based such as CachyOS): llama.cpp's `llama-server` serves GGUF models with CUDA. Elsewhere on Linux, `install.sh` installs the packages with apt or dnf and runs `make llama-server`, which builds for the CPU when no `nvcc` is found.
 
 ```
 make setup    # the model server
