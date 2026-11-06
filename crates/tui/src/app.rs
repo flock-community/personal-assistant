@@ -8,22 +8,33 @@ use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
 use crate::api::{
-    AuditPage, Message, Receipt, ReplyEvent, ReplyKind, ReplyStats, Role as Author, SendMessages, Session,
-    UserMessage, clock_of,
+    AuditPage, Message, ModelList, Receipt, ReplyEvent, ReplyKind, ReplyStats, Role as Author, SendMessages,
+    Session, UserMessage, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
 use crate::palette::{CARNELIAN, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
 use crate::reply::{self, Draft};
 
-pub const COMMANDS: [&str; 9] =
-    ["/help", "/new", "/onboarding", "/sessions", "/close", "/notebook", "/audit", "/quit", "/exit"];
+pub const COMMANDS: [&str; 10] = [
+    "/help",
+    "/new",
+    "/onboarding",
+    "/sessions",
+    "/model",
+    "/close",
+    "/notebook",
+    "/audit",
+    "/quit",
+    "/exit",
+];
 
-const HELP_LINES: [(&str, &str); 8] = [
+const HELP_LINES: [(&str, &str); 9] = [
     ("/help", "this help"),
     ("/new", "open a new Session (also Ctrl+N)"),
     ("/onboarding", "open the Onboarding Session"),
     ("/sessions", "return to another open Session (also Ctrl+O)"),
+    ("/model", "switch the model; /model <name> switches directly"),
     ("/close", "close this Session; the next Message opens a new one"),
     ("/notebook", "read the Notebook"),
     ("/audit", "read the Audit Export"),
@@ -31,7 +42,7 @@ const HELP_LINES: [(&str, &str); 8] = [
 ];
 
 const KEY_LINES: [(&str, &str); 6] = [
-    ("Esc", "close the Notebook, the Audit Export or the Session list"),
+    ("Esc", "close the Notebook, the Audit Export, the Session list or the Model picker"),
     ("Ctrl+O", "open Sessions"),
     ("Ctrl+N", "new Session"),
     ("Ctrl+B", "show or hide the sidebar"),
@@ -104,6 +115,8 @@ pub enum Event {
     Reply(ReplyEvent),
     Notebook(Result<String, String>),
     Audit(Result<Vec<AuditPage>, String>),
+    Models(Result<ModelList, String>),
+    ModelSwitched(Result<ModelList, String>),
 }
 
 /// What the UI asks of the backend; the driver runs these and answers with events.
@@ -121,6 +134,8 @@ pub enum Effect {
     Follow(Option<String>),
     Notebook,
     Audit,
+    ListModels,
+    SwitchModel(String),
     Quit,
 }
 
@@ -128,6 +143,14 @@ pub enum Effect {
 pub struct Picker {
     /// `None` for the Session on screen while the backend leaves it out: nothing has been said in it yet.
     pub items: Vec<(Option<String>, String)>,
+    pub current: Option<String>,
+    pub selected: usize,
+}
+
+/// A picker for the available chat Models (ADR 0024).
+#[derive(Debug)]
+pub struct ModelPicker {
+    pub items: Vec<String>,
     pub current: Option<String>,
     pub selected: usize,
 }
@@ -175,7 +198,9 @@ pub struct App {
     pub stats: Option<ReplyStats>,
     pub draft: Option<Draft>,
     pub picker: Option<Picker>,
+    pub model_picker: Option<ModelPicker>,
     pub page: Option<Page>,
+    pub current_model: Option<String>,
     pub toast: Option<(String, Instant)>,
     pub backend_error: Option<String>,
     pub stream_live: bool,
@@ -209,7 +234,9 @@ impl App {
             stats: None,
             draft: None,
             picker: None,
+            model_picker: None,
             page: None,
+            current_model: None,
             toast: None,
             backend_error: None,
             stream_live: false,
@@ -273,7 +300,11 @@ impl App {
         let mut fx = Vec::new();
         match event {
             Event::Key(key) => self.key(key, &mut fx),
-            Event::Paste(text) if self.page.is_none() && self.picker.is_none() => self.prompt.insert(&text),
+            Event::Paste(text)
+                if self.page.is_none() && self.picker.is_none() && self.model_picker.is_none() =>
+            {
+                self.prompt.insert(&text)
+            }
             Event::Paste(_) => {}
             Event::Resize(width) => self.width = width,
             Event::Tick { now, clock } => {
@@ -318,6 +349,14 @@ impl App {
             Event::Audit(Ok(pages)) => {
                 self.page = Some(Page { title: "AUDIT EXPORT", lines: audit_lines(&pages), scroll: 0 })
             }
+            Event::Models(Ok(list)) => self.open_model_picker(list),
+            Event::Models(Err(e)) => self.error(friendly_model_error(&e)),
+            Event::ModelSwitched(Ok(list)) => {
+                self.current_model = list.current.clone();
+                let name = list.current.as_deref().unwrap_or("(none)");
+                self.info(muted(format!("Model: {name}")));
+            }
+            Event::ModelSwitched(Err(e)) => self.error(friendly_model_error(&e)),
         }
         fx
     }
@@ -487,6 +526,9 @@ impl App {
         if self.picker.is_some() {
             return self.picker_key(key, fx);
         }
+        if self.model_picker.is_some() {
+            return self.model_picker_key(key, fx);
+        }
         match key.code {
             KeyCode::Char('d') if ctrl && self.prompt.text().is_empty() => self.quit(fx),
             KeyCode::Char('b') if ctrl => self.sidebar_override = Some(!self.sidebar_shown()),
@@ -564,6 +606,34 @@ impl App {
         }
     }
 
+    fn open_model_picker(&mut self, list: ModelList) {
+        if list.available.is_empty() {
+            self.toast = Some(("No models available".into(), self.now + TOAST_FOR));
+            return;
+        }
+        let current = list.current.clone();
+        let selected = list.available.iter().position(|n| Some(n) == current.as_ref()).unwrap_or(0);
+        self.model_picker = Some(ModelPicker { items: list.available, current, selected });
+    }
+
+    fn model_picker_key(&mut self, key: KeyEvent, fx: &mut Vec<Effect>) {
+        let Some(picker) = self.model_picker.as_mut() else { return };
+        match key.code {
+            KeyCode::Esc => self.model_picker = None,
+            KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Down => picker.selected = (picker.selected + 1).min(picker.items.len() - 1),
+            KeyCode::Enter => {
+                let name = picker.items[picker.selected].clone();
+                let current = picker.current.clone();
+                self.model_picker = None;
+                if Some(&name) != current.as_ref() {
+                    fx.push(Effect::SwitchModel(name));
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn quit(&mut self, fx: &mut Vec<Effect>) {
         self.quit = true;
         fx.push(Effect::Quit);
@@ -623,6 +693,10 @@ impl App {
             },
             "/notebook" => fx.push(Effect::Notebook),
             "/audit" => fx.push(Effect::Audit),
+            "/model" => match text.split_whitespace().nth(1) {
+                Some(name) => fx.push(Effect::SwitchModel(name.to_string())),
+                None => fx.push(Effect::ListModels),
+            },
             c => self.info(muted(format!("Unknown command: {c}. Type /help."))),
         }
     }
@@ -647,6 +721,16 @@ impl App {
 
     fn push(&mut self, entry: Entry) {
         self.entries.push(entry);
+    }
+}
+
+fn friendly_model_error(err: &str) -> String {
+    if err.starts_with("model-not-served") {
+        "The model server serves no model by that name.".into()
+    } else if err.starts_with("model-fixed") {
+        "The model server serves only the model it started with.".into()
+    } else {
+        "The model server did not answer.".into()
     }
 }
 
@@ -1066,5 +1150,81 @@ mod tests {
         assert_eq!(app.handle(ctrl('q')), vec![Effect::Quit]);
         assert!(app.quit);
         assert_eq!(type_line(&mut super::tests::app(), "/exit"), vec![Effect::Quit]);
+    }
+
+    fn model_list(current: Option<&str>, available: &[&str]) -> ModelList {
+        ModelList {
+            current: current.map(str::to_string),
+            available: available.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn model_command_with_no_arg_fetches_the_list() {
+        let mut app = app();
+        assert_eq!(type_line(&mut app, "/model"), vec![Effect::ListModels]);
+    }
+
+    #[test]
+    fn model_command_with_a_name_switches_directly() {
+        let mut app = app();
+        assert_eq!(type_line(&mut app, "/model gemma-4"), vec![Effect::SwitchModel("gemma-4".into())]);
+    }
+
+    #[test]
+    fn models_event_opens_picker_with_current_preselected() {
+        let mut app = app();
+        app.handle(Event::Models(Ok(model_list(Some("qwen3"), &["gemma-4", "qwen3"]))));
+        let picker = app.model_picker.as_ref().unwrap();
+        assert_eq!(picker.items, vec!["gemma-4", "qwen3"]);
+        assert_eq!(picker.current.as_deref(), Some("qwen3"));
+        assert_eq!(picker.selected, 1);
+    }
+
+    #[test]
+    fn model_picker_enter_switches_and_esc_closes() {
+        let mut app = app();
+        // qwen3 is current → selected = 1; navigate Up to gemma-4 then Enter
+        app.handle(Event::Models(Ok(model_list(Some("qwen3"), &["gemma-4", "qwen3"]))));
+        app.handle(key(KeyCode::Up));
+        assert_eq!(app.handle(key(KeyCode::Enter)), vec![Effect::SwitchModel("gemma-4".into())]);
+        assert!(app.model_picker.is_none());
+
+        app.handle(Event::Models(Ok(model_list(Some("qwen3"), &["gemma-4", "qwen3"]))));
+        assert!(app.handle(key(KeyCode::Esc)).is_empty());
+        assert!(app.model_picker.is_none());
+    }
+
+    #[test]
+    fn picking_the_current_model_loads_nothing() {
+        let mut app = app();
+        // gemma-4 is current and selected → Enter does nothing
+        app.handle(Event::Models(Ok(model_list(Some("gemma-4"), &["gemma-4", "qwen3"]))));
+        assert!(app.handle(key(KeyCode::Enter)).is_empty());
+    }
+
+    #[test]
+    fn model_switched_shows_the_new_model_name() {
+        let mut app = app();
+        app.handle(Event::ModelSwitched(Ok(model_list(Some("gemma-4"), &["gemma-4"]))));
+        assert_eq!(last_text(&app), "Model: gemma-4");
+        assert_eq!(app.current_model.as_deref(), Some("gemma-4"));
+    }
+
+    #[test]
+    fn model_switch_errors_show_friendly_messages() {
+        let mut app = app();
+        app.handle(Event::ModelSwitched(Err(
+            "model-not-served: The model server serves no model named x".into()
+        )));
+        assert_eq!(last_text(&app), "The model server serves no model by that name.");
+
+        app.handle(Event::ModelSwitched(Err(
+            "model-fixed: The model server serves only the model it started with".into(),
+        )));
+        assert_eq!(last_text(&app), "The model server serves only the model it started with.");
+
+        app.handle(Event::ModelSwitched(Err("the backend failed the request (HTTP 503)".into())));
+        assert_eq!(last_text(&app), "The model server did not answer.");
     }
 }

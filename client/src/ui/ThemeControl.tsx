@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { THEMES, THEME_LABELS, type Theme } from "./theme";
 
 /**
- * A disclosure button that shows the three themes inline, never a modal.
+ * A disclosure button that shows the themes inline, never a modal.
  * The list opens below the button, or above it when `openUp`. It closes on
  * Escape and when focus leaves the control.
  */
@@ -10,10 +10,16 @@ export function ThemeControl({
   theme,
   onChange,
   openUp = false,
+  align = "right",
+  compact = false,
 }: {
   theme: Theme;
   onChange: (theme: Theme) => void;
   openUp?: boolean;
+  /** The edge the list lines up with: the one away from the screen's edge. */
+  align?: "left" | "right";
+  /** On a phone, the swatch alone: the header has no room for the name. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -22,7 +28,7 @@ export function ThemeControl({
     <div
       className="relative"
       onKeyDown={(event) => {
-        if (event.key === "Escape") setOpen(false);
+        if (event.key === "Escape") { setOpen(false); event.preventDefault(); }
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
@@ -33,19 +39,17 @@ export function ThemeControl({
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => setOpen((value) => !value)}
-        className="min-h-11 rounded-full px-2 text-sm whitespace-nowrap text-muted hover:text-ink sm:px-3"
+        className="hud-button hud-button-quiet"
       >
-        <span className="sr-only sm:not-sr-only">Theme: </span>
-        {/* Phone: the flavour name only, so the header keeps room for the title. */}
-        <span className="sm:hidden">{THEME_LABELS[theme].replace("Terminal ", "")}</span>
-        <span className="hidden sm:inline">{THEME_LABELS[theme]}</span>
+        <span aria-hidden="true" className="theme-swatch" />
+        <span className={compact ? "sr-only sm:not-sr-only" : ""}>Theme: {THEME_LABELS[theme]}</span>
       </button>
       {open && (
         <div
           id={listId}
           role="group"
           aria-label="Theme"
-          className={`absolute right-0 z-30 flex w-48 flex-col rounded-lg border border-line bg-panel p-1 shadow-lg ${openUp ? "bottom-full mb-1" : "top-full mt-1"}`}
+          className={`hud-popover w-44 ${align === "left" ? "left-0" : "right-0"} ${openUp ? "bottom-full mb-1" : "top-full mt-1"}`}
         >
           {THEMES.map((choice) => (
             <button
@@ -56,11 +60,9 @@ export function ThemeControl({
                 onChange(choice);
                 setOpen(false);
               }}
-              className="flex min-h-11 items-center gap-2 rounded-md px-3 text-left text-sm text-ink hover:bg-page aria-pressed:font-semibold"
+              className="hud-option"
             >
-              <span aria-hidden="true" className="w-3 text-accent">
-                {choice === theme ? "●" : ""}
-              </span>
+              <span aria-hidden="true" data-theme-swatch={choice} className="theme-swatch" />
               {THEME_LABELS[choice]}
             </button>
           ))}

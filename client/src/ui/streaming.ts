@@ -70,8 +70,8 @@ export function meters(stats: ReplyStats): Meters | undefined {
 /** Eight cells, as maat draws it: filled up to the share of the window the prompt takes. */
 export const CONTEXT_CELLS = 8;
 
-export function filledCells(contextPercent: number): number {
-  return Math.min(CONTEXT_CELLS, Math.round((contextPercent * CONTEXT_CELLS) / 100));
+export function filledCells(contextPercent: number, cells = CONTEXT_CELLS): number {
+  return Math.min(cells, Math.round((contextPercent * cells) / 100));
 }
 
 /** maat's thresholds: calm below half, a warning from half, full from 80%. */

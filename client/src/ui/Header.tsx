@@ -1,17 +1,18 @@
-import { CatMedallion } from "./Cat";
-import { Plate } from "./Plate";
-import type { Posture } from "./posture";
+import type { ReactNode } from "react";
+import { Clock } from "./Clock";
+import { Reactor } from "./Reactor";
+import type { ReactorState } from "./reactorState";
 import { ThemeControl } from "./ThemeControl";
-import type { Theme, ThemeFamily } from "./theme";
+import type { Theme } from "./theme";
 
 export type BackendStatus = { kind: "unknown" } | { kind: "unreachable" } | { kind: "reachable"; at: string };
 
 // The client knows a request failed, never why (Unreachable carries no
 // reason). Claiming Asleep would be a false claim under the threat model.
-function statusText(status: BackendStatus): string | undefined {
+export function backendStatusText(status: BackendStatus): string {
   switch (status.kind) {
     case "unknown":
-      return undefined;
+      return "Not contacted";
     case "unreachable":
       return "Unreachable";
     case "reachable":
@@ -20,98 +21,100 @@ function statusText(status: BackendStatus): string | undefined {
 }
 
 export interface HeaderProps {
-  family: ThemeFamily;
   title: string;
-  posture: Posture;
-  showCat: boolean;
-  /** The reply choreography's cat jumped out of this medallion and is still out. */
-  catAway?: boolean;
+  /** The small reactor is left out at the cold open, where the large one is the page. */
+  showReactor: boolean;
+  reactor: ReactorState;
+  flow: number;
+  tokensPerSecond: number;
   backend: BackendStatus;
   pendingCount: number;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
   sessionsOpen: boolean;
   onToggleSessions: () => void;
+  telemetryOpen: boolean;
+  onToggleTelemetry: () => void;
 }
 
-function SessionsToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+/** A drawer toggle: an icon on a phone, the word beside it from sm up. The word is the name either way. */
+function DrawerToggle({
+  label,
+  open,
+  onToggle,
+  className,
+  icon,
+}: {
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  className: string;
+  icon: ReactNode;
+}) {
   return (
-    <button
-      type="button"
-      aria-expanded={open}
-      onClick={onToggle}
-      className="min-h-11 flex-none rounded-full px-2 text-sm text-accent sm:px-3 md:hidden"
-    >
-      Sessions
+    <button type="button" aria-expanded={open} onClick={onToggle} className={`hud-button hud-button-quiet min-w-11 flex-none ${className}`}>
+      <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-none">
+        {icon}
+      </svg>
+      <span className="sr-only sm:not-sr-only">{label}</span>
     </button>
   );
 }
 
-export function Header(props: HeaderProps) {
-  return props.family === "terminal" ? <TabBar {...props} /> : <MykonosHeader {...props} />;
-}
-
-function MykonosHeader({
+export function Header({
   title,
-  posture,
-  showCat,
-  catAway = false,
+  showReactor,
+  reactor,
+  flow,
+  tokensPerSecond,
   backend,
+  pendingCount,
   theme,
   onThemeChange,
   sessionsOpen,
   onToggleSessions,
+  telemetryOpen,
+  onToggleTelemetry,
 }: HeaderProps) {
-  const status = statusText(backend);
   return (
-    <header className="flex flex-none items-center gap-1.5 px-3 py-2 sm:gap-2 sm:px-4">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {showCat && <CatMedallion posture={posture} empty={catAway} />}
-        <div className="min-w-0">
-          <h1 className="truncate text-[1.375rem] leading-tight font-normal text-ink sm:text-[1.5rem]">{title}</h1>
-          {showCat && <p className="text-xs text-muted">{posture.toLowerCase()}</p>}
+    <header className="hud-header relative z-30 flex-none">
+      <div className="flex min-h-14 items-center gap-2 px-4 py-1.5">
+        {showReactor ? (
+          <Reactor state={reactor} flow={flow} tokensPerSecond={tokensPerSecond} className="h-10 w-10 flex-none" />
+        ) : (
+          <span aria-hidden="true" className="brand-mark h-10 w-10 flex-none" />
+        )}
+        <div className="min-w-0 flex-1">
+          <p aria-hidden="true" className="hud-label m-0 truncate leading-tight">
+            Milo <span className="hidden sm:inline"><span className="text-accent">//</span> Session</span>
+          </p>
+          <h1 className="m-0 truncate font-display text-lg leading-tight font-semibold tracking-[0.06em] text-ink uppercase sm:text-xl">
+            {title}
+          </h1>
         </div>
+        <DrawerToggle
+          label="Sessions"
+          open={sessionsOpen}
+          onToggle={onToggleSessions}
+          className="md:hidden"
+          icon={<path d="M2 3.5h12M2 8h12M2 12.5h8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />}
+        />
+        <DrawerToggle
+          label="Telemetry"
+          open={telemetryOpen}
+          onToggle={onToggleTelemetry}
+          className="lg:hidden"
+          icon={<path d="M2 14V9M6 14V5M10 14V7M14 14V2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />}
+        />
+        <ThemeControl theme={theme} onChange={onThemeChange} compact />
       </div>
-      {status && (
-        // Capped and allowed to wrap: at 390px the plate shares the row
-        // with the medallion, the title, Sessions and the theme control,
-        // and left to one line it crushes the title to two characters.
-        // The plate is the one that wraps; the title keeps its width.
-        <Plate size="chip" className="max-w-24 flex-none leading-tight">
-          {status}
-        </Plate>
-      )}
-      <SessionsToggle open={sessionsOpen} onToggle={onToggleSessions} />
-      <ThemeControl theme={theme} onChange={onThemeChange} />
-    </header>
-  );
-}
-
-function TabBar({ title, backend, pendingCount, theme, onThemeChange, sessionsOpen, onToggleSessions }: HeaderProps) {
-  const state =
-    backend.kind === "unreachable" ? "unreachable" : backend.kind === "reachable" ? `reachable ${backend.at}` : undefined;
-  return (
-    <header className="flex flex-none items-stretch gap-1 bg-crust text-sm sm:gap-2 sm:pr-2">
-      <h1 className="m-0 min-w-0 truncate border-t-2 border-accent bg-page px-3 py-2.5 text-sm font-normal text-ink">
-        <span className="hidden text-muted sm:inline">1:&nbsp;</span>
-        {title}
-      </h1>
-      <div className="flex shrink-0 grow items-center justify-end gap-3 whitespace-nowrap text-muted">
-        {state && (
-          <span>
-            <span className="hidden sm:inline">backend is </span>
-            {state}
-          </span>
-        )}
-        {pendingCount > 0 && (
-          <span className="text-pending">
-            {pendingCount}
-            <span className="hidden sm:inline"> pending</span>
-          </span>
-        )}
+      <div className="ticker flex h-7 items-center gap-4 overflow-hidden border-t border-line-soft px-4 font-mono text-[0.6875rem] tracking-[0.12em] whitespace-nowrap text-muted uppercase">
+        <span data-link={backend.kind} className="link-status">
+          {backendStatusText(backend)}
+        </span>
+        {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
+        <Clock className="ml-auto text-ink" />
       </div>
-      <SessionsToggle open={sessionsOpen} onToggle={onToggleSessions} />
-      <ThemeControl theme={theme} onChange={onThemeChange} />
     </header>
   );
 }

@@ -8,28 +8,28 @@ import remarkGfm from "remark-gfm";
  */
 const components: Components = {
   a: ({ node: _, ...props }) => (
-    <a className="break-words text-accent underline" {...props} target="_blank" rel="noopener noreferrer" />
+    <a className="hud-link break-words" {...props} target="_blank" rel="noopener noreferrer" />
   ),
   // An image is fetched on render, and the address carries whatever the model put in it (ADR 0020). Only its text stays.
   img: ({ node: _, alt }) => <span className="text-muted">{alt ? `[image: ${alt}]` : "[image]"}</span>,
-  ul: ({ node: _, ...props }) => <ul className="list-disc space-y-1 pl-5" {...props} />,
-  ol: ({ node: _, ...props }) => <ol className="list-decimal space-y-1 pl-5" {...props} />,
-  h1: ({ node: _, ...props }) => <h1 className="text-xl font-bold" {...props} />,
-  h2: ({ node: _, ...props }) => <h2 className="text-lg font-bold" {...props} />,
-  h3: ({ node: _, ...props }) => <h3 className="font-bold" {...props} />,
-  h4: ({ node: _, ...props }) => <h4 className="font-bold" {...props} />,
-  h5: ({ node: _, ...props }) => <h5 className="font-bold" {...props} />,
-  h6: ({ node: _, ...props }) => <h6 className="font-bold" {...props} />,
-  blockquote: ({ node: _, ...props }) => <blockquote className="border-l-2 border-line pl-3 text-muted" {...props} />,
-  code: ({ node: _, ...props }) => <code className="font-mono text-[0.9em]" {...props} />,
-  pre: ({ node: _, ...props }) => <pre className="overflow-x-auto rounded-sm bg-crust p-2" {...props} />,
-  hr: ({ node: _, ...props }) => <hr className="border-line" {...props} />,
+  ul: ({ node: _, ...props }) => <ul className="hud-list space-y-1 pl-5" {...props} />,
+  ol: ({ node: _, ...props }) => <ol className="list-decimal space-y-1 pl-6 marker:font-mono marker:text-accent" {...props} />,
+  h1: ({ node: _, ...props }) => <h1 className="md-heading text-2xl" {...props} />,
+  h2: ({ node: _, ...props }) => <h2 className="md-heading text-xl" {...props} />,
+  h3: ({ node: _, ...props }) => <h3 className="md-heading text-lg" {...props} />,
+  h4: ({ node: _, ...props }) => <h4 className="md-heading" {...props} />,
+  h5: ({ node: _, ...props }) => <h5 className="md-heading" {...props} />,
+  h6: ({ node: _, ...props }) => <h6 className="md-heading" {...props} />,
+  blockquote: ({ node: _, ...props }) => <blockquote className="border-l-2 border-accent pl-3 text-muted" {...props} />,
+  code: ({ node: _, ...props }) => <code className="font-mono text-[0.88em] text-accent-strong" {...props} />,
+  pre: ({ node: _, ...props }) => <pre className="code-block code-scroll" {...props} />,
+  hr: ({ node: _, ...props }) => <hr className="border-0 border-t border-line" {...props} />,
   table: ({ node: _, ...props }) => (
     <div className="overflow-x-auto">
       <table className="border-collapse" {...props} />
     </div>
   ),
-  th: ({ node: _, ...props }) => <th className="border border-line px-2 py-1 text-left" {...props} />,
+  th: ({ node: _, ...props }) => <th className="border border-line px-2 py-1 text-left font-mono text-xs tracking-[0.08em] text-accent uppercase" {...props} />,
   td: ({ node: _, ...props }) => <td className="border border-line px-2 py-1" {...props} />,
 };
 

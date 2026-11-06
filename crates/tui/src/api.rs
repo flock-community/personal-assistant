@@ -106,6 +106,14 @@ struct Notebook {
     markdown: String,
 }
 
+/// The chat models the model server serves, and the one the assistant uses now (ADR 0024).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelList {
+    pub current: Option<String>,
+    pub available: Vec<String>,
+}
+
 #[derive(Deserialize)]
 struct Problem {
     code: String,
@@ -212,6 +220,15 @@ impl Backend {
 
     pub async fn audit(&self) -> Result<Vec<AuditPage>, String> {
         self.call::<AuditExport>(self.http.get(self.url(&["audit"])?)).await.map(|a| a.pages)
+    }
+
+    pub async fn models(&self) -> Result<ModelList, String> {
+        self.call(self.http.get(self.url(&["models"])?)).await
+    }
+
+    pub async fn switch_model(&self, name: &str) -> Result<ModelList, String> {
+        let body = serde_json::json!({ "name": name });
+        self.call(self.http.put(self.url(&["models", "current"])?).json(&body)).await
     }
 
     fn url(&self, segments: &[&str]) -> Result<Url, String> {
@@ -346,6 +363,17 @@ mod tests {
             Some("session-not-found")
         );
         assert_eq!(problem("<html>"), None);
+    }
+
+    #[test]
+    fn a_model_list_reads_current_and_available_models() {
+        let json = r#"{"current": "gemma-4", "available": ["gemma-4", "qwen3"]}"#;
+        let list: ModelList = serde_json::from_str(json).unwrap();
+        assert_eq!(list.current.as_deref(), Some("gemma-4"));
+        assert_eq!(list.available, vec!["gemma-4", "qwen3"]);
+        let json = r#"{"current": null, "available": ["gemma-4"]}"#;
+        let list: ModelList = serde_json::from_str(json).unwrap();
+        assert!(list.current.is_none());
     }
 
     #[test]

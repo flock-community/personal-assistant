@@ -2,18 +2,18 @@ import { describe, expect, it } from "vitest";
 import { resolveTheme } from "./theme";
 
 describe("resolveTheme", () => {
-  it("is Mykonos when nothing is stored, as on the first open", () => {
-    expect(resolveTheme(null)).toBe("mykonos");
+  it("is Jarvis when nothing is stored, as on the first open", () => {
+    expect(resolveTheme(null)).toBe("jarvis");
   });
 
   it("keeps each known theme", () => {
-    expect(resolveTheme("mykonos")).toBe("mykonos");
-    expect(resolveTheme("terminal-mocha")).toBe("terminal-mocha");
-    expect(resolveTheme("terminal-latte")).toBe("terminal-latte");
+    expect(resolveTheme("jarvis")).toBe("jarvis");
+    expect(resolveTheme("friday")).toBe("friday");
   });
 
-  it("is Mykonos for an unknown value, such as a theme a later build removed", () => {
-    expect(resolveTheme("whitewash")).toBe("mykonos");
-    expect(resolveTheme("")).toBe("mykonos");
+  it("is Jarvis for an unknown value, such as a theme an earlier build stored", () => {
+    expect(resolveTheme("mykonos")).toBe("jarvis");
+    expect(resolveTheme("terminal-mocha")).toBe("jarvis");
+    expect(resolveTheme("")).toBe("jarvis");
   });
 });

@@ -6,13 +6,13 @@ Labels: the events and the meters are **foundation**. The WebSocket is **throwaw
 
 ## Why
 
-Today the client polls `GET /sessions/{id}` every 3 seconds and shows a reply only once it is whole and stored. On a warm model a short reply takes a few seconds to write; on a cold one, loading the model comes first. In both cases the user looks at a waiting cat for the whole time, then gets all the text at once, up to 3 seconds after it was stored.
+Today the client polls `GET /sessions/{id}` every 3 seconds and shows a reply only once it is whole and stored. On a warm model a short reply takes a few seconds to write; on a cold one, loading the model comes first. The reply appears as soon as it is stored, but the user sees nothing until that point.
 
 Streaming shows the first words as soon as the model writes them. The reply is no faster to finish, but the wait before something happens drops to the time before the first token.
 
 ## What the user sees
 
-- **The draft.** While the model writes, the reply shows under the user's message, drawn as the reply it will become, with a caret where text arrives. Under the Mykonos choreography it shows under the stage while the cat is out, and gives way to the stored reply when the cat is home. The text never blinks out in between.
+- **The draft.** While the model writes, the reply shows under the user's message, drawn as the reply it will become, with a caret where text arrives. It gives way to the stored reply once that is on screen. The text never blinks out in between.
 - **Markdown while it streams.** Markup the model has opened but not closed renders as what it will be. `**bold wo` shows bold while the word is still arriving. An open code fence shows as code, and a link whose address is still arriving shows as its text. An opener with nothing after it yet (`**` at the very end) is not drawn. The stored reply renders as written.
 - **The meters**, as maat shows them, above the composer:
   - `context 34% ▰▰▰▱▱▱▱▱`: the share of the context window the reply's prompt took, in eight cells. Calm below 50%, a warning from 50%, full from 80%. The number is shown next to the colour, so the colour is never the only signal.

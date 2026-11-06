@@ -80,6 +80,16 @@ impl Driver {
                     let _ = tx.send(Event::Audit(backend.audit().await));
                 });
             }
+            Effect::ListModels => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Models(backend.models().await));
+                });
+            }
+            Effect::SwitchModel(name) => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::ModelSwitched(backend.switch_model(&name).await));
+                });
+            }
             Effect::Follow(id) => self.follow(id),
             Effect::Quit => self.follow(None),
         }
