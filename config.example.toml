@@ -7,7 +7,8 @@
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
 host = "127.0.0.1"
-port = 8080
+# 8090 is for development; `make assistant` runs your own assistant on 8080.
+port = 8090
 # Origins whose pages may post and open the reply stream besides the server's own: the dev server and `vite preview`
 # on this machine (any port), and the tailnet name `tailscale serve` fronts them with. An entry is an origin (scheme,
 # host, port) in which `*` stands for any run of host characters; a port of `[*]` is any port or none, and
@@ -15,9 +16,10 @@ port = 8080
 trusted_origins = ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net"]
 
 [database]
-# Relative to the directory the backend runs in: the repository root under `make backend`. A database from before the
-# workspace moved to the root is rust/personal-assistant.db; move it up, or point PA_DB_PATH at it.
-path = "personal-assistant.db"
+# Relative to the directory the backend runs in: the repository root under `make backend`. dev.db holds development
+# data only. `make assistant` keeps your own data outside the checkout, in ~/.local/share/personal-assistant/, where a
+# coding agent working in the repository does not look.
+path = "dev.db"
 
 [inference]
 # llama-cpp (ADR 0005) or omlx. llama-server serves one model and takes no model name; oMLX needs both names.

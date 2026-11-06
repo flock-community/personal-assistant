@@ -85,7 +85,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend build release test lint fmt check gmail-consent tui eval-prefix-reuse
+.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -244,7 +244,7 @@ MODEL_UP = { code=$$(curl -s -m 5 -o /dev/null -w '%{http_code}' $${$(MODEL_API_
 
 # macOS ships bash 3.2, which has no `wait -n`; poll the three processes instead.
 # Check each pid on its own: `kill -0 a b c` succeeds while any one of them is alive.
-dev: choose client/node_modules ## Run the model server, the backend (:8080) and the client (:5173)
+dev: choose client/node_modules ## Run the model server, the dev backend (:8090) and the client (:5173)
 	@trap 'kill 0' EXIT; \
 	(make serve) & pids=$$!; \
 	(echo "==> the backend starts when the model server answers on :$(MODEL_PORT)"; \
@@ -256,19 +256,47 @@ dev: choose client/node_modules ## Run the model server, the backend (:8080) and
 	  sleep 1; \
 	done
 
-# The Rust backend (the Cargo workspace in crates/), against the model server `make serve` runs: the engine and model
-# follow the platform and the stored choice. Loads .env, and turns the Gmail Connector on when it holds
+# The Rust backend for development (the Cargo workspace in crates/), against the model server `make serve` runs: the
+# engine and model follow the platform and the stored choice. Loads .env, and turns the Gmail Connector on when it holds
 # GMAIL_REFRESH_TOKEN (ADR 0022). Reads config.toml at the repository root when present (see config.example.toml) and
-# the PA_* overrides. The database is personal-assistant.db at the repository root unless PA_DB_PATH says otherwise; a
-# database from before the workspace moved to the root is rust/personal-assistant.db, so move it up or set
-# PA_DB_PATH=rust/personal-assistant.db. The Gmail Connector is built first, so the backend finds it next to its own
-# binary.
-backend: ## Run the backend on :8080 against the model server
+# the PA_* overrides. It listens on 8090, keeps dev.db at the repository root unless PA_DB_PATH says otherwise, and
+# writes the Notebook to dev-notebook/ unless DEV_NOTEBOOK_PATH says otherwise, so development data never mixes with
+# yours. The Gmail Connector is built first, so the backend finds it next to its own binary.
+backend: ## Run the dev backend on :8090 with dev.db, against the model server
 	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
 	set -a; [ -f .env ] && . ./.env; set +a; \
 	[ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && export PA_GMAIL_ENABLED=true; \
+	export NOTEBOOK_PATH="$${DEV_NOTEBOOK_PATH:-dev-notebook}"; \
 	cargo build --bin connector-gmail; \
 	$(BACKEND_ENV) cargo run --bin personal-assistant
+
+# Your own assistant: a release build on 8080 whose database lives outside the checkout, in ASSISTANT_DATA, so a coding
+# agent working in the repository does not come across it (.claude/settings.json also denies reading it). The Notebook
+# is the configured one (~/vaults/assistant by default). On the first start it moves a database that an older checkout
+# kept in the repository there.
+ASSISTANT_DATA ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/personal-assistant
+ASSISTANT_DB   := $(ASSISTANT_DATA)/personal-assistant.db
+CHECKOUT_DBS   := personal-assistant.db rust/personal-assistant.db server/build/personal-assistant.sqlite
+
+assistant: ## Run your own assistant on :8080, its database in ~/.local/share/personal-assistant
+	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
+	mkdir -p "$(ASSISTANT_DATA)"; \
+	if [ ! -e "$(ASSISTANT_DB)" ]; then \
+	  for f in $(CHECKOUT_DBS); do \
+	    [ -f "$$f" ] || continue; \
+	    echo "==> moving $$f to $(ASSISTANT_DB)"; \
+	    mv "$$f" "$(ASSISTANT_DB)"; \
+	    for x in -wal -shm -journal; do [ ! -f "$$f$$x" ] || mv "$$f$$x" "$(ASSISTANT_DB)$$x"; done; \
+	    break; \
+	  done; \
+	fi; \
+	for f in $(CHECKOUT_DBS); do \
+	  [ ! -f "$$f" ] || echo "warning: $$f is still in the checkout, where a coding agent can read it. Move or delete it."; \
+	done; \
+	set -a; [ -f .env ] && . ./.env; set +a; \
+	[ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && export PA_GMAIL_ENABLED=true; \
+	cargo build --release --bin connector-gmail --bin personal-assistant; \
+	$(BACKEND_ENV) PA_PORT=8080 PA_DB_PATH="$(ASSISTANT_DB)" ./target/release/personal-assistant
 
 build: ## Build the backend, the Gmail Connector, the evaluations and the terminal client
 	cargo build --workspace
@@ -317,7 +345,7 @@ eval-prefix-reuse: ## Run the prefix reuse evaluation (stub model)
 	$(EVAL_RUN) prefix-reuse $(ARGS)
 
 # The terminal client (ADR 0026) talks to a backend that is already running. PA_BACKEND_URL points it elsewhere.
-tui: ## Run the terminal client against the backend on :8080
+tui: ## Run the terminal client against the dev backend on :8090
 	cargo run --release --quiet --bin pa-tui
 
 gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the refresh token for .env

@@ -5,8 +5,9 @@ for changes an automated eval can't fully cover, such as the language a Statemen
 
 ## Never touch the user's own app
 
-Ports **5173** and **8080** are the user's own running app (client and backend). Never bind, request,
-or otherwise touch them, and never write to the user's real Fact store. Run your own backend on a
+Port **8080** is the user's own assistant (`make assistant`), and **5173** and **8090** are the user's dev client and
+backend. Never bind, request, or otherwise touch them, and never open the user's database
+(`~/.local/share/personal-assistant/`, or any `personal-assistant.db`). Run your own backend on a
 different port (e.g. 8099) against a throwaway SQLite file.
 
 The oMLX model server on **port 8000** is shared and free to reuse — never start a second one, never
@@ -37,7 +38,7 @@ cp /Users/julius.van.dis/IdeaProjects/Flock/personal-assistant/.model "$WT/.mode
 ## Start the backend on your own port and store
 
 The backend is the Rust workspace at the repository root and reads its settings from `PA_*` environment variables
-(see `config.example.toml`). Its default port is 8080, which collides with the user's backend, so set `PA_PORT` and
+(see `config.example.toml`). Its default port is 8090, which collides with the user's dev backend, so set `PA_PORT` and
 `PA_DB_PATH`. Point `PA_CONFIG` at the example file so a `config.toml` in the worktree cannot change the run.
 On the Mac, name the engine and the model `make serve` chose. Build first, then run the binary in the background with
 output to a log file; it never returns on its own:
@@ -117,5 +118,5 @@ Stop your backend (find it by the port, not by name: the user's own `personal-as
 kill "$(lsof -nP -iTCP:8099 -sTCP:LISTEN -t)"
 ```
 
-Leave the user's app (5173/8080) and the model server (8000) untouched, and delete nothing from the repo except
+Leave the user's apps (5173/8080/8090) and the model server (8000) untouched, and delete nothing from the repo except
 your worktree's `target/` when you are done with it.

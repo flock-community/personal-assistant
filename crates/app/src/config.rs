@@ -177,7 +177,7 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             host: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port: 8080,
+            port: 8090,
             trusted_origins: ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net"]
                 .map(String::from)
                 .to_vec(),
@@ -187,7 +187,7 @@ impl Default for ServerConfig {
 
 impl Default for DatabaseConfig {
     fn default() -> Self {
-        Self { path: PathBuf::from("personal-assistant.db") }
+        Self { path: PathBuf::from("dev.db") }
     }
 }
 
