@@ -248,10 +248,65 @@ body {
     color: var(--color-muted);
   }
 
-  /* Corner brackets: drawn by the frame's own pseudo-element, so a panel needs no extra markup for them. */
+  /*
+   * Bevelled corners: every panel and control is cut at 45° on all four
+   * corners. clip-path drops the border along each cut, so --bevel paints the
+   * cut edges back in --edge, --edge-width wide, from a layer the element
+   * already has. clip-path also clips an outer box-shadow, so a clipped
+   * element glows inward.
+   */
+  .hud-frame,
+  .hud-button,
+  .session-item,
+  .hud-chip,
+  .hud-input,
+  .record,
+  .boot-panel,
+  .hud-popover::before {
+    clip-path: polygon(
+      var(--cut) 0,
+      calc(100% - var(--cut)) 0,
+      100% var(--cut),
+      100% calc(100% - var(--cut)),
+      calc(100% - var(--cut)) 100%,
+      var(--cut) 100%,
+      0 calc(100% - var(--cut)),
+      0 var(--cut)
+    );
+  }
+
+  .hud-frame::before,
+  .hud-popover::before,
+  .boot-panel::after,
+  .hud-button::after,
+  .session-item::after,
+  .hud-chip::after,
+  .hud-input,
+  .record,
+  .approval[data-waiting]::after {
+    --edge-width: 1px;
+    --bevel:
+      linear-gradient(to bottom right, var(--edge) calc(50% + var(--edge-width)), transparent 0) top left / var(--cut) var(--cut) no-repeat,
+      linear-gradient(to bottom left, var(--edge) calc(50% + var(--edge-width)), transparent 0) top right / var(--cut) var(--cut) no-repeat,
+      linear-gradient(to top left, var(--edge) calc(50% + var(--edge-width)), transparent 0) bottom right / var(--cut) var(--cut) no-repeat,
+      linear-gradient(to top right, var(--edge) calc(50% + var(--edge-width)), transparent 0) bottom left / var(--cut) var(--cut) no-repeat;
+  }
+
+  .boot-panel::after,
+  .hud-button::after,
+  .session-item::after,
+  .hud-chip::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    pointer-events: none;
+    background: var(--bevel);
+  }
+
+  /* The frame's accent: its four cut corners, drawn brighter than its border. */
   .hud-frame {
     --frame: var(--color-frame);
-    --bracket: 10px;
+    --cut: 10px;
     position: relative;
     border: 1px solid var(--color-line);
     background: linear-gradient(180deg, color-mix(in oklab, var(--color-panel) 94%, transparent), color-mix(in oklab, var(--color-panel) 72%, transparent));
@@ -262,15 +317,9 @@ body {
     position: absolute;
     inset: -1px;
     pointer-events: none;
-    background:
-      linear-gradient(var(--frame), var(--frame)) top left / var(--bracket) 2px no-repeat,
-      linear-gradient(var(--frame), var(--frame)) top left / 2px var(--bracket) no-repeat,
-      linear-gradient(var(--frame), var(--frame)) top right / var(--bracket) 2px no-repeat,
-      linear-gradient(var(--frame), var(--frame)) top right / 2px var(--bracket) no-repeat,
-      linear-gradient(var(--frame), var(--frame)) bottom left / var(--bracket) 2px no-repeat,
-      linear-gradient(var(--frame), var(--frame)) bottom left / 2px var(--bracket) no-repeat,
-      linear-gradient(var(--frame), var(--frame)) bottom right / var(--bracket) 2px no-repeat,
-      linear-gradient(var(--frame), var(--frame)) bottom right / 2px var(--bracket) no-repeat;
+    --edge: var(--frame);
+    --edge-width: 1.5px;
+    background: var(--bevel);
   }
 
   /* Header */
@@ -326,6 +375,9 @@ body {
 
   /* Controls */
   .hud-button {
+    --cut: 6px;
+    --edge: var(--color-line);
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -350,12 +402,14 @@ body {
   }
 
   .hud-button:enabled:hover {
+    --edge: var(--color-accent);
     border-color: var(--color-accent);
     background: color-mix(in oklab, var(--color-accent) 14%, transparent);
-    box-shadow: 0 0 14px color-mix(in oklab, var(--color-accent) 22%, transparent);
+    box-shadow: inset 0 0 14px color-mix(in oklab, var(--color-accent) 22%, transparent);
   }
 
   .hud-button[aria-pressed="true"] {
+    --edge: var(--color-accent);
     color: var(--color-accent-strong);
     border-color: var(--color-accent);
     background: color-mix(in oklab, var(--color-accent) 20%, transparent);
@@ -377,10 +431,12 @@ body {
     color: var(--color-muted);
     background: transparent;
     border-color: transparent;
+    --edge: transparent;
   }
 
   .hud-button-quiet:enabled:hover,
   .hud-button-quiet[aria-expanded="true"] {
+    --edge: var(--color-line-soft);
     color: var(--color-ink);
     border-color: var(--color-line-soft);
     background: color-mix(in oklab, var(--color-accent) 8%, transparent);
@@ -391,7 +447,7 @@ body {
     color: var(--color-on-accent);
     background: var(--color-accent);
     border-color: var(--color-accent);
-    box-shadow: 0 0 16px var(--color-glow);
+    --edge: transparent;
   }
 
   .hud-button-primary:enabled:hover {
@@ -403,36 +459,41 @@ body {
     color: var(--color-warn);
     border-color: color-mix(in oklab, var(--color-warn) 60%, transparent);
     background: color-mix(in oklab, var(--color-warn) 8%, transparent);
+    --edge: color-mix(in oklab, var(--color-warn) 60%, transparent);
   }
 
   .hud-button-warn:enabled:hover {
+    --edge: var(--color-warn);
     border-color: var(--color-warn);
     background: color-mix(in oklab, var(--color-warn) 18%, transparent);
-    box-shadow: 0 0 14px color-mix(in oklab, var(--color-warn) 30%, transparent);
+    box-shadow: inset 0 0 14px color-mix(in oklab, var(--color-warn) 30%, transparent);
   }
 
   .hud-button-warn-solid {
     color: var(--color-on-warn);
     background: var(--color-warn);
     border-color: var(--color-warn);
+    --edge: transparent;
   }
 
   .hud-button-warn-solid:enabled:hover {
     background: color-mix(in oklab, var(--color-warn) 80%, white);
     border-color: var(--color-warn);
-    box-shadow: 0 0 16px color-mix(in oklab, var(--color-warn) 45%, transparent);
+    box-shadow: inset 0 0 16px color-mix(in oklab, var(--color-warn) 45%, transparent);
   }
 
   .hud-button-danger {
     color: var(--color-danger);
     border-color: color-mix(in oklab, var(--color-danger) 60%, transparent);
     background: color-mix(in oklab, var(--color-danger) 8%, transparent);
+    --edge: color-mix(in oklab, var(--color-danger) 60%, transparent);
   }
 
   .hud-button-danger:enabled:hover {
+    --edge: var(--color-danger);
     border-color: var(--color-danger);
     background: color-mix(in oklab, var(--color-danger) 18%, transparent);
-    box-shadow: 0 0 14px color-mix(in oklab, var(--color-danger) 30%, transparent);
+    box-shadow: inset 0 0 14px color-mix(in oklab, var(--color-danger) 30%, transparent);
   }
 
   .back-button::before {
@@ -450,11 +511,19 @@ body {
     display: flex;
     flex-direction: column;
     padding: 4px;
-    background: var(--color-panel);
+    --cut: 8px;
+    filter: drop-shadow(0 14px 20px var(--color-shadow)) drop-shadow(0 0 9px color-mix(in oklab, var(--color-accent) 14%, transparent));
+  }
+
+  /* The popover's panel sits on its own layer, so the drop shadow above follows the cut corners. */
+  .hud-popover::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
     border: 1px solid var(--color-line);
-    box-shadow:
-      0 14px 40px var(--color-shadow),
-      0 0 18px color-mix(in oklab, var(--color-accent) 14%, transparent);
+    --edge: var(--color-line);
+    background: var(--bevel), var(--color-panel);
   }
 
   .hud-option {
@@ -516,19 +585,25 @@ body {
   }
 
   .hud-input {
+    --cut: 4px;
+    --edge: var(--color-line);
     padding: 0.5rem 0.625rem;
     color: var(--color-ink);
-    background: color-mix(in oklab, var(--color-page) 70%, transparent);
+    background: var(--bevel), color-mix(in oklab, var(--color-page) 70%, transparent);
     border: 1px solid var(--color-line);
   }
 
   .hud-input:focus {
+    --edge: var(--color-accent);
     border-color: var(--color-accent);
     outline: none;
-    box-shadow: 0 0 0 1px var(--color-accent);
+    box-shadow: inset 0 0 0 1px var(--color-accent);
   }
 
   .hud-chip {
+    --cut: 4px;
+    --edge: currentColor;
+    position: relative;
     display: inline-flex;
     align-items: center;
     padding: 2px 8px;
@@ -629,6 +704,8 @@ body {
   }
 
   .session-item {
+    --cut: 5px;
+    --edge: transparent;
     position: relative;
     display: block;
     min-height: 2.75rem;
@@ -645,6 +722,7 @@ body {
   }
 
   .session-item:enabled:hover {
+    --edge: var(--color-line-soft);
     color: var(--color-ink);
     background: color-mix(in oklab, var(--color-accent) 6%, transparent);
     border-color: var(--color-line-soft);
@@ -656,6 +734,7 @@ body {
   }
 
   [aria-current="true"] > .session-item {
+    --edge: var(--color-line);
     color: var(--color-ink);
     border-color: var(--color-line);
     background: linear-gradient(90deg, color-mix(in oklab, var(--color-accent) 16%, transparent), transparent);
@@ -918,9 +997,22 @@ body {
 
   .approval[data-waiting] {
     z-index: 2;
-    box-shadow:
-      0 0 32px color-mix(in oklab, var(--color-warn) 22%, transparent),
-      0 0 0 100vmax var(--color-scrim);
+    box-shadow: inset 0 0 32px color-mix(in oklab, var(--color-warn) 22%, transparent);
+  }
+
+  /* The scrim hangs off the transcript, not the card: the card's cut corners would clip it. */
+  .transcript:has(.approval[data-waiting]) {
+    position: relative;
+  }
+
+  .transcript:has(.approval[data-waiting])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: var(--color-scrim);
+    box-shadow: 0 0 0 100vmax var(--color-scrim);
   }
 
   .approval[data-waiting]::after {
@@ -929,6 +1021,8 @@ body {
     inset: -1px;
     pointer-events: none;
     border: 1px solid var(--color-warn);
+    --edge: var(--color-warn);
+    background: var(--bevel);
     animation: alert 1.6s ease-in-out infinite;
   }
 
@@ -1062,8 +1156,8 @@ body {
   .command-bar:focus-within {
     border-color: color-mix(in oklab, var(--color-accent) 75%, transparent);
     box-shadow:
-      0 0 0 1px color-mix(in oklab, var(--color-accent) 40%, transparent),
-      0 0 26px color-mix(in oklab, var(--color-accent) 18%, transparent);
+      inset 0 0 0 1px color-mix(in oklab, var(--color-accent) 40%, transparent),
+      inset 0 0 26px color-mix(in oklab, var(--color-accent) 18%, transparent);
   }
 
   .command-prompt {
@@ -1104,10 +1198,12 @@ body {
   }
 
   .record {
+    --cut: 4px;
+    --edge: var(--color-line-soft);
     padding: 0.75rem;
     border: 1px solid var(--color-line-soft);
     border-left: 2px solid var(--color-accent);
-    background: color-mix(in oklab, var(--color-accent) 4%, transparent);
+    background: var(--bevel), color-mix(in oklab, var(--color-accent) 4%, transparent);
   }
 
   .danger-zone {
@@ -1160,6 +1256,9 @@ body {
     color: var(--color-muted);
     border: 1px solid var(--color-line);
     background: color-mix(in oklab, var(--color-panel) 92%, transparent);
+    --cut: 10px;
+    --edge: var(--color-line);
+    position: relative;
   }
 
   .boot-title {
