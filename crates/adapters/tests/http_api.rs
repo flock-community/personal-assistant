@@ -367,6 +367,26 @@ mod models {
     }
 }
 
+#[tokio::test]
+async fn the_calendar_lists_its_events_in_the_place_zone_and_says_when_it_is_not_configured() {
+    use pa_application::testing::FakeCalendar;
+
+    let (status, off) = api().call("GET", "/calendar", None).await;
+    assert_eq!((status, off), (200, json!({ "configured": false, "events": null })));
+
+    let calendar = FakeCalendar { events: vec![("Viewing".into(), Some("Kerkstraat 3".into()))] };
+    let (status, on) = api_on(Fakes::new().with_calendar(calendar)).call("GET", "/calendar", None).await;
+    assert_eq!(
+        (status, on),
+        (
+            200,
+            json!({ "configured": true, "events": [
+                { "title": "Viewing", "start": "2026-09-24T14:00:01+03:00", "allDay": false, "location": "Kerkstraat 3" },
+            ] })
+        )
+    );
+}
+
 mod approvals {
     use pa_application::testing::StubConnector;
 

@@ -160,6 +160,20 @@ export interface Disclosure {
   disclosedAt: string;
 }
 
+/** One event from the user's calendar (ADR 0023). `start` carries the offset of the configured place. */
+export interface CalendarEvent {
+  title: string;
+  start: string;
+  allDay: boolean;
+  location?: string;
+}
+
+/** The coming events, soonest first. `events` is absent while no read of the calendar has worked yet. */
+export interface CalendarListing {
+  configured: boolean;
+  events?: CalendarEvent[];
+}
+
 /**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
@@ -205,4 +219,5 @@ export interface Transport {
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;
+  getCalendar(): Promise<CalendarListing>;
 }

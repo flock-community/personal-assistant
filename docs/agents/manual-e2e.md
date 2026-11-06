@@ -5,8 +5,9 @@ for changes an automated eval can't fully cover, such as the language a Statemen
 
 ## Never touch the user's own app
 
-Port **8080** is the user's installed assistant (Docker, ADR 0028), and **5173** and **8090** are the user's own dev
-client and backend. Never bind, request, or otherwise touch them, and never open the user's database. Run your own backend on a
+Port **8080** is the user's own assistant (`make assistant`, or Docker), and **5173** and **8090** are the user's dev
+client and backend. Never bind, request, or otherwise touch them, and never open the user's database
+(`~/.local/share/personal-assistant/`, the Docker volume, or any `personal-assistant.db`). Run your own backend on a
 different port (e.g. 8099) against a throwaway SQLite file.
 
 The oMLX model server on **port 8000** is shared and free to reuse — never start a second one, never

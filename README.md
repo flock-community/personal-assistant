@@ -67,9 +67,9 @@ On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pac
 
 The default Linux model is Gemma 4 26B-A4B, a mixture-of-experts model. Its attention and shared tensors go on the GPU. Its expert tensors go on the CPU, so it fits in 12 GB of VRAM. Tune the server with `LLAMA_N_CPU_MOE`, `LLAMA_CTX`, `LLAMA_KV_TYPE`, `LLAMA_THREADS` and `CUDA_ARCH`. The defaults suit an RTX 4070 and a Ryzen 7 7800X3D.
 
-## 🔐 Installing the assistant you use
+## 🔐 Your own assistant, encrypted in Docker
 
-The assistant you talk to every day runs in Docker, with its database encrypted by a passphrase and kept in a Docker volume outside the checkout ([ADR-0028](docs/adr/0028-the-personal-database-is-encrypted-with-sqlcipher-outside-the-checkout.md)). A coding agent that works in the repository then sees only development data. After `make serve`:
+`make assistant` (below, under "Your own assistant") keeps your database outside the checkout, unencrypted. Docker goes further: the database is encrypted by a passphrase and kept in a Docker volume ([ADR-0029](docs/adr/0029-the-personal-database-is-encrypted-with-sqlcipher.md)), so it is unreadable at rest, also to a process with your permissions. Use one or the other: both listen on 8080. After `make serve`:
 
 ```
 git clone git@github.com:flock-community/personal-assistant.git && cd personal-assistant && ./install.sh
@@ -78,7 +78,7 @@ git clone git@github.com:flock-community/personal-assistant.git && cd personal-a
 `install.sh` needs Docker with the compose plugin (2.24 or newer on Linux). It writes `.env` from the machine (engine, the model in `.model`, time zone, city), builds the image and starts it on `127.0.0.1:8080`. Open that address and choose a passphrase of at least 12 characters. Nothing can recover a lost passphrase. Run `./install.sh` again after a `git pull` to rebuild; the data stays in the volume.
 
 - **Lock.** The Lock button in the page header stops the backend, and the container restarts into the unlock page. The backend also locks itself after 15 minutes without a request (`PA_IDLE_LOCK_MINUTES` in `.env`, 0 never).
-- **An existing database.** A `personal-assistant.db` at the repository root, from `make backend` before it moved to `dev.db`, holds your real data unencrypted. `install.sh` offers to encrypt it into the volume when the volume has no database yet, and then to delete the plain file. By hand: `docker compose run --rm -v "$PWD/personal-assistant.db:/import/personal-assistant.db:ro" assistant import /import/personal-assistant.db`.
+- **An existing database.** When the volume has no database yet, `install.sh` looks for your plain database: the one `make assistant` keeps in `~/.local/share/personal-assistant/`, else a `personal-assistant.db` an older checkout kept at the repository root. It offers to encrypt it into the volume, and then to delete the plain file. By hand: `docker compose run --rm -v "$PWD/personal-assistant.db:/import/personal-assistant.db:ro" assistant import /import/personal-assistant.db`.
 - **Not in the container yet.** The Notebook folder, the calendar and the Gmail Connector. The packaged app serves the server-rendered pages; the React client has no unlock flow.
 
 ## ▶️ Running the assistant for development
@@ -86,17 +86,27 @@ git clone git@github.com:flock-community/personal-assistant.git && cd personal-a
 The backend needs Rust 1.99 or newer (`rust-toolchain.toml` asks rustup for the stable channel) and a C compiler (SQLite and sqlite-vec are compiled in). The quickest way to run everything is one command after `make setup`:
 
 ```
-make dev       # the model server, the backend on :8090 and the client on :5173
+make dev       # the model server, the dev backend on :8090 and the client on :5173
 ```
 
 Or run each part in its own terminal, after `make serve`:
 
 ```
-make backend                  # backend on :8090, talks to oMLX (Mac) or llama-server (Linux)
+make backend                  # dev backend on :8090, talks to oMLX (Mac) or llama-server (Linux)
 cd client && npm run dev      # client on :5173, proxies /messages, /sessions, /approvals, /disclosures, /audit, /notebook and /models to :8090
 ```
 
-`make backend` picks the engine from the platform, as `make serve` does, and on the Mac names the model in `.model`. It builds the Gmail Connector next to the backend and starts the backend from the repository root, on port 8090 so it runs next to the installed assistant on 8080. The database is `dev.db` at the repository root (git-ignored), for development data only: keep your own conversations in the installed assistant above. `PA_DB_PATH` points the backend at another file.
+`make backend` picks the engine from the platform, as `make serve` does, and on the Mac names the model in `.model`. It builds the Gmail Connector next to the backend and starts the backend from the repository root. It is for development: it listens on 8090, keeps its database in `dev.db` at the repository root (git-ignored) and writes the Notebook to `dev-notebook/` (`DEV_NOTEBOOK_PATH` moves it), so test conversations never mix with yours.
+
+### 🗣️ Your own assistant
+
+Run the assistant you actually talk to apart from the one you develop, so a coding agent working in the repository never comes across your conversations:
+
+```
+make assistant    # release build on :8080, database in ~/.local/share/personal-assistant/
+```
+
+Open `http://127.0.0.1:8080`, or point a client at it with `BACKEND_URL=http://127.0.0.1:8080 npm run dev` or `PA_BACKEND_URL=http://127.0.0.1:8080 make tui`. `ASSISTANT_DATA` moves the data folder. The Notebook is the configured one, `~/vaults/assistant` by default. On its first start `make assistant` moves a database an older checkout kept in the repository (`personal-assistant.db`, `rust/personal-assistant.db` or the Kotlin `server/build/personal-assistant.sqlite`) to the data folder, and warns about any copy left behind. `.claude/settings.json` denies Claude Code reads of the data folder and of any `personal-assistant.db`. A process with your permissions can still read the file: this keeps it out of an agent's way and does not encrypt it.
 
 ### ⚙️ Configuration
 
@@ -137,25 +147,23 @@ make tui    # builds crates/tui and opens a Session against the dev backend on :
 
 `PA_BACKEND_URL` points it at another backend. Replies stream while the model writes them over an `http://` URL; over `https://` they arrive when stored. `/help` lists the commands: `/sessions` (or Ctrl+O) returns to an open Session, `/new` opens one, `/close` closes the one on screen, and `/notebook` and `/audit` show the Notebook and the Audit Export, read-only. There is no Capture Buffer: a Message the backend does not acknowledge goes back into the prompt.
 
-### 📓 The Notebook in Obsidian
+### 📓 The Notebook
 
-The Notebook is a wiki the model writes from what you tell it, kept in a folder that Obsidian opens as a vault ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)). Set the folder before you start the backend:
+The Notebook is a wiki the model writes from what you tell it, kept in `~/vaults/assistant` by default on macOS and Linux ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md), [ADR-0028](docs/adr/0028-the-notebook-folder-defaults-to-vaults-assistant.md)). The folder and its subdirectories are created at startup. Its pages are plain markdown, readable in any editor. To use a different folder, set `NOTEBOOK_PATH` or `notebook.path` in `config.toml`. To turn the Notebook off, set `NOTEBOOK_PATH=` empty.
 
-```
-NOTEBOOK_PATH=~/vaults/notebook make backend    # or notebook.path in config.toml
-```
+The backend writes `index.md`, `log.md`, `About you.md`, `Threads/`, `Lexicon/` and `Relations/`. After each Extraction, when a Session closes and when a Fact is erased, the model writes again each page whose Facts changed. An erased Fact is gone from every page when Erase returns.
 
-In Obsidian, choose "Open folder as vault" and pick that folder, or point the path at a folder inside a vault you already use. The backend writes `index.md`, `log.md`, `About you.md`, `Threads/`, `Lexicon/` and `Relations/`. After each Extraction, when a Session closes and when a Fact is erased, the model writes again each page whose Facts changed. An erased Fact is gone from every page when Erase returns.
+You can edit a page. At the next update the backend reads your edit back as a Message in that day's Notebook edits Session, the assistant answers it, and what the edit states becomes Facts through Extraction. The next version of the page keeps your edit. Each page carries `owned-by: personal-assistant` in its frontmatter; the backend writes and deletes only those pages, so your own notes are left alone. Remove that line from a page and it is yours.
 
-You can edit a page. At the next update the backend reads your edit back as a Message in that day's Notebook edits Session, the assistant answers it, and what the edit states becomes Facts through Extraction. The next version of the page keeps your edit. Each page carries `owned-by: personal-assistant` in its frontmatter; the backend writes and deletes only those pages, so your own notes and the `.obsidian` settings are left alone. Remove that line from a page and it is yours. Leave the path unset and the Notebook is off.
+To browse in Obsidian, choose "Open folder as vault" on `~/vaults/assistant`, or point `NOTEBOOK_PATH` at a folder inside a vault you already use.
 
 ### 📲 Installing on a phone
 
 The installed app needs HTTPS. Serve the build on the tailnet with a MagicDNS certificate:
 
 ```
-cd client && npm run build && BACKEND_URL=http://127.0.0.1:8080 npm run preview   # build on :4173, proxies to the installed assistant
-tailscale serve --bg 4173   # https://<machine>.<tailnet>.ts.net
+cd client && npm run build && BACKEND_URL=http://127.0.0.1:8080 npm run preview   # build on :4173, proxies to your own assistant
+tailscale serve --bg 4173                        # https://<machine>.<tailnet>.ts.net
 ```
 
 The backend, the dev server and the preview listen on loopback only, so `tailscale serve` is the only way in from another device; the backend has no authentication of its own. The React client has no unlock flow: unlock the assistant at `http://127.0.0.1:8080` on the laptop first. Enable HTTPS certificates for the tailnet in the Tailscale admin console first. Open the `ts.net` URL on the phone. Use "Add to Home Screen" in Safari, or "Install app" in Chrome. A service worker caches the app shell, so the app opens while the laptop sleeps.
@@ -183,7 +191,7 @@ Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are bui
 - ✅ The Gmail Connector, a bundled MCP program the model may call for Lookups and label changes, behind those Approvals ([ADR-0021](docs/adr/0021-the-sparring-model-may-call-connector-tools.md), [ADR-0022](docs/adr/0022-gmail-is-a-bundled-mcp-connector-with-read-only-access.md)).
 - ✅ The calendar, read from its secret ICS address into the current Message ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)).
 - ✅ The model switcher, among the models the model server serves ([ADR-0024](docs/adr/0024-the-user-switches-the-chat-model-among-the-models-the-model-server-serves.md)).
-- ✅ The model keeps the Notebook as a wiki in an Obsidian vault, and reads your edits back ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)).
+- ✅ The model keeps the Notebook as a wiki in `~/vaults/assistant` (or any folder), and reads your edits back ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md), [ADR-0028](docs/adr/0028-the-notebook-folder-defaults-to-vaults-assistant.md)).
 - ✅ The phone captures while the laptop sleeps, and replies stream while the model writes them ([spec](docs/spec/streaming.md)).
 - ✅ The terminal client speaks the same HTTP contract as the PWA ([ADR-0026](docs/adr/0026-a-terminal-client-speaks-the-same-http-contract.md)).
 - ✅ Privacy Status in the client lists the "always" Approvals, each one revocable, and every Disclosure, each one erasable.

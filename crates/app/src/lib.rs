@@ -61,9 +61,13 @@ pub fn compose_with(
         let process = ConnectorProcess::new(vec![command], variables, std::time::Duration::from_secs(30));
         connectors.push(Arc::new(GmailConnector::new(process)));
     }
-    let notebook = config
-        .notebook_folder(environment)
-        .map(|path| Arc::new(NotebookDirectory::new(path)) as Arc<dyn NotebookFolder>);
+    let notebook: Option<Arc<dyn NotebookFolder>> = config.notebook_folder(environment).map(|path| {
+        let dir = NotebookDirectory::new(path);
+        if let Err(e) = dir.prepare() {
+            tracing::warn!(error = %e, "could not prepare Notebook folder; will be created on first write");
+        }
+        Arc::new(dir) as Arc<dyn NotebookFolder>
+    });
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),

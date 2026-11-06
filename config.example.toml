@@ -6,8 +6,9 @@
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 
 [server]
-# No authentication, so loopback only. 8090 is for development: the installed assistant (./install.sh) has 8080. The phone reaches the server through a proxy on this machine.
+# No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
 host = "127.0.0.1"
+# 8090 is for development; `make assistant` and ./install.sh run your own assistant on 8080.
 port = 8090
 # Origins whose pages may post and open the reply stream besides the server's own: the dev server and `vite preview`
 # on this machine (any port), and the tailnet name `tailscale serve` fronts them with. An entry is an origin (scheme,
@@ -16,9 +17,9 @@ port = 8090
 trusted_origins = ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net"]
 
 [database]
-# Relative to the directory the backend runs in: the repository root under `make backend`. dev.db is for development
-# only: the assistant you use day to day runs in Docker (./install.sh), its database encrypted in a volume, so nothing
-# personal sits in the checkout where a coding agent reads. ./install.sh encrypts an older personal-assistant.db into it.
+# Relative to the directory the backend runs in: the repository root under `make backend`. dev.db holds development
+# data only. `make assistant` keeps your own data outside the checkout, in ~/.local/share/personal-assistant/, where a
+# coding agent working in the repository does not look; ./install.sh keeps it encrypted in a Docker volume.
 path = "dev.db"
 # Encrypts the file (SQLCipher) with a passphrase typed on the unlock page each time the backend starts. There is no
 # way to recover a lost passphrase. A database created without it stays unencrypted and is refused when this is on.
@@ -74,10 +75,11 @@ recalled = true
 session_state = true
 thread_summaries = true
 
-# The Notebook (ADR 0025): the folder, such as an Obsidian vault, in which the model keeps the Notebook's pages. It
-# writes and deletes only the pages it wrote, and reads the user's edits to them back. Blank turns the Notebook off.
+# The Notebook (ADR 0025, ADR 0028): the folder in which the model keeps its pages. Default on macOS and Linux is
+# ~/vaults/assistant. Any folder works; set path = "" or NOTEBOOK_PATH= to turn the Notebook off. To browse in
+# Obsidian, choose "Open folder as vault" on this folder, or point it at a folder inside an existing vault.
 [notebook]
-path = ""
+path = "~/vaults/assistant"
 
 # The calendar (ADR 0023): its secret ICS address comes from CALENDAR_ICS_URL; unset switches it off. days is how far
 # ahead the block in the current Message reads.

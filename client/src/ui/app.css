@@ -4,9 +4,12 @@
  * The token layer. Every colour role is a Tailwind theme variable, and
  * nothing else in the client may use a literal colour. The values below are
  * Jarvis, the default theme: arc-reactor cyan on a near-black navy. Friday
- * redefines the primary hue under its data-theme. Amber and red are not part
- * of a theme's hue: amber always means a request waits for the user (an
- * Approval, a pending capture), red always means danger (erase, a lost link).
+ * redefines the primary hue under its data-theme. Gilded is the light theme:
+ * silver and white with gold accents, so it also redefines the surfaces and
+ * shades. Amber and red are not part of a theme's hue: amber always means a
+ * request waits for the user (an Approval, a pending capture), red always
+ * means danger (erase, a lost link). A light theme only deepens them to stay
+ * legible on white.
  */
 @theme {
   --color-page: #03070d; /* The void behind the HUD. */
@@ -27,8 +30,18 @@
   --color-on-warn: #1d1100;
   --color-pending: #ffb547; /* A capture not yet taken by the backend. */
   --color-danger: #ff5b6b; /* Red: erase, a lost link, a full buffer. 6:1 on the page. */
+  --color-frame: var(--color-accent); /* The corner brackets of a frame. */
+  --color-light: var(--color-accent); /* The glow of the reactor's core and halo. */
+  --color-reactor: var(--color-accent); /* The reactor's rings. */
+  --color-reactor-sheen: var(--color-reactor); /* The highlight that runs across the rings. */
+  --color-reactor-shade: var(--color-reactor); /* The rings away from the highlight. */
+  --color-vignette: #000000cc; /* The darkened edges of the room, and a drawer's shadow. */
+  --color-shadow: #000000b3; /* A popover's drop shadow. */
+  --color-scrim: #01040899; /* Behind a drawer or a waiting Approval. */
+  --color-scanline: #ffffff05;
   --color-swatch-jarvis: #4fd8ff;
   --color-swatch-friday: #e88cff;
+  --color-swatch-gilded: #c9a227;
 
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* Rajdhani: a squared, technical display face for labels, titles and buttons. Body text stays in the system face. */
@@ -51,6 +64,38 @@
   --color-core: #fff3ff;
   --color-glow: #e88cff59;
   --color-user: #e88cff12;
+}
+
+/* Gilded: polished silver and white, with gold for the accent and the corner brackets. */
+:root[data-theme="gilded"] {
+  color-scheme: light;
+  --color-page: #f4f5f7;
+  --color-panel: #ffffff;
+  --color-crust: #eceef2;
+  --color-chrome: #fafbfce6;
+  --color-ink: #1f2430;
+  --color-muted: #5d6573; /* 5.4:1 on the page. */
+  --color-line: #8a93a35c; /* Silver rules and frames. */
+  --color-line-soft: #8a93a32e;
+  --color-accent: #8f6a12; /* Gold, deep enough for text: 4.5:1 on the page. */
+  --color-accent-strong: #6f520a;
+  --color-on-accent: #ffffff;
+  --color-core: #fff6d8;
+  --color-glow: #c9a22766;
+  --color-user: #8a93a31a;
+  --color-frame: #c9a227; /* Bright gold: the brackets are ornament, not text. */
+  --color-light: #f0cd5c; /* A light, not a line: the deep text gold reads as a smudge on white. */
+  --color-reactor: #c99a1e; /* Polished gold, with a sheen running across it. */
+  --color-reactor-sheen: #fbe7a1;
+  --color-reactor-shade: #94700f;
+  --color-warn: #c2410c; /* Amber deepened toward orange, apart from the gold. */
+  --color-on-warn: #ffffff;
+  --color-pending: #c2410c;
+  --color-danger: #b4232c;
+  --color-vignette: #6b748426;
+  --color-shadow: #1f243026;
+  --color-scrim: #1f243066;
+  --color-scanline: #8a93a30a;
 }
 
 @font-face {
@@ -183,7 +228,7 @@ body {
     inset: 0;
     pointer-events: none;
     z-index: 70;
-    background: repeating-linear-gradient(to bottom, #ffffff05 0 1px, transparent 1px 3px);
+    background: repeating-linear-gradient(to bottom, var(--color-scanline) 0 1px, transparent 1px 3px);
   }
 
   .app::before {
@@ -191,7 +236,7 @@ body {
     position: absolute;
     inset: 0;
     pointer-events: none;
-    box-shadow: inset 0 0 160px #000000cc;
+    box-shadow: inset 0 0 160px var(--color-vignette);
   }
 
   .hud-label {
@@ -205,7 +250,7 @@ body {
 
   /* Corner brackets: drawn by the frame's own pseudo-element, so a panel needs no extra markup for them. */
   .hud-frame {
-    --frame: var(--color-accent);
+    --frame: var(--color-frame);
     --bracket: 10px;
     position: relative;
     border: 1px solid var(--color-line);
@@ -242,7 +287,7 @@ body {
   .brand-mark {
     border-radius: 50%;
     border: 1px solid var(--color-line);
-    background: radial-gradient(circle, var(--color-core) 0 14%, var(--color-accent) 20%, transparent 46%);
+    background: radial-gradient(circle, var(--color-core) 0 14%, var(--color-light) 20%, transparent 46%);
     box-shadow:
       inset 0 0 0 5px var(--color-page),
       inset 0 0 0 6px var(--color-line),
@@ -408,7 +453,7 @@ body {
     background: var(--color-panel);
     border: 1px solid var(--color-line);
     box-shadow:
-      0 14px 40px #000000b3,
+      0 14px 40px var(--color-shadow),
       0 0 18px color-mix(in oklab, var(--color-accent) 14%, transparent);
   }
 
@@ -464,6 +509,10 @@ body {
 
   .theme-swatch[data-theme-swatch="friday"] {
     background: var(--color-swatch-friday);
+  }
+
+  .theme-swatch[data-theme-swatch="gilded"] {
+    background: var(--color-swatch-gilded);
   }
 
   .hud-input {
@@ -556,7 +605,7 @@ body {
     z-index: 40;
     width: min(20rem, 88vw);
     background: var(--color-panel);
-    box-shadow: 0 0 48px #000000cc;
+    box-shadow: 0 0 48px var(--color-vignette);
     animation: drawer-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
   }
 
@@ -576,7 +625,7 @@ body {
     position: absolute;
     inset: 0;
     z-index: 35;
-    background: #01040899;
+    background: var(--color-scrim);
   }
 
   .session-item {
@@ -871,7 +920,7 @@ body {
     z-index: 2;
     box-shadow:
       0 0 32px color-mix(in oklab, var(--color-warn) 22%, transparent),
-      0 0 0 100vmax #01030799;
+      0 0 0 100vmax var(--color-scrim);
   }
 
   .approval[data-waiting]::after {
@@ -1121,20 +1170,52 @@ body {
  * jump. Colour carries the state too: amber waits for the user, red has lost
  * the backend.
  */
+/* Registered as a colour so the glow fades between states with the rings, not in a jump. */
+@property --reactor-light {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --reactor-sheen {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --reactor-shade {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
 .reactor {
-  --reactor-color: var(--color-accent);
+  --reactor-color: var(--color-reactor);
+  --reactor-light: var(--color-light);
+  --reactor-sheen: var(--color-reactor-sheen);
+  --reactor-shade: var(--color-reactor-shade);
   display: block;
   overflow: visible;
   color: var(--reactor-color);
-  transition: color 0.6s;
+  transition:
+    color 0.6s,
+    --reactor-light 0.6s,
+    --reactor-sheen 0.6s,
+    --reactor-shade 0.6s;
 }
 
 .reactor[data-state="approval"] {
   --reactor-color: var(--color-warn);
+  --reactor-light: var(--color-warn);
+  --reactor-sheen: var(--color-warn);
+  --reactor-shade: var(--color-warn);
 }
 
 .reactor[data-state="offline"] {
   --reactor-color: var(--color-danger);
+  --reactor-light: var(--color-danger);
+  --reactor-sheen: var(--color-danger);
+  --reactor-shade: var(--color-danger);
 }
 
 .reactor .r-ring,

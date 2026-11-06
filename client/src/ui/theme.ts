@@ -3,17 +3,19 @@
  * user: it lives in localStorage, outside Recall. index.html repeats the
  * resolve step inline so the theme applies before first paint.
  *
- * Both themes are the same HUD; a theme only swaps the primary hue tokens.
+ * Every theme is the same HUD; a theme only swaps colour tokens. Gilded, the
+ * light one, also swaps the surfaces.
  * Amber (approval) and red (danger) keep their meaning in every theme.
  */
 
-export const THEMES = ["jarvis", "friday"] as const;
+export const THEMES = ["jarvis", "friday", "gilded"] as const;
 
 export type Theme = (typeof THEMES)[number];
 
 export const THEME_LABELS: Record<Theme, string> = {
   jarvis: "Jarvis",
   friday: "Friday",
+  gilded: "Gilded",
 };
 
 const STORAGE_KEY = "theme";

@@ -3,8 +3,8 @@
 #   git clone git@github.com:flock-community/personal-assistant.git && cd personal-assistant && ./install.sh
 # Needs Docker with the compose plugin, and a model server on this machine (`make serve`; see the README).
 # Run it again after a `git pull` to rebuild and restart; the data lives in a Docker volume and stays.
-# A personal-assistant.db in the checkout, from running the backend with `make backend`, is encrypted into that volume
-# when the volume has no database yet. `make backend` uses dev.db from then on.
+# When that volume has no database yet, it offers to encrypt your plain one into it: the one `make assistant` keeps in
+# ~/.local/share/personal-assistant/, else a personal-assistant.db an older checkout kept in the repository.
 set -eu
 
 main() {
@@ -26,10 +26,13 @@ main() {
   echo "Stop with 'docker compose stop'; the next start asks for the passphrase again."
 }
 
-# The unencrypted database `make backend` wrote before it moved to dev.db: the user's real data, in the checkout.
+# The user's real data, unencrypted: from `make assistant`, or from `make backend` before it moved to dev.db.
 import_plain_database() {
-  plain=personal-assistant.db
-  [ -f "$plain" ] || return 0
+  plain=""
+  for candidate in "${XDG_DATA_HOME:-$HOME/.local/share}/personal-assistant/personal-assistant.db" "$PWD/personal-assistant.db"; do
+    if [ -f "$candidate" ]; then plain=$candidate; break; fi
+  done
+  [ -n "$plain" ] || return 0
   if docker compose run --rm --no-deps --entrypoint test assistant -e /data/personal-assistant.db; then
     echo "The assistant already has a database; $plain stays as it is. Delete it once you no longer need it."
     return 0
@@ -40,7 +43,7 @@ import_plain_database() {
   fi
   answer=$(ask "Found $plain, unencrypted. Encrypt it into the assistant? [Y/n] ")
   case "$answer" in [nN]*) return 0 ;; esac
-  docker compose run --rm --no-deps -v "$PWD/$plain:/import/$plain:ro" assistant import "/import/$plain"
+  docker compose run --rm --no-deps -v "$plain:/import/personal-assistant.db:ro" assistant import /import/personal-assistant.db
   answer=$(ask "Delete the unencrypted $plain now? [y/N] ")
   case "$answer" in
     [yY]*) rm -f "$plain" "$plain-wal" "$plain-shm" "$plain-journal" && echo "Deleted $plain." ;;

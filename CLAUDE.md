@@ -13,7 +13,8 @@ Single-context: `CONTEXT.md` at the root, ADRs in `docs/adr/`. See `docs/agents/
 
 ## The user's data
 
-The user's own assistant runs in Docker with its database encrypted in a volume (ADR 0028). Develop against `dev.db`
-(the `make backend` default) or a scratch `PA_DB_PATH`; the dev backend listens on 8090. Do not open a
-`personal-assistant.db`, the Docker volume, or the API of the installed assistant on port 8080: they hold the user's
+The user's own assistant listens on 8080. It runs either with `make assistant`, its database in
+`~/.local/share/personal-assistant/`, or in Docker with its database encrypted in a volume (ADR 0029). Develop against
+`dev.db` (the `make backend` default, on 8090) or a scratch `PA_DB_PATH`. Do not open that folder, the Docker volume,
+any `personal-assistant.db`, or the API on port 8080: they hold the user's
 private conversations.

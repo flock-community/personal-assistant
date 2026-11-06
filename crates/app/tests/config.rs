@@ -90,11 +90,27 @@ fn an_unknown_engine_a_bad_zone_or_a_budget_without_room_stops_the_start() {
 }
 
 #[test]
-fn the_notebook_folder_comes_from_the_file_or_notebook_path_with_home_expanded_and_blank_is_off() {
+fn the_notebook_folder_defaults_to_vaults_assistant_on_unix_home_expands_and_blank_is_off() {
+    #[cfg(unix)]
+    {
+        let with_home = Vars(HashMap::from([("HOME", "/home/me")]));
+        assert_eq!(Config::default().notebook_folder(&with_home), Some("/home/me/vaults/assistant".into()));
+        assert_eq!(Config::default().notebook_folder(&none()), None);
+    }
+    #[cfg(not(unix))]
     assert_eq!(Config::default().notebook_folder(&none()), None);
+
     let vars = Vars(HashMap::from([("NOTEBOOK_PATH", "~/vault"), ("HOME", "/home/me")]));
     let config = Config::load(&vars).unwrap();
     assert_eq!(config.notebook_folder(&vars), Some("/home/me/vault".into()));
+
+    let blank_env = Vars(HashMap::from([("NOTEBOOK_PATH", "")]));
+    let config = Config::load(&blank_env).unwrap();
+    assert_eq!(config.notebook_folder(&blank_env), None);
+
+    let file = Config::parse("[notebook]\npath = \"\"\n").unwrap();
+    assert_eq!(file.notebook_folder(&none()), None);
+
     let file = Config::parse("[notebook]\npath = \"/srv/vault\"\n").unwrap();
     assert_eq!(file.notebook_folder(&none()), Some("/srv/vault".into()));
 }

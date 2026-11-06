@@ -19,6 +19,8 @@ export type {Problem} from './Problem';
 export type {OpenSessionRequest} from './OpenSessionRequest';
 export type {ModelList} from './ModelList';
 export type {ModelChoice} from './ModelChoice';
+export type {CalendarEvent} from './CalendarEvent';
+export type {Calendar} from './Calendar';
 export type {ReplyEventKind} from './ReplyEventKind';
 export type {ApprovalId} from './ApprovalId';
 export type {ApprovalChoice} from './ApprovalChoice';

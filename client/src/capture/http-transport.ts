@@ -26,6 +26,7 @@ import {
   type ApprovalRequest,
   type AuditPage,
   type Batch,
+  type CalendarListing,
   type Disclosure,
   type ModelList,
   type StandingApproval,
@@ -229,6 +230,14 @@ export function httpTransport(): Transport {
       const response = await answered(() => api.SwitchModel({ body: { name } }));
       if (response.status === 200) return toModelList(response.body);
       throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async getCalendar(): Promise<CalendarListing> {
+      const { body } = await answered(() => api.GetCalendar());
+      return {
+        configured: body.configured,
+        events: body.events?.map((event) => ({ ...event, location: event.location ?? undefined })) ?? undefined,
+      };
     },
   };
 }
