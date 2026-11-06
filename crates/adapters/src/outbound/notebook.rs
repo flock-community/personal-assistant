@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use pa_application::port::outbound::{NotebookFolder, StoreError};
-use pa_domain::notebook::is_owned;
+use pa_domain::notebook::{INDEX, LOG, empty_log, index_file, is_owned};
 
 const TEMPORARY: &str = ".notebook.tmp";
 
@@ -49,6 +49,24 @@ impl NotebookDirectory {
                         .join("/"),
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// Creates the root and the standard subdirectories, and writes `index.md` and `log.md` if they
+    /// do not exist. Never overwrites files. Idempotent across restarts.
+    pub fn prepare(&self) -> std::io::Result<()> {
+        fs::create_dir_all(&self.root)?;
+        for sub in ["Threads", "Lexicon", "Relations"] {
+            fs::create_dir_all(self.root.join(sub))?;
+        }
+        let index = self.root.join(INDEX);
+        if !index.exists() {
+            fs::write(index, index_file(&[]))?;
+        }
+        let log = self.root.join(LOG);
+        if !log.exists() {
+            fs::write(log, empty_log())?;
         }
         Ok(())
     }

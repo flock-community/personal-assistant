@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, closeSession, createStore, getSession, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, getSession, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -203,5 +203,17 @@ describe("a reply refused for memory", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("calendar", () => {
+  it("serves events from today on, soonest first, with an offset the client can slice", () => {
+    const { events } = calendar(new Date("2026-11-06T12:00:00Z"));
+    expect(events?.map((event) => event.start)).toEqual([
+      "2026-11-06T09:30:00+00:00",
+      "2026-11-07T14:00:00+00:00",
+      "2026-11-08T10:00:00+00:00",
+      "2026-11-09T00:00:00+00:00",
+    ]);
   });
 });

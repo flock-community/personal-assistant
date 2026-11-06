@@ -115,3 +115,49 @@ fn refuses_a_page_path_that_leaves_the_folder() {
     assert!(folder.read("/etc/passwd").is_err());
     assert!(!vault.path().join("Ideas.md").exists());
 }
+
+#[test]
+fn prepare_creates_the_root_subdirectories_and_initial_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("assistant");
+    let folder = NotebookDirectory::new(&root);
+
+    folder.prepare().unwrap();
+
+    assert!(root.join("Threads").is_dir());
+    assert!(root.join("Lexicon").is_dir());
+    assert!(root.join("Relations").is_dir());
+    let index = fs::read_to_string(root.join("index.md")).unwrap();
+    assert!(index.contains(OWNED_BY));
+    let log = fs::read_to_string(root.join("log.md")).unwrap();
+    assert!(log.contains(OWNED_BY));
+}
+
+#[test]
+fn prepare_is_idempotent_and_does_not_overwrite_existing_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("assistant");
+    let folder = NotebookDirectory::new(&root);
+    folder.prepare().unwrap();
+
+    let index_before = fs::read_to_string(root.join("index.md")).unwrap();
+    let log_before = fs::read_to_string(root.join("log.md")).unwrap();
+    folder.prepare().unwrap();
+
+    assert_eq!(fs::read_to_string(root.join("index.md")).unwrap(), index_before);
+    assert_eq!(fs::read_to_string(root.join("log.md")).unwrap(), log_before);
+}
+
+#[test]
+fn prepare_does_not_overwrite_a_user_edited_index() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("assistant");
+    fs::create_dir_all(&root).unwrap();
+    let user_index = "# My Notebook\n\nI edited this myself.\n";
+    fs::write(root.join("index.md"), user_index).unwrap();
+    let folder = NotebookDirectory::new(&root);
+
+    folder.prepare().unwrap();
+
+    assert_eq!(fs::read_to_string(root.join("index.md")).unwrap(), user_index);
+}

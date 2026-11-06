@@ -114,6 +114,22 @@ pub struct ModelList {
     pub available: Vec<String>,
 }
 
+/// One event from the user's calendar (ADR 0023). `start` carries the offset of the configured place.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarEvent {
+    pub title: String,
+    pub start: String,
+    pub all_day: bool,
+}
+
+/// The coming events, soonest first. `events` is None while no read of the calendar has worked yet.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Calendar {
+    pub configured: bool,
+    pub events: Option<Vec<CalendarEvent>>,
+}
+
 #[derive(Deserialize)]
 struct Problem {
     code: String,
@@ -282,6 +298,10 @@ impl Backend {
             Err(e) if e.starts_with("nothing-to-retry") => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    pub async fn calendar(&self) -> Result<Calendar, String> {
+        self.call(self.http.get(self.url(&["calendar"])?)).await
     }
 
     fn url(&self, segments: &[&str]) -> Result<Url, String> {
@@ -459,6 +479,15 @@ mod tests {
         let json = r#"{"current": null, "available": ["gemma-4"]}"#;
         let list: ModelList = serde_json::from_str(json).unwrap();
         assert!(list.current.is_none());
+    }
+
+    #[test]
+    fn a_calendar_reads_its_events_and_an_absent_list() {
+        let json = r#"{"configured": true, "events": [{"title": "Dentist", "start": "2026-10-27T14:00:00+01:00", "allDay": false, "location": null}]}"#;
+        let calendar: Calendar = serde_json::from_str(json).unwrap();
+        assert_eq!(calendar.events.unwrap()[0].start, "2026-10-27T14:00:00+01:00");
+        let calendar: Calendar = serde_json::from_str(r#"{"configured": false, "events": null}"#).unwrap();
+        assert!(!calendar.configured && calendar.events.is_none());
     }
 
     #[test]

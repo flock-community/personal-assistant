@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use pa_domain::audit::AuditPage;
+use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::model::{
     ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, Session, SessionId, UserMessage,
@@ -168,4 +170,19 @@ pub trait Notebook: Send + Sync {
 
     /// Reads Page edits back and writes every page whose sources changed; returns when it is done.
     async fn update(&self);
+}
+
+/// The coming events as a client lists them (ADR 0023), in `zone`. `events` is None while no read has worked yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Upcoming {
+    pub configured: bool,
+    pub zone: Tz,
+    pub events: Option<Vec<CalendarEvent>>,
+}
+
+/// The user's calendar as the clients show it (ADR 0023).
+#[async_trait]
+pub trait CalendarEvents: Send + Sync {
+    /// The events of the configured days from now, soonest first.
+    async fn upcoming(&self) -> Upcoming;
 }

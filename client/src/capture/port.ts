@@ -190,6 +190,20 @@ export interface Disclosure {
   disclosedAt: string;
 }
 
+/** One event from the user's calendar (ADR 0023). `start` carries the offset of the configured place. */
+export interface CalendarEvent {
+  title: string;
+  start: string;
+  allDay: boolean;
+  location?: string;
+}
+
+/** The coming events, soonest first. `events` is absent while no read of the calendar has worked yet. */
+export interface CalendarListing {
+  configured: boolean;
+  events?: CalendarEvent[];
+}
+
 /**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
@@ -241,4 +255,5 @@ export interface Transport {
    * "nothing-to-retry" when none is left to answer.
    */
   retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]>;
+  getCalendar(): Promise<CalendarListing>;
 }

@@ -8,21 +8,22 @@ use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
 use crate::api::{
-    AuditPage, FailureReason, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent,
-    ReplyKind, ReplyStats, Role as Author, SendMessages, Session, UserMessage, clock_of,
+    AuditPage, Calendar, CalendarEvent, FailureReason, MemoryShortfall, Message, ModelHealth, ModelList,
+    Receipt, ReplyEvent, ReplyKind, ReplyStats, Role as Author, SendMessages, Session, UserMessage, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
-use crate::palette::{CARNELIAN, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
+use crate::palette::{CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
 use crate::reply::{self, Draft};
 
-pub const COMMANDS: [&str; 11] = [
+pub const COMMANDS: [&str; 12] = [
     "/help",
     "/new",
     "/onboarding",
     "/sessions",
     "/model",
     "/retry",
+    "/agenda",
     "/close",
     "/notebook",
     "/audit",
@@ -30,13 +31,14 @@ pub const COMMANDS: [&str; 11] = [
     "/exit",
 ];
 
-const HELP_LINES: [(&str, &str); 10] = [
+const HELP_LINES: [(&str, &str); 11] = [
     ("/help", "this help"),
     ("/new", "open a new Session (also Ctrl+N)"),
     ("/onboarding", "open the Onboarding Session"),
     ("/sessions", "return to another open Session (also Ctrl+O)"),
     ("/model", "switch the model; /model <name> switches directly"),
     ("/retry", "ask again for the reply that failed"),
+    ("/agenda", "list the coming events of the calendar"),
     ("/close", "close this Session; the next Message opens a new one"),
     ("/notebook", "read the Notebook"),
     ("/audit", "read the Audit Export"),
@@ -56,6 +58,9 @@ const TOAST_FOR: Duration = Duration::from_secs(4);
 pub const SIDEBAR_MIN_WIDTH: u16 = 90;
 pub const SIDEBAR_WIDTH: u16 = 34;
 const PAGE_STEP: usize = 10;
+/// The AGENDA rows of the sidebar, the same as the React client's (client/src/ui/agenda.ts).
+pub const AGENDA_ROWS: usize = 6;
+pub const AGENDA_TITLE: usize = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -124,6 +129,8 @@ pub enum Event {
     Health(Result<ModelHealth, String>),
     /// None: nothing was left to answer.
     Retried(Result<Option<Receipt>, String>),
+    Calendar(Result<Calendar, String>),
+    Agenda(Result<Calendar, String>),
 }
 
 /// What the UI asks of the backend; the driver runs these and answers with events.
@@ -148,6 +155,8 @@ pub enum Effect {
         session_id: String,
         answers: Vec<String>,
     },
+    Calendar,
+    Agenda,
     Quit,
 }
 
@@ -181,6 +190,21 @@ pub fn ellipsize(text: &str, width: usize) -> String {
     let mut out: String = text.chars().take(width.saturating_sub(1)).collect();
     out.push('…');
     out
+}
+
+/// The date and time the event has in the configured place, sliced from `start` so this machine's zone cannot move it.
+pub fn agenda_start(event: &CalendarEvent) -> String {
+    let time = if event.all_day { "all day" } else { event.start.get(11..16).unwrap_or_default() };
+    format!("{} {time:<7}", event.start.get(5..10).unwrap_or_default())
+}
+
+pub fn agenda_notice(calendar: Option<&Calendar>) -> Option<&'static str> {
+    match calendar {
+        Some(c) if !c.configured => Some("(not configured)"),
+        Some(Calendar { events: Some(events), .. }) if events.is_empty() => Some("(nothing planned)"),
+        Some(Calendar { events: Some(_), .. }) => None,
+        _ => Some("(not read yet)"),
+    }
 }
 
 fn muted(text: impl Into<String>) -> Vec<Line<'static>> {
@@ -217,6 +241,7 @@ pub struct App {
     pub memory: Option<ModelHealth>,
     /// The Session and Messages of the last reply that failed, for /retry.
     failed: Option<(String, Vec<String>)>,
+    pub calendar: Option<Calendar>,
     pub toast: Option<(String, Instant)>,
     pub backend_error: Option<String>,
     pub stream_live: bool,
@@ -255,6 +280,7 @@ impl App {
             current_model: None,
             memory: None,
             failed: None,
+            calendar: None,
             toast: None,
             backend_error: None,
             stream_live: false,
@@ -278,7 +304,7 @@ impl App {
 
     /// The user opens a Session (ADR 0011); the client does the same on start.
     pub fn start(&self) -> Vec<Effect> {
-        vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth]
+        vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth, Effect::Calendar]
     }
 
     /// The status-bar warning while the model server has no memory for the model (ADR 0028).
@@ -347,7 +373,7 @@ impl App {
                     fx.push(Effect::Poll(id));
                 }
             }
-            Event::RefreshDue => fx.push(Effect::ListSessions),
+            Event::RefreshDue => fx.extend([Effect::ListSessions, Effect::Calendar]),
             Event::Shown(Ok(session)) => self.show(session, &mut fx),
             Event::Polled(Ok(session)) => self.polled(session),
             Event::Sent { message_id, result } => self.sent(&message_id, result, &mut fx),
@@ -377,6 +403,13 @@ impl App {
             Event::Audit(Ok(pages)) => {
                 self.page = Some(Page { title: "AUDIT EXPORT", lines: audit_lines(&pages), scroll: 0 })
             }
+            Event::Calendar(Ok(calendar)) => self.calendar = Some(calendar),
+            Event::Calendar(Err(_)) => {}
+            Event::Agenda(Ok(calendar)) => {
+                self.info(agenda_lines(&calendar));
+                self.calendar = Some(calendar);
+            }
+            Event::Agenda(Err(e)) => self.error(e),
             Event::Models(Ok(list)) => self.open_model_picker(list),
             Event::Models(Err(e)) => self.error(friendly_model_error(&e)),
             Event::ModelSwitched(Ok(list)) => {
@@ -749,6 +782,7 @@ impl App {
             "/notebook" => fx.push(Effect::Notebook),
             "/audit" => fx.push(Effect::Audit),
             "/retry" => self.retry(fx),
+            "/agenda" => fx.push(Effect::Agenda),
             "/model" => match text.split_whitespace().nth(1) {
                 Some(name) => fx.push(Effect::SwitchModel(name.to_string())),
                 None => fx.push(Effect::ListModels),
@@ -815,6 +849,23 @@ fn friendly_model_error(err: &str) -> String {
     } else {
         "The model server did not answer.".into()
     }
+}
+
+fn agenda_lines(calendar: &Calendar) -> Vec<Line<'static>> {
+    if let Some(notice) = agenda_notice(Some(calendar)) {
+        return muted(notice);
+    }
+    calendar
+        .events
+        .iter()
+        .flatten()
+        .map(|event| {
+            Line::from(vec![
+                Span::styled(format!("{} ", agenda_start(event)), Style::new().fg(MUTED)),
+                Span::styled(event.title.clone(), Style::new().fg(FAIENCE)),
+            ])
+        })
+        .collect()
 }
 
 fn audit_lines(pages: &[AuditPage]) -> Vec<Line<'static>> {
@@ -962,8 +1013,46 @@ mod tests {
     }
 
     #[test]
-    fn the_client_opens_a_session_and_asks_after_the_model_on_start() {
-        assert_eq!(app().start(), vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth]);
+    fn the_client_opens_a_session_asks_after_the_model_and_reads_the_calendar_on_start() {
+        assert_eq!(
+            app().start(),
+            vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth, Effect::Calendar]
+        );
+        assert_eq!(app().handle(Event::RefreshDue), vec![Effect::ListSessions, Effect::Calendar]);
+    }
+
+    fn calendar(events: &[(&str, &str, bool)]) -> Calendar {
+        Calendar {
+            configured: true,
+            events: Some(
+                events
+                    .iter()
+                    .map(|(title, start, all_day)| CalendarEvent {
+                        title: title.to_string(),
+                        start: start.to_string(),
+                        all_day: *all_day,
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    #[test]
+    fn the_agenda_lists_every_event_and_says_why_there_is_none() {
+        let mut app = app();
+        assert_eq!(type_line(&mut app, "/agenda"), vec![Effect::Agenda]);
+        app.handle(Event::Agenda(Ok(Calendar { configured: false, events: None })));
+        assert_eq!(last_text(&app), "(not configured)");
+        app.handle(Event::Agenda(Ok(Calendar { configured: true, events: None })));
+        assert_eq!(last_text(&app), "(not read yet)");
+        app.handle(Event::Agenda(Ok(calendar(&[]))));
+        assert_eq!(last_text(&app), "(nothing planned)");
+        app.handle(Event::Agenda(Ok(calendar(&[
+            ("Standup", "2026-10-26T09:30:00+01:00", false),
+            ("Day off", "2026-10-29T00:00:00+01:00", true),
+        ]))));
+        assert_eq!(last_text(&app), "10-26 09:30   Standup\n10-29 all day Day off");
+        assert!(app.calendar.is_some());
     }
 
     #[test]

@@ -102,6 +102,16 @@ impl Driver {
                     let _ = tx.send(Event::Retried(backend.retry_reply(&session_id, &answers).await));
                 });
             }
+            Effect::Calendar => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Calendar(backend.calendar().await));
+                });
+            }
+            Effect::Agenda => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Agenda(backend.calendar().await));
+                });
+            }
             Effect::Follow(id) => self.follow(id),
             Effect::Quit => self.follow(None),
         }

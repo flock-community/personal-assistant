@@ -22,6 +22,8 @@ export type {ModelList} from './ModelList';
 export type {ModelChoice} from './ModelChoice';
 export type {MemoryShortfall} from './MemoryShortfall';
 export type {ModelHealth} from './ModelHealth';
+export type {CalendarEvent} from './CalendarEvent';
+export type {Calendar} from './Calendar';
 export type {ReplyEventKind} from './ReplyEventKind';
 export type {ApprovalId} from './ApprovalId';
 export type {ApprovalChoice} from './ApprovalChoice';

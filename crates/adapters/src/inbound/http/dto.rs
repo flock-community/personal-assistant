@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use pa_application::port::inbound::{ModelHealth, SendMessages, SessionListItem, SessionView};
+use pa_application::port::inbound::{ModelHealth, SendMessages, SessionListItem, SessionView, Upcoming};
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::model::{ClientGroupRef, Message, MessageId, SessionId, UserMessage};
@@ -223,4 +223,22 @@ pub(crate) fn memory_shortfall(shortfall: &MemoryShortfall) -> Value {
 
 pub(super) fn model_health(health: &ModelHealth) -> Value {
     json!({ "shortfall": health.shortfall.as_ref().map(memory_shortfall), "waiting": health.waiting })
+}
+
+/// `start` keeps the offset of the zone, so a client reads the wall-clock time the model's calendar block shows.
+pub(super) fn calendar(upcoming: &Upcoming) -> Value {
+    let events = upcoming.events.as_ref().map(|events| {
+        events
+            .iter()
+            .map(|event| {
+                json!({
+                    "title": event.title,
+                    "start": event.start.with_timezone(&upcoming.zone).to_rfc3339_opts(SecondsFormat::Secs, false),
+                    "allDay": event.all_day,
+                    "location": event.location,
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    json!({ "configured": upcoming.configured, "events": events })
 }

@@ -9,6 +9,7 @@ describe("resolveTheme", () => {
   it("keeps each known theme", () => {
     expect(resolveTheme("jarvis")).toBe("jarvis");
     expect(resolveTheme("friday")).toBe("friday");
+    expect(resolveTheme("gilded")).toBe("gilded");
   });
 
   it("is Jarvis for an unknown value, such as a theme an earlier build stored", () => {

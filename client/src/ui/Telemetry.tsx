@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { PersistenceState } from "../capture/buffer";
-import type { Disclosure, ModelHealth, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
+import type { CalendarListing, Disclosure, ModelHealth, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
+import { AGENDA_ROWS, agendaNotice, agendaStart, agendaTitle } from "./agenda";
 import { DISCLOSED_LABEL } from "./approvals";
 import { Clock, DateStamp } from "./Clock";
 import { backendStatusText, type BackendStatus } from "./Header";
@@ -19,6 +20,21 @@ function Section({ label, children, className = "" }: { label: string; children:
       <h2 className="hud-label m-0 mb-2 text-accent">{label}</h2>
       {children}
     </section>
+  );
+}
+
+function Agenda({ calendar }: { calendar?: CalendarListing }) {
+  const notice = agendaNotice(calendar);
+  if (notice) return <p className="m-0 font-mono text-xs text-muted">{notice}</p>;
+  return (
+    <ul className="m-0 list-none p-0 font-mono text-xs whitespace-pre">
+      {calendar?.events?.slice(0, AGENDA_ROWS).map((event) => (
+        <li key={`${event.start} ${event.title}`} title={event.title}>
+          <span className="text-muted">{agendaStart(event)} </span>
+          <span className="text-accent">{agendaTitle(event.title)}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -78,6 +94,7 @@ export function Telemetry({
   stats,
   facts,
   disclosures,
+  calendar,
   className = "",
 }: {
   reactor: ReactorState;
@@ -96,6 +113,7 @@ export function Telemetry({
   facts: RecalledFact[];
   /** What left the machine in the Session on screen, newest first. */
   disclosures: Disclosure[];
+  calendar?: CalendarListing;
   className?: string;
 }) {
   return (
@@ -141,6 +159,9 @@ export function Telemetry({
           <dt>Queue</dt>
           <dd className={pendingCount > 0 ? "text-pending" : ""}>{pendingCount}</dd>
         </dl>
+      </Section>
+      <Section label="Agenda">
+        <Agenda calendar={calendar} />
       </Section>
       <Section label="Throughput">
         <Throughput stats={stats} />

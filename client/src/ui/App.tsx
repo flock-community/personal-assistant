@@ -10,6 +10,7 @@ import {
   type ApprovalChoice,
   type ApprovalId,
   type AuditPage,
+  type CalendarListing,
   type Disclosure,
   type FailureReason,
   type MemoryShortfall,
@@ -96,6 +97,7 @@ export function App() {
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
   const [models, setModels] = useState<ModelList | undefined>(undefined);
+  const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
@@ -399,8 +401,11 @@ export function App() {
   useEffect(() => stopPolling, []);
 
   useEffect(() => {
+    refreshCalendar().catch(() => undefined);
     const handle = setInterval(() => {
-      if (document.visibilityState === "visible") void refreshSessions();
+      if (document.visibilityState !== "visible") return;
+      void refreshSessions();
+      refreshCalendar().catch(() => undefined);
     }, SESSION_LIST_INTERVAL_MS);
     return () => clearInterval(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -561,6 +566,10 @@ export function App() {
       const text = error instanceof Unreachable ? "Backend unreachable. Nothing was revoked." : "The backend did not revoke it. Reopen Privacy Status to see what is still allowed.";
       setPrivacy((current) => current && { ...current, error: text });
     }
+  }
+
+  async function refreshCalendar() {
+    setCalendar(await transportRef.current.getCalendar());
   }
 
   async function listModels() {
@@ -764,6 +773,7 @@ export function App() {
       stats={stats}
       facts={lastReply?.recalled ?? []}
       disclosures={sessionDisclosures}
+      calendar={calendar}
       className={className}
     />
   );

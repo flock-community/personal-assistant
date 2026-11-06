@@ -11,6 +11,7 @@ import type {
   StandingApproval,
   AuditPage,
   MemoryShortfall,
+  Calendar,
   Message,
   ModelChoice,
   ModelHealth,
@@ -333,6 +334,23 @@ function requestApproval(store: Store, sessionId: string, answers: string[], tem
   log({ event: "approval-requested", sessionId });
 }
 
+/** A few events from today on, with a UTC offset like a backend whose place is on UTC. */
+export function calendar(now: Date): Calendar {
+  const at = (days: number, hour: number, minute = 0) => {
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days, hour, minute));
+    return day.toISOString().replace(/\.\d{3}Z$/, "+00:00");
+  };
+  return {
+    configured: true,
+    events: [
+      { title: "Standup", start: at(0, 9, 30), allDay: false, location: "Zoom" },
+      { title: "Dentist", start: at(1, 14), allDay: false, location: undefined },
+      { title: "Quarterly planning review with the whole team", start: at(2, 10), allDay: false, location: "Room 3" },
+      { title: "Day off", start: at(3, 0), allDay: true, location: undefined },
+    ],
+  };
+}
+
 /** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0024). */
 export function switchModel(store: Store, body: ModelChoice): SwitchModelResult {
   if (!store.models.available.includes(body.name)) return { status: 400, body: problem("model-not-served") };
@@ -567,8 +585,9 @@ export function fakeBackend(): Plugin {
         const isAuditRoute = url === "/audit";
         const isSessionsRoute = url === "/sessions";
         const isModelsRoute = url === "/models" || url === "/models/current" || url === "/models/health";
+        const isCalendarRoute = url === "/calendar";
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute) {
           next();
           return;
         }
@@ -609,6 +628,11 @@ export function fakeBackend(): Plugin {
         if (method === "GET" && url === "/models") {
           sendJson(res, 200, store.models);
           log({ method, path: url, status: 200, count: store.models.available.length });
+          return;
+        }
+        if (method === "GET" && isCalendarRoute) {
+          sendJson(res, 200, calendar(new Date()));
+          log({ method, path: url, status: 200 });
           return;
         }
         if (method === "PUT" && url === "/models/current") {

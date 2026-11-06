@@ -199,6 +199,26 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
   503 -> Problem
 }
 
+/* One event from the user's calendar (ADR 0023). start carries the offset of place.zone, so a client reads the date
+   and time the event has there. An all-day event starts at midnight. */
+type CalendarEvent {
+  title: String,
+  start: Instant,
+  allDay: Boolean,
+  location: String?
+}
+
+/* The events of the next calendar.days days, soonest first. configured is false when no calendar address is set.
+   events is absent while no read of the calendar has worked yet. */
+type Calendar {
+  configured: Boolean,
+  events: CalendarEvent[]?
+}
+
+endpoint GetCalendar GET /calendar -> {
+  200 -> Calendar
+}
+
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next
    piece of the reply, to append. DONE: the stored reply, whole, which GetSession returns from now on. FAILED: the reply
    failed before it was stored, and what was streamed of it is void. answers names the user messages the reply answers.

@@ -33,6 +33,7 @@ export function Reactor({
   const reduced = usePrefersReducedMotion();
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const rate = spinRate(state, tokensPerSecond);
+  const metal = `url(#${id}-metal)`;
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -72,19 +73,28 @@ export function Reactor({
       {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
     >
       <defs>
+        {/* The rings' paint: a diagonal sheen across the metal. Flat in a theme whose shade and sheen are its colour. */}
+        <linearGradient id={`${id}-metal`} gradientUnits="userSpaceOnUse" x1="-100" y1="-100" x2="100" y2="100">
+          {/* The highlight sits off centre, so it never washes out the core. */}
+          <stop offset="8%" stopColor="currentColor" />
+          <stop offset="24%" style={{ stopColor: "var(--reactor-sheen)" }} />
+          <stop offset="30%" style={{ stopColor: "var(--reactor-sheen)" }} />
+          <stop offset="46%" stopColor="currentColor" />
+          <stop offset="100%" style={{ stopColor: "var(--reactor-shade)" }} />
+        </linearGradient>
         <radialGradient id={`${id}-halo`}>
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.5" />
-          <stop offset="40%" stopColor="currentColor" stopOpacity="0.14" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          <stop offset="0%" stopOpacity="0.5" style={{ stopColor: "var(--reactor-light)" }} />
+          <stop offset="40%" stopOpacity="0.14" style={{ stopColor: "var(--reactor-light)" }} />
+          <stop offset="100%" stopOpacity="0" style={{ stopColor: "var(--reactor-light)" }} />
         </radialGradient>
         <radialGradient id={`${id}-core`}>
           <stop offset="0%" stopOpacity="1" style={{ stopColor: "var(--color-core)" }} />
-          <stop offset="38%" stopColor="currentColor" stopOpacity="0.95" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          <stop offset="38%" stopOpacity="0.95" style={{ stopColor: "var(--reactor-light)" }} />
+          <stop offset="100%" stopOpacity="0" style={{ stopColor: "var(--reactor-light)" }} />
         </radialGradient>
       </defs>
       <circle r="99" fill={`url(#${id}-halo)`} className="r-halo" />
-      <circle r="93" fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="0.6" />
+      <circle r="93" fill="none" stroke={metal} strokeOpacity="0.35" strokeWidth="0.6" />
       <g className="r-ring r-ticks">
         <circle r="99" fill="none" />
         {TICKS.map((i) => (
@@ -93,7 +103,7 @@ export function Reactor({
             y1={-88}
             y2={i % 6 === 0 ? -79 : -84}
             transform={`rotate(${i * 5})`}
-            stroke="currentColor"
+            stroke={metal}
             strokeOpacity={i % 6 === 0 ? 0.9 : 0.45}
             strokeWidth={i % 6 === 0 ? 1.4 : 0.8}
           />
@@ -104,7 +114,7 @@ export function Reactor({
         <circle
           r="72"
           fill="none"
-          stroke="currentColor"
+          stroke={metal}
           strokeOpacity="0.8"
           strokeWidth="5"
           pathLength={360}
@@ -113,11 +123,11 @@ export function Reactor({
       </g>
       <g className="r-ring r-scan">
         <circle r="99" fill="none" />
-        <circle r="84" fill="none" stroke="currentColor" strokeOpacity="0.3" strokeWidth="9" pathLength={360} strokeDasharray="34 326" />
+        <circle r="84" fill="none" stroke={metal} strokeOpacity="0.3" strokeWidth="9" pathLength={360} strokeDasharray="34 326" />
       </g>
       <g className="r-ring r-dash">
         <circle r="99" fill="none" />
-        <circle r="61" fill="none" stroke="currentColor" strokeOpacity="0.6" strokeWidth="3" pathLength={360} strokeDasharray="2 4" />
+        <circle r="61" fill="none" stroke={metal} strokeOpacity="0.6" strokeWidth="3" pathLength={360} strokeDasharray="2 4" />
       </g>
       <g className="r-ring r-coils">
         <circle r="99" fill="none" />
@@ -130,18 +140,18 @@ export function Reactor({
             height={15}
             rx={1.5}
             transform={`rotate(${i * 36})`}
-            fill="currentColor"
+            fill={metal}
             fillOpacity="0.2"
-            stroke="currentColor"
+            stroke={metal}
             strokeOpacity="0.75"
             strokeWidth="0.9"
           />
         ))}
       </g>
-      <circle r="38" fill="none" stroke="currentColor" strokeOpacity="0.9" strokeWidth="1.5" />
+      <circle r="38" fill="none" stroke={metal} strokeOpacity="0.9" strokeWidth="1.5" />
       <g className="r-ring r-tri">
         <circle r="99" fill="none" />
-        <polygon points="0,-31 26.8,15.5 -26.8,15.5" fill="none" stroke="currentColor" strokeOpacity="0.7" strokeWidth="2" />
+        <polygon points="0,-31 26.8,15.5 -26.8,15.5" fill="none" stroke={metal} strokeOpacity="0.7" strokeWidth="2" />
       </g>
       <g className="r-core">
         <circle r="99" fill="none" />

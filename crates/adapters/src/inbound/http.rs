@@ -41,6 +41,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(list_models)
         .route(switch_model)
         .route(model_health)
+        .route(get_calendar)
         .route(answer_approval)
         .route(pending_approvals)
         .route(standing_approvals)
@@ -247,6 +248,12 @@ async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Resu
 #[route(GET "/models/health")]
 async fn model_health(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::model_health(&inbound(cx).models.health().await?)))
+}
+
+/// The coming events of the user's calendar (ADR 0023), soonest first.
+#[route(GET "/calendar")]
+async fn get_calendar(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::calendar(&inbound(cx).calendar.upcoming().await)))
 }
 
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.

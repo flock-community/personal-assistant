@@ -1,5 +1,6 @@
 mod approvals;
 mod backfill;
+mod calendar;
 mod consolidation;
 mod erase;
 mod memory;
@@ -11,6 +12,7 @@ mod sessions;
 
 pub use approvals::ApprovalService;
 pub use backfill::EmbeddingBackfill;
+pub use calendar::CalendarService;
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
 pub use memory::{Backlog, MemoryWatch};
@@ -70,6 +72,7 @@ pub struct Services {
     pub memory: Arc<MemoryWatch>,
     /// The background work a refusal for memory leaves waiting.
     pub backlog: Arc<Backlog>,
+    pub calendar: Arc<CalendarService>,
 }
 
 impl Services {
@@ -86,6 +89,12 @@ impl Services {
             ports.disclosures.clone(),
             ports.clock.clone(),
         )?);
+        let calendar = Arc::new(CalendarService::new(
+            ports.calendar.clone(),
+            ports.clock.clone(),
+            settings.calendar_days,
+            settings.place.zone,
+        ));
         let consolidation = ConsolidationService::new(ports.clone());
         let replies = Arc::new(ReplyService::new(
             ports.clone(),
@@ -119,7 +128,8 @@ impl Services {
             erase: Arc::new(EraseService::new(ports.clone(), consolidation.clone(), notebook.clone())),
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
-            backfill: EmbeddingBackfill::new(ports.clone()),
+            calendar,
+            backfill: EmbeddingBackfill::new(ports),
             backlog,
             memory,
             replies,

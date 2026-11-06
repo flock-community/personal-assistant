@@ -234,6 +234,19 @@ describe("httpTransport", () => {
     expect((await httpTransport().listModels()).current).toBeUndefined();
   });
 
+  it("reads the calendar with GET /calendar, a null location and null events as absent", async () => {
+    const event = { title: "Dentist", start: "2026-10-27T14:00:00+01:00", allDay: false, location: null };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, events: [event] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: false, events: null }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().getCalendar()).toEqual({ configured: true, events: [{ ...event, location: undefined }] });
+    expect(fetchMock.mock.calls[0]).toEqual(["/calendar", expect.objectContaining({ method: "GET" })]);
+    expect(await httpTransport().getCalendar()).toEqual({ configured: false, events: undefined });
+  });
+
   it("switches the model with PUT /models/current and returns the new list", async () => {
     const fetchMock = vi
       .fn()
