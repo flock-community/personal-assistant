@@ -4,8 +4,16 @@
 
 ### Issue tracker
 
-Issues live in Linear (team `Personal Assistant`), via the `linear-server` MCP tools. See `docs/agents/issue-tracker.md`.
+Issues live in Linear (team `Personal Assistant`), via the `linear-server` MCP tools, or the `linear` CLI with
+`LINEAR_API_KEY` when the MCP server is not connected. See `docs/agents/issue-tracker.md`.
 
 ### Domain docs
 
 Single-context: `CONTEXT.md` at the root, ADRs in `docs/adr/`. See `docs/agents/domain.md`.
+
+## The user's data
+
+The user's own assistant (`make assistant`) listens on 8080 and keeps its database in
+`~/.local/share/personal-assistant/`. Develop against `dev.db` (the `make backend` default, on 8090) or a scratch
+`PA_DB_PATH`. Do not open that folder, any `personal-assistant.db`, or the API on port 8080: they hold the user's
+private conversations.
