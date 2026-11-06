@@ -17,6 +17,8 @@ import {ListStandingApprovals} from "./endpoint/ListStandingApprovals"
 import {RevokeStandingApproval} from "./endpoint/RevokeStandingApproval"
 import {ListDisclosures} from "./endpoint/ListDisclosures"
 import {EraseDisclosure} from "./endpoint/EraseDisclosure"
+import {GetModelHealth} from "./endpoint/GetModelHealth"
+import {RetryReply} from "./endpoint/RetryReply"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -43,6 +45,10 @@ import {type Calendar} from "./model/Calendar"
 import {type ApprovalId} from "./model/ApprovalId"
 import {type ToolKind} from "./model/ToolKind"
 import {type ApprovalChoice} from "./model/ApprovalChoice"
+import {type MemoryShortfall} from "./model/MemoryShortfall"
+import {type ModelHealth} from "./model/ModelHealth"
+import {type FailureReason} from "./model/FailureReason"
+import {type RetryRequest} from "./model/RetryRequest"
 import {type ReplyEventKind} from "./model/ReplyEventKind"
 import {type ReplyStats} from "./model/ReplyStats"
 import {type ApprovalRequest} from "./model/ApprovalRequest"
@@ -151,5 +157,17 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = EraseDisclosure.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return EraseDisclosure.client(serialization).from(rawResponse)
+  },
+  GetModelHealth: async () => {
+    const req = GetModelHealth.request()
+    const rawRequest = GetModelHealth.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetModelHealth.client(serialization).from(rawResponse)
+  },
+  RetryReply: async (params: {"id": SessionId, "body": RetryRequest}) => {
+    const req = RetryReply.request(params)
+    const rawRequest = RetryReply.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RetryReply.client(serialization).from(rawResponse)
   },
 })

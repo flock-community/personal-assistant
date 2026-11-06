@@ -125,6 +125,21 @@ endpoint CloseSession POST /sessions/{id: SessionId}/close -> {
   404 -> Problem
 }
 
+/* answers: the user Messages a FAILED reply answered. */
+type RetryRequest {
+  answers: MessageId[]
+}
+
+/* The user asks for a failed reply again (ADR 0028). Only those of answers still unanswered and waiting on no
+   Approval are answered; accepted lists them, and the reply streams over the ReplyStream. 400 with code
+   session-closed. 409 with code nothing-to-retry: none of them is left to answer. */
+endpoint RetryReply POST RetryRequest /sessions/{id: SessionId}/retry -> {
+  200 -> SendMessagesReceipt
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
 endpoint GetNotebook GET /notebook -> {
   200 -> Notebook
 }
@@ -142,6 +157,30 @@ type ModelList {
 
 type ModelChoice {
   name: String
+}
+
+/* The model server had no memory to load model (ADR 0028). modelGb and ceilingGb are in GB, absent when the server
+   did not say. fits: the other served models known to fit under the ceiling. sizeUnknown: the other served models
+   whose size the backend does not know. A model known not to fit is in neither. at: when the server refused. */
+type MemoryShortfall {
+  model: String,
+  modelGb: Number?,
+  ceilingGb: Number?,
+  fits: String[],
+  sizeUnknown: String[],
+  at: Instant
+}
+
+/* shortfall: set while the last model call was refused for memory and none succeeded since, nor was the model
+   switched. waiting: the Extractions and Thread summaries still to do. That work runs again when a model call
+   succeeds, when the user switches model, and every minute while the shortfall stands. */
+type ModelHealth {
+  shortfall: MemoryShortfall?,
+  waiting: Integer
+}
+
+endpoint GetModelHealth GET /models/health -> {
+  200 -> ModelHealth
 }
 
 /* 503 with code models-unavailable: the model server did not answer. */
@@ -185,7 +224,7 @@ endpoint GetCalendar GET /calendar -> {
    failed before it was stored, and what was streamed of it is void. answers names the user messages the reply answers.
    APPROVAL_NEEDED: the model asked for a call that leaves the machine and the turn ended without a reply (ADR 0020);
    what was streamed of the turn is void, and approval holds the request to show in full. The user answers it with
-   AnswerApproval; the reply then streams as usual. */
+   AnswerApproval; the reply then streams as usual. With FAILED, failure says why and shortfall what did not fit. */
 enum ReplyEventKind {
   SNAPSHOT,
   DELTA,
@@ -241,13 +280,22 @@ type ReplyStats {
   tokensPerSecond: Number
 }
 
+/* Why a reply FAILED (ADR 0028). OUT_OF_MEMORY: the model server had no memory to load the model. OTHER: anything
+   else; the client is told no more. */
+enum FailureReason {
+  OUT_OF_MEMORY,
+  OTHER
+}
+
 type ReplyEvent {
   kind: ReplyEventKind,
   sessionId: SessionId,
   answers: MessageId[],
   text: String,
   stats: ReplyStats,
-  approval: ApprovalRequest?
+  approval: ApprovalRequest?,
+  failure: FailureReason?,
+  shortfall: MemoryShortfall?
 }
 
 /* Pushed over a WebSocket at /sessions/{id}/stream. Channels carry no path in Wirespec, so the socket is hand-rolled on

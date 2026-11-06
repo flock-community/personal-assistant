@@ -107,6 +107,36 @@ export interface ReplyUpdate {
   stats: ReplyStats;
   /** Present on "approval_needed": the request to show in full. */
   approval?: ApprovalRequest;
+  /** Present on "failed": why, as the backend told it (ADR 0028). */
+  failure?: FailureReason;
+  /** Present on "failed" for "OUT_OF_MEMORY": what did not fit. */
+  shortfall?: MemoryShortfall;
+}
+
+/**
+ * Why a reply failed, as the backend says it (ADR 0028). Unlike Unreachable, the backend was there and said why:
+ * "OUT_OF_MEMORY" is the model server having no memory to load the model. "OTHER" tells nothing more.
+ */
+export type FailureReason = "OUT_OF_MEMORY" | "OTHER";
+
+/** A model the model server could not load. Sizes in GB, absent when the server did not say. */
+export interface MemoryShortfall {
+  model: string;
+  modelGb?: number;
+  ceilingGb?: number;
+  /** The other served models known to fit under the ceiling. */
+  fits: string[];
+  /** The other served models whose size the backend does not know. */
+  sizeUnknown: string[];
+  at: string;
+}
+
+/** Whether the model server has memory for the model, and how much background work waits for it. */
+export interface ModelHealth {
+  /** Set while the last model call was refused for memory and none succeeded since. */
+  shortfall?: MemoryShortfall;
+  /** Extractions and Thread summaries still to do. */
+  waiting: number;
 }
 
 export type ApprovalId = string;
@@ -219,5 +249,11 @@ export interface Transport {
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;
+  getModelHealth(): Promise<ModelHealth>;
+  /**
+   * Asks for a failed reply again (ADR 0028). Resolves to the Messages it answers; rejects with BackendRejected
+   * "nothing-to-retry" when none is left to answer.
+   */
+  retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]>;
   getCalendar(): Promise<CalendarListing>;
 }

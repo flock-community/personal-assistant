@@ -6,11 +6,15 @@ import type {SessionId} from './SessionId';
 import type {MessageId} from './MessageId';
 import type {ReplyStats} from './ReplyStats';
 import type {ApprovalRequest} from './ApprovalRequest';
+import type {FailureReason} from './FailureReason';
+import type {MemoryShortfall} from './MemoryShortfall';
 export type ReplyEvent = {
   "kind": ReplyEventKind,
   "sessionId": SessionId,
   "answers": MessageId[],
   "text": string,
   "stats": ReplyStats,
-  "approval": ApprovalRequest | undefined
+  "approval": ApprovalRequest | undefined,
+  "failure": FailureReason | undefined,
+  "shortfall": MemoryShortfall | undefined
 }

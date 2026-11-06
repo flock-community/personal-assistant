@@ -10,12 +10,15 @@ import type {
   Disclosure,
   StandingApproval,
   AuditPage,
+  MemoryShortfall,
   Calendar,
   Message,
   ModelChoice,
+  ModelHealth,
   ModelList,
   OpenSessionRequest,
   Problem,
+  RetryRequest,
   Session,
   SessionSummary,
   SendMessages,
@@ -51,6 +54,10 @@ export interface Store {
   disclosures: Disclosure[];
   nextApprovalSeq: number;
   models: ModelList;
+  /** Set over POST /__dev/backend/fail-next: the next reply the fake would write fails for lack of memory instead. */
+  failNext?: MemoryShortfall;
+  /** The standing refusal for memory, as GET /models/health reports it. A reply written ends it. */
+  shortfall?: MemoryShortfall;
 }
 
 export interface ApprovalTemplate {
@@ -348,7 +355,34 @@ export function calendar(now: Date): Calendar {
 export function switchModel(store: Store, body: ModelChoice): SwitchModelResult {
   if (!store.models.available.includes(body.name)) return { status: 400, body: problem("model-not-served") };
   store.models = { ...store.models, current: body.name };
+  // Another model may fit where this one did not (ADR 0028).
+  store.shortfall = undefined;
   return { status: 200, body: store.models };
+}
+
+export function modelHealth(store: Store): ModelHealth {
+  // The fake runs no background work, so nothing waits for memory.
+  return { shortfall: store.shortfall, waiting: 0 };
+}
+
+type RetryResult = { status: 200; body: SendMessagesReceipt } | { status: 400 | 404 | 409; body: Problem };
+
+/** The user asks for a failed reply again (ADR 0028): only the Messages still unanswered are answered. */
+export function retryReply(store: Store, sessionId: string, body: RetryRequest): RetryResult {
+  const session = store.sessions.get(sessionId);
+  if (!session) return { status: 404, body: problem("session-not-found") };
+  if (session.closedAt) return { status: 400, body: problem("session-closed") };
+  const answered = new Set(session.messages.flatMap((message) => ("answers" in message ? message.answers : [])));
+  const pending = new Set(
+    [...store.approvals.values()].filter((stored) => stored.decision.status === "PENDING").flatMap((stored) => stored.answers),
+  );
+  const retried = session.messages
+    .filter((message) => message.role === "USER" && body.answers.includes(message.messageId))
+    .map((message) => message.messageId)
+    .filter((id) => !answered.has(id) && !pending.has(id));
+  if (retried.length === 0) return { status: 409, body: problem("nothing-to-retry") };
+  scheduleReply(store, sessionId, retried);
+  return { status: 200, body: { sessionId, accepted: retried } };
 }
 
 /** One AssistantMessage per session per batch, answering every message just accepted. */
@@ -356,6 +390,17 @@ function scheduleReply(store: Store, sessionId: string, answers: string[]): void
   setTimeout(() => {
     const session = store.sessions.get(sessionId);
     if (!session) return;
+    // A retry asked twice finds the Messages answered by the first.
+    const answered = new Set(session.messages.flatMap((message) => ("answers" in message ? message.answers : [])));
+    answers = answers.filter((id) => !answered.has(id));
+    if (answers.length === 0) return;
+    if (store.failNext) {
+      // The fake has no socket: the e2e plays the FAILED event itself.
+      store.shortfall = store.failNext;
+      store.failNext = undefined;
+      log({ event: "reply-failed", sessionId, reason: "OUT_OF_MEMORY" });
+      return;
+    }
     if (store.nextApproval) {
       requestApproval(store, sessionId, answers, store.nextApproval);
       store.nextApproval = undefined;
@@ -371,6 +416,7 @@ function scheduleReply(store: Store, sessionId: string, answers: string[]): void
     };
     session.messages.push(reply);
     session.messages.sort(byAuthoredAt);
+    store.shortfall = undefined;
     log({ event: "reply", sessionId, answers: answers.length });
   }, store.replyDelayMs);
 }
@@ -478,6 +524,21 @@ export function fakeBackend(): Plugin {
           });
           return;
         }
+        if (method === "POST" && url === "/__dev/backend/fail-next") {
+          void readBody(req).then((body) => {
+            store.failNext = JSON.parse(body) as MemoryShortfall;
+            log({ method, path: url });
+            sendJson(res, 200, store.failNext);
+          });
+          return;
+        }
+        if (method === "POST" && url === "/__dev/backend/memory-reset") {
+          store.failNext = undefined;
+          store.shortfall = undefined;
+          log({ method, path: url });
+          sendJson(res, 200, {});
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/approvals-reset") {
           store.nextApproval = undefined;
           store.approvals.clear();
@@ -523,9 +584,10 @@ export function fakeBackend(): Plugin {
         const isNotebookRoute = url === "/notebook";
         const isAuditRoute = url === "/audit";
         const isSessionsRoute = url === "/sessions";
-        const isModelsRoute = url === "/models" || url === "/models/current";
+        const isModelsRoute = url === "/models" || url === "/models/current" || url === "/models/health";
         const isCalendarRoute = url === "/calendar";
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute) {
+        const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute) {
           next();
           return;
         }
@@ -575,6 +637,19 @@ export function fakeBackend(): Plugin {
         }
         if (method === "PUT" && url === "/models/current") {
           void handleSwitchModel(req, res);
+          return;
+        }
+        if (method === "GET" && url === "/models/health") {
+          sendJson(res, 200, modelHealth(store));
+          return;
+        }
+        if (method === "POST" && retryMatch?.[1] !== undefined) {
+          const id = decodeURIComponent(retryMatch[1]);
+          void readBody(req).then((body) => {
+            const result = retryReply(store, id, JSON.parse(body) as RetryRequest);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          });
           return;
         }
         const sessionId = sessionMatch?.[1];

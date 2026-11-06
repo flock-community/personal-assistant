@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
+import type { ModelHealth } from "../capture/port";
+import { memoryLightText, shortfallSentence } from "./memory";
 import { Clock } from "./Clock";
 import { Reactor } from "./Reactor";
 import type { ReactorState } from "./reactorState";
@@ -29,6 +31,8 @@ export interface HeaderProps {
   tokensPerSecond: number;
   backend: BackendStatus;
   pendingCount: number;
+  /** The model server's memory (ADR 0028): the light shows while a shortfall stands. */
+  memory?: ModelHealth;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
   sessionsOpen: boolean;
@@ -69,6 +73,7 @@ export function Header({
   tokensPerSecond,
   backend,
   pendingCount,
+  memory,
   theme,
   onThemeChange,
   sessionsOpen,
@@ -76,6 +81,9 @@ export function Header({
   telemetryOpen,
   onToggleTelemetry,
 }: HeaderProps) {
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const memoryId = useId();
+  const shortfall = memory?.shortfall;
   return (
     <header className="hud-header relative z-30 flex-none">
       <div className="flex min-h-14 items-center gap-2 px-4 py-1.5">
@@ -113,8 +121,39 @@ export function Header({
           {backendStatusText(backend)}
         </span>
         {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
+        {shortfall && memory && (
+          <button
+            type="button"
+            aria-expanded={memoryOpen}
+            aria-controls={memoryId}
+            aria-label={`Model out of memory: ${memoryLightText(memory.waiting)}`}
+            onClick={() => setMemoryOpen((open) => !open)}
+            className="memory-light"
+            title={shortfallSentence(shortfall)}
+          >
+            {memoryLightText(memory.waiting)}
+          </button>
+        )}
         <Clock className="ml-auto text-ink" />
       </div>
+      {shortfall && memory && memoryOpen && (
+        <div
+          id={memoryId}
+          role="region"
+          aria-label="Model memory"
+          className="hud-popover top-full right-4 mt-1 w-80 max-w-[calc(100vw-2rem)] gap-1 px-3 py-2 text-sm"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { setMemoryOpen(false); event.preventDefault(); }
+          }}
+        >
+          <p className="m-0 break-words text-danger">{shortfallSentence(shortfall)}</p>
+          <p className="m-0 text-muted">
+            {memory.waiting > 0
+              ? `${memory.waiting} background ${memory.waiting === 1 ? "task waits" : "tasks wait"} for memory. They run again every minute, and once a model call succeeds.`
+              : "Close other apps to free memory, or switch to a smaller model."}
+          </p>
+        </div>
+      )}
     </header>
   );
 }

@@ -1,7 +1,7 @@
 mod support;
 
 use pa_application::port::inbound::{SendMessages, SendOutcome, Sessions};
-use pa_application::port::outbound::{ModelError, SessionRepository};
+use pa_application::port::outbound::{ModelError, ReplyFailure, SessionRepository};
 use pa_application::testing::StreamEvent;
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::model::{ClientGroupRef, Message, ModelPart, SessionId};
@@ -70,7 +70,14 @@ async fn a_reply_the_model_fails_is_void_the_stream_is_told_and_nothing_is_store
 
     assert!(replies(&app.session(&id).await).is_empty());
     let events = app.fakes.streams.events.lock().unwrap().clone();
-    assert_eq!(events.last(), Some(&StreamEvent::Failed { session_id: id, answers: vec![message.id] }));
+    assert_eq!(
+        events.last(),
+        Some(&StreamEvent::Failed {
+            session_id: id,
+            answers: vec![message.id],
+            failure: ReplyFailure::Other
+        })
+    );
 }
 
 #[tokio::test]

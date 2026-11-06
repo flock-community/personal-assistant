@@ -24,9 +24,9 @@ use pa_domain::notebook::{PagePrompt, is_owned};
 
 use crate::port::outbound::{
     ApprovalStore, Calendar, Clock, Connector, ConnectorError, DisclosureStore, FactStore, ListedSession,
-    ModelError, ModelGateway, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction,
-    ReplyStats, ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
-    ThreadStore, ThreadSummaryStore, Transactions, WrittenPage,
+    ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
+    PendingExtraction, ReplyFailure, ReplyStats, ReplyStreams, ServedModels, SessionRepository,
+    SessionStateStore, StoreError, StreamedReply, ThreadStore, ThreadSummaryStore, Transactions, WrittenPage,
 };
 use crate::service::Ports;
 
@@ -959,6 +959,7 @@ pub struct ScriptedModel {
     replies: Mutex<VecDeque<Result<Answer, ModelError>>>,
     pages: Mutex<VecDeque<Result<String, ModelError>>>,
     served: Mutex<Option<Result<ServedModels, String>>>,
+    sizes: Mutex<Option<ModelSizes>>,
     switchable: Mutex<bool>,
     pub turns: Mutex<Vec<TurnRequest>>,
     pub page_prompts: Mutex<Vec<PagePrompt>>,
@@ -998,6 +999,11 @@ impl ScriptedModel {
     pub fn serve(&self, served: Result<ServedModels, String>, switchable: bool) {
         *self.served.lock().unwrap() = Some(served);
         *self.switchable.lock().unwrap() = switchable;
+    }
+
+    /// The sizes the server estimates for its models.
+    pub fn size_models(&self, sizes: ModelSizes) {
+        *self.sizes.lock().unwrap() = Some(sizes);
     }
 
     /// The models as the server serves them now.
@@ -1115,6 +1121,10 @@ impl ModelGateway for ScriptedModel {
             .map_err(ModelError::Failed)
     }
 
+    async fn model_sizes(&self) -> Result<Option<ModelSizes>, ModelError> {
+        Ok(self.sizes.lock().unwrap().clone())
+    }
+
     async fn switch_model(&self, name: &str) -> Result<ModelSwitch, ModelError> {
         let served = self.models().await?;
         if !*self.switchable.lock().unwrap() {
@@ -1162,7 +1172,7 @@ pub enum StreamEvent {
     Delta { session_id: SessionId, piece: String },
     Done { session_id: SessionId, reply: AssistantMessage, stats: ReplyStats },
     ApprovalNeeded { session_id: SessionId, approval: Box<PendingApproval> },
-    Failed { session_id: SessionId, answers: Vec<MessageId> },
+    Failed { session_id: SessionId, answers: Vec<MessageId>, failure: ReplyFailure },
 }
 
 #[derive(Default)]
@@ -1193,11 +1203,12 @@ impl ReplyStreams for RecordingStreams {
         });
     }
 
-    fn failed(&self, session_id: &SessionId, answers: &[MessageId]) {
-        self.events
-            .lock()
-            .unwrap()
-            .push(StreamEvent::Failed { session_id: session_id.clone(), answers: answers.to_vec() });
+    fn failed(&self, session_id: &SessionId, answers: &[MessageId], failure: &ReplyFailure) {
+        self.events.lock().unwrap().push(StreamEvent::Failed {
+            session_id: session_id.clone(),
+            answers: answers.to_vec(),
+            failure: failure.clone(),
+        });
     }
 }
 

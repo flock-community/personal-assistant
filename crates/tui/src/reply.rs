@@ -78,6 +78,7 @@ mod tests {
             answers: answers.iter().map(|a| a.to_string()).collect(),
             text: text.into(),
             stats: ReplyStats::default(),
+            ..Default::default()
         }
     }
 

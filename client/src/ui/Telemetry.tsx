@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { PersistenceState } from "../capture/buffer";
-import type { CalendarListing, Disclosure, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
+import type { CalendarListing, Disclosure, ModelHealth, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
 import { AGENDA_ROWS, agendaNotice, agendaStart, agendaTitle } from "./agenda";
 import { DISCLOSED_LABEL } from "./approvals";
 import { Clock, DateStamp } from "./Clock";
@@ -9,6 +9,7 @@ import type { Posture } from "./posture";
 import { Reactor } from "./Reactor";
 import { REACTOR_LABEL, type ReactorState } from "./reactorState";
 import { contextLevel, filledCells, meters } from "./streaming";
+import { shortfallSentence } from "./memory";
 import { formatClock, RecalledList } from "./Transcript";
 
 const GAUGE_CELLS = 20;
@@ -86,6 +87,7 @@ export function Telemetry({
   posture,
   backend,
   models,
+  memory,
   sessionId,
   persistence,
   pendingCount,
@@ -101,6 +103,8 @@ export function Telemetry({
   posture: Posture;
   backend: BackendStatus;
   models?: ModelList;
+  /** The model server's memory (ADR 0028). */
+  memory?: ModelHealth;
   sessionId?: SessionId;
   persistence: PersistenceState;
   pendingCount: number;
@@ -136,6 +140,14 @@ export function Telemetry({
           <dd className="truncate" title={models?.current}>
             {models?.current ?? "unknown"}
           </dd>
+          <dt>Memory</dt>
+          {memory?.shortfall ? (
+            <dd className="text-danger" title={shortfallSentence(memory.shortfall)}>
+              {memory.waiting > 0 ? `short · ${memory.waiting} waiting` : "short"}
+            </dd>
+          ) : (
+            <dd>{memory ? "ok" : "unknown"}</dd>
+          )}
           <dt>Session</dt>
           <dd className="truncate" title={sessionId}>
             {sessionId ? sessionId.slice(0, 8) : "not opened"}

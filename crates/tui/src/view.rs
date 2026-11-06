@@ -69,12 +69,18 @@ fn top_bar(frame: &mut Frame, app: &App, area: Rect) {
         }
     }
     let (status, label) = app.status();
-    let state = Line::from(vec![
+    let mut state = Vec::new();
+    if let Some(memory) = app.memory_label() {
+        state.push(Span::styled(memory, fg(CARNELIAN).add_modifier(Modifier::BOLD)));
+        state.push(Span::styled("  │ ", fg(RULE)));
+    }
+    state.extend([
         Span::styled("● ", fg(state_color(status))),
         Span::styled(label, fg(MUTED)),
         Span::styled("  │ ", fg(RULE)),
         Span::styled(app.clock.clone(), fg(MUTED)),
     ]);
+    let state = Line::from(state);
     let bar = area.inner(Margin::new(1, 0));
     frame.render_widget(Block::new().style(Style::new().bg(BAR).fg(MUTED)), area);
     let [left, right] =
@@ -442,6 +448,18 @@ mod tests {
     }
 
     #[test]
+    fn the_top_bar_warns_while_the_model_has_no_memory() {
+        let mut app = app(120);
+        app.handle(Event::Health(Ok(crate::api::ModelHealth {
+            shortfall: Some(crate::api::MemoryShortfall { model: "gemma".into(), ..Default::default() }),
+            waiting: 1,
+        })));
+        assert!(text(&app, 120, 30).contains("MEM ✗ · 1 waiting"));
+        app.handle(Event::Health(Ok(crate::api::ModelHealth::default())));
+        assert!(!text(&app, 120, 30).contains("MEM ✗"));
+    }
+
+    #[test]
     fn wide_screen_shows_the_registers() {
         let mut app = app(120);
         app.handle(Event::Shown(Ok(Session { thread: Some("Work".into()), ..session("Pay rise") })));
@@ -466,6 +484,7 @@ mod tests {
                 window: 16000,
                 tokens_per_second: 23.4,
             },
+            ..Default::default()
         }));
         let text = text(&app, 120, 30);
         for want in [

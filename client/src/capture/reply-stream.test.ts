@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReplyUpdate } from "./port";
-import { followReplies, streamUrl } from "./reply-stream";
+import { followReplies, streamUrl, toReplyUpdate } from "./reply-stream";
 
 class FakeSocket extends EventTarget {
   closed = false;
@@ -99,5 +99,29 @@ describe("approval events", () => {
     sockets[0]!.receive({ ...event("APPROVAL_NEEDED"), approval });
 
     expect(updates[0]).toMatchObject({ kind: "approval_needed", approval });
+  });
+});
+
+describe("toReplyUpdate", () => {
+  it("carries why a reply failed and what did not fit", () => {
+    const update = toReplyUpdate({
+      ...event("FAILED"),
+      kind: "FAILED",
+      text: "",
+      approval: undefined,
+      failure: "OUT_OF_MEMORY",
+      shortfall: { model: "gemma", modelGb: 15, ceilingGb: undefined, fits: [], sizeUnknown: ["qwen"], at: "2026-11-06T13:44:25Z" },
+    });
+    expect(update).toMatchObject({
+      kind: "failed",
+      failure: "OUT_OF_MEMORY",
+      shortfall: { model: "gemma", modelGb: 15, ceilingGb: undefined, fits: [], sizeUnknown: ["qwen"] },
+    });
+  });
+
+  it("leaves the reason out of an event that carries none", () => {
+    const update = toReplyUpdate({ ...event("FAILED"), kind: "FAILED", approval: undefined, failure: undefined, shortfall: undefined });
+    expect(update.failure).toBeUndefined();
+    expect(update.shortfall).toBeUndefined();
   });
 });

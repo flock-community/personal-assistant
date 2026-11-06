@@ -19,6 +19,8 @@ const FRAME: Duration = Duration::from_millis(125);
 /// The client's poll: how a stored reply reaches a client whose socket is down (ADR 0011).
 const POLL_EVERY: Duration = Duration::from_secs(3);
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
+/// How often the client asks whether the model server has memory for the model (ADR 0028).
+const HEALTH_EVERY: Duration = Duration::from_secs(15);
 /// The client's reconnect backoff (docs/spec/streaming.md).
 const RETRY: [Duration; 4] =
     [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(15)];
@@ -88,6 +90,16 @@ impl Driver {
             Effect::SwitchModel(name) => {
                 tokio::spawn(async move {
                     let _ = tx.send(Event::ModelSwitched(backend.switch_model(&name).await));
+                });
+            }
+            Effect::ModelHealth => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Health(backend.model_health().await));
+                });
+            }
+            Effect::Retry { session_id, answers } => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Retried(backend.retry_reply(&session_id, &answers).await));
                 });
             }
             Effect::Calendar => {
@@ -166,13 +178,16 @@ fn tick(tx: UnboundedSender<Event>) {
         let mut frames = tokio::time::interval(FRAME);
         let mut polls = tokio::time::interval(POLL_EVERY);
         let mut refreshes = tokio::time::interval(REFRESH_EVERY);
+        let mut health = tokio::time::interval(HEALTH_EVERY);
         polls.tick().await;
         refreshes.tick().await;
+        health.tick().await;
         loop {
             let event = tokio::select! {
                 now = frames.tick() => Event::Tick { now: now.into_std(), clock: wall_clock() },
                 _ = polls.tick() => Event::PollDue,
                 _ = refreshes.tick() => Event::RefreshDue,
+                _ = health.tick() => Event::HealthDue,
             };
             if tx.send(event).is_err() {
                 break;

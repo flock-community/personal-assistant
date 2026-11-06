@@ -3,6 +3,7 @@ mod backfill;
 mod calendar;
 mod consolidation;
 mod erase;
+mod memory;
 mod models;
 mod notebook;
 pub mod outbound;
@@ -14,6 +15,7 @@ pub use backfill::EmbeddingBackfill;
 pub use calendar::CalendarService;
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
+pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use notebook::NotebookService;
 pub use outbound::OutboundPort;
@@ -66,6 +68,10 @@ pub struct Services {
     pub approvals: Arc<ApprovalService>,
     pub notebook: Arc<NotebookService>,
     pub models: Arc<ModelService>,
+    /// Every service's model port: the model server's, watched for refusals for memory (ADR 0028).
+    pub memory: Arc<MemoryWatch>,
+    /// The background work a refusal for memory leaves waiting.
+    pub backlog: Arc<Backlog>,
     pub calendar: Arc<CalendarService>,
 }
 
@@ -75,6 +81,8 @@ impl Services {
         settings: crate::settings::Settings,
         tokens: Arc<dyn pa_domain::context::TokenCounter>,
     ) -> Result<Self, outbound::ConnectorSetupError> {
+        let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
+        let ports = Ports { model: memory.clone(), ..ports };
         let outbound = Arc::new(OutboundPort::new(
             &ports.connectors,
             ports.approvals.clone(),
@@ -88,8 +96,14 @@ impl Services {
             settings.place.zone,
         ));
         let consolidation = ConsolidationService::new(ports.clone());
-        let replies =
-            Arc::new(ReplyService::new(ports.clone(), settings, tokens, consolidation.clone(), outbound));
+        let replies = Arc::new(ReplyService::new(
+            ports.clone(),
+            settings,
+            tokens,
+            consolidation.clone(),
+            outbound,
+            memory.clone(),
+        ));
         let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
         replies.on_facts_changed(Arc::new(move || {
@@ -97,6 +111,13 @@ impl Services {
                 notebook.update_in_background();
             }
         }));
+        let backlog = Arc::new(Backlog::new(
+            replies.clone(),
+            consolidation.clone(),
+            EmbeddingBackfill::new(ports.clone()),
+            notebook.clone(),
+        ));
+        memory.on_freed(Backlog::hook(&backlog));
         Ok(Self {
             sessions: Arc::new(SessionService::new(
                 ports.clone(),
@@ -106,9 +127,11 @@ impl Services {
             )),
             erase: Arc::new(EraseService::new(ports.clone(), consolidation.clone(), notebook.clone())),
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
-            models: Arc::new(ModelService::new(ports.model.clone())),
+            models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
             backfill: EmbeddingBackfill::new(ports),
+            backlog,
+            memory,
             replies,
             consolidation,
             notebook,

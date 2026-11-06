@@ -2,18 +2,21 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::port::inbound::Models;
-use crate::port::outbound::{ModelError, ModelGateway, ModelSwitch, ServedModels};
+use super::{MemoryWatch, Ports};
+use crate::port::inbound::{ModelHealth, Models};
+use crate::port::outbound::{ModelError, ModelGateway, ModelSwitch, ServedModels, StoreError};
 
 /// The model switcher (ADR 0024): the list comes from the model server, so it cannot name a model the server cannot
-/// load. The choice holds until the backend restarts.
+/// load. The choice holds until the backend restarts. Also says whether the server has memory for the model
+/// (ADR 0028).
 pub struct ModelService {
-    model: Arc<dyn ModelGateway>,
+    model: Arc<MemoryWatch>,
+    ports: Ports,
 }
 
 impl ModelService {
-    pub fn new(model: Arc<dyn ModelGateway>) -> Self {
-        Self { model }
+    pub fn new(model: Arc<MemoryWatch>, ports: Ports) -> Self {
+        Self { model, ports }
     }
 }
 
@@ -29,5 +32,11 @@ impl Models for ModelService {
             tracing::info!("chat model switched");
         }
         Ok(switched)
+    }
+
+    async fn health(&self) -> Result<ModelHealth, StoreError> {
+        let waiting =
+            self.ports.sessions.pending_extractions()?.len() + self.ports.summaries.pending()?.len();
+        Ok(ModelHealth { shortfall: self.model.shortfall().await, waiting })
     }
 }

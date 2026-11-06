@@ -12,6 +12,10 @@ import {
   type AuditPage,
   type CalendarListing,
   type Disclosure,
+  type FailureReason,
+  type MemoryShortfall,
+  type MessageId,
+  type ModelHealth,
   type ModelList,
   type ReplyStats,
   type SessionId,
@@ -32,6 +36,8 @@ import { deriveReactorState } from "./reactorState";
 import { sessionLabel, sessionList } from "./sessions";
 import { Telemetry } from "./Telemetry";
 import { loadTheme, saveTheme, type Theme } from "./theme";
+import { FailedReply } from "./FailedReply";
+import { modelProblem } from "./models";
 import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
 import { Meters } from "./Meters";
 import { applyReplyUpdate, onReconnect, showsDraft, type Draft } from "./streaming";
@@ -42,6 +48,17 @@ const POLL_INTERVAL_MS = 3000;
 const APPROVAL_POLL_EVERY = 6;
 // The title arrives with the first Extraction, after the reply that stops the poll.
 const SESSION_LIST_INTERVAL_MS = 15_000;
+// The model server's memory (ADR 0028): the header light follows it.
+const MODEL_HEALTH_INTERVAL_MS = 15_000;
+
+/** A reply that failed before it was stored, as the stream said it (ADR 0028). */
+interface FailedTurn {
+  answers: MessageId[];
+  failure?: FailureReason;
+  shortfall?: MemoryShortfall;
+  /** Why the last retry or switch did not go through. */
+  problem?: string;
+}
 
 type DevWindow = Window & { __seedLongSession?: () => void };
 
@@ -85,6 +102,8 @@ export function App() {
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
   const [stats, setStats] = useState<ReplyStats | undefined>(undefined);
+  const [failed, setFailed] = useState<FailedTurn | undefined>(undefined);
+  const [health, setHealth] = useState<ModelHealth | undefined>(undefined);
   // Approval prompts of every Session the backend holds one for, and what left the machine (ADR 0020).
   const [approvals, setApprovals] = useState<ApprovalCardState[]>([]);
   const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
@@ -108,7 +127,11 @@ export function App() {
     if (storedReplies > 0) void refreshDisclosures();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storedReplies, streamedSession]);
-  const replyActive = replyInProgress(messages, backend) && !awaitingApproval;
+  // A failed reply is shown as failed, not as one still being written; only the Messages it answered are left out.
+  const failedIds = new Set(failed?.answers ?? []);
+  const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
+  const replyActive =
+    replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
   const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
@@ -235,6 +258,7 @@ export function App() {
     setSessionId(undefined);
     setDraft(undefined);
     setStats(undefined);
+    setFailed(undefined);
     clientGroupRef.current = crypto.randomUUID();
     setMessages([]);
     setThread(undefined);
@@ -341,8 +365,16 @@ export function App() {
           setApprovals((current) => addRequest(current, request, Date.now()));
           return;
         }
-        if (update.kind !== "failed") setStats(update.stats);
+        if (update.kind === "failed") {
+          setFailed({ answers: update.answers, failure: update.failure, shortfall: update.shortfall });
+          void refreshHealth();
+          return;
+        }
+        setStats(update.stats);
+        // A reply to the failed Messages is under way again, from this device or another.
+        setFailed((current) => (current && update.answers.some((id) => current.answers.includes(id)) ? undefined : current));
         if (update.kind === "done") {
+          void refreshHealth();
           void pollOnce();
           void refreshDisclosures();
         }
@@ -548,6 +580,59 @@ export function App() {
     setModels(await transportRef.current.switchModel(name));
   }
 
+  async function refreshHealth() {
+    try {
+      setHealth(await transportRef.current.getModelHealth());
+    } catch (error) {
+      // A backend without the endpoint, or one that did not answer, says nothing about memory.
+      if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
+    }
+  }
+
+  useEffect(() => {
+    void refreshHealth();
+    const handle = setInterval(() => {
+      if (document.visibilityState === "visible") void refreshHealth();
+    }, MODEL_HEALTH_INTERVAL_MS);
+    return () => clearInterval(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** The user asks for the failed reply again (ADR 0028). Answered since, the failure simply goes. */
+  async function retryFailed() {
+    const sessionId = sessionIdRef.current;
+    const turn = failed;
+    if (!sessionId || !turn) return;
+    try {
+      await transportRef.current.retryReply(sessionId, turn.answers);
+      setFailed(undefined);
+      startPolling();
+      void refreshHealth();
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        setFailed({ ...turn, problem: "Backend unreachable. The reply was not asked for again." });
+      } else if (error instanceof BackendRejected && error.code === "nothing-to-retry") {
+        setFailed(undefined);
+        void pollOnce();
+      } else if (error instanceof BackendRejected) {
+        setFailed({ ...turn, problem: `The backend did not retry: ${error.message}` });
+      } else throw error;
+    }
+  }
+
+  async function switchAndRetry(name: string) {
+    const turn = failed;
+    if (!turn) return;
+    try {
+      await switchModel(name);
+    } catch (error) {
+      setFailed({ ...turn, problem: modelProblem(error) });
+      return;
+    }
+    await retryFailed();
+  }
+
   // The model switcher shows the current model before it is opened; a backend that does not answer leaves it unknown.
   useEffect(() => {
     listModels().catch(() => undefined);
@@ -681,6 +766,7 @@ export function App() {
       posture={posture}
       backend={backend}
       models={models}
+      memory={health}
       sessionId={streamedSession}
       persistence={persistence}
       pendingCount={pendingCount}
@@ -703,6 +789,7 @@ export function App() {
         tokensPerSecond={stats?.tokensPerSecond ?? 0}
         backend={backend}
         pendingCount={pendingCount}
+        memory={health}
         theme={theme}
         onThemeChange={setTheme}
         sessionsOpen={sessionsOpen}
@@ -764,6 +851,15 @@ export function App() {
                   ))}
                 <ReplyIndicator active={replyActive} streaming={streaming} />
                 {showsDraft(draft, messages) && <DraftReply draft={draft} />}
+                {failedShown && failed && (
+                  <FailedReply
+                    failure={failed.failure}
+                    shortfall={failed.shortfall}
+                    problem={failed.problem}
+                    onRetry={retryFailed}
+                    onSwitchAndRetry={switchAndRetry}
+                  />
+                )}
               </div>
             )}
           </main>
