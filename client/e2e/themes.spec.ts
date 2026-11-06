@@ -7,6 +7,7 @@ test.use({ viewport: { width: 375, height: PHONE_HEIGHT } });
 const THEMES = [
   { value: "jarvis", label: "Jarvis" },
   { value: "friday", label: "Friday" },
+  { value: "gilded", label: "Gilded" },
 ];
 
 async function backend(page: Page, state: "asleep" | "reachable") {
