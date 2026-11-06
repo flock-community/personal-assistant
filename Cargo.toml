@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# The desktop app (ADR 0028) builds on macOS with Tauri, whose Linux build needs WebKitGTK; it is a workspace of its own.
+# The desktop app (ADR 0029) builds on macOS with Tauri, whose Linux build needs WebKitGTK; it is a workspace of its own.
 exclude = ["desktop"]
 
 [workspace.package]
