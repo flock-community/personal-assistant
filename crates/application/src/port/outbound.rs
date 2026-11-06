@@ -34,6 +34,45 @@ pub enum ModelError {
     /// body, which can carry model output (threat model, logging requirement 1).
     #[error("model: {0}")]
     Failed(String),
+    /// The model server had no room to load the model (oMLX answers 507, ADR 0028). `model` is the model the call
+    /// named, when it named one; the sizes are the server's, in GB, when it gave them. Numbers only: the text they
+    /// came in is never kept.
+    #[error("model: no memory to load {}", model.as_deref().unwrap_or("the model"))]
+    OutOfMemory { model: Option<String>, model_gb: Option<f64>, ceiling_gb: Option<f64> },
+}
+
+impl ModelError {
+    pub fn is_out_of_memory(&self) -> bool {
+        matches!(self, Self::OutOfMemory { .. })
+    }
+}
+
+/// A model the model server could not load for lack of memory, as the user is shown it (ADR 0028). `fits` are the
+/// served models whose size, learned from an earlier refusal, is under the ceiling; `size_unknown` are the served
+/// models whose size the backend has not learned. Neither lists `model`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemoryShortfall {
+    pub model: String,
+    pub model_gb: Option<f64>,
+    pub ceiling_gb: Option<f64>,
+    pub fits: Vec<String>,
+    pub size_unknown: Vec<String>,
+    pub at: DateTime<Utc>,
+}
+
+/// How much memory each served model needs and the ceiling it must fit under, as the model server estimates them
+/// before loading anything (ADR 0028). In GB.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelSizes {
+    pub ceiling_gb: Option<f64>,
+    pub sizes: HashMap<String, f64>,
+}
+
+/// Why a reply failed, as far as the user is told.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReplyFailure {
+    OutOfMemory(MemoryShortfall),
+    Other,
 }
 
 pub trait FactStore: Send + Sync {
@@ -288,6 +327,12 @@ pub trait ModelGateway: Send + Sync {
     /// Makes every call use `name` from the next call on, until the backend restarts (ADR 0024).
     async fn switch_model(&self, name: &str) -> Result<ModelSwitch, ModelError>;
 
+    /// The size of each served model and the memory ceiling, when the server tells them without loading a model
+    /// (ADR 0028). None from a server that does not.
+    async fn model_sizes(&self) -> Result<Option<ModelSizes>, ModelError> {
+        Ok(None)
+    }
+
     /// Embeds each Statement, in the order given (ADR 0017).
     async fn embed_statements(&self, statements: &[String]) -> Result<Vec<Vec<f32>>, ModelError>;
 
@@ -319,7 +364,7 @@ pub trait ReplyStreams: Send + Sync {
     fn approval_needed(&self, session_id: &SessionId, answers: &[MessageId], approval: &PendingApproval);
 
     /// The reply to `answers` failed before it was stored: what was streamed of it is void.
-    fn failed(&self, session_id: &SessionId, answers: &[MessageId]);
+    fn failed(&self, session_id: &SessionId, answers: &[MessageId], failure: &ReplyFailure);
 }
 
 pub trait ApprovalStore: Send + Sync {

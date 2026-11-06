@@ -17,9 +17,10 @@ use pa_domain::recall::{fuse, recall_queries};
 use tokio::sync::{mpsc, oneshot};
 
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
-use super::{ConsolidationService, Ports, kind};
+use super::{ConsolidationService, MemoryWatch, Ports, kind};
 use crate::port::outbound::{
-    ModelError, ModelTurn, PendingExtraction, ReplyStats, StoreError, StreamedReply, in_transaction,
+    ModelError, ModelTurn, PendingExtraction, ReplyFailure, ReplyStats, StoreError, StreamedReply,
+    in_transaction,
 };
 use crate::settings::Settings;
 
@@ -49,6 +50,7 @@ struct Core {
     tokens: Arc<dyn TokenCounter>,
     consolidation: ConsolidationService,
     outbound: Arc<OutboundPort>,
+    memory: Arc<MemoryWatch>,
     facts_changed: OnceLock<Hook>,
 }
 
@@ -79,6 +81,7 @@ impl ReplyService {
         tokens: Arc<dyn TokenCounter>,
         consolidation: ConsolidationService,
         outbound: Arc<OutboundPort>,
+        memory: Arc<MemoryWatch>,
     ) -> Self {
         let mut budget = settings.budget;
         // An unconfigured calendar leaves its cap to part 5.
@@ -93,6 +96,7 @@ impl ReplyService {
                 tokens,
                 consolidation,
                 outbound,
+                memory,
                 facts_changed: OnceLock::new(),
             }),
             queues: Mutex::new(HashMap::new()),
@@ -202,6 +206,24 @@ impl Core {
     /// told the user went on. Done here, in the Session's order, so a turn still running when the Message arrived
     /// has stored its request by now.
     async fn reply(&self, session_id: &SessionId, batch: &[UserMessage]) -> Result<(), Failure> {
+        // A retry the user asked for twice (ADR 0028) finds the Messages answered by the first.
+        let answered: HashSet<MessageId> = match self.ports.sessions.find(session_id)? {
+            Some(session) => session
+                .messages
+                .iter()
+                .filter_map(|m| match m {
+                    Message::Assistant(reply) => Some(reply.answers.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect(),
+            None => return Ok(()),
+        };
+        let batch: Vec<UserMessage> = batch.iter().filter(|m| !answered.contains(&m.id)).cloned().collect();
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let batch = batch.as_slice();
         let approvals = &self.ports.approvals;
         approvals.withdraw_pending(session_id)?;
         let withdrawn = approvals.withdrawn_not_told(session_id)?;
@@ -366,7 +388,13 @@ impl Core {
                 return Ok(());
             }
             Err(failure) => {
-                ports.streams.failed(session_id, &answers);
+                let told = match &failure {
+                    Failure::Model(e) if e.is_out_of_memory() => {
+                        self.memory.shortfall().await.map_or(ReplyFailure::Other, ReplyFailure::OutOfMemory)
+                    }
+                    _ => ReplyFailure::Other,
+                };
+                ports.streams.failed(session_id, &answers, &told);
                 return Err(failure);
             }
         };
@@ -453,6 +481,13 @@ impl Core {
     /// changed since. A long input continues after the chunks whose Extraction ran.
     async fn pending_extraction(&self, pending: &PendingExtraction) -> Result<(), Failure> {
         let ports = &self.ports;
+        // Queued again after a refusal for memory (ADR 0028), it may have run since: the store says what is left.
+        let Some(pending) =
+            ports.sessions.pending_extractions()?.into_iter().find(|p| p.reply_id == pending.reply_id)
+        else {
+            return Ok(());
+        };
+        let pending = &pending;
         let session = ports
             .sessions
             .find(&pending.session_id)?

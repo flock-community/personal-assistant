@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -8,7 +8,7 @@ use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, Sess
 
 use super::{ConsolidationService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
-    Consolidation, SendMessages, SendOutcome, SessionListItem, SessionView, Sessions,
+    Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionView, Sessions,
 };
 use crate::port::outbound::StoreError;
 
@@ -131,6 +131,42 @@ impl Sessions for SessionService {
             self.replies.reply_to(&session_id, new);
         }
         Ok(SendOutcome::Accepted { session_id, accepted: command.messages.iter().map(|m| m.id).collect() })
+    }
+
+    async fn retry(&self, id: &SessionId, answers: &[MessageId]) -> Result<RetryOutcome, StoreError> {
+        let Some(session) = self.ports.sessions.find(id)? else { return Ok(RetryOutcome::UnknownSession) };
+        if session.is_closed() {
+            return Ok(RetryOutcome::ClosedSession);
+        }
+        let mut settled: HashSet<MessageId> = session
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::Assistant(reply) => Some(reply.answers.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        settled.extend(
+            self.ports
+                .approvals
+                .pending()?
+                .into_iter()
+                .filter(|a| &a.session_id == id)
+                .flat_map(|a| a.answers),
+        );
+        let batch: Vec<_> = session
+            .user_messages()
+            .filter(|m| answers.contains(&m.id) && !settled.contains(&m.id))
+            .cloned()
+            .collect();
+        if batch.is_empty() {
+            return Ok(RetryOutcome::NothingToRetry);
+        }
+        let queued = batch.iter().map(|m| m.id).collect();
+        tracing::debug!(session = %id, messages = batch.len(), "retrying a reply");
+        self.replies.reply_to(id, batch);
+        Ok(RetryOutcome::Queued(queued))
     }
 
     async fn get(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError> {

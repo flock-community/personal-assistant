@@ -3,8 +3,8 @@
 
 mod dto;
 
-pub(crate) use dto::{approval_request, disclosure};
-use pa_application::port::inbound::{AnswerOutcome, SendOutcome};
+pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
+use pa_application::port::inbound::{AnswerOutcome, RetryOutcome, SendOutcome};
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
 use pa_domain::model::{ApprovalId, DisclosureId, SessionId};
@@ -20,7 +20,7 @@ use topcoat::router::response::Response;
 use topcoat::router::{Body, RouterBuilder, StatusCode, path_param, route};
 
 use super::Inbound;
-use dto::{ApprovalAnswerDto, ModelChoiceDto, OpenSessionRequest, SendMessagesDto};
+use dto::{ApprovalAnswerDto, ModelChoiceDto, OpenSessionRequest, RetryReplyDto, SendMessagesDto};
 
 mod params {
     topcoat::router::path_param!(pub id);
@@ -34,11 +34,13 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(list_sessions)
         .route(get_session)
         .route(close_session)
+        .route(retry_reply)
         .route(get_notebook)
         .route(get_audit)
         .route(reply_stream)
         .route(list_models)
         .route(switch_model)
+        .route(model_health)
         .route(answer_approval)
         .route(pending_approvals)
         .route(standing_approvals)
@@ -123,6 +125,32 @@ async fn close_session(cx: &Cx) -> Result<JsonResponse> {
     Ok(match inbound(cx).sessions.close(&session_id(cx)).await? {
         Some(view) => ok(dto::session(&view)),
         None => problem(StatusCode::NOT_FOUND, "session-not-found", None),
+    })
+}
+
+/// The user asks for a failed reply again (ADR 0028). Only the Messages still unanswered are answered; the reply
+/// streams over the ReplyStream.
+#[route(POST "/sessions/{id}/retry")]
+async fn retry_reply(cx: &Cx, JsonBody(body): JsonBody<RetryReplyDto>) -> Result<JsonResponse> {
+    let answers = match body.ids() {
+        Ok(answers) => answers,
+        Err(field) => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field))),
+    };
+    let id = session_id(cx);
+    Ok(match inbound(cx).sessions.retry(&id, &answers).await? {
+        RetryOutcome::Queued(queued) => ok(json!({
+            "sessionId": id.0,
+            "accepted": queued.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        })),
+        RetryOutcome::UnknownSession => problem(StatusCode::NOT_FOUND, "session-not-found", None),
+        RetryOutcome::ClosedSession => {
+            problem(StatusCode::BAD_REQUEST, "session-closed", Some(format!("Session {id} is closed")))
+        }
+        RetryOutcome::NothingToRetry => problem(
+            StatusCode::CONFLICT,
+            "nothing-to-retry",
+            Some("Those Messages are answered, wait on an Approval, or are not in the Session".into()),
+        ),
     })
 }
 
@@ -213,6 +241,12 @@ async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Resu
         ),
         Err(_) => models_unavailable(),
     })
+}
+
+/// Whether the model server has memory for the model, and how much background work waits for it (ADR 0028).
+#[route(GET "/models/health")]
+async fn model_health(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::model_health(&inbound(cx).models.health().await?)))
 }
 
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.

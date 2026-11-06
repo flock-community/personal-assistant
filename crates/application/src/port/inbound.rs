@@ -10,7 +10,7 @@ use pa_domain::model::{
     ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, Session, SessionId, UserMessage,
 };
 
-use crate::port::outbound::{ModelError, ModelSwitch, ServedModels, StoreError};
+use crate::port::outbound::{MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError};
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
 /// for the batch; a client group ref maps every batch with that ref to one Session (ADR 0011).
@@ -30,6 +30,26 @@ pub enum SendOutcome {
     },
     UnknownSession(SessionId),
     ClosedSession(SessionId),
+}
+
+/// What came of the user asking for a failed reply again (ADR 0028).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RetryOutcome {
+    /// The reply to these Messages is queued again.
+    Queued(Vec<MessageId>),
+    UnknownSession,
+    ClosedSession,
+    /// None of the Messages is an unanswered Message from the user in the Session: answered since, waiting on an
+    /// Approval, or not the Session's.
+    NothingToRetry,
+}
+
+/// Whether the model server has memory for the model (ADR 0028). `shortfall` is set while the last model call was
+/// refused for memory and none succeeded since; `waiting` counts the Extractions and Thread summaries still to do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelHealth {
+    pub shortfall: Option<MemoryShortfall>,
+    pub waiting: usize,
 }
 
 /// A Session as the user sees it: its Messages, the name of its Thread, and the Facts its replies were given.
@@ -60,6 +80,10 @@ pub trait Sessions: Send + Sync {
 
     /// Stores the batch and queues its reply.
     async fn send(&self, command: SendMessages) -> Result<SendOutcome, StoreError>;
+
+    /// Queues the reply to `answers` again, after it failed (ADR 0028). Only the Messages among them that are still
+    /// unanswered and wait on no Approval are answered.
+    async fn retry(&self, id: &SessionId, answers: &[MessageId]) -> Result<RetryOutcome, StoreError>;
 
     async fn get(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError>;
 
@@ -131,6 +155,9 @@ pub trait Models: Send + Sync {
     async fn list(&self) -> Result<ServedModels, ModelError>;
 
     async fn switch(&self, name: &str) -> Result<ModelSwitch, ModelError>;
+
+    /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0028).
+    async fn health(&self) -> Result<ModelHealth, StoreError>;
 }
 
 /// The Notebook (ADR 0025).

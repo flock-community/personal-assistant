@@ -252,4 +252,37 @@ describe("httpTransport", () => {
 
     await expect(httpTransport().switchModel("qwen")).rejects.toMatchObject({ code: "model-fixed" });
   });
+
+  it("reads the model health, with a shortfall's absent sizes as undefined", async () => {
+    const shortfall = { model: "gemma", modelGb: null, ceilingGb: 14.6, fits: ["qwen"], sizeUnknown: [], at: "2026-11-06T13:44:25Z" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ shortfall, waiting: 2 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ shortfall: null, waiting: 0 }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().getModelHealth()).toEqual({
+      shortfall: { model: "gemma", modelGb: undefined, ceilingGb: 14.6, fits: ["qwen"], sizeUnknown: [], at: "2026-11-06T13:44:25Z" },
+      waiting: 2,
+    });
+    expect(fetchMock.mock.calls[0]).toEqual(["/models/health", expect.objectContaining({ method: "GET" })]);
+    expect(await httpTransport().getModelHealth()).toEqual({ shortfall: undefined, waiting: 0 });
+  });
+
+  it("retries a failed reply with POST /sessions/{id}/retry and returns the Messages it answers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ sessionId: "s1", accepted: ["u1"] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().retryReply("s1", ["u1"])).toEqual(["u1"]);
+    expect(fetchMock.mock.calls[0]).toEqual([
+      "/sessions/s1/retry",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ answers: ["u1"] }) }),
+    ]);
+  });
+
+  it("throws BackendRejected nothing-to-retry when the reply was answered since", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "nothing-to-retry" }), { status: 409 })));
+
+    await expect(httpTransport().retryReply("s1", ["u1"])).rejects.toMatchObject({ code: "nothing-to-retry" });
+  });
 });

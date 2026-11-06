@@ -911,6 +911,47 @@ body {
     background: var(--color-muted);
   }
 
+  /* A failed reply (ADR 0028): a red alert where the reply would have been. It does not dim the transcript. */
+  .failed-reply {
+    --frame: var(--color-danger);
+    padding: 0.875rem 1.125rem 1.125rem;
+    border-color: color-mix(in oklab, var(--color-danger) 45%, transparent);
+    background: linear-gradient(180deg, color-mix(in oklab, var(--color-danger) 8%, var(--color-panel)), var(--color-panel));
+    animation: materialize 0.35s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  }
+
+  .failed-glyph {
+    width: 14px;
+    height: 14px;
+    background: var(--color-danger);
+    clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
+  }
+
+  /* The header's memory light: the model server refused for memory and no call succeeded since. */
+  .memory-light {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    color: var(--color-danger);
+    cursor: pointer;
+  }
+
+  .memory-light::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--color-danger);
+    box-shadow: 0 0 8px var(--color-danger);
+    animation: blink 1.1s step-end infinite;
+  }
+
   /* The cold open */
   .cold-reactor {
     display: block;

@@ -229,7 +229,7 @@ impl ReplyStreams for NoStreams {
 
     fn approval_needed(&self, _: &SessionId, _: &[MessageId], _: &PendingApproval) {}
 
-    fn failed(&self, _: &SessionId, _: &[MessageId]) {}
+    fn failed(&self, _: &SessionId, _: &[MessageId], _: &pa_application::port::outbound::ReplyFailure) {}
 }
 
 /// A reply and the Facts it was given; `error` says why the model gave none.

@@ -31,6 +31,7 @@ pub struct App {
     pub approvals: Arc<ApprovalService>,
     pub notebook: Arc<NotebookService>,
     pub models: Arc<ModelService>,
+    pub backlog: Arc<pa_application::service::Backlog>,
     clock: std::sync::Mutex<DateTime<Utc>>,
 }
 
@@ -60,6 +61,7 @@ impl App {
             approvals: services.approvals,
             notebook: services.notebook,
             models: services.models,
+            backlog: services.backlog,
             clock: std::sync::Mutex::new("2026-09-20T08:00:00Z".parse().unwrap()),
         }
     }

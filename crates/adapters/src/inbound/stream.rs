@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use pa_application::port::outbound::{ReplyStats, ReplyStreams};
+use pa_application::port::outbound::{ReplyFailure, ReplyStats, ReplyStreams};
 use pa_domain::connector::PendingApproval;
 use pa_domain::model::{AssistantMessage, MessageId, SessionId};
 use serde::Serialize;
@@ -48,6 +48,21 @@ pub struct ReplyEvent {
     /// The request to show in full, with APPROVAL_NEEDED.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval: Option<Value>,
+    /// Why the reply failed, with FAILED (ADR 0028).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<FailureReason>,
+    /// What did not fit, with FAILED for OUT_OF_MEMORY.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortfall: Option<Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FailureReason {
+    /// The model server had no memory to load the model.
+    OutOfMemory,
+    /// Any other failure; the client is told no more.
+    Other,
 }
 
 impl ReplyEvent {
@@ -70,6 +85,8 @@ impl ReplyEvent {
                 tokens_per_second: stats.tokens_per_second,
             },
             approval: None,
+            failure: None,
+            shortfall: None,
         }
     }
 }
@@ -152,16 +169,20 @@ impl ReplyStreams for ReplyStreamHub {
         });
     }
 
-    fn failed(&self, session_id: &SessionId, answers: &[MessageId]) {
+    fn failed(&self, session_id: &SessionId, answers: &[MessageId], failure: &ReplyFailure) {
         self.with(session_id, |stream| {
             stream.in_flight = None;
-            let _ = stream.sender.send(ReplyEvent::new(
-                ReplyEventKind::Failed,
-                session_id,
-                answers,
-                "",
-                ReplyStats::default(),
-            ));
+            let (reason, shortfall) = match failure {
+                ReplyFailure::OutOfMemory(shortfall) => {
+                    (FailureReason::OutOfMemory, Some(super::http::memory_shortfall(shortfall)))
+                }
+                ReplyFailure::Other => (FailureReason::Other, None),
+            };
+            let _ = stream.sender.send(ReplyEvent {
+                failure: Some(reason),
+                shortfall,
+                ..ReplyEvent::new(ReplyEventKind::Failed, session_id, answers, "", ReplyStats::default())
+            });
         });
     }
 }
@@ -197,7 +218,7 @@ mod tests {
         let session = SessionId("s".into());
         let answers = [MessageId::mint()];
         hub.delta(&session, &answers, "Hel", stats());
-        hub.failed(&session, &answers);
+        hub.failed(&session, &answers, &ReplyFailure::Other);
 
         assert!(hub.subscribe(&session).snapshot.is_none());
     }

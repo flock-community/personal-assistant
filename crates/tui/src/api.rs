@@ -120,9 +120,10 @@ struct Problem {
     description: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum ReplyKind {
+    #[default]
     Snapshot,
     Delta,
     Done,
@@ -141,8 +142,40 @@ pub struct ReplyStats {
     pub tokens_per_second: f64,
 }
 
+/// Why a reply FAILED (ADR 0028).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FailureReason {
+    OutOfMemory,
+    Other,
+}
+
+/// The model server had no memory to load `model` (ADR 0028). Sizes in GB, absent when the server did not say.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryShortfall {
+    pub model: String,
+    pub model_gb: Option<f64>,
+    pub ceiling_gb: Option<f64>,
+    #[serde(default)]
+    pub fits: Vec<String>,
+    #[serde(default)]
+    pub size_unknown: Vec<String>,
+    #[serde(default)]
+    pub at: String,
+}
+
+/// Whether the model server has memory for the model, and how much background work waits for it (ADR 0028).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelHealth {
+    pub shortfall: Option<MemoryShortfall>,
+    #[serde(default)]
+    pub waiting: i64,
+}
+
 /// One frame of the ReplyStream channel (docs/spec/streaming.md).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplyEvent {
     pub kind: ReplyKind,
@@ -150,6 +183,12 @@ pub struct ReplyEvent {
     pub answers: Vec<String>,
     pub text: String,
     pub stats: ReplyStats,
+    /// With FAILED: why.
+    #[serde(default)]
+    pub failure: Option<FailureReason>,
+    /// With FAILED for OUT_OF_MEMORY: what did not fit.
+    #[serde(default)]
+    pub shortfall: Option<MemoryShortfall>,
 }
 
 pub fn parse_reply_event(frame: &str) -> Option<ReplyEvent> {
@@ -229,6 +268,20 @@ impl Backend {
     pub async fn switch_model(&self, name: &str) -> Result<ModelList, String> {
         let body = serde_json::json!({ "name": name });
         self.call(self.http.put(self.url(&["models", "current"])?).json(&body)).await
+    }
+
+    pub async fn model_health(&self) -> Result<ModelHealth, String> {
+        self.call(self.http.get(self.url(&["models", "health"])?)).await
+    }
+
+    /// Asks for a failed reply again (ADR 0028). None when nothing was left to answer (409 nothing-to-retry).
+    pub async fn retry_reply(&self, session_id: &str, answers: &[String]) -> Result<Option<Receipt>, String> {
+        let body = serde_json::json!({ "answers": answers });
+        match self.call(self.http.post(self.url(&["sessions", session_id, "retry"])?).json(&body)).await {
+            Ok(receipt) => Ok(Some(receipt)),
+            Err(e) if e.starts_with("nothing-to-retry") => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     fn url(&self, segments: &[&str]) -> Result<Url, String> {
@@ -337,6 +390,38 @@ mod tests {
             "stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0},
             "approval": {"approvalId": "a1", "tool": "search_messages"}}"#;
         assert_eq!(parse_reply_event(frame).unwrap().kind, ReplyKind::ApprovalNeeded);
+    }
+
+    #[test]
+    fn a_frame_that_failed_for_memory_carries_the_shortfall() {
+        let frame = r#"{"kind": "FAILED", "sessionId": "s", "answers": ["m"], "text": "",
+            "stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0},
+            "failure": "OUT_OF_MEMORY",
+            "shortfall": {"model": "gemma", "modelGb": 15.0, "ceilingGb": 14.64, "fits": ["small"],
+                          "sizeUnknown": [], "at": "2026-11-06T13:44:25Z"}}"#;
+        let event = parse_reply_event(frame).unwrap();
+        assert_eq!(event.failure, Some(FailureReason::OutOfMemory));
+        let shortfall = event.shortfall.unwrap();
+        assert_eq!(
+            (shortfall.model.as_str(), shortfall.model_gb, shortfall.ceiling_gb),
+            ("gemma", Some(15.0), Some(14.64))
+        );
+        assert_eq!(shortfall.fits, vec!["small"]);
+        let plain = r#"{"kind": "FAILED", "sessionId": "s", "answers": [], "text": "",
+            "stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0}}"#;
+        assert_eq!(parse_reply_event(plain).unwrap().failure, None);
+    }
+
+    #[test]
+    fn model_health_reads_with_and_without_a_shortfall() {
+        let health: ModelHealth = serde_json::from_str(r#"{"shortfall": null, "waiting": 0}"#).unwrap();
+        assert!(health.shortfall.is_none());
+        let health: ModelHealth = serde_json::from_str(
+            r#"{"shortfall": {"model": "gemma", "modelGb": null, "ceilingGb": null, "fits": [], "sizeUnknown": ["q"], "at": "x"}, "waiting": 3}"#,
+        )
+        .unwrap();
+        assert_eq!(health.waiting, 3);
+        assert_eq!(health.shortfall.unwrap().size_unknown, vec!["q"]);
     }
 
     #[test]

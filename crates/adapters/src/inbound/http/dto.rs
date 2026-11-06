@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use pa_application::port::inbound::{SendMessages, SessionListItem, SessionView};
-use pa_application::port::outbound::ServedModels;
+use pa_application::port::inbound::{ModelHealth, SendMessages, SessionListItem, SessionView};
+use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::model::{ClientGroupRef, Message, MessageId, SessionId, UserMessage};
 use regex::Regex;
@@ -31,6 +31,27 @@ struct UserMessageDto {
     authored_at: String,
     text: String,
     braindump: Option<bool>,
+}
+
+/// The user Messages a failed reply answered, to answer again (ADR 0028).
+#[derive(Deserialize)]
+pub(super) struct RetryReplyDto {
+    answers: Vec<String>,
+}
+
+impl RetryReplyDto {
+    /// The ids, or the description of the Problem that refuses them.
+    pub fn ids(&self) -> Result<Vec<MessageId>, String> {
+        self.answers
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                id.parse().map(MessageId).map_err(|_| format!("answers[{i}]")).and_then(|parsed| {
+                    if MESSAGE_ID.is_match(id) { Ok(parsed) } else { Err(format!("answers[{i}]")) }
+                })
+            })
+            .collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -186,4 +207,20 @@ pub(crate) fn disclosure(disclosure: &Disclosure) -> Value {
 
 pub(super) fn model_list(models: &ServedModels) -> Value {
     json!({ "current": models.current, "available": models.available })
+}
+
+/// A refusal for memory as the contract's MemoryShortfall (ADR 0028).
+pub(crate) fn memory_shortfall(shortfall: &MemoryShortfall) -> Value {
+    json!({
+        "model": shortfall.model,
+        "modelGb": shortfall.model_gb,
+        "ceilingGb": shortfall.ceiling_gb,
+        "fits": shortfall.fits,
+        "sizeUnknown": shortfall.size_unknown,
+        "at": instant(shortfall.at),
+    })
+}
+
+pub(super) fn model_health(health: &ModelHealth) -> Value {
+    json!({ "shortfall": health.shortfall.as_ref().map(memory_shortfall), "waiting": health.waiting })
 }

@@ -8,6 +8,7 @@
 
 import type { Wirespec } from "../generated/Wirespec";
 import { client as wirespecClient } from "../generated/client";
+import { toShortfall } from "./reply-stream";
 import type {
   AssistantMessage,
   Message as WireMessage,
@@ -27,6 +28,8 @@ import {
   type AuditPage,
   type Batch,
   type Disclosure,
+  type MessageId,
+  type ModelHealth,
   type ModelList,
   type StandingApproval,
   type Receipt,
@@ -228,6 +231,17 @@ export function httpTransport(): Transport {
     async switchModel(name: string): Promise<ModelList> {
       const response = await answered(() => api.SwitchModel({ body: { name } }));
       if (response.status === 200) return toModelList(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async getModelHealth(): Promise<ModelHealth> {
+      const { body } = await answered(() => api.GetModelHealth());
+      return { shortfall: body.shortfall ? toShortfall(body.shortfall) : undefined, waiting: body.waiting };
+    },
+
+    async retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]> {
+      const response = await answered(() => api.RetryReply({ id: sessionId, body: { answers } }));
+      if (response.status === 200) return response.body.accepted;
       throw new BackendRejected(response.body.code, response.body.description);
     },
   };

@@ -320,6 +320,36 @@ impl ToolCallFragments {
     }
 }
 
+/// oMLX's `/v1/models/status`: its estimate of each model's size and the ceiling a model must fit under, in bytes
+/// (ADR 0028). oMLX writes GB for 2^30 bytes.
+#[derive(Deserialize)]
+pub(super) struct ModelStatusResponse {
+    final_ceiling: Option<u64>,
+    #[serde(default)]
+    models: Vec<ModelStatus>,
+}
+
+#[derive(Deserialize)]
+struct ModelStatus {
+    id: String,
+    estimated_size: Option<u64>,
+}
+
+const BYTES_PER_GB: f64 = 1_073_741_824.0;
+
+impl ModelStatusResponse {
+    pub fn sizes(self) -> pa_application::port::outbound::ModelSizes {
+        pa_application::port::outbound::ModelSizes {
+            ceiling_gb: self.final_ceiling.map(|bytes| bytes as f64 / BYTES_PER_GB),
+            sizes: self
+                .models
+                .into_iter()
+                .filter_map(|m| Some((m.id, m.estimated_size? as f64 / BYTES_PER_GB)))
+                .collect(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct ModelListResponse {
     #[serde(default)]
@@ -485,5 +515,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reply.supersedes, [usize::MAX]);
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::ModelStatusResponse;
+
+    #[test]
+    fn omlx_status_gives_sizes_in_gb() {
+        let status: ModelStatusResponse = serde_json::from_str(
+            r#"{"final_ceiling":15729501624,"models":[{"id":"gemma","estimated_size":16108266064},{"id":"new","estimated_size":null}]}"#,
+        )
+        .unwrap();
+        let sizes = status.sizes();
+        assert!((sizes.ceiling_gb.unwrap() - 14.65).abs() < 0.01);
+        assert!((sizes.sizes["gemma"] - 15.0).abs() < 0.01);
+        assert!(!sizes.sizes.contains_key("new"));
     }
 }

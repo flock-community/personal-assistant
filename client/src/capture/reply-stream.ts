@@ -8,10 +8,22 @@
  */
 
 import type { ReplyStream } from "../generated/channel/ReplyStream";
-import type { ReplyEvent } from "../generated/model/index";
-import type { ReplyUpdate, SessionId } from "./port";
+import type { MemoryShortfall as WireShortfall, ReplyEvent } from "../generated/model/index";
+import type { MemoryShortfall, ReplyUpdate, SessionId } from "./port";
 
 const RETRY_MS = [1_000, 2_000, 5_000, 15_000];
+
+// The backend sends an absent optional field as null or leaves it out, where the wire types say undefined.
+export function toShortfall(shortfall: WireShortfall): MemoryShortfall {
+  return {
+    model: shortfall.model,
+    modelGb: shortfall.modelGb ?? undefined,
+    ceilingGb: shortfall.ceilingGb ?? undefined,
+    fits: shortfall.fits ?? [],
+    sizeUnknown: shortfall.sizeUnknown ?? [],
+    at: shortfall.at,
+  };
+}
 
 export function toReplyUpdate(event: ReplyEvent): ReplyUpdate {
   return {
@@ -20,6 +32,8 @@ export function toReplyUpdate(event: ReplyEvent): ReplyUpdate {
     text: event.text,
     stats: event.stats,
     approval: event.approval ?? undefined,
+    failure: event.failure ?? undefined,
+    shortfall: event.shortfall ? toShortfall(event.shortfall) : undefined,
   };
 }
 

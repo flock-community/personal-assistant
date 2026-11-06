@@ -11,7 +11,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use pa_application::port::outbound::{
-    ModelError, ModelGateway, ModelSwitch, ModelTurn, ServedModels, StreamedReply,
+    ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, ServedModels, StreamedReply,
 };
 use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
@@ -20,7 +20,7 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::Message;
 use pa_domain::notebook::PagePrompt;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WARNING};
-use reqwest::{Client, Response};
+use reqwest::{Client, Response, StatusCode};
 
 pub use endpoint::JsonEndpoint;
 use wire::{
@@ -130,6 +130,9 @@ impl ModelServerGateway {
             .send()
             .await
             .map_err(|e| self.unreachable(&e))?;
+        if response.status() == StatusCode::INSUFFICIENT_STORAGE {
+            return Err(out_of_memory(self.model(), response).await);
+        }
         // Threat model, logging requirement 1: the status only, a body can carry model output.
         if !response.status().is_success() {
             return Err(ModelError::Failed(format!(
@@ -167,6 +170,9 @@ impl ModelServerGateway {
             .send()
             .await
             .map_err(|e| self.unreachable(&e))?;
+        if response.status() == StatusCode::INSUFFICIENT_STORAGE {
+            return Err(out_of_memory(self.server.embedding_model.clone(), response).await);
+        }
         if !response.status().is_success() {
             return Err(ModelError::Failed(format!(
                 "the embedding server replied {}",
@@ -219,6 +225,29 @@ impl ModelServerGateway {
             "model prompt"
         );
     }
+}
+
+/// The longest 507 body read for its figures; oMLX's is one sentence.
+const MAX_REFUSAL_BODY: usize = 4_096;
+
+/// oMLX answers 507 when the model does not fit in the memory it can free (ADR 0028). The two sizes are read from its
+/// body and the text is dropped: threat model, logging requirement 1 still holds, as a number carries no model output.
+async fn out_of_memory(model: Option<String>, response: Response) -> ModelError {
+    let body = response.bytes().await.unwrap_or_default();
+    let body = String::from_utf8_lossy(&body[..body.len().min(MAX_REFUSAL_BODY)]);
+    let (model_gb, ceiling_gb) = memory_figures(&body);
+    ModelError::OutOfMemory { model, model_gb, ceiling_gb }
+}
+
+/// The first two sizes written as `(<number>GB)`: the model's, then the ceiling it does not fit under, as oMLX words
+/// it: "Model 'x' (15.00GB) does not fit under the dynamic memory ceiling (14.64GB). ..."
+fn memory_figures(body: &str) -> (Option<f64>, Option<f64>) {
+    let mut sizes = body.split('(').skip(1).filter_map(|after| {
+        let inside = after.split_once(')')?.0.trim();
+        let number = inside.strip_suffix("GB")?.trim();
+        number.parse::<f64>().ok().filter(|gb| gb.is_finite() && *gb >= 0.0)
+    });
+    (sizes.next(), sizes.next())
 }
 
 fn authorization(api_key: Option<&str>) -> Result<HeaderMap, ModelError> {
@@ -415,6 +444,28 @@ impl ModelGateway for ModelServerGateway {
         Ok(ModelSwitch::Switched(ServedModels { current: Some(name.to_string()), available }))
     }
 
+    /// oMLX estimates each model's size, and the ceiling it must fit under, without loading one (ADR 0028).
+    async fn model_sizes(&self) -> Result<Option<ModelSizes>, ModelError> {
+        if self.server.engine != Engine::Omlx {
+            return Ok(None);
+        }
+        let response = self
+            .embeddings
+            .get(format!("{}/v1/models/status", self.server.base_url.trim_end_matches('/')))
+            .send()
+            .await
+            .map_err(|e| self.unreachable(&e))?;
+        if !response.status().is_success() {
+            return Err(ModelError::Failed(format!(
+                "{} replied {}",
+                self.name(),
+                response.status().as_u16()
+            )));
+        }
+        let status: wire::ModelStatusResponse = response.json().await.map_err(|_| self.malformed())?;
+        Ok(Some(status.sizes()))
+    }
+
     async fn embed_statements(&self, statements: &[String]) -> Result<Vec<Vec<f32>>, ModelError> {
         self.embed(statements.to_vec()).await
     }
@@ -434,5 +485,22 @@ pub struct EstimatedTokenCounter;
 impl TokenCounter for EstimatedTokenCounter {
     fn count(&self, text: &str) -> usize {
         (text.encode_utf16().count() * 2).div_ceil(7)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::memory_figures;
+
+    #[test]
+    fn the_sizes_are_read_from_omlx_refusal() {
+        let body = r#"{"error":{"message":"Model 'gemma-4-26b-a4b-it-4bit' (15.00GB) does not fit under the dynamic memory ceiling (14.64GB). Close other apps to free RAM (static cap is 26.00GB but only 14.62GB is reclaimable right now), raise memory_guard_tier (safe -> balanced -> aggressive), or use a smaller model."}}"#;
+        assert_eq!(memory_figures(body), (Some(15.0), Some(14.64)));
+    }
+
+    #[test]
+    fn a_refusal_without_sizes_gives_none() {
+        assert_eq!(memory_figures("out of memory (try later)"), (None, None));
+        assert_eq!(memory_figures(""), (None, None));
     }
 }

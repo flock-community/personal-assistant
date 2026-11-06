@@ -71,10 +71,12 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
 
 /// ADR 0015, Restart: queues the Extraction of every reply that has none and the turns of the Approvals answered
 /// before the stop (ADR 0020), before the server takes batches; then writes the pending Thread summaries, embeds the
-/// Facts without an embedding and updates the Notebook in the background.
+/// Facts without an embedding and updates the Notebook in the background. While the model server refuses for memory,
+/// that work is tried again every minute (ADR 0028).
 pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let pending = services.replies.resume_pending_extractions()?;
     tracing::info!(pending, "queued pending extractions");
+    let services_for_watch = services.clone();
     let services = services.clone();
     tokio::spawn(async move {
         services.consolidation.write_pending_summaries().await;
@@ -82,5 +84,23 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
         services.notebook.update().await;
         tracing::info!(embedded, "start-up work done");
     });
+    watch_memory(services_for_watch);
     Ok(())
+}
+
+/// How often the work a refusal for memory left waiting is tried again while the refusal stands (ADR 0028). A model
+/// server with no memory refuses at once, so a try is cheap.
+const MEMORY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn watch_memory(services: Arc<Services>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(MEMORY_RETRY);
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if services.memory.refused() {
+                services.backlog.run_in_background();
+            }
+        }
+    });
 }

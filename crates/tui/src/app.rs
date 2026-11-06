@@ -8,20 +8,21 @@ use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
 use crate::api::{
-    AuditPage, Message, ModelList, Receipt, ReplyEvent, ReplyKind, ReplyStats, Role as Author, SendMessages,
-    Session, UserMessage, clock_of,
+    AuditPage, FailureReason, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent,
+    ReplyKind, ReplyStats, Role as Author, SendMessages, Session, UserMessage, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
 use crate::palette::{CARNELIAN, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
 use crate::reply::{self, Draft};
 
-pub const COMMANDS: [&str; 10] = [
+pub const COMMANDS: [&str; 11] = [
     "/help",
     "/new",
     "/onboarding",
     "/sessions",
     "/model",
+    "/retry",
     "/close",
     "/notebook",
     "/audit",
@@ -29,12 +30,13 @@ pub const COMMANDS: [&str; 10] = [
     "/exit",
 ];
 
-const HELP_LINES: [(&str, &str); 9] = [
+const HELP_LINES: [(&str, &str); 10] = [
     ("/help", "this help"),
     ("/new", "open a new Session (also Ctrl+N)"),
     ("/onboarding", "open the Onboarding Session"),
     ("/sessions", "return to another open Session (also Ctrl+O)"),
     ("/model", "switch the model; /model <name> switches directly"),
+    ("/retry", "ask again for the reply that failed"),
     ("/close", "close this Session; the next Message opens a new one"),
     ("/notebook", "read the Notebook"),
     ("/audit", "read the Audit Export"),
@@ -117,6 +119,11 @@ pub enum Event {
     Audit(Result<Vec<AuditPage>, String>),
     Models(Result<ModelList, String>),
     ModelSwitched(Result<ModelList, String>),
+    /// Time to ask whether the model server has memory for the model (ADR 0028).
+    HealthDue,
+    Health(Result<ModelHealth, String>),
+    /// None: nothing was left to answer.
+    Retried(Result<Option<Receipt>, String>),
 }
 
 /// What the UI asks of the backend; the driver runs these and answers with events.
@@ -136,6 +143,11 @@ pub enum Effect {
     Audit,
     ListModels,
     SwitchModel(String),
+    ModelHealth,
+    Retry {
+        session_id: String,
+        answers: Vec<String>,
+    },
     Quit,
 }
 
@@ -201,6 +213,10 @@ pub struct App {
     pub model_picker: Option<ModelPicker>,
     pub page: Option<Page>,
     pub current_model: Option<String>,
+    /// Set while the model server has no memory for the model (ADR 0028).
+    pub memory: Option<ModelHealth>,
+    /// The Session and Messages of the last reply that failed, for /retry.
+    failed: Option<(String, Vec<String>)>,
     pub toast: Option<(String, Instant)>,
     pub backend_error: Option<String>,
     pub stream_live: bool,
@@ -237,6 +253,8 @@ impl App {
             model_picker: None,
             page: None,
             current_model: None,
+            memory: None,
+            failed: None,
             toast: None,
             backend_error: None,
             stream_live: false,
@@ -260,7 +278,17 @@ impl App {
 
     /// The user opens a Session (ADR 0011); the client does the same on start.
     pub fn start(&self) -> Vec<Effect> {
-        vec![Effect::OpenSession { onboarding: false }]
+        vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth]
+    }
+
+    /// The status-bar warning while the model server has no memory for the model (ADR 0028).
+    pub fn memory_label(&self) -> Option<String> {
+        let health = self.memory.as_ref()?;
+        health.shortfall.as_ref()?;
+        Some(match health.waiting {
+            0 => "MEM ✗".to_string(),
+            n => format!("MEM ✗ · {n} waiting"),
+        })
     }
 
     pub fn sidebar_shown(&self) -> bool {
@@ -355,8 +383,24 @@ impl App {
                 self.current_model = list.current.clone();
                 let name = list.current.as_deref().unwrap_or("(none)");
                 self.info(muted(format!("Model: {name}")));
+                fx.push(Effect::ModelHealth);
             }
             Event::ModelSwitched(Err(e)) => self.error(friendly_model_error(&e)),
+            Event::HealthDue => fx.push(Effect::ModelHealth),
+            Event::Health(Ok(health)) => self.memory = health.shortfall.is_some().then_some(health),
+            // The indicator says what the backend said; a backend that does not answer shows as a backend error.
+            Event::Health(Err(_)) => {}
+            Event::Retried(Ok(Some(_))) => self.info(muted("Asking again…")),
+            Event::Retried(Ok(None)) => {
+                if !self.unanswered() {
+                    self.waiting_since = None;
+                }
+                self.info(muted("Nothing left to retry: the reply is in."));
+            }
+            Event::Retried(Err(e)) => {
+                self.waiting_since = None;
+                self.error(format!("Retry failed: {e}"));
+            }
         }
         fx
     }
@@ -449,7 +493,18 @@ impl App {
             ReplyKind::Done => fx.push(Effect::Poll(id)),
             ReplyKind::Failed if failed_ours || self.waiting_since.is_some() => {
                 self.waiting_since = None;
-                self.error("The reply failed before it was stored.".into());
+                self.failed = Some((id, event.answers.clone()));
+                fx.push(Effect::ModelHealth);
+                match (event.failure, &event.shortfall) {
+                    (Some(FailureReason::OutOfMemory), Some(shortfall)) => {
+                        self.error(memory_failure_text(shortfall))
+                    }
+                    (Some(FailureReason::OutOfMemory), None) => self.error(
+                        "Not enough memory to load the model. Close other apps, /retry, or /model to switch."
+                            .into(),
+                    ),
+                    _ => self.error("The reply failed before it was stored. /retry asks again.".into()),
+                }
             }
             // The TUI has no Approval card: the PWA shows the request in full, and the reply streams here once answered.
             ReplyKind::ApprovalNeeded => {
@@ -693,11 +748,22 @@ impl App {
             },
             "/notebook" => fx.push(Effect::Notebook),
             "/audit" => fx.push(Effect::Audit),
+            "/retry" => self.retry(fx),
             "/model" => match text.split_whitespace().nth(1) {
                 Some(name) => fx.push(Effect::SwitchModel(name.to_string())),
                 None => fx.push(Effect::ListModels),
             },
             c => self.info(muted(format!("Unknown command: {c}. Type /help."))),
+        }
+    }
+
+    fn retry(&mut self, fx: &mut Vec<Effect>) {
+        match self.failed.take() {
+            Some((session_id, answers)) if self.session_id().as_deref() == Some(session_id.as_str()) => {
+                self.waiting_since = Some(self.now);
+                fx.push(Effect::Retry { session_id, answers });
+            }
+            _ => self.info(muted("No failed reply in this Session to retry.")),
         }
     }
 
@@ -722,6 +788,23 @@ impl App {
     fn push(&mut self, entry: Entry) {
         self.entries.push(entry);
     }
+}
+
+/// What a reply refused for memory says (ADR 0028): what did not fit, and what to do about it.
+fn memory_failure_text(shortfall: &MemoryShortfall) -> String {
+    let sizes = match (shortfall.model_gb, shortfall.ceiling_gb) {
+        (Some(need), Some(free)) => format!(": needs {need:.1} GB, {free:.1} GB free"),
+        (Some(need), None) => format!(": needs {need:.1} GB"),
+        (None, Some(free)) => format!(": {free:.1} GB free"),
+        (None, None) => String::new(),
+    };
+    let switch = match (shortfall.fits.first(), shortfall.size_unknown.first()) {
+        (Some(fits), _) => format!(", or /model {fits}"),
+        (None, Some(maybe)) => format!(", or /model {maybe} (size unknown)"),
+        (None, None) => String::new(),
+    };
+    let then = if switch.is_empty() { " or /retry" } else { ", /retry" };
+    format!("Not enough memory for {}{sizes}. Close other apps{then}{switch}.", shortfall.model)
 }
 
 fn friendly_model_error(err: &str) -> String {
@@ -863,6 +946,7 @@ mod tests {
                 window: 16000,
                 tokens_per_second: 20.0,
             },
+            ..Default::default()
         })
     }
 
@@ -878,8 +962,8 @@ mod tests {
     }
 
     #[test]
-    fn the_client_opens_a_session_on_start() {
-        assert_eq!(app().start(), vec![Effect::OpenSession { onboarding: false }]);
+    fn the_client_opens_a_session_and_asks_after_the_model_on_start() {
+        assert_eq!(app().start(), vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth]);
     }
 
     #[test]
@@ -976,7 +1060,7 @@ mod tests {
         app.handle(reply(ReplyKind::Delta, "s-1", &ids, "half"));
         app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
         assert!(app.draft.is_none());
-        assert_eq!(last_text(&app), "The reply failed before it was stored.");
+        assert_eq!(last_text(&app), "The reply failed before it was stored. /retry asks again.");
         assert_eq!(app.status().0, Status::Idle);
     }
 
@@ -1226,5 +1310,103 @@ mod tests {
 
         app.handle(Event::ModelSwitched(Err("the backend failed the request (HTTP 503)".into())));
         assert_eq!(last_text(&app), "The model server did not answer.");
+    }
+
+    fn memory_failure(session: &str, answers: &[String], shortfall: MemoryShortfall) -> Event {
+        let Event::Reply(event) = reply(ReplyKind::Failed, session, answers, "") else { unreachable!() };
+        Event::Reply(ReplyEvent {
+            failure: Some(FailureReason::OutOfMemory),
+            shortfall: Some(shortfall),
+            ..event
+        })
+    }
+
+    fn shortfall(fits: &[&str], unknown: &[&str]) -> MemoryShortfall {
+        MemoryShortfall {
+            model: "gemma".into(),
+            model_gb: Some(15.0),
+            ceiling_gb: Some(14.64),
+            fits: fits.iter().map(|s| s.to_string()).collect(),
+            size_unknown: unknown.iter().map(|s| s.to_string()).collect(),
+            at: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_reply_refused_for_memory_says_what_did_not_fit_and_what_to_do() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let ids = vec![sent_id(&type_line(&mut app, "hello"))];
+        let fx = app.handle(memory_failure("s-1", &ids, shortfall(&["small"], &["other"])));
+        assert_eq!(
+            last_text(&app),
+            "Not enough memory for gemma: needs 15.0 GB, 14.6 GB free. Close other apps, /retry, or /model small."
+        );
+        assert!(fx.contains(&Effect::ModelHealth));
+    }
+
+    #[test]
+    fn the_memory_message_falls_back_to_a_model_of_unknown_size_and_leaves_out_absent_numbers() {
+        let unknown = MemoryShortfall { model_gb: None, ceiling_gb: None, ..shortfall(&[], &["qwen"]) };
+        assert_eq!(
+            memory_failure_text(&unknown),
+            "Not enough memory for gemma. Close other apps, /retry, or /model qwen (size unknown)."
+        );
+        let nothing = MemoryShortfall { ceiling_gb: None, ..shortfall(&[], &[]) };
+        assert_eq!(
+            memory_failure_text(&nothing),
+            "Not enough memory for gemma: needs 15.0 GB. Close other apps or /retry."
+        );
+    }
+
+    #[test]
+    fn retry_asks_again_for_the_failed_messages_once() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let ids = vec![sent_id(&type_line(&mut app, "hello"))];
+        app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
+        assert_eq!(
+            type_line(&mut app, "/retry"),
+            vec![Effect::Retry { session_id: "s-1".into(), answers: ids.clone() }]
+        );
+        assert_eq!(app.status().0, Status::Working);
+        assert!(type_line(&mut app, "/retry").is_empty());
+        assert_eq!(last_text(&app), "No failed reply in this Session to retry.");
+    }
+
+    #[test]
+    fn retry_with_nothing_left_stops_waiting() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let ids = vec![sent_id(&type_line(&mut app, "hello"))];
+        app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
+        type_line(&mut app, "/retry");
+        app.handle(reply(ReplyKind::Done, "s-1", &ids, "Hi"));
+        app.handle(Event::Polled(Ok(session(
+            "s-1",
+            vec![Message {
+                role: Author::Assistant,
+                message_id: "r".into(),
+                authored_at: "2026-10-25T09:02:00Z".into(),
+                text: "Hi".into(),
+                answers: ids.clone(),
+                recalled: vec![],
+            }],
+        ))));
+        app.handle(Event::Retried(Ok(None)));
+        assert_eq!(app.status().0, Status::Idle);
+    }
+
+    #[test]
+    fn the_memory_indicator_follows_model_health() {
+        let mut app = app();
+        assert_eq!(app.memory_label(), None);
+        app.handle(Event::Health(Ok(ModelHealth { shortfall: Some(shortfall(&[], &[])), waiting: 2 })));
+        assert_eq!(app.memory_label().as_deref(), Some("MEM ✗ · 2 waiting"));
+        app.handle(Event::Health(Ok(ModelHealth { shortfall: Some(shortfall(&[], &[])), waiting: 0 })));
+        assert_eq!(app.memory_label().as_deref(), Some("MEM ✗"));
+        app.handle(Event::Health(Ok(ModelHealth { shortfall: None, waiting: 0 })));
+        assert_eq!(app.memory_label(), None);
+        assert_eq!(app.handle(Event::HealthDue), vec![Effect::ModelHealth]);
     }
 }
