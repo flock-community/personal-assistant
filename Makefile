@@ -33,7 +33,7 @@ EMBED_FILE    :=
 # The backend names both models in each request; oMLX serves every model in MODEL_DIR on one port.
 BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
               PA_EMBEDDING_URL=http://127.0.0.1:$(MODEL_PORT) PA_EMBEDDING_MODEL=$(EMBED_MODEL)
-else ifeq ($(UNAME_S)/$(UNAME_M),Linux/x86_64)
+else ifeq ($(UNAME_S),Linux)
 ENGINE      := llama-cpp
 SERVE_PREREQ = $(LLAMA_SERVER)
 MODEL_API_KEY_VAR := LLAMA_API_KEY
@@ -67,6 +67,8 @@ LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
 LLAMA_SERVER  := $(LLAMA_CPP_DIR)/build/bin/llama-server
 # 89 is Ada, the RTX 4070.
 CUDA_ARCH     ?= 89
+# Arch puts nvcc in /opt/cuda, NVIDIA's packages in /usr/local/cuda. Without nvcc llama-server is built for the CPU.
+NVCC          ?= $(firstword $(wildcard /opt/cuda/bin/nvcc /usr/local/cuda/bin/nvcc) $(shell command -v nvcc 2>/dev/null))
 
 EMBED_PORT    ?= 8001
 
@@ -85,7 +87,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-dev desktop-client desktop-update tauri-cli
 
 help: ## Show this help
@@ -102,7 +104,7 @@ setup: deps ## Install the model server (oMLX or llama.cpp)
 
 check-platform:
 	@[ -n "$(ENGINE)" ] || { \
-	  echo "This setup supports Darwin/arm64 (oMLX) and Linux/x86_64 (llama.cpp), not $(UNAME_S)/$(UNAME_M)."; \
+	  echo "This setup supports Darwin/arm64 (oMLX) and Linux (llama.cpp), not $(UNAME_S)/$(UNAME_M)."; \
 	  exit 1; \
 	}
 
@@ -123,12 +125,14 @@ deps-llama-cpp:
 	pipx ensurepath
 	@$(MAKE) --no-print-directory $(LLAMA_SERVER)
 
-# Built from a pinned release tag: CUDA for this GPU only, llama-server only.
+llama-server: $(LLAMA_SERVER) ## Build llama-server only, with the packages already installed (install.sh does this off Arch)
+
+# Built from a pinned release tag: CUDA for this GPU only when nvcc is present, llama-server only.
 $(LLAMA_SERVER):
-	@echo "==> llama.cpp $(LLAMA_CPP_TAG) with CUDA (arch $(CUDA_ARCH))"
+	@echo "==> llama.cpp $(LLAMA_CPP_TAG) $(if $(NVCC),with CUDA (arch $(CUDA_ARCH)),for the CPU: no nvcc found)"
 	@[ -d "$(LLAMA_CPP_DIR)" ] || git clone --depth 1 --branch $(LLAMA_CPP_TAG) https://github.com/ggml-org/llama.cpp $(LLAMA_CPP_DIR)
 	cmake -S $(LLAMA_CPP_DIR) -B $(LLAMA_CPP_DIR)/build -DCMAKE_BUILD_TYPE=Release \
-		-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH) -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc
+		$(if $(NVCC),-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH) -DCMAKE_CUDA_COMPILER=$(NVCC),-DGGML_CUDA=OFF)
 	cmake --build $(LLAMA_CPP_DIR)/build --target llama-server -j
 
 check-grammar: ## Check oMLX still has the grammar extra (ADR 0005)
@@ -154,6 +158,9 @@ embed-model: ## Download the embedding model (ADR 0017)
 	  hf download "$(EMBED_REPO)" $(EMBED_FILE) --local-dir "$(MODEL_DIR)/$(EMBED_MODEL)"; \
 	  touch "$(MODEL_DIR)/$(EMBED_MODEL)/.download-complete"; \
 	fi
+
+download: choose embed-model ## Download the chosen model and the embedding model without serving
+	@$(MAKE) --no-print-directory fetch MODEL="$$(cat $(CHOICE_FILE))"
 
 serve: choose embed-model $(SERVE_PREREQ) ## Serve the model on :8000 and the embedding model (asks what to fetch first time)
 	@$(MAKE) --no-print-directory run MODEL="$$(cat $(CHOICE_FILE))"
@@ -181,7 +188,7 @@ ifdef MODEL
 
 MODEL_PATH := $(MODEL_DIR)/$(MODEL)
 
-run:
+fetch:
 	@present=$$($(PRESENT_NAMES)); \
 	if [ -f "$(MODEL_PATH)/.download-complete" ]; then \
 	  echo "==> $(MODEL) is on disk"; \
@@ -207,6 +214,8 @@ run:
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	fi
+
+run: fetch
 ifeq ($(ENGINE),omlx)
 	@echo "==> omlx serve  model-dir=$(MODEL_DIR)  port=$(MODEL_PORT)"
 	@echo "    every model in that directory is served; the client names one per request"
@@ -233,8 +242,8 @@ endif
 
 else
 
-run:
-	@echo "make run needs MODEL=<name> -- use 'make serve' instead."; exit 1
+run fetch:
+	@echo "make $@ needs MODEL=<name> -- use 'make serve' or 'make download' instead."; exit 1
 
 endif
 
