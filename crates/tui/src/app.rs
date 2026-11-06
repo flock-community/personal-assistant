@@ -8,8 +8,8 @@ use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
 use crate::api::{
-    AuditPage, Calendar, CalendarEvent, Message, ModelList, Receipt, ReplyEvent, ReplyKind, ReplyStats, Role as Author, SendMessages,
-    Session, UserMessage, clock_of,
+    AuditPage, Calendar, CalendarEvent, Message, ModelList, Receipt, ReplyEvent, ReplyKind, ReplyStats,
+    Role as Author, SendMessages, Session, UserMessage, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;

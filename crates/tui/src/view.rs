@@ -8,8 +8,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::api::clock_of;
 use crate::app::{
-    AGENDA_ROWS, AGENDA_TITLE, App, Body, COMMANDS, Entry, ModelPicker, Page, Picker, SIDEBAR_WIDTH, Status, ellipsize, role_color,
-    agenda_notice, agenda_start, session_list,
+    AGENDA_ROWS, AGENDA_TITLE, App, Body, COMMANDS, Entry, ModelPicker, Page, Picker, SIDEBAR_WIDTH, Status,
+    agenda_notice, agenda_start, ellipsize, role_color, session_list,
 };
 use crate::palette::{
     BAR, BORDER, CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, INK, MUTED, NIGHT, PAPYRUS, RULE, SURFACE,
