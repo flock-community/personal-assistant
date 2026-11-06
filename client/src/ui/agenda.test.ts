@@ -7,9 +7,9 @@ describe("agenda rows", () => {
     expect(agendaStart({ title: "Day off", start: "2026-10-29T00:00:00+01:00", allDay: true })).toBe("10-29 all day");
   });
 
-  it("cuts a long title to sixteen characters", () => {
+  it("cuts a long title to fifteen characters", () => {
     expect(agendaTitle("Dentist")).toBe("Dentist");
-    expect(agendaTitle("Quarterly planning review")).toBe("Quarterly plann…");
+    expect(agendaTitle("Quarterly planning review")).toBe("Quarterly plan…");
   });
 
   it("says why there are no rows", () => {

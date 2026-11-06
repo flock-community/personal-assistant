@@ -8,8 +8,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::api::clock_of;
 use crate::app::{
-    App, Body, COMMANDS, Entry, ModelPicker, Page, Picker, SIDEBAR_WIDTH, Status, ellipsize, role_color,
-    session_list,
+    AGENDA_ROWS, AGENDA_TITLE, App, Body, COMMANDS, Entry, ModelPicker, Page, Picker, SIDEBAR_WIDTH, Status, ellipsize, role_color,
+    agenda_notice, agenda_start, session_list,
 };
 use crate::palette::{
     BAR, BORDER, CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, INK, MUTED, NIGHT, PAPYRUS, RULE, SURFACE,
@@ -184,6 +184,20 @@ fn sidebar_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             Span::styled(if here { "● " } else { "○ " }, fg(if here { GOLD } else { FAINT })),
             Span::styled(ellipsize(&label, room.saturating_sub(2)), fg(if here { PAPYRUS } else { MUTED })),
         ]));
+    }
+
+    out.push(Line::raw(""));
+    out.push(side_title("AGENDA", width));
+    match agenda_notice(app.calendar.as_ref()) {
+        Some(notice) => out.push(Line::styled(notice, fg(FAINT))),
+        None => {
+            for event in app.calendar.iter().flat_map(|c| c.events.iter().flatten()).take(AGENDA_ROWS) {
+                out.push(Line::from(vec![
+                    Span::styled(format!("{} ", agenda_start(event)), fg(MUTED)),
+                    Span::styled(ellipsize(&event.title, AGENDA_TITLE), fg(FAIENCE)),
+                ]));
+            }
+        }
     }
 
     out.push(Line::raw(""));
@@ -369,7 +383,7 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
     use super::*;
-    use crate::api::{ReplyEvent, ReplyKind, ReplyStats, Session};
+    use crate::api::{Calendar, CalendarEvent, ReplyEvent, ReplyKind, ReplyStats, Session};
     use crate::app::Event;
 
     fn app(width: u16) -> App {
@@ -433,6 +447,14 @@ mod tests {
         app.handle(Event::Shown(Ok(Session { thread: Some("Work".into()), ..session("Pay rise") })));
         app.handle(Event::Sessions(Ok(vec![session("Pay rise")])));
         app.handle(Event::StreamUp);
+        app.handle(Event::Calendar(Ok(Calendar {
+            configured: true,
+            events: Some(vec![CalendarEvent {
+                title: "Quarterly planning review".into(),
+                start: "2026-10-26T09:30:00+01:00".into(),
+                all_day: false,
+            }]),
+        })));
         app.handle(Event::Reply(ReplyEvent {
             kind: ReplyKind::Delta,
             session_id: "s-1".into(),
@@ -454,6 +476,8 @@ mod tests {
             "context  34% ▰▰▰▱▱▱▱▱",
             "speed    23 tok/s",
             "● Pay rise",
+            "AGENDA ───",
+            "10-26 09:30   Quarterly plan…",
             "http://127.0.0.1:8080",
             "assistant · 09:30",
             "Why",

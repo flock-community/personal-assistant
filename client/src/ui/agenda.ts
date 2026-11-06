@@ -4,7 +4,7 @@
 import type { CalendarEvent, CalendarListing } from "../capture/port";
 
 export const AGENDA_ROWS = 6;
-const TITLE_CHARS = 16;
+const TITLE_CHARS = 15;
 
 export function agendaStart(event: CalendarEvent): string {
   const time = event.allDay ? "all day" : event.start.slice(11, 16);
