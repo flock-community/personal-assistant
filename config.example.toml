@@ -16,9 +16,10 @@ port = 8080
 trusted_origins = ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net"]
 
 [database]
-# Relative to the directory the backend runs in: the repository root under `make backend`. A database from before the
-# workspace moved to the root is rust/personal-assistant.db; move it up, or point PA_DB_PATH at it.
-path = "personal-assistant.db"
+# Relative to the directory the backend runs in: the repository root under `make backend`. dev.db is for development
+# only: the assistant you use day to day runs in Docker (./install.sh), its database encrypted in a volume, so nothing
+# personal sits in the checkout where a coding agent reads. ./install.sh encrypts an older personal-assistant.db into it.
+path = "dev.db"
 # Encrypts the file (SQLCipher) with a passphrase typed on the unlock page each time the backend starts. There is no
 # way to recover a lost passphrase. A database created without it stays unencrypted and is refused when this is on.
 encrypted = false

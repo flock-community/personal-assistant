@@ -67,7 +67,21 @@ On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pac
 
 The default Linux model is Gemma 4 26B-A4B, a mixture-of-experts model. Its attention and shared tensors go on the GPU. Its expert tensors go on the CPU, so it fits in 12 GB of VRAM. Tune the server with `LLAMA_N_CPU_MOE`, `LLAMA_CTX`, `LLAMA_KV_TYPE`, `LLAMA_THREADS` and `CUDA_ARCH`. The defaults suit an RTX 4070 and a Ryzen 7 7800X3D.
 
-## ▶️ Running the assistant
+## 🔐 Installing the assistant you use
+
+The assistant you talk to every day runs in Docker, with its database encrypted by a passphrase and kept in a Docker volume outside the checkout ([ADR-0028](docs/adr/0028-the-personal-database-is-encrypted-with-sqlcipher-outside-the-checkout.md)). A coding agent that works in the repository then sees only development data. After `make serve`:
+
+```
+git clone git@github.com:flock-community/personal-assistant.git && cd personal-assistant && ./install.sh
+```
+
+`install.sh` needs Docker with the compose plugin (2.24 or newer on Linux). It writes `.env` from the machine (engine, the model in `.model`, time zone, city), builds the image and starts it on `127.0.0.1:8080`. Open that address and choose a passphrase of at least 12 characters. Nothing can recover a lost passphrase. Run `./install.sh` again after a `git pull` to rebuild; the data stays in the volume.
+
+- **Lock.** The Lock button in the page header stops the backend, and the container restarts into the unlock page. The backend also locks itself after 15 minutes without a request (`PA_IDLE_LOCK_MINUTES` in `.env`, 0 never).
+- **An existing database.** A `personal-assistant.db` at the repository root, from `make backend` before it moved to `dev.db`, holds your real data unencrypted. `install.sh` offers to encrypt it into the volume when the volume has no database yet, and then to delete the plain file. By hand: `docker compose run --rm -v "$PWD/personal-assistant.db:/import/personal-assistant.db:ro" assistant import /import/personal-assistant.db`.
+- **Not in the container yet.** The Notebook folder, the calendar and the Gmail Connector. The packaged app serves the server-rendered pages; the React client has no unlock flow.
+
+## ▶️ Running the assistant for development
 
 The backend needs Rust 1.99 or newer (`rust-toolchain.toml` asks rustup for the stable channel) and a C compiler (SQLite and sqlite-vec are compiled in). The quickest way to run everything is one command after `make setup`:
 
@@ -82,11 +96,11 @@ make backend                  # backend on :8080, talks to oMLX (Mac) or llama-s
 cd client && npm run dev      # client on :5173, proxies /messages, /sessions, /approvals, /disclosures, /audit, /notebook and /models to :8080
 ```
 
-`make backend` picks the engine from the platform, as `make serve` does, and on the Mac names the model in `.model`. It builds the Gmail Connector next to the backend and starts the backend from the repository root. The database is `personal-assistant.db` at the repository root (git-ignored). A checkout from before the workspace moved to the root keeps it in `rust/personal-assistant.db`: move it up, or set `PA_DB_PATH=rust/personal-assistant.db`. A database the Kotlin backend wrote (`server/build/personal-assistant.sqlite` in older checkouts) opens as is in the same way.
+`make backend` picks the engine from the platform, as `make serve` does, and on the Mac names the model in `.model`. It builds the Gmail Connector next to the backend and starts the backend from the repository root. The database is `dev.db` at the repository root (git-ignored), for development data only: keep your own conversations in the installed assistant above. `PA_DB_PATH` points the backend at another file.
 
 ### ⚙️ Configuration
 
-Every setting has a default. To change one, copy `config.example.toml` to `config.toml` at the repository root (not committed), or set the matching environment variable: `PA_PORT`, `PA_DB_PATH`, `PA_ENGINE`, `PA_MODEL_URL`, `PA_MODEL`, `PA_EMBEDDING_URL`, `PA_EMBEDDING_MODEL`, `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`. Secrets come from the environment only: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` and the three `GMAIL_*` values. `make backend` and `make dev` load `.env` from the repository root first, so that is the place for them.
+Every setting has a default. To change one, copy `config.example.toml` to `config.toml` at the repository root (not committed), or set the matching environment variable: `PA_PORT`, `PA_DB_PATH`, `PA_DB_ENCRYPTED`, `PA_IDLE_LOCK_MINUTES`, `PA_PLACE_LOCATION`, `PA_PLACE_ZONE`, `PA_ENGINE`, `PA_MODEL_URL`, `PA_MODEL`, `PA_EMBEDDING_URL`, `PA_EMBEDDING_MODEL`, `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`. Secrets come from the environment only: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` and the three `GMAIL_*` values. `make backend` and `make dev` load `.env` from the repository root first, so that is the place for them.
 
 ### 📅 Calendar
 

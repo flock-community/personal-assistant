@@ -182,7 +182,7 @@ impl Default for ServerConfig {
 
 impl Default for DatabaseConfig {
     fn default() -> Self {
-        Self { path: PathBuf::from("personal-assistant.db"), encrypted: false, idle_lock_minutes: 15 }
+        Self { path: PathBuf::from("dev.db"), encrypted: false, idle_lock_minutes: 15 }
     }
 }
 

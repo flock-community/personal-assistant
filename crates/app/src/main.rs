@@ -14,6 +14,12 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let environment: Arc<dyn Environment + Send + Sync> = Arc::new(ProcessEnvironment);
     let config = Config::load(&*environment)?;
+    if let Some(command) = std::env::args().nth(1) {
+        return match (command.as_str(), std::env::args().nth(2)) {
+            ("import", Some(plain)) => pa_app::vault::import(&config, std::path::Path::new(&plain)),
+            _ => anyhow::bail!("usage: personal-assistant [import <plain database>]"),
+        };
+    }
     // An encrypted database is opened by the passphrase typed on the unlock page, which serves until then.
     let app = if config.database.encrypted {
         pa_app::vault::unlock(&config, environment.clone()).await?

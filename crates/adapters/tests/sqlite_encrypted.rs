@@ -85,3 +85,44 @@ fn a_passphrase_with_quotes_works() {
 
     SqliteStore::open_encrypted(&path, passphrase).unwrap();
 }
+
+#[test]
+fn an_imported_plain_database_keeps_its_facts_and_its_recall_and_the_plain_file_stays() {
+    let dir = TempDir::new().unwrap();
+    let plain = dir.path().join("plain.db");
+    {
+        let store = SqliteStore::open(&plain).unwrap();
+        store.save(&fact("The user has not told their manager about the offer")).unwrap();
+    }
+    let before = std::fs::read(&plain).unwrap();
+    let encrypted = dir.path().join("assistant.db");
+
+    SqliteStore::import_plain(&plain, &encrypted, PASSPHRASE).unwrap();
+
+    assert_eq!(std::fs::read(&plain).unwrap(), before);
+    let bytes = std::fs::read(&encrypted).unwrap();
+    assert!(!contains(&bytes, b"manager"));
+    let store = SqliteStore::open_encrypted(&encrypted, PASSPHRASE).unwrap();
+    assert_eq!(store.search_by_keyword("manager offer", 5, 0.0).unwrap().len(), 1);
+    assert_eq!(store.search_by_embedding(&[0.1, -0.2, 0.3], 5, 1.0).unwrap().len(), 1);
+    store.save(&fact("The user starts at the new job in March")).unwrap();
+    assert_eq!(store.search_by_keyword("March job", 5, 0.0).unwrap().len(), 1);
+}
+
+#[test]
+fn an_import_does_not_overwrite_and_takes_only_a_plain_database() {
+    let dir = TempDir::new().unwrap();
+    let plain = dir.path().join("plain.db");
+    SqliteStore::open(&plain).unwrap();
+    let encrypted = dir.path().join("assistant.db");
+    SqliteStore::open_encrypted(&encrypted, PASSPHRASE).unwrap();
+    let before = std::fs::read(&encrypted).unwrap();
+
+    assert!(SqliteStore::import_plain(&plain, &encrypted, PASSPHRASE).is_err());
+    assert_eq!(std::fs::read(&encrypted).unwrap(), before);
+
+    let target = dir.path().join("other.db");
+    assert!(SqliteStore::import_plain(&encrypted, &target, PASSPHRASE).is_err());
+    assert!(SqliteStore::import_plain(&dir.path().join("missing.db"), &target, PASSPHRASE).is_err());
+    assert!(!target.exists());
+}

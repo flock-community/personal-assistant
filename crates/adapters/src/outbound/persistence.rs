@@ -72,6 +72,45 @@ impl SqliteStore {
         }
     }
 
+    /// Writes an encrypted copy of the plain database at `plain` to a new file at `encrypted`, keyed with the
+    /// passphrase, and leaves `plain` as it was. The copy is migrated, so it opens with [`Self::open_encrypted`].
+    pub fn import_plain(plain: &Path, encrypted: &Path, passphrase: &str) -> Result<(), StoreError> {
+        if encrypted.exists() {
+            return Err(StoreError(format!("{} exists already", encrypted.display())));
+        }
+        let mut head = [0u8; 16];
+        let is_plain = std::fs::File::open(plain)
+            .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
+            .is_ok_and(|()| head == *PLAIN_HEADER);
+        if !is_plain {
+            return Err(StoreError(format!("{} is not a plain SQLite database", plain.display())));
+        }
+        register_sqlite_vec();
+        // Not read-only: that would also make the attached copy read-only. Nothing here writes to `plain`.
+        let connection = Connection::open(plain).map_err(failed("open the plain database"))?;
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(failed("read the version"))?;
+        connection
+            .execute(
+                "ATTACH DATABASE ?1 AS encrypted KEY ?2",
+                rusqlite::params![encrypted.to_string_lossy(), passphrase],
+            )
+            .map_err(failed("create the encrypted database"))?;
+        let exported = connection
+            .query_row("SELECT sqlcipher_export('encrypted')", [], |_| Ok(()))
+            .and_then(|()| connection.execute_batch(&format!("PRAGMA encrypted.user_version = {version};")))
+            .and_then(|()| connection.execute_batch("DETACH DATABASE encrypted"));
+        if let Err(e) = exported {
+            drop(connection);
+            let _ = std::fs::remove_file(encrypted);
+            return Err(failed("copy into the encrypted database")(e));
+        }
+        drop(connection);
+        Self::open_encrypted(encrypted, passphrase).map_err(|e| StoreError(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn open_in_memory() -> Result<Self, StoreError> {
         register_sqlite_vec();
         Self::configure(Connection::open_in_memory().map_err(failed("open the database"))?)

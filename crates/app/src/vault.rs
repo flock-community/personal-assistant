@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use pa_adapters::inbound::origin::TrustedOrigins;
-use pa_adapters::outbound::persistence::OpenError;
+use pa_adapters::outbound::persistence::{OpenError, SqliteStore};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use tokio::sync::Notify;
@@ -45,6 +45,28 @@ pub async fn unlock(config: &Config, environment: Arc<dyn Environment + Send + S
         .lock()
         .take()
         .ok_or_else(|| anyhow::anyhow!("the unlock page stopped without opening the database"))
+}
+
+/// `personal-assistant import <plain database>`: encrypts a copy of a plain database into `database.path` with a
+/// passphrase typed twice on the terminal, so the unlock page opens it. Leaves the plain file; the user deletes it.
+pub fn import(config: &Config, plain: &std::path::Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        config.database.encrypted,
+        "import writes an encrypted database: set PA_DB_ENCRYPTED=true"
+    );
+    let target = &config.database.path;
+    anyhow::ensure!(
+        !target.exists(),
+        "{} exists already; import only creates a new database",
+        target.display()
+    );
+    let passphrase = rpassword::prompt_password("Choose a passphrase (nothing can recover it): ")?;
+    anyhow::ensure!(passphrase.chars().count() >= MIN_PASSPHRASE, "use at least {MIN_PASSPHRASE} characters");
+    anyhow::ensure!(rpassword::prompt_password("Again: ")? == passphrase, "the two passphrases differ");
+    SqliteStore::import_plain(plain, target, &passphrase)?;
+    println!("Encrypted {} into {}.", plain.display(), target.display());
+    println!("Delete {} once the assistant opens with this passphrase.", plain.display());
+    Ok(())
 }
 
 struct Gate {

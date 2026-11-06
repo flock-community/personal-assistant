@@ -259,10 +259,9 @@ dev: choose client/node_modules ## Run the model server, the backend (:8080) and
 # The Rust backend (the Cargo workspace in crates/), against the model server `make serve` runs: the engine and model
 # follow the platform and the stored choice. Loads .env, and turns the Gmail Connector on when it holds
 # GMAIL_REFRESH_TOKEN (ADR 0022). Reads config.toml at the repository root when present (see config.example.toml) and
-# the PA_* overrides. The database is personal-assistant.db at the repository root unless PA_DB_PATH says otherwise; a
-# database from before the workspace moved to the root is rust/personal-assistant.db, so move it up or set
-# PA_DB_PATH=rust/personal-assistant.db. The Gmail Connector is built first, so the backend finds it next to its own
-# binary.
+# the PA_* overrides. The database is dev.db at the repository root unless PA_DB_PATH says otherwise: development data
+# only. The assistant you use runs in Docker (./install.sh) with its database encrypted. The Gmail Connector is built
+# first, so the backend finds it next to its own binary.
 backend: ## Run the backend on :8080 against the model server
 	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
 	set -a; [ -f .env ] && . ./.env; set +a; \
