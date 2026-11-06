@@ -23,12 +23,22 @@ pub struct Config {
     pub connectors: ConnectorsConfig,
 }
 
-/// The folder, such as an Obsidian vault, the model keeps the Notebook's pages in (ADR 0025). It writes and deletes
-/// only the pages it wrote, and reads the user's edits to them back. Blank turns the Notebook off.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+/// The folder the model keeps the Notebook's pages in (ADR 0025). On macOS and Linux the default is
+/// `~/vaults/assistant`; set `path = ""` or `NOTEBOOK_PATH=` empty to turn the Notebook off.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct NotebookConfig {
     pub path: String,
+}
+
+impl Default for NotebookConfig {
+    fn default() -> Self {
+        #[cfg(unix)]
+        let path = "~/vaults/assistant".into();
+        #[cfg(not(unix))]
+        let path = String::new();
+        Self { path }
+    }
 }
 
 /// The user's calendar (ADR 0023). Its secret address is a credential, so it comes from `CALENDAR_ICS_URL` only and is
@@ -349,6 +359,7 @@ impl Config {
             (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
                 Some(PathBuf::from(home).join(rest.trim_start_matches('/')))
             }
+            (Some(_), None) => None,
             _ => Some(PathBuf::from(path)),
         }
     }
