@@ -8,14 +8,15 @@ import {GetSession} from "./endpoint/GetSession"
 import {CloseSession} from "./endpoint/CloseSession"
 import {GetNotebook} from "./endpoint/GetNotebook"
 import {GetAudit} from "./endpoint/GetAudit"
+import {ListModels} from "./endpoint/ListModels"
+import {SwitchModel} from "./endpoint/SwitchModel"
+import {GetCalendar} from "./endpoint/GetCalendar"
 import {AnswerApproval} from "./endpoint/AnswerApproval"
 import {ListPendingApprovals} from "./endpoint/ListPendingApprovals"
 import {ListStandingApprovals} from "./endpoint/ListStandingApprovals"
 import {RevokeStandingApproval} from "./endpoint/RevokeStandingApproval"
 import {ListDisclosures} from "./endpoint/ListDisclosures"
 import {EraseDisclosure} from "./endpoint/EraseDisclosure"
-import {ListModels} from "./endpoint/ListModels"
-import {SwitchModel} from "./endpoint/SwitchModel"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -35,11 +36,13 @@ import {type Session} from "./model/Session"
 import {type SessionSummary} from "./model/SessionSummary"
 import {type Notebook} from "./model/Notebook"
 import {type AuditExport} from "./model/AuditExport"
+import {type ModelList} from "./model/ModelList"
+import {type ModelChoice} from "./model/ModelChoice"
+import {type CalendarEvent} from "./model/CalendarEvent"
+import {type Calendar} from "./model/Calendar"
 import {type ApprovalId} from "./model/ApprovalId"
 import {type ToolKind} from "./model/ToolKind"
 import {type ApprovalChoice} from "./model/ApprovalChoice"
-import {type ModelList} from "./model/ModelList"
-import {type ModelChoice} from "./model/ModelChoice"
 import {type ReplyEventKind} from "./model/ReplyEventKind"
 import {type ReplyStats} from "./model/ReplyStats"
 import {type ApprovalRequest} from "./model/ApprovalRequest"
@@ -95,6 +98,24 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return GetAudit.client(serialization).from(rawResponse)
   },
+  ListModels: async () => {
+    const req = ListModels.request()
+    const rawRequest = ListModels.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListModels.client(serialization).from(rawResponse)
+  },
+  SwitchModel: async (params: {"body": ModelChoice}) => {
+    const req = SwitchModel.request(params)
+    const rawRequest = SwitchModel.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SwitchModel.client(serialization).from(rawResponse)
+  },
+  GetCalendar: async () => {
+    const req = GetCalendar.request()
+    const rawRequest = GetCalendar.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetCalendar.client(serialization).from(rawResponse)
+  },
   AnswerApproval: async (params: {"id": ApprovalId, "body": ApprovalAnswer}) => {
     const req = AnswerApproval.request(params)
     const rawRequest = AnswerApproval.client(serialization).to(req)
@@ -130,17 +151,5 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = EraseDisclosure.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return EraseDisclosure.client(serialization).from(rawResponse)
-  },
-  ListModels: async () => {
-    const req = ListModels.request()
-    const rawRequest = ListModels.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return ListModels.client(serialization).from(rawResponse)
-  },
-  SwitchModel: async (params: {"body": ModelChoice}) => {
-    const req = SwitchModel.request(params)
-    const rawRequest = SwitchModel.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return SwitchModel.client(serialization).from(rawResponse)
   },
 })
