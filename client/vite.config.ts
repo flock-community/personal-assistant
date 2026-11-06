@@ -9,7 +9,7 @@ import { fakeBackend } from "./dev/fake-backend.ts";
 // FAKE_BACKEND=1 swaps the backend for the in-process fake (e2e/ uses it to put the backend to sleep).
 const fake = process.env.FAKE_BACKEND === "1";
 // 127.0.0.1: the backend listens on IPv4 loopback only, and `localhost` may resolve to ::1 first.
-const backend = process.env.BACKEND_URL ?? "http://127.0.0.1:8080";
+const backend = process.env.BACKEND_URL ?? "http://127.0.0.1:8090";
 // ws: the reply stream is a WebSocket at /sessions/{id}/stream (docs/spec/streaming.md).
 const proxy = fake
   ? undefined

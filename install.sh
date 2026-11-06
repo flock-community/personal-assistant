@@ -13,7 +13,7 @@ main() {
   docker info >/dev/null 2>&1 || die "Docker is installed, but not running."
 
   cd "$(dirname "$0")"
-  [ -f .env ] || write_env
+  complete_env
 
   docker compose build
   import_plain_database
@@ -53,23 +53,40 @@ die() {
   exit 1
 }
 
-# The settings this machine needs, written once. Edit .env afterwards and run 'docker compose up -d'.
-write_env() {
-  {
-    if [ "$(uname -s)" = Linux ]; then
-      echo "PA_ENGINE=llama-cpp"
-      echo "COMPOSE_FILE=compose.yaml:compose.linux.yaml"
-    else
-      echo "PA_ENGINE=omlx"
-      model=$(chosen_model)
-      if [ -n "$model" ]; then echo "PA_MODEL=$model"; else echo "# PA_MODEL=  <- the chat model 'make serve' serves"; fi
-      echo "PA_EMBEDDING_MODEL=Qwen3-Embedding-0.6B-8bit"
+# The settings this machine needs. A key already in .env, such as one written for `make backend`, is kept; a missing one
+# is added. Edit .env afterwards and run 'docker compose up -d'.
+complete_env() {
+  touch .env
+  [ -z "$(tail -c 1 .env)" ] || echo >>.env
+  if [ "$(uname -s)" = Linux ]; then
+    add_env PA_ENGINE llama-cpp
+    add_env COMPOSE_FILE compose.yaml:compose.linux.yaml
+  else
+    add_env PA_ENGINE omlx
+    model=$(chosen_model)
+    if [ -n "$model" ]; then
+      add_env PA_MODEL "$model"
+    elif ! mentions PA_MODEL; then
+      echo "# PA_MODEL=  <- the chat model 'make serve' serves" >>.env
     fi
-    zone=$(timezone)
-    [ -n "$zone" ] && echo "PA_PLACE_ZONE=$zone"
+    add_env PA_EMBEDDING_MODEL Qwen3-Embedding-0.6B-8bit
+  fi
+  zone=$(timezone)
+  [ -z "$zone" ] || add_env PA_PLACE_ZONE "$zone"
+  if ! mentions PA_PLACE_LOCATION; then
     location=$(ask "Where are you based, as a city? (the assistant is told this) ")
-    if [ -n "$location" ]; then echo "PA_PLACE_LOCATION=$location"; else echo "# PA_PLACE_LOCATION=Amsterdam"; fi
-  } >.env
+    if [ -n "$location" ]; then add_env PA_PLACE_LOCATION "$location"; else echo "# PA_PLACE_LOCATION=Amsterdam" >>.env; fi
+  fi
+}
+
+# Appends KEY=VALUE unless .env sets KEY already.
+add_env() {
+  grep -q "^$1=" .env || echo "$1=$2" >>.env
+}
+
+# Whether .env sets KEY or holds it commented out, so a question answered before is not asked again.
+mentions() {
+  grep -q "^#* *$1=" .env
 }
 
 # The model `make serve` chose, which it writes to .model.
@@ -83,7 +100,7 @@ timezone() {
 
 # Asks on the terminal even when the script itself arrives on a pipe.
 ask() {
-  if [ -r /dev/tty ]; then
+  if (: </dev/tty) 2>/dev/null; then
     printf '%s' "$1" >/dev/tty
     read -r answer </dev/tty || answer=""
     printf '%s' "$answer"

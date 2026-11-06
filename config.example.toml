@@ -6,9 +6,9 @@
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 
 [server]
-# No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
+# No authentication, so loopback only. 8090 is for development: the installed assistant (./install.sh) has 8080. The phone reaches the server through a proxy on this machine.
 host = "127.0.0.1"
-port = 8080
+port = 8090
 # Origins whose pages may post and open the reply stream besides the server's own: the dev server and `vite preview`
 # on this machine (any port), and the tailnet name `tailscale serve` fronts them with. An entry is an origin (scheme,
 # host, port) in which `*` stands for any run of host characters; a port of `[*]` is any port or none, and

@@ -24,7 +24,7 @@ From the repository root:
 ```sh
 cp config.example.toml config.toml   # optional; every field has a default
 make backend                          # builds connector-gmail, then cargo run --bin personal-assistant
-open http://127.0.0.1:8080
+open http://127.0.0.1:8090
 ```
 
 Configuration is `config.toml` in the working directory (the repository root under `make`), or the file `PA_CONFIG` names, with environment overrides:

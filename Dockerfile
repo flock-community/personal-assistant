@@ -17,6 +17,7 @@ USER assistant
 WORKDIR /data
 # /data holds the database, encrypted with the passphrase typed on the unlock page.
 ENV PA_HOST=0.0.0.0 \
+    PA_PORT=8080 \
     PA_DB_PATH=/data/personal-assistant.db \
     PA_DB_ENCRYPTED=true
 VOLUME /data

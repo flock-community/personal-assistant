@@ -244,7 +244,7 @@ MODEL_UP = { code=$$(curl -s -m 5 -o /dev/null -w '%{http_code}' $${$(MODEL_API_
 
 # macOS ships bash 3.2, which has no `wait -n`; poll the three processes instead.
 # Check each pid on its own: `kill -0 a b c` succeeds while any one of them is alive.
-dev: choose client/node_modules ## Run the model server, the backend (:8080) and the client (:5173)
+dev: choose client/node_modules ## Run the model server, the backend (:8090) and the client (:5173)
 	@trap 'kill 0' EXIT; \
 	(make serve) & pids=$$!; \
 	(echo "==> the backend starts when the model server answers on :$(MODEL_PORT)"; \
@@ -262,7 +262,7 @@ dev: choose client/node_modules ## Run the model server, the backend (:8080) and
 # the PA_* overrides. The database is dev.db at the repository root unless PA_DB_PATH says otherwise: development data
 # only. The assistant you use runs in Docker (./install.sh) with its database encrypted. The Gmail Connector is built
 # first, so the backend finds it next to its own binary.
-backend: ## Run the backend on :8080 against the model server
+backend: ## Run the backend on :8090 against the model server
 	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
 	set -a; [ -f .env ] && . ./.env; set +a; \
 	[ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && export PA_GMAIL_ENABLED=true; \
@@ -316,7 +316,7 @@ eval-prefix-reuse: ## Run the prefix reuse evaluation (stub model)
 	$(EVAL_RUN) prefix-reuse $(ARGS)
 
 # The terminal client (ADR 0026) talks to a backend that is already running. PA_BACKEND_URL points it elsewhere.
-tui: ## Run the terminal client against the backend on :8080
+tui: ## Run the terminal client against the dev backend on :8090
 	cargo run --release --quiet --bin pa-tui
 
 gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the refresh token for .env

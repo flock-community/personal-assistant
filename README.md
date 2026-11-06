@@ -86,17 +86,17 @@ git clone git@github.com:flock-community/personal-assistant.git && cd personal-a
 The backend needs Rust 1.99 or newer (`rust-toolchain.toml` asks rustup for the stable channel) and a C compiler (SQLite and sqlite-vec are compiled in). The quickest way to run everything is one command after `make setup`:
 
 ```
-make dev       # the model server, the backend on :8080 and the client on :5173
+make dev       # the model server, the backend on :8090 and the client on :5173
 ```
 
 Or run each part in its own terminal, after `make serve`:
 
 ```
-make backend                  # backend on :8080, talks to oMLX (Mac) or llama-server (Linux)
-cd client && npm run dev      # client on :5173, proxies /messages, /sessions, /approvals, /disclosures, /audit, /notebook and /models to :8080
+make backend                  # backend on :8090, talks to oMLX (Mac) or llama-server (Linux)
+cd client && npm run dev      # client on :5173, proxies /messages, /sessions, /approvals, /disclosures, /audit, /notebook and /models to :8090
 ```
 
-`make backend` picks the engine from the platform, as `make serve` does, and on the Mac names the model in `.model`. It builds the Gmail Connector next to the backend and starts the backend from the repository root. The database is `dev.db` at the repository root (git-ignored), for development data only: keep your own conversations in the installed assistant above. `PA_DB_PATH` points the backend at another file.
+`make backend` picks the engine from the platform, as `make serve` does, and on the Mac names the model in `.model`. It builds the Gmail Connector next to the backend and starts the backend from the repository root, on port 8090 so it runs next to the installed assistant on 8080. The database is `dev.db` at the repository root (git-ignored), for development data only: keep your own conversations in the installed assistant above. `PA_DB_PATH` points the backend at another file.
 
 ### ⚙️ Configuration
 
@@ -132,7 +132,7 @@ cd client && npm run e2e:real # the client, the Rust backend, a stub model serve
 At a desk, the terminal client is the other way in ([ADR-0026](docs/adr/0026-a-terminal-client-speaks-the-same-http-contract.md)). It speaks the same HTTP contract as the PWA, so it needs the backend running and nothing else. It is the `pa-tui` crate of the workspace.
 
 ```
-make tui    # builds crates/tui and opens a Session against the backend on :8080
+make tui    # builds crates/tui and opens a Session against the dev backend on :8090
 ```
 
 `PA_BACKEND_URL` points it at another backend. Replies stream while the model writes them over an `http://` URL; over `https://` they arrive when stored. `/help` lists the commands: `/sessions` (or Ctrl+O) returns to an open Session, `/new` opens one, `/close` closes the one on screen, and `/notebook` and `/audit` show the Notebook and the Audit Export, read-only. There is no Capture Buffer: a Message the backend does not acknowledge goes back into the prompt.
@@ -154,11 +154,11 @@ You can edit a page. At the next update the backend reads your edit back as a Me
 The installed app needs HTTPS. Serve the build on the tailnet with a MagicDNS certificate:
 
 ```
-cd client && npm run build && npm run preview   # build on :4173, proxies the same paths to :8080
-tailscale serve --bg 4173                        # https://<machine>.<tailnet>.ts.net
+cd client && npm run build && BACKEND_URL=http://127.0.0.1:8080 npm run preview   # build on :4173, proxies to the installed assistant
+tailscale serve --bg 4173   # https://<machine>.<tailnet>.ts.net
 ```
 
-The backend, the dev server and the preview listen on loopback only, so `tailscale serve` is the only way in from another device; the backend has no authentication of its own. Enable HTTPS certificates for the tailnet in the Tailscale admin console first. Open the `ts.net` URL on the phone. Use "Add to Home Screen" in Safari, or "Install app" in Chrome. A service worker caches the app shell, so the app opens while the laptop sleeps.
+The backend, the dev server and the preview listen on loopback only, so `tailscale serve` is the only way in from another device; the backend has no authentication of its own. The React client has no unlock flow: unlock the assistant at `http://127.0.0.1:8080` on the laptop first. Enable HTTPS certificates for the tailnet in the Tailscale admin console first. Open the `ts.net` URL on the phone. Use "Add to Home Screen" in Safari, or "Install app" in Chrome. A service worker caches the app shell, so the app opens while the laptop sleeps.
 
 ## 🧭 How this is being built
 
