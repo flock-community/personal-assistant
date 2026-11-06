@@ -123,17 +123,15 @@ make tui    # builds crates/tui and opens a Session against the backend on :8080
 
 `PA_BACKEND_URL` points it at another backend. Replies stream while the model writes them over an `http://` URL; over `https://` they arrive when stored. `/help` lists the commands: `/sessions` (or Ctrl+O) returns to an open Session, `/new` opens one, `/close` closes the one on screen, and `/notebook` and `/audit` show the Notebook and the Audit Export, read-only. There is no Capture Buffer: a Message the backend does not acknowledge goes back into the prompt.
 
-### 📓 The Notebook in Obsidian
+### 📓 The Notebook
 
-The Notebook is a wiki the model writes from what you tell it, kept in a folder that Obsidian opens as a vault ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)). Set the folder before you start the backend:
+The Notebook is a wiki the model writes from what you tell it, kept in `~/vaults/assistant` by default on macOS and Linux ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md), [ADR-0028](docs/adr/0028-the-notebook-folder-defaults-to-vaults-assistant.md)). The folder and its subdirectories are created at startup. Its pages are plain markdown, readable in any editor. To use a different folder, set `NOTEBOOK_PATH` or `notebook.path` in `config.toml`. To turn the Notebook off, set `NOTEBOOK_PATH=` empty.
 
-```
-NOTEBOOK_PATH=~/vaults/notebook make backend    # or notebook.path in config.toml
-```
+The backend writes `index.md`, `log.md`, `About you.md`, `Threads/`, `Lexicon/` and `Relations/`. After each Extraction, when a Session closes and when a Fact is erased, the model writes again each page whose Facts changed. An erased Fact is gone from every page when Erase returns.
 
-In Obsidian, choose "Open folder as vault" and pick that folder, or point the path at a folder inside a vault you already use. The backend writes `index.md`, `log.md`, `About you.md`, `Threads/`, `Lexicon/` and `Relations/`. After each Extraction, when a Session closes and when a Fact is erased, the model writes again each page whose Facts changed. An erased Fact is gone from every page when Erase returns.
+You can edit a page. At the next update the backend reads your edit back as a Message in that day's Notebook edits Session, the assistant answers it, and what the edit states becomes Facts through Extraction. The next version of the page keeps your edit. Each page carries `owned-by: personal-assistant` in its frontmatter; the backend writes and deletes only those pages, so your own notes are left alone. Remove that line from a page and it is yours.
 
-You can edit a page. At the next update the backend reads your edit back as a Message in that day's Notebook edits Session, the assistant answers it, and what the edit states becomes Facts through Extraction. The next version of the page keeps your edit. Each page carries `owned-by: personal-assistant` in its frontmatter; the backend writes and deletes only those pages, so your own notes and the `.obsidian` settings are left alone. Remove that line from a page and it is yours. Leave the path unset and the Notebook is off.
+To browse in Obsidian, choose "Open folder as vault" on `~/vaults/assistant`, or point `NOTEBOOK_PATH` at a folder inside a vault you already use.
 
 ### 📲 Installing on a phone
 
@@ -169,7 +167,7 @@ Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are bui
 - ✅ The Gmail Connector, a bundled MCP program the model may call for Lookups and label changes, behind those Approvals ([ADR-0021](docs/adr/0021-the-sparring-model-may-call-connector-tools.md), [ADR-0022](docs/adr/0022-gmail-is-a-bundled-mcp-connector-with-read-only-access.md)).
 - ✅ The calendar, read from its secret ICS address into the current Message ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)).
 - ✅ The model switcher, among the models the model server serves ([ADR-0024](docs/adr/0024-the-user-switches-the-chat-model-among-the-models-the-model-server-serves.md)).
-- ✅ The model keeps the Notebook as a wiki in an Obsidian vault, and reads your edits back ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)).
+- ✅ The model keeps the Notebook as a wiki in `~/vaults/assistant` (or any folder), and reads your edits back ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md), [ADR-0028](docs/adr/0028-the-notebook-folder-defaults-to-vaults-assistant.md)).
 - ✅ The phone captures while the laptop sleeps, and replies stream while the model writes them ([spec](docs/spec/streaming.md)).
 - ✅ The terminal client speaks the same HTTP contract as the PWA ([ADR-0026](docs/adr/0026-a-terminal-client-speaks-the-same-http-contract.md)).
 - ✅ Privacy Status in the client lists the "always" Approvals, each one revocable, and every Disclosure, each one erasable.

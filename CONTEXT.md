@@ -43,7 +43,7 @@ What the assistant can bring into a turn: the user's Messages, Facts, and the Co
 _Avoid_: Memory, the memory store, long-term memory
 
 **Notebook**:
-What the user opens and reads: a wiki the model writes from Facts and keeps in a folder the user opens in Obsidian, their vault. Its pages follow the model of the user — one about the user, one per Thread, a Lexicon page per Thread and one per Relation — with an index and a log that no model writes. It is not Recall: Context Assembly never reads a page, and a Fact enters Recall only through Extraction, a Page edit included. A page is written again whenever its Page sources change.
+What the user opens and reads: a wiki the model writes from Facts and keeps in a folder (by default `~/vaults/assistant`) the user can open in any editor or Obsidian. Its pages follow the model of the user — one about the user, one per Thread, a Lexicon page per Thread and one per Relation — with an index and a log that no model writes. It is not Recall: Context Assembly never reads a page, and a Fact enters Recall only through Extraction, a Page edit included. A page is written again whenever its Page sources change.
 _Avoid_: Knowledge base, second brain, notes, export
 
 **Page sources**:
@@ -51,7 +51,7 @@ The Facts one Notebook page is written from, recorded with the page, so Erase an
 _Avoid_: Citations, references, backlinks
 
 **Page edit**:
-A change the user made to a Notebook page in the vault. The assistant reads it back as a Message from the user, framed as page text, so what it states enters Recall through Extraction; the next version of the page keeps it.
+A change the user made to a Notebook page in the Notebook folder. The assistant reads it back as a Message from the user, framed as page text, so what it states enters Recall through Extraction; the next version of the page keeps it.
 _Avoid_: Sync, import, write-back
 
 **Statement**:
