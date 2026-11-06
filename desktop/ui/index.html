@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Personal Assistant</title>
+    <style>
+      :root {
+        --page: #03070d;
+        --panel: #071423;
+        --ink: #d6f1ff;
+        --muted: #86a9be;
+        --line: #4fd8ff47;
+        --accent: #4fd8ff;
+        --core: #effcff;
+        --warn: #ffb547;
+        --danger: #ff5b6b;
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        grid-template-rows: auto 1fr;
+        background: var(--page);
+        color: var(--ink);
+        font: 14px/1.5 system-ui, -apple-system, sans-serif;
+      }
+      header {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        padding: 48px 16px 24px;
+        text-align: center;
+      }
+      svg {
+        width: 160px;
+        height: 160px;
+        color: var(--accent);
+        overflow: visible;
+      }
+      body[data-phase="failed"] svg {
+        color: var(--danger);
+      }
+      body[data-phase="updating"] svg {
+        color: var(--warn);
+      }
+      .ring {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: spin 20s linear infinite;
+      }
+      .ring.back {
+        animation-direction: reverse;
+        animation-duration: 12s;
+      }
+      .ring.fast {
+        animation-duration: 3s;
+      }
+      body[data-phase="failed"] .ring {
+        animation-play-state: paused;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .ring {
+          animation: none;
+        }
+      }
+      h1 {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      #detail {
+        margin: 0;
+        max-width: 640px;
+        font-size: 16px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+      }
+      button {
+        font: inherit;
+        color: var(--accent);
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 6px 14px;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: var(--accent);
+      }
+      button[hidden] {
+        display: none;
+      }
+      main {
+        min-height: 0;
+        padding: 0 16px 16px;
+        display: flex;
+      }
+      pre {
+        flex: 1;
+        margin: 0 auto;
+        width: 100%;
+        max-width: 1100px;
+        max-height: calc(100vh - 360px);
+        min-height: 160px;
+        overflow: auto;
+        padding: 12px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        color: var(--muted);
+        font: 12px/1.45 ui-monospace, "SFMono-Regular", Menlo, monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body data-phase="starting">
+    <header>
+      <svg viewBox="-100 -100 200 200" aria-hidden="true">
+        <defs>
+          <radialGradient id="core">
+            <stop offset="0%" style="stop-color: var(--core)" />
+            <stop offset="38%" stop-color="currentColor" stop-opacity="0.95" />
+            <stop offset="100%" stop-color="currentColor" stop-opacity="0" />
+          </radialGradient>
+        </defs>
+        <g fill="none" stroke="currentColor">
+          <circle r="93" stroke-opacity="0.35" stroke-width="0.6" />
+          <g class="ring" id="ticks"><circle r="99" stroke="none" /></g>
+          <g class="ring back">
+            <circle r="99" stroke="none" />
+            <circle r="72" stroke-opacity="0.8" stroke-width="5" pathLength="360" stroke-dasharray="58 12 22 12 74 12 34 12 58 66" />
+          </g>
+          <g class="ring fast">
+            <circle r="99" stroke="none" />
+            <circle r="84" stroke-opacity="0.3" stroke-width="9" pathLength="360" stroke-dasharray="34 326" />
+          </g>
+          <circle r="61" stroke-opacity="0.6" stroke-width="3" pathLength="360" stroke-dasharray="2 4" />
+          <g class="ring" id="coils" fill="currentColor" fill-opacity="0.2" stroke-opacity="0.75" stroke-width="0.9">
+            <circle r="99" stroke="none" fill="none" />
+          </g>
+          <circle r="38" stroke-opacity="0.9" stroke-width="1.5" />
+          <g class="ring back">
+            <circle r="99" stroke="none" />
+            <polygon points="0,-31 26.8,15.5 -26.8,15.5" stroke-opacity="0.7" stroke-width="2" />
+          </g>
+          <circle r="32" fill="url(#core)" stroke="none" />
+          <circle r="10" style="fill: var(--core)" stroke="none" />
+        </g>
+      </svg>
+      <h1 id="phase">Starting</h1>
+      <p id="detail"></p>
+      <div class="actions">
+        <button id="assistant" hidden>Back to the Assistant</button>
+        <button id="restart" hidden>Restart</button>
+        <button id="log">Open Log</button>
+      </div>
+    </header>
+    <main><pre id="lines"></pre></main>
+    <script>
+      const svg = "http://www.w3.org/2000/svg";
+      const ticks = document.getElementById("ticks");
+      for (let i = 0; i < 72; i++) {
+        const major = i % 6 === 0;
+        const line = document.createElementNS(svg, "line");
+        line.setAttribute("y1", "-88");
+        line.setAttribute("y2", major ? "-79" : "-84");
+        line.setAttribute("transform", `rotate(${i * 5})`);
+        line.setAttribute("stroke-opacity", major ? "0.9" : "0.45");
+        line.setAttribute("stroke-width", major ? "1.4" : "0.8");
+        ticks.append(line);
+      }
+      const coils = document.getElementById("coils");
+      for (let i = 0; i < 10; i++) {
+        const rect = document.createElementNS(svg, "rect");
+        for (const [name, value] of Object.entries({ x: -7, y: -55, width: 14, height: 15, rx: 1.5 })) rect.setAttribute(name, value);
+        rect.setAttribute("transform", `rotate(${i * 36})`);
+        coils.append(rect);
+      }
+
+      const invoke = window.__TAURI__.core.invoke;
+      const titles = { starting: "Starting", running: "Running", updating: "Updating", failed: "Stopped" };
+      const lines = document.getElementById("lines");
+      document.getElementById("assistant").onclick = () => invoke("assistant");
+      document.getElementById("restart").onclick = () => invoke("restart");
+      document.getElementById("log").onclick = () => invoke("log");
+
+      async function refresh() {
+        try {
+          const status = await invoke("status");
+          document.body.dataset.phase = status.phase;
+          document.getElementById("phase").textContent = titles[status.phase];
+          document.getElementById("detail").textContent = status.detail;
+          document.getElementById("assistant").hidden = !status.assistant_up;
+          document.getElementById("restart").hidden = status.phase === "starting" || status.phase === "updating";
+          document.getElementById("log").title = status.log_path;
+          const atBottom = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 24;
+          const text = status.log.join("\n");
+          if (lines.textContent !== text) {
+            lines.textContent = text;
+            if (atBottom) lines.scrollTop = lines.scrollHeight;
+          }
+        } finally {
+          setTimeout(refresh, 700);
+        }
+      }
+      refresh();
+    </script>
+  </body>
+</html>
