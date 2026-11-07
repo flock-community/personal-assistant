@@ -3,6 +3,8 @@
     "deny": [
       "Read(~/.local/share/personal-assistant/**)",
       "Edit(~/.local/share/personal-assistant/**)",
+      "Read(~/.config/personal-assistant/**)",
+      "Edit(~/.config/personal-assistant/**)",
       "Read(**/personal-assistant.db*)",
       "Edit(**/personal-assistant.db*)",
       "Read(**/personal-assistant.sqlite*)",

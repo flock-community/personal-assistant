@@ -16,4 +16,5 @@ Single-context: `CONTEXT.md` at the root, ADRs in `docs/adr/`. See `docs/agents/
 The user's own assistant (`make assistant`) listens on 8080 and keeps its database in
 `~/.local/share/personal-assistant/`. Develop against `dev.db` (the `make backend` default, on 8090) or a scratch
 `PA_DB_PATH`. Do not open that folder, any `personal-assistant.db`, or the API on port 8080: they hold the user's
-private conversations.
+private conversations. The database is encrypted (ADR 0030). Do not read its key: the `community.flock.personal-assistant`
+item in the macOS Keychain, or `~/.config/personal-assistant/`. Test encryption with a scratch `PA_DB_KEY_FILE`.

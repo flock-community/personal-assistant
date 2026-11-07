@@ -82,7 +82,7 @@ The question `make serve` asks is about what to *download*: it lists what is alr
 
 On the Mac, oMLX serves **every** model in that directory and the backend names the one in `.model` per request. The Model control in the Sessions panel lists them and switches the model the backend names, until the backend restarts ([ADR-0024](docs/adr/0024-the-user-switches-the-chat-model-among-the-models-the-model-server-serves.md)).
 
-On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pacman` and `pipx`. It then builds `llama-server` from a pinned llama.cpp release tag into `vendor/`. `llama-server` serves only the model in `.model`.
+On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pacman` and `pipx`. It then builds `llama-server` from a pinned llama.cpp release tag into `vendor/`. `llama-server` serves only the model in `.model`. Building the backend on Linux also needs the OpenSSL headers, which SQLCipher links against (`libssl-dev` on Debian and Ubuntu, `openssl-devel` on Fedora; Arch ships them in `openssl`). On a Mac, SQLCipher uses CommonCrypto.
 
 The default Linux model is Gemma 4 26B-A4B, a mixture-of-experts model. Its attention and shared tensors go on the GPU. Its expert tensors go on the CPU, so it fits in 12 GB of VRAM. Tune the server with `LLAMA_N_CPU_MOE`, `LLAMA_CTX`, `LLAMA_KV_TYPE`, `LLAMA_THREADS` and `CUDA_ARCH`. The defaults suit an RTX 4070 and a Ryzen 7 7800X3D.
 
@@ -108,14 +108,18 @@ cd client && npm run dev      # client on :5173, proxies /messages, /sessions, /
 Run the assistant you actually talk to apart from the one you develop, so a coding agent working in the repository never comes across your conversations:
 
 ```
-make assistant    # release build on :8080, database in ~/.local/share/personal-assistant/
+make assistant    # release build on :8080, encrypted database in ~/.local/share/personal-assistant/
 ```
 
-Open `http://127.0.0.1:8080`, or point a client at it with `BACKEND_URL=http://127.0.0.1:8080 npm run dev` or `PA_BACKEND_URL=http://127.0.0.1:8080 make tui`. `ASSISTANT_DATA` moves the data folder. The Notebook is the configured one, `~/vaults/assistant` by default. On its first start `make assistant` moves a database an older checkout kept in the repository (`personal-assistant.db`, `rust/personal-assistant.db` or the Kotlin `server/build/personal-assistant.sqlite`) to the data folder, and warns about any copy left behind. `.claude/settings.json` denies Claude Code reads of the data folder and of any `personal-assistant.db`. A process with your permissions can still read the file: this keeps it out of an agent's way and does not encrypt it.
+Open `http://127.0.0.1:8080`, or point a client at it with `BACKEND_URL=http://127.0.0.1:8080 npm run dev` or `PA_BACKEND_URL=http://127.0.0.1:8080 make tui`. `ASSISTANT_DATA` moves the data folder. The Notebook is the configured one, `~/vaults/assistant` by default. On its first start `make assistant` moves a database an older checkout kept in the repository (`personal-assistant.db`, `rust/personal-assistant.db` or the Kotlin `server/build/personal-assistant.sqlite`) to the data folder, and warns about any copy left behind. `.claude/settings.json` denies Claude Code reads of the data folder, of the key folder and of any `personal-assistant.db`.
+
+The database is encrypted with SQLCipher ([ADR-0030](docs/adr/0030-the-users-own-database-is-encrypted-with-sqlcipher.md)). On a Mac its key is a random 32-byte key in your login Keychain (service `community.flock.personal-assistant`, account `database-key`); `make assistant` rebuilds the backend, so after a change macOS asks once whether `personal-assistant` may read it: choose Always Allow. On Linux the key is in `~/.config/personal-assistant/database.key` (`ASSISTANT_KEY_FILE` moves it), readable by you alone. The first start creates the key and encrypts a plain database it finds in the data folder in place: it writes an encrypted copy, checks that every table has the same rows, and only then replaces the plain file. `dev.db` stays plain, and `make backend` refuses to open an encrypted file.
+
+**Without the key your data cannot be read.** Save a copy of the key in your password manager: `security find-generic-password -s community.flock.personal-assistant -a database-key -w` on a Mac (it asks for your permission), or the key file on Linux. The database file is safe to back up anywhere; keep the key apart from it. A Time Machine backup holds both the file and your login Keychain, so a restore to the same account opens it. To open the file by hand, use `sqlcipher` with `PRAGMA key = "x'<key>'";`. A process that runs as you can still call the API on 8080 or ask for the key, so the encryption protects copies of the file, not your running account.
 
 ### ⚙️ Configuration
 
-Every setting has a default. To change one, copy `config.example.toml` to `config.toml` at the repository root (not committed), or set the matching environment variable: `PA_PORT`, `PA_DB_PATH`, `PA_ENGINE`, `PA_MODEL_URL`, `PA_MODEL`, `PA_EMBEDDING_URL`, `PA_EMBEDDING_MODEL`, `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`. Secrets come from the environment only: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` and the three `GMAIL_*` values. `make backend` and `make dev` load `.env` from the repository root first, so that is the place for them.
+Every setting has a default. To change one, copy `config.example.toml` to `config.toml` at the repository root (not committed), or set the matching environment variable: `PA_PORT`, `PA_DB_PATH`, `PA_DB_ENCRYPTION`, `PA_DB_KEY_FILE`, `PA_ENGINE`, `PA_MODEL_URL`, `PA_MODEL`, `PA_EMBEDDING_URL`, `PA_EMBEDDING_MODEL`, `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`. Secrets come from the environment only: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` and the three `GMAIL_*` values. `make backend` and `make dev` load `.env` from the repository root first, so that is the place for them.
 
 ### 📅 Calendar
 
