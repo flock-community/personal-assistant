@@ -215,23 +215,29 @@ fetch:
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	fi
 
+# ADR 0031: the model server runs offline. The download above is the only step that reaches the Hugging Face hub; the
+# server itself gets no hub access, no telemetry and no MCP config from the environment (oMLX would offer the model the
+# tools of every MCP server in it). The server listens on loopback only.
+OFFLINE_ENV := env -u OMLX_MCP_CONFIG HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+               HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 LLAMA_OFFLINE=1
+
 run: fetch
 ifeq ($(ENGINE),omlx)
 	@echo "==> omlx serve  model-dir=$(MODEL_DIR)  port=$(MODEL_PORT)"
 	@echo "    every model in that directory is served; the client names one per request"
-	omlx serve \
+	$(OFFLINE_ENV) omlx serve \
 		--model-dir $(MODEL_DIR) \
 		--host 127.0.0.1 --port $(MODEL_PORT)
 else
 	@echo "==> llama-server  model=$(MODEL)  port=$(MODEL_PORT)  embedding=$(EMBED_MODEL)  port=$(EMBED_PORT)"
 	@trap 'kill $$(jobs -p) 2>/dev/null' EXIT; \
-	$(LLAMA_SERVER) -m "$(MODEL_DIR)/$(EMBED_MODEL)/$(EMBED_FILE)" \
+	$(OFFLINE_ENV) $(LLAMA_SERVER) -m "$(MODEL_DIR)/$(EMBED_MODEL)/$(EMBED_FILE)" \
 		--host 127.0.0.1 --port $(EMBED_PORT) \
 		--embedding --pooling last -ngl 99 -fa on -c 2048 -b 2048 -ub 2048 & \
 	gguf=$$({ find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
 	[ -n "$$gguf" ] || gguf="$(call cached_gguf,$(MODEL))"; \
 	[ -n "$$gguf" ] || { echo "no .gguf in $(MODEL_PATH) or the HF cache -- run 'make forget-model' to pick again."; exit 1; }; \
-	set -x; $(LLAMA_SERVER) \
+	set -x; $(OFFLINE_ENV) $(LLAMA_SERVER) \
 		-m "$$gguf" --alias $(MODEL) \
 		--host 127.0.0.1 --port $(MODEL_PORT) \
 		-ngl 99 --n-cpu-moe $(LLAMA_N_CPU_MOE) -fa on \
