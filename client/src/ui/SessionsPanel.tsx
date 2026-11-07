@@ -25,6 +25,8 @@ export function SessionsPanel({
   auditOpen,
   onTogglePrivacy,
   privacyOpen,
+  onToggleErase,
+  eraseOpen,
   viewError,
   onStartOnboarding,
   className = "",
@@ -44,6 +46,8 @@ export function SessionsPanel({
   auditOpen: boolean;
   onTogglePrivacy: () => void;
   privacyOpen: boolean;
+  onToggleErase: () => void;
+  eraseOpen: boolean;
   /** Why the Notebook or Audit the user asked for did not open. */
   viewError?: string;
   onStartOnboarding: () => void;
@@ -105,8 +109,11 @@ export function SessionsPanel({
           <button type="button" aria-pressed={auditOpen} onClick={onToggleAudit} className="hud-button">
             Audit
           </button>
-          <button type="button" aria-pressed={privacyOpen} onClick={onTogglePrivacy} className="hud-button col-span-2">
+          <button type="button" aria-pressed={privacyOpen} onClick={onTogglePrivacy} className="hud-button">
             Privacy Status
+          </button>
+          <button type="button" aria-pressed={eraseOpen} onClick={onToggleErase} className="hud-button">
+            Erase
           </button>
         </div>
       </div>

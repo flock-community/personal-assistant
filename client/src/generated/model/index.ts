@@ -37,3 +37,8 @@ export type {ApprovalAnswer} from './ApprovalAnswer';
 export type {ApprovalDecision} from './ApprovalDecision';
 export type {StandingApproval} from './StandingApproval';
 export type {Disclosure} from './Disclosure';
+export type {Provenance} from './Provenance';
+export type {ErasableFact} from './ErasableFact';
+export type {FindFactsRequest} from './FindFactsRequest';
+export type {EraseFactsRequest} from './EraseFactsRequest';
+export type {ErasedFacts} from './ErasedFacts';

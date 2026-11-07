@@ -190,6 +190,15 @@ export interface Disclosure {
   disclosedAt: string;
 }
 
+/** A Fact as the erase confirmation shows it (ADR 0013). `validTo` is set on a superseded Fact, still held. */
+export interface ErasableFact {
+  factId: string;
+  statement: string;
+  provenance: "ASSERTED" | "INFERRED" | "CONFIRMED";
+  validFrom: string;
+  validTo?: string;
+}
+
 /** One event from the user's calendar (ADR 0023). `start` carries the offset of the configured place. */
 export interface CalendarEvent {
   title: string;
@@ -246,6 +255,10 @@ export interface Transport {
   listDisclosures(): Promise<Disclosure[]>;
   /** The user erases a Disclosure. The Connector still holds what it received. */
   eraseDisclosure(id: string): Promise<void>;
+  /** The find step of Erase (ADR 0013): the Facts that match the user's words. It erases nothing. */
+  findFacts(request: string): Promise<ErasableFact[]>;
+  /** Erases the Facts the user confirmed. Resolves to the ids that named a Fact, each destroyed. */
+  eraseFacts(factIds: string[]): Promise<string[]>;
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;

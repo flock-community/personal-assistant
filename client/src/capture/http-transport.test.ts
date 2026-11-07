@@ -298,4 +298,33 @@ describe("httpTransport", () => {
 
     await expect(httpTransport().retryReply("s1", ["u1"])).rejects.toMatchObject({ code: "nothing-to-retry" });
   });
+
+  it("finds Facts to erase with POST /facts/find, reading a null validTo as absent", async () => {
+    const fact = { factId: "f1", statement: "Mary lives in Lisbon.", provenance: "ASSERTED", validFrom: "2026-09-20T08:00:00Z", validTo: null };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([fact]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().findFacts("what I said about Mary")).toEqual([{ ...fact, validTo: undefined }]);
+    expect(fetchMock.mock.calls[0]).toEqual([
+      "/facts/find",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ request: "what I said about Mary" }) }),
+    ]);
+  });
+
+  it("erases the confirmed Facts with POST /facts/erase and returns the ids erased", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ erased: ["f1"] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().eraseFacts(["f1", "f2"])).toEqual(["f1"]);
+    expect(fetchMock.mock.calls[0]).toEqual([
+      "/facts/erase",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ factIds: ["f1", "f2"] }) }),
+    ]);
+  });
+
+  it("throws BackendRejected with the Problem code when an id to erase is refused", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "invalid-fields" }), { status: 400 })));
+
+    await expect(httpTransport().eraseFacts(["nope"])).rejects.toMatchObject({ code: "invalid-fields" });
+  });
 });

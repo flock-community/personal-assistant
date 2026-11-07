@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, getSession, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, eraseFacts, findFacts, getSession, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -215,5 +215,17 @@ describe("calendar", () => {
       "2026-11-08T10:00:00+00:00",
       "2026-11-09T00:00:00+00:00",
     ]);
+  });
+});
+
+describe("erasing Facts", () => {
+  it("finds the user messages that share a word with the request, and erases only those it holds", () => {
+    const store = createStore();
+    const message = (messageId: string, text: string) => ({ role: "USER" as const, messageId, authoredAt: "2026-09-23T10:00:00Z", text, braindump: undefined });
+    postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages: [message("m1", "Mary lives in Lisbon"), message("m2", "I bike to work")] });
+
+    expect(findFacts(store, "what I said about Mary").map((fact) => fact.factId)).toEqual(["m1"]);
+    expect(eraseFacts(store, ["m1", "m1", "nope"])).toEqual({ erased: ["m1"] });
+    expect(findFacts(store, "Mary")).toEqual([]);
   });
 });
