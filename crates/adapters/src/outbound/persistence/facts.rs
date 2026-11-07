@@ -46,34 +46,30 @@ impl FactStore for SqliteStore {
         })
     }
 
-    // FTS5's rank is the bm25 score negated: lower is a better match.
     fn search_by_keyword(&self, query: &str, limit: usize, min_score: f64) -> Result<Vec<Fact>, StoreError> {
-        let Some(match_query) = to_fts_match_query(query) else { return Ok(Vec::new()) };
-        self.query(
-            &format!(
-                "SELECT {COLUMNS} FROM facts JOIN facts_fts ON facts.id = facts_fts.id
-                 WHERE facts_fts MATCH ?1 AND facts.valid_to IS NULL AND -facts_fts.rank >= ?2
-                 ORDER BY facts_fts.rank LIMIT ?3"
-            ),
-            params![match_query, min_score, limit as i64],
-        )
+        self.keyword_search(query, limit, min_score, CURRENT)
     }
 
-    // The query compares with every current embedding; there is no index (ADR 0017).
     fn search_by_embedding(
         &self,
         embedding: &[f32],
         limit: usize,
         max_distance: f64,
     ) -> Result<Vec<Fact>, StoreError> {
-        self.query(
-            &format!(
-                "SELECT {COLUMNS} FROM (SELECT *, vec_distance_cosine(embedding, ?1) AS distance FROM facts
-                   WHERE embedding IS NOT NULL AND valid_to IS NULL) AS facts
-                 WHERE distance <= ?2 ORDER BY distance LIMIT ?3"
-            ),
-            params![encode_embedding(embedding), max_distance, limit as i64],
-        )
+        self.embedding_search(embedding, limit, max_distance, CURRENT)
+    }
+
+    fn search_history_by_keyword(&self, query: &str, limit: usize) -> Result<Vec<Fact>, StoreError> {
+        self.keyword_search(query, limit, f64::MIN, HISTORY)
+    }
+
+    fn search_history_by_embedding(
+        &self,
+        embedding: &[f32],
+        limit: usize,
+        max_distance: f64,
+    ) -> Result<Vec<Fact>, StoreError> {
+        self.embedding_search(embedding, limit, max_distance, HISTORY)
     }
 
     fn find_current_without_embedding(&self, limit: usize) -> Result<Vec<Fact>, StoreError> {
@@ -168,7 +164,47 @@ impl FactStore for SqliteStore {
     }
 }
 
+const CURRENT: &str = "valid_to IS NULL";
+const HISTORY: &str = "1";
+
 impl SqliteStore {
+    // FTS5's rank is the bm25 score negated: lower is a better match.
+    fn keyword_search(
+        &self,
+        query: &str,
+        limit: usize,
+        min_score: f64,
+        reach: &str,
+    ) -> Result<Vec<Fact>, StoreError> {
+        let Some(match_query) = to_fts_match_query(query) else { return Ok(Vec::new()) };
+        self.query(
+            &format!(
+                "SELECT {COLUMNS} FROM facts JOIN facts_fts ON facts.id = facts_fts.id
+                 WHERE facts_fts MATCH ?1 AND {reach} AND -facts_fts.rank >= ?2
+                 ORDER BY facts_fts.rank LIMIT ?3"
+            ),
+            params![match_query, min_score, limit as i64],
+        )
+    }
+
+    // The query compares with every embedding in reach; there is no index (ADR 0017).
+    fn embedding_search(
+        &self,
+        embedding: &[f32],
+        limit: usize,
+        max_distance: f64,
+        reach: &str,
+    ) -> Result<Vec<Fact>, StoreError> {
+        self.query(
+            &format!(
+                "SELECT {COLUMNS} FROM (SELECT *, vec_distance_cosine(embedding, ?1) AS distance FROM facts
+                   WHERE embedding IS NOT NULL AND {reach}) AS facts
+                 WHERE distance <= ?2 ORDER BY distance LIMIT ?3"
+            ),
+            params![encode_embedding(embedding), max_distance, limit as i64],
+        )
+    }
+
     fn query(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Fact>, StoreError> {
         self.with(|c| c.prepare(sql)?.query_map(params, to_fact)?.collect())
     }

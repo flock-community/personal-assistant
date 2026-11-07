@@ -374,3 +374,50 @@ endpoint EraseDisclosure DELETE /disclosures/{id: String} -> {
   200 -> Disclosure
   404 -> Problem
 }
+
+/* Erase (ADR 0013). Who said so: asserted by the user, inferred by the assistant, confirmed by the user agreeing with
+   an inference. */
+enum Provenance {
+  ASSERTED,
+  INFERRED,
+  CONFIRMED
+}
+
+/* A Fact as the erase confirmation shows it. validTo is set on a superseded Fact, which the store still holds. */
+type ErasableFact {
+  factId: String,
+  statement: String,
+  provenance: Provenance,
+  validFrom: Instant,
+  validTo: Instant?
+}
+
+/* request: what the user wants gone, in their own words, for example "what I said about Mary". */
+type FindFactsRequest {
+  request: String
+}
+
+/* The find step: the Facts that match the request, best match first, superseded ones included. It erases nothing and
+   is not a Message: the request is not stored and does not enter Recall. A Fact the find step misses stays in the
+   store, so the client shows exactly what this returns. */
+endpoint FindFacts POST FindFactsRequest /facts/find -> {
+  200 -> ErasableFact[]
+}
+
+/* The Facts the user confirmed in the client, in a control the model cannot trigger. */
+type EraseFactsRequest {
+  factIds: String[]
+}
+
+/* erased: the ids that named a Fact, each destroyed now. */
+type ErasedFacts {
+  erased: String[]
+}
+
+/* Destroys each Fact, its full-text entry and its embedding, and writes again the Thread summaries and Notebook pages
+   made from it, before it answers (ADR 0001, ADR 0025). It cannot be undone. An id of no Fact is left out of erased.
+   400 with code invalid-fields: an id is not a UUID. */
+endpoint EraseFacts POST EraseFactsRequest /facts/erase -> {
+  200 -> ErasedFacts
+  400 -> Problem
+}

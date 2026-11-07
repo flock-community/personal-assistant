@@ -6,7 +6,9 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::port::inbound::{ModelHealth, SendMessages, SessionListItem, SessionView, Upcoming};
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
-use pa_domain::model::{ClientGroupRef, Message, MessageId, SessionId, UserMessage};
+use pa_domain::model::{
+    ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, SessionId, UserMessage,
+};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -52,6 +54,44 @@ impl RetryReplyDto {
             })
             .collect()
     }
+}
+
+#[derive(Deserialize)]
+pub(super) struct FindFactsDto {
+    pub request: String,
+}
+
+/// The Facts the user confirmed in the client (ADR 0013).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct EraseFactsDto {
+    fact_ids: Vec<String>,
+}
+
+impl EraseFactsDto {
+    /// The ids, or the description of the Problem that refuses them.
+    pub fn ids(&self) -> Result<Vec<FactId>, String> {
+        self.fact_ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| id.parse().map(FactId).map_err(|_| format!("factIds[{i}]")))
+            .collect()
+    }
+}
+
+/// A Fact as the erase confirmation shows it. `validTo` is set on a superseded Fact.
+pub(super) fn erasable_fact(fact: &Fact) -> Value {
+    json!({
+        "factId": fact.id.to_string(),
+        "statement": fact.statement,
+        "provenance": match fact.provenance {
+            Provenance::Asserted => "ASSERTED",
+            Provenance::Inferred => "INFERRED",
+            Provenance::Confirmed => "CONFIRMED",
+        },
+        "validFrom": instant(fact.valid_from),
+        "validTo": fact.valid_to.map(instant),
+    })
 }
 
 #[derive(Deserialize)]

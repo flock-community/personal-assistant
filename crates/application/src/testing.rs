@@ -80,6 +80,47 @@ impl InMemoryStore {
     }
 }
 
+impl InMemoryStore {
+    fn keyword_search(
+        &self,
+        query: &str,
+        limit: usize,
+        min_score: f64,
+        reach: fn(&Fact) -> bool,
+    ) -> Vec<Fact> {
+        let query = words(query);
+        let mut scored: Vec<(usize, Fact)> = self.with(|s| {
+            s.facts
+                .iter()
+                .filter(|f| reach(f))
+                .map(|f| (words(&f.statement).intersection(&query).count(), f.clone()))
+                .filter(|(score, _)| *score > 0 && *score as f64 >= min_score)
+                .collect()
+        });
+        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        scored.into_iter().take(limit).map(|(_, f)| f).collect()
+    }
+
+    fn embedding_search(
+        &self,
+        embedding: &[f32],
+        limit: usize,
+        max_distance: f64,
+        reach: fn(&Fact) -> bool,
+    ) -> Vec<Fact> {
+        let mut near: Vec<(f64, Fact)> = self.with(|s| {
+            s.facts
+                .iter()
+                .filter(|f| reach(f))
+                .filter_map(|f| f.embedding.as_ref().map(|e| (cosine_distance(e, embedding), f.clone())))
+                .filter(|(distance, _)| *distance <= max_distance)
+                .collect()
+        });
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.into_iter().take(limit).map(|(_, f)| f).collect()
+    }
+}
+
 fn words(text: &str) -> HashSet<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() > 2)
@@ -117,17 +158,7 @@ impl FactStore for InMemoryStore {
     }
 
     fn search_by_keyword(&self, query: &str, limit: usize, min_score: f64) -> Result<Vec<Fact>, StoreError> {
-        let query = words(query);
-        let mut scored: Vec<(usize, Fact)> = self.with(|s| {
-            s.facts
-                .iter()
-                .filter(|f| f.is_current())
-                .map(|f| (words(&f.statement).intersection(&query).count(), f.clone()))
-                .filter(|(score, _)| *score > 0 && *score as f64 >= min_score)
-                .collect()
-        });
-        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        Ok(scored.into_iter().take(limit).map(|(_, f)| f).collect())
+        Ok(self.keyword_search(query, limit, min_score, Fact::is_current))
     }
 
     fn search_by_embedding(
@@ -136,16 +167,20 @@ impl FactStore for InMemoryStore {
         limit: usize,
         max_distance: f64,
     ) -> Result<Vec<Fact>, StoreError> {
-        let mut near: Vec<(f64, Fact)> = self.with(|s| {
-            s.facts
-                .iter()
-                .filter(|f| f.is_current())
-                .filter_map(|f| f.embedding.as_ref().map(|e| (cosine_distance(e, embedding), f.clone())))
-                .filter(|(distance, _)| *distance <= max_distance)
-                .collect()
-        });
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Ok(near.into_iter().take(limit).map(|(_, f)| f).collect())
+        Ok(self.embedding_search(embedding, limit, max_distance, Fact::is_current))
+    }
+
+    fn search_history_by_keyword(&self, query: &str, limit: usize) -> Result<Vec<Fact>, StoreError> {
+        Ok(self.keyword_search(query, limit, f64::MIN, |_| true))
+    }
+
+    fn search_history_by_embedding(
+        &self,
+        embedding: &[f32],
+        limit: usize,
+        max_distance: f64,
+    ) -> Result<Vec<Fact>, StoreError> {
+        Ok(self.embedding_search(embedding, limit, max_distance, |_| true))
     }
 
     fn find_current_without_embedding(&self, limit: usize) -> Result<Vec<Fact>, StoreError> {

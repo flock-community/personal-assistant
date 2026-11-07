@@ -20,7 +20,10 @@ use topcoat::router::response::Response;
 use topcoat::router::{Body, RouterBuilder, StatusCode, path_param, route};
 
 use super::Inbound;
-use dto::{ApprovalAnswerDto, ModelChoiceDto, OpenSessionRequest, RetryReplyDto, SendMessagesDto};
+use dto::{
+    ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, OpenSessionRequest, RetryReplyDto,
+    SendMessagesDto,
+};
 
 mod params {
     topcoat::router::path_param!(pub id);
@@ -37,6 +40,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(retry_reply)
         .route(get_notebook)
         .route(get_audit)
+        .route(find_facts)
+        .route(erase_facts)
         .route(reply_stream)
         .route(list_models)
         .route(switch_model)
@@ -166,6 +171,24 @@ async fn get_audit(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(json!({
         "pages": pages.iter().map(|p| json!({ "path": p.path, "title": p.title, "markdown": p.markdown })).collect::<Vec<_>>(),
     })))
+}
+
+/// The find step of Erase (ADR 0013): destroys nothing. A POST, so the user's words stay out of the URL and its logs.
+#[route(POST "/facts/find")]
+async fn find_facts(cx: &Cx, JsonBody(body): JsonBody<FindFactsDto>) -> Result<JsonResponse> {
+    let found = inbound(cx).erase.find(&body.request).await?;
+    Ok(ok(Value::Array(found.iter().map(dto::erasable_fact).collect())))
+}
+
+/// Erases the Facts the user confirmed in the client (ADR 0013). No model tool reaches this route.
+#[route(POST "/facts/erase")]
+async fn erase_facts(cx: &Cx, JsonBody(body): JsonBody<EraseFactsDto>) -> Result<JsonResponse> {
+    let ids = match body.ids() {
+        Ok(ids) => ids,
+        Err(field) => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field))),
+    };
+    let erased = inbound(cx).erase.erase_all(&ids).await?;
+    Ok(ok(json!({ "erased": erased.iter().map(ToString::to_string).collect::<Vec<_>>() })))
 }
 
 /// The ReplyStream channel. A client that connects mid-reply gets a SNAPSHOT first; one that falls behind is closed

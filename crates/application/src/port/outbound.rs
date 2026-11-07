@@ -94,6 +94,19 @@ pub trait FactStore: Send + Sync {
         max_distance: f64,
     ) -> Result<Vec<Fact>, StoreError>;
 
+    /// At most `limit` Facts, superseded ones included, whose Statement contains a content word of the query, best
+    /// full-text match first. The find step of Erase searches with it (ADR 0013): a superseded Fact is still held.
+    fn search_history_by_keyword(&self, query: &str, limit: usize) -> Result<Vec<Fact>, StoreError>;
+
+    /// At most `limit` Facts with an embedding, superseded ones included, closest by cosine distance first, none
+    /// further than `max_distance`.
+    fn search_history_by_embedding(
+        &self,
+        embedding: &[f32],
+        limit: usize,
+        max_distance: f64,
+    ) -> Result<Vec<Fact>, StoreError>;
+
     /// At most `limit` current Facts that have no embedding.
     fn find_current_without_embedding(&self, limit: usize) -> Result<Vec<Fact>, StoreError>;
 

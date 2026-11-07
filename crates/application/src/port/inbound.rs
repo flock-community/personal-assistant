@@ -99,10 +99,21 @@ pub trait Sessions: Send + Sync {
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError>;
 }
 
+/// Erase as the user asks for it (ADR 0013): a find step that destroys nothing, then an erase of the Facts the user
+/// confirmed in the client.
 #[async_trait]
 pub trait Erase: Send + Sync {
-    /// Destroys the Fact and every Thread summary made from it, then writes those summaries again (ADR 0001).
-    async fn erase(&self, id: FactId) -> Result<(), StoreError>;
+    /// The Facts that match what the user asked to erase, in their own words, best match first, superseded ones
+    /// included.
+    async fn find(&self, request: &str) -> Result<Vec<Fact>, StoreError>;
+
+    /// Destroys the Facts and every Thread summary made from them, then writes those summaries again (ADR 0001).
+    /// Returns the ids it erased; an id of no Fact is left out.
+    async fn erase_all(&self, ids: &[FactId]) -> Result<Vec<FactId>, StoreError>;
+
+    async fn erase(&self, id: FactId) -> Result<(), StoreError> {
+        self.erase_all(&[id]).await.map(drop)
+    }
 }
 
 #[async_trait]
