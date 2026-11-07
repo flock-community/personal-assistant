@@ -1,7 +1,7 @@
 //! The user's calendar from its secret ICS address (ADR 0023): one fixed GET that carries nothing from the
 //! conversation. The address is a credential, so no log line and no error names it. Besides the model gateway, this
-//! is the one adapter that reaches the network; it reaches only the host of the address, over HTTPS, and does not
-//! follow redirects.
+//! is the one adapter that reaches the network; its client reaches only the origin of the address (ADR 0031), over
+//! HTTPS, and does not follow redirects.
 
 mod ics;
 
@@ -11,9 +11,11 @@ use std::time::Duration as StdDuration;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
-use pa_application::port::outbound::Calendar;
+use pa_application::port::outbound::{BlockedCallLog, Calendar};
 use pa_domain::calendar::CalendarEvent;
 use tokio::sync::Mutex;
+
+use super::egress::{Egress, GuardedClient};
 
 pub use ics::{IcsEvent, occurrences, parse_ics};
 
@@ -23,19 +25,18 @@ pub trait Fetch: Send + Sync {
     async fn get(&self, url: &str) -> Result<String, String>;
 }
 
-/// A GET that returns the body of a 200 answer. Redirects are not followed, so the request reaches only the
-/// configured host. The reply waits for a read, so the timeouts are short.
+/// A GET that returns the body of a 200 answer. It reaches only the origin of `address`, and redirects are not
+/// followed. The reply waits for a read, so the timeouts are short.
 pub struct HttpGet {
-    client: reqwest::Client,
+    client: GuardedClient,
 }
 
 impl HttpGet {
-    pub fn new() -> Result<Self, String> {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(StdDuration::from_secs(5))
-            .timeout(StdDuration::from_secs(15))
-            .build()
+    pub fn new(address: &str, blocked: Arc<dyn BlockedCallLog>) -> Result<Self, String> {
+        let client = Egress::allowing([address], blocked)
+            .client(|builder| {
+                builder.connect_timeout(StdDuration::from_secs(5)).timeout(StdDuration::from_secs(15))
+            })
             .map_err(|_| "could not build the HTTP client".to_string())?;
         Ok(Self { client })
     }
@@ -47,6 +48,7 @@ impl Fetch for HttpGet {
         let response = self
             .client
             .get(url)
+            .map_err(|_| "blocked".to_string())?
             .header("Accept", "text/calendar")
             .send()
             .await

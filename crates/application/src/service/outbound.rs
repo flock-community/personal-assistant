@@ -5,11 +5,12 @@ use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, ToolCall,
     ToolExchange, ToolKind, wrap_connector_content,
 };
+use pa_domain::egress::BlockedCall;
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::port::outbound::{ApprovalStore, Clock, Connector, DisclosureStore, StoreError};
+use crate::port::outbound::{ApprovalStore, BlockedCallLog, Clock, Connector, DisclosureStore, StoreError};
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
 pub const WITHDRAWN_NOTE: &str = "The user went on without approving this request, so it was not made.";
@@ -53,13 +54,15 @@ struct Offered {
 
 /// The one place a call to a Connector leaves from (ADR 0020). It refuses a call without an Approval for that exact
 /// request, writes the Disclosure before the call is sent, and wraps what comes back as data. Model calls go through
-/// the ModelGateway, which ADR 0002 made their one port. Without a Connector the model is offered no tools. Logs
-/// carry connector and tool names, ids and counts only; never arguments or content.
+/// the ModelGateway, which ADR 0002 made their one port. Without a Connector the model is offered no tools. A call to
+/// a tool that is not on offer is a Blocked Call (ADR 0031): nothing is sent, and it is stored for the user to read.
+/// Logs carry connector and tool names, ids and counts only; never arguments or content.
 pub struct OutboundPort {
     offered: HashMap<String, Offered>,
     order: Vec<String>,
     approvals: Arc<dyn ApprovalStore>,
     disclosures: Arc<dyn DisclosureStore>,
+    blocked: Arc<dyn BlockedCallLog>,
     clock: Arc<dyn Clock>,
 }
 
@@ -68,6 +71,7 @@ impl OutboundPort {
         connectors: &[Arc<dyn Connector>],
         approvals: Arc<dyn ApprovalStore>,
         disclosures: Arc<dyn DisclosureStore>,
+        blocked: Arc<dyn BlockedCallLog>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, ConnectorSetupError> {
         let mut names = Vec::new();
@@ -93,7 +97,7 @@ impl OutboundPort {
                 offered.insert(model_name, Offered { connector: connector.clone(), tool });
             }
         }
-        Ok(Self { offered, order, approvals, disclosures, clock })
+        Ok(Self { offered, order, approvals, disclosures, blocked, clock })
     }
 
     pub fn tools(&self) -> Vec<ModelTool> {
@@ -112,7 +116,16 @@ impl OutboundPort {
 
     /// Decides what the model's call needs in the turn. Nothing is sent.
     pub fn assess(&self, turn: &TurnInProgress<'_>, call: &ToolCall) -> Result<Assessment, StoreError> {
-        let Some(target) = self.offered.get(&call.name) else { return Ok(Assessment::Refused) };
+        let Some(target) = self.offered.get(&call.name) else {
+            self.blocked.record(&BlockedCall::tool(
+                turn.session_id,
+                &call.name,
+                &call.arguments,
+                self.clock.now(),
+            ))?;
+            tracing::warn!(session = %turn.session_id, "blocked a call to a tool that is not on offer");
+            return Ok(Assessment::Refused);
+        };
         let Some(arguments) = canonical_json(&call.arguments) else { return Ok(Assessment::Refused) };
         let call = ToolCall { arguments: arguments.clone(), ..call.clone() };
         // ADR 0020 amendment: while the model reads Connector content, in its Context or from a call of this turn,

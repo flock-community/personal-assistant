@@ -6,6 +6,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::port::inbound::{ModelHealth, SendMessages, SessionListItem, SessionView, Upcoming};
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
+use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
     ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, SessionId, UserMessage,
 };
@@ -242,6 +243,16 @@ pub(crate) fn disclosure(disclosure: &Disclosure) -> Value {
         "approvalId": disclosure.approval_id.to_string(),
         "choice": disclosure.choice.name(),
         "disclosedAt": instant(disclosure.disclosed_at),
+    })
+}
+
+pub(super) fn blocked_call(call: &BlockedCall) -> Value {
+    json!({
+        "kind": call.kind.name(),
+        "target": call.target,
+        "arguments": call.arguments,
+        "sessionId": call.session_id.as_ref().map(|s| s.0.as_str()),
+        "blockedAt": instant(call.blocked_at),
     })
 }
 

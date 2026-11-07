@@ -1,17 +1,17 @@
 //! The one way out of the machine (ADR 0002, ADR 0020): every model call goes through this adapter of the
-//! ModelGateway port, to an OpenAI-compatible server (llama-server, ADR 0005, or oMLX). No other module of the
-//! workspace opens an outbound connection; the egress test checks it.
+//! ModelGateway port, to an OpenAI-compatible server (llama-server, ADR 0005, or oMLX). Its clients reach only the
+//! origins of the configured model servers (ADR 0031); the egress test checks that no other module opens a connection.
 
 mod endpoint;
 mod wire;
 
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use pa_application::port::outbound::{
-    ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, ServedModels, StreamedReply,
+    BlockedCallLog, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, ServedModels, StreamedReply,
 };
 use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
@@ -20,7 +20,9 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::Message;
 use pa_domain::notebook::PagePrompt;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WARNING};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Response, StatusCode};
+
+use super::egress::{Blocked, Egress, GuardedClient};
 
 pub use endpoint::JsonEndpoint;
 use wire::{
@@ -56,28 +58,35 @@ pub struct ModelServer {
 
 pub struct ModelServerGateway {
     server: ModelServer,
-    chat: Client,
-    embeddings: Client,
+    chat: GuardedClient,
+    embeddings: GuardedClient,
     /// ADR 0024: oMLX serves every model on disk, so a switch only changes the name the next request carries.
     model: RwLock<Option<String>>,
 }
 
 impl ModelServerGateway {
-    pub fn new(server: ModelServer) -> Result<Self, ModelError> {
+    /// A request to an origin other than the two servers' is not sent, and is recorded in `blocked`.
+    pub fn new(server: ModelServer, blocked: Arc<dyn BlockedCallLog>) -> Result<Self, ModelError> {
         let headers = authorization(server.api_key.as_deref())?;
-        let chat = Client::builder()
-            .default_headers(headers.clone())
-            .connect_timeout(Duration::from_secs(2))
-            .read_timeout(Duration::from_secs(120))
-            .build()
+        let egress =
+            Egress::allowing([server.base_url.as_str(), server.embedding_base_url.as_str()], blocked);
+        let chat = egress
+            .client(|builder| {
+                builder
+                    .default_headers(headers.clone())
+                    .connect_timeout(Duration::from_secs(2))
+                    .read_timeout(Duration::from_secs(120))
+            })
             .map_err(|_| ModelError::Failed("could not build the HTTP client".into()))?;
         // Recall embeds its query before the reply, so a slow embedding server must not hold the reply for the read
         // timeout of the chat model (ADR 0017).
-        let embeddings = Client::builder()
-            .default_headers(headers)
-            .connect_timeout(Duration::from_secs(2))
-            .timeout(Duration::from_secs(10))
-            .build()
+        let embeddings = egress
+            .client(|builder| {
+                builder
+                    .default_headers(headers)
+                    .connect_timeout(Duration::from_secs(2))
+                    .timeout(Duration::from_secs(10))
+            })
             .map_err(|_| ModelError::Failed("could not build the HTTP client".into()))?;
         let model = RwLock::new(server.model.clone());
         Ok(Self { server, chat, embeddings, model })
@@ -96,6 +105,7 @@ impl ModelServerGateway {
         let response = self
             .embeddings
             .get(format!("{}/v1/models", self.server.base_url.trim_end_matches('/')))
+            .map_err(|e| self.blocked(&e))?
             .send()
             .await
             .map_err(|e| self.unreachable(&e))?;
@@ -126,6 +136,7 @@ impl ModelServerGateway {
         let response = self
             .chat
             .post(format!("{}/v1/chat/completions", self.server.base_url.trim_end_matches('/')))
+            .map_err(|e| self.blocked(&e))?
             .json(body)
             .send()
             .await
@@ -166,6 +177,7 @@ impl ModelServerGateway {
         let response = self
             .embeddings
             .post(format!("{}/v1/embeddings", self.server.embedding_base_url.trim_end_matches('/')))
+            .map_err(|e| self.blocked(&e))?
             .json(&wire::EmbeddingRequest { model: self.server.embedding_model.as_deref(), input })
             .send()
             .await
@@ -207,6 +219,10 @@ impl ModelServerGateway {
             "failed"
         };
         ModelError::Failed(format!("{} {cause}", self.name()))
+    }
+
+    fn blocked(&self, blocked: &Blocked) -> ModelError {
+        ModelError::Failed(format!("{} was not called: {blocked}", self.name()))
     }
 
     fn malformed(&self) -> ModelError {
@@ -452,6 +468,7 @@ impl ModelGateway for ModelServerGateway {
         let response = self
             .embeddings
             .get(format!("{}/v1/models/status", self.server.base_url.trim_end_matches('/')))
+            .map_err(|e| self.blocked(&e))?
             .send()
             .await
             .map_err(|e| self.unreachable(&e))?;

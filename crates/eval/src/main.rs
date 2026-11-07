@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context as _, bail};
+use pa_adapters::outbound::egress::Unrecorded;
 use pa_adapters::outbound::model::{JsonEndpoint, ModelServerGateway};
 use pa_app::config::{Config, ProcessEnvironment};
 use pa_application::port::outbound::ModelGateway;
@@ -89,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
     let settings = config.settings()?;
     let server = config.model_server(&environment)?;
     let gateway = || -> anyhow::Result<Arc<dyn ModelGateway>> {
-        Ok(Arc::new(ModelServerGateway::new(server.clone())?))
+        Ok(Arc::new(ModelServerGateway::new(server.clone(), Arc::new(Unrecorded))?))
     };
     let case = flags.text("case");
 

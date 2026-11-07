@@ -3,6 +3,7 @@
 //! encrypted with SQLCipher (ADR 0030).
 
 mod approvals;
+mod blocked;
 mod codec;
 mod encryption;
 mod facts;

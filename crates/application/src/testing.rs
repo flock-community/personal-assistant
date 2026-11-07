@@ -15,6 +15,7 @@ use pa_domain::connector::{
 };
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
+use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId,
@@ -24,8 +25,8 @@ use pa_domain::model::{
 use pa_domain::notebook::{PagePrompt, is_owned};
 
 use crate::port::outbound::{
-    ApprovalStore, Calendar, Clock, Connector, ConnectorError, DisclosureStore, FactStore, ListedSession,
-    ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
+    ApprovalStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError, DisclosureStore, FactStore,
+    ListedSession, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
     PendingExtraction, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, ServedModels,
     SessionRepository, SessionStateStore, StoreError, StreamedReply, ThreadStore, ThreadSummaryStore,
     Transactions, WrittenPage,
@@ -49,6 +50,7 @@ struct State {
     told: HashSet<ApprovalId>,
     standing: Vec<StandingApproval>,
     disclosures: Vec<Disclosure>,
+    blocked: Vec<BlockedCall>,
     pages: Vec<WrittenPage>,
 }
 
@@ -70,6 +72,11 @@ impl InMemoryStore {
     /// Every request for an Approval, as stored.
     pub fn approvals(&self) -> Vec<PendingApproval> {
         self.with(|s| s.approvals.clone())
+    }
+
+    /// Every Blocked Call, in the order it was recorded.
+    pub fn blocked_calls(&self) -> Vec<BlockedCall> {
+        self.with(|s| s.blocked.clone())
     }
 
     /// Every stored Connector exchange, in the order they were made.
@@ -811,6 +818,21 @@ impl DisclosureStore for InMemoryStore {
     }
 }
 
+impl BlockedCallLog for InMemoryStore {
+    fn record(&self, call: &BlockedCall) -> Result<(), StoreError> {
+        self.with(|s| s.blocked.push(call.clone()));
+        Ok(())
+    }
+
+    fn all(&self) -> Result<Vec<BlockedCall>, StoreError> {
+        Ok(self.with(|s| s.blocked.iter().rev().cloned().collect()))
+    }
+
+    fn erase_all(&self) -> Result<usize, StoreError> {
+        Ok(self.with(|s| std::mem::take(&mut s.blocked).len()))
+    }
+}
+
 impl PageSources for InMemoryStore {
     fn all(&self) -> Result<Vec<WrittenPage>, StoreError> {
         let mut pages = self.with(|s| s.pages.clone());
@@ -1369,6 +1391,7 @@ impl Fakes {
             transactions: self.store.clone(),
             approvals: self.store.clone(),
             disclosures: self.store.clone(),
+            blocked: self.store.clone(),
             pages: self.store.clone(),
             model: self.model.clone(),
             streams: self.streams.clone(),

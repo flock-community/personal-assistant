@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
+use pa_domain::egress::BlockedCall;
 use pa_domain::model::{ApprovalId, DisclosureId};
 
 use super::{Ports, ReplyService};
@@ -9,7 +10,7 @@ use crate::port::inbound::{AnswerOutcome, Approvals};
 use crate::port::outbound::{StoreError, in_transaction};
 
 /// What the user does with Approvals in the client (ADR 0020): answers a request, sees and revokes the Always ones,
-/// reads and erases the Disclosures.
+/// reads and erases the Disclosures and the Blocked Calls.
 pub struct ApprovalService {
     ports: Ports,
     replies: Arc<ReplyService>,
@@ -99,5 +100,13 @@ impl Approvals for ApprovalService {
             )?;
             Ok(Some(disclosure))
         })
+    }
+
+    async fn blocked_calls(&self) -> Result<Vec<BlockedCall>, StoreError> {
+        self.ports.blocked.all()
+    }
+
+    async fn erase_blocked_calls(&self) -> Result<usize, StoreError> {
+        self.ports.blocked.erase_all()
     }
 }
