@@ -123,6 +123,7 @@ run and every turn whose Approval was answered is queued before the server takes
 | `POST /messages`, `POST /sessions`, `GET /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit` | The Session API of `contract/session.ws`; a user Message carries `braindump`. |
 | `GET /models`, `PUT /models/current` | The model switcher (ADR 0024). |
 | `POST /approvals/{id}/answer`, `GET /approvals/pending`, `GET /approvals/standing`, `DELETE /approvals/standing/{id}`, `GET /disclosures`, `DELETE /disclosures/{id}` | Approvals and Disclosures (ADR 0020). |
+| `POST /facts/find`, `POST /facts/erase` | Erase (ADR 0013): the find step, which destroys nothing, and the erase of the Facts the user confirmed in the client. |
 | `GET /sessions/{id}/stream` | The ReplyStream channel over a WebSocket: SNAPSHOT for a client that connects mid-reply, then DELTA, DONE, FAILED or APPROVAL_NEEDED (with the request in `approval`). Pages of other origins are refused unless a pattern of `server.trusted_origins` matches them. |
 | `/`, `/s/{id}`, `/log`, `/export`, `/settings` | The server-rendered pages. Forms post to `/s`, `/s/{id}/messages`, `/s/{id}/close`, `/s/{id}/approvals/{approval}`, `/settings/model`, `/approvals/standing/{id}/revoke` and `/disclosures/{id}/erase`; `/s/{id}/events` streams the reply to the page. |
 
