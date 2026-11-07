@@ -88,7 +88,7 @@ export function Composer({
         </button>
       </div>
       <p aria-hidden="true" className="composer-hint mx-auto hidden max-w-[76ch] justify-between gap-4 pt-1 font-mono text-[0.625rem] tracking-[0.14em] text-muted uppercase md:flex">
-        <span>⏎ send · ⇧⏎ newline</span>
+        <span>⏎ send · ⇧⏎ newline · /erase what to forget</span>
         <span>{braindump ? "Braindump: listed back, no sparring" : "Mode: sparring"}</span>
       </p>
     </form>

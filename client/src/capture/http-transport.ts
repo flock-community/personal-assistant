@@ -29,6 +29,7 @@ import {
   type Batch,
   type CalendarListing,
   type Disclosure,
+  type ErasableFact,
   type MessageId,
   type ModelHealth,
   type ModelList,
@@ -221,6 +222,17 @@ export function httpTransport(): Transport {
     async eraseDisclosure(id: string): Promise<void> {
       const response = await answered(() => api.EraseDisclosure({ id }));
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async findFacts(request: string): Promise<ErasableFact[]> {
+      const { body } = await answered(() => api.FindFacts({ body: { request } }));
+      return body.map((fact) => ({ ...fact, validTo: fact.validTo ?? undefined }));
+    },
+
+    async eraseFacts(factIds: string[]): Promise<string[]> {
+      const response = await answered(() => api.EraseFacts({ body: { factIds } }));
+      if (response.status === 200) return response.body.erased;
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async listModels(): Promise<ModelList> {

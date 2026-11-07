@@ -8,6 +8,10 @@ import type {
   ApprovalRequest,
   AssistantMessage,
   Disclosure,
+  ErasableFact,
+  ErasedFacts,
+  EraseFactsRequest,
+  FindFactsRequest,
   StandingApproval,
   AuditPage,
   MemoryShortfall,
@@ -58,6 +62,8 @@ export interface Store {
   failNext?: MemoryShortfall;
   /** The standing refusal for memory, as GET /models/health reports it. A reply written ends it. */
   shortfall?: MemoryShortfall;
+  /** Erased Facts. The fake extracts none: each user message stands in for one Fact with the message's id. */
+  erasedFacts: Set<string>;
 }
 
 export interface ApprovalTemplate {
@@ -87,7 +93,33 @@ export function createStore(): Store {
     disclosures: [],
     nextApprovalSeq: 1,
     models: { current: "Qwen3.8-27B-4bit", available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"] },
+    erasedFacts: new Set(),
   };
+}
+
+function words(text: string): Set<string> {
+  return new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2));
+}
+
+/** The find step: each user message that shares a word of three letters or more with the request. */
+export function findFacts(store: Store, request: string): ErasableFact[] {
+  const wanted = words(request);
+  return heldFacts(store)
+    .filter((message) => [...words(message.text)].some((word) => wanted.has(word)))
+    .map((message) => ({ factId: message.messageId, statement: message.text, provenance: "ASSERTED", validFrom: message.authoredAt, validTo: undefined }));
+}
+
+export function eraseFacts(store: Store, factIds: string[]): ErasedFacts {
+  const held = new Set(heldFacts(store).map((message) => message.messageId));
+  const erased = [...new Set(factIds)].filter((id) => held.has(id));
+  erased.forEach((id) => store.erasedFacts.add(id));
+  return { erased };
+}
+
+function heldFacts(store: Store): Message[] {
+  return [...store.sessions.values()]
+    .flatMap((session) => session.messages)
+    .filter((message) => message.role === "USER" && !store.erasedFacts.has(message.messageId));
 }
 
 type PostMessagesResult =
@@ -587,7 +619,8 @@ export function fakeBackend(): Plugin {
         const isModelsRoute = url === "/models" || url === "/models/current" || url === "/models/health";
         const isCalendarRoute = url === "/calendar";
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute) {
+        const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !isFactsRoute) {
           next();
           return;
         }
@@ -597,6 +630,15 @@ export function fakeBackend(): Plugin {
           // 503. Destroying the socket with no response reproduces that,
           // rather than a failure the client was never built to expect.
           req.socket.destroy();
+          return;
+        }
+
+        if (method === "POST" && isFactsRoute) {
+          void readBody(req).then((body) => {
+            if (url === "/facts/find") sendJson(res, 200, findFacts(store, (JSON.parse(body) as FindFactsRequest).request));
+            else sendJson(res, 200, eraseFacts(store, (JSON.parse(body) as EraseFactsRequest).factIds));
+            log({ method, path: url, status: 200 });
+          });
           return;
         }
 
