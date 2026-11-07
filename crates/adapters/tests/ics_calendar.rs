@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
 use pa_adapters::outbound::calendar::{Fetch, HttpGet, IcsCalendar, occurrences, parse_ics};
 use pa_application::port::outbound::Calendar;
-use pa_application::testing::Logs;
+use pa_application::testing::{InMemoryStore, Logs};
 use pa_domain::calendar::CalendarEvent;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -220,8 +220,25 @@ async fn the_get_returns_the_body_of_a_200_answer_and_does_not_follow_a_redirect
         )
         .mount(&server)
         .await;
-    let get = HttpGet::new().unwrap();
+    let address = format!("{}/basic.ics", server.uri());
+    let get = HttpGet::new(&address, Arc::new(InMemoryStore::default())).unwrap();
 
-    assert_eq!(get.get(&format!("{}/basic.ics", server.uri())).await.unwrap(), FIXTURE);
+    assert_eq!(get.get(&address).await.unwrap(), FIXTURE);
     assert_eq!(get.get(&format!("{}/moved.ics", server.uri())).await.unwrap_err(), "status 302");
+}
+
+#[tokio::test]
+async fn the_get_reaches_only_the_origin_of_the_configured_address_and_records_any_other_as_a_blocked_call() {
+    let configured = MockServer::start().await;
+    let elsewhere = MockServer::start().await;
+    Mock::given(path("/basic.ics"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(FIXTURE))
+        .mount(&elsewhere)
+        .await;
+    let blocked = Arc::new(InMemoryStore::default());
+    let get = HttpGet::new(&format!("{}/basic.ics", configured.uri()), blocked.clone()).unwrap();
+
+    assert_eq!(get.get(&format!("{}/basic.ics", elsewhere.uri())).await.unwrap_err(), "blocked");
+    assert!(elsewhere.received_requests().await.unwrap().is_empty());
+    assert_eq!(blocked.blocked_calls()[0].target, elsewhere.uri());
 }

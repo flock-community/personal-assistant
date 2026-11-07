@@ -31,13 +31,15 @@ pub struct App {
 pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result<App> {
     let store = open_store(config, environment)
         .with_context(|| format!("opening the database at {}", config.database.path.display()))?;
-    let model = ModelServerGateway::new(config.model_server(environment)?)?;
+    let model = ModelServerGateway::new(config.model_server(environment)?, Arc::new(store.clone()))?;
     let streams = Arc::new(ReplyStreamHub::default());
     let settings = config.settings()?;
     let calendar: Arc<dyn Calendar> = Arc::new(IcsCalendar::new(
         &config.calendar.ics_url,
         settings.place.zone,
-        Arc::new(HttpGet::new().map_err(anyhow::Error::msg)?),
+        Arc::new(
+            HttpGet::new(&config.calendar.ics_url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?,
+        ),
     )?);
     let mut connectors: Vec<Arc<dyn Connector>> = Vec::new();
     if let Some(variables) = config.gmail_environment(environment)? {
@@ -62,6 +64,7 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
         transactions: Arc::new(store.clone()),
         approvals: Arc::new(store.clone()),
         disclosures: Arc::new(store.clone()),
+        blocked: Arc::new(store.clone()),
         pages: Arc::new(store),
         model: Arc::new(model),
         streams: streams.clone(),

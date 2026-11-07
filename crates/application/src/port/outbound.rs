@@ -12,6 +12,7 @@ use pa_domain::connector::{
 };
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
+use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId,
@@ -478,6 +479,18 @@ pub trait DisclosureStore: Send + Sync {
     fn delete(&self, id: DisclosureId) -> Result<Option<Disclosure>, StoreError>;
 
     fn exists_for(&self, approval_id: ApprovalId) -> Result<bool, StoreError>;
+}
+
+/// The Blocked Calls (ADR 0031), stored so the user can read them. Recording is synchronous, so an HTTP client can
+/// record from its redirect check.
+pub trait BlockedCallLog: Send + Sync {
+    fn record(&self, call: &BlockedCall) -> Result<(), StoreError>;
+
+    /// Newest first.
+    fn all(&self) -> Result<Vec<BlockedCall>, StoreError>;
+
+    /// Erases every Blocked Call and returns how many there were.
+    fn erase_all(&self) -> Result<usize, StoreError>;
 }
 
 /// A Connector call failed. The text is fixed: what the Connector or the service said can be Personal Data.

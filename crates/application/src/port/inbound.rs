@@ -8,6 +8,7 @@ use chrono_tz::Tz;
 use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
+use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
     ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, RelationId, Session, SessionId,
     UserMessage,
@@ -165,6 +166,12 @@ pub trait Approvals: Send + Sync {
 
     /// The user erases a Disclosure, with what its request and the stored result still hold of what was sent.
     async fn erase_disclosure(&self, id: DisclosureId) -> Result<Option<Disclosure>, StoreError>;
+
+    /// Every Blocked Call, newest first (ADR 0031).
+    async fn blocked_calls(&self) -> Result<Vec<BlockedCall>, StoreError>;
+
+    /// The user erases every Blocked Call. Returns how many there were.
+    async fn erase_blocked_calls(&self) -> Result<usize, StoreError>;
 }
 
 /// The model switcher (ADR 0024).

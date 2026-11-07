@@ -25,9 +25,9 @@ pub use sessions::SessionService;
 use std::sync::Arc;
 
 use crate::port::outbound::{
-    ApprovalStore, Calendar, Clock, Connector, DisclosureStore, FactStore, ModelGateway, NotebookFolder,
-    PageSources, RelationStore, ReplyStreams, SessionRepository, SessionStateStore, ThreadStore,
-    ThreadSummaryStore, Transactions,
+    ApprovalStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore, FactStore, ModelGateway,
+    NotebookFolder, PageSources, RelationStore, ReplyStreams, SessionRepository, SessionStateStore,
+    ThreadStore, ThreadSummaryStore, Transactions,
 };
 
 /// The outbound ports the services share, as the composition root wires them.
@@ -42,6 +42,7 @@ pub struct Ports {
     pub transactions: Arc<dyn Transactions>,
     pub approvals: Arc<dyn ApprovalStore>,
     pub disclosures: Arc<dyn DisclosureStore>,
+    pub blocked: Arc<dyn BlockedCallLog>,
     pub pages: Arc<dyn PageSources>,
     pub model: Arc<dyn ModelGateway>,
     pub streams: Arc<dyn ReplyStreams>,
@@ -88,6 +89,7 @@ impl Services {
             &ports.connectors,
             ports.approvals.clone(),
             ports.disclosures.clone(),
+            ports.blocked.clone(),
             ports.clock.clone(),
         )?);
         let calendar = Arc::new(CalendarService::new(

@@ -1,15 +1,17 @@
-//! The SQLite stores of Approvals, Disclosures, Connector exchanges, Notebook pages and the Braindump flag, against
+//! The SQLite stores of Approvals, Disclosures, Blocked Calls, Connector exchanges, Notebook pages and the Braindump flag, against
 //! a real database file.
 
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    ApprovalStore, DisclosureStore, FactStore, PageSources, PendingEdit, SessionRepository, WrittenPage,
+    ApprovalStore, BlockedCallLog, DisclosureStore, FactStore, PageSources, PendingEdit, SessionRepository,
+    WrittenPage,
 };
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
     ToolKind,
 };
+use pa_domain::egress::{BlockedCall, BlockedKind};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, DisclosureId, Fact, FactId, Message, MessageId, Provenance, Session,
     SessionId, Subject, UserMessage,
@@ -293,4 +295,26 @@ fn a_page_cannot_cite_a_fact_that_does_not_exist() {
         pending_edit: None,
     };
     assert!(PageSources::save(&db.store, &page).is_err());
+}
+
+#[test]
+fn blocked_calls_are_kept_across_a_reopen_newest_first_until_the_user_erases_them() {
+    let db = db();
+    let session = session(&db);
+    let tool = BlockedCall::tool(
+        &session,
+        "web_fetch",
+        r#"{"url":"https://x.example"}"#,
+        at("2026-09-25T06:01:00Z"),
+    );
+    let host = BlockedCall::host("https://y.example", at("2026-09-25T06:02:00Z"));
+    db.store.record(&tool).unwrap();
+    db.store.record(&host).unwrap();
+
+    let reopened = SqliteStore::open(&db.path).unwrap();
+    assert_eq!(BlockedCallLog::all(&reopened).unwrap(), [host.clone(), tool]);
+    assert_eq!(host.kind, BlockedKind::Host);
+
+    assert_eq!(reopened.erase_all().unwrap(), 2);
+    assert!(BlockedCallLog::all(&db.store).unwrap().is_empty());
 }
