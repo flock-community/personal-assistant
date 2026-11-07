@@ -208,6 +208,7 @@ Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are bui
 - ✅ Consolidation writes Thread summaries.
 - ✅ Braindump: the assistant records loose thoughts and lists back what it understood, without Sparring. It infers the mode from a Message, or you switch it on for a Message in the client.
 - ✅ Approvals and Disclosures: every outbound call goes through one port, asks first, and is disclosed under the reply that caused it ([ADR-0020](docs/adr/0020-every-outbound-call-goes-through-one-port-with-approval-and-disclosure.md)).
+- ✅ Blocked Calls: the backend's HTTP clients reach only the configured model servers and calendar host, and a tool call to a tool that is not on offer is refused. Each attempt is stored for you to read at `/blocked-calls`, and `make serve` runs the model server offline ([ADR-0031](docs/adr/0031-outbound-calls-nothing-the-user-allowed-are-blocked-and-recorded.md)). The threat model says how to firewall the model server process itself.
 - ✅ The Gmail Connector, a bundled MCP program the model may call for Lookups and label changes, behind those Approvals ([ADR-0021](docs/adr/0021-the-sparring-model-may-call-connector-tools.md), [ADR-0022](docs/adr/0022-gmail-is-a-bundled-mcp-connector-with-read-only-access.md)).
 - ✅ The calendar, read from its secret ICS address into the current Message ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)).
 - ✅ The model switcher, among the models the model server serves ([ADR-0024](docs/adr/0024-the-user-switches-the-chat-model-among-the-models-the-model-server-serves.md)).
@@ -220,6 +221,7 @@ Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are bui
 Not built yet:
 
 - 🚧 Erase of the Message a Fact came from ([ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md)). Until it is built, the threat model does not claim that what you erase is destroyed.
+- 🚧 Blocked Calls in Privacy Status and the Audit Export ([ADR-0031](docs/adr/0031-outbound-calls-nothing-the-user-allowed-are-blocked-and-recorded.md)).
 - 🚧 The count of pending captures in Privacy Status ([ADR-0010](docs/adr/0010-the-capture-buffer-drains-in-the-foreground.md)).
 
 Local inference is scripted; the map is being worked, and the glossary, threat model and ADRs grow as questions close.

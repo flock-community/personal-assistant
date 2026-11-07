@@ -179,6 +179,14 @@ _Avoid_: Consent, permission, confirmation
 The record of one thing that left the Custody Boundary: what was sent, to which Connector, when, and under which Approval. It is Personal Data. Erasing a Fact does not reach it, because the Connector still holds what it received.
 _Avoid_: Egress log, audit log, outbound record
 
+**Blocked Call**:
+The record of one attempt to reach outside the machine that nothing the user allowed covers, stopped before anything was sent: a tool the model asked for that is not on offer, or a request or redirect to an origin outside the Egress Allowlist. It is Personal Data, because a tool name and its arguments are model output from the conversation. Where a Disclosure records what left, a Blocked Call records what did not.
+_Avoid_: Refusal (the user declining an Approval), denied request, firewall log
+
+**Egress Allowlist**:
+The origins the backend's HTTP clients may reach, taken from configuration: the model servers and the calendar address. Every HTTP client is built over it. A Connector's own program keeps its own list.
+_Avoid_: Whitelist, firewall, network policy
+
 ### Memory operations
 
 **Supersede**:

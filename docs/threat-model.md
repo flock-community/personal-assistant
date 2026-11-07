@@ -27,6 +27,7 @@ The system holds no audio. The operating system transcribes speech before it rea
 | Adversary | Disposition | Mechanism |
 |---|---|---|
 | A cloud provider or model provider reading your data | Defended | No model traffic leaves the machine. A single egress chokepoint enforces this (ADR 0002) |
+| A model that tries to reach the network without a request from the user | Defended in the backend, mitigated in the model server | Weights open no connection; a program that acts on model output does. The backend refuses a tool call to a tool that is not on offer, and its HTTP clients reach only the Egress Allowlist, without redirects or an environment proxy. Each attempt is a Blocked Call the user can read. The model server runs offline and on loopback, but code it runs from a model repository is outside what the backend sees; an operating system firewall is the control for that (ADR 0031) |
 | A thief with your laptop or phone | Reported, not defended | FileVault protects the laptop when it is on. The assistant reports whether it is, and requires nothing. The user's own database is encrypted with a key in the login Keychain (ADR 0030), so a thief who reads the disk without the login password reads cipher text; one who has the password has the Keychain too. On the phone, the capture buffer sits behind the device lock and nothing more |
 | A coding agent working in the checkout, such as Claude Code | Mitigated, not defended | `make assistant` keeps the database in `~/.local/share/personal-assistant/`, outside the checkout, and listens on 8080. `make backend` uses `dev.db` and 8090. `.claude/settings.json` denies Claude Code's file tools the data folder and the key folder, and `CLAUDE.md` tells agents to keep away from them and from port 8080. The file is encrypted with SQLCipher (ADR 0030), so a read of it shows cipher text, and `make backend` refuses to open it. On macOS the key is in the login Keychain, and a program other than the backend that asks for it causes a prompt. An agent's shell commands still run with the user's permissions: they can call the API, run the backend binary, or read the key file on Linux. Secrets in `.env` sit in the checkout |
 | Someone who obtains a copy of the data folder: a backup, a sync service, a copied disk image | Defended for the database | The database file is encrypted with SQLCipher and its key is not in the folder (ADR 0030). The Notebook folder is plain Markdown and is not covered |
@@ -92,6 +93,8 @@ Erase of a Fact is built (ADR 0013, requirement 8): the user finds Facts by thei
 - **Protection of the Connector credential.** The Gmail client secret and refresh token sit in plain text in a `.env` file on the laptop (ADR 0022). Anyone who copies that file can read the user's whole mailbox from anywhere. Since labels shipped (PER-119) the token has `gmail.modify`, so that person can also send, label and delete mail as the user. This needs an update before any other user runs the assistant.
 - **That injected text does not mislead a reply.** The model reads Connector content marked as data, and may still follow an instruction inside it in what it says. The Approval gate limits what such text can make the assistant do outside the machine, not what it says.
 - **Remote resources in replies.** A reply can reference an image at an attacker's URL, for example Markdown that injected text made the model write. A client that loads it sends a request to that address, and the address can carry what the model put in the URL. The client must not load remote images from model text. This is being fixed in the client (PER-116). Until then the assistant does not claim that a reply cannot send data out.
+- **That the model server opens no connection.** The backend's own clients reach only the Egress Allowlist, and `make serve` starts the model server offline (requirements 20 and 21). Code that the model server runs, such as Python from a model repository loaded with `trust_remote_code`, or an action in oMLX's dashboard, can still open a connection, and the backend does not see it. Only an operating system firewall stops that (see [Keeping the model server off the network](#keeping-the-model-server-off-the-network)).
+- **That the user sees every Blocked Call in the client.** The backend stores them and serves them at `/blocked-calls`. Privacy Status does not show them yet, and the Audit Export does not include them yet.
 - Defence against the three non-goals above.
 
 ## v0 requirements
@@ -132,6 +135,27 @@ Erase of a Fact is built (ADR 0013, requirement 8): the user finds Facts by thei
 17. Privacy Status reports disk encryption, whether reachability is Tailscale-only, where the chokepoint points, whether a Diagnostic Session is running, how many captures are pending on this device, and whether the browser granted persistent storage for them. It turns "prove it" from a conversation into a screen. Once a Connector exists, it also lists the Disclosures and the standing Approvals, each of which the user can revoke.
 18. No call leaves through the port without an Approval for that exact request. The model can ask for one, and the user gives it in the client, in a control the model cannot trigger. In a turn that read Connector content, an Outward Act needs a new Approval, even one approved "always" (ADR 0020).
 19. Each call that leaves through the port writes a Disclosure before it is sent. A Disclosure is a stored record, never a log line (requirement 1). It appears under the reply that caused it, in Privacy Status and in the Audit Export.
+20. Every HTTP client of the backend is built by one egress module, over the Egress Allowlist: the origins of the configured model servers and of the calendar address. A request to any other origin is not sent. No client follows a redirect or reads a proxy from the environment. A tool call the model makes to a tool that is not on offer is refused. Each refused request and each redirect to another origin is a Blocked Call, a stored record the user can read and erase, never a log line (ADR 0031).
+21. The model server runs offline: `make serve` starts it on loopback with the Hugging Face hub, telemetry and oMLX's MCP config switched off by environment. Downloading a model is a separate step that the user starts (ADR 0031).
+
+### Keeping the model server off the network
+
+The backend cannot stop a connection that another process opens. Model code from a repository (`trust_remote_code`), a
+dependency of the model server or an oMLX dashboard action runs in the model server's process. To deny that process
+everything but loopback, use the operating system:
+
+- **macOS.** A per-process firewall, such as LuLu (free, open source) or Little Snitch. Deny all outbound connections
+  for the oMLX process (`omlx`, and the Python interpreter under `$(brew --prefix omlx)/libexec/bin/`) and for
+  `llama-server`. Allow them only while `make download` or `hf download` fetches a model, which runs as `hf`, not as
+  the server. macOS `pf` filters by address and port, not by process, so it fits a dedicated user account rather than
+  a process.
+- **Linux.** Run `llama-server` as a dedicated user and drop that user's outbound traffic except to loopback with an
+  `nftables` rule on `meta skuid`. OpenSnitch is a per-process firewall in the style of LuLu.
+- **oMLX settings.** Turn MCP off in the oMLX dashboard. `make serve` does not pass `OMLX_MCP_CONFIG`, but oMLX also
+  reads an MCP config saved in its own settings. The backend refuses and records any tool that oMLX adds, so this
+  stops the attempt one step earlier.
+
+The assistant does not claim this layer. It is guidance until the desktop app or `install.sh` can set it up.
 
 ## Subjects who are not the user
 
