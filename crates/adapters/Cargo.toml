@@ -13,6 +13,7 @@ async-trait.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 futures-util.workspace = true
+getrandom.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
@@ -26,6 +27,9 @@ topcoat.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 rrule.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework.workspace = true
 
 [dev-dependencies]
 pa-application = { workspace = true, features = ["testing"] }

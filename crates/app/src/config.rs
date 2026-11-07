@@ -100,10 +100,23 @@ pub struct ServerConfig {
     pub trusted_origins: Vec<String>,
 }
 
+/// `encryption` is off for development data. The user's own assistant keeps its key in the Keychain on macOS and in
+/// `key_file` elsewhere (ADR 0030).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct DatabaseConfig {
     pub path: PathBuf,
+    pub encryption: Encryption,
+    pub key_file: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Encryption {
+    #[default]
+    Off,
+    Keychain,
+    KeyFile,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -187,7 +200,7 @@ impl Default for ServerConfig {
 
 impl Default for DatabaseConfig {
     fn default() -> Self {
-        Self { path: PathBuf::from("dev.db") }
+        Self { path: PathBuf::from("dev.db"), encryption: Encryption::Off, key_file: String::new() }
     }
 }
 
@@ -305,6 +318,17 @@ impl Config {
         if let Some(path) = environment.var("PA_DB_PATH") {
             self.database.path = PathBuf::from(path);
         }
+        if let Some(encryption) = environment.var("PA_DB_ENCRYPTION") {
+            self.database.encryption = match encryption.as_str() {
+                "off" => Encryption::Off,
+                "keychain" => Encryption::Keychain,
+                "key-file" => Encryption::KeyFile,
+                other => bail!("PA_DB_ENCRYPTION is {other}; use off, keychain or key-file"),
+            };
+        }
+        if let Some(path) = environment.var("PA_DB_KEY_FILE") {
+            self.database.key_file = path;
+        }
         if let Some(engine) = environment.var("PA_ENGINE") {
             self.inference.engine = engine;
         }
@@ -351,17 +375,13 @@ impl Config {
 
     /// The Notebook folder, with `~` expanded, or None when the Notebook is off.
     pub fn notebook_folder(&self, environment: &dyn Environment) -> Option<PathBuf> {
-        let path = self.notebook.path.trim();
-        if path.is_empty() {
-            return None;
-        }
-        match (path.strip_prefix('~'), environment.var("HOME")) {
-            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-                Some(PathBuf::from(home).join(rest.trim_start_matches('/')))
-            }
-            (Some(_), None) => None,
-            _ => Some(PathBuf::from(path)),
-        }
+        expand_home(&self.notebook.path, environment)
+    }
+
+    /// The file that holds the database key under `key-file`, with `~` expanded.
+    pub fn key_file(&self, environment: &dyn Environment) -> anyhow::Result<PathBuf> {
+        expand_home(&self.database.key_file, environment)
+            .context("database.encryption is key-file, but database.key_file (PA_DB_KEY_FILE) is not set")
     }
 
     /// The environment of the Gmail Connector process when it is enabled: the credentials, the optional base URLs and a
@@ -437,5 +457,19 @@ impl Config {
             },
             calendar_days: self.calendar.days,
         })
+    }
+}
+
+fn expand_home(path: &str, environment: &dyn Environment) -> Option<PathBuf> {
+    let path = path.trim();
+    if path.is_empty() {
+        return None;
+    }
+    match (path.strip_prefix('~'), environment.var("HOME")) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+            Some(PathBuf::from(home).join(rest.trim_start_matches('/')))
+        }
+        (Some(_), None) => None,
+        _ => Some(PathBuf::from(path)),
     }
 }

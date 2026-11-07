@@ -1,8 +1,10 @@
 //! SQLite persistence for every store port: one file, one connection, the schema of the Flyway migrations, FTS5 for
-//! keyword Recall and sqlite-vec for vector Recall (ADR 0006, ADR 0016, ADR 0017).
+//! keyword Recall and sqlite-vec for vector Recall (ADR 0006, ADR 0016, ADR 0017). The user's own database is
+//! encrypted with SQLCipher (ADR 0030).
 
 mod approvals;
 mod codec;
+mod encryption;
 mod facts;
 mod fts;
 mod migrations;
@@ -19,6 +21,9 @@ use pa_application::port::outbound::{StoreError, Transactions};
 use parking_lot::ReentrantMutex;
 use rusqlite::Connection;
 
+#[cfg(target_os = "macos")]
+pub use encryption::Keychain;
+pub use encryption::{DatabaseKey, KeyFile, KeyStore};
 pub use fts::to_fts_match_query;
 
 /// Every store port over one SQLite connection. A transaction holds the connection for its thread, so the stores it
@@ -29,9 +34,17 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
+    /// A plain database, for development, tests and evaluations. Refuses a file that is not plain SQLite.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         register_sqlite_vec();
+        encryption::ensure_plain(path)?;
         Self::configure(Connection::open(path).map_err(failed("open the database"))?)
+    }
+
+    /// The user's own database, encrypted with the key in `keys`. A plain database at `path` is encrypted first.
+    pub fn open_encrypted(path: &Path, keys: &dyn KeyStore) -> Result<Self, StoreError> {
+        register_sqlite_vec();
+        Self::configure(encryption::open(path, keys)?)
     }
 
     pub fn open_in_memory() -> Result<Self, StoreError> {

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::path::PathBuf;
 
-use pa_app::config::{Config, Environment};
+use pa_app::config::{Config, Encryption, Environment};
 
 struct Vars(HashMap<&'static str, &'static str>);
 
@@ -162,5 +163,31 @@ fn the_gmail_connector_program_is_by_default_the_one_the_workspace_builds_next_t
 
     assert_eq!(program, here.parent().unwrap().join("connector-gmail"));
     let configured = Config::parse("[connectors.gmail]\ncommand = \"/opt/connector-gmail\"\n").unwrap();
-    assert_eq!(configured.connectors.gmail.program(), std::path::PathBuf::from("/opt/connector-gmail"));
+    assert_eq!(configured.connectors.gmail.program(), PathBuf::from("/opt/connector-gmail"));
+}
+
+#[test]
+fn the_database_is_plain_by_default_and_the_environment_turns_encryption_on() {
+    assert_eq!(Config::default().database.encryption, Encryption::Off);
+
+    let vars = Vars(HashMap::from([
+        ("PA_DB_ENCRYPTION", "key-file"),
+        ("PA_DB_KEY_FILE", "~/.config/personal-assistant/database.key"),
+        ("HOME", "/home/me"),
+    ]));
+    let config = Config::load(&vars).unwrap();
+    assert_eq!(config.database.encryption, Encryption::KeyFile);
+    assert_eq!(
+        config.key_file(&vars).unwrap(),
+        PathBuf::from("/home/me/.config/personal-assistant/database.key")
+    );
+
+    let keychain = Vars(HashMap::from([("PA_DB_ENCRYPTION", "keychain")]));
+    assert_eq!(Config::load(&keychain).unwrap().database.encryption, Encryption::Keychain);
+    let file = Config::parse("[database]\nencryption = \"keychain\"\n").unwrap();
+    assert_eq!(file.database.encryption, Encryption::Keychain);
+
+    assert!(Config::load(&Vars(HashMap::from([("PA_DB_ENCRYPTION", "yes")]))).is_err());
+    assert!(Config::parse("[database]\nencryption = \"aes\"\n").is_err());
+    assert!(Config::default().key_file(&none()).is_err());
 }

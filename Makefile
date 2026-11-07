@@ -283,12 +283,19 @@ backend: ## Run the dev backend on :8090 with dev.db, against the model server
 # Your own assistant: a release build on 8080 whose database lives outside the checkout, in ASSISTANT_DATA, so a coding
 # agent working in the repository does not come across it (.claude/settings.json also denies reading it). The Notebook
 # is the configured one (~/vaults/assistant by default). On the first start it moves a database that an older checkout
-# kept in the repository there.
+# kept in the repository there. The database is encrypted with SQLCipher (ADR 0030): the key is in the login Keychain on
+# macOS and in ASSISTANT_KEY_FILE elsewhere, and the backend encrypts a plain database it finds in place.
 ASSISTANT_DATA ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/personal-assistant
 ASSISTANT_DB   := $(ASSISTANT_DATA)/personal-assistant.db
 CHECKOUT_DBS   := personal-assistant.db rust/personal-assistant.db server/build/personal-assistant.sqlite
+ASSISTANT_KEY_FILE ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/personal-assistant/database.key
+ifeq ($(UNAME_S),Darwin)
+ASSISTANT_ENCRYPTION ?= keychain
+else
+ASSISTANT_ENCRYPTION ?= key-file
+endif
 
-assistant: ## Run your own assistant on :8080, its database in ~/.local/share/personal-assistant
+assistant: ## Run your own assistant on :8080, its encrypted database in ~/.local/share/personal-assistant
 	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
 	mkdir -p "$(ASSISTANT_DATA)"; \
 	if [ ! -e "$(ASSISTANT_DB)" ]; then \
@@ -306,7 +313,8 @@ assistant: ## Run your own assistant on :8080, its database in ~/.local/share/pe
 	set -a; [ -f .env ] && . ./.env; set +a; \
 	[ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && export PA_GMAIL_ENABLED=true; \
 	cargo build --release --bin connector-gmail --bin personal-assistant; \
-	$(BACKEND_ENV) PA_PORT=8080 PA_DB_PATH="$(ASSISTANT_DB)" ./target/release/personal-assistant
+	$(BACKEND_ENV) PA_PORT=8080 PA_DB_PATH="$(ASSISTANT_DB)" PA_DB_ENCRYPTION=$(ASSISTANT_ENCRYPTION) \
+	  PA_DB_KEY_FILE="$(ASSISTANT_KEY_FILE)" ./target/release/personal-assistant
 
 build: ## Build the backend, the Gmail Connector, the evaluations and the terminal client
 	cargo build --workspace

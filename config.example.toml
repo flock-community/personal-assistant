@@ -1,5 +1,5 @@
 # Copy to config.toml (git-ignored) or point PA_CONFIG at a file. Every field is optional; these are the defaults.
-# Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
+# Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_DB_ENCRYPTION, PA_DB_KEY_FILE, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
 # PA_EMBEDDING_MODEL, NOTEBOOK_PATH, PA_GMAIL_ENABLED.
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
@@ -20,6 +20,11 @@ trusted_origins = ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts
 # data only. `make assistant` keeps your own data outside the checkout, in ~/.local/share/personal-assistant/, where a
 # coding agent working in the repository does not look.
 path = "dev.db"
+# ADR 0030: off keeps a plain SQLite file, for development. `make assistant` encrypts your own database with SQLCipher:
+# keychain keeps the key in the macOS login Keychain, key-file keeps it in key_file (created with mode 600). A plain
+# database at path is encrypted in place on the first start with a key. Lose the key and the database cannot be read.
+encryption = "off"
+key_file = ""
 
 [inference]
 # llama-cpp (ADR 0005) or omlx. llama-server serves one model and takes no model name; oMLX needs both names.
