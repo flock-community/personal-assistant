@@ -9,6 +9,7 @@ mod facts;
 mod fts;
 mod migrations;
 mod pages;
+mod relations;
 mod sessions;
 mod summaries;
 mod threads;

@@ -377,6 +377,7 @@ pub async fn run_case(
                 message_id: MessageId::mint(),
                 embedding: embeddings.get(&seed.statement).cloned(),
                 part,
+                linked_to: None,
             },
         )?;
     }

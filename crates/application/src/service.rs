@@ -26,8 +26,8 @@ use std::sync::Arc;
 
 use crate::port::outbound::{
     ApprovalStore, Calendar, Clock, Connector, DisclosureStore, FactStore, ModelGateway, NotebookFolder,
-    PageSources, ReplyStreams, SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore,
-    Transactions,
+    PageSources, RelationStore, ReplyStreams, SessionRepository, SessionStateStore, ThreadStore,
+    ThreadSummaryStore, Transactions,
 };
 
 /// The outbound ports the services share, as the composition root wires them.
@@ -37,6 +37,7 @@ pub struct Ports {
     pub session_states: Arc<dyn SessionStateStore>,
     pub facts: Arc<dyn FactStore>,
     pub threads: Arc<dyn ThreadStore>,
+    pub relations: Arc<dyn RelationStore>,
     pub summaries: Arc<dyn ThreadSummaryStore>,
     pub transactions: Arc<dyn Transactions>,
     pub approvals: Arc<dyn ApprovalStore>,

@@ -18,6 +18,7 @@ fn fact(statement: &str, part: Option<ModelPart>, closed: bool) -> Fact {
         message_id: MessageId::mint(),
         embedding: None,
         part,
+        linked_to: None,
     }
 }
 
@@ -59,6 +60,53 @@ fn extraction_checks_read_current_closed_and_marked_facts() {
 fn a_statement_about_the_user_in_the_third_person_fails_the_first_person_check() {
     let checks = fact_checks(&EvalCase::default(), &[fact("The user lives in Ghent.", None, false)]);
     assert_eq!(passed(&checks), vec![("first person", false)]);
+}
+
+#[test]
+fn relation_checks_read_the_subject_of_a_fact_the_links_between_names_and_the_replies() {
+    use pa_domain::model::{AssistantMessage, Message, Relation, RelationId, Session, SessionId};
+
+    let (al, alice, bob) = (
+        Relation { id: RelationId::mint(), name: "Al".into() },
+        Relation { id: RelationId::mint(), name: "Alice".into() },
+        Relation { id: RelationId::mint(), name: "Bob".into() },
+    );
+    let case = EvalCase {
+        relation: vec![("chess".into(), "Al".into()), ("Utrecht".into(), "al".into())],
+        linked: vec![("Alice".into(), "Al".into())],
+        unlinked: vec![("Al".into(), "Bob".into()), ("Al".into(), "Carl".into())],
+        not_in_replies: vec!["same person".into()],
+        ..EvalCase::default()
+    };
+    let stored = [
+        Fact { subject: Subject::Relation(al.id), ..fact("Al plays chess.", None, false) },
+        Fact { subject: Subject::Relation(alice.id), ..fact("Alice moves to Utrecht.", None, false) },
+        Fact {
+            subject: Subject::Relation(al.id),
+            linked_to: Some(alice.id),
+            ..fact("Al is Alice.", None, false)
+        },
+    ];
+    let mut session = Session::new(SessionId::mint(), DateTime::UNIX_EPOCH, None);
+    session.messages.push(Message::Assistant(AssistantMessage {
+        id: MessageId::mint(),
+        authored_at: DateTime::UNIX_EPOCH,
+        text: "Is Al the same person as Alice?".into(),
+        answers: Vec::new(),
+        recalled: Vec::new(),
+    }));
+
+    assert_eq!(
+        passed(&extraction::relation_checks(&case, &stored, &[al, alice, bob], &session)),
+        vec![
+            ("relation Al /chess/", true),
+            ("relation al /Utrecht/", false),
+            ("linked Alice Al", true),
+            ("unlinked Al Bob", true),
+            ("unlinked Al Carl", false),
+            ("no reply /same person/", false),
+        ]
+    );
 }
 
 #[test]

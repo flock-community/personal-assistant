@@ -202,6 +202,7 @@ async fn ask(
                 message_id: MessageId::mint(),
                 embedding: None,
                 part: Some(ModelPart::Backstory),
+                linked_to: None,
             },
         )?;
     }

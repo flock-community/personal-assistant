@@ -162,6 +162,8 @@ pub(super) fn extraction_format() -> Value {
                     ("message", integer.clone()),
                     ("language", string.clone()),
                     ("text", string.clone()),
+                    ("about", string.clone()),
+                    ("sameAs", string.clone()),
                     ("preference", boolean.clone()),
                     ("term", boolean.clone()),
                     ("backstory", boolean),
@@ -403,12 +405,16 @@ struct ExtractionDto {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct StatementDto {
     message: i64,
     text: String,
     #[serde(default)]
     language: String,
+    #[serde(default)]
+    about: String,
+    #[serde(default)]
+    same_as: String,
     #[serde(default)]
     preference: bool,
     #[serde(default)]
@@ -448,6 +454,8 @@ pub(super) fn parse_extraction(content: &str) -> Result<ExtractionReply, ModelEr
                 message: index(s.message),
                 text: s.text,
                 language: s.language,
+                about: s.about,
+                same_as: s.same_as,
                 preference: s.preference,
                 term: s.term,
                 backstory: s.backstory,
@@ -506,6 +514,19 @@ mod tests {
             Err(ModelError::UnparseableExtraction)
         ));
         assert!(matches!(parse_extraction(r#"{"thread":""}"#), Err(ModelError::UnparseableExtraction)));
+    }
+
+    #[test]
+    fn a_statement_names_the_person_it_is_about_and_the_second_name_of_a_link() {
+        let reply = parse_extraction(
+            r#"{"thread":"","intent":"","statements":[{"message":0,"text":"Al is Alice.","about":"Al","sameAs":"Alice"},{"message":0,"text":"I bike."}],"supersedes":[],"corrects":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (reply.statements[0].about.as_str(), reply.statements[0].same_as.as_str()),
+            ("Al", "Alice")
+        );
+        assert_eq!(reply.statements[1].relation_name(), None);
     }
 
     #[test]

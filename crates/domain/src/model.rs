@@ -95,12 +95,59 @@ pub struct Fact {
     /// None until the embedding model has embedded the Statement (ADR 0017).
     pub embedding: Option<Vec<f32>>,
     pub part: Option<ModelPart>,
+    /// Set on a link Fact only: the user said that the Relation of `subject` and this one are one person (ADR 0007).
+    pub linked_to: Option<RelationId>,
 }
 
 impl Fact {
     pub fn is_current(&self) -> bool {
         self.valid_to.is_none()
     }
+
+    /// The Relations the Fact is about: its Subject, and the Relation a link Fact joins it to.
+    pub fn relations(&self) -> Vec<RelationId> {
+        let subject = match self.subject {
+            Subject::Relation(id) => Some(id),
+            Subject::User => None,
+        };
+        subject.into_iter().chain(self.linked_to).collect()
+    }
+}
+
+/// A person in the user's life, created the first time the user names them plainly. Two spellings are two
+/// Relations (ADR 0007).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Relation {
+    pub id: RelationId,
+    pub name: String,
+}
+
+/// `start` and every Relation the current link Facts among `links` join to it, directly or through other Relations.
+pub fn linked_relations(start: &[RelationId], links: &[Fact]) -> Vec<RelationId> {
+    let pairs: Vec<Vec<RelationId>> = links
+        .iter()
+        .filter(|fact| fact.is_current() && fact.linked_to.is_some())
+        .map(Fact::relations)
+        .collect();
+    let mut found: Vec<RelationId> = Vec::new();
+    for id in start {
+        if !found.contains(id) {
+            found.push(*id);
+        }
+    }
+    let mut next = 0;
+    while next < found.len() {
+        let id = found[next];
+        for pair in pairs.iter().filter(|pair| pair.contains(&id)) {
+            for other in pair {
+                if !found.contains(other) {
+                    found.push(*other);
+                }
+            }
+        }
+        next += 1;
+    }
+    found
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

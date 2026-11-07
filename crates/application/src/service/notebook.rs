@@ -139,7 +139,7 @@ impl<'a> Update<'a> {
         let sessions = ports.sessions.all()?;
         let ids: Vec<MessageId> = sessions.iter().flat_map(|s| s.messages.iter().map(Message::id)).collect();
         let threads = ports.threads.all()?.into_iter().map(|t| (t.id, t)).collect();
-        let planned = plan_pages(&ports.facts.find_by_messages(&ids)?, &threads);
+        let planned = plan_pages(&ports.facts.find_by_messages(&ids)?, &threads, &ports.relations.all()?);
         for page in &planned {
             self.write(page, &planned).await?;
         }

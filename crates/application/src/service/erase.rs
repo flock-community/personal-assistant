@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use pa_domain::model::{Fact, FactId};
+use pa_domain::model::{Fact, FactId, RelationId};
 use pa_domain::recall::fuse;
 
 use super::{ConsolidationService, NotebookService, Ports, kind};
@@ -58,38 +58,76 @@ impl Erase for EraseService {
         Ok(found)
     }
 
-    /// ADR 0001: destroys the Facts and every Thread summary made from them in one transaction, then writes those
-    /// summaries again from the Facts that remain. A summary is never edited to take one Fact out. Every Notebook
-    /// page that cites one of the Facts is written again from its other sources, or deleted, before it returns
-    /// (ADR 0025).
+    /// ADR 0001: destroys the Facts and every Thread summary made from them, then writes those summaries again from
+    /// the Facts that remain. Every Notebook page that cites one of the Facts is written again from its other
+    /// sources, or deleted, before it returns (ADR 0025).
     async fn erase_all(&self, ids: &[FactId]) -> Result<Vec<FactId>, StoreError> {
-        let ports = &self.ports;
-        let (erased, threads) = in_transaction(ports.transactions.as_ref(), || {
-            let mut seen = HashSet::new();
-            let mut erased = Vec::new();
-            for &id in ids {
-                if seen.insert(id) && ports.facts.find_by_id(id)?.is_some() {
-                    erased.push(id);
+        let facts = &self.ports.facts;
+        let (erased, threads) = self.erase_facts(
+            || {
+                let mut seen = HashSet::new();
+                let mut erased = Vec::new();
+                for &id in ids {
+                    if seen.insert(id) && facts.find_by_id(id)?.is_some() {
+                        erased.push(id);
+                    }
                 }
-            }
-            let mut threads = Vec::new();
-            for &id in &erased {
-                threads.extend(ports.summaries.erase_made_from(id)?);
-            }
-            threads.sort_unstable();
-            threads.dedup();
-            ports.summaries.mark_pending(&threads)?;
-            ports.pages.release(&erased)?;
-            for &id in &erased {
-                ports.facts.erase(id)?;
-            }
-            Ok((erased, threads))
-        })?;
-        tracing::debug!(facts = erased.len(), summaries = threads.len(), "erased");
+                Ok(erased)
+            },
+            None,
+        )?;
+        tracing::debug!(facts = erased.len(), summaries = threads, "erased");
         if !erased.is_empty() {
             self.consolidation.write_pending_summaries().await;
             self.notebook.update().await;
         }
         Ok(erased)
+    }
+
+    /// ADR 0007: Erase applied to a Relation leaves no reference to it. It destroys the Facts about it, the link
+    /// Facts that name it and the Relation in one transaction, as `erase_all` does for Facts.
+    async fn erase_subject(&self, id: RelationId) -> Result<(), StoreError> {
+        let facts = &self.ports.facts;
+        let (erased, threads) = self.erase_facts(
+            || Ok(facts.find_by_relations(&[id])?.into_iter().map(|f| f.id).collect()),
+            Some(id),
+        )?;
+        tracing::debug!(relation = %id, facts = erased.len(), summaries = threads, "erased subject");
+        self.consolidation.write_pending_summaries().await;
+        self.notebook.update().await;
+        Ok(())
+    }
+}
+
+impl EraseService {
+    /// ADR 0001: destroys the Facts `select` names, every Thread summary made from them and, when given, the
+    /// Relation, in one transaction, and marks those summaries to be written again from the Facts that remain. A
+    /// summary is never edited to take one Fact out. Every Notebook page that cites a Fact is released, so it is
+    /// written again from its other sources, or deleted (ADR 0025). Returns the Facts and how many summaries it
+    /// erased.
+    fn erase_facts(
+        &self,
+        select: impl FnOnce() -> Result<Vec<FactId>, StoreError>,
+        relation: Option<RelationId>,
+    ) -> Result<(Vec<FactId>, usize), StoreError> {
+        let ports = &self.ports;
+        in_transaction(ports.transactions.as_ref(), || {
+            let ids = select()?;
+            let mut threads = Vec::new();
+            for &id in &ids {
+                threads.extend(ports.summaries.erase_made_from(id)?);
+            }
+            threads.sort_unstable();
+            threads.dedup();
+            ports.summaries.mark_pending(&threads)?;
+            ports.pages.release(&ids)?;
+            for &id in &ids {
+                ports.facts.erase(id)?;
+            }
+            if let Some(relation) = relation {
+                ports.relations.erase(relation)?;
+            }
+            Ok((ids, threads.len()))
+        })
     }
 }

@@ -5,11 +5,12 @@ use rusqlite::{OptionalExtension, Row, params, params_from_iter};
 
 use super::SqliteStore;
 use super::codec::{
-    Id, decode_embedding, decode_instant, encode_embedding, encode_instant, fact_id, message_id, thread_id,
+    Id, decode_embedding, decode_instant, encode_embedding, encode_instant, fact_id, message_id, relation_id,
+    thread_id,
 };
 use super::fts::to_fts_match_query;
 
-const COLUMNS: &str = "facts.id, facts.statement, facts.subject_type, facts.subject_id, facts.provenance, facts.valid_from, facts.valid_to, facts.thread_id, facts.message_id, facts.embedding, facts.part";
+const COLUMNS: &str = "facts.id, facts.statement, facts.subject_type, facts.subject_id, facts.provenance, facts.valid_from, facts.valid_to, facts.thread_id, facts.message_id, facts.embedding, facts.part, facts.linked_to";
 
 impl FactStore for SqliteStore {
     fn save(&self, fact: &Fact) -> Result<(), StoreError> {
@@ -19,8 +20,8 @@ impl FactStore for SqliteStore {
         };
         self.atomic(|c| {
             c.execute(
-                "INSERT INTO facts (id, statement, subject_type, subject_id, provenance, valid_from, valid_to, thread_id, message_id, embedding, part)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO facts (id, statement, subject_type, subject_id, provenance, valid_from, valid_to, thread_id, message_id, embedding, part, linked_to)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     Id(fact.id.0),
                     fact.statement,
@@ -33,6 +34,7 @@ impl FactStore for SqliteStore {
                     Id(fact.message_id.0),
                     fact.embedding.as_deref().map(encode_embedding),
                     fact.part.map(part_name),
+                    fact.linked_to.map(|id| Id(id.0)),
                 ],
             )?;
             c.execute("INSERT INTO facts_fts (id, statement) VALUES (?1, ?2)", params![Id(fact.id.0), fact.statement])?;
@@ -129,6 +131,28 @@ impl FactStore for SqliteStore {
         self.query(
             &format!("SELECT {COLUMNS} FROM facts WHERE message_id IN ({placeholders}) ORDER BY valid_from"),
             params_from_iter(message_ids.iter().map(|id| Id(id.0))),
+        )
+    }
+
+    fn find_by_relations(&self, ids: &[RelationId]) -> Result<Vec<Fact>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; ids.len()].join(", ");
+        self.query(
+            &format!(
+                "SELECT {COLUMNS} FROM facts
+                 WHERE (subject_type = 'RELATION' AND subject_id IN ({placeholders})) OR linked_to IN ({placeholders})
+                 ORDER BY valid_from"
+            ),
+            params_from_iter(ids.iter().chain(ids).map(|id| Id(id.0))),
+        )
+    }
+
+    fn find_current_links(&self) -> Result<Vec<Fact>, StoreError> {
+        self.query(
+            &format!("SELECT {COLUMNS} FROM facts WHERE linked_to IS NOT NULL AND valid_to IS NULL"),
+            [],
         )
     }
 
@@ -266,5 +290,6 @@ fn to_fact(row: &Row<'_>) -> rusqlite::Result<Fact> {
         message_id: message_id(row.get(8)?),
         embedding: row.get::<_, Option<Vec<u8>>>(9)?.as_deref().map(decode_embedding),
         part,
+        linked_to: row.get::<_, Option<Id>>(11)?.map(relation_id),
     })
 }

@@ -56,6 +56,7 @@ fn fact() -> Fact {
         message_id: MessageId::mint(),
         embedding: Some(vec![0.1, -0.2, 0.3]),
         part: None,
+        linked_to: None,
     }
 }
 

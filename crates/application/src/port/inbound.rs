@@ -9,7 +9,8 @@ use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::model::{
-    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, Session, SessionId, UserMessage,
+    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, RelationId, Session, SessionId,
+    UserMessage,
 };
 
 use crate::port::outbound::{MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError};
@@ -114,6 +115,10 @@ pub trait Erase: Send + Sync {
     async fn erase(&self, id: FactId) -> Result<(), StoreError> {
         self.erase_all(&[id]).await.map(drop)
     }
+
+    /// Erase applied to a Relation: destroys every Fact about the Relation, every link Fact that names it, and the
+    /// Relation, as `erase_all` does for Facts. The user's own Facts that mention the person stay (ADR 0007).
+    async fn erase_subject(&self, id: RelationId) -> Result<(), StoreError>;
 }
 
 #[async_trait]

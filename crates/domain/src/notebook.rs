@@ -11,7 +11,9 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 
 use crate::format::{day, minute};
-use crate::model::{Fact, ModelPart, Provenance, Subject, Thread, ThreadId};
+use crate::model::{
+    Fact, ModelPart, Provenance, Relation, RelationId, Subject, Thread, ThreadId, linked_relations,
+};
 
 pub const INDEX: &str = "index.md";
 pub const LOG: &str = "log.md";
@@ -87,9 +89,14 @@ static LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[([^\]|]+)\|([^\]]+)]]").expect("valid pattern"));
 
 /// Which pages the Notebook has and which Facts each one is written from: a page about the user for the Facts
-/// outside any Thread, a page and a Lexicon page per Thread, and a page per Relation. A page with no sources does not
-/// exist. Only asserted and confirmed Facts are sources: an Inference never leaves the conversation.
-pub fn plan_pages(facts: &[Fact], threads: &HashMap<ThreadId, Thread>) -> Vec<NotebookPage> {
+/// outside any Thread, a page and a Lexicon page per Thread, and a page per Relation. Relations the user linked share
+/// one page, named after all their names (ADR 0007). A page with no sources does not exist. Only asserted and
+/// confirmed Facts are sources: an Inference never leaves the conversation.
+pub fn plan_pages(
+    facts: &[Fact],
+    threads: &HashMap<ThreadId, Thread>,
+    relations: &[Relation],
+) -> Vec<NotebookPage> {
     let mut shown: Vec<&Fact> = facts.iter().filter(|f| f.provenance != Provenance::Inferred).collect();
     shown.sort_by_key(|fact| fact.valid_from);
     let of = |keep: &dyn Fn(&Fact) -> bool| shown.iter().filter(|f| keep(f)).map(|f| (*f).clone()).collect();
@@ -103,7 +110,9 @@ pub fn plan_pages(facts: &[Fact], threads: &HashMap<ThreadId, Thread>) -> Vec<No
         id: None,
         sources: of(&|f| f.subject == Subject::User && f.thread_id.is_none()),
     }];
-    for (thread, title) in titles(&sorted) {
+    let thread_names: Vec<(String, String)> =
+        sorted.iter().map(|t| (t.id.to_string(), t.name.clone())).collect();
+    for (thread, title) in sorted.iter().zip(titles(&thread_names, "Thread")) {
         let id = thread.id;
         pages.push(NotebookPage {
             path: format!("Threads/{title}.md"),
@@ -120,55 +129,80 @@ pub fn plan_pages(facts: &[Fact], threads: &HashMap<ThreadId, Thread>) -> Vec<No
             sources: of(&|f| f.thread_id == Some(id) && f.part == Some(ModelPart::Term)),
         });
     }
-    let mut relations: Vec<_> = shown
+    let groups = relation_groups(&shown, relations);
+    let group_names: Vec<(String, String)> = groups
         .iter()
-        .filter_map(|f| match f.subject {
-            Subject::Relation(id) => Some(id),
-            Subject::User => None,
+        .map(|group| {
+            let ids = group.iter().map(|(id, _)| id.to_string()).collect::<Vec<_>>().join(" ");
+            let names = group.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(" · ");
+            (ids, names)
         })
-        .collect::<HashSet<_>>()
-        .into_iter()
         .collect();
-    relations.sort();
-    for relation in relations {
-        let title = format!("Relation {}", &relation.to_string()[..8]);
+    for ((group, (ids, _)), title) in groups.iter().zip(&group_names).zip(titles(&group_names, "Relation")) {
+        let members: Vec<RelationId> = group.iter().map(|(id, _)| *id).collect();
         pages.push(NotebookPage {
             path: format!("Relations/{title}.md"),
             title,
             kind: PageKind::Relation,
-            id: Some(relation.to_string()),
-            sources: of(&|f| f.subject == Subject::Relation(relation)),
+            id: Some(ids.clone()),
+            sources: of(&|f| f.relations().iter().any(|id| members.contains(id))),
         });
     }
     pages.retain(|page| !page.sources.is_empty());
     pages
 }
 
-/// A Thread name is written by the model and becomes a file name and a link: characters that would end a link,
-/// leave the folder or hide the file go. Names that are then the same, ignoring case, keep the start of their id.
-fn titles<'a>(threads: &[&'a Thread]) -> Vec<(&'a Thread, String)> {
-    let safe: Vec<(&Thread, String)> = threads
+/// The Relations the shown Facts are about, in groups the current link Facts join, each group and its names sorted
+/// by name. A Relation with no stored name is named after the start of its id.
+fn relation_groups(shown: &[&Fact], relations: &[Relation]) -> Vec<Vec<(RelationId, String)>> {
+    let links: Vec<Fact> = shown.iter().filter(|f| f.linked_to.is_some()).map(|f| (*f).clone()).collect();
+    let name = |id: RelationId| {
+        relations
+            .iter()
+            .find(|relation| relation.id == id)
+            .map_or_else(|| format!("Relation {}", &id.to_string()[..8]), |relation| relation.name.clone())
+    };
+    let mut seen: HashSet<RelationId> = HashSet::new();
+    let mut groups: Vec<Vec<(RelationId, String)>> = Vec::new();
+    for fact in shown {
+        for id in fact.relations() {
+            if seen.contains(&id) {
+                continue;
+            }
+            let mut group: Vec<(RelationId, String)> =
+                linked_relations(&[id], &links).into_iter().map(|member| (member, name(member))).collect();
+            seen.extend(group.iter().map(|(member, _)| *member));
+            group.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()).then(a.0.cmp(&b.0)));
+            groups.push(group);
+        }
+    }
+    groups.sort_by(|a, b| a[0].1.to_lowercase().cmp(&b[0].1.to_lowercase()).then(a[0].0.cmp(&b[0].0)));
+    groups
+}
+
+/// A Thread or Relation name is written by the model and becomes a file name and a link: characters that would end
+/// a link, leave the folder or hide the file go. Names that are then the same, ignoring case, keep the start of
+/// their id. Each entry is an id and a name.
+fn titles(entries: &[(String, String)], fallback: &str) -> Vec<String> {
+    let safe: Vec<String> = entries
         .iter()
-        .map(|thread| {
-            let cleaned =
-                WHITESPACE.replace_all(&UNSAFE.replace_all(&thread.name, " "), " ").trim().to_string();
+        .map(|(_, name)| {
+            let cleaned = WHITESPACE.replace_all(&UNSAFE.replace_all(name, " "), " ").trim().to_string();
             let title = cleaned.trim_start_matches('.').trim().to_string();
-            (*thread, if title.is_empty() { "Thread".to_string() } else { title })
+            if title.is_empty() { fallback.to_string() } else { title }
         })
         .collect();
     let mut clashes: HashMap<String, usize> = HashMap::new();
-    for (_, title) in &safe {
+    for title in &safe {
         *clashes.entry(title.to_lowercase()).or_default() += 1;
     }
     safe.into_iter()
-        .map(|(thread, title)| {
-            if clashes[&title.to_lowercase()] > 1 {
-                let id = thread.id.to_string();
-                (thread, format!("{title} {}", &id[..8]))
-            } else {
-                (thread, title)
-            }
-        })
+        .zip(entries)
+        .map(
+            |(title, (id, _))| {
+                if clashes[&title.to_lowercase()] > 1 { format!("{title} {}", &id[..8]) } else { title }
+            },
+        )
         .collect()
 }
 

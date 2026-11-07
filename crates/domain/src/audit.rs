@@ -11,8 +11,8 @@ use crate::connector::Disclosure;
 use crate::context::SessionState;
 use crate::format::{day, minute};
 use crate::model::{
-    ConnectorExchange, Fact, FactId, Message, MessageId, Provenance, Session, SessionId, Subject, Thread,
-    ThreadId, ThreadSummary,
+    ConnectorExchange, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, Session,
+    SessionId, Subject, Thread, ThreadId, ThreadSummary,
 };
 
 const NO_THREAD: &str = "No thread";
@@ -36,6 +36,7 @@ pub struct AuditRecords<'a> {
     pub disclosures: &'a [Disclosure],
     /// The Connector exchanges by the reply they led to.
     pub exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
+    pub relations: &'a HashMap<RelationId, Relation>,
 }
 
 pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
@@ -58,6 +59,7 @@ struct Pages<'a> {
     session_states: &'a HashMap<SessionId, SessionState>,
     disclosures: Vec<&'a Disclosure>,
     exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
+    relations: &'a HashMap<RelationId, Relation>,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -72,9 +74,9 @@ impl<'a> Pages<'a> {
         let mut threads: Vec<&Thread> = records.threads.values().collect();
         threads.sort_by_key(|thread| thread.name.to_lowercase());
         let mut subjects = vec![Subject::User];
-        for fact in &facts {
-            if matches!(fact.subject, Subject::Relation(_)) && !subjects.contains(&fact.subject) {
-                subjects.push(fact.subject);
+        for id in facts.iter().flat_map(|fact| fact.relations()) {
+            if !subjects.contains(&Subject::Relation(id)) {
+                subjects.push(Subject::Relation(id));
             }
         }
         let session_by_message = sessions
@@ -98,6 +100,7 @@ impl<'a> Pages<'a> {
             session_states: records.session_states,
             disclosures,
             exchanges: records.exchanges,
+            relations: records.relations,
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -137,8 +140,8 @@ impl<'a> Pages<'a> {
         }
         let _ = write!(body, "\n## Subjects ({})\n\n", self.subjects.len());
         for subject in &self.subjects {
-            let count = self.facts.iter().filter(|fact| fact.subject == *subject).count();
-            let _ = writeln!(body, "- {} · Facts: {count}", link(&subject_title(*subject)));
+            let count = self.facts.iter().filter(|fact| is_about(fact, *subject)).count();
+            let _ = writeln!(body, "- {} · Facts: {count}", link(&self.subject_title(*subject)));
         }
         if !self.disclosures.is_empty() {
             let _ =
@@ -240,8 +243,8 @@ impl<'a> Pages<'a> {
     }
 
     fn subject_page(&self, subject: Subject) -> AuditPage {
-        let title = subject_title(subject);
-        let about: Vec<&Fact> = self.facts.iter().filter(|fact| fact.subject == subject).copied().collect();
+        let title = self.subject_title(subject);
+        let about: Vec<&Fact> = self.facts.iter().filter(|fact| is_about(fact, subject)).copied().collect();
         let mut body = String::new();
         if about.is_empty() {
             body.push_str("No Facts.\n");
@@ -261,6 +264,16 @@ impl<'a> Pages<'a> {
             self.fact_lines(&mut body, thread_facts);
         }
         page(title.clone(), format!("Subjects/{title}.md"), body)
+    }
+
+    fn subject_title(&self, subject: Subject) -> String {
+        match subject {
+            Subject::User => "The user".into(),
+            Subject::Relation(id) => match self.relations.get(&id) {
+                Some(relation) => format!("Relation {} {}", link_safe(&relation.name), &id.to_string()[..4]),
+                None => format!("Relation {}", &id.to_string()[..4]),
+            },
+        }
     }
 
     fn disclosures_page(&self) -> Option<AuditPage> {
@@ -351,10 +364,11 @@ fn thread_title(thread: &Thread) -> String {
     format!("Thread {} {}", link_safe(&thread.name), &thread.id.to_string()[..4])
 }
 
-fn subject_title(subject: Subject) -> String {
+/// A link Fact is about both Relations it joins.
+fn is_about(fact: &Fact, subject: Subject) -> bool {
     match subject {
-        Subject::User => "The user".into(),
-        Subject::Relation(id) => format!("Relation {}", &id.to_string()[..4]),
+        Subject::User => fact.subject == Subject::User,
+        Subject::Relation(id) => fact.relations().contains(&id),
     }
 }
 
@@ -374,7 +388,7 @@ fn quote(text: &str) -> String {
         .join("\n")
 }
 
-// A Thread name is written by the model; these characters would end a link or a vault path early.
+// A Thread or Relation name is written by the model; these characters would end a link or a vault path early.
 fn link_safe(name: &str) -> String {
     static UNSAFE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\[\]#|^\\/:]").expect("valid pattern"));
     UNSAFE.replace_all(name, " ").into_owned()

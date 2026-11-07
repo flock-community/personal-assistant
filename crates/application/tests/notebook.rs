@@ -63,6 +63,7 @@ impl App {
             message_id: session.messages[0].id(),
             embedding: None,
             part: None,
+            linked_to: None,
         };
         FactStore::save(self.fakes.store.as_ref(), &fact).unwrap();
         fact
