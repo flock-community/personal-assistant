@@ -79,7 +79,9 @@ curl -sS -X POST http://127.0.0.1:8099/messages -H 'Content-Type: application/js
 
 The response gives `sessionId`; reuse it (as a quoted string, not `null`) to keep sending into the
 same session. Other endpoints: `GET /sessions/{id}` (messages, thread, title), `GET /sessions`
-(list), `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit`.
+(list), `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit`, and Erase: `POST /facts/find` with
+`{"request": "what I said about Mary"}` lists matching Facts without erasing, `POST /facts/erase` with
+`{"factIds": [...]}` destroys them.
 
 ## Wait for Extraction
 
