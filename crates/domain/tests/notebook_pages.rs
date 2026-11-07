@@ -38,6 +38,7 @@ fn fact(statement: &str, thread_id: Option<ThreadId>) -> Fact {
         message_id: MessageId::mint(),
         embedding: None,
         part: None,
+        linked_to: None,
     }
 }
 
@@ -78,7 +79,7 @@ fn threads() -> HashMap<ThreadId, Thread> {
 #[test]
 fn plans_a_page_about_the_user_a_page_and_a_lexicon_page_per_thread_and_a_page_per_relation() {
     let facts = Facts::new();
-    let pages = plan_pages(&facts.all(), &threads());
+    let pages = plan_pages(&facts.all(), &threads(), &[]);
 
     let paths: Vec<&str> = pages.iter().map(|p| p.path.as_str()).collect();
     assert_eq!(
@@ -110,9 +111,11 @@ fn plans_a_page_about_the_user_a_page_and_a_lexicon_page_per_thread_and_a_page_p
 fn an_inference_is_the_source_of_no_page_and_a_page_with_no_sources_does_not_exist() {
     let facts = Facts::new();
     assert!(
-        plan_pages(&facts.all(), &threads()).iter().all(|p| p.sources.iter().all(|f| f.id != facts.dread.id))
+        plan_pages(&facts.all(), &threads(), &[])
+            .iter()
+            .all(|p| p.sources.iter().all(|f| f.id != facts.dread.id))
     );
-    let paths: Vec<String> = plan_pages(&[facts.dread.clone(), facts.dutch.clone()], &threads())
+    let paths: Vec<String> = plan_pages(&[facts.dread.clone(), facts.dutch.clone()], &threads(), &[])
         .into_iter()
         .map(|p| p.path)
         .collect();
@@ -122,7 +125,7 @@ fn an_inference_is_the_source_of_no_page_and_a_page_with_no_sources_does_not_exi
 #[test]
 fn the_source_hash_changes_when_a_source_is_erased_corrected_or_superseded_and_not_otherwise() {
     let facts = Facts::new();
-    let hash = |all: Vec<Fact>| plan_pages(&all, &threads())[1].source_hash();
+    let hash = |all: Vec<Fact>| plan_pages(&all, &threads(), &[])[1].source_hash();
     let before = hash(facts.all());
     let changed = |change: &dyn Fn(&mut Fact)| {
         hash(
@@ -155,7 +158,7 @@ fn a_thread_name_loses_unsafe_characters_and_names_that_then_clash_keep_their_id
     let facts: Vec<Fact> = named.iter().map(|t| fact("A fact.", Some(t.id))).collect();
     let by_id = named.iter().map(|t| (t.id, t.clone())).collect();
 
-    let paths: Vec<String> = plan_pages(&facts, &by_id)
+    let paths: Vec<String> = plan_pages(&facts, &by_id, &[])
         .into_iter()
         .filter(|p| p.kind == PageKind::Thread)
         .map(|p| p.path)
@@ -168,7 +171,7 @@ fn a_thread_name_loses_unsafe_characters_and_names_that_then_clash_keep_their_id
 
 #[test]
 fn the_prompt_lists_the_sources_and_the_pages_to_link_and_frames_the_page_as_it_stands_as_data() {
-    let pages = plan_pages(&Facts::new().all(), &threads());
+    let pages = plan_pages(&Facts::new().all(), &threads(), &[]);
 
     let from_sources = page_prompt(&pages[1], &pages, None).input;
     assert!(from_sources.contains(
@@ -192,7 +195,7 @@ fn the_prompt_lists_the_sources_and_the_pages_to_link_and_frames_the_page_as_it_
 
 #[test]
 fn a_page_file_carries_frontmatter_with_the_owner_marker_and_its_body_comes_back_without_it() {
-    let page = plan_pages(&Facts::new().all(), &threads())[1].clone();
+    let page = plan_pages(&Facts::new().all(), &threads(), &[])[1].clone();
     let file = page_file(&page, "# House move\n\nYou move in April.", at(23));
 
     let head: Vec<&str> = file.lines().take(7).collect();
@@ -224,7 +227,7 @@ fn a_file_is_owned_only_when_its_frontmatter_carries_the_marker() {
 
 #[test]
 fn the_index_lists_every_page_by_kind_and_links_the_log_and_a_log_entry_names_a_page() {
-    let index = index_file(&plan_pages(&Facts::new().all(), &threads()));
+    let index = index_file(&plan_pages(&Facts::new().all(), &threads(), &[]));
 
     assert!(index.contains("## Threads\n\n- [[Threads/House move|House move]]\n"));
     assert!(index.contains("## Relations\n\n- [[Relations/Relation a0a00000|Relation a0a00000]]\n"));
@@ -237,7 +240,7 @@ fn the_index_lists_every_page_by_kind_and_links_the_log_and_a_log_entry_names_a_
 
 #[test]
 fn a_page_edit_is_the_lines_removed_and_added_and_its_message_frames_them_as_page_text() {
-    let page = plan_pages(&Facts::new().all(), &threads())[1].clone();
+    let page = plan_pages(&Facts::new().all(), &threads(), &[])[1].clone();
     let before = page_file(&page, "# House move\n\nYou move in April.\n\nAnouk helps.", at(23));
     let after = before.replace("You move in April.", "You move in May.\n\nCall the movers.") + "\n\n";
 

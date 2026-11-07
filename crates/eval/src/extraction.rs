@@ -6,10 +6,10 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
-use pa_application::port::outbound::{ModelGateway, SessionStateStore};
+use pa_application::port::outbound::{ModelGateway, RelationStore, SessionStateStore};
 use pa_application::settings::Settings;
 use pa_domain::context::{SessionState, opening_message};
-use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, ModelPart, Session};
+use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, ModelPart, Relation, Session, Subject};
 use serde::Deserialize;
 
 use crate::harness::{Backend, RecordingModel, batch, matches};
@@ -23,7 +23,10 @@ use crate::{commit, history};
 /// `not_backstory`: the same for Backstory. Session state after the last turn (ADR 0012): `constraints` each match a
 /// constraint, `no_constraints` match none, `language` matches the language, `decisions` and `open_questions` each
 /// match one of theirs, `last_reply` each match the last reply. Every case checks that each constraint occurs word for
-/// word in a Message of the user.
+/// word in a Message of the user. Relations (ADR 0007): `relation` pairs a pattern with a name: a current Fact matches
+/// the pattern and its Subject is the Relation of that name. `linked` pairs two names a current link Fact joins;
+/// `unlinked` two names that are both Relations and that no Fact joins. `not_in_replies` match no reply, for example
+/// a question whether two names are one person.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EvalCase {
@@ -45,6 +48,10 @@ pub struct EvalCase {
     pub decisions: Vec<String>,
     pub open_questions: Vec<String>,
     pub last_reply: Vec<String>,
+    pub relation: Vec<(String, String)>,
+    pub linked: Vec<(String, String)>,
+    pub unlinked: Vec<(String, String)>,
+    pub not_in_replies: Vec<String>,
 }
 
 pub fn cases() -> Vec<EvalCase> {
@@ -152,6 +159,50 @@ pub fn state_checks(case: &EvalCase, state: &SessionState, session: &Session) ->
     checks
 }
 
+/// The checks of the case on the Relations the Facts are about, and on the replies.
+pub fn relation_checks(
+    case: &EvalCase,
+    stored: &[Fact],
+    relations: &[Relation],
+    session: &Session,
+) -> Vec<Check> {
+    let id =
+        |name: &str| relations.iter().find(|r| r.name.to_lowercase() == name.to_lowercase()).map(|r| r.id);
+    let joins = |a: &str, b: &str, fact: &Fact| {
+        let (Some(a), Some(b)) = (id(a), id(b)) else { return false };
+        fact.linked_to.is_some() && fact.relations().contains(&a) && fact.relations().contains(&b)
+    };
+    let replies: Vec<&str> = session
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::Assistant(reply) => Some(reply.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut checks = Vec::new();
+    for (p, name) in &case.relation {
+        let passed = stored.iter().any(|f| {
+            f.is_current()
+                && id(name).is_some_and(|id| f.subject == Subject::Relation(id))
+                && matches(p, &f.statement)
+        });
+        checks.push(check(format!("relation {name} /{p}/"), passed));
+    }
+    for (a, b) in &case.linked {
+        checks
+            .push(check(format!("linked {a} {b}"), stored.iter().any(|f| f.is_current() && joins(a, b, f))));
+    }
+    for (a, b) in &case.unlinked {
+        let passed = id(a).is_some() && id(b).is_some() && !stored.iter().any(|f| joins(a, b, f));
+        checks.push(check(format!("unlinked {a} {b}"), passed));
+    }
+    for p in &case.not_in_replies {
+        checks.push(check(format!("no reply /{p}/"), !replies.iter().any(|reply| matches(p, reply))));
+    }
+    checks
+}
+
 pub struct Run {
     pub facts: Vec<Fact>,
     pub state: SessionState,
@@ -188,6 +239,7 @@ pub async fn run_case(
     let state = SessionStateStore::find(&backend.store, &id)?.unwrap_or_default();
     let mut checks = fact_checks(case, &stored);
     checks.extend(state_checks(case, &state, &session));
+    checks.extend(relation_checks(case, &stored, &RelationStore::all(&backend.store)?, &session));
     Ok(Run { facts: stored, state, checks })
 }
 

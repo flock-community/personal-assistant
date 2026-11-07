@@ -72,6 +72,7 @@ async fn known_facts(older: &str, earlier: &[&str], batch: &str) -> String {
             message_id: MessageId::mint(),
             embedding: None,
             part: None,
+            linked_to: None,
         },
     )
     .unwrap();

@@ -64,6 +64,7 @@ fn fact_on(statement: &str, day: &str, provenance: Provenance) -> Fact {
         message_id: MessageId::mint(),
         embedding: None,
         part: None,
+        linked_to: None,
     }
 }
 

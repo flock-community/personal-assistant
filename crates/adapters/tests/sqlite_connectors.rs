@@ -241,6 +241,7 @@ fn saved_fact(db: &Db) -> FactId {
         message_id: MessageId::mint(),
         embedding: None,
         part: None,
+        linked_to: None,
     };
     FactStore::save(&db.store, &fact).unwrap();
     fact.id

@@ -236,6 +236,7 @@ impl Sessions for SessionService {
             session_states: &states,
             disclosures: &disclosures,
             exchanges: &exchanges,
+            relations: &self.ports.relations.all()?.into_iter().map(|r| (r.id, r)).collect(),
         });
         tracing::debug!(
             pages = pages.len(),

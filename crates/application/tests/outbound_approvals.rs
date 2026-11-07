@@ -625,6 +625,7 @@ async fn an_erased_disclosure_is_gone_from_the_list_and_the_audit_export_with_wh
         message_id: MessageId::mint(),
         embedding: None,
         part: None,
+        linked_to: None,
     };
     FactStore::save(app.fakes.store.as_ref(), &fact).unwrap();
     app.erase.erase(fact.id).await.unwrap();
