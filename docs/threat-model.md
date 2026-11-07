@@ -70,6 +70,8 @@ Each line has a requirement below that backs it.
 
 The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that stores Facts. It has no Erase, no Suppress, no Audit Export and no Privacy Status, so it makes claims 1 and 2 only. Claims 3 to 7 hold from the slice that ships the feature behind each one. Claim 1 holds until the first Connector ships. From that slice, claim 8 replaces it.
 
+Erase of a Fact is built (ADR 0013, requirement 8): the user finds Facts by their own words and confirms the exact list in the client. Erase destroys the fact row, its full-text index entry and its embedding, erases and derives again the Thread summaries made from it, and writes again or deletes the Notebook pages that cite it, before it returns. Claim 3 is still not made: Erase does not reach the source Message yet, so requirement 6 does not hold. See [What we do not yet claim](#what-we-do-not-yet-claim).
+
 ## What we do not yet claim
 
 - **Encryption at rest beyond the database.** The user's own database is encrypted (ADR 0030). The Notebook folder, the backend's log in `~/Library/Logs`, `.env` and the phone's capture buffer are not. `dev.db` is plain by design and must hold development data only. FileVault is reported, not required.
@@ -77,6 +79,8 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 - **That a plain database left no trace.** Encrypting a plain database in place replaces the file, but the blocks of the old file stay on the disk until the file system reuses them. Only FileVault covers them.
 - **Anything about a remote model provider.** There is no provider today, so today's claim is the stronger one. A delegation claim needs two things first: a rule for what may cross, and disclosure for each delegation.
 - **Custody of transcription.** See the custody boundary above. On iOS with Dutch or English on A12 hardware or later we believe it holds. On Android with Dutch we believe it does not. The app cannot verify either.
+- **Erasure of the Message a Fact came from.** Erase destroys the Fact, not the Message the user said it in. That Message stays in its Session, in the Audit Export and in the verbatim turns of a Session that is still open, and a Page edit's Message can state the Fact again (ADR 0025). Claim 3 waits for Erase to reach the source Message (requirement 6).
+- **That the find step finds every match.** The find step searches the Statements by keyword and by embedding, superseded Facts included. A Fact it misses stays in the store, and the confirmation shows only what it found (ADR 0013).
 - **Erasure of copies you made.** Audit Exports and your own backups are out of reach. The Notebook itself is computed on read and holds no copy. The Notebook's pages (ADR 0025) that cite an erased Fact are written again before Erase returns, so the pages the backend keeps lose it, but copies made from the vault are out of reach: Obsidian Sync, Obsidian's file recovery snapshots, git and backups, and a page whose `owned-by` line you removed.
 - **Erasing every trace of a person.** Erase Subject destroys the facts whose subject they are. It does not destroy facts about you that mention them. Those are your own memories, and you delete them one at a time. The system lists them for you.
 - **Anything owed to people who are not the user.** See [Subjects who are not the user](#subjects-who-are-not-the-user). A claim here needs three things first: provider-side processing of any kind, which is what ends the household exemption; a route by which a subject could learn what is held, which needs provider-side identity; and telling the user plainly that under that exemption the obligations are theirs.
@@ -147,5 +151,5 @@ A Relation never uses the assistant. They never see what is held about them and 
 
 ## Amendments this document makes to PER-9
 
-- "Memory exposure in v0 is a read-only export" becomes a read-only export and an erase that the user confirms outside the model (ADR 0013). The v0 tracer bullet ships without Erase and makes no erasure claim until Erase ships.
+- "Memory exposure in v0 is a read-only export" becomes a read-only export and an erase that the user confirms outside the model (ADR 0013). The v0 tracer bullet ships without Erase. Erase of a Fact has shipped since; the erasure claim waits until Erase reaches the source Message.
 - "Sparring shape: voice in, text out" becomes text in, text out. Voice never enters the system (ADR 0003).
