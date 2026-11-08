@@ -53,3 +53,24 @@ test("a switch the model server refuses keeps the list open and says why", async
   await expect(list.getByRole("button", { name: GEMMA })).toBeFocused();
   await expect(panel.getByRole("button", { name: /^Model:/ })).toHaveText(`Model: ${QWEN}`);
 });
+
+test("a model name longer than the Sessions panel is wide stays inside it", async ({ page }) => {
+  const long = "mlx-community/Very-Long-Model-Name-Instruct-2607-128k-context-8bit-DWQ";
+  await page.route("**/models", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ current: long, available: [long, QWEN] }) }),
+  );
+  await page.goto("/");
+  const panel = page.getByRole("navigation", { name: "Sessions" });
+  const control = panel.getByRole("button", { name: /^Model:/ });
+  await control.click();
+  const option = panel.getByRole("group", { name: "Model" }).getByRole("button", { name: long });
+  await expect(option).toBeVisible();
+
+  const edge = (await panel.boundingBox())!;
+  for (const box of [await control.boundingBox(), await option.boundingBox()]) {
+    expect(box!.x + box!.width).toBeLessThanOrEqual(edge.x + edge.width);
+  }
+  for (const name of [control.getByText(long), option.getByText(long)]) {
+    expect(await name.evaluate((span) => span.scrollWidth > span.clientWidth)).toBe(true);
+  }
+});
