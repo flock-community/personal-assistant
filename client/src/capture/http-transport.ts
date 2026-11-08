@@ -33,6 +33,7 @@ import {
   type MessageId,
   type ModelHealth,
   type ModelList,
+  type RelationSummary,
   type StandingApproval,
   type Receipt,
   type SessionId,
@@ -233,6 +234,27 @@ export function httpTransport(): Transport {
       const response = await answered(() => api.EraseFacts({ body: { factIds } }));
       if (response.status === 200) return response.body.erased;
       throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listRelations(): Promise<RelationSummary[]> {
+      return (await answered(() => api.ListRelations())).body;
+    },
+
+    async relationFacts(relationId: string): Promise<ErasableFact[]> {
+      const response = await answered(() => api.RelationFacts({ id: relationId }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+      return response.body.map((fact) => ({ ...fact, validTo: fact.validTo ?? undefined }));
+    },
+
+    async eraseRelation(relationId: string, factIds: string[]): Promise<string[]> {
+      const response = await answered(() => api.EraseRelation({ id: relationId, body: { factIds } }));
+      if (response.status === 200) return response.body.erased;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async renameRelation(relationId: string, name: string): Promise<void> {
+      const response = await answered(() => api.RenameRelation({ id: relationId, body: { name } }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async listModels(): Promise<ModelList> {

@@ -26,6 +26,8 @@ import {
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
+import { RelationsView } from "./RelationsView";
+import { relationProblem } from "./relations";
 import { eraseCommand } from "./erase";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
@@ -617,6 +619,23 @@ export function App() {
     }
   }
 
+  /** A call of the People view, its failure in words. Unreachable marks the backend so for the whole client. */
+  async function relationCall<T>(work: () => Promise<T>, refreshSession = false): Promise<Outcome<T>> {
+    try {
+      const value = await work();
+      // An erased Fact may be among those the replies of the Session on screen recalled.
+      if (refreshSession) void pollOnce();
+      return { ok: true, value };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was changed that the list does not show." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: relationProblem(error.code, error.message) };
+      throw error;
+    }
+  }
+
   async function onRevokeStanding(standingId: string) {
     try {
       await transportRef.current.revokeStandingApproval(standingId);
@@ -873,7 +892,17 @@ export function App() {
             className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
           >
             {erase !== undefined ? (
-              <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />
+              <>
+                <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />
+                <RelationsView
+                  key={`people-${erase.key}`}
+                  onList={() => relationCall(() => transportRef.current.listRelations())}
+                  onHeld={(relationId) => relationCall(() => transportRef.current.relationFacts(relationId))}
+                  onEraseRelation={(relationId, factIds) => relationCall(() => transportRef.current.eraseRelation(relationId, factIds), true)}
+                  onUnlink={(factId) => relationCall(() => transportRef.current.eraseFacts([factId]), true)}
+                  onRename={(relationId, name) => relationCall(() => transportRef.current.renameRelation(relationId, name))}
+                />
+              </>
             ) : privacy !== undefined ? (
               <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
             ) : audit !== undefined ? (

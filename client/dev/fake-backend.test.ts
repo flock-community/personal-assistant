@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, eraseFacts, findFacts, getSession, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -231,5 +231,29 @@ describe("erasing Facts", () => {
     expect(findFacts(store, "what I said about Mary").map((fact) => fact.factId)).toEqual(["m1"]);
     expect(eraseFacts(store, ["m1", "m1", "nope"])).toEqual({ erased: ["m1"] });
     expect(findFacts(store, "Mary")).toEqual([]);
+  });
+});
+
+describe("the People view's Relations", () => {
+  it("lists the seeded people with their links, renames, undoes a link and erases only what was shown", () => {
+    const store = createStore();
+    expect(listRelations(store).map((r) => [r.name, r.facts, r.links.map((l) => l.name)])).toEqual([
+      ["Al", 1, ["Alice"]],
+      ["Alice", 2, ["Al"]],
+    ]);
+
+    expect(renameRelation(store, "r-al", "alice").status).toBe(409);
+    expect(renameRelation(store, "r-al", "Albert")).toEqual({ status: 200, body: { relationId: "r-al", name: "Albert" } });
+
+    const held = relationFacts(store, "r-alice");
+    if (held.status !== 200) throw new Error("Alice is held");
+    expect(held.body.map((f) => f.factId)).toEqual(["rf-2", "rf-3", "rf-4"]);
+    expect(eraseRelation(store, "r-alice", ["rf-2"]).status).toBe(409);
+
+    expect(eraseFacts(store, ["rf-4"])).toEqual({ erased: ["rf-4"] });
+    expect(listRelations(store).every((r) => r.links.length === 0)).toBe(true);
+    expect(eraseRelation(store, "r-alice", ["rf-2", "rf-3"])).toEqual({ status: 200, body: { erased: ["rf-2", "rf-3"] } });
+    expect(listRelations(store).map((r) => r.name)).toEqual(["Albert"]);
+    expect(relationFacts(store, "r-alice").status).toBe(404);
   });
 });

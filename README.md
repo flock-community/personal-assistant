@@ -233,10 +233,12 @@ Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are bui
 - ✅ The terminal client speaks the same HTTP contract as the PWA ([ADR-0026](docs/adr/0026-a-terminal-client-speaks-the-same-http-contract.md)).
 - ✅ Privacy Status in the client lists the "always" Approvals, each one revocable, and every Disclosure, each one erasable.
 - ✅ Erase of a Fact: say what should be gone in your own words, with `/erase what I said about Mary` in the composer or in the Erase view. The find step lists the matching Facts, superseded ones included, and nothing is destroyed until you select Facts and confirm them in the client ([ADR-0013](docs/adr/0013-erase-is-requested-in-a-session-and-confirmed-outside-the-model.md)). The Fact, its full-text entry and its embedding go, and the Thread summaries and Notebook pages made from it are written again, before Erase returns ([ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md)).
+- ✅ People: the Erase view lists every person the assistant holds Facts about, with how many Facts and the names you linked to them. Rename a misheard name and keep its Facts, undo a link you did not mean, or erase a person with every Fact about them after you confirm the exact list ([ADR-0033](docs/adr/0033-the-user-renames-unlinks-and-erases-a-relation-in-the-client.md)).
 
 Not built yet:
 
 - 🚧 Erase of the Message a Fact came from ([ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md)). Until it is built, the threat model does not claim that what you erase is destroyed.
+- 🚧 The erase confirmation of a person does not list the Facts about you that mention them yet ([ADR-0033](docs/adr/0033-the-user-renames-unlinks-and-erases-a-relation-in-the-client.md)).
 - 🚧 Blocked Calls in Privacy Status and the Audit Export ([ADR-0031](docs/adr/0031-outbound-calls-nothing-the-user-allowed-are-blocked-and-recorded.md)).
 - 🚧 The count of pending captures in Privacy Status ([ADR-0010](docs/adr/0010-the-capture-buffer-drains-in-the-foreground.md)).
 

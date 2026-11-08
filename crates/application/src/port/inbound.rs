@@ -10,8 +10,8 @@ use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
-    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, RelationId, Session, SessionId,
-    UserMessage,
+    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, Relation, RelationId, Session,
+    SessionId, UserMessage,
 };
 
 use crate::port::outbound::{MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError};
@@ -119,7 +119,59 @@ pub trait Erase: Send + Sync {
 
     /// Erase applied to a Relation: destroys every Fact about the Relation, every link Fact that names it, and the
     /// Relation, as `erase_all` does for Facts. The user's own Facts that mention the person stay (ADR 0007).
-    async fn erase_subject(&self, id: RelationId) -> Result<(), StoreError>;
+    /// `shown` are the Facts the confirmation listed (ADR 0033): when the Relation holds a Fact outside them, nothing
+    /// is erased.
+    async fn erase_subject(&self, id: RelationId, shown: &[FactId]) -> Result<SubjectErasure, StoreError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SubjectErasure {
+    /// The Relation is gone, with these Facts.
+    Erased(Vec<FactId>),
+    Unknown,
+    /// The Relation holds a Fact the confirmation did not list. Nothing is erased.
+    Changed,
+}
+
+/// A Relation as the client lists it (ADR 0033): its name, how many Facts are about it, and the current links that
+/// join it to other names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RelationListing {
+    pub relation: Relation,
+    /// The Facts about the Relation that are not links, superseded ones included: Erase destroys them all.
+    pub facts: usize,
+    pub links: Vec<RelationLink>,
+}
+
+/// A current link Fact as seen from one of the two Relations it joins.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RelationLink {
+    pub fact: Fact,
+    pub other: Relation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rename {
+    Renamed(Relation),
+    Unknown,
+    /// Another Relation has the name. The user links the two names, or erases one.
+    Taken(Relation),
+    Blank,
+}
+
+/// The people in the user's life as the user manages them in the client (ADR 0033).
+#[async_trait]
+pub trait Relations: Send + Sync {
+    /// Every Relation, by name.
+    async fn list(&self) -> Result<Vec<RelationListing>, StoreError>;
+
+    /// The Facts Erase of the Relation destroys: those about it and the link Facts that name it, in any state, oldest
+    /// first. None for an unknown Relation.
+    async fn held(&self, id: RelationId) -> Result<Option<Vec<Fact>>, StoreError>;
+
+    /// Correct applied to a Relation's name: a misheard name is rewritten in place, and no copy of it is kept. The
+    /// Facts and links stay; their Statements are Corrected one by one.
+    async fn rename(&self, id: RelationId, name: &str) -> Result<Rename, StoreError>;
 }
 
 #[async_trait]

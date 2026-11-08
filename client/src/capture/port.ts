@@ -199,6 +199,22 @@ export interface ErasableFact {
   validTo?: string;
 }
 
+/** A current link Fact as seen from one Relation: the user said this name and `name` are one person (ADR 0032). */
+export interface RelationLink {
+  factId: string;
+  statement: string;
+  relationId: string;
+  name: string;
+}
+
+/** A person in the user's life (ADR 0033). `facts` counts the Facts about them that are not links. */
+export interface RelationSummary {
+  relationId: string;
+  name: string;
+  facts: number;
+  links: RelationLink[];
+}
+
 /** One event from the user's calendar (ADR 0023). `start` carries the offset of the configured place. */
 export interface CalendarEvent {
   title: string;
@@ -259,6 +275,16 @@ export interface Transport {
   findFacts(request: string): Promise<ErasableFact[]>;
   /** Erases the Facts the user confirmed. Resolves to the ids that named a Fact, each destroyed. */
   eraseFacts(factIds: string[]): Promise<string[]>;
+  listRelations(): Promise<RelationSummary[]>;
+  /** What erasing the Relation destroys: the Facts about it and the links that name it. It erases nothing. */
+  relationFacts(relationId: string): Promise<ErasableFact[]>;
+  /**
+   * Erases the Relation and exactly the Facts the confirmation listed. Rejects with relation-changed, erasing nothing,
+   * when the Relation holds a Fact outside them.
+   */
+  eraseRelation(relationId: string, factIds: string[]): Promise<string[]>;
+  /** Rewrites a misheard name in place; the Facts stay. Rejects with name-taken for the name of another Relation. */
+  renameRelation(relationId: string, name: string): Promise<void>;
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;

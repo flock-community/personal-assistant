@@ -198,11 +198,11 @@ Replacing what is currently true about the user while retaining the history of w
 _Avoid_: Update, overwrite
 
 **Correct**:
-Rewriting a Statement that misrepresents the Message it came from, such as a misheard name, leaving its validity interval unchanged and keeping no copy of the wrong wording. Applies only when the user says the Statement is wrong about what they said; any other change is a Supersede.
+Rewriting a Statement that misrepresents the Message it came from, such as a misheard name, leaving its validity interval unchanged and keeping no copy of the wrong wording. Applies only when the user says the Statement is wrong about what they said; any other change is a Supersede. Applied to a Relation it rewrites a misheard name in place and keeps its Facts; it never gives a Relation the name of another, which would merge two people.
 _Avoid_: Fix, edit, amend, rectify
 
 **Erase**:
-Destroying a memory and everything derived from it, so that the user is right to believe it is gone. Applied to a Relation it destroys what is held about that person, but never the user's own memories that merely mention them.
+Destroying a memory and everything derived from it, so that the user is right to believe it is gone. Applied to a Relation it destroys what is held about that person, but never the user's own memories that merely mention them. Applied to a link it parts the two names again: a link that was wrong is Erased, not Superseded.
 _Avoid_: Delete, remove, forget
 
 **Suppress**:

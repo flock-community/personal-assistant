@@ -243,8 +243,20 @@ pub trait RelationStore: Send + Sync {
     /// The Relation with this name, ignoring case, created when there is none. Two spellings are two Relations.
     fn named(&self, name: &str) -> Result<Relation, StoreError>;
 
+    /// Gives the Relation another name, keeping its Facts and links. Only the case may change to the name of the
+    /// same Relation; the name of another Relation, ignoring case, is refused.
+    fn rename(&self, id: RelationId, name: &str) -> Result<RelationRename, StoreError>;
+
     /// Destroys the Relation. Fails while a Fact is about it or links to it: those are erased first.
     fn erase(&self, id: RelationId) -> Result<(), StoreError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RelationRename {
+    Renamed(Relation),
+    Unknown,
+    /// Another Relation has the name, ignoring case.
+    Taken(Relation),
 }
 
 pub trait ThreadSummaryStore: Send + Sync {

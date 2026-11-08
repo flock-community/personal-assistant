@@ -327,4 +327,51 @@ describe("httpTransport", () => {
 
     await expect(httpTransport().eraseFacts(["nope"])).rejects.toMatchObject({ code: "invalid-fields" });
   });
+
+  it("lists Relations with GET /relations", async () => {
+    const alice = { relationId: "r1", name: "Alice", facts: 2, links: [{ factId: "f9", statement: "Al is Alice.", relationId: "r2", name: "Al" }] };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([alice]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().listRelations()).toEqual([alice]);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/relations");
+  });
+
+  it("reads what erasing a Relation destroys, then erases exactly those Facts", async () => {
+    const fact = { factId: "f1", statement: "Alice lives in Lisbon.", provenance: "ASSERTED", validFrom: "2026-09-20T08:00:00Z", validTo: null };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([fact]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ erased: ["f1"] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().relationFacts("r1")).toEqual([{ ...fact, validTo: undefined }]);
+    expect(await httpTransport().eraseRelation("r1", ["f1"])).toEqual(["f1"]);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/relations/r1/facts");
+    expect(fetchMock.mock.calls[1]).toEqual([
+      "/relations/r1/erase",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ factIds: ["f1"] }) }),
+    ]);
+  });
+
+  it("throws BackendRejected relation-changed when the Relation holds a Fact the confirmation did not list", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "relation-changed" }), { status: 409 })));
+
+    await expect(httpTransport().eraseRelation("r1", [])).rejects.toMatchObject({ code: "relation-changed" });
+  });
+
+  it("renames a Relation with PUT /relations/{id}/name and throws name-taken for another Relation's name", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ relationId: "r1", name: "Alice" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "name-taken" }), { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await httpTransport().renameRelation("r1", "Alice");
+    expect(fetchMock.mock.calls[0]).toEqual([
+      "/relations/r1/name",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: "Alice" }) }),
+    ]);
+    await expect(httpTransport().renameRelation("r1", "Al")).rejects.toMatchObject({ code: "name-taken" });
+  });
 });

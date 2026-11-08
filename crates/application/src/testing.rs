@@ -27,7 +27,7 @@ use pa_domain::notebook::{PagePrompt, is_owned};
 use crate::port::outbound::{
     ApprovalStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError, DisclosureStore, FactStore,
     ListedSession, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
-    PendingExtraction, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, ServedModels,
+    PendingExtraction, RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, ServedModels,
     SessionRepository, SessionStateStore, StoreError, StreamedReply, ThreadStore, ThreadSummaryStore,
     Transactions, WrittenPage,
 };
@@ -518,6 +518,23 @@ impl RelationStore for InMemoryStore {
             let relation = Relation { id: RelationId::mint(), name: name.to_string() };
             s.relations.push(relation.clone());
             relation
+        }))
+    }
+
+    fn rename(&self, id: RelationId, name: &str) -> Result<RelationRename, StoreError> {
+        Ok(self.with(|s| {
+            if let Some(other) =
+                s.relations.iter().find(|r| r.id != id && r.name.to_lowercase() == name.to_lowercase())
+            {
+                return RelationRename::Taken(other.clone());
+            }
+            match s.relations.iter_mut().find(|r| r.id == id) {
+                Some(relation) => {
+                    relation.name = name.to_string();
+                    RelationRename::Renamed(relation.clone())
+                }
+                None => RelationRename::Unknown,
+            }
         }))
     }
 

@@ -452,3 +452,67 @@ endpoint ListBlockedCalls GET /blocked-calls -> {
 endpoint EraseBlockedCalls DELETE /blocked-calls -> {
   200 -> ErasedCount
 }
+
+/* Relations (ADR 0033). A link as seen from one Relation: the current link Fact (statement, factId) and the other
+   Relation it joins (relationId, name). A link is undone by erasing its Fact with EraseFacts; both Relations and
+   their other Facts stay. */
+type RelationLink {
+  factId: String,
+  statement: String,
+  relationId: String,
+  name: String
+}
+
+/* A person in the user's life. facts counts the Facts about the Relation that are not links, superseded ones
+   included. links are the current links only: a superseded link joins nothing. */
+type RelationSummary {
+  relationId: String,
+  name: String,
+  facts: Integer,
+  links: RelationLink[]
+}
+
+/* Every Relation, by name. */
+endpoint ListRelations GET /relations -> {
+  200 -> RelationSummary[]
+}
+
+/* What erasing the Relation destroys: the Facts about it and the link Facts that name it, in any state, oldest first.
+   It erases nothing. */
+endpoint RelationFacts GET /relations/{id: String}/facts -> {
+  200 -> ErasableFact[]
+  404 -> Problem
+}
+
+/* factIds: the Facts the confirmation listed, from RelationFacts. Destroys them, the Relation and the Thread
+   summaries and Notebook pages made from them, before it answers (ADR 0001, ADR 0007). The user's own Facts that
+   mention the person stay. It cannot be undone.
+   409 with code relation-changed: the Relation holds a Fact the confirmation did not list; nothing is erased.
+   400 with code invalid-fields: an id is not a UUID. */
+endpoint EraseRelation POST EraseFactsRequest /relations/{id: String}/erase -> {
+  200 -> ErasedFacts
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+type RelationName {
+  name: String
+}
+
+type RenamedRelation {
+  relationId: String,
+  name: String
+}
+
+/* Correct applied to a misheard name: the name is rewritten in place and the old one is not kept. The Facts and
+   links stay; their Statements are not rewritten. The Notebook page moves to the new name before it answers.
+   400 with code invalid-fields: the name is blank.
+   409 with code name-taken: another Relation has the name, ignoring case. The user says the two names are one
+   person, or erases one. */
+endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
+  200 -> RenamedRelation
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}

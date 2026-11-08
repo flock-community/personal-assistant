@@ -73,6 +73,8 @@ The v0 tracer bullet (`docs/spec/v0-tracer-bullet.md`) is the first build that s
 
 Erase of a Fact is built (ADR 0013, requirement 8): the user finds Facts by their own words and confirms the exact list in the client. Erase destroys the fact row, its full-text index entry and its embedding, erases and derives again the Thread summaries made from it, and writes again or deletes the Notebook pages that cite it, before it returns. Claim 3 is still not made: Erase does not reach the source Message yet, so requirement 6 does not hold. See [What we do not yet claim](#what-we-do-not-yet-claim).
 
+Erase Subject is built (ADR 0033, requirement 11): the client lists the facts about the person and the link facts that name them, and the backend destroys exactly that list and the Relation row in one transaction, or nothing when the person holds a fact the list did not show. The facts about the user that mention them are not listed yet. A rename of a Relation rewrites the name in place and keeps no copy of the old name in the database; the Statements that carry the misheard name stay until the user Corrects them.
+
 ## What we do not yet claim
 
 - **Encryption at rest beyond the database.** The user's own database is encrypted (ADR 0030). The Notebook folder, the backend's log in `~/Library/Logs`, `.env` and the phone's capture buffer are not. `dev.db` is plain by design and must hold development data only. FileVault is reported, not required.

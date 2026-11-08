@@ -1,6 +1,7 @@
 # A Relation is a stored name, and a link is a Fact that joins two Relations
 
-Implements ADR 0007 and its amendment.
+Implements ADR 0007 and its amendment. Amended by ADR 0033: a wrong link is Erased, a misheard name is renamed, and
+Erase Subject has an endpoint and a client flow.
 
 ## Context
 
