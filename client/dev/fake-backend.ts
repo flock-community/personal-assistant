@@ -649,6 +649,14 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
+        if (method === "POST" && url === "/__dev/backend/people-reset") {
+          const fresh = createStore();
+          store.people = fresh.people;
+          store.links = fresh.links;
+          log({ method, path: url });
+          sendJson(res, 200, {});
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/approvals-reset") {
           store.nextApproval = undefined;
           store.approvals.clear();
