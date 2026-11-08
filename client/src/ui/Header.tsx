@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import type { ModelHealth } from "../capture/port";
 import { memoryLightText, shortfallSentence } from "./memory";
 import { Clock } from "./Clock";
+import { DesktopUpdate } from "./DesktopUpdate";
 import { Reactor } from "./Reactor";
 import type { ReactorState } from "./reactorState";
 import { ThemeControl } from "./ThemeControl";
@@ -114,6 +115,7 @@ export function Header({
           className="lg:hidden"
           icon={<path d="M2 14V9M6 14V5M10 14V7M14 14V2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />}
         />
+        <DesktopUpdate />
         <ThemeControl theme={theme} onChange={onThemeChange} />
       </div>
       <div className="ticker flex h-7 items-center gap-4 overflow-hidden border-t border-line-soft px-4 font-mono text-[0.6875rem] tracking-[0.12em] whitespace-nowrap text-muted uppercase">

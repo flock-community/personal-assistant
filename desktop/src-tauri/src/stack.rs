@@ -6,7 +6,10 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -22,6 +25,7 @@ const LOG_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const REUSED_MODEL_SERVER_WAIT: Duration = Duration::from_secs(600);
 const REUSED_SERVICE_WAIT: Duration = Duration::from_secs(30);
+const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -67,6 +71,7 @@ pub struct Stack {
     log: Arc<Log>,
     show: Box<dyn Fn(Screen) + Send + Sync>,
     state: Mutex<State>,
+    update_available: AtomicBool,
 }
 
 type Job = fn(&Arc<Stack>) -> Result<(), String>;
@@ -90,6 +95,7 @@ impl Stack {
                 services: Vec::new(),
                 task: None,
             }),
+            update_available: AtomicBool::new(false),
         }))
     }
 
@@ -111,6 +117,25 @@ impl Stack {
         assistant_up(self.state.lock().unwrap().phase)
     }
 
+    pub fn update_available(&self) -> bool {
+        self.update_available.load(Ordering::Relaxed)
+    }
+
+    /// Fetches the checkout's upstream now and then, so the client can offer Update when there is something to pull.
+    pub fn watch_for_updates(self: &Arc<Self>) {
+        let stack = self.clone();
+        thread::spawn(move || {
+            loop {
+                if !stack.state.lock().unwrap().busy {
+                    stack
+                        .update_available
+                        .store(behind_upstream(&stack.repo, stack.env()), Ordering::Relaxed);
+                }
+                thread::sleep(UPDATE_CHECK_EVERY);
+            }
+        });
+    }
+
     pub fn log_path(&self) -> &Path {
         &self.log.path
     }
@@ -130,6 +155,7 @@ impl Stack {
         self.exclusive(Phase::Updating, |stack| {
             stack.step(Phase::Updating, "Pulling the latest sources and building them");
             stack.run("update", "make", &["desktop-update"])?;
+            stack.update_available.store(false, Ordering::Relaxed);
             stack.step(Phase::Updating, "Restarting with the new build");
             stack.stop();
             stack.bring_up()
@@ -450,6 +476,28 @@ fn alive(pgid: i32) -> bool {
     unsafe { libc::kill(-pgid, 0) == 0 }
 }
 
+/// Whether the checkout's upstream branch has commits the checkout lacks. A failed fetch (offline, no upstream, a
+/// key that needs a passphrase) counts as no update.
+fn behind_upstream(repo: &Path, env: &[(String, String)]) -> bool {
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .env_clear()
+            .envs(env.iter().cloned())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+    };
+    git(&["fetch", "--quiet"]).is_some()
+        && git(&["rev-list", "--count", "HEAD..@{upstream}"])
+            .and_then(|output| String::from_utf8_lossy(&output.stdout).trim().parse::<u32>().ok())
+            .is_some_and(|count| count > 0)
+}
+
 fn port_open(port: u16) -> bool {
     TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_secs(2)).is_ok()
 }
@@ -493,7 +541,7 @@ fn assistant_up(phase: Phase) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use std::{env, net::TcpListener};
 
     fn answer(response: &'static str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -532,6 +580,36 @@ mod tests {
     fn a_loading_model_server_is_not_up() {
         assert!(!model_up(answer("HTTP/1.1 503 Service Unavailable\r\n\r\n")));
         assert!(model_up(answer("HTTP/1.1 401 Unauthorized\r\n\r\n")));
+    }
+
+    #[test]
+    fn a_checkout_is_behind_once_its_upstream_has_a_new_commit() {
+        let dir = env::temp_dir().join(format!("pa-desktop-update-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let env: Vec<_> = env::vars().collect();
+        let git = |cwd: &Path, args: &[&str]| {
+            let status = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap()
+                .status;
+            assert!(status.success(), "git {args:?}");
+        };
+        let (upstream, checkout) = (dir.join("upstream"), dir.join("checkout"));
+        git(&dir, &["init", "--quiet", "upstream"]);
+        git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "one"]);
+        git(&dir, &["clone", "--quiet", "upstream", "checkout"]);
+        assert!(!behind_upstream(&checkout, &env));
+
+        git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "two"]);
+        assert!(behind_upstream(&checkout, &env));
+
+        git(&checkout, &["pull", "--quiet", "--ff-only"]);
+        assert!(!behind_upstream(&checkout, &env));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
