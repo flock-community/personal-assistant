@@ -1,0 +1,215 @@
+import { useEffect, useState, type FormEvent } from "react";
+import type { ErasableFact, RelationSummary } from "../capture/port";
+import type { Outcome } from "./EraseView";
+import {
+  cancel,
+  eraseConfirmText,
+  erasedRelationText,
+  factCount,
+  failed,
+  finished,
+  initialRelationsState,
+  linkedNames,
+  listed,
+  open,
+  unlinkConfirmText,
+  type RelationsState,
+} from "./relations";
+
+export interface RelationsActions {
+  onList: () => Promise<Outcome<RelationSummary[]>>;
+  onHeld: (relationId: string) => Promise<Outcome<ErasableFact[]>>;
+  onEraseRelation: (relationId: string, factIds: string[]) => Promise<Outcome<string[]>>;
+  onUnlink: (factId: string) => Promise<Outcome<string[]>>;
+  onRename: (relationId: string, name: string) => Promise<Outcome<void>>;
+}
+
+/**
+ * The people the assistant holds Facts about (ADR 0033). A misheard name is renamed, a wrong link undone, and a person
+ * erased only after the user confirms the exact Facts listed here. The model has no way to press these buttons.
+ */
+export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRename }: RelationsActions) {
+  const [state, setState] = useState<RelationsState>(initialRelationsState);
+  const [busy, setBusy] = useState(false);
+
+  async function refresh(after?: (current: RelationsState) => RelationsState) {
+    const outcome = await onList();
+    setState((current) => {
+      const next = after ? after(current) : current;
+      return outcome.ok ? listed(next, outcome.value) : failed(next, outcome.problem);
+    });
+  }
+
+  useEffect(() => {
+    void refresh();
+    // The list is read once when the view opens, and again after each action.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function run<T>(work: () => Promise<Outcome<T>>, done: (value: T) => string) {
+    setBusy(true);
+    const outcome = await work();
+    setBusy(false);
+    if (outcome.ok) await refresh((current) => finished(current, done(outcome.value)));
+    else setState((current) => failed(current, outcome.problem));
+  }
+
+  async function askErase(relation: RelationSummary) {
+    setBusy(true);
+    const outcome = await onHeld(relation.relationId);
+    setBusy(false);
+    setState((current) =>
+      outcome.ok ? open(current, { kind: "erase", relationId: relation.relationId, facts: outcome.value }) : failed(current, outcome.problem),
+    );
+  }
+
+  async function eraseRelation(relation: RelationSummary, facts: ErasableFact[]) {
+    setBusy(true);
+    const outcome = await onEraseRelation(relation.relationId, facts.map((fact) => fact.factId));
+    setBusy(false);
+    if (outcome.ok) {
+      await refresh((current) => finished(current, erasedRelationText(relation.name, outcome.value.length)));
+      return;
+    }
+    // The confirmation must list what the erase would destroy now, so it is read again.
+    const held = await onHeld(relation.relationId);
+    setState((current) => {
+      const shown = held.ok ? open(current, { kind: "erase", relationId: relation.relationId, facts: held.value }) : cancel(current);
+      return failed(shown, outcome.problem);
+    });
+  }
+
+  function onRenameSubmit(event: FormEvent, relation: RelationSummary, draft: string) {
+    event.preventDefault();
+    if (!draft.trim() || draft.trim() === relation.name) {
+      setState(cancel);
+      return;
+    }
+    void run(() => onRename(relation.relationId, draft.trim()), () => `Renamed ${relation.name} to ${draft.trim()}.`);
+  }
+
+  const action = state.action;
+  return (
+    <article aria-label="People" className="page hud-frame text-ink">
+      <p aria-hidden="true" className="hud-label page-kicker">
+        People <span className="text-accent">//</span> fix a misheard name
+      </p>
+      <p className="m-0 mb-4 text-sm text-muted">
+        The people the assistant holds Facts about, by the name you said. Rename a misheard name, undo a link you did not mean, or
+        erase everything held about a person.
+      </p>
+      {state.problem && (
+        <p role="alert" className="m-0 mb-4 break-words text-danger">
+          {state.problem}
+        </p>
+      )}
+      {state.done && (
+        <p role="status" className="m-0 mb-4 break-words text-ink">
+          {state.done}
+        </p>
+      )}
+      {state.relations !== undefined && state.relations.length === 0 && <p className="m-0 text-muted">No people yet.</p>}
+      {state.relations !== undefined && state.relations.length > 0 && (
+        <ul aria-label="People" className="m-0 list-none space-y-2 p-0">
+          {state.relations.map((relation) => {
+            const mine = action?.relationId === relation.relationId ? action : undefined;
+            const linked = linkedNames(relation);
+            return (
+              <li key={relation.relationId} className="record">
+                {mine?.kind === "rename" ? (
+                  <form aria-label={`Rename ${relation.name}`} onSubmit={(event) => onRenameSubmit(event, relation, mine.draft)} className="flex flex-wrap items-end gap-2">
+                    <input
+                      aria-label="New name"
+                      value={mine.draft}
+                      onChange={(event) => setState((current) => open(current, { ...mine, draft: event.target.value }))}
+                      className="hud-input min-w-0 flex-1"
+                      autoComplete="off"
+                      autoFocus
+                    />
+                    <button type="submit" disabled={busy} className="hud-button">
+                      Save
+                    </button>
+                    <button type="button" onClick={() => setState(cancel)} className="hud-button">
+                      Cancel
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex flex-wrap items-start gap-2">
+                    <span className="min-w-0 flex-1 break-words">
+                      {relation.name}
+                      <span className="block font-mono text-xs text-muted">
+                        {factCount(relation.facts)}
+                        {linked && ` · ${linked}`}
+                      </span>
+                    </span>
+                    <button type="button" disabled={busy} onClick={() => setState((current) => open(current, { kind: "rename", relationId: relation.relationId, draft: relation.name }))} className="hud-button">
+                      Rename
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => void askErase(relation)} className="hud-button hud-button-danger">
+                      Erase
+                    </button>
+                  </div>
+                )}
+                {relation.links.length > 0 && (
+                  <ul aria-label={`Links of ${relation.name}`} className="m-0 mt-2 list-none space-y-1 p-0 text-sm">
+                    {relation.links.map((link) => (
+                      <li key={link.factId} className="flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 flex-1 break-words text-muted">“{link.statement}”</span>
+                        <button type="button" disabled={busy} onClick={() => setState((current) => open(current, { kind: "unlink", relationId: relation.relationId, link }))} className="hud-button">
+                          Undo link
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {mine?.kind === "erase" && (
+                  <div role="group" aria-label={`Confirm erase of ${relation.name}`} className="danger-zone mt-2 flex flex-col gap-2 text-ink">
+                    <span>{eraseConfirmText(relation.name, mine.facts)}</span>
+                    {mine.facts.length > 0 && (
+                      <ul className="m-0 list-disc pl-5 text-sm">
+                        {mine.facts.map((fact) => (
+                          <li key={fact.factId} className="break-words">
+                            {fact.statement}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" disabled={busy} onClick={() => void eraseRelation(relation, mine.facts)} className="hud-button hud-button-danger">
+                        Erase {relation.name}
+                      </button>
+                      <button type="button" onClick={() => setState(cancel)} className="hud-button">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {mine?.kind === "unlink" && (
+                  <div role="group" aria-label={`Confirm undo of the link to ${mine.link.name}`} className="danger-zone mt-2 flex flex-col gap-2 text-ink">
+                    <span>{unlinkConfirmText(relation.name, mine.link)}</span>
+                    <ul className="m-0 list-disc pl-5 text-sm">
+                      <li className="break-words">{mine.link.statement}</li>
+                    </ul>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void run(() => onUnlink(mine.link.factId), () => `${relation.name} and ${mine.link.name} are two people again.`)}
+                        className="hud-button hud-button-danger"
+                      >
+                        Undo link
+                      </button>
+                      <button type="button" onClick={() => setState(cancel)} className="hud-button">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </article>
+  );
+}

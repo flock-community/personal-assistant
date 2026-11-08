@@ -42,3 +42,7 @@ export type {ErasableFact} from './ErasableFact';
 export type {FindFactsRequest} from './FindFactsRequest';
 export type {EraseFactsRequest} from './EraseFactsRequest';
 export type {ErasedFacts} from './ErasedFacts';
+export type {RelationLink} from './RelationLink';
+export type {RelationSummary} from './RelationSummary';
+export type {RelationName} from './RelationName';
+export type {RenamedRelation} from './RenamedRelation';

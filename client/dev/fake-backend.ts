@@ -12,6 +12,8 @@ import type {
   ErasedFacts,
   EraseFactsRequest,
   FindFactsRequest,
+  RelationName,
+  RelationSummary,
   StandingApproval,
   AuditPage,
   MemoryShortfall,
@@ -64,6 +66,16 @@ export interface Store {
   shortfall?: MemoryShortfall;
   /** Erased Facts. The fake extracts none: each user message stands in for one Fact with the message's id. */
   erasedFacts: Set<string>;
+  /** The people the fake holds Facts about, seeded so the People view has something to show. */
+  people: FakeRelation[];
+  /** Link Facts: the user said `a` and `b` are one person. */
+  links: { factId: string; statement: string; a: string; b: string }[];
+}
+
+export interface FakeRelation {
+  relationId: string;
+  name: string;
+  facts: ErasableFact[];
 }
 
 export interface ApprovalTemplate {
@@ -94,7 +106,67 @@ export function createStore(): Store {
     nextApprovalSeq: 1,
     models: { current: "Qwen3.8-27B-4bit", available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"] },
     erasedFacts: new Set(),
+    people: [
+      { relationId: "r-al", name: "Al", facts: [heldFact("rf-1", "Al plays chess.")] },
+      { relationId: "r-alice", name: "Alice", facts: [heldFact("rf-2", "Alice lives in Lisbon."), heldFact("rf-3", "Alice works at a bakery.")] },
+    ],
+    links: [{ factId: "rf-4", statement: "Al is Alice.", a: "r-al", b: "r-alice" }],
   };
+}
+
+function heldFact(factId: string, statement: string): ErasableFact {
+  return { factId, statement, provenance: "ASSERTED", validFrom: "2026-09-20T08:00:00Z", validTo: undefined };
+}
+
+export function listRelations(store: Store): RelationSummary[] {
+  const name = (id: string) => store.people.find((person) => person.relationId === id)?.name ?? id;
+  return [...store.people]
+    .sort((x, y) => x.name.localeCompare(y.name))
+    .map((person) => ({
+      relationId: person.relationId,
+      name: person.name,
+      facts: person.facts.length,
+      links: store.links
+        .filter((link) => link.a === person.relationId || link.b === person.relationId)
+        .map((link) => {
+          const other = link.a === person.relationId ? link.b : link.a;
+          return { factId: link.factId, statement: link.statement, relationId: other, name: name(other) };
+        }),
+    }));
+}
+
+function heldBy(store: Store, relationId: string): ErasableFact[] | undefined {
+  const person = store.people.find((p) => p.relationId === relationId);
+  if (!person) return undefined;
+  const links = store.links.filter((link) => link.a === relationId || link.b === relationId);
+  return [...person.facts, ...links.map((link) => heldFact(link.factId, link.statement))];
+}
+
+type RelationResult<T> = { status: 200; body: T } | { status: 400 | 404 | 409; body: Problem };
+
+export function relationFacts(store: Store, relationId: string): RelationResult<ErasableFact[]> {
+  const held = heldBy(store, relationId);
+  return held ? { status: 200, body: held } : { status: 404, body: { code: "relation-not-found", description: undefined } };
+}
+
+export function eraseRelation(store: Store, relationId: string, shown: string[]): RelationResult<ErasedFacts> {
+  const held = heldBy(store, relationId);
+  if (!held) return { status: 404, body: { code: "relation-not-found", description: undefined } };
+  if (held.some((fact) => !shown.includes(fact.factId))) return { status: 409, body: { code: "relation-changed", description: undefined } };
+  store.people = store.people.filter((p) => p.relationId !== relationId);
+  store.links = store.links.filter((link) => link.a !== relationId && link.b !== relationId);
+  return { status: 200, body: { erased: held.map((fact) => fact.factId) } };
+}
+
+export function renameRelation(store: Store, relationId: string, name: string): RelationResult<{ relationId: string; name: string }> {
+  const wanted = name.trim();
+  const person = store.people.find((p) => p.relationId === relationId);
+  if (!person) return { status: 404, body: { code: "relation-not-found", description: undefined } };
+  if (!wanted) return { status: 400, body: { code: "invalid-fields", description: "name" } };
+  const other = store.people.find((p) => p.relationId !== relationId && p.name.toLowerCase() === wanted.toLowerCase());
+  if (other) return { status: 409, body: { code: "name-taken", description: `${other.name} is another Relation. Say that the two names are one person, or erase one` } };
+  person.name = wanted;
+  return { status: 200, body: { relationId, name: wanted } };
 }
 
 function words(text: string): Set<string> {
@@ -111,8 +183,10 @@ export function findFacts(store: Store, request: string): ErasableFact[] {
 
 export function eraseFacts(store: Store, factIds: string[]): ErasedFacts {
   const held = new Set(heldFacts(store).map((message) => message.messageId));
-  const erased = [...new Set(factIds)].filter((id) => held.has(id));
+  const links = new Set(store.links.map((link) => link.factId));
+  const erased = [...new Set(factIds)].filter((id) => held.has(id) || links.has(id));
   erased.forEach((id) => store.erasedFacts.add(id));
+  store.links = store.links.filter((link) => !erased.includes(link.factId));
   return { erased };
 }
 
@@ -624,7 +698,8 @@ export function fakeBackend(): Plugin {
         const isCalendarRoute = url === "/calendar";
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !isFactsRoute) {
+        const relationMatch = /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !isFactsRoute && !relationMatch) {
           next();
           return;
         }
@@ -643,6 +718,34 @@ export function fakeBackend(): Plugin {
             else sendJson(res, 200, eraseFacts(store, (JSON.parse(body) as EraseFactsRequest).factIds));
             log({ method, path: url, status: 200 });
           });
+          return;
+        }
+
+        if (relationMatch) {
+          const [, relationId, part] = relationMatch;
+          if (!relationId && method === "GET") {
+            sendJson(res, 200, listRelations(store));
+            log({ method, path: url, status: 200 });
+            return;
+          }
+          if (relationId && part === "facts" && method === "GET") {
+            const result = relationFacts(store, relationId);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+            return;
+          }
+          if (relationId && ((part === "erase" && method === "POST") || (part === "name" && method === "PUT"))) {
+            void readBody(req).then((body) => {
+              const result =
+                part === "erase"
+                  ? eraseRelation(store, relationId, (JSON.parse(body) as EraseFactsRequest).factIds)
+                  : renameRelation(store, relationId, (JSON.parse(body) as RelationName).name);
+              sendJson(res, result.status, result.body);
+              log({ method, path: url, status: result.status });
+            });
+            return;
+          }
+          next();
           return;
         }
 
