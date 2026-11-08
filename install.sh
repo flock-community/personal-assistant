@@ -541,8 +541,19 @@ APP_NAME="Personal Assistant.app"
 APP_BUILT="desktop/src-tauri/target/release/bundle/macos/$APP_NAME"
 app=""
 if [[ "$OS" != Darwin ]]; then
-  say "The desktop app is macOS only for now (ADR 0029). On Linux, use the browser or pa-tui."
-  sleep 1
+  LINUX_APP="$PA_DIR/desktop/src-tauri/target/release/pa-desktop"
+  say "A desktop app that starts the model server, your assistant and the client from this checkout,"
+  say "shows the client in its own window, and stops them all when you quit (ADR 0029, 0030)."
+  if confirm "Build the desktop app and add it to the application launcher? (installs tauri-cli once; several minutes)"; then
+    case "$PKG" in
+      pacman) pkg_install webkit2gtk-4.1 ;;
+      apt)    pkg_install libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev ;;
+      dnf)    pkg_install webkit2gtk4.1-devel openssl-devel librsvg2-devel ;;
+      *)      SKIPPED+=("install WebKitGTK 4.1 by hand for the desktop app") ;;
+    esac
+    run_cmd "the desktop app" make desktop-install
+    [[ -x "$LINUX_APP" ]] && app="$LINUX_APP"
+  fi
 else
   say "A Mac app that starts the model server, your assistant and the client from this checkout,"
   say "shows the client in its own window, and stops them all when you quit. Its Update menu pulls and rebuilds."
@@ -564,9 +575,11 @@ pause
 
 finish
 if [[ -n "$app" ]]; then
-  say "Open $APP_NAME. It starts the model server and your assistant, then shows the client."
+  say "Open Personal Assistant. It starts the model server and your assistant, then shows the client."
   printf '\n'
-  if confirm "Open it now?"; then open "$app"; fi
+  if confirm "Open it now?"; then
+    if [[ "$OS" == Darwin ]]; then open "$app"; else setsid "$app" >/dev/null 2>&1 & fi
+  fi
 else
   say "Start your assistant, each in its own terminal:"
   printf '\n    %scd %q && make serve%s\n' "$BOLD" "$PA_DIR" "$RESET"

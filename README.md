@@ -49,7 +49,7 @@ The repository is laid out as one Cargo workspace beside the PWA client:
 | [`crates/`](crates/) | The Rust crates: `domain`, `application`, `adapters`, `web`, `app` (the backend binary), `connector-gmail`, `eval` and `tui`. [`crates/README.md`](crates/README.md) has the crate map, the ports, the HTTP surface, the tests, the evaluations and what was not ported from Kotlin. |
 | [`contract/session.ws`](contract/session.ws) | The Wirespec contract of the HTTP API. The PWA client generates its types from it; the backend and the terminal client write them out by hand. |
 | [`client/`](client/) | The PWA (React, Vite). |
-| [`desktop/`](desktop/) | The macOS desktop app (Tauri) that runs the stack and shows the PWA. |
+| [`desktop/`](desktop/) | The desktop app (Tauri, macOS and Linux) that runs the stack and shows the PWA. |
 | `Cargo.toml`, `config.example.toml` | The workspace manifest and the backend's settings, with their defaults. |
 
 ## 📚 Where the thinking lives
@@ -156,9 +156,9 @@ make tui    # builds crates/tui and opens a Session against the dev backend on :
 
 `PA_BACKEND_URL` points it at another backend. Replies stream while the model writes them over an `http://` URL; over `https://` they arrive when stored. `/help` lists the commands: `/sessions` (or Ctrl+O) returns to an open Session, `/new` opens one, `/close` closes the one on screen, and `/notebook` and `/audit` show the Notebook and the Audit Export, read-only. There is no Capture Buffer: a Message the backend does not acknowledge goes back into the prompt.
 
-### 🖥️ The desktop app on the Mac
+### 🖥️ The desktop app
 
-A macOS app runs the model server and your own assistant from this checkout and shows the client in its own window ([ADR-0029](docs/adr/0029-a-macos-desktop-app-runs-the-stack-from-a-checkout.md)). It needs a chosen model, so run `make serve` once first.
+A desktop app for macOS and Linux runs the model server and your own assistant from this checkout and shows the client in its own window ([ADR-0029](docs/adr/0029-a-macos-desktop-app-runs-the-stack-from-a-checkout.md), [ADR-0030](docs/adr/0030-the-desktop-app-also-runs-on-linux.md)). It needs a chosen model, so run `make serve` once first.
 
 ```
 make desktop    # builds the release backend, the client and the app (installs tauri-cli once)
@@ -166,6 +166,22 @@ open "desktop/src-tauri/target/release/bundle/macos/Personal Assistant.app"
 ```
 
 Copy the app to `/Applications` to keep it in the Dock. At start it shows a status view while it starts the model server, your own assistant (`make assistant`) on :8080 and the built client on :4173; whatever already answers on one of those ports is used instead, and the client is rebuilt first when its sources changed. Links to other sites open in your browser. Quitting the app stops what it started. The Assistant menu has Restart, Update (`git pull`, a release build of the backend, the Gmail Connector and the client, then a restart) and Open Log. The client's header has one button for the app: Update when the checkout's upstream has new commits (the app fetches every 30 minutes), else Restart, which quits and opens the app again. The app finds the checkout it was built from; `repo_path` in `~/Library/Application Support/community.flock.personal-assistant/config.toml` points it at another. `make desktop-dev` runs it from its sources.
+
+On Linux (tested on CachyOS with Hyprland and an NVIDIA GPU), the first time:
+
+```
+sudo pacman -S --needed webkit2gtk-4.1   # the WebView; apt: libwebkit2gtk-4.1-dev, dnf: webkit2gtk4.1-devel
+make serve              # once, in a terminal: choose and fetch a model (writes .model), then Ctrl+C
+make desktop-install    # builds the client and the app (installs tauri-cli once),
+                        # then adds "Personal Assistant" to the application launcher
+```
+
+Start it from the launcher, or run `desktop/src-tauri/target/release/pa-desktop`. The first start compiles the
+release backend, so the status view shows `make assistant` for a few minutes. The launcher entry is
+`~/.local/share/applications/personal-assistant.desktop` and points at the binary in this checkout, so `make desktop`
+updates it. The log is `~/.local/share/community.flock.personal-assistant/logs/stack.log` and the config file is
+`~/.config/community.flock.personal-assistant/config.toml`. If the window stays empty on an NVIDIA GPU, start it with
+`WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
 ### 📓 The Notebook
 
