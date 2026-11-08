@@ -35,6 +35,7 @@
   --color-reactor: var(--color-accent); /* The reactor's rings. */
   --color-reactor-sheen: var(--color-reactor); /* The highlight that runs across the rings. */
   --color-reactor-shade: var(--color-reactor); /* The rings away from the highlight. */
+  --color-reactor-caption: var(--color-accent); /* The state word under the reactor. Not the ring colour: Gilded's ring gold is too light for text. */
   /* Semantic hues. Each follows the accent unless a theme gives it its own colour. */
   --color-ok: var(--color-accent); /* Healthy: the link, boot checks, the context gauge, the prompt. */
   --color-link: var(--color-accent);
@@ -79,6 +80,9 @@
   --color-on-accent: #11111b; /* crust */
   --color-core: #f5e0dc; /* rosewater */
   --color-glow: #cba6f740;
+  --color-reactor: #89b4fa; /* blue: mauve reads washed out on the rings. */
+  --color-light: #89b4fa;
+  --color-reactor-caption: #89b4fa;
   --color-ok: #a6e3a1; /* green */
   --color-link: #89b4fa; /* blue */
   --color-link-strong: #74c7ec; /* sapphire */
@@ -856,8 +860,8 @@ body {
   }
 
   .core-state {
-    color: var(--color-accent);
-    text-shadow: 0 0 12px var(--color-glow);
+    color: var(--color-reactor-caption);
+    text-shadow: 0 0 12px color-mix(in oklab, var(--color-reactor-caption) 30%, transparent);
   }
 
   .core-bay[data-state="approval"] .core-state {
@@ -1169,7 +1173,7 @@ body {
     margin-top: 0.25rem;
     text-align: center;
     letter-spacing: 0.32em;
-    color: var(--color-accent);
+    color: var(--color-reactor-caption);
   }
 
   [data-reactor-state="approval"] .reactor-caption {
