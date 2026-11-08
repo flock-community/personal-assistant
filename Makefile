@@ -88,7 +88,7 @@ PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_M
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
 .PHONY: download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
-        desktop desktop-dev desktop-client desktop-update tauri-cli
+        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -376,12 +376,23 @@ gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the ref
 	@set -a; [ -f .env ] && . ./.env; set +a; \
 	cargo run --bin gmail-consent
 
-# The desktop app (ADR 0029): a macOS app that runs the model server, your own assistant (`make assistant`) and the
-# built client from this checkout, and shows the client. Its Update menu item runs desktop-update.
+# The desktop app (ADR 0029, ADR 0030): a macOS or Linux app that runs the model server, your own assistant
+# (`make assistant`) and the built client from this checkout, and shows the client. Its Update menu item runs
+# desktop-update. On Linux it is the release binary, which desktop-install adds to the application launcher.
 DESKTOP := desktop/src-tauri
+DESKTOP_BIN := $(CURDIR)/$(DESKTOP)/target/release/pa-desktop
+DESKTOP_ENTRY := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications/personal-assistant.desktop
 
-desktop: desktop-client tauri-cli ## Build the desktop app into desktop/src-tauri/target/release/bundle/macos
-	cd $(DESKTOP) && cargo tauri build --bundles app
+desktop: desktop-client tauri-cli ## Build the desktop app (macOS: target/release/bundle/macos, Linux: target/release/pa-desktop)
+	cd $(DESKTOP) && cargo tauri build $(if $(filter Darwin,$(UNAME_S)),--bundles app,--no-bundle)
+
+desktop-install: desktop ## Linux: build the desktop app and add it to the application launcher
+	@[ "$(UNAME_S)" = Linux ] || { echo "desktop-install is for Linux; on macOS copy the .app to /Applications"; exit 1; }
+	mkdir -p "$(dir $(DESKTOP_ENTRY))"
+	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Personal Assistant' \
+	  'Exec="$(DESKTOP_BIN)"' 'Icon=$(CURDIR)/$(DESKTOP)/icons/icon.png' 'Categories=Office;' \
+	  'StartupWMClass=pa-desktop' > "$(DESKTOP_ENTRY)"
+	@echo "==> added Personal Assistant to the launcher ($(DESKTOP_ENTRY))"
 
 desktop-dev: tauri-cli ## Run the desktop app from its sources
 	cd $(DESKTOP) && cargo tauri dev
