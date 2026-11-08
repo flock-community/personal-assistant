@@ -379,6 +379,80 @@ mod erase {
     }
 }
 
+mod relations {
+    use pa_domain::extraction::{ExtractedStatement, ExtractionReply};
+
+    use super::*;
+
+    async fn alise_and_alice(api: &Api) -> (String, String) {
+        api.fakes.model.extraction(Ok(ExtractionReply {
+            thread: "Family".into(),
+            statements: vec![
+                ExtractedStatement {
+                    about: "Alise".into(),
+                    ..ExtractedStatement::new(0, "Alise plays chess.")
+                },
+                ExtractedStatement {
+                    about: "Alise".into(),
+                    same_as: "Alice".into(),
+                    ..ExtractedStatement::new(0, "Alise is Alice.")
+                },
+            ],
+            ..ExtractionReply::default()
+        }));
+        let (_, receipt) = api.send(None, "Alise plays chess, Alise is Alice").await;
+        api.services.replies.idle(&SessionId(receipt["sessionId"].as_str().unwrap().into())).await;
+        let (_, listed) = api.call("GET", "/relations", None).await;
+        let id = |i: usize| listed[i]["relationId"].as_str().unwrap().to_string();
+        (id(1), id(0))
+    }
+
+    #[tokio::test]
+    async fn lists_each_relation_with_its_fact_count_and_links_and_renames_a_misheard_name() {
+        let api = api();
+        let (alise, alice) = alise_and_alice(&api).await;
+        let (status, listed) = api.call("GET", "/relations", None).await;
+        assert_eq!(status, 200);
+        let link = listed[0]["links"][0]["factId"].clone();
+        assert_eq!(
+            listed,
+            json!([
+                { "relationId": alice, "name": "Alice", "facts": 0, "links": [{ "factId": link, "name": "Alise" }] },
+                { "relationId": alise, "name": "Alise", "facts": 1, "links": [{ "factId": link, "name": "Alice" }] },
+            ])
+        );
+
+        let (status, problem) =
+            api.call("PUT", &format!("/relations/{alise}"), Some(json!({ "name": "alice" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("relation-name-taken")));
+        let (status, problem) =
+            api.call("PUT", &format!("/relations/{alise}"), Some(json!({ "name": " " }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+
+        let (status, renamed) =
+            api.call("PUT", &format!("/relations/{alise}"), Some(json!({ "name": " Elise " }))).await;
+        assert_eq!((status, renamed), (200, json!({ "relationId": alise, "name": "Elise" })));
+    }
+
+    #[tokio::test]
+    async fn erases_a_relation_with_its_facts_and_links() {
+        let api = api();
+        let (alise, alice) = alise_and_alice(&api).await;
+
+        let (status, erased) = api.call("DELETE", &format!("/relations/{alise}"), None).await;
+
+        assert_eq!(status, 200);
+        assert_eq!(erased["erased"].as_array().unwrap().len(), 2);
+        assert!(api.fakes.store.facts().is_empty());
+        let (_, listed) = api.call("GET", "/relations", None).await;
+        assert_eq!(listed, json!([{ "relationId": alice, "name": "Alice", "facts": 0, "links": [] }]));
+        let (status, _) = api.call("DELETE", &format!("/relations/{alise}"), None).await;
+        assert_eq!(status, 404);
+        let (status, _) = api.call("PUT", "/relations/nope", Some(json!({ "name": "Al" }))).await;
+        assert_eq!(status, 404);
+    }
+}
+
 mod models {
     use pa_application::port::outbound::ServedModels;
 

@@ -245,6 +245,9 @@ pub trait RelationStore: Send + Sync {
 
     /// Destroys the Relation. Fails while a Fact is about it or links to it: those are erased first.
     fn erase(&self, id: RelationId) -> Result<(), StoreError>;
+
+    /// Fails when another Relation has the name, ignoring case.
+    fn rename(&self, id: RelationId, name: &str) -> Result<(), StoreError>;
 }
 
 pub trait ThreadSummaryStore: Send + Sync {

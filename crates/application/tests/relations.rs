@@ -4,11 +4,11 @@
 
 mod support;
 
-use pa_application::port::inbound::{Erase, Notebook};
+use pa_application::port::inbound::{Erase, Notebook, RelationLink, Relations, RenameOutcome};
 use pa_application::port::outbound::{FactStore, RelationStore, ThreadSummaryStore};
 use pa_application::testing::Fakes;
 use pa_domain::extraction::{ExtractedStatement, ExtractionReply};
-use pa_domain::model::{AssistantMessage, Fact, Provenance, Relation, SessionId, Subject};
+use pa_domain::model::{AssistantMessage, Fact, Provenance, Relation, RelationId, SessionId, Subject};
 use support::{App, extraction, replies, says, settings};
 
 fn about(name: &str, statement: ExtractedStatement) -> ExtractedStatement {
@@ -235,7 +235,8 @@ async fn erase_subject_destroys_the_facts_about_the_relation_the_links_that_name
     assert!(summary.made_from.contains(&app.fact("My sister Alexandra moves to Utrecht.").id));
 
     app.fakes.model.summary(Ok("Sandy plays chess."));
-    app.erase.erase_subject(alexandra.id).await.unwrap();
+    let erased = app.erase.erase_subject(alexandra.id).await.unwrap().expect("Alexandra is a Relation");
+    assert_eq!(erased.len(), 2);
 
     let store = app.fakes.store.as_ref();
     assert!(store.find_by_relations(&[alexandra.id]).unwrap().is_empty());
@@ -247,4 +248,65 @@ async fn erase_subject_destroys_the_facts_about_the_relation_the_links_that_name
     let rewritten = ThreadSummaryStore::find(store, thread).unwrap().unwrap();
     assert_eq!(rewritten.text, "Sandy plays chess.");
     assert!(rewritten.made_from.iter().all(|id| store.find_by_id(*id).unwrap().is_some()));
+}
+
+#[tokio::test]
+async fn erase_subject_of_an_unknown_relation_erases_nothing() {
+    let app = App::new();
+    app.two_people().await;
+
+    assert_eq!(app.erase.erase_subject(RelationId::mint()).await.unwrap(), None);
+    assert_eq!(app.statements().len(), 2);
+}
+
+#[tokio::test]
+async fn the_relations_list_counts_the_facts_about_each_name_and_shows_its_current_links() {
+    let app = App::new();
+    let id = app.two_people().await;
+    app.fakes.model.extraction(Ok(extraction(
+        "Family",
+        vec![link(says(0, "Sandy is my sister Alexandra."), "Sandy", "Alexandra")],
+    )));
+    app.send(Some(&id), "Sandy is my sister Alexandra").await;
+    let link_fact = app.fact("Sandy is my sister Alexandra.").id;
+
+    let listed = app.relations.list().await.unwrap();
+
+    let summary: Vec<(&str, usize, &[RelationLink])> =
+        listed.iter().map(|s| (s.relation.name.as_str(), s.facts, s.links.as_slice())).collect();
+    assert_eq!(
+        summary,
+        [
+            ("Alexandra", 1, &[RelationLink { fact_id: link_fact, name: "Sandy".into() }][..]),
+            ("Sandy", 1, &[RelationLink { fact_id: link_fact, name: "Alexandra".into() }][..]),
+        ]
+    );
+
+    app.erase.erase(link_fact).await.unwrap();
+    assert!(
+        app.relations.list().await.unwrap().iter().all(|s| s.links.is_empty()),
+        "an undone link joins nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_misheard_name_is_renamed_and_a_name_another_relation_has_is_refused() {
+    let app = App::new();
+    app.two_people().await;
+    let sandy = app.relation("Sandy");
+
+    assert_eq!(
+        app.relations.rename(sandy.id, "alexandra").await.unwrap(),
+        RenameOutcome::Taken(app.relation("Alexandra"))
+    );
+    let renamed = app.relations.rename(sandy.id, "Sandra").await.unwrap();
+
+    assert_eq!(renamed, RenameOutcome::Renamed(Relation { id: sandy.id, name: "Sandra".into() }));
+    assert_eq!(app.relation("Sandra").id, sandy.id);
+    assert_eq!(
+        app.fact("Sandy plays chess.").subject,
+        Subject::Relation(sandy.id),
+        "the Statement is not rewritten"
+    );
+    assert_eq!(app.relations.rename(RelationId::mint(), "Sam").await.unwrap(), RenameOutcome::Unknown);
 }

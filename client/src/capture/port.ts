@@ -199,6 +199,15 @@ export interface ErasableFact {
   validTo?: string;
 }
 
+/** A person in the user's life, by the name the user said (ADR 0032). `links` are the current link Facts to other names. */
+export interface RelationSummary {
+  relationId: string;
+  name: string;
+  /** Facts about the Relation, superseded ones included, links not counted. */
+  facts: number;
+  links: { factId: string; name: string }[];
+}
+
 /** One event from the user's calendar (ADR 0023). `start` carries the offset of the configured place. */
 export interface CalendarEvent {
   title: string;
@@ -259,6 +268,11 @@ export interface Transport {
   findFacts(request: string): Promise<ErasableFact[]>;
   /** Erases the Facts the user confirmed. Resolves to the ids that named a Fact, each destroyed. */
   eraseFacts(factIds: string[]): Promise<string[]>;
+  listRelations(): Promise<RelationSummary[]>;
+  /** Erase Subject, once the user confirmed. Resolves to the ids of the Facts erased with the Relation. */
+  eraseRelation(id: string): Promise<string[]>;
+  /** A misheard name. Rejected with relation-name-taken when another Relation has the name. */
+  renameRelation(id: string, name: string): Promise<void>;
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;

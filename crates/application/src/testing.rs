@@ -530,6 +530,18 @@ impl RelationStore for InMemoryStore {
             Ok(())
         })
     }
+
+    fn rename(&self, id: RelationId, name: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            if s.relations.iter().any(|r| r.id != id && r.name.to_lowercase() == name.to_lowercase()) {
+                return Err(StoreError("UNIQUE constraint failed: relations.name".into()));
+            }
+            if let Some(relation) = s.relations.iter_mut().find(|r| r.id == id) {
+                relation.name = name.to_string();
+            }
+            Ok(())
+        })
+    }
 }
 
 impl ThreadSummaryStore for InMemoryStore {

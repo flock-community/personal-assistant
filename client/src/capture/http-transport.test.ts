@@ -327,4 +327,20 @@ describe("httpTransport", () => {
 
     await expect(httpTransport().eraseFacts(["nope"])).rejects.toMatchObject({ code: "invalid-fields" });
   });
+
+  it("erases a Relation with DELETE /relations/{id} and renames one with PUT", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ erased: ["f1", "f2"] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "relation-name-taken" }), { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().eraseRelation("r1")).toEqual(["f1", "f2"]);
+    await expect(httpTransport().renameRelation("r2", "Alice")).rejects.toMatchObject({ code: "relation-name-taken" });
+    expect(fetchMock.mock.calls[0]).toEqual(["/relations/r1", expect.objectContaining({ method: "DELETE" })]);
+    expect(fetchMock.mock.calls[1]).toEqual([
+      "/relations/r2",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: "Alice" }) }),
+    ]);
+  });
 });

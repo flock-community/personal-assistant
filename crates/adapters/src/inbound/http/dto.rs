@@ -3,12 +3,14 @@
 use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use pa_application::port::inbound::{ModelHealth, SendMessages, SessionListItem, SessionView, Upcoming};
+use pa_application::port::inbound::{
+    ModelHealth, RelationSummary, SendMessages, SessionListItem, SessionView, Upcoming,
+};
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
-    ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, SessionId, UserMessage,
+    ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, Relation, SessionId, UserMessage,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -197,6 +199,24 @@ pub(super) struct ApprovalAnswerDto {
 #[derive(Deserialize)]
 pub(super) struct ModelChoiceDto {
     pub name: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RelationNameDto {
+    pub name: String,
+}
+
+pub(super) fn relation(relation: &Relation) -> Value {
+    json!({ "relationId": relation.id.to_string(), "name": relation.name })
+}
+
+pub(super) fn relation_summary(summary: &RelationSummary) -> Value {
+    json!({
+        "relationId": summary.relation.id.to_string(),
+        "name": summary.relation.name,
+        "facts": summary.facts,
+        "links": summary.links.iter().map(|l| json!({ "factId": l.fact_id.to_string(), "name": l.name })).collect::<Vec<_>>(),
+    })
 }
 
 /// What the user is asked to approve: the exact arguments the Connector receives, keys sorted, to be shown in full.

@@ -36,4 +36,9 @@ impl RelationStore for SqliteStore {
     fn erase(&self, id: RelationId) -> Result<(), StoreError> {
         self.with(|c| c.execute("DELETE FROM relations WHERE id = ?1", [Id(id.0)])).map(drop)
     }
+
+    fn rename(&self, id: RelationId, name: &str) -> Result<(), StoreError> {
+        self.with(|c| c.execute("UPDATE relations SET name = ?2 WHERE id = ?1", params![Id(id.0), name]))
+            .map(drop)
+    }
 }

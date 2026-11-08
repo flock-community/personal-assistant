@@ -10,8 +10,8 @@ use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
-    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, RelationId, Session, SessionId,
-    UserMessage,
+    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, Relation, RelationId, Session,
+    SessionId, UserMessage,
 };
 
 use crate::port::outbound::{MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError};
@@ -119,7 +119,41 @@ pub trait Erase: Send + Sync {
 
     /// Erase applied to a Relation: destroys every Fact about the Relation, every link Fact that names it, and the
     /// Relation, as `erase_all` does for Facts. The user's own Facts that mention the person stay (ADR 0007).
-    async fn erase_subject(&self, id: RelationId) -> Result<(), StoreError>;
+    /// Returns the Facts it erased, or None when there is no such Relation.
+    async fn erase_subject(&self, id: RelationId) -> Result<Option<Vec<FactId>>, StoreError>;
+}
+
+/// A Relation as the user reviews it: how many Facts are about it, and the current link Facts that join it to
+/// another name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationSummary {
+    pub relation: Relation,
+    pub facts: usize,
+    pub links: Vec<RelationLink>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationLink {
+    pub fact_id: FactId,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenameOutcome {
+    Renamed(Relation),
+    Unknown,
+    /// Another Relation has the name, ignoring case. Two Relations are one person only when the user links them.
+    Taken(Relation),
+}
+
+/// The Relations the user can review, so a misheard name can be fixed (ADR 0032).
+#[async_trait]
+pub trait Relations: Send + Sync {
+    /// Every Relation, by name.
+    async fn list(&self) -> Result<Vec<RelationSummary>, StoreError>;
+
+    /// Gives the Relation a new name. The Statements keep their wording: Correct rewrites them.
+    async fn rename(&self, id: RelationId, name: &str) -> Result<RenameOutcome, StoreError>;
 }
 
 #[async_trait]

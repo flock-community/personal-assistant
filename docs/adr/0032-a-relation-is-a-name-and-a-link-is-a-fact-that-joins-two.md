@@ -50,7 +50,9 @@ about; `linked_to` has a foreign key.
   Facts about the user, as before.
 - Recall can return more Facts than its limit when a Relation has many Facts. The part 4 budget of Context Assembly
   still cuts them.
-- Correct rewrites the Statement only. A misheard name stays the name of its Relation until the user links or erases it.
-- Erase Subject has a service method and tests. It has no endpoint or Session flow yet (ADR 0013).
+- Correct rewrites the Statement only. A misheard name stays the name of its Relation until the user renames, links
+  or erases it in the client's Relations list (PER-136). A rename to a name another Relation has is refused: only a
+  link joins two names.
+- Erase Subject is reached from the Relations list, confirmed outside the model (ADR 0013). It has no Session flow.
 - We open this decision again when Recall about a Relation needs a budget of its own, or when the assistant may
   propose links.

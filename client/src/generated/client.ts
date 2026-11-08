@@ -21,6 +21,9 @@ import {GetModelHealth} from "./endpoint/GetModelHealth"
 import {RetryReply} from "./endpoint/RetryReply"
 import {FindFacts} from "./endpoint/FindFacts"
 import {EraseFacts} from "./endpoint/EraseFacts"
+import {ListRelations} from "./endpoint/ListRelations"
+import {EraseRelation} from "./endpoint/EraseRelation"
+import {RenameRelation} from "./endpoint/RenameRelation"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -64,6 +67,7 @@ import {type Provenance} from "./model/Provenance"
 import {type ErasableFact} from "./model/ErasableFact"
 import {type FindFactsRequest} from "./model/FindFactsRequest"
 import {type EraseFactsRequest} from "./model/EraseFactsRequest"
+import {type RelationName} from "./model/RelationName"
 import {type ErasedFacts} from "./model/ErasedFacts"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
@@ -188,5 +192,23 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = EraseFacts.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return EraseFacts.client(serialization).from(rawResponse)
+  },
+  ListRelations: async () => {
+    const req = ListRelations.request()
+    const rawRequest = ListRelations.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListRelations.client(serialization).from(rawResponse)
+  },
+  EraseRelation: async (params: {"id": string}) => {
+    const req = EraseRelation.request(params)
+    const rawRequest = EraseRelation.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return EraseRelation.client(serialization).from(rawResponse)
+  },
+  RenameRelation: async (params: {"id": string, "body": RelationName}) => {
+    const req = RenameRelation.request(params)
+    const rawRequest = RenameRelation.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RenameRelation.client(serialization).from(rawResponse)
   },
 })

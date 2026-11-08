@@ -12,6 +12,8 @@ import type {
   ErasedFacts,
   EraseFactsRequest,
   FindFactsRequest,
+  RelationName,
+  RelationSummary,
   StandingApproval,
   AuditPage,
   MemoryShortfall,
@@ -64,6 +66,8 @@ export interface Store {
   shortfall?: MemoryShortfall;
   /** Erased Facts. The fake extracts none: each user message stands in for one Fact with the message's id. */
   erasedFacts: Set<string>;
+  /** Set over POST /__dev/backend/relations: the fake extracts no Facts, so it names no one itself. */
+  relations: RelationSummary[];
 }
 
 export interface ApprovalTemplate {
@@ -94,6 +98,7 @@ export function createStore(): Store {
     nextApprovalSeq: 1,
     models: { current: "Qwen3.8-27B-4bit", available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"] },
     erasedFacts: new Set(),
+    relations: [],
   };
 }
 
@@ -111,9 +116,34 @@ export function findFacts(store: Store, request: string): ErasableFact[] {
 
 export function eraseFacts(store: Store, factIds: string[]): ErasedFacts {
   const held = new Set(heldFacts(store).map((message) => message.messageId));
-  const erased = [...new Set(factIds)].filter((id) => held.has(id));
+  const links = new Set(store.relations.flatMap((relation) => relation.links.map((link) => link.factId)));
+  const erased = [...new Set(factIds)].filter((id) => held.has(id) || links.has(id));
   erased.forEach((id) => store.erasedFacts.add(id));
+  store.relations = store.relations.map((relation) => ({ ...relation, links: relation.links.filter((link) => !erased.includes(link.factId)) }));
   return { erased };
+}
+
+export function eraseRelation(store: Store, relationId: string): ErasedFacts | undefined {
+  const gone = store.relations.find((relation) => relation.relationId === relationId);
+  if (!gone) return undefined;
+  const links = new Set(gone.links.map((link) => link.factId));
+  store.relations = store.relations
+    .filter((relation) => relation !== gone)
+    .map((relation) => ({ ...relation, links: relation.links.filter((link) => !links.has(link.factId)) }));
+  return { erased: [...links] };
+}
+
+export function renameRelation(store: Store, relationId: string, name: string): { status: 200 | 404 | 409; body: unknown } {
+  const relation = store.relations.find((r) => r.relationId === relationId);
+  if (!relation) return { status: 404, body: problem("relation-not-found") };
+  if (store.relations.some((r) => r !== relation && r.name.toLowerCase() === name.toLowerCase())) {
+    return { status: 409, body: { code: "relation-name-taken", description: `${name} is already a Relation; link the two names instead` } };
+  }
+  const links = new Set(relation.links.map((link) => link.factId));
+  store.relations = store.relations.map((r) =>
+    r === relation ? { ...r, name } : { ...r, links: r.links.map((link) => (links.has(link.factId) ? { ...link, name } : link)) },
+  );
+  return { status: 200, body: { relationId, name } };
 }
 
 function heldFacts(store: Store): Message[] {
@@ -573,6 +603,33 @@ export function fakeBackend(): Plugin {
           store.shortfall = undefined;
           log({ method, path: url });
           sendJson(res, 200, {});
+          return;
+        }
+        if (method === "POST" && url === "/__dev/backend/relations") {
+          void readBody(req).then((body) => {
+            store.relations = JSON.parse(body) as RelationSummary[];
+            log({ method, path: url });
+            sendJson(res, 200, store.relations);
+          });
+          return;
+        }
+        const relationMatch = /^\/relations\/([^/]+)$/.exec(url);
+        if ((url === "/relations" || relationMatch) && asleep) {
+          req.socket.destroy();
+          return;
+        }
+        if (url === "/relations" || relationMatch) {
+          const id = decodeURIComponent(relationMatch?.[1] ?? "");
+          if (method === "GET" && url === "/relations") sendJson(res, 200, store.relations);
+          else if (method === "DELETE" && relationMatch) {
+            const erased = eraseRelation(store, id);
+            sendJson(res, erased ? 200 : 404, erased ?? problem("relation-not-found"));
+          } else if (method === "PUT" && relationMatch) {
+            void readBody(req).then((body) => {
+              const result = renameRelation(store, id, (JSON.parse(body) as RelationName).name.trim());
+              sendJson(res, result.status, result.body);
+            });
+          } else next();
           return;
         }
         if (method === "POST" && url === "/__dev/backend/approvals-reset") {

@@ -86,16 +86,19 @@ impl Erase for EraseService {
 
     /// ADR 0007: Erase applied to a Relation leaves no reference to it. It destroys the Facts about it, the link
     /// Facts that name it and the Relation in one transaction, as `erase_all` does for Facts.
-    async fn erase_subject(&self, id: RelationId) -> Result<(), StoreError> {
-        let facts = &self.ports.facts;
+    async fn erase_subject(&self, id: RelationId) -> Result<Option<Vec<FactId>>, StoreError> {
+        let ports = &self.ports;
+        if ports.relations.find(id)?.is_none() {
+            return Ok(None);
+        }
         let (erased, threads) = self.erase_facts(
-            || Ok(facts.find_by_relations(&[id])?.into_iter().map(|f| f.id).collect()),
+            || Ok(ports.facts.find_by_relations(&[id])?.into_iter().map(|f| f.id).collect()),
             Some(id),
         )?;
         tracing::debug!(relation = %id, facts = erased.len(), summaries = threads, "erased subject");
         self.consolidation.write_pending_summaries().await;
         self.notebook.update().await;
-        Ok(())
+        Ok(Some(erased))
     }
 }
 

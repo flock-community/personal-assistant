@@ -422,6 +422,53 @@ endpoint EraseFacts POST EraseFactsRequest /facts/erase -> {
   400 -> Problem
 }
 
+/* A current link Fact (ADR 0032): the user said this Relation and the one named here are one person. Erasing the link
+   Fact over EraseFacts undoes the link. */
+type RelationLink {
+  factId: String,
+  name: String
+}
+
+/* A person in the user's life, by the name the user said. facts: how many Facts are about the Relation, superseded ones
+   included, links not counted. */
+type RelationSummary {
+  relationId: String,
+  name: String,
+  facts: Integer,
+  links: RelationLink[]
+}
+
+/* Every Relation, by name. */
+endpoint ListRelations GET /relations -> {
+  200 -> RelationSummary[]
+}
+
+/* Erase Subject, confirmed by the user in the client (ADR 0013): destroys every Fact about the Relation, every link
+   Fact that names it and the Relation. The user's own Facts that mention the person stay. It cannot be undone. */
+endpoint EraseRelation DELETE /relations/{id: String} -> {
+  200 -> ErasedFacts
+  404 -> Problem
+}
+
+type RelationName {
+  name: String
+}
+
+type Relation {
+  relationId: String,
+  name: String
+}
+
+/* Renames a misheard Relation. The Statements keep their wording: Correct rewrites them. 400 with code invalid-fields:
+   the name is blank. 409 with code relation-name-taken: another Relation has the name, ignoring case; the user links
+   the two names instead. */
+endpoint RenameRelation PUT RelationName /relations/{id: String} -> {
+  200 -> Relation
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
 /* Blocked Calls (ADR 0031): attempts to reach outside the machine that nothing the user allowed covers, stopped before
    anything was sent. TOOL: the model asked for a tool that is not on offer; target is the tool name, arguments what the
    model gave it, sessionId the Session it asked in. HOST: a request or redirect to an origin outside the Egress

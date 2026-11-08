@@ -430,6 +430,19 @@ mod relations {
     }
 
     #[test]
+    fn a_relation_is_renamed_and_a_name_another_relation_has_ignoring_case_is_refused() {
+        let db = db();
+        let (al, alice) = (db.store.named("Al").unwrap(), db.store.named("Alice").unwrap());
+
+        assert!(RelationStore::rename(&db.store, al.id, "ALICE").is_err());
+        RelationStore::rename(&db.store, alice.id, "alice").unwrap();
+        RelationStore::rename(&db.store, al.id, "Alan").unwrap();
+
+        assert_eq!(RelationStore::find(&db.store, al.id).unwrap().unwrap().name, "Alan");
+        assert_eq!(RelationStore::find(&db.store, alice.id).unwrap().unwrap().name, "alice");
+    }
+
+    #[test]
     fn a_fact_about_or_linking_to_an_unknown_relation_is_refused() {
         let db = db();
         let unknown = Fact { subject: Subject::Relation(RelationId::mint()), ..fact("x") };

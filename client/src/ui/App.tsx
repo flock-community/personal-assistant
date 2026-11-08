@@ -26,6 +26,7 @@ import {
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
+import { RelationsView } from "./RelationsView";
 import { eraseCommand } from "./erase";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
@@ -617,6 +618,28 @@ export function App() {
     }
   }
 
+  async function attempt<T>(call: () => Promise<T>, unreachable: string, rejected: string): Promise<Outcome<T>> {
+    try {
+      return { ok: true, value: await call() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: `Backend unreachable. ${unreachable}` };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: `${rejected}: ${error.message}` };
+      throw error;
+    }
+  }
+
+  const relations = {
+    onList: () => attempt(() => transportRef.current.listRelations(), "The Relations are not shown.", "The backend did not list the Relations"),
+    onErase: (id: string) =>
+      attempt(() => transportRef.current.eraseRelation(id).then((erased) => (void pollOnce(), erased)), "Reopen Erase to see what is left.", "The backend did not erase it"),
+    onUnlink: (factId: string) =>
+      attempt(() => transportRef.current.eraseFacts([factId]), "Reopen Erase to see what is left.", "The backend did not undo the link"),
+    onRename: (id: string, name: string) => attempt(() => transportRef.current.renameRelation(id, name), "Nothing was renamed.", "The backend did not rename it"),
+  };
+
   async function onRevokeStanding(standingId: string) {
     try {
       await transportRef.current.revokeStandingApproval(standingId);
@@ -873,7 +896,10 @@ export function App() {
             className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
           >
             {erase !== undefined ? (
-              <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />
+              <>
+                <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />
+                <RelationsView key={`relations-${erase.key}`} {...relations} />
+              </>
             ) : privacy !== undefined ? (
               <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
             ) : audit !== undefined ? (
