@@ -124,11 +124,11 @@ fn update_available(stack: State<Arc<Stack>>) -> bool {
     stack.update_available()
 }
 
-/// Async so the fetch runs off the main thread and the window stays responsive.
+/// Async so the fetch runs off the main thread and the window stays responsive. Fails when the fetch did.
 #[tauri::command]
 async fn check_for_updates(stack: State<'_, Arc<Stack>>) -> Result<bool, ()> {
     let stack = stack.inner().clone();
-    Ok(tauri::async_runtime::spawn_blocking(move || stack.check_for_updates()).await.unwrap_or(false))
+    tauri::async_runtime::spawn_blocking(move || stack.check_for_updates()).await.ok().flatten().ok_or(())
 }
 
 struct Launched {
