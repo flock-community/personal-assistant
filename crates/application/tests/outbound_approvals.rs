@@ -14,7 +14,9 @@ use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, ConnectorTool, PendingApproval, StandingApproval, ToolKind,
 };
 use pa_domain::egress::BlockedKind;
-use pa_domain::model::{ApprovalId, Fact, FactId, Message, MessageId, Provenance, SessionId, Subject};
+use pa_domain::model::{
+    ApprovalId, Fact, FactId, Message, MessageId, Provenance, Session, SessionId, Subject,
+};
 use support::{App, settings};
 
 const MODIFY_PAID: &str = r#"{"message_id":"m-1","add":["Paid"]}"#;
@@ -51,7 +53,8 @@ impl App {
     }
 
     async fn open(&self) -> SessionId {
-        self.sessions.open(false).await.unwrap().session.id
+        let session = Session::new(SessionId::mint(), "2026-09-24T10:00:00Z".parse().unwrap(), None);
+        SessionRepository::open(self.fakes.store.as_ref(), &session).unwrap()
     }
 
     async fn pending(&self) -> Vec<PendingApproval> {

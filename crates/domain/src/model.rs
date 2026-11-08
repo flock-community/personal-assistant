@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::connector::ToolExchange;
+use crate::context::check_in_message;
 
 macro_rules! uuid_id {
     ($name:ident) => {
@@ -275,9 +276,14 @@ impl Session {
         self.closed_at.is_some()
     }
 
-    /// The Onboarding Session is the one the assistant opened: its first Message is the opening Message.
+    /// The Onboarding Session is the one the assistant opened with the opening Message rather than the check-in.
     pub fn is_onboarding(&self) -> bool {
-        matches!(self.messages.first(), Some(Message::Assistant(_)))
+        matches!(self.messages.first(), Some(Message::Assistant(_))) && !self.is_check_in()
+    }
+
+    /// The Session the assistant opened with the check-in, asking for the day's focus.
+    pub fn is_check_in(&self) -> bool {
+        matches!(self.messages.first(), Some(Message::Assistant(m)) if m.text == check_in_message())
     }
 
     pub fn user_messages(&self) -> impl Iterator<Item = &UserMessage> {
