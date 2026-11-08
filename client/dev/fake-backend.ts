@@ -379,6 +379,10 @@ export function calendar(now: Date): Calendar {
       { title: "Dentist", start: at(1, 14), allDay: false, location: undefined },
       { title: "Quarterly planning review with the whole team", start: at(2, 10), allDay: false, location: "Room 3" },
       { title: "Day off", start: at(3, 0), allDay: true, location: undefined },
+      { title: "Haircut", start: at(4, 17, 30), allDay: false, location: undefined },
+      { title: "Lunch with Sam", start: at(5, 12), allDay: false, location: "Cafe" },
+      { title: "Gym", start: at(6, 7), allDay: false, location: undefined },
+      { title: "Book club", start: at(7, 19), allDay: false, location: undefined },
     ],
   };
 }
