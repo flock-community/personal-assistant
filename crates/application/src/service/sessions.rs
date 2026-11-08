@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
-use pa_domain::context::opening_message;
+use pa_domain::context::{check_in_message, opening_message};
 use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId};
 
 use super::{ConsolidationService, NotebookService, Ports, ReplyService};
@@ -78,11 +78,18 @@ impl Sessions for SessionService {
     async fn open(&self, onboarding: bool) -> Result<SessionView, StoreError> {
         let now = self.ports.clock.now();
         let id = self.ports.sessions.open(&Session::new(SessionId::mint(), now, None))?;
-        if onboarding {
+        let opening = if onboarding {
+            Some(opening_message())
+        } else if self.replies.todays_focus()?.is_none() {
+            Some(check_in_message())
+        } else {
+            None
+        };
+        if let Some(text) = opening {
             let opening = AssistantMessage {
                 id: MessageId::mint(),
                 authored_at: now,
-                text: opening_message().to_string(),
+                text: text.to_string(),
                 answers: Vec::new(),
                 recalled: Vec::new(),
             };

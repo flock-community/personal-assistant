@@ -192,7 +192,6 @@ mod connectors_and_settings {
     use pa_application::port::inbound::Approvals;
     use pa_application::port::outbound::ServedModels;
     use pa_application::testing::StubConnector;
-    use pa_domain::model::Message;
 
     use super::*;
 
@@ -261,7 +260,7 @@ mod connectors_and_settings {
         web.services.replies.idle(&id_of(&url)).await;
 
         let session = web.services.sessions.get(&id_of(&url)).await.unwrap().unwrap().session;
-        assert!(matches!(&session.messages[0], Message::User(m) if m.braindump));
+        assert!(session.user_messages().next().is_some_and(|m| m.braindump));
         assert!(web.get(&url).await.body.contains("braindump"));
     }
 

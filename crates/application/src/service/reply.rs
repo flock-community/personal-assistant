@@ -6,7 +6,8 @@ use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
 use pa_domain::context::{
     Budget, Context, ContextAssembler, MatchingThreads, SessionState, TokenCounter, Turn,
-    contains_connector_content, system_framing, time_line, with_connector_exchanges,
+    contains_connector_content, focus_line, system_framing, time_line, todays_focus,
+    with_connector_exchanges,
 };
 use pa_domain::extraction::{ChunkPosition, ExtractionInput, ExtractionPlan, extraction_prompt};
 use pa_domain::model::{
@@ -158,6 +159,10 @@ impl ReplyService {
         self.core.run(session_id, &Job::Reply(batch.to_vec())).await;
     }
 
+    pub fn todays_focus(&self) -> Result<Option<String>, StoreError> {
+        self.core.todays_focus(self.core.ports.clock.now())
+    }
+
     fn enqueue(&self, session_id: &SessionId, job: Job) {
         let mut queues = self.queues.lock().expect("queues lock");
         let sender =
@@ -186,6 +191,19 @@ impl ReplyService {
 }
 
 impl Core {
+    fn todays_focus(&self, now: chrono::DateTime<chrono::Utc>) -> Result<Option<String>, StoreError> {
+        let zone = self.settings.place.zone;
+        let today = now.with_timezone(&zone).date_naive();
+        let mut sessions = Vec::new();
+        for listed in self.ports.sessions.listed()? {
+            if listed.opened_at.with_timezone(&zone).date_naive() < today {
+                break;
+            }
+            sessions.extend(self.ports.sessions.find(&listed.id)?);
+        }
+        Ok(todays_focus(&sessions, now, &self.settings.place).map(str::to_string))
+    }
+
     async fn run(&self, session_id: &SessionId, job: &Job) {
         let result = match job {
             Job::Reply(batch) => self.reply(session_id, batch).await,
@@ -577,7 +595,12 @@ impl Core {
     ) -> Result<Context, Failure> {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
         let framing = system_framing(session, &self.settings.place, self.settings.onboarding);
-        let time = time_line(now, &self.settings.place);
+        let mut time = time_line(now, &self.settings.place);
+        if !session.is_onboarding()
+            && let Some(focus) = self.todays_focus(now)?
+        {
+            time = format!("{time}\n{}", focus_line(&focus));
+        }
         let turn = Turn {
             framing: &framing,
             preferences: &known.preferences,

@@ -30,6 +30,10 @@ _Avoid_: System prompt, persona, instructions
 The user's first Session, in which the assistant says what it is, what it holds and what it cannot do, and invites the user to talk about themselves so Recall starts with a seed. It is an ordinary Session with added instructions, not an intake form: everything it learns enters as Facts extracted from the user's Messages.
 _Avoid_: Setup, intake, registration, profile
 
+**Check-in**:
+The fixed first Message of the first Session the user opens on a day, asking what they most want to achieve that day. The user's answer is **today's focus**: the assistant suggests starting there, and later in the day reminds the user of it when a conversation drifts away. It is asked again in each new Session until the user answers. The answer enters Recall through Extraction like any other Message; nothing else stores it.
+_Avoid_: Morning prompt, daily goal, standup
+
 **Context Assembly**:
 Choosing what the assistant knows at a given turn, and how it is worded. The same Fact included or omitted, attributed or stated plainly, changes what the assistant does with it.
 _Avoid_: Prompt building, context window management, RAG

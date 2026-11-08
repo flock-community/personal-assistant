@@ -204,9 +204,7 @@ pub async fn run(
             None,
         )?;
         let id = backend.open_session(session.opened_at)?;
-        if session.is_onboarding()
-            && let Some(Message::Assistant(opening)) = session.messages.first()
-        {
+        if let Some(Message::Assistant(opening)) = session.messages.first() {
             backend.append(
                 &id,
                 vec![Message::Assistant(AssistantMessage { id: MessageId::mint(), ..opening.clone() })],

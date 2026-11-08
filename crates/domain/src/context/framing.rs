@@ -12,6 +12,8 @@ const STANDING: &str = include_str!("../../framing/system-framing.md");
 const ONBOARDING_INSTRUCTIONS: &str = include_str!("../../framing/onboarding-instructions.md");
 const BRAINDUMP_INSTRUCTIONS: &str = include_str!("../../framing/braindump-instructions.md");
 const OPENING_MESSAGE: &str = include_str!("../../framing/opening-message.md");
+const FOCUS_INSTRUCTIONS: &str = include_str!("../../framing/focus-instructions.md");
+const CHECK_IN_MESSAGE: &str = include_str!("../../framing/check-in-message.md");
 
 /// The soft length of an Onboarding Session: after either, the assistant opens no new topics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,15 +37,15 @@ impl Place {
     }
 }
 
-/// Part 1 of ADR 0012, with the Onboarding instructions in the Onboarding Session and the Braindump instructions in
-/// every other Session. The framing holds no value that changes between turns, so it stays the same between turns
+/// Part 1 of ADR 0012, with the Onboarding instructions in the Onboarding Session and the Braindump and focus
+/// instructions in every other Session. The framing holds no value that changes between turns, so it stays the same between turns
 /// (ADR 0018); the current time goes at the start of the first current Message, from [`time_line`].
 pub fn system_framing(session: &Session, place: &Place, length: OnboardingLength) -> String {
     let framing = STANDING.replace("{assistant name}", ASSISTANT_NAME).replace("{location}", &place.location);
     // Onboarding leaves no room under the framing cap for the Braindump instructions.
     if !session.is_onboarding() {
         let braindump = BRAINDUMP_INSTRUCTIONS.replace("{braindump line}", BRAINDUMP_LINE);
-        return format!("{framing}\n{braindump}");
+        return format!("{framing}\n{braindump}{FOCUS_INSTRUCTIONS}");
     }
     let instructions = ONBOARDING_INSTRUCTIONS
         .replace("{started}", &clock(session.opened_at, place))
@@ -60,6 +62,26 @@ pub fn time_line(now: DateTime<Utc>, place: &Place) -> String {
 /// The assistant's fixed first Message of an Onboarding Session; no model writes it.
 pub fn opening_message() -> &'static str {
     OPENING_MESSAGE.trim_end()
+}
+
+/// Opens the first Session the user opens on a day; no model writes it.
+pub fn check_in_message() -> &'static str {
+    CHECK_IN_MESSAGE.trim_end()
+}
+
+/// The answer to the day's earliest answered check-in, the day taken in the user's zone.
+pub fn todays_focus<'a>(sessions: &'a [Session], now: DateTime<Utc>, place: &Place) -> Option<&'a str> {
+    let day = |at: DateTime<Utc>| at.with_timezone(&place.zone).date_naive();
+    sessions
+        .iter()
+        .filter(|s| s.is_check_in() && day(s.opened_at) == day(now))
+        .filter_map(|s| s.user_messages().next().map(|m| (s.opened_at, m.text.as_str())))
+        .min_by_key(|(opened_at, _)| *opened_at)
+        .map(|(_, focus)| focus)
+}
+
+pub fn focus_line(focus: &str) -> String {
+    format!("Today's focus, in the user's words: {focus}")
 }
 
 fn clock(at: DateTime<Utc>, place: &Place) -> String {

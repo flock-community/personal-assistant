@@ -3,6 +3,7 @@ mod support;
 use pa_application::port::inbound::{SendMessages, SendOutcome, Sessions};
 use pa_application::port::outbound::{ModelError, ReplyFailure, SessionRepository};
 use pa_application::testing::StreamEvent;
+use pa_domain::context::check_in_message;
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::model::{ClientGroupRef, Message, ModelPart, SessionId};
 use support::{App, extraction, replies, says};
@@ -184,9 +185,30 @@ async fn an_onboarding_reply_carries_the_statements_extracted_from_the_sessions_
 }
 
 #[tokio::test]
-async fn a_session_opened_without_onboarding_is_empty() {
+async fn the_first_session_of_the_day_opens_with_the_check_in_and_its_answer_becomes_todays_focus() {
     let app = App::new();
+    let view = app.sessions.open(false).await.unwrap();
+    let Message::Assistant(check_in) = &view.session.messages[0] else { panic!("no check-in") };
+    assert_eq!(check_in.text, check_in_message());
+    assert!(!view.session.is_onboarding());
+
+    app.send(Some(&view.session.id), "Finish the tax return").await;
+    assert!(app.last_system().contains("**Focus of the day.**"));
+    assert!(!app.last_system().contains("This is the user's first session"));
+
     assert!(app.sessions.open(false).await.unwrap().session.messages.is_empty());
+    app.send(None, "What's for dinner?").await;
+    assert!(app.last_input().contains("\nToday's focus, in the user's words: Finish the tax return\n"));
+}
+
+#[tokio::test]
+async fn an_unanswered_check_in_is_asked_again_in_the_next_session() {
+    let app = App::new();
+    app.sessions.open(false).await.unwrap();
+    let view = app.sessions.open(false).await.unwrap();
+    assert!(view.session.is_check_in());
+    app.send(None, "hi").await;
+    assert!(!app.last_input().contains("Today's focus"));
 }
 
 #[tokio::test]
@@ -616,9 +638,9 @@ mod durable_parts {
 async fn a_long_input_gets_one_reply_and_one_extraction_per_chunk_in_order() {
     let mut settings = support::settings();
     settings.budget = pa_domain::context::Budget {
-        window: 1_800,
+        window: 1_950,
         reply: 100,
-        framing: 800,
+        framing: 950,
         preferences: 100,
         backstory: 100,
         thread: 100,
