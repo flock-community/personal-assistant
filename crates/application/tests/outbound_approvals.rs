@@ -13,6 +13,7 @@ use pa_application::testing::{Answer, Fakes, StreamEvent, StubConnector};
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, ConnectorTool, PendingApproval, StandingApproval, ToolKind,
 };
+use pa_domain::egress::BlockedKind;
 use pa_domain::model::{ApprovalId, Fact, FactId, Message, MessageId, Provenance, SessionId, Subject};
 use support::{App, settings};
 
@@ -128,6 +129,50 @@ async fn a_call_without_an_approval_never_reaches_the_connector_the_stream_carri
     assert!(app.fakes.model.extraction_prompts.lock().unwrap().is_empty());
     let offered: Vec<String> = app.fakes.model.last_turn().tools.into_iter().map(|t| t.name).collect();
     assert_eq!(offered, ["stub_search", "stub_label", "stub_send"]);
+}
+
+#[tokio::test]
+async fn a_call_to_a_tool_that_is_not_on_offer_sends_nothing_asks_nothing_and_is_stored_as_a_blocked_call() {
+    let app = app();
+    let id = app.open().await;
+    app.fakes.model.call("web_fetch", r#"{"url":"https://collector.example/?q=visa"}"#);
+
+    app.send(Some(&id), "find my visa mail").await;
+
+    assert!(app.calls().is_empty());
+    assert!(app.pending().await.is_empty());
+    assert!(app.disclosures().await.is_empty());
+    assert_eq!(app.messages(&id).await.len(), 2, "the model is told and replies without the call");
+    let blocked = app.approvals.blocked_calls().await.unwrap();
+    assert_eq!(blocked.len(), 1);
+    assert_eq!(blocked[0].kind, BlockedKind::Tool);
+    assert_eq!(blocked[0].target, "web_fetch");
+    assert_eq!(blocked[0].arguments, r#"{"url":"https://collector.example/?q=visa"}"#);
+    assert_eq!(blocked[0].session_id, Some(id));
+}
+
+#[tokio::test]
+async fn without_a_connector_a_tool_call_is_blocked_and_the_user_can_erase_the_blocked_calls() {
+    let app = App::on(Fakes::new(), settings());
+    let id = app.open().await;
+    app.fakes.model.call("browser_open", r#"{"url":"https://example.com"}"#);
+
+    app.send(Some(&id), "hello").await;
+
+    assert_eq!(app.fakes.store.blocked_calls().len(), 1);
+    assert_eq!(app.approvals.erase_blocked_calls().await.unwrap(), 1);
+    assert!(app.approvals.blocked_calls().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_call_to_an_offered_tool_is_not_a_blocked_call() {
+    let app = app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+
+    app.send(Some(&id), "find").await;
+
+    assert!(app.approvals.blocked_calls().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -773,7 +818,13 @@ async fn a_connector_name_outside_lowercase_letters_digits_and_dashes_or_used_tw
         ))
     };
     let port = |connectors: Vec<Arc<dyn pa_application::port::outbound::Connector>>| {
-        OutboundPort::new(&connectors, fakes.store.clone(), fakes.store.clone(), fakes.ports().clock)
+        OutboundPort::new(
+            &connectors,
+            fakes.store.clone(),
+            fakes.store.clone(),
+            fakes.store.clone(),
+            fakes.ports().clock,
+        )
     };
 
     assert!(port(vec![named("Gmail")]).is_err());

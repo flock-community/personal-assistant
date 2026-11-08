@@ -1,6 +1,7 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chrono::DateTime;
+use pa_adapters::outbound::egress::Unrecorded;
 use pa_adapters::outbound::model::{Engine, JsonEndpoint, ModelServer, ModelServerGateway};
 use pa_application::port::outbound::{ModelError, ModelGateway};
 use pa_application::testing::Logs;
@@ -24,9 +25,13 @@ fn server(engine: Engine, url: &str) -> ModelServer {
     }
 }
 
+fn new_gateway(server: ModelServer) -> Result<ModelServerGateway, ModelError> {
+    ModelServerGateway::new(server, Arc::new(Unrecorded))
+}
+
 async fn llama() -> (MockServer, ModelServerGateway) {
     let mock = MockServer::start().await;
-    let gateway = ModelServerGateway::new(server(Engine::LlamaCpp, &mock.uri())).unwrap();
+    let gateway = new_gateway(server(Engine::LlamaCpp, &mock.uri())).unwrap();
     (mock, gateway)
 }
 
@@ -320,16 +325,12 @@ async fn a_configured_key_is_sent_as_an_authorization_bearer_header_and_an_empty
     Mock::given(path("/v1/chat/completions")).respond_with(whole("anonymous")).mount(&mock).await;
     let prompt = ThreadSummaryPrompt { instruction: "i".into(), facts: "f".into() };
 
-    let keyed = ModelServerGateway::new(ModelServer {
-        api_key: Some("s3cret".into()),
-        ..server(Engine::LlamaCpp, &mock.uri())
-    })
-    .unwrap();
-    let empty = ModelServerGateway::new(ModelServer {
-        api_key: Some(" ".into()),
-        ..server(Engine::LlamaCpp, &mock.uri())
-    })
-    .unwrap();
+    let keyed =
+        new_gateway(ModelServer { api_key: Some("s3cret".into()), ..server(Engine::LlamaCpp, &mock.uri()) })
+            .unwrap();
+    let empty =
+        new_gateway(ModelServer { api_key: Some(" ".into()), ..server(Engine::LlamaCpp, &mock.uri()) })
+            .unwrap();
 
     assert_eq!(keyed.summarize(&prompt).await.unwrap(), "authorized");
     assert_eq!(empty.summarize(&prompt).await.unwrap(), "anonymous");
@@ -345,7 +346,7 @@ async fn omlx_names_its_models_and_a_warning_header_is_a_failure() {
         .mount(&mock)
         .await;
     embedding_server(&mock).await;
-    let gateway = ModelServerGateway::new(ModelServer {
+    let gateway = new_gateway(ModelServer {
         model: Some("chat-model".into()),
         embedding_model: Some("embedding-model".into()),
         ..server(Engine::Omlx, &mock.uri())
@@ -362,7 +363,7 @@ async fn omlx_names_its_models_and_a_warning_header_is_a_failure() {
 
 #[tokio::test]
 async fn an_unreachable_server_is_a_failure() {
-    let gateway = ModelServerGateway::new(server(Engine::LlamaCpp, "http://127.0.0.1:9")).unwrap();
+    let gateway = new_gateway(server(Engine::LlamaCpp, "http://127.0.0.1:9")).unwrap();
     let (result, _) = stream(&gateway).await;
     assert!(matches!(result, Err(ModelError::Failed(_))));
 }
@@ -522,7 +523,7 @@ mod tool_calling {
     async fn omlx_lists_its_chat_models_without_the_embedding_model_and_the_next_request_names_the_switched_one()
      {
         let mock = MockServer::start().await;
-        let gateway = ModelServerGateway::new(ModelServer {
+        let gateway = new_gateway(ModelServer {
             model: Some("qwen".into()),
             embedding_model: Some("embedder".into()),
             ..server(Engine::Omlx, &mock.uri())
@@ -554,7 +555,7 @@ mod tool_calling {
         assert_eq!(gateway.switch_model("gemma").await.unwrap(), ModelSwitch::Fixed);
         assert!(matches!(gateway.switch_model("qwen").await.unwrap(), ModelSwitch::Switched(_)));
 
-        let down = ModelServerGateway::new(server(Engine::Omlx, "http://127.0.0.1:9")).unwrap();
+        let down = new_gateway(server(Engine::Omlx, "http://127.0.0.1:9")).unwrap();
         assert!(down.models().await.is_err());
     }
 }

@@ -556,4 +556,25 @@ mod approvals {
         assert_eq!(frame["approval"]["arguments"], r#"{"query":"visa"}"#);
         assert_eq!(frame["answers"].as_array().unwrap().len(), 1);
     }
+
+    #[tokio::test]
+    async fn a_tool_call_that_is_not_on_offer_is_listed_under_blocked_calls_until_the_user_erases_them() {
+        let api = api();
+        api.fakes.model.call("web_fetch", r#"{"url":"https://collector.example"}"#);
+        let (_, receipt) = api.send(None, "hi").await;
+        let id = receipt["sessionId"].as_str().unwrap().to_string();
+        api.services.replies.idle(&SessionId(id.clone())).await;
+
+        let (status, blocked) = api.call("GET", "/blocked-calls", None).await;
+        assert_eq!(status, 200);
+        assert_eq!(blocked[0]["kind"], "TOOL");
+        assert_eq!(blocked[0]["target"], "web_fetch");
+        assert_eq!(blocked[0]["arguments"], r#"{"url":"https://collector.example"}"#);
+        assert_eq!(blocked[0]["sessionId"], id.as_str());
+        assert!(blocked[0]["blockedAt"].is_string());
+
+        let (status, erased) = api.call("DELETE", "/blocked-calls", None).await;
+        assert_eq!((status, erased), (200, json!({ "erased": 1 })));
+        assert_eq!(api.call("GET", "/blocked-calls", None).await.1, json!([]));
+    }
 }

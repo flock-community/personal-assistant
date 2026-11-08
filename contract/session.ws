@@ -421,3 +421,34 @@ endpoint EraseFacts POST EraseFactsRequest /facts/erase -> {
   200 -> ErasedFacts
   400 -> Problem
 }
+
+/* Blocked Calls (ADR 0031): attempts to reach outside the machine that nothing the user allowed covers, stopped before
+   anything was sent. TOOL: the model asked for a tool that is not on offer; target is the tool name, arguments what the
+   model gave it, sessionId the Session it asked in. HOST: a request or redirect to an origin outside the Egress
+   Allowlist; target is that origin, with no path or query. Personal Data. */
+enum BlockedKind {
+  TOOL,
+  HOST
+}
+
+type BlockedCall {
+  kind: BlockedKind,
+  target: String,
+  arguments: String,
+  sessionId: SessionId?,
+  blockedAt: Instant
+}
+
+type ErasedCount {
+  erased: Integer
+}
+
+/* Every Blocked Call, newest first. */
+endpoint ListBlockedCalls GET /blocked-calls -> {
+  200 -> BlockedCall[]
+}
+
+/* The user erases every Blocked Call. */
+endpoint EraseBlockedCalls DELETE /blocked-calls -> {
+  200 -> ErasedCount
+}

@@ -53,6 +53,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(revoke_standing_approval)
         .route(list_disclosures)
         .route(erase_disclosure)
+        .route(list_blocked_calls)
+        .route(erase_blocked_calls)
 }
 
 type JsonResponse = (StatusCode, Json<Value>);
@@ -343,4 +345,17 @@ async fn erase_disclosure(cx: &Cx) -> Result<JsonResponse> {
         Some(erased) => ok(disclosure(&erased)),
         None => problem(StatusCode::NOT_FOUND, "disclosure-not-found", None),
     })
+}
+
+/// Every Blocked Call, newest first (ADR 0031).
+#[route(GET "/blocked-calls")]
+async fn list_blocked_calls(cx: &Cx) -> Result<JsonResponse> {
+    let blocked = inbound(cx).approvals.blocked_calls().await?;
+    Ok(ok(Value::Array(blocked.iter().map(dto::blocked_call).collect())))
+}
+
+#[route(DELETE "/blocked-calls")]
+async fn erase_blocked_calls(cx: &Cx) -> Result<JsonResponse> {
+    let erased = inbound(cx).approvals.erase_blocked_calls().await?;
+    Ok(ok(json!({ "erased": erased })))
 }

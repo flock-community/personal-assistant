@@ -1,8 +1,9 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
 //! calendar adapter is the one exception that reaches its configured host (ADR 0023). The Gmail Connector is a program
-//! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). Not
-//! covered: libraries that open their own connections, and a base URL overridden at start-up.
+//! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). The
+//! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
+//! libraries that open their own connections, and a base URL overridden at start-up.
 
 use std::path::{Path, PathBuf};
 
@@ -62,11 +63,12 @@ fn offenders(patterns: &[&str], allowed: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn only_the_model_gateway_the_calendar_adapter_and_the_gmail_connectors_http_module_open_outbound_connections()
+fn only_the_egress_module_the_model_gateway_the_calendar_adapter_and_the_gmail_connectors_http_module_open_outbound_connections()
  {
     let found = offenders(
         &OUTBOUND,
         &[
+            "crates/adapters/src/outbound/egress.rs",
             "crates/adapters/src/outbound/model",
             "crates/adapters/src/outbound/model.rs",
             "crates/adapters/src/outbound/calendar.rs",
@@ -82,11 +84,31 @@ fn the_only_place_that_starts_a_process_is_the_connector_process() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// ADR 0031: every HTTP client of the backend is built by the egress module, over the Egress Allowlist, without a
+/// proxy from the environment and without following redirects.
 #[test]
-fn the_calendar_adapter_does_not_follow_redirects() {
-    let calendar =
-        std::fs::read_to_string(workspace().join("crates/adapters/src/outbound/calendar.rs")).unwrap();
-    assert!(calendar.contains("redirect::Policy::none()"));
+fn only_the_egress_module_builds_an_http_client() {
+    let found = offenders(
+        &["ClientBuilder", "Client::builder", "Client::new", "reqwest::get", "redirect::", "proxy("],
+        &["crates/adapters/src/outbound/egress.rs", "crates/connector-gmail/src/http.rs"],
+    );
+    assert!(found.is_empty(), "{found:?}");
+    let egress = std::fs::read_to_string(workspace().join("crates/adapters/src/outbound/egress.rs")).unwrap();
+    assert!(egress.contains(".no_proxy()") && egress.contains("attempt.stop()"));
+}
+
+#[test]
+fn the_model_gateway_and_the_calendar_adapter_get_their_clients_from_the_egress_allowlist() {
+    let bare_client = Regex::new(r":\s*(reqwest::)?Client\b").unwrap();
+    for file in [
+        "crates/adapters/src/outbound/model.rs",
+        "crates/adapters/src/outbound/model/endpoint.rs",
+        "crates/adapters/src/outbound/calendar.rs",
+    ] {
+        let source = std::fs::read_to_string(workspace().join(file)).unwrap();
+        assert!(source.contains("Egress::allowing("), "{file}");
+        assert!(!bare_client.is_match(&source), "{file} keeps a bare client");
+    }
 }
 
 /// Calls a Connector: through a binding named like one, through any binding where the `Connector` trait is in scope,
