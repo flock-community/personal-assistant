@@ -215,10 +215,11 @@ Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are bui
 - ✅ The phone captures while the laptop sleeps, and replies stream while the model writes them ([spec](docs/spec/streaming.md)).
 - ✅ The terminal client speaks the same HTTP contract as the PWA ([ADR-0026](docs/adr/0026-a-terminal-client-speaks-the-same-http-contract.md)).
 - ✅ Privacy Status in the client lists the "always" Approvals, each one revocable, and every Disclosure, each one erasable.
+- ✅ Erase of a Fact: say what should be gone in your own words, with `/erase what I said about Mary` in the composer or in the Erase view. The find step lists the matching Facts, superseded ones included, and nothing is destroyed until you select Facts and confirm them in the client ([ADR-0013](docs/adr/0013-erase-is-requested-in-a-session-and-confirmed-outside-the-model.md)). The Fact, its full-text entry and its embedding go, and the Thread summaries and Notebook pages made from it are written again, before Erase returns ([ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md)).
 
 Not built yet:
 
-- 🚧 Erase as something the user can request ([ADR-0013](docs/adr/0013-erase-is-requested-in-a-session-and-confirmed-outside-the-model.md)). The backend path exists, per [ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md).
+- 🚧 Erase of the Message a Fact came from ([ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md)). Until it is built, the threat model does not claim that what you erase is destroyed.
 - 🚧 The count of pending captures in Privacy Status ([ADR-0010](docs/adr/0010-the-capture-buffer-drains-in-the-foreground.md)).
 
 Local inference is scripted; the map is being worked, and the glossary, threat model and ADRs grow as questions close.

@@ -326,6 +326,59 @@ async fn a_message_sent_with_braindump_on_reaches_the_model_with_the_braindump_l
     assert!(current.ends_with("Braindump mode: on\n\ngroceries, call mum"));
 }
 
+mod erase {
+    use pa_domain::extraction::{ExtractedStatement, ExtractionReply};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn the_find_step_shows_the_facts_without_erasing_and_the_confirmed_ones_are_erased() {
+        let api = api();
+        api.fakes.model.extraction(Ok(ExtractionReply {
+            thread: "Family".into(),
+            statements: vec![
+                ExtractedStatement::new(0, "Mary lives in Lisbon."),
+                ExtractedStatement::new(0, "I bike to work."),
+            ],
+            ..ExtractionReply::default()
+        }));
+        let (_, receipt) = api.send(None, "Mary moved to Lisbon, I bike").await;
+        api.services.replies.idle(&SessionId(receipt["sessionId"].as_str().unwrap().into())).await;
+
+        let (status, found) =
+            api.call("POST", "/facts/find", Some(json!({ "request": "what I said about Mary" }))).await;
+
+        assert_eq!(status, 200);
+        let found = found.as_array().unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["statement"], "Mary lives in Lisbon.");
+        assert_eq!(found[0]["provenance"], "ASSERTED");
+        assert_eq!(found[0]["validTo"], Value::Null);
+        assert_eq!(api.fakes.store.facts().len(), 2);
+
+        let id = found[0]["factId"].as_str().unwrap().to_string();
+        let (status, erased) = api.call("POST", "/facts/erase", Some(json!({ "factIds": [id] }))).await;
+
+        assert_eq!((status, erased), (200, json!({ "erased": [id] })));
+        let left: Vec<String> = api.fakes.store.facts().into_iter().map(|f| f.statement).collect();
+        assert_eq!(left, ["I bike to work."]);
+        let (_, found) = api.call("POST", "/facts/find", Some(json!({ "request": "Mary" }))).await;
+        assert_eq!(found, json!([]));
+    }
+
+    #[tokio::test]
+    async fn an_id_that_is_not_a_uuid_is_a_bad_request_and_one_of_no_fact_is_not_erased() {
+        let api = api();
+        let (status, problem) = api.call("POST", "/facts/erase", Some(json!({ "factIds": ["nope"] }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        assert_eq!(problem["description"], "factIds[0]");
+
+        let unknown = MessageId::mint().to_string();
+        let (status, erased) = api.call("POST", "/facts/erase", Some(json!({ "factIds": [unknown] }))).await;
+        assert_eq!((status, erased), (200, json!({ "erased": [] })));
+    }
+}
+
 mod models {
     use pa_application::port::outbound::ServedModels;
 

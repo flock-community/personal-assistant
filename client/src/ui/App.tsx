@@ -12,6 +12,7 @@ import {
   type AuditPage,
   type CalendarListing,
   type Disclosure,
+  type ErasableFact,
   type FailureReason,
   type MemoryShortfall,
   type MessageId,
@@ -24,6 +25,8 @@ import {
 } from "../capture/port";
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
+import { EraseView, type Outcome } from "./EraseView";
+import { eraseCommand } from "./erase";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
 import { Composer } from "./Composer";
@@ -108,6 +111,9 @@ export function App() {
   const [approvals, setApprovals] = useState<ApprovalCardState[]>([]);
   const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
   const [privacy, setPrivacy] = useState<{ disclosures: Disclosure[]; standing: StandingApproval[]; error?: string } | undefined>(undefined);
+  // key remounts the view, so each "/erase" line runs its own find step.
+  const [erase, setErase] = useState<{ key: number; request: string } | undefined>(undefined);
+  const eraseOpenings = useRef(0);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
@@ -132,7 +138,7 @@ export function App() {
   const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
   const replyActive =
     replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
-  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined;
+  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
@@ -255,6 +261,7 @@ export function App() {
   function clearSession() {
     stopPolling();
     setPrivacy(undefined);
+    setErase(undefined);
     setSessionId(undefined);
     setDraft(undefined);
     setStats(undefined);
@@ -423,6 +430,11 @@ export function App() {
 
   /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
   async function onCapture(text: string, braindump: boolean): Promise<boolean> {
+    const eraseRequest = eraseCommand(text);
+    if (eraseRequest !== undefined) {
+      openErase(eraseRequest);
+      return true;
+    }
     if (!askedToPersist.current) {
       askedToPersist.current = true;
       void persistenceState(navigator.storage).then(setPersistence);
@@ -485,6 +497,7 @@ export function App() {
     setNotebook(undefined);
     setAudit(undefined);
     setPrivacy(undefined);
+    setErase(undefined);
     setViewError(undefined);
     setSessionsOpen(false);
   }
@@ -499,6 +512,7 @@ export function App() {
       setNotebook(await transportRef.current.getNotebook());
       setAudit(undefined);
       setPrivacy(undefined);
+      setErase(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Notebook: ${error.message}`);
@@ -516,6 +530,7 @@ export function App() {
       setAudit(await transportRef.current.getAudit());
       setNotebook(undefined);
       setPrivacy(undefined);
+      setErase(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Audit: ${error.message}`);
@@ -534,6 +549,7 @@ export function App() {
       setPrivacy({ disclosures: sent, standing });
       setNotebook(undefined);
       setAudit(undefined);
+      setErase(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return Privacy Status: ${error.message}`);
@@ -554,6 +570,51 @@ export function App() {
     const gone = (list: Disclosure[]) => list.filter((disclosure) => disclosure.disclosureId !== disclosureId);
     setDisclosures(gone);
     setPrivacy((current) => current && { ...current, disclosures: gone(current.disclosures), error: undefined });
+  }
+
+  /** Opens Erase with the user's words, from the Records panel or a "/erase" line in the composer (ADR 0013). */
+  function openErase(request: string) {
+    setNotebook(undefined);
+    setAudit(undefined);
+    setPrivacy(undefined);
+    setViewError(undefined);
+    setSessionsOpen(false);
+    eraseOpenings.current += 1;
+    setErase({ key: eraseOpenings.current, request });
+  }
+
+  function onToggleErase() {
+    if (erase !== undefined) setErase(undefined);
+    else openErase("");
+  }
+
+  async function findFacts(request: string): Promise<Outcome<ErasableFact[]>> {
+    try {
+      return { ok: true, value: await transportRef.current.findFacts(request) };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was searched." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: `The backend did not search: ${error.message}` };
+      throw error;
+    }
+  }
+
+  async function eraseFacts(factIds: string[]): Promise<Outcome<string[]>> {
+    try {
+      const erased = await transportRef.current.eraseFacts(factIds);
+      // The Session on screen may show an erased Fact among those its replies recalled.
+      void pollOnce();
+      return { ok: true, value: erased };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Find again to see what is left." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: `The backend did not erase: ${error.message}` };
+      throw error;
+    }
   }
 
   async function onRevokeStanding(standingId: string) {
@@ -738,6 +799,8 @@ export function App() {
       auditOpen={audit !== undefined}
       onTogglePrivacy={() => void onTogglePrivacy()}
       privacyOpen={privacy !== undefined}
+      onToggleErase={onToggleErase}
+      eraseOpen={erase !== undefined}
       viewError={viewError}
       onStartOnboarding={() => void startSession(true)}
       className={className}
@@ -811,7 +874,9 @@ export function App() {
             onScroll={onTranscriptScroll}
             className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
           >
-            {privacy !== undefined ? (
+            {erase !== undefined ? (
+              <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />
+            ) : privacy !== undefined ? (
               <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
             ) : audit !== undefined ? (
               <AuditView pages={audit} />

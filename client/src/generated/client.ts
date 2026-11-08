@@ -19,6 +19,8 @@ import {ListDisclosures} from "./endpoint/ListDisclosures"
 import {EraseDisclosure} from "./endpoint/EraseDisclosure"
 import {GetModelHealth} from "./endpoint/GetModelHealth"
 import {RetryReply} from "./endpoint/RetryReply"
+import {FindFacts} from "./endpoint/FindFacts"
+import {EraseFacts} from "./endpoint/EraseFacts"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -58,6 +60,11 @@ import {type ApprovalAnswer} from "./model/ApprovalAnswer"
 import {type ApprovalDecision} from "./model/ApprovalDecision"
 import {type StandingApproval} from "./model/StandingApproval"
 import {type Disclosure} from "./model/Disclosure"
+import {type Provenance} from "./model/Provenance"
+import {type ErasableFact} from "./model/ErasableFact"
+import {type FindFactsRequest} from "./model/FindFactsRequest"
+import {type EraseFactsRequest} from "./model/EraseFactsRequest"
+import {type ErasedFacts} from "./model/ErasedFacts"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -169,5 +176,17 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = RetryReply.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return RetryReply.client(serialization).from(rawResponse)
+  },
+  FindFacts: async (params: {"body": FindFactsRequest}) => {
+    const req = FindFacts.request(params)
+    const rawRequest = FindFacts.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return FindFacts.client(serialization).from(rawResponse)
+  },
+  EraseFacts: async (params: {"body": EraseFactsRequest}) => {
+    const req = EraseFacts.request(params)
+    const rawRequest = EraseFacts.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return EraseFacts.client(serialization).from(rawResponse)
   },
 })

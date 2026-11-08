@@ -80,6 +80,15 @@ async fn a_message_is_answered_by_the_model_server_and_its_facts_are_stored_in_s
     assert!(notebook["markdown"].as_str().unwrap().contains("You own a canoe."));
     let page = std::fs::read_to_string(dir.path().join("vault/Threads/Boats.md")).unwrap();
     assert!(page.contains("owned-by: personal-assistant"));
+
+    let found = call(&app.router, "POST", "/facts/find", Some(json!({ "request": "the canoe" }))).await;
+    assert_eq!(found[0]["statement"], "I own a canoe.");
+    let fact_id = found[0]["factId"].clone();
+    let erased = call(&app.router, "POST", "/facts/erase", Some(json!({ "factIds": [fact_id] }))).await;
+    assert_eq!(erased["erased"][0], fact_id);
+    let audit = call(&app.router, "GET", "/audit", None).await;
+    assert!(!audit.to_string().contains("I own a canoe."));
+    assert!(!dir.path().join("vault/Threads/Boats.md").exists());
 }
 
 #[tokio::test]

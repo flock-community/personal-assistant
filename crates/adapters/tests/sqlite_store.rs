@@ -368,6 +368,32 @@ mod facts {
     }
 
     #[test]
+    fn the_history_searches_of_erase_find_superseded_facts_too() {
+        let db = db();
+        let superseded = Fact {
+            embedding: Some(vec![1.0, 0.0, 0.0]),
+            valid_to: Some(instant("2026-02-01T00:00:00Z")),
+            ..fact("The move is planned for March")
+        };
+        let current = Fact { embedding: Some(vec![0.9, 0.1, 0.0]), ..fact("The move is planned for May") };
+        let unrelated = Fact { embedding: Some(vec![0.0, 1.0, 0.0]), ..fact("I drink tea") };
+        for f in [&superseded, &current, &unrelated] {
+            FactStore::save(&db.store, f).unwrap();
+        }
+
+        let mut by_keyword = ids(&db.store.search_history_by_keyword("move", 10).unwrap());
+        by_keyword.sort();
+        let mut expected = vec![superseded.id, current.id];
+        expected.sort();
+        assert_eq!(by_keyword, expected);
+        assert_eq!(
+            ids(&db.store.search_history_by_embedding(&[1.0, 0.0, 0.0], 10, 0.5).unwrap()),
+            [superseded.id, current.id]
+        );
+        assert!(db.store.search_history_by_keyword("the", 10).unwrap().is_empty());
+    }
+
+    #[test]
     fn find_current_without_embedding_returns_current_facts_without_one_and_set_embedding_gives_them_one() {
         let db = db();
         let missing = Fact { embedding: None, ..fact("No vector yet") };
