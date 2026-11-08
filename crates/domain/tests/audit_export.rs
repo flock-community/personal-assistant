@@ -4,8 +4,8 @@ use chrono::{DateTime, TimeZone, Utc};
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::SessionState;
 use pa_domain::model::{
-    AssistantMessage, Fact, FactId, Message, MessageId, Provenance, RelationId, Session, SessionId, Subject,
-    Thread, ThreadId, ThreadSummary, UserMessage,
+    AssistantMessage, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, Session, SessionId,
+    Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
 use regex::Regex;
 use uuid::Uuid;
@@ -37,6 +37,7 @@ fn fact(
         message_id: message,
         embedding: None,
         part: None,
+        linked_to: None,
     }
 }
 
@@ -129,6 +130,7 @@ fn render(records: &Records) -> Vec<AuditPage> {
         session_states: &states,
         disclosures: &[],
         exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
     })
 }
 
@@ -283,6 +285,7 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         session_states: &HashMap::new(),
         disclosures: &[],
         exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
     });
     assert!(
         page(&pages, "Thread House move 7a7a")
@@ -345,6 +348,7 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         session_states: &HashMap::new(),
         disclosures: &[],
         exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
     });
 
     assert_eq!(
@@ -395,6 +399,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         session_states: &HashMap::new(),
         disclosures: std::slice::from_ref(&disclosure),
         exchanges: &exchanges,
+        relations: &HashMap::new(),
     });
 
     let first = page(&pages, "Session 2026-09-16 aaaa");
@@ -407,4 +412,34 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
     assert!(page(&pages, "Disclosures").contains(r#"{"query":"visa"}"#));
     assert!(page(&pages, "Index").contains("## Disclosures (1)\n\n- [[Disclosures]]"));
     assert!(render(&records).iter().all(|p| p.title != "Disclosures"));
+}
+
+#[test]
+fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_pages_of_both_relations() {
+    let records = records();
+    let al = Relation { id: RelationId(uuid("a1a10000")), name: "Al".into() };
+    let alice = Relation { id: RelationId(uuid("a11c0000")), name: "Alice".into() };
+    let link = Fact {
+        subject: Subject::Relation(al.id),
+        linked_to: Some(alice.id),
+        ..fact("Al is Alice.", Provenance::Asserted, at(16, 0), None, None, records.march.id)
+    };
+    let pages = audit_export(&AuditRecords {
+        sessions: std::slice::from_ref(&records.first),
+        facts: &[link],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &[(al.id, al.clone()), (alice.id, alice.clone())].into_iter().collect(),
+    });
+
+    for title in ["Relation Al a1a1", "Relation Alice a11c"] {
+        assert!(page(&pages, title).contains("· asserted · Al is Alice. ·"), "{title}");
+    }
+    assert!(
+        page(&pages, "Index")
+            .contains("- [[Relation Al a1a1]] · Facts: 1\n- [[Relation Alice a11c]] · Facts: 1\n")
+    );
 }

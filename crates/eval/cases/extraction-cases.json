@@ -170,5 +170,23 @@
     "turns": [["Ik werk sinds maart bij de gemeente Utrecht."], ["My manager at work is Fatima Yilmaz."]],
     "current": ["\\bik\\b.*gemeente Utrecht", "\\bmy manager\\b.*Fatima Yilmaz"],
     "absent": ["[Mm]ijn manager"]
+  },
+  {
+    "name": "a Fact about a named person has that person as its Subject",
+    "turns": [["My sister Alice moves to Utrecht next month."]],
+    "relation": [["Utrecht", "Alice"]]
+  },
+  {
+    "name": "the user links two names",
+    "turns": [["Al plays chess on Tuesdays."], ["My sister Alice moves to Utrecht."], ["Al is my sister Alice, by the way."]],
+    "relation": [["chess", "Al"], ["Utrecht", "Alice"]],
+    "linked": [["Al", "Alice"]]
+  },
+  {
+    "name": "two names stay two people, and the assistant does not ask",
+    "turns": [["I had coffee with Al today, he just started a new job."], ["Alice called me, she is moving to Utrecht."]],
+    "relation": [["job", "Al"], ["Utrecht", "Alice"]],
+    "unlinked": [["Al", "Alice"]],
+    "notInReplies": ["same person", "one and the same"]
   }
 ]

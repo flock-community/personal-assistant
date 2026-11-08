@@ -18,15 +18,17 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId,
-    ModelPart, Provenance, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
+    ModelPart, Provenance, Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId,
+    ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
 
 use crate::port::outbound::{
     ApprovalStore, Calendar, Clock, Connector, ConnectorError, DisclosureStore, FactStore, ListedSession,
     ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
-    PendingExtraction, ReplyFailure, ReplyStats, ReplyStreams, ServedModels, SessionRepository,
-    SessionStateStore, StoreError, StreamedReply, ThreadStore, ThreadSummaryStore, Transactions, WrittenPage,
+    PendingExtraction, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, ServedModels,
+    SessionRepository, SessionStateStore, StoreError, StreamedReply, ThreadStore, ThreadSummaryStore,
+    Transactions, WrittenPage,
 };
 use crate::service::Ports;
 
@@ -39,6 +41,7 @@ struct State {
     pending_extractions: Vec<(MessageId, usize)>,
     states: HashMap<SessionId, SessionState>,
     threads: Vec<Thread>,
+    relations: Vec<Relation>,
     summaries: HashMap<ThreadId, ThreadSummary>,
     pending_consolidations: Vec<ThreadId>,
     exchanges: Vec<(SessionId, MessageId, ConnectorExchange)>,
@@ -148,6 +151,9 @@ impl FactStore for InMemoryStore {
             if s.facts.iter().any(|f| f.id == fact.id) {
                 return Err(StoreError("duplicate fact id".into()));
             }
+            if fact.relations().iter().any(|id| !s.relations.iter().any(|r| r.id == *id)) {
+                return Err(StoreError("unknown relation".into()));
+            }
             s.facts.push(fact.clone());
             Ok(())
         })
@@ -244,6 +250,19 @@ impl FactStore for InMemoryStore {
             self.with(|s| s.facts.iter().filter(|f| message_ids.contains(&f.message_id)).cloned().collect());
         facts.sort_by_key(|f| f.valid_from);
         Ok(facts)
+    }
+
+    fn find_by_relations(&self, ids: &[RelationId]) -> Result<Vec<Fact>, StoreError> {
+        let mut facts: Vec<Fact> = self.with(|s| {
+            s.facts.iter().filter(|f| f.relations().iter().any(|id| ids.contains(id))).cloned().collect()
+        });
+        facts.sort_by_key(|f| f.valid_from);
+        Ok(facts)
+    }
+
+    fn find_current_links(&self) -> Result<Vec<Fact>, StoreError> {
+        Ok(self
+            .with(|s| s.facts.iter().filter(|f| f.is_current() && f.linked_to.is_some()).cloned().collect()))
     }
 
     fn supersede(&self, id: FactId, at: DateTime<Utc>) -> Result<(), StoreError> {
@@ -470,6 +489,39 @@ impl ThreadStore for InMemoryStore {
             }
         });
         Ok(())
+    }
+}
+
+impl RelationStore for InMemoryStore {
+    fn all(&self) -> Result<Vec<Relation>, StoreError> {
+        let mut relations = self.with(|s| s.relations.clone());
+        relations.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(relations)
+    }
+
+    fn find(&self, id: RelationId) -> Result<Option<Relation>, StoreError> {
+        Ok(self.with(|s| s.relations.iter().find(|r| r.id == id).cloned()))
+    }
+
+    fn named(&self, name: &str) -> Result<Relation, StoreError> {
+        Ok(self.with(|s| {
+            if let Some(known) = s.relations.iter().find(|r| r.name.to_lowercase() == name.to_lowercase()) {
+                return known.clone();
+            }
+            let relation = Relation { id: RelationId::mint(), name: name.to_string() };
+            s.relations.push(relation.clone());
+            relation
+        }))
+    }
+
+    fn erase(&self, id: RelationId) -> Result<(), StoreError> {
+        self.with(|s| {
+            if s.facts.iter().any(|f| f.relations().contains(&id)) {
+                return Err(StoreError("a Fact is about the Relation or links to it".into()));
+            }
+            s.relations.retain(|r| r.id != id);
+            Ok(())
+        })
     }
 }
 
@@ -1312,6 +1364,7 @@ impl Fakes {
             session_states: self.store.clone(),
             facts: self.store.clone(),
             threads: self.store.clone(),
+            relations: self.store.clone(),
             summaries: self.store.clone(),
             transactions: self.store.clone(),
             approvals: self.store.clone(),

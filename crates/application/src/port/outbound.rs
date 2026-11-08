@@ -14,8 +14,8 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId, Session,
-    SessionId, Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId,
+    Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
 
@@ -76,7 +76,8 @@ pub enum ReplyFailure {
 }
 
 pub trait FactStore: Send + Sync {
-    /// Stores the Fact. Fails when a Fact with the same id exists, or when the Fact is inferred about a Relation.
+    /// Stores the Fact. Fails when a Fact with the same id exists, when the Fact is inferred about a Relation, or
+    /// when its Subject or the Relation it links to is not stored.
     fn save(&self, fact: &Fact) -> Result<(), StoreError>;
 
     fn find_by_id(&self, id: FactId) -> Result<Option<Fact>, StoreError>;
@@ -127,6 +128,12 @@ pub trait FactStore: Send + Sync {
 
     /// The Facts extracted from the Messages, in any state, oldest first.
     fn find_by_messages(&self, message_ids: &[MessageId]) -> Result<Vec<Fact>, StoreError>;
+
+    /// The Facts, in any state, whose Subject is one of the Relations or that link to one, oldest first.
+    fn find_by_relations(&self, ids: &[RelationId]) -> Result<Vec<Fact>, StoreError>;
+
+    /// The link Facts that are true now.
+    fn find_current_links(&self) -> Result<Vec<Fact>, StoreError>;
 
     /// Closes the interval of a current Fact at `at`. The Fact stays in history.
     fn supersede(&self, id: FactId, at: DateTime<Utc>) -> Result<(), StoreError>;
@@ -224,6 +231,19 @@ pub trait ThreadStore: Send + Sync {
 
     /// Stores the Thread, unless one with the same name, ignoring case, exists.
     fn save(&self, thread: &Thread) -> Result<(), StoreError>;
+}
+
+/// The people in the user's life, by name (ADR 0007).
+pub trait RelationStore: Send + Sync {
+    fn all(&self) -> Result<Vec<Relation>, StoreError>;
+
+    fn find(&self, id: RelationId) -> Result<Option<Relation>, StoreError>;
+
+    /// The Relation with this name, ignoring case, created when there is none. Two spellings are two Relations.
+    fn named(&self, name: &str) -> Result<Relation, StoreError>;
+
+    /// Destroys the Relation. Fails while a Fact is about it or links to it: those are erased first.
+    fn erase(&self, id: RelationId) -> Result<(), StoreError>;
 }
 
 pub trait ThreadSummaryStore: Send + Sync {

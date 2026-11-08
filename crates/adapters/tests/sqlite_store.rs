@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    FactStore, SessionRepository, SessionStateStore, StoreError, ThreadStore, ThreadSummaryStore,
-    Transactions, in_transaction,
+    FactStore, RelationStore, SessionRepository, SessionStateStore, StoreError, ThreadStore,
+    ThreadSummaryStore, Transactions, in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
@@ -67,7 +67,12 @@ fn fact(statement: &str) -> Fact {
         message_id: MessageId::mint(),
         embedding: Some(vec![0.1, -0.2, 0.3]),
         part: None,
+        linked_to: None,
     }
+}
+
+fn about(db: &Db, name: &str) -> Subject {
+    Subject::Relation(db.store.named(name).unwrap().id)
 }
 
 fn ids(facts: &[Fact]) -> Vec<FactId> {
@@ -92,7 +97,7 @@ mod facts {
     fn round_trips_a_relation_subject_with_a_closed_validity_interval_and_an_embedding() {
         let db = db();
         let saved = Fact {
-            subject: Subject::Relation(RelationId::mint()),
+            subject: about(&db, "Anouk"),
             valid_to: Some(instant("2026-06-01T00:00:00Z")),
             ..fact("Anouk lives in Lisbon")
         };
@@ -317,17 +322,13 @@ mod facts {
     #[test]
     fn save_refuses_an_inferred_fact_about_a_relation_and_accepts_the_other_combinations() {
         let db = db();
-        let refused = Fact {
-            subject: Subject::Relation(RelationId::mint()),
-            provenance: Provenance::Inferred,
-            ..fact("x")
-        };
+        let refused = Fact { subject: about(&db, "Anouk"), provenance: Provenance::Inferred, ..fact("x") };
         assert!(FactStore::save(&db.store, &refused).is_err());
         assert_eq!(db.store.find_by_id(refused.id).unwrap(), None);
         assert_eq!(db.fts_rows(refused.id), 0);
 
         let about_user = Fact { provenance: Provenance::Inferred, ..fact("y") };
-        let about_relation = Fact { subject: Subject::Relation(RelationId::mint()), ..fact("z") };
+        let about_relation = Fact { subject: about(&db, "Anouk"), ..fact("z") };
         FactStore::save(&db.store, &about_user).unwrap();
         FactStore::save(&db.store, &about_relation).unwrap();
         assert_eq!(db.store.find_by_id(about_user.id).unwrap(), Some(about_user));
@@ -408,6 +409,106 @@ mod facts {
         db.store.set_embedding(missing.id, &[0.5, 0.5, 0.0]).unwrap();
         assert_eq!(db.store.find_by_id(missing.id).unwrap().unwrap().embedding, Some(vec![0.5, 0.5, 0.0]));
         assert!(db.store.find_current_without_embedding(10).unwrap().is_empty());
+    }
+}
+
+mod relations {
+    use super::*;
+
+    #[test]
+    fn a_name_gives_one_relation_ignoring_case_and_two_spellings_give_two() {
+        let db = db();
+        let alice = db.store.named("Alice").unwrap();
+
+        assert_eq!(db.store.named("alice").unwrap(), alice);
+        assert_ne!(db.store.named("Al").unwrap().id, alice.id);
+        assert_eq!(RelationStore::find(&db.store, alice.id).unwrap(), Some(alice));
+        assert_eq!(
+            RelationStore::all(&db.store).unwrap().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["Al", "Alice"]
+        );
+    }
+
+    #[test]
+    fn a_fact_about_or_linking_to_an_unknown_relation_is_refused() {
+        let db = db();
+        let unknown = Fact { subject: Subject::Relation(RelationId::mint()), ..fact("x") };
+        let dangling_link =
+            Fact { subject: about(&db, "Al"), linked_to: Some(RelationId::mint()), ..fact("Al is Alice") };
+
+        assert!(FactStore::save(&db.store, &unknown).is_err());
+        assert!(FactStore::save(&db.store, &dangling_link).is_err());
+        assert_eq!(db.fts_rows(unknown.id), 0);
+    }
+
+    #[test]
+    fn a_relation_cannot_be_erased_while_a_fact_is_about_it_or_links_to_it() {
+        let db = db();
+        let (al, alice) = (db.store.named("Al").unwrap(), db.store.named("Alice").unwrap());
+        let chess = Fact { subject: Subject::Relation(al.id), ..fact("Al plays chess") };
+        let link =
+            Fact { subject: Subject::Relation(al.id), linked_to: Some(alice.id), ..fact("Al is Alice") };
+        FactStore::save(&db.store, &chess).unwrap();
+        FactStore::save(&db.store, &link).unwrap();
+
+        assert!(RelationStore::erase(&db.store, al.id).is_err());
+        assert!(RelationStore::erase(&db.store, alice.id).is_err());
+        FactStore::erase(&db.store, link.id).unwrap();
+        RelationStore::erase(&db.store, alice.id).unwrap();
+        assert_eq!(RelationStore::find(&db.store, alice.id).unwrap(), None);
+    }
+
+    #[test]
+    fn finds_the_facts_about_relations_and_the_links_that_name_them_and_the_current_links() {
+        let db = db();
+        let (al, alice, bob) =
+            (db.store.named("Al").unwrap(), db.store.named("Alice").unwrap(), db.store.named("Bob").unwrap());
+        let chess = Fact { subject: Subject::Relation(al.id), ..fact("Al plays chess") };
+        let link = Fact {
+            subject: Subject::Relation(al.id),
+            linked_to: Some(alice.id),
+            valid_from: instant("2026-02-01T00:00:00Z"),
+            ..fact("Al is Alice")
+        };
+        let old_link = Fact {
+            subject: Subject::Relation(bob.id),
+            linked_to: Some(alice.id),
+            valid_to: Some(instant("2026-03-01T00:00:00Z")),
+            ..fact("Bob is Alice")
+        };
+        let mine = fact("I visit Alice");
+        for saved in [&chess, &link, &old_link, &mine] {
+            FactStore::save(&db.store, saved).unwrap();
+        }
+
+        assert_eq!(ids(&db.store.find_by_relations(&[alice.id]).unwrap()), ids(&[old_link, link.clone()]));
+        assert_eq!(ids(&db.store.find_by_relations(&[al.id]).unwrap()), ids(&[chess, link.clone()]));
+        assert_eq!(db.store.find_current_links().unwrap(), [link]);
+        assert!(db.store.find_by_relations(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_erased_relation_leaves_no_trace_of_its_name_in_the_database_file() {
+        let db = db();
+        let name = "Zwanenburgia";
+        let relation = db.store.named(name).unwrap();
+        let about = Fact { subject: Subject::Relation(relation.id), ..fact("Zwanenburgia moves") };
+        FactStore::save(&db.store, &about).unwrap();
+
+        FactStore::erase(&db.store, about.id).unwrap();
+        RelationStore::erase(&db.store, relation.id).unwrap();
+
+        let file = std::fs::read(&db.path).unwrap();
+        assert!(!contains(&file, name.as_bytes()));
+        let references: i64 = db
+            .raw()
+            .query_row(
+                "SELECT count(*) FROM facts WHERE subject_id = ?1 OR linked_to = ?1",
+                [relation.id.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(references, 0);
     }
 }
 
@@ -695,7 +796,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 8);
+        assert_eq!(versions, 9);
     }
 
     #[test]

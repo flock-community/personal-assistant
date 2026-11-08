@@ -43,6 +43,11 @@ pub struct ExtractedStatement {
     pub text: String,
     /// The language of the Message this comes from, generated before the text it governs (ADR 0005).
     pub language: String,
+    /// The name of the person the Statement is about, as the user wrote it, when that is not the user. Blank
+    /// otherwise.
+    pub about: String,
+    /// The second name of a link: set only when the user says that `about` and this name are one person.
+    pub same_as: String,
     pub preference: bool,
     pub term: bool,
     pub backstory: bool,
@@ -52,6 +57,23 @@ impl ExtractedStatement {
     pub fn new(message: usize, text: impl Into<String>) -> Self {
         Self { message, text: text.into(), ..Self::default() }
     }
+
+    /// The Relation the Statement is about, by name, or None for a Statement about the user.
+    pub fn relation_name(&self) -> Option<&str> {
+        non_blank_str(&self.about)
+    }
+
+    /// The name of the second Relation, when the user said it is the same person as the first. A name linked to
+    /// itself, ignoring case, links nothing.
+    pub fn linked_name(&self) -> Option<&str> {
+        let about = self.relation_name()?;
+        non_blank_str(&self.same_as).filter(|other| other.to_lowercase() != about.to_lowercase())
+    }
+}
+
+fn non_blank_str(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

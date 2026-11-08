@@ -57,6 +57,7 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
         session_states: Arc::new(store.clone()),
         facts: Arc::new(store.clone()),
         threads: Arc::new(store.clone()),
+        relations: Arc::new(store.clone()),
         summaries: Arc::new(store.clone()),
         transactions: Arc::new(store.clone()),
         approvals: Arc::new(store.clone()),

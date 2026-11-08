@@ -36,6 +36,7 @@ async fn reply_with_logging(
             message_id: MessageId::mint(),
             embedding: None,
             part: Some(ModelPart::Backstory),
+            linked_to: None,
         };
         FactStore::save(store, &fact).unwrap();
     }

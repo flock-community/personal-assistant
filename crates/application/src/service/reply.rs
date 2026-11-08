@@ -10,8 +10,8 @@ use pa_domain::context::{
 };
 use pa_domain::extraction::{ChunkPosition, ExtractionInput, ExtractionPlan, extraction_prompt};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, Fact, FactId, Message, MessageId, ModelPart, Provenance, Session,
-    SessionId, Subject, Thread, ThreadId, UserMessage,
+    ApprovalId, AssistantMessage, Fact, FactId, Message, MessageId, ModelPart, Provenance, RelationId,
+    Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
 };
 use pa_domain::recall::{fuse, recall_queries};
 use tokio::sync::{mpsc, oneshot};
@@ -797,7 +797,18 @@ impl Core {
         }
         ports.summaries.mark_pending(&corrected_threads)?;
         for ((message, statement), embedding) in plan.save.iter().zip(save_embeddings) {
-            let part = if statement.preference {
+            // ADR 0007: the name as the user wrote it. The assistant never decides that two names are one person.
+            let relation = statement.relation_name().map(|name| ports.relations.named(name)).transpose()?;
+            let linked_to = match (&relation, statement.linked_name()) {
+                (Some(_), Some(name)) => Some(ports.relations.named(name)?),
+                _ => None,
+            }
+            .filter(|linked| Some(linked.id) != relation.as_ref().map(|r| r.id));
+            // A Preference, Backstory and a Term are parts of the model of the user: a Fact about a Relation is in
+            // none of them.
+            let part = if relation.is_some() {
+                None
+            } else if statement.preference {
                 Some(ModelPart::Preference)
             } else if statement.backstory {
                 Some(ModelPart::Backstory)
@@ -810,12 +821,12 @@ impl Core {
             ports.facts.save(&Fact {
                 id: FactId::mint(),
                 statement: statement.text.clone(),
-                subject: Subject::User,
+                subject: relation.as_ref().map_or(Subject::User, |r| Subject::Relation(r.id)),
                 provenance: Provenance::Asserted,
                 valid_from: message.authored_at,
                 valid_to: None,
                 // A Preference and Backstory are durable and hold outside any Thread.
-                thread_id: if statement.preference || statement.backstory {
+                thread_id: if matches!(part, Some(ModelPart::Preference | ModelPart::Backstory)) {
                     None
                 } else {
                     thread.map(|t| t.id)
@@ -823,6 +834,7 @@ impl Core {
                 message_id: message.id,
                 embedding: embedding.clone(),
                 part,
+                linked_to: linked_to.map(|r| r.id),
             })?;
         }
         Ok(plan.save.len())
@@ -949,7 +961,32 @@ impl Core {
         let ranked_ids: Vec<Vec<FactId>> =
             rankings.iter().map(|r| r.iter().map(|f| f.id).collect()).collect();
         let by_id: HashMap<FactId, Fact> = rankings.into_iter().flatten().map(|f| (f.id, f)).collect();
-        Ok(fuse(&ranked_ids, settings.limit).into_iter().filter_map(|id| by_id.get(&id).cloned()).collect())
+        let matched: Vec<Fact> =
+            fuse(&ranked_ids, settings.limit).into_iter().filter_map(|id| by_id.get(&id).cloned()).collect();
+        self.gather_linked(matched, earlier)
+    }
+
+    /// ADR 0007: a matched Fact about a Relation brings the current Facts of that Relation and of every Relation the
+    /// user linked to it, after the matched Facts. They come on top of the Recall limit; the part 4 budget still
+    /// applies.
+    fn gather_linked(
+        &self,
+        matched: Vec<Fact>,
+        earlier: impl Fn(Vec<Fact>) -> Vec<Fact>,
+    ) -> Result<Vec<Fact>, StoreError> {
+        let named: Vec<RelationId> = matched.iter().flat_map(Fact::relations).collect();
+        if named.is_empty() {
+            return Ok(matched);
+        }
+        let group = linked_relations(&named, &self.ports.facts.find_current_links()?);
+        let gathered = earlier(self.ports.facts.find_by_relations(&group)?);
+        let mut recalled = matched;
+        for fact in gathered.into_iter().filter(Fact::is_current) {
+            if !recalled.iter().any(|f| f.id == fact.id) {
+                recalled.push(fact);
+            }
+        }
+        Ok(recalled)
     }
 
     async fn embed_query(&self, query: &str) -> Option<Vec<f32>> {
