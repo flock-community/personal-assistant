@@ -3,12 +3,14 @@
 use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use pa_application::port::inbound::{ModelHealth, SendMessages, SessionListItem, SessionView, Upcoming};
+use pa_application::port::inbound::{
+    ModelHealth, RelationListing, SendMessages, SessionListItem, SessionView, Upcoming,
+};
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
-    ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, SessionId, UserMessage,
+    ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, Relation, SessionId, UserMessage,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -92,6 +94,30 @@ pub(super) fn erasable_fact(fact: &Fact) -> Value {
         },
         "validFrom": instant(fact.valid_from),
         "validTo": fact.valid_to.map(instant),
+    })
+}
+
+#[derive(Deserialize)]
+pub(super) struct RelationNameDto {
+    pub name: String,
+}
+
+pub(super) fn relation(relation: &Relation) -> Value {
+    json!({ "relationId": relation.id.to_string(), "name": relation.name })
+}
+
+/// A Relation as the client lists it (ADR 0033). `facts` counts the Facts about it that are not links.
+pub(super) fn relation_listing(listing: &RelationListing) -> Value {
+    json!({
+        "relationId": listing.relation.id.to_string(),
+        "name": listing.relation.name,
+        "facts": listing.facts,
+        "links": listing.links.iter().map(|link| json!({
+            "factId": link.fact.id.to_string(),
+            "statement": link.fact.statement,
+            "relationId": link.other.id.to_string(),
+            "name": link.other.name,
+        })).collect::<Vec<_>>(),
     })
 }
 

@@ -379,6 +379,119 @@ mod erase {
     }
 }
 
+mod relations {
+    use pa_domain::extraction::{ExtractedStatement, ExtractionReply};
+
+    use super::*;
+
+    fn about(name: &str, same_as: &str, statement: &str) -> ExtractedStatement {
+        ExtractedStatement {
+            about: name.into(),
+            same_as: same_as.into(),
+            ..ExtractedStatement::new(0, statement)
+        }
+    }
+
+    /// Al plays chess, Alice lives in Lisbon, and "Al is Alice." links them.
+    async fn linked(api: &Api) -> Value {
+        api.fakes.model.extraction(Ok(ExtractionReply {
+            thread: "Family".into(),
+            statements: vec![
+                about("Al", "", "Al plays chess."),
+                about("Alice", "", "Alice lives in Lisbon."),
+                about("Al", "Alice", "Al is Alice."),
+            ],
+            ..ExtractionReply::default()
+        }));
+        let (_, receipt) = api.send(None, "Al plays chess, Alice lives in Lisbon, Al is Alice").await;
+        api.services.replies.idle(&SessionId(receipt["sessionId"].as_str().unwrap().into())).await;
+        let (status, listed) = api.call("GET", "/relations", None).await;
+        assert_eq!(status, 200);
+        listed
+    }
+
+    #[tokio::test]
+    async fn the_list_names_each_relation_with_its_fact_count_and_links() {
+        let api = api();
+        let listed = linked(&api).await;
+
+        assert_eq!(listed.as_array().unwrap().len(), 2);
+        let (al, alice) = (&listed[0], &listed[1]);
+        assert_eq!((al["name"].as_str(), al["facts"].as_u64()), (Some("Al"), Some(1)));
+        assert_eq!(alice["name"], "Alice");
+        assert_eq!(al["links"][0]["statement"], "Al is Alice.");
+        assert_eq!(al["links"][0]["relationId"], alice["relationId"]);
+        assert_eq!(alice["links"][0]["name"], "Al");
+        assert_eq!(alice["links"][0]["factId"], al["links"][0]["factId"]);
+    }
+
+    #[tokio::test]
+    async fn erase_of_a_relation_destroys_exactly_what_the_confirmation_listed() {
+        let api = api();
+        let listed = linked(&api).await;
+        let alice = listed[1]["relationId"].as_str().unwrap().to_string();
+
+        let (status, held) = api.call("GET", &format!("/relations/{alice}/facts"), None).await;
+        assert_eq!(status, 200);
+        let statements: Vec<&str> =
+            held.as_array().unwrap().iter().map(|f| f["statement"].as_str().unwrap()).collect();
+        assert_eq!(statements, ["Alice lives in Lisbon.", "Al is Alice."]);
+        let ids: Vec<Value> = held.as_array().unwrap().iter().map(|f| f["factId"].clone()).collect();
+
+        let (status, problem) = api
+            .call("POST", &format!("/relations/{alice}/erase"), Some(json!({ "factIds": [ids[0]] })))
+            .await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("relation-changed")));
+        assert_eq!(api.fakes.store.facts().len(), 3);
+
+        let (status, erased) =
+            api.call("POST", &format!("/relations/{alice}/erase"), Some(json!({ "factIds": ids }))).await;
+        assert_eq!((status, erased), (200, json!({ "erased": ids })));
+        let left: Vec<String> = api.fakes.store.facts().into_iter().map(|f| f.statement).collect();
+        assert_eq!(left, ["Al plays chess."]);
+        let (_, listed) = api.call("GET", "/relations", None).await;
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["links"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_relation_is_not_found() {
+        let api = api();
+        let unknown = MessageId::mint().to_string();
+        for (method, path, body) in [
+            ("GET", format!("/relations/{unknown}/facts"), None),
+            ("POST", format!("/relations/{unknown}/erase"), Some(json!({ "factIds": [] }))),
+            ("PUT", format!("/relations/{unknown}/name"), Some(json!({ "name": "Bob" }))),
+            ("GET", "/relations/nope/facts".to_string(), None),
+        ] {
+            let (status, problem) = api.call(method, &path, body).await;
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (404, Some("relation-not-found")),
+                "{method} {path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rename_keeps_the_facts_and_refuses_a_blank_name_or_the_name_of_another_relation() {
+        let api = api();
+        let listed = linked(&api).await;
+        let al = listed[0]["relationId"].as_str().unwrap().to_string();
+        let path = format!("/relations/{al}/name");
+
+        let (status, problem) = api.call("PUT", &path, Some(json!({ "name": "alice" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("name-taken")));
+        let (status, problem) = api.call("PUT", &path, Some(json!({ "name": "  " }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+
+        let (status, renamed) = api.call("PUT", &path, Some(json!({ "name": "Albert" }))).await;
+        assert_eq!((status, renamed), (200, json!({ "relationId": al, "name": "Albert" })));
+        let (_, listed) = api.call("GET", "/relations", None).await;
+        assert_eq!((listed[0]["name"].as_str(), listed[0]["facts"].as_u64()), (Some("Albert"), Some(1)));
+    }
+}
+
 mod models {
     use pa_application::port::outbound::ServedModels;
 

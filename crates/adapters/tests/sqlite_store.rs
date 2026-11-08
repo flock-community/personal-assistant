@@ -3,13 +3,13 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    FactStore, RelationStore, SessionRepository, SessionStateStore, StoreError, ThreadStore,
+    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, ThreadStore,
     ThreadSummaryStore, Transactions, in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
-    AssistantMessage, ClientGroupRef, Fact, FactId, Message, MessageId, ModelPart, Provenance, RelationId,
-    Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    AssistantMessage, ClientGroupRef, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation,
+    RelationId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -509,6 +509,36 @@ mod relations {
             )
             .unwrap();
         assert_eq!(references, 0);
+    }
+
+    #[test]
+    fn a_rename_keeps_the_facts_refuses_the_name_of_another_relation_and_may_change_the_case() {
+        let db = db();
+        let (elis, alice) = (db.store.named("Elis").unwrap(), db.store.named("Alice").unwrap());
+        let chess = Fact { subject: Subject::Relation(elis.id), ..fact("Elis plays chess") };
+        FactStore::save(&db.store, &chess).unwrap();
+
+        assert_eq!(db.store.rename(elis.id, "ALICE").unwrap(), RelationRename::Taken(alice.clone()));
+        assert_eq!(db.store.rename(RelationId::mint(), "Bob").unwrap(), RelationRename::Unknown);
+        let renamed = Relation { id: elis.id, name: "Elise".into() };
+        assert_eq!(db.store.rename(elis.id, "Elise").unwrap(), RelationRename::Renamed(renamed.clone()));
+        assert_eq!(
+            db.store.rename(elis.id, "elise").unwrap(),
+            RelationRename::Renamed(Relation { name: "elise".into(), ..renamed })
+        );
+        assert_eq!(db.store.named("ELISE").unwrap().id, elis.id);
+        assert_eq!(db.store.find_by_relations(&[elis.id]).unwrap(), [chess]);
+    }
+
+    #[test]
+    fn a_renamed_relation_leaves_no_trace_of_its_old_name_in_the_database_file() {
+        let db = db();
+        let relation = db.store.named("Zwanenburgia").unwrap();
+
+        db.store.rename(relation.id, "Anouk").unwrap();
+
+        let file = std::fs::read(&db.path).unwrap();
+        assert!(!contains(&file, b"Zwanenburgia"));
     }
 }
 

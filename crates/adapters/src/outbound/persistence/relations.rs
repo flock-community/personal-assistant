@@ -1,4 +1,4 @@
-use pa_application::port::outbound::{RelationStore, StoreError};
+use pa_application::port::outbound::{RelationRename, RelationStore, StoreError};
 use pa_domain::model::{Relation, RelationId};
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -30,6 +30,28 @@ impl RelationStore for SqliteStore {
                 params![Id(RelationId::mint().0), name],
             )?;
             c.query_row("SELECT id, name FROM relations WHERE name = ?1", [name], to_relation)
+        })
+    }
+
+    fn rename(&self, id: RelationId, name: &str) -> Result<RelationRename, StoreError> {
+        self.atomic(|c| {
+            let taken = c
+                .query_row(
+                    "SELECT id, name FROM relations WHERE name = ?1 AND id <> ?2",
+                    params![name, Id(id.0)],
+                    to_relation,
+                )
+                .optional()?;
+            if let Some(other) = taken {
+                return Ok(RelationRename::Taken(other));
+            }
+            let renamed =
+                c.execute("UPDATE relations SET name = ?1 WHERE id = ?2", params![name, Id(id.0)])?;
+            Ok(if renamed == 0 {
+                RelationRename::Unknown
+            } else {
+                RelationRename::Renamed(Relation { id, name: name.into() })
+            })
         })
     }
 

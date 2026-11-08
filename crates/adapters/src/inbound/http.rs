@@ -4,10 +4,10 @@
 mod dto;
 
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
-use pa_application::port::inbound::{AnswerOutcome, RetryOutcome, SendOutcome};
+use pa_application::port::inbound::{AnswerOutcome, Rename, RetryOutcome, SendOutcome, SubjectErasure};
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
-use pa_domain::model::{ApprovalId, DisclosureId, SessionId};
+use pa_domain::model::{ApprovalId, DisclosureId, RelationId, SessionId};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -21,8 +21,8 @@ use topcoat::router::{Body, RouterBuilder, StatusCode, path_param, route};
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, OpenSessionRequest, RetryReplyDto,
-    SendMessagesDto,
+    ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, OpenSessionRequest, RelationNameDto,
+    RetryReplyDto, SendMessagesDto,
 };
 
 mod params {
@@ -42,6 +42,10 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(get_audit)
         .route(find_facts)
         .route(erase_facts)
+        .route(list_relations)
+        .route(relation_facts)
+        .route(erase_relation)
+        .route(rename_relation)
         .route(reply_stream)
         .route(list_models)
         .route(switch_model)
@@ -191,6 +195,68 @@ async fn erase_facts(cx: &Cx, JsonBody(body): JsonBody<EraseFactsDto>) -> Result
     };
     let erased = inbound(cx).erase.erase_all(&ids).await?;
     Ok(ok(json!({ "erased": erased.iter().map(ToString::to_string).collect::<Vec<_>>() })))
+}
+
+/// The people in the user's life, by name, with the current links between them (ADR 0033).
+#[route(GET "/relations")]
+async fn list_relations(cx: &Cx) -> Result<JsonResponse> {
+    let listed = inbound(cx).relations.list().await?;
+    Ok(ok(Value::Array(listed.iter().map(dto::relation_listing).collect())))
+}
+
+fn relation_not_found() -> JsonResponse {
+    problem(StatusCode::NOT_FOUND, "relation-not-found", None)
+}
+
+/// What Erase of the Relation destroys, for the confirmation to list. It erases nothing.
+#[route(GET "/relations/{id}/facts")]
+async fn relation_facts(cx: &Cx) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
+    Ok(match inbound(cx).relations.held(id).await? {
+        Some(held) => ok(Value::Array(held.iter().map(dto::erasable_fact).collect())),
+        None => relation_not_found(),
+    })
+}
+
+/// Erase Subject, confirmed in the client over the exact Facts it listed (ADR 0013, ADR 0033). No model tool reaches
+/// this route.
+#[route(POST "/relations/{id}/erase")]
+async fn erase_relation(cx: &Cx, JsonBody(body): JsonBody<EraseFactsDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
+    let shown = match body.ids() {
+        Ok(ids) => ids,
+        Err(field) => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field))),
+    };
+    Ok(match inbound(cx).erase.erase_subject(id, &shown).await? {
+        SubjectErasure::Erased(erased) => {
+            ok(json!({ "erased": erased.iter().map(ToString::to_string).collect::<Vec<_>>() }))
+        }
+        SubjectErasure::Unknown => relation_not_found(),
+        SubjectErasure::Changed => problem(
+            StatusCode::CONFLICT,
+            "relation-changed",
+            Some("The Relation holds a Fact the confirmation did not list. Nothing was erased".into()),
+        ),
+    })
+}
+
+/// Correct applied to a misheard name (ADR 0033). The Facts and links stay.
+#[route(PUT "/relations/{id}/name")]
+async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<RelationNameDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
+    Ok(match inbound(cx).relations.rename(id, &body.name).await? {
+        Rename::Renamed(relation) => ok(dto::relation(&relation)),
+        Rename::Unknown => relation_not_found(),
+        Rename::Blank => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("name".into())),
+        Rename::Taken(other) => problem(
+            StatusCode::CONFLICT,
+            "name-taken",
+            Some(format!(
+                "{} is another Relation. Say that the two names are one person, or erase one",
+                other.name
+            )),
+        ),
+    })
 }
 
 /// The ReplyStream channel. A client that connects mid-reply gets a SNAPSHOT first; one that falls behind is closed

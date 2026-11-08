@@ -7,6 +7,7 @@ mod memory;
 mod models;
 mod notebook;
 pub mod outbound;
+mod relations;
 mod reply;
 mod sessions;
 
@@ -19,6 +20,7 @@ pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use notebook::NotebookService;
 pub use outbound::OutboundPort;
+pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use sessions::SessionService;
 
@@ -66,6 +68,7 @@ pub struct Services {
     pub sessions: Arc<SessionService>,
     pub consolidation: ConsolidationService,
     pub erase: Arc<EraseService>,
+    pub relations: Arc<RelationService>,
     pub backfill: EmbeddingBackfill,
     pub approvals: Arc<ApprovalService>,
     pub notebook: Arc<NotebookService>,
@@ -135,6 +138,7 @@ impl Services {
                 notebook.clone(),
                 recall,
             )),
+            relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
