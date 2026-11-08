@@ -3,7 +3,7 @@ import type { PersistenceState } from "../capture/buffer";
 import type { CalendarListing, Disclosure, ModelHealth, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
 import { AGENDA_ROWS, agendaNotice, agendaStart, agendaTitle } from "./agenda";
 import { DISCLOSED_LABEL } from "./approvals";
-import { Clock, DateStamp } from "./Clock";
+import { DateStamp } from "./Clock";
 import { backendStatusText, type BackendStatus } from "./Header";
 import type { Posture } from "./posture";
 import { Reactor } from "./Reactor";
@@ -126,10 +126,6 @@ export function Telemetry({
       )}
       <Section label="Systems">
         <dl className="readout m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-          <dt>Time</dt>
-          <dd>
-            <Clock />
-          </dd>
           <dt>Date</dt>
           <dd>
             <DateStamp />

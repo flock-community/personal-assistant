@@ -2,8 +2,6 @@ import type { PersistenceState } from "../capture/buffer";
 import type { ModelList, SessionId } from "../capture/port";
 import { ModelControl } from "./ModelControl";
 import type { SessionListItem } from "./sessions";
-import { ThemeControl } from "./ThemeControl";
-import type { Theme } from "./theme";
 
 /** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Audit. */
 export function SessionsPanel({
@@ -13,8 +11,6 @@ export function SessionsPanel({
   onNewSession,
   persistence,
   pendingCount,
-  theme,
-  onThemeChange,
   models,
   onListModels,
   onSwitchModel,
@@ -49,8 +45,6 @@ export function SessionsPanel({
   onStartOnboarding: () => void;
   persistence: PersistenceState;
   pendingCount: number;
-  theme: Theme;
-  onThemeChange: (theme: Theme) => void;
   models?: ModelList;
   onListModels: () => Promise<unknown>;
   onSwitchModel: (name: string) => Promise<unknown>;
@@ -126,7 +120,6 @@ export function SessionsPanel({
       </dl>
       <div className="flex flex-none flex-col items-start gap-1 border-t border-line-soft pt-2">
         <ModelControl models={models} onList={onListModels} onSwitch={onSwitchModel} openUp />
-        <ThemeControl theme={theme} onChange={onThemeChange} openUp align="left" />
       </div>
     </nav>
   );
