@@ -57,7 +57,7 @@ export function ModelControl({
 
   return (
     <div
-      className="relative"
+      className="relative max-w-full"
       onKeyDown={(event) => {
         if (event.key === "Escape") { setOpen(false); event.preventDefault(); }
       }}
