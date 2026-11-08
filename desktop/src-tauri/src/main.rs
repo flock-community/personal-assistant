@@ -7,6 +7,7 @@ use std::{
     process::Command,
     sync::Arc,
     thread,
+    time::SystemTime,
 };
 
 use serde::Deserialize;
@@ -123,6 +124,28 @@ fn update_available(stack: State<Arc<Stack>>) -> bool {
     stack.update_available()
 }
 
+/// Async so the fetch runs off the main thread and the window stays responsive.
+#[tauri::command]
+async fn check_for_updates(stack: State<'_, Arc<Stack>>) -> Result<bool, ()> {
+    let stack = stack.inner().clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || stack.check_for_updates()).await.unwrap_or(false))
+}
+
+struct Launched {
+    exe: Option<PathBuf>,
+    at: SystemTime,
+}
+
+/// Whether the app's binary was rebuilt (`make desktop`) since it started, so a relaunch would run the new one.
+#[tauri::command]
+fn relaunch_pending(launched: State<Launched>) -> bool {
+    launched
+        .exe
+        .as_ref()
+        .and_then(|exe| fs::metadata(exe).and_then(|meta| meta.modified()).ok())
+        .is_some_and(|modified| modified > launched.at)
+}
+
 #[tauri::command]
 fn update(stack: State<Arc<Stack>>) {
     stack.update();
@@ -154,7 +177,9 @@ fn main() {
             log,
             assistant,
             update_available,
+            check_for_updates,
             update,
+            relaunch_pending,
             relaunch
         ])
         .setup(|app| {
@@ -167,6 +192,7 @@ fn main() {
             };
             let stack = Stack::new(repo, &app.path().app_log_dir()?, Box::new(to_screen))?;
             app.manage(status_url);
+            app.manage(Launched { exe: env::current_exe().ok(), at: SystemTime::now() });
             app.manage(stack.clone());
             app.set_menu(menu(&handle)?)?;
             quit_on_signal(handle);

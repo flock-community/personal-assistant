@@ -126,14 +126,18 @@ impl Stack {
         let stack = self.clone();
         thread::spawn(move || {
             loop {
-                if !stack.state.lock().unwrap().busy {
-                    stack
-                        .update_available
-                        .store(behind_upstream(&stack.repo, stack.env()), Ordering::Relaxed);
-                }
+                stack.check_for_updates();
                 thread::sleep(UPDATE_CHECK_EVERY);
             }
         });
+    }
+
+    /// Fetches the upstream now, unless a step is running (an update may be pulling), and answers whether to offer Update.
+    pub fn check_for_updates(&self) -> bool {
+        if !self.state.lock().unwrap().busy {
+            self.update_available.store(behind_upstream(&self.repo, self.env()), Ordering::Relaxed);
+        }
+        self.update_available()
     }
 
     pub fn log_path(&self) -> &Path {
