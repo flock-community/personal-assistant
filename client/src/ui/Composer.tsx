@@ -54,7 +54,7 @@ export function Composer({
   return (
     <form aria-label="Composer" onSubmit={onSubmit} className="composer flex-none px-4 pt-2">
       <div className="command-bar hud-frame mx-auto flex max-w-[76ch] items-end gap-2 py-1.5 pr-1.5 pl-3" data-braindump={braindump || undefined}>
-        <span aria-hidden="true" className="command-prompt flex-none self-center font-mono text-accent">
+        <span aria-hidden="true" className="command-prompt flex-none self-center font-mono text-ok">
           ›
         </span>
         <div className="min-w-0 flex-1">
