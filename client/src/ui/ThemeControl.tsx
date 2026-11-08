@@ -3,24 +3,11 @@ import { THEMES, THEME_LABELS, type Theme } from "./theme";
 
 /**
  * A disclosure button that shows the themes inline, never a modal.
- * The list opens below the button, or above it when `openUp`. It closes on
- * Escape and when focus leaves the control.
+ * The list opens below the button. It closes on Escape and when focus leaves
+ * the control. On a phone the button is the swatch alone: the header has no
+ * room for the name.
  */
-export function ThemeControl({
-  theme,
-  onChange,
-  openUp = false,
-  align = "right",
-  compact = false,
-}: {
-  theme: Theme;
-  onChange: (theme: Theme) => void;
-  openUp?: boolean;
-  /** The edge the list lines up with: the one away from the screen's edge. */
-  align?: "left" | "right";
-  /** On a phone, the swatch alone: the header has no room for the name. */
-  compact?: boolean;
-}) {
+export function ThemeControl({ theme, onChange }: { theme: Theme; onChange: (theme: Theme) => void }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
 
@@ -42,14 +29,14 @@ export function ThemeControl({
         className="hud-button hud-button-quiet"
       >
         <span aria-hidden="true" className="theme-swatch" />
-        <span className={compact ? "sr-only sm:not-sr-only" : ""}>Theme: {THEME_LABELS[theme]}</span>
+        <span className="sr-only sm:not-sr-only">Theme: {THEME_LABELS[theme]}</span>
       </button>
       {open && (
         <div
           id={listId}
           role="group"
           aria-label="Theme"
-          className={`hud-popover w-44 ${align === "left" ? "left-0" : "right-0"} ${openUp ? "bottom-full mb-1" : "top-full mt-1"}`}
+          className="hud-popover top-full right-0 mt-1 w-44"
         >
           {THEMES.map((choice) => (
             <button

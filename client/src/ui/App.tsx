@@ -787,8 +787,6 @@ export function App() {
       onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
       persistence={persistence}
       pendingCount={pendingCount}
-      theme={theme}
-      onThemeChange={setTheme}
       models={models}
       onListModels={listModels}
       onSwitchModel={switchModel}
