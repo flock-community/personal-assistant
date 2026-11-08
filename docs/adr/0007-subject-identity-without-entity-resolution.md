@@ -17,3 +17,7 @@ Duplicate subjects accumulate, and the debt grows with the store: the longer v0 
 What is refused is resolution the assistant performs. When the user asserts that two names are one person ("Al is my sister Alice"), the two Relations are linked. The link is an `asserted` Fact, so a wrong link is Superseded like any other. The assistant never proposes a link: asking "is Al the same person as Alice?" would be an Inference about a Relation, which the glossary does not allow. This leaves the duplicate-subject debt in place but gives the user a way to pay it down.
 
 `Erase Subject` must leave no dangling subject reference. This is where the closest comparables fail — mem0's `delete()` orphans graph nodes, and Graphiti invalidates edges rather than deleting them — so it is a test, not a note.
+
+## Amendment: a wrong link is Erased (ADR 0033)
+
+A link that was wrong from the start is Erased, not Superseded: it was never true, and a superseded link stays in the Audit Export. The user may rename a misheard Relation, but not into the name of another Relation: that would merge two people, which is resolution.

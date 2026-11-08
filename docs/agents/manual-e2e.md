@@ -81,7 +81,10 @@ The response gives `sessionId`; reuse it (as a quoted string, not `null`) to kee
 same session. Other endpoints: `GET /sessions/{id}` (messages, thread, title), `GET /sessions`
 (list), `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit`, and Erase: `POST /facts/find` with
 `{"request": "what I said about Mary"}` lists matching Facts without erasing, `POST /facts/erase` with
-`{"factIds": [...]}` destroys them.
+`{"factIds": [...]}` destroys them. People: `GET /relations` lists Relations with Fact counts and links,
+`GET /relations/{id}/facts` shows what erasing one destroys, `POST /relations/{id}/erase` with those
+`{"factIds": [...]}` erases it (409 `relation-changed` if the list is stale), `PUT /relations/{id}/name`
+with `{"name": "Alice"}` renames it, and a link is undone with `POST /facts/erase` on its `factId`.
 
 ## Wait for Extraction
 
