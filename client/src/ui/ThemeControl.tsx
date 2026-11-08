@@ -36,7 +36,7 @@ export function ThemeControl({ theme, onChange }: { theme: Theme; onChange: (the
           id={listId}
           role="group"
           aria-label="Theme"
-          className="hud-popover top-full right-0 mt-1 w-44"
+          className="hud-popover top-full right-0 mt-1 w-52"
         >
           {THEMES.map((choice) => (
             <button

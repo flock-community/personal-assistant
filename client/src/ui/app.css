@@ -3,8 +3,8 @@
 /*
  * The token layer. Every colour role is a Tailwind theme variable, and
  * nothing else in the client may use a literal colour. The values below are
- * Jarvis, the default theme: arc-reactor cyan on a near-black navy. Friday
- * redefines the primary hue under its data-theme. Gilded is the light theme:
+ * Jarvis, the default theme: arc-reactor cyan on a near-black navy. Catppuccin Mocha
+ * redefines the hue and surfaces under its data-theme. Gilded is the light theme:
  * silver and white with gold accents, so it also redefines the surfaces and
  * shades. Amber and red are not part of a theme's hue: amber always means a
  * request waits for the user (an Approval, a pending capture), red always
@@ -40,8 +40,8 @@
   --color-scrim: #01040899; /* Behind a drawer or a waiting Approval. */
   --color-scanline: #ffffff05;
   --color-swatch-jarvis: #4fd8ff;
-  --color-swatch-friday: #e88cff;
   --color-swatch-gilded: #c9a227;
+  --color-swatch-catppuccin-mocha: #cba6f7;
 
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* Rajdhani: a squared, technical display face for labels, titles and buttons. Body text stays in the system face. */
@@ -49,21 +49,30 @@
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 }
 
-:root[data-theme="friday"] {
-  --color-page: #07040d;
-  --color-panel: #120a1d;
-  --color-crust: #1a0f29;
-  --color-chrome: #0a0512e0;
-  --color-ink: #f3e6ff;
-  --color-muted: #b49cc4;
-  --color-line: #e88cff47;
-  --color-line-soft: #e88cff21;
-  --color-accent: #e88cff;
-  --color-accent-strong: #f6c8ff;
-  --color-on-accent: #1a0322;
-  --color-core: #fff3ff;
-  --color-glow: #e88cff59;
-  --color-user: #e88cff12;
+/* Catppuccin Mocha text and accents on charcoal. The surfaces are Mocha base, mantle and surface0 desaturated, since the stock base reads violet behind the HUD. Peach and red keep amber and danger. */
+:root[data-theme="catppuccin-mocha"] {
+  --color-page: #1c1c20;
+  --color-panel: #161619;
+  --color-crust: #2a2a30;
+  --color-chrome: #161619e0;
+  --color-ink: #cdd6f4; /* text */
+  --color-muted: #a6adc8; /* subtext0, 7.6:1 on the page. */
+  --color-line: #9399b247; /* overlay2 */
+  --color-line-soft: #9399b21a;
+  --color-accent: #cba6f7; /* mauve */
+  --color-accent-strong: #b4befe; /* lavender */
+  --color-on-accent: #11111b; /* crust */
+  --color-core: #f5e0dc; /* rosewater */
+  --color-glow: #cba6f740;
+  --color-user: #9399b214;
+  --color-warn: #fab387; /* peach */
+  --color-on-warn: #11111b;
+  --color-pending: #fab387;
+  --color-danger: #f38ba8; /* red */
+  --color-vignette: #0e0e1066;
+  --color-scrim: #0e0e1099;
+  --color-shadow: #0e0e10b3;
+  --color-scanline: #ffffff03;
 }
 
 /* Gilded: polished silver and white, with gold for the accent and the corner brackets. */
@@ -588,12 +597,12 @@ body {
     background: var(--color-swatch-jarvis);
   }
 
-  .theme-swatch[data-theme-swatch="friday"] {
-    background: var(--color-swatch-friday);
-  }
-
   .theme-swatch[data-theme-swatch="gilded"] {
     background: var(--color-swatch-gilded);
+  }
+
+  .theme-swatch[data-theme-swatch="catppuccin-mocha"] {
+    background: var(--color-swatch-catppuccin-mocha);
   }
 
   .hud-input {
