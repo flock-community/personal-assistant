@@ -271,6 +271,15 @@ if (( ${#missing[@]} )); then
 else
   say "✓ git, make, curl, a C compiler and Node are installed."
 fi
+if [[ "$OS" == Linux && ! -f /usr/include/openssl/evp.h ]]; then
+  warn "Missing: the OpenSSL headers that SQLCipher, the database's encryption, builds against (ADR 0030)"
+  case "$PKG" in
+    pacman) pkg_install openssl ;;
+    apt)    pkg_install libssl-dev ;;
+    dnf)    pkg_install openssl-devel ;;
+    *)      SKIPPED+=("install the OpenSSL development headers by hand") ;;
+  esac
+fi
 
 if has node; then
   node_major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
@@ -297,7 +306,7 @@ pause
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
 stage "Where the assistant lives"
-say "The code, your database (personal-assistant.db), config.toml and .env live in one folder."
+say "The code, config.toml and .env live in one folder. Your database lives apart from it (see Clients)."
 if is_checkout "$PWD"; then default_dir="$PWD"; else default_dir="$HOME/personal-assistant"; fi
 ask_default PA_DIR "Folder:" "$default_dir"
 PA_DIR=$(expand_path "$PA_DIR")
@@ -501,6 +510,13 @@ fi
 stage "Clients"
 say "Your own assistant ('make assistant') is a release build on :8080 with its data in"
 say "$HOME/.local/share/personal-assistant/, apart from the dev backend on :8090 the repo uses for development."
+if [[ "$OS" == Darwin ]]; then
+  say "Its database is encrypted, with the key in your login Keychain. After each build macOS asks once"
+  say "whether personal-assistant may read the key: choose Always Allow."
+else
+  say "Its database is encrypted, with the key in ~/.config/personal-assistant/database.key."
+fi
+note "Without the key the database cannot be read. Save a copy of the key (README, \"Your own assistant\")."
 if [[ ! -d client/node_modules ]] && confirm "Install the browser client's packages (npm ci)?"; then
   run_cmd "the client's packages" make client/node_modules
 fi

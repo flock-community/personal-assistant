@@ -2,6 +2,7 @@
 
 pub mod config;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Context as _;
@@ -11,13 +12,15 @@ use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
 use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector};
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
 use pa_adapters::outbound::notebook::NotebookDirectory;
-use pa_adapters::outbound::persistence::SqliteStore;
+#[cfg(target_os = "macos")]
+use pa_adapters::outbound::persistence::Keychain;
+use pa_adapters::outbound::persistence::{KeyFile, SqliteStore};
 use pa_application::port::inbound::{Consolidation, Notebook};
 use pa_application::port::outbound::{Calendar, Connector, NotebookFolder, SystemClock};
 use pa_application::service::{Ports, Services};
 use topcoat::router::Router;
 
-use config::{Config, Environment};
+use config::{Config, Encryption, Environment};
 
 pub struct App {
     pub router: Router,
@@ -26,7 +29,7 @@ pub struct App {
 
 /// Wires every port to its adapter and builds the router: the JSON API, the reply stream and the pages.
 pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result<App> {
-    let store = SqliteStore::open(&config.database.path)
+    let store = open_store(config, environment)
         .with_context(|| format!("opening the database at {}", config.database.path.display()))?;
     let model = ModelServerGateway::new(config.model_server(environment)?)?;
     let streams = Arc::new(ReplyStreamHub::default());
@@ -71,6 +74,28 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
     let builder = trusted.guard(Router::builder()).app_context(Inbound::over(&services, streams));
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services })
+}
+
+/// Development data is plain; the user's own database is encrypted with a key kept apart from it (ADR 0030).
+fn open_store(config: &Config, environment: &dyn Environment) -> anyhow::Result<SqliteStore> {
+    let path = &config.database.path;
+    Ok(match config.database.encryption {
+        Encryption::Off => SqliteStore::open(path)?,
+        Encryption::KeyFile => {
+            SqliteStore::open_encrypted(path, &KeyFile::new(config.key_file(environment)?))?
+        }
+        Encryption::Keychain => open_with_keychain(path)?,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn open_with_keychain(path: &Path) -> anyhow::Result<SqliteStore> {
+    Ok(SqliteStore::open_encrypted(path, &Keychain)?)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_with_keychain(_: &Path) -> anyhow::Result<SqliteStore> {
+    anyhow::bail!("database.encryption = \"keychain\" needs macOS; use key-file with database.key_file")
 }
 
 /// ADR 0015, Restart: queues the Extraction of every reply that has none and the turns of the Approvals answered

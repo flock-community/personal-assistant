@@ -1,6 +1,7 @@
 use std::net::Ipv4Addr;
+use std::path::Path;
 
-use pa_app::config::{Config, Environment};
+use pa_app::config::{Config, Encryption, Environment};
 use pa_domain::model::{MessageId, SessionId};
 use serde_json::{Value, json};
 use topcoat::router::request::Request;
@@ -128,4 +129,30 @@ async fn the_composed_server_binds_loopback_with_the_default_host() {
     let host = Config::default().server.host;
     let listener = tokio::net::TcpListener::bind((host, 0)).await.unwrap();
     assert_eq!(listener.local_addr().unwrap().ip(), Ipv4Addr::LOCALHOST);
+}
+
+#[tokio::test]
+async fn the_users_own_database_is_encrypted_with_a_key_file_and_development_data_stays_plain() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("own.db");
+    config.database.encryption = Encryption::KeyFile;
+    config.database.key_file = dir.path().join("keys/database.key").to_string_lossy().to_string();
+    drop(pa_app::compose(&config, &NoVars).unwrap());
+    let plain = |path: &Path| std::fs::read(path).unwrap().starts_with(b"SQLite format 3\0");
+
+    assert!(!plain(&config.database.path));
+    assert!(dir.path().join("keys/database.key").is_file());
+
+    let mut dev = Config::default();
+    dev.database.path = config.database.path.clone();
+    let refused = pa_app::compose(&dev, &NoVars).err().expect("refused");
+    assert!(format!("{refused:#}").contains("encrypted"));
+
+    dev.database.path = dir.path().join("dev.db");
+    drop(pa_app::compose(&dev, &NoVars).unwrap());
+    assert!(plain(&dev.database.path));
+
+    config.database.key_file = String::new();
+    assert!(format!("{:#}", pa_app::compose(&config, &NoVars).err().unwrap()).contains("key_file"));
 }
