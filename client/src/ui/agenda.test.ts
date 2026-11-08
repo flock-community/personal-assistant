@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agendaNotice, agendaStart, agendaTitle } from "./agenda";
+import { AGENDA_ROWS, agendaNotice, agendaRows, agendaStart, agendaTitle } from "./agenda";
 
 describe("agenda rows", () => {
   it("shows the date and time of the place the backend sent, and marks an all-day event", () => {
@@ -18,5 +18,12 @@ describe("agenda rows", () => {
     expect(agendaNotice({ configured: true })).toBe("(not read yet)");
     expect(agendaNotice({ configured: true, events: [] })).toBe("(nothing planned)");
     expect(agendaNotice({ configured: true, events: [{ title: "x", start: "2026-10-26T09:30:00+01:00", allDay: false }] })).toBeUndefined();
+  });
+
+  it("shows twice as many rows when expanded", () => {
+    const events = Array.from({ length: 20 }, (_, i) => ({ title: `e${i}`, start: "2026-10-26T09:30:00+01:00", allDay: false }));
+    expect(agendaRows(events, false)).toHaveLength(AGENDA_ROWS);
+    expect(agendaRows(events, true)).toHaveLength(2 * AGENDA_ROWS);
+    expect(agendaRows(events.slice(0, 3), true)).toHaveLength(3);
   });
 });

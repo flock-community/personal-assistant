@@ -6,6 +6,10 @@ import type { CalendarEvent, CalendarListing } from "../capture/port";
 export const AGENDA_ROWS = 6;
 const TITLE_CHARS = 15;
 
+export function agendaRows(events: CalendarEvent[], expanded: boolean): CalendarEvent[] {
+  return events.slice(0, expanded ? 2 * AGENDA_ROWS : AGENDA_ROWS);
+}
+
 export function agendaStart(event: CalendarEvent): string {
   const time = event.allDay ? "all day" : event.start.slice(11, 16);
   return `${event.start.slice(5, 10)} ${time.padEnd(7)}`;

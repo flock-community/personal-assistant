@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { PersistenceState } from "../capture/buffer";
 import type { CalendarListing, Disclosure, ModelHealth, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
-import { AGENDA_ROWS, agendaNotice, agendaStart, agendaTitle } from "./agenda";
+import { AGENDA_ROWS, agendaNotice, agendaRows, agendaStart, agendaTitle } from "./agenda";
 import { DISCLOSED_LABEL } from "./approvals";
 import { Clock, DateStamp } from "./Clock";
 import { backendStatusText, type BackendStatus } from "./Header";
@@ -24,17 +24,33 @@ function Section({ label, children, className = "" }: { label: string; children:
 }
 
 function Agenda({ calendar }: { calendar?: CalendarListing }) {
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
   const notice = agendaNotice(calendar);
   if (notice) return <p className="m-0 font-mono text-xs text-muted">{notice}</p>;
+  const events = calendar?.events ?? [];
   return (
-    <ul className="m-0 list-none p-0 font-mono text-xs whitespace-pre">
-      {calendar?.events?.slice(0, AGENDA_ROWS).map((event) => (
-        <li key={`${event.start} ${event.title}`} title={event.title}>
-          <span className="text-muted">{agendaStart(event)} </span>
-          <span className="text-accent">{agendaTitle(event.title)}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul id={listId} className="m-0 list-none p-0 font-mono text-xs whitespace-pre">
+        {agendaRows(events, expanded).map((event) => (
+          <li key={`${event.start} ${event.title}`} title={event.title}>
+            <span className="text-muted">{agendaStart(event)} </span>
+            <span className="text-accent">{agendaTitle(event.title)}</span>
+          </li>
+        ))}
+      </ul>
+      {events.length > AGENDA_ROWS && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={listId}
+          onClick={() => setExpanded(!expanded)}
+          className="hud-link mt-1 cursor-pointer border-0 bg-transparent p-0 font-mono text-xs"
+        >
+          {expanded ? "show less" : "show more"}
+        </button>
+      )}
+    </>
   );
 }
 
