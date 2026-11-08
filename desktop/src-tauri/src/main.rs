@@ -118,6 +118,23 @@ fn assistant(app: AppHandle, status_url: State<Url>) {
     show(&app, &status_url, Screen::Assistant);
 }
 
+#[tauri::command]
+fn update_available(stack: State<Arc<Stack>>) -> bool {
+    stack.update_available()
+}
+
+#[tauri::command]
+fn update(stack: State<Arc<Stack>>) {
+    stack.update();
+}
+
+/// Quits and opens the app again: the stack stops on the way out and starts afresh, in a rebuilt app when `make
+/// desktop` ran since.
+#[tauri::command]
+fn relaunch(app: AppHandle) {
+    app.request_restart();
+}
+
 /// A terminal's Ctrl+C (`make desktop-dev`) or a `kill` quits the app as its menu does, so the stack stops with it.
 fn quit_on_signal(app: AppHandle) {
     let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGHUP]) else { return };
@@ -131,7 +148,15 @@ fn quit_on_signal(app: AppHandle) {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(external_links())
-        .invoke_handler(tauri::generate_handler![status, restart, log, assistant])
+        .invoke_handler(tauri::generate_handler![
+            status,
+            restart,
+            log,
+            assistant,
+            update_available,
+            update,
+            relaunch
+        ])
         .setup(|app| {
             let handle = app.handle().clone();
             let status_url = app.get_webview_window("main").expect("the main window").url()?;
@@ -146,6 +171,7 @@ fn main() {
             app.set_menu(menu(&handle)?)?;
             quit_on_signal(handle);
             stack.start();
+            stack.watch_for_updates();
             Ok(())
         })
         .on_menu_event(|app, event| {
