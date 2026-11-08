@@ -35,6 +35,21 @@
   --color-reactor: var(--color-accent); /* The reactor's rings. */
   --color-reactor-sheen: var(--color-reactor); /* The highlight that runs across the rings. */
   --color-reactor-shade: var(--color-reactor); /* The rings away from the highlight. */
+  /* Semantic hues. Each follows the accent unless a theme gives it its own colour. */
+  --color-ok: var(--color-accent); /* Healthy: the link, boot checks, the context gauge, the prompt. */
+  --color-link: var(--color-accent);
+  --color-link-strong: var(--color-accent-strong);
+  --color-code: var(--color-accent-strong);
+  --color-heading-1: var(--color-accent-strong);
+  --color-heading-2: var(--color-accent-strong);
+  --color-heading-3: var(--color-accent-strong); /* And every heading below. */
+  --color-bullet: var(--color-accent);
+  --color-quote: var(--color-accent);
+  --color-user-edge: var(--color-accent);
+  --color-current: var(--color-accent); /* The open session. */
+  --color-section: var(--color-accent); /* The mark above a telemetry section. */
+  --color-focus: var(--color-accent);
+  --color-selection: var(--color-accent);
   --color-vignette: #000000cc; /* The darkened edges of the room, and a drawer's shadow. */
   --color-shadow: #000000b3; /* A popover's drop shadow. */
   --color-scrim: #01040899; /* Behind a drawer or a waiting Approval. */
@@ -49,7 +64,7 @@
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 }
 
-/* Catppuccin Mocha text and accents on charcoal. The surfaces are Mocha base, mantle and surface0 desaturated, since the stock base reads violet behind the HUD. Peach and red keep amber and danger. */
+/* Catppuccin Mocha on charcoal: mauve for the assistant and the controls, the other hues by meaning (green healthy, blue links and the user, teal code, sky bullets and focus, pink the open session). The surfaces are Mocha base, mantle and surface0 desaturated, since the stock base reads violet behind the HUD. Peach and red keep amber and danger. */
 :root[data-theme="catppuccin-mocha"] {
   --color-page: #1c1c20;
   --color-panel: #161619;
@@ -64,6 +79,20 @@
   --color-on-accent: #11111b; /* crust */
   --color-core: #f5e0dc; /* rosewater */
   --color-glow: #cba6f740;
+  --color-ok: #a6e3a1; /* green */
+  --color-link: #89b4fa; /* blue */
+  --color-link-strong: #74c7ec; /* sapphire */
+  --color-code: #94e2d5; /* teal */
+  --color-heading-1: #cba6f7; /* mauve */
+  --color-heading-2: #89b4fa; /* blue */
+  --color-heading-3: #94e2d5; /* teal */
+  --color-bullet: #89dceb; /* sky */
+  --color-quote: #f2cdcd; /* flamingo */
+  --color-user-edge: #89b4fa; /* blue */
+  --color-current: #f5c2e7; /* pink */
+  --color-section: #94e2d5; /* teal */
+  --color-focus: #89dceb; /* sky */
+  --color-selection: #89b4fa; /* blue */
   --color-user: #9399b214;
   --color-warn: #fab387; /* peach */
   --color-on-warn: #11111b;
@@ -154,12 +183,12 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-focus);
     outline-offset: 2px;
   }
 
   ::selection {
-    background: var(--color-accent);
+    background: var(--color-selection);
     color: var(--color-on-accent);
   }
 
@@ -380,8 +409,8 @@ body {
   }
 
   .link-status[data-link="reachable"]::before {
-    background: var(--color-accent);
-    box-shadow: 0 0 8px var(--color-accent);
+    background: var(--color-ok);
+    box-shadow: 0 0 8px var(--color-ok);
   }
 
   .link-status[data-link="unreachable"] {
@@ -677,14 +706,14 @@ body {
   }
 
   .hud-link {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
-    text-decoration-color: color-mix(in oklab, var(--color-accent) 50%, transparent);
+    text-decoration-color: color-mix(in oklab, var(--color-link) 50%, transparent);
     text-underline-offset: 3px;
   }
 
   .hud-link:hover {
-    color: var(--color-accent-strong);
+    color: var(--color-link-strong);
   }
 
   .hud-rail .hud-button:not(.hud-button-quiet) {
@@ -763,7 +792,7 @@ body {
     --edge: var(--color-line);
     color: var(--color-ink);
     border-color: var(--color-line);
-    background: linear-gradient(90deg, color-mix(in oklab, var(--color-accent) 16%, transparent), transparent);
+    background: linear-gradient(90deg, color-mix(in oklab, var(--color-current) 16%, transparent), transparent);
   }
 
   [aria-current="true"] > .session-item::before {
@@ -773,8 +802,8 @@ body {
     top: 6px;
     bottom: 6px;
     width: 2px;
-    background: var(--color-accent);
-    box-shadow: 0 0 8px var(--color-accent);
+    background: var(--color-current);
+    box-shadow: 0 0 8px var(--color-current);
   }
 
   .readout {
@@ -822,8 +851,8 @@ body {
     left: 0;
     width: 28px;
     height: 1px;
-    background: var(--color-accent);
-    box-shadow: 0 0 6px var(--color-accent);
+    background: var(--color-section);
+    box-shadow: 0 0 6px var(--color-section);
   }
 
   .core-state {
@@ -851,8 +880,8 @@ body {
   }
 
   .gauge > span[data-on] {
-    background: var(--color-accent);
-    box-shadow: 0 0 6px var(--color-glow);
+    background: var(--color-ok);
+    box-shadow: 0 0 6px color-mix(in oklab, var(--color-ok) 35%, transparent);
   }
 
   .gauge[data-level="filling"] > span[data-on] {
@@ -897,7 +926,7 @@ body {
     overflow-wrap: anywhere;
     background: color-mix(in oklab, var(--color-page) 75%, transparent);
     border: 1px solid var(--color-line-soft);
-    border-left: 2px solid var(--color-accent);
+    border-left: 2px solid var(--color-code);
   }
 
   .code-scroll {
@@ -912,7 +941,7 @@ body {
 
   /* Transcript */
   .utterance-body {
-    border-right: 2px solid var(--color-accent);
+    border-right: 2px solid var(--color-user-edge);
     background: linear-gradient(270deg, var(--color-user), transparent);
   }
 
@@ -1189,7 +1218,7 @@ body {
   .command-prompt {
     font-size: 1.375rem;
     line-height: 1;
-    text-shadow: 0 0 10px var(--color-glow);
+    text-shadow: 0 0 10px color-mix(in oklab, var(--color-ok) 35%, transparent);
   }
 
   .braindump-toggle {
@@ -1242,7 +1271,15 @@ body {
     font-weight: 600;
     line-height: 1.2;
     letter-spacing: 0.05em;
-    color: var(--color-accent-strong);
+    color: var(--color-heading-3);
+  }
+
+  h1.md-heading {
+    color: var(--color-heading-1);
+  }
+
+  h2.md-heading {
+    color: var(--color-heading-2);
   }
 
   .hud-list > li {
@@ -1256,8 +1293,8 @@ body {
     top: 0.62em;
     width: 5px;
     height: 5px;
-    background: var(--color-accent);
-    box-shadow: 0 0 6px var(--color-glow);
+    background: var(--color-bullet);
+    box-shadow: 0 0 6px color-mix(in oklab, var(--color-bullet) 35%, transparent);
   }
 
   /* The boot readout */
@@ -1306,7 +1343,7 @@ body {
   }
 
   .boot-ok {
-    color: var(--color-accent);
+    color: var(--color-ok);
   }
 
   .boot-bar {
