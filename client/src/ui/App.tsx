@@ -38,7 +38,7 @@ import { Markdown } from "./Markdown";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
-import { sessionLabel, sessionList } from "./sessions";
+import { loadLastSession, saveLastSession, sessionLabel, sessionList } from "./sessions";
 import { Telemetry } from "./Telemetry";
 import { loadTheme, saveTheme, type Theme } from "./theme";
 import { FailedReply } from "./FailedReply";
@@ -71,7 +71,7 @@ type DevWindow = Window & { __seedLongSession?: () => void };
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
   const transportRef = useRef(httpTransport());
-  // Throwaway: a new session per cold open or close.
+  // Throwaway: a new one per cold open or close.
   const clientGroupRef = useRef(crypto.randomUUID());
   const sessionIdRef = useRef<SessionId | undefined>(undefined);
   // The same id as state: the reply stream follows it (docs/spec/streaming.md).
@@ -163,7 +163,7 @@ export function App() {
       const leftover = await buffer.pending();
       if (cancelled) return;
       setMessages(leftover.map((capture) => toLocalMessage({ ...capture, role: "user" }, "pending")));
-      await openSession(false);
+      if (!(await resumeSession())) await openSession(false);
       if (cancelled) return;
       void refreshApprovals();
       void refreshDisclosures();
@@ -191,6 +191,33 @@ export function App() {
       viewport.removeEventListener("scroll", update);
     };
   }, []);
+
+  useEffect(() => {
+    if (streamedSession) saveLastSession(streamedSession);
+  }, [streamedSession]);
+
+  /** A cold open returns to the Session last on screen while it is still open (PER-139). */
+  async function resumeSession(): Promise<boolean> {
+    const last = loadLastSession();
+    if (!last) return false;
+    const ordinal = ++openCount.current;
+    let view;
+    try {
+      view = await transportRef.current.getSession(last);
+    } catch (error) {
+      if (error instanceof Unreachable || error instanceof BackendRejected) return false;
+      throw error;
+    }
+    if (ordinal !== openCount.current || view.closedAt !== undefined) return false;
+    setBackend({ kind: "reachable", at: formatClock(new Date()) });
+    setSessionId(view.sessionId);
+    setThread(view.thread);
+    setTitle(view.title);
+    setMessages((current) => mergeServerMessages(current, view.messages));
+    if (awaitingReply(mergeServerMessages([], view.messages))) startPolling();
+    void refreshSessions();
+    return true;
+  }
 
   // Unreachable is not an error here: captures then open their own Session through the clientGroupRef.
   async function openSession(onboarding: boolean) {

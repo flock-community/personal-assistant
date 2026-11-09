@@ -33,3 +33,25 @@ export function sessionList(sessions: SessionSummary[], current: SessionId | und
     }));
   return open.some((item) => item.current) ? open : [{ sessionId: current, label: "New session", current: true }, ...open];
 }
+
+const LAST_SESSION_KEY = "last-session";
+
+/**
+ * The Session on screen when the app last showed one, so a cold open (a home
+ * screen PWA relaunch) returns to it. Only the id is kept on the device.
+ */
+export function loadLastSession(): SessionId | undefined {
+  try {
+    return localStorage.getItem(LAST_SESSION_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveLastSession(id: SessionId) {
+  try {
+    localStorage.setItem(LAST_SESSION_KEY, id);
+  } catch {
+    // Storage throws in some private windows; a cold open then starts a new Session.
+  }
+}
