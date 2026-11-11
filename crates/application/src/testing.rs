@@ -1032,6 +1032,49 @@ impl Connector for StubConnector {
     }
 }
 
+/// A Connector named `gmail` that answers the Lookups the Mail tab names with fixed mail, and records its calls.
+pub struct FakeGmail {
+    pub calls: Mutex<Vec<(String, String)>>,
+}
+
+impl FakeGmail {
+    pub fn new() -> Self {
+        Self { calls: Mutex::new(Vec::new()) }
+    }
+
+    pub fn calls(&self) -> Vec<(String, String)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Default for FakeGmail {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl Connector for FakeGmail {
+    fn name(&self) -> &str {
+        "gmail"
+    }
+
+    fn tools(&self) -> Vec<ConnectorTool> {
+        Vec::new()
+    }
+
+    async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError> {
+        self.calls.lock().unwrap().push((tool.into(), arguments.into()));
+        Ok(match tool {
+            "search_messages" => r#"[{"id":"m1","from":"Anna <anna@example.com>","subject":"Viewing","date":"Tue, 22 Sep 2026 09:00:00 +0200","snippet":"See you at 14:00"},{"nope":1}]"#,
+            "get_message" => r#"{"id":"m1","from":"Anna <anna@example.com>","to":"me@example.com","subject":"Viewing","date":"Tue, 22 Sep 2026 09:00:00 +0200","body":"See you at 14:00","truncated":true}"#,
+            "list_labels" => r#"[{"id":"INBOX","name":"INBOX","type":"system"},{"id":"Label_1","name":"Houses","type":"user"}]"#,
+            _ => return Err(ConnectorError("unknown tool".into())),
+        }
+        .into())
+    }
+}
+
 /// A calendar with fixed events, an hour after the time it is asked about.
 pub struct FakeCalendar {
     pub events: Vec<(String, Option<String>)>,
@@ -1388,6 +1431,7 @@ pub struct Fakes {
     pub connectors: Vec<Arc<StubConnector>>,
     pub calendar: Option<Arc<FakeCalendar>>,
     pub folder: Option<Arc<InMemoryFolder>>,
+    pub gmail: Option<Arc<FakeGmail>>,
 }
 
 impl Fakes {
@@ -1399,7 +1443,13 @@ impl Fakes {
             connectors: Vec::new(),
             calendar: None,
             folder: None,
+            gmail: None,
         }
+    }
+
+    pub fn with_gmail(mut self) -> Self {
+        self.gmail = Some(Arc::new(FakeGmail::new()));
+        self
     }
 
     pub fn with_connector(mut self, connector: StubConnector) -> Self {
@@ -1441,7 +1491,12 @@ impl Fakes {
                 Some(calendar) => calendar.clone(),
                 None => Arc::new(crate::port::outbound::NoCalendar),
             },
-            connectors: self.connectors.iter().map(|c| c.clone() as Arc<dyn Connector>).collect(),
+            connectors: self
+                .connectors
+                .iter()
+                .map(|c| c.clone() as Arc<dyn Connector>)
+                .chain(self.gmail.iter().map(|g| g.clone() as Arc<dyn Connector>))
+                .collect(),
             notebook: self.folder.as_ref().map(|f| f.clone() as Arc<dyn NotebookFolder>),
         }
     }

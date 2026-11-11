@@ -261,3 +261,53 @@ pub trait CalendarEvents: Send + Sync {
     /// The events of the configured days from now, soonest first.
     async fn upcoming(&self) -> Upcoming;
 }
+
+/// One hit of a mail search, as the Mail tab lists it (ADR 0034). `date` is the header text Gmail returned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailSummary {
+    pub id: String,
+    pub from: String,
+    pub subject: String,
+    pub date: String,
+    pub snippet: String,
+}
+
+/// One mail, read in full for the user. `truncated` is true when the Connector cut the body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailMessage {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub date: String,
+    pub body: String,
+    pub truncated: bool,
+}
+
+/// A Gmail label; `kind` is `system` or `user`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailLabel {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// The Connector did not answer, or answered with something that is not mail. The text is fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the mailbox did not answer")]
+pub struct MailUnavailable;
+
+/// The user's mailbox as the Mail tab reads it (ADR 0034). Read-only; the model is not involved.
+#[async_trait]
+pub trait Mail: Send + Sync {
+    /// False when the Gmail Connector is off; every read then answers empty.
+    fn configured(&self) -> bool;
+
+    async fn labels(&self) -> Result<Vec<MailLabel>, MailUnavailable>;
+
+    /// Mails matching a Gmail search `query`, newest first. A blank query lists the inbox.
+    async fn search(&self, query: &str, max: u32) -> Result<Vec<MailSummary>, MailUnavailable>;
+
+    /// None when there is no such mail.
+    async fn message(&self, id: &str) -> Result<Option<MailMessage>, MailUnavailable>;
+}

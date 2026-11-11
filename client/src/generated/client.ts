@@ -11,6 +11,9 @@ import {GetAudit} from "./endpoint/GetAudit"
 import {ListModels} from "./endpoint/ListModels"
 import {SwitchModel} from "./endpoint/SwitchModel"
 import {GetCalendar} from "./endpoint/GetCalendar"
+import {ListMailLabels} from "./endpoint/ListMailLabels"
+import {ListMail} from "./endpoint/ListMail"
+import {GetMail} from "./endpoint/GetMail"
 import {AnswerApproval} from "./endpoint/AnswerApproval"
 import {ListPendingApprovals} from "./endpoint/ListPendingApprovals"
 import {ListStandingApprovals} from "./endpoint/ListStandingApprovals"
@@ -55,6 +58,11 @@ import {type MemoryShortfall} from "./model/MemoryShortfall"
 import {type ModelHealth} from "./model/ModelHealth"
 import {type FailureReason} from "./model/FailureReason"
 import {type RetryRequest} from "./model/RetryRequest"
+import {type MailLabel} from "./model/MailLabel"
+import {type MailLabels} from "./model/MailLabels"
+import {type MailSummary} from "./model/MailSummary"
+import {type MailList} from "./model/MailList"
+import {type MailMessage} from "./model/MailMessage"
 import {type ReplyEventKind} from "./model/ReplyEventKind"
 import {type ReplyStats} from "./model/ReplyStats"
 import {type ApprovalRequest} from "./model/ApprovalRequest"
@@ -136,6 +144,24 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = GetCalendar.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetCalendar.client(serialization).from(rawResponse)
+  },
+  ListMailLabels: async () => {
+    const req = ListMailLabels.request()
+    const rawRequest = ListMailLabels.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListMailLabels.client(serialization).from(rawResponse)
+  },
+  ListMail: async (params: {"q"?: string, "max"?: number}) => {
+    const req = ListMail.request(params)
+    const rawRequest = ListMail.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListMail.client(serialization).from(rawResponse)
+  },
+  GetMail: async (params: {"id": string}) => {
+    const req = GetMail.request(params)
+    const rawRequest = GetMail.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetMail.client(serialization).from(rawResponse)
   },
   AnswerApproval: async (params: {"id": ApprovalId, "body": ApprovalAnswer}) => {
     const req = AnswerApproval.request(params)

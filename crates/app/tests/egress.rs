@@ -140,6 +140,8 @@ fn only_the_outbound_port_calls_a_connector_which_is_how_every_call_gets_its_app
     let root = workspace();
     let allowed = [
         root.join("crates/application/src/service/outbound.rs"),
+        // The Mail tab reads for the user, not the model: no Approval or Disclosure (ADR 0034).
+        root.join("crates/application/src/service/mail.rs"),
         root.join("crates/application/src/testing.rs"),
         root.join("crates/adapters/src/outbound/connector"),
     ];

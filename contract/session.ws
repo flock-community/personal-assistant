@@ -219,6 +219,57 @@ endpoint GetCalendar GET /calendar -> {
   200 -> Calendar
 }
 
+/* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user and never shown to the model. configured is false when the Connector is off; the lists are then empty. kind is system or user. */
+type MailLabel {
+  id: String,
+  name: String,
+  kind: String
+}
+
+type MailLabels {
+  configured: Boolean,
+  labels: MailLabel[]
+}
+
+/* date is the Date header as Gmail returned it. */
+type MailSummary {
+  id: String,
+  from: String,
+  subject: String,
+  date: String,
+  snippet: String
+}
+
+type MailList {
+  configured: Boolean,
+  messages: MailSummary[]
+}
+
+/* truncated is true when the Connector cut the body. */
+type MailMessage {
+  id: String,
+  from: String,
+  to: String,
+  subject: String,
+  date: String,
+  body: String,
+  truncated: Boolean
+}
+
+endpoint ListMailLabels GET /mail/labels -> {
+  200 -> MailLabels
+}
+
+/* q is a Gmail search query; absent lists the inbox. max is 1 to 25. */
+endpoint ListMail GET /mail ?{q: String?, max: Integer?} -> {
+  200 -> MailList
+}
+
+endpoint GetMail GET /mail/{id: String} -> {
+  200 -> MailMessage
+  404 -> Problem
+}
+
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next
    piece of the reply, to append. DONE: the stored reply, whole, which GetSession returns from now on. FAILED: the reply
    failed before it was stored, and what was streamed of it is void. answers names the user messages the reply answers.

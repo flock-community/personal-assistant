@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::port::inbound::{
-    ModelHealth, RelationListing, SendMessages, SessionListItem, SessionView, Upcoming,
+    MailLabel, MailMessage, MailSummary, ModelHealth, RelationListing, SendMessages, SessionListItem,
+    SessionView, Upcoming,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
@@ -318,4 +319,25 @@ pub(super) fn calendar(upcoming: &Upcoming) -> Value {
             .collect::<Vec<_>>()
     });
     json!({ "configured": upcoming.configured, "events": events })
+}
+
+pub(super) fn mail_labels(configured: bool, labels: &[MailLabel]) -> Value {
+    let labels: Vec<_> =
+        labels.iter().map(|l| json!({ "id": l.id, "name": l.name, "kind": l.kind })).collect();
+    json!({ "configured": configured, "labels": labels })
+}
+
+pub(super) fn mail_list(configured: bool, messages: &[MailSummary]) -> Value {
+    let messages: Vec<_> = messages
+        .iter()
+        .map(|m| json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "snippet": m.snippet }))
+        .collect();
+    json!({ "configured": configured, "messages": messages })
+}
+
+pub(super) fn mail_message(m: &MailMessage) -> Value {
+    json!({
+        "id": m.id, "from": m.from, "to": m.to, "subject": m.subject, "date": m.date, "body": m.body,
+        "truncated": m.truncated,
+    })
 }

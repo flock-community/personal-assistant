@@ -30,6 +30,9 @@ import {
   type CalendarListing,
   type Disclosure,
   type ErasableFact,
+  type MailLabelListing,
+  type MailListing,
+  type MailMessage,
   type MessageId,
   type ModelHealth,
   type ModelList,
@@ -286,6 +289,21 @@ export function httpTransport(): Transport {
         configured: body.configured,
         events: body.events?.map((event) => ({ ...event, location: event.location ?? undefined })) ?? undefined,
       };
+    },
+
+    async listMail(query: string, max?: number): Promise<MailListing> {
+      const { body } = await answered(() => api.ListMail({ q: query.trim() === "" ? undefined : query, max }));
+      return body;
+    },
+
+    async listMailLabels(): Promise<MailLabelListing> {
+      const { body } = await answered(() => api.ListMailLabels());
+      return body;
+    },
+
+    async getMail(id: string): Promise<MailMessage | undefined> {
+      const response = await answered(() => api.GetMail({ id: encodeURIComponent(id) }));
+      return response.status === 200 ? response.body : undefined;
     },
   };
 }

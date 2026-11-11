@@ -15,6 +15,8 @@ export function SessionsPanel({
   onListModels,
   onSwitchModel,
   onCloseSession,
+  onToggleMail,
+  mailOpen,
   onToggleNotebook,
   notebookOpen,
   onToggleAudit,
@@ -36,6 +38,8 @@ export function SessionsPanel({
   onNewSession?: () => void;
   /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
   onCloseSession?: () => void;
+  onToggleMail: () => void;
+  mailOpen: boolean;
   onToggleNotebook: () => void;
   notebookOpen: boolean;
   onToggleAudit: () => void;
@@ -94,6 +98,9 @@ export function SessionsPanel({
         </button>
       </div>
       <p className="m-0 flex-none text-xs text-muted">Closed sessions are in the Audit.</p>
+      <button type="button" aria-pressed={mailOpen} onClick={onToggleMail} className="hud-button flex-none">
+        Mail
+      </button>
       <div className="flex flex-none flex-col gap-2">
         <h2 className="hud-label m-0">Records</h2>
         <div className="grid grid-cols-2 gap-2">

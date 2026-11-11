@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -255,5 +255,19 @@ describe("the People view's Relations", () => {
     expect(eraseRelation(store, "r-alice", ["rf-2", "rf-3"])).toEqual({ status: 200, body: { erased: ["rf-2", "rf-3"] } });
     expect(listRelations(store).map((r) => r.name)).toEqual(["Albert"]);
     expect(relationFacts(store, "r-alice").status).toBe(404);
+  });
+});
+
+describe("mail", () => {
+  it("lists the inbox and folders by label, and searches by word", () => {
+    expect(mailList("in:inbox").messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(mailList('label:"Houses"').messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(mailList("is:starred").messages.map((m) => m.id)).toEqual(["m3"]);
+    expect(mailList("passport").messages.map((m) => m.id)).toEqual(["m2"]);
+  });
+  it("reads one mail and nothing for an unknown id", () => {
+    expect(mailMessage("m2")?.subject).toBe("Your appointment for a new passport");
+    expect(mailMessage("m2")).not.toHaveProperty("labels");
+    expect(mailMessage("nope")).toBeUndefined();
   });
 });

@@ -51,6 +51,9 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(switch_model)
         .route(model_health)
         .route(get_calendar)
+        .route(mail_labels)
+        .route(list_mail)
+        .route(get_mail)
         .route(answer_approval)
         .route(pending_approvals)
         .route(standing_approvals)
@@ -345,6 +348,50 @@ async fn model_health(cx: &Cx) -> Result<JsonResponse> {
 #[route(GET "/calendar")]
 async fn get_calendar(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::calendar(&inbound(cx).calendar.upcoming().await)))
+}
+
+fn mail_unavailable() -> JsonResponse {
+    problem(StatusCode::FAILED_DEPENDENCY, "mail-unavailable", Some("The mailbox did not answer".into()))
+}
+
+/// The Gmail labels, for the Mail tab (ADR 0034).
+#[route(GET "/mail/labels")]
+async fn mail_labels(cx: &Cx) -> Result<JsonResponse> {
+    let mail = &inbound(cx).mail;
+    Ok(match mail.labels().await {
+        Ok(labels) => ok(dto::mail_labels(mail.configured(), &labels)),
+        Err(_) => mail_unavailable(),
+    })
+}
+
+#[derive(serde::Deserialize, Default)]
+struct MailQuery {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    max: Option<u32>,
+}
+
+/// Mail matching a Gmail search, newest first; the inbox when `q` is absent (ADR 0034).
+#[route(GET "/mail")]
+async fn list_mail(cx: &Cx) -> Result<JsonResponse> {
+    let query = topcoat::router::parse_query_params::<MailQuery>(cx).unwrap_or_default();
+    let mail = &inbound(cx).mail;
+    Ok(match mail.search(query.q.as_deref().unwrap_or(""), query.max.unwrap_or(25)).await {
+        Ok(found) => ok(dto::mail_list(mail.configured(), &found)),
+        Err(_) => mail_unavailable(),
+    })
+}
+
+/// One mail with its plain-text body (ADR 0034).
+#[route(GET "/mail/{id}")]
+async fn get_mail(cx: &Cx) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    Ok(match inbound(cx).mail.message(&id).await {
+        Ok(Some(found)) => ok(dto::mail_message(&found)),
+        Ok(None) => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
+        Err(_) => mail_unavailable(),
+    })
 }
 
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.
