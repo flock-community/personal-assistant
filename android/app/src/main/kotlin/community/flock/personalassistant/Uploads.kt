@@ -21,6 +21,7 @@ fun Context.voiceNoteQueue(): VoiceNoteQueue = VoiceNoteQueue(File(filesDir, "vo
 /** The address of the assistant, entered once while the phone is unlocked. */
 object Settings {
     private const val ADDRESS = "address"
+    private const val THEME = "theme"
 
     private fun preferences(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -28,6 +29,13 @@ object Settings {
 
     fun setAddress(context: Context, address: String) {
         preferences(context).edit().putString(ADDRESS, address).apply()
+    }
+
+    /** The theme of the screen: a UI setting on this phone, as the web client keeps its own in localStorage. */
+    fun theme(context: Context): HudTheme = HudTheme.resolve(preferences(context).getString(THEME, null))
+
+    fun setTheme(context: Context, theme: HudTheme) {
+        preferences(context).edit().putString(THEME, theme.key).apply()
     }
 }
 

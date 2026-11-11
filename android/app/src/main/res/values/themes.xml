@@ -1,17 +1,156 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The three themes of the web client, with its token values (client/src/ui/app.css). A theme only swaps colours; the
+     HUD is the same in each. CSS writes alpha last (#RRGGBBAA), Android first (#AARRGGBB). -->
 <resources>
-    <color name="ground">#03070D</color>
-    <color name="ink">#E6EDF7</color>
-    <color name="muted">#8A97AB</color>
-    <color name="accent">#89B4FA</color>
-    <color name="alert">#F38BA8</color>
-
+    <!-- Jarvis, the default: arc-reactor cyan on a near-black navy. -->
     <style name="Theme.Braindump" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/ground</item>
-        <item name="android:colorAccent">@color/accent</item>
-        <item name="android:textColorPrimary">@color/ink</item>
-        <item name="android:textColorSecondary">@color/muted</item>
-        <item name="android:statusBarColor">@color/ground</item>
-        <item name="android:navigationBarColor">@color/ground</item>
+        <item name="hudPage">#03070D</item>
+        <item name="hudPanel">#071423</item>
+        <item name="hudInk">#D6F1FF</item>
+        <item name="hudMuted">#86A9BE</item>
+        <item name="hudLine">#474FD8FF</item>
+        <item name="hudLineSoft">#214FD8FF</item>
+        <item name="hudAccent">#4FD8FF</item>
+        <item name="hudAccentStrong">#A8ECFF</item>
+        <item name="hudOnAccent">#01131C</item>
+        <item name="hudCore">#EFFCFF</item>
+        <item name="hudGlow">#594FD8FF</item>
+        <item name="hudFrame">#4FD8FF</item>
+        <item name="hudReactor">#4FD8FF</item>
+        <item name="hudLight">#4FD8FF</item>
+        <item name="hudCaption">#4FD8FF</item>
+        <item name="hudPending">#FFB547</item>
+        <item name="hudDanger">#FF5B6B</item>
+        <item name="hudVignette">#CC000000</item>
+        <item name="android:windowBackground">?attr/hudPage</item>
+        <item name="android:colorAccent">?attr/hudAccent</item>
+        <item name="android:colorControlActivated">?attr/hudAccent</item>
+        <item name="android:colorControlHighlight">?attr/hudLineSoft</item>
+        <item name="android:textColorPrimary">?attr/hudInk</item>
+        <item name="android:textColorSecondary">?attr/hudMuted</item>
+        <item name="android:textColorHighlight">?attr/hudLine</item>
+        <item name="android:statusBarColor">?attr/hudPage</item>
+        <item name="android:navigationBarColor">?attr/hudPage</item>
+    </style>
+
+    <!-- Catppuccin Mocha on charcoal: mauve for the controls, blue for the reactor, peach and red for amber and danger. -->
+    <style name="Theme.Braindump.CatppuccinMocha">
+        <item name="hudPage">#1C1C20</item>
+        <item name="hudPanel">#161619</item>
+        <item name="hudInk">#CDD6F4</item>
+        <item name="hudMuted">#A6ADC8</item>
+        <item name="hudLine">#479399B2</item>
+        <item name="hudLineSoft">#1A9399B2</item>
+        <item name="hudAccent">#CBA6F7</item>
+        <item name="hudAccentStrong">#B4BEFE</item>
+        <item name="hudOnAccent">#11111B</item>
+        <item name="hudCore">#F5E0DC</item>
+        <item name="hudGlow">#40CBA6F7</item>
+        <item name="hudFrame">#CBA6F7</item>
+        <item name="hudReactor">#89B4FA</item>
+        <item name="hudLight">#89B4FA</item>
+        <item name="hudCaption">#89B4FA</item>
+        <item name="hudPending">#FAB387</item>
+        <item name="hudDanger">#F38BA8</item>
+        <item name="hudVignette">#660E0E10</item>
+    </style>
+
+    <!-- Gilded, the light theme: polished silver and white, with gold for the accent and the corner brackets. -->
+    <style name="Theme.Braindump.Gilded" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="hudPage">#F4F5F7</item>
+        <item name="hudPanel">#FFFFFF</item>
+        <item name="hudInk">#1F2430</item>
+        <item name="hudMuted">#5D6573</item>
+        <item name="hudLine">#5C8A93A3</item>
+        <item name="hudLineSoft">#2E8A93A3</item>
+        <item name="hudAccent">#8F6A12</item>
+        <item name="hudAccentStrong">#6F520A</item>
+        <item name="hudOnAccent">#FFFFFF</item>
+        <item name="hudCore">#FFF6D8</item>
+        <item name="hudGlow">#66C9A227</item>
+        <item name="hudFrame">#C9A227</item>
+        <item name="hudReactor">#C99A1E</item>
+        <item name="hudLight">#F0CD5C</item>
+        <item name="hudCaption">#8F6A12</item>
+        <item name="hudPending">#C2410C</item>
+        <item name="hudDanger">#B4232C</item>
+        <item name="hudVignette">#266B7484</item>
+        <item name="android:windowBackground">?attr/hudPage</item>
+        <item name="android:colorAccent">?attr/hudAccent</item>
+        <item name="android:colorControlActivated">?attr/hudAccent</item>
+        <item name="android:colorControlHighlight">?attr/hudLineSoft</item>
+        <item name="android:textColorPrimary">?attr/hudInk</item>
+        <item name="android:textColorSecondary">?attr/hudMuted</item>
+        <item name="android:textColorHighlight">?attr/hudLine</item>
+        <item name="android:statusBarColor">?attr/hudPage</item>
+        <item name="android:navigationBarColor">?attr/hudPage</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <!-- .hud-label: mono, small, spaced capitals. -->
+    <style name="Hud.Label" parent="">
+        <item name="android:fontFamily">@font/jetbrains_mono</item>
+        <item name="android:fontVariationSettings">"'wght' 500"</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:letterSpacing">0.16</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:textColor">?attr/hudMuted</item>
+    </style>
+
+    <!-- .reactor-caption: the state word under the reactor. -->
+    <style name="Hud.Caption" parent="Hud.Label">
+        <item name="android:textSize">15sp</item>
+        <item name="android:letterSpacing">0.32</item>
+        <item name="android:textColor">?attr/hudCaption</item>
+        <item name="android:shadowColor">?attr/hudGlow</item>
+        <item name="android:shadowRadius">12</item>
+    </style>
+
+    <style name="Hud.Readout" parent="">
+        <item name="android:fontFamily">@font/jetbrains_mono</item>
+        <item name="android:fontVariationSettings">"'wght' 300"</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:textColor">?attr/hudInk</item>
+        <item name="android:textSize">44sp</item>
+    </style>
+
+    <style name="Hud.Body" parent="">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">?attr/hudMuted</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+    </style>
+
+    <!-- .hud-button: Rajdhani, spaced capitals. The bevelled background is set in code (Hud.button). -->
+    <style name="Hud.Button" parent="">
+        <item name="android:fontFamily">@font/rajdhani_semibold</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:letterSpacing">0.1</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:textColor">?attr/hudInk</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:minWidth">44dp</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <style name="Hud.Button.Primary">
+        <item name="android:fontFamily">@font/rajdhani_bold</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:textColor">?attr/hudOnAccent</item>
+    </style>
+
+    <style name="Hud.Button.Danger">
+        <item name="android:textColor">?attr/hudDanger</item>
+    </style>
+
+    <!-- .hud-option: a row of the theme picker. -->
+    <style name="Hud.Option" parent="Hud.Button">
+        <item name="android:fontFamily">@font/jetbrains_mono</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:letterSpacing">0.12</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:drawablePadding">10dp</item>
     </style>
 </resources>

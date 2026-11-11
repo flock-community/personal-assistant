@@ -116,7 +116,7 @@ make whisper                 # fetches the Whisper model the first time (1.6 GB)
 make android-install         # with the phone on USB debugging; needs the Android SDK and JDK 17+
 ```
 
-Open **Braindump** once, unlocked: allow the microphone and notifications and enter the `https://<machine>.<tailnet>.ts.net` address. Then bind the side button: Settings → Advanced features → Side button → Double press → Open app → Braindump, or make Braindump the digital assistant app and use Press and hold. Tailscale must be on for a note to leave the phone. Opening the app always starts a recording, so tap Discard for one you did not mean.
+Open **Braindump** once, unlocked: allow the microphone and notifications and enter the `https://<machine>.<tailnet>.ts.net` address. Then bind the side button: make Braindump the digital assistant app (Settings → Apps → Default apps → Digital assistant app) and set Settings → Advanced features → Side button → Press and hold to the digital assistant. Tailscale must be on for a note to leave the phone. The side button starts a recording and stops it again; the Braindump icon only opens the screen, where you tap Record.
 
 ### 🧪 Tests
 

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The HUD of the web client on one screen: the reactor says what the recorder does, and the frame below holds what
+     only an unlocked phone may see. Backgrounds of the controls are bevelled in code (Hud). -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
@@ -10,66 +12,99 @@
         android:layout_height="wrap_content"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:padding="24dp">
+        android:paddingHorizontal="24dp"
+        android:paddingBottom="24dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                style="@style/Hud.Label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/brand"
+                android:textColor="?attr/hudInk" />
+
+            <TextView
+                style="@style/Hud.Label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/brand_detail" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="?attr/hudLine" />
+
+        <community.flock.personalassistant.ReactorView
+            android:id="@+id/reactor"
+            android:layout_width="220dp"
+            android:layout_height="220dp"
+            android:layout_marginTop="32dp"
+            android:importantForAccessibility="no" />
 
         <TextView
             android:id="@+id/status"
+            style="@style/Hud.Caption"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="48dp"
-            android:textColor="@color/ink"
-            android:textSize="34sp" />
+            android:layout_marginTop="16dp"
+            android:accessibilityLiveRegion="polite"
+            android:gravity="center" />
 
         <Chronometer
             android:id="@+id/timer"
+            style="@style/Hud.Readout"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:fontFeatureSettings="tnum"
-            android:textColor="@color/accent"
-            android:textSize="48sp" />
+            android:layout_marginTop="4dp" />
 
         <TextView
             android:id="@+id/hint"
+            style="@style/Hud.Body"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:textColor="@color/muted"
-            android:textSize="16sp" />
+            android:layout_marginTop="4dp"
+            android:gravity="center" />
 
         <Button
             android:id="@+id/primary"
+            style="@style/Hud.Button.Primary"
             android:layout_width="match_parent"
-            android:layout_height="72dp"
-            android:layout_marginTop="32dp"
-            android:textSize="20sp" />
+            android:layout_height="64dp"
+            android:layout_marginTop="28dp" />
 
         <Button
             android:id="@+id/discard"
-            style="?android:attr/borderlessButtonStyle"
+            style="@style/Hud.Button.Danger"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/discard"
-            android:textColor="@color/alert" />
+            android:layout_marginTop="12dp"
+            android:text="@string/discard" />
 
         <TextView
             android:id="@+id/waiting"
+            style="@style/Hud.Label"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="32dp"
+            android:layout_marginTop="28dp"
             android:gravity="center"
-            android:textColor="@color/muted"
-            android:textSize="14sp" />
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp" />
 
         <TextView
             android:id="@+id/notice"
+            style="@style/Hud.Body"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:gravity="center"
-            android:textColor="@color/alert"
+            android:textColor="?attr/hudDanger"
             android:textSize="14sp" />
 
         <!-- Shown only while the phone is unlocked: nothing here can be changed from the lock screen. -->
@@ -77,52 +112,60 @@
             android:id="@+id/unlocked"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="32dp"
-            android:orientation="vertical">
+            android:layout_marginTop="28dp"
+            android:orientation="vertical"
+            android:padding="16dp">
 
             <LinearLayout
                 android:id="@+id/refused"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="24dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_marginBottom="20dp"
+                android:orientation="vertical">
 
                 <TextView
                     android:id="@+id/refused_count"
-                    android:layout_width="0dp"
+                    style="@style/Hud.Body"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:textColor="@color/alert"
+                    android:textColor="?attr/hudDanger"
                     android:textSize="14sp" />
 
-                <Button
-                    android:id="@+id/retry_refused"
-                    style="?android:attr/borderlessButtonStyle"
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/retry_refused" />
+                    android:layout_marginTop="8dp"
+                    android:gravity="end"
+                    android:orientation="horizontal">
 
-                <Button
-                    android:id="@+id/delete_refused"
-                    style="?android:attr/borderlessButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/delete_refused"
-                    android:textColor="@color/alert" />
+                    <Button
+                        android:id="@+id/retry_refused"
+                        style="@style/Hud.Button"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/retry_refused" />
+
+                    <Button
+                        android:id="@+id/delete_refused"
+                        style="@style/Hud.Button.Danger"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="@string/delete_refused" />
+                </LinearLayout>
             </LinearLayout>
 
             <TextView
+                style="@style/Hud.Label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:labelFor="@+id/address"
-                android:text="@string/address_label"
-                android:textColor="@color/muted"
-                android:textSize="14sp" />
+                android:text="@string/address_label" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -131,21 +174,41 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:fontFamily="@font/jetbrains_mono"
                     android:hint="@string/address_hint"
                     android:imeOptions="actionDone"
                     android:importantForAutofill="no"
                     android:inputType="textUri"
+                    android:minHeight="44dp"
                     android:singleLine="true"
-                    android:textColor="@color/ink"
-                    android:textColorHint="@color/muted" />
+                    android:textColor="?attr/hudInk"
+                    android:textColorHint="?attr/hudMuted"
+                    android:textCursorDrawable="@null"
+                    android:textSize="14sp" />
 
                 <Button
                     android:id="@+id/save_address"
-                    style="?android:attr/borderlessButtonStyle"
+                    style="@style/Hud.Button"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
                     android:text="@string/save" />
             </LinearLayout>
+
+            <!-- The theme picker: one row per theme, as the web client's theme control. Rows are made in code. -->
+            <TextView
+                style="@style/Hud.Label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/theme_label" />
+
+            <LinearLayout
+                android:id="@+id/themes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

@@ -1,16 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Braindump</string>
+    <string name="brand">Braindump</string>
+    <string name="brand_detail">Voice notes</string>
     <string name="recording">Recording</string>
     <string name="recording_hint">Press the side button again, or tap Stop, to send it.</string>
     <string name="saved">Saved</string>
     <string name="saved_hint">It is sent when the assistant\'s laptop is reachable.</string>
     <string name="discarded">Discarded</string>
     <string name="idle">Ready</string>
+    <string name="idle_hint">Tap Record, or use the side button.</string>
     <string name="stop">Stop and send</string>
     <string name="discard">Discard</string>
     <string name="record">Record</string>
-    <string name="needs_microphone">The microphone is not allowed</string>
+    <string name="needs_microphone">No microphone</string>
     <string name="needs_microphone_hint">Unlock the phone and allow the microphone once.</string>
     <string name="allow_microphone">Allow the microphone</string>
     <string name="could_not_record">Could not record</string>
@@ -31,6 +34,10 @@
     <string name="address_missing_unlocked">Enter the address of the assistant below. Voice notes wait on this phone until then.</string>
     <string name="address_invalid">Enter an https address.</string>
     <string name="save">Save</string>
+    <string name="theme_label">Theme</string>
+    <string name="theme_jarvis">Jarvis</string>
+    <string name="theme_gilded">Gilded</string>
+    <string name="theme_catppuccin_mocha">Catppuccin Mocha</string>
     <string name="channel_recording">Recording</string>
     <string name="notification_recording">Recording a voice note</string>
 </resources>

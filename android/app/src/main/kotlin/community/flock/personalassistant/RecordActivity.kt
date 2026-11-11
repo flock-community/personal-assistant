@@ -16,13 +16,16 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.view.ContextThemeWrapper
 import android.widget.Chronometer
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * The one screen. Opening the app starts a recording and opening it again stops and sends it, so a side button set to
- * "open app" is a record button that works from sleep (ADR 0034). Over the lock screen it shows the state of the
+ * The one screen. Opening the app from its icon shows it, and Record starts a recording. The side button's press and
+ * hold, with this app as the digital assistant app, opens it with the assist action: that starts a recording, and the
+ * next one stops and sends it, so the side button is a record button that works from sleep (ADR 0034). Over the lock screen it shows the state of the
  * recorder and a count, and nothing the user said; the address and the refused voice notes show only when unlocked.
  */
 class RecordActivity : Activity() {
@@ -30,6 +33,7 @@ class RecordActivity : Activity() {
     private val render: () -> Unit = { show() }
     private val leave = Runnable { if (locked() && !Recording.active) finish() }
 
+    private lateinit var reactor: ReactorView
     private lateinit var status: TextView
     private lateinit var timer: Chronometer
     private lateinit var hint: TextView
@@ -43,13 +47,17 @@ class RecordActivity : Activity() {
     private lateinit var address: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(Settings.theme(this).style)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_record)
-        findViewById<View>(R.id.root).setOnApplyWindowInsetsListener { view, insets ->
+        val root = findViewById<View>(R.id.root)
+        root.background = Hud.Backdrop(this)
+        root.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+        reactor = findViewById(R.id.reactor)
         status = findViewById(R.id.status)
         timer = findViewById(R.id.timer)
         hint = findViewById(R.id.hint)
@@ -61,6 +69,15 @@ class RecordActivity : Activity() {
         refused = findViewById(R.id.refused)
         refusedCount = findViewById(R.id.refused_count)
         address = findViewById(R.id.address)
+
+        Hud.button(primary, Hud.Button.Primary)
+        Hud.button(discard, Hud.Button.Danger)
+        Hud.button(findViewById(R.id.retry_refused), Hud.Button.Plain)
+        Hud.button(findViewById(R.id.delete_refused), Hud.Button.Danger)
+        Hud.button(findViewById(R.id.save_address), Hud.Button.Plain)
+        Hud.input(address)
+        Hud.frame(unlocked)
+        showThemes()
 
         primary.setOnClickListener { toggle() }
         discard.setOnClickListener { RecordingService.discard(this) }
@@ -83,8 +100,10 @@ class RecordActivity : Activity() {
         }
         address.setText(Settings.address(this).orEmpty())
 
-        // Folding or unfolding the phone makes the screen again with a saved state: that is not the user opening it.
-        if (savedInstanceState == null) opened(intent)
+        // Folding or unfolding the phone makes the screen again with a saved state, and recents can start it again
+        // with the intent it first had: neither is the user opening it.
+        val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromHistory) opened(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -92,9 +111,9 @@ class RecordActivity : Activity() {
         opened(intent)
     }
 
-    /** The user opened the app, by the side button or its icon. */
+    /** The user opened the app. Only the side button, by the assist action, starts or stops a recording. */
     private fun opened(intent: Intent) {
-        if (!intent.getBooleanExtra(SHOW_ONLY, false)) toggle()
+        if (intent.action == Intent.ACTION_ASSIST) toggle()
     }
 
     private fun toggle() {
@@ -146,6 +165,12 @@ class RecordActivity : Activity() {
         val allowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val active = state is Recording.State.Active
 
+        reactor.state = when {
+            active -> ReactorView.State.Listening
+            !allowed || state is Recording.State.Failed -> ReactorView.State.Offline
+            else -> ReactorView.State.Standby
+        }
+        status.setTextColor(Hud.color(this, if (reactor.state == ReactorView.State.Offline) R.attr.hudDanger else R.attr.hudCaption))
         status.setText(
             when {
                 active -> R.string.recording
@@ -160,7 +185,8 @@ class RecordActivity : Activity() {
             active -> getString(R.string.recording_hint)
             !allowed -> getString(R.string.needs_microphone_hint)
             state is Recording.State.Saved -> getString(R.string.saved_hint)
-            else -> ""
+            state is Recording.State.Failed -> ""
+            else -> getString(R.string.idle_hint)
         }
         if (state is Recording.State.Active) {
             timer.base = state.startedAt
@@ -169,7 +195,7 @@ class RecordActivity : Activity() {
             timer.stop()
             timer.base = SystemClock.elapsedRealtime()
         }
-        timer.visibility = if (active) View.VISIBLE else View.INVISIBLE
+        timer.visibility = if (active) View.VISIBLE else View.GONE
         primary.setText(
             when {
                 active -> R.string.stop
@@ -189,12 +215,21 @@ class RecordActivity : Activity() {
         val count = queue.waiting().size
         waiting.text =
             if (count == 0) getString(R.string.waiting_none) else resources.getQuantityString(R.plurals.waiting, count, count)
+        // Amber, dashed: a capture the backend has not taken yet, as in the web client.
+        if (count == 0) {
+            waiting.background = null
+            waiting.setTextColor(Hud.color(this, R.attr.hudMuted))
+        } else {
+            Hud.pendingChip(waiting)
+            waiting.setTextColor(Hud.color(this, R.attr.hudPending))
+        }
         val isUnlocked = !locked()
         notice.text = when {
             Settings.address(this) != null -> ""
             isUnlocked -> getString(R.string.address_missing_unlocked)
             else -> getString(R.string.address_missing)
         }
+        notice.visibility = if (notice.text.isEmpty()) View.GONE else View.VISIBLE
         unlocked.visibility = if (isUnlocked) View.VISIBLE else View.GONE
         val refusedNotes = queue.refused().size
         refused.visibility = if (refusedNotes > 0) View.VISIBLE else View.GONE
@@ -203,6 +238,27 @@ class RecordActivity : Activity() {
         // From the lock screen the user pressed, spoke and pressed: the phone goes back to sleep on its own.
         main.removeCallbacks(leave)
         if (state is Recording.State.Saved || state is Recording.State.Discarded) main.postDelayed(leave, 2_500)
+    }
+
+    /** One row per theme, the chosen one marked. Choosing makes the screen again in that theme. */
+    private fun showThemes() {
+        val rows = findViewById<LinearLayout>(R.id.themes)
+        val chosen = Settings.theme(this)
+        for (theme in HudTheme.entries) {
+            val row = Button(ContextThemeWrapper(this, R.style.Hud_Option), null, 0, R.style.Hud_Option)
+            row.setText(theme.label)
+            row.isSelected = theme == chosen
+            row.setTextColor(Hud.color(this, if (row.isSelected) R.attr.hudAccentStrong else R.attr.hudMuted))
+            row.setCompoundDrawablesRelativeWithIntrinsicBounds(Hud.swatch(this, getColor(theme.swatch)), null, null, null)
+            Hud.button(row, Hud.Button.Quiet)
+            row.setOnClickListener {
+                if (theme == Settings.theme(this)) return@setOnClickListener
+                Settings.setTheme(this, theme)
+                // Made again with a saved state, so this starts and stops nothing; a recording goes on in its service.
+                recreate()
+            }
+            rows.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
     }
 
     private fun saveAddress() {
@@ -220,9 +276,4 @@ class RecordActivity : Activity() {
     }
 
     private fun locked(): Boolean = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-
-    companion object {
-        /** Set by the notification: show the screen without starting or stopping a recording. */
-        const val SHOW_ONLY = "show-only"
-    }
 }

@@ -161,7 +161,8 @@ class RecordingService : Service() {
         val open = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, RecordActivity::class.java).putExtra(RecordActivity.SHOW_ONLY, true),
+            // Not the assist action: the screen shows, and the recording goes on.
+            Intent(this, RecordActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val stop = PendingIntent.getService(this, 1, command(this, STOP), PendingIntent.FLAG_IMMUTABLE)

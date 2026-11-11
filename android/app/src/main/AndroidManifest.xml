@@ -19,8 +19,9 @@
         android:networkSecurityConfig="@xml/network_security"
         android:theme="@style/Theme.Braindump">
 
-        <!-- Opening the app starts a recording, and opening it again stops it: the side button is set to open this
-             app. showWhenLocked and turnScreenOn let that work from sleep, without unlocking. -->
+        <!-- Opening the app from its icon shows the screen. The assist action, the side button's press and hold,
+             starts a recording, and the next one stops it. showWhenLocked and turnScreenOn let that work from sleep,
+             without unlocking. -->
         <activity
             android:name=".RecordActivity"
             android:exported="true"
