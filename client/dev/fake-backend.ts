@@ -78,6 +78,7 @@ export interface Store {
   links: { factId: string; statement: string; a: string; b: string }[];
   /** The Harness Settings the user saved over HARNESS_DEFAULTS (ADR 0036), nested as on the wire. */
   harness: HarnessSettings;
+  vault: { path: string | null; writableFolder: string; source: "SAVED" | "CONFIGURATION" | "NONE"; available: boolean };
 }
 
 export interface FakeRelation {
@@ -121,6 +122,7 @@ export function createStore(): Store {
     ],
     links: [{ factId: "rf-4", statement: "Al is Alice.", a: "r-al", b: "r-alice" }],
     harness: structuredClone(HARNESS_DEFAULTS),
+    vault: { path: null, writableFolder: "Assistant", source: "NONE", available: false },
   };
 }
 
@@ -143,6 +145,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     part5Floor: 1500,
     chunk: 2000,
     calendar: 400,
+    vault: 250,
     connectorResult: 1500,
     recall: { limit: 50, minScore: 0, maxDistance: 0.55, windowTurns: 4 },
     parts: { backstory: true, recalled: true, sessionState: true, threadSummaries: true },
@@ -893,7 +896,30 @@ export function fakeBackend(): Plugin {
           } else next();
           return;
         }
-        if (url === "/harness") {
+        if (url === "/vault" && !asleep) {
+          if (method === "GET") sendJson(res, 200, store.vault);
+          else if (method === "DELETE") {
+            store.vault = { path: null, writableFolder: "Assistant", source: "NONE", available: false };
+            sendJson(res, 200, store.vault);
+          } else if (method === "PUT") {
+            void readBody(req).then((body) => {
+              const choice = JSON.parse(body) as { path: string; writableFolder?: string };
+              const path = choice.path.trim();
+              const writableFolder = choice.writableFolder?.trim() || "Assistant";
+              if (path !== "" && !path.startsWith("/") && !path.startsWith("~")) {
+                sendJson(res, 400, { code: "vault-not-a-folder", description: "The Vault must be an existing folder." });
+              } else if (writableFolder.startsWith("/") || writableFolder.split("/").some((part) => part === ".." || part.startsWith("."))) {
+                sendJson(res, 400, { code: "vault-writable-folder", description: "The writable folder must be inside the Vault." });
+              } else {
+                store.vault = { path: path || null, writableFolder, source: "SAVED", available: path !== "" };
+                sendJson(res, 200, store.vault);
+              }
+              log({ method, path: url, status: 200 });
+            });
+          } else next();
+          return;
+        }
+        if (url === "/harness" || url === "/vault") {
           req.socket.destroy();
           return;
         }

@@ -3,6 +3,7 @@ import type { HarnessValues, HarnessView } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { NameControl } from "./NameControl";
 import { SECTIONS, changes, draftOf, formatValue, refusedKey, type Draft, type Field } from "./settings";
+import { VaultSection, type VaultActions } from "./VaultSection";
 
 const FIXED_LABELS: Record<string, string> = {
   "inference.engine": "Inference engine",
@@ -119,6 +120,7 @@ export function SettingsView({
   onSave,
   onReset,
   onRenameAssistant,
+  vault,
 }: {
   view?: HarnessView;
   loadError?: string;
@@ -126,6 +128,7 @@ export function SettingsView({
   onReset: () => Promise<Outcome<HarnessView>>;
   /** The assistant's name has its own route and store (ADR 0035); the page edits it there. */
   onRenameAssistant?: (name: string) => Promise<unknown>;
+  vault?: VaultActions;
 }) {
   const [shown, setShown] = useState<HarnessView | undefined>(view);
   const [draft, setDraft] = useState<Draft>(() => (view ? draftOf(view.settings) : {}));
@@ -276,6 +279,11 @@ export function SettingsView({
           </span>
         </div>
       </form>
+      {vault && (
+        <div className="mt-8">
+          <VaultSection {...vault} />
+        </div>
+      )}
       <h2 className="page-heading mt-8">Fixed by configuration</h2>
       <p className="m-0 mb-2 text-sm text-muted">Change these in config.toml or the environment, then restart the backend.</p>
       <dl aria-label="Fixed by configuration" className="settings-list">

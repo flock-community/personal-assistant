@@ -18,6 +18,7 @@ import type {
   Session as WireSession,
   SessionSummary as WireSessionSummary,
   UserMessage,
+  VaultSetting,
 } from "../generated/model/index";
 import {
   BackendRejected,
@@ -48,6 +49,7 @@ import {
   type SessionView,
   type Message,
   type Transport,
+  type VaultView,
 } from "./port";
 
 const serialization: Wirespec.Serialization = {
@@ -126,6 +128,15 @@ export function nestHarness(values: HarnessValues): WireHarnessSettings {
     node[path[path.length - 1]!] = value;
   }
   return root as WireHarnessSettings;
+}
+
+function toVaultView(setting: VaultSetting): VaultView {
+  return {
+    path: setting.path ?? undefined,
+    writableFolder: setting.writableFolder,
+    source: setting.source,
+    available: setting.available,
+  };
 }
 
 function toHarnessView(view: WireHarnessView): HarnessView {
@@ -372,6 +383,20 @@ export function httpTransport(): Transport {
 
     async resetHarness(): Promise<HarnessView> {
       return toHarnessView((await answered(() => api.ResetHarness())).body);
+    },
+
+    async getVault(): Promise<VaultView> {
+      return toVaultView((await answered(() => api.GetVault())).body);
+    },
+
+    async chooseVault(path: string, writableFolder?: string): Promise<VaultView> {
+      const response = await answered(() => api.ChooseVault({ body: { path, writableFolder } }));
+      if (response.status === 200) return toVaultView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async forgetVault(): Promise<VaultView> {
+      return toVaultView((await answered(() => api.ForgetVault())).body);
     },
   };
 }
