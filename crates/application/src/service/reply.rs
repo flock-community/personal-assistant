@@ -23,7 +23,7 @@ use crate::port::outbound::{
     ModelError, ModelTurn, PendingExtraction, ReplyFailure, ReplyStats, StoreError, StreamedReply,
     in_transaction,
 };
-use crate::settings::Settings;
+use crate::settings::{LiveSettings, Settings};
 
 /// Recall, the reply and Extraction of each batch (ADR 0015). The batches of one Session run one at a time, in the
 /// order they were queued; batches of different Sessions run in parallel.
@@ -46,8 +46,7 @@ type Hook = Arc<dyn Fn() + Send + Sync>;
 
 struct Core {
     ports: Ports,
-    settings: Settings,
-    budget: Budget,
+    settings: LiveSettings,
     tokens: Arc<dyn TokenCounter>,
     consolidation: ConsolidationService,
     outbound: Arc<OutboundPort>,
@@ -78,22 +77,16 @@ enum Failure {
 impl ReplyService {
     pub fn new(
         ports: Ports,
-        settings: Settings,
+        settings: LiveSettings,
         tokens: Arc<dyn TokenCounter>,
         consolidation: ConsolidationService,
         outbound: Arc<OutboundPort>,
         memory: Arc<MemoryWatch>,
     ) -> Self {
-        let mut budget = settings.budget;
-        // An unconfigured calendar leaves its cap to part 5.
-        if !ports.calendar.enabled() {
-            budget.calendar = 0;
-        }
         Self {
             core: Arc::new(Core {
                 ports,
                 settings,
-                budget,
                 tokens,
                 consolidation,
                 outbound,
@@ -191,8 +184,21 @@ impl ReplyService {
 }
 
 impl Core {
+    fn settings(&self) -> Settings {
+        self.settings.get()
+    }
+
+    fn budget(&self) -> Budget {
+        let mut budget = self.settings().budget;
+        // An unconfigured calendar leaves its cap to part 5.
+        if !self.ports.calendar.enabled() {
+            budget.calendar = 0;
+        }
+        budget
+    }
+
     fn todays_focus(&self, now: chrono::DateTime<chrono::Utc>) -> Result<Option<String>, StoreError> {
-        let zone = self.settings.place.zone;
+        let zone = self.settings().place.zone;
         let today = now.with_timezone(&zone).date_naive();
         let mut sessions = Vec::new();
         for listed in self.ports.sessions.listed()? {
@@ -201,7 +207,7 @@ impl Core {
             }
             sessions.extend(self.ports.sessions.find(&listed.id)?);
         }
-        Ok(todays_focus(&sessions, now, &self.settings.place).map(str::to_string))
+        Ok(todays_focus(&sessions, now, &self.settings().place).map(str::to_string))
     }
 
     async fn run(&self, session_id: &SessionId, job: &Job) {
@@ -217,7 +223,7 @@ impl Core {
     }
 
     fn assembler(&self) -> ContextAssembler<'_> {
-        ContextAssembler::new(self.budget, self.tokens.as_ref())
+        ContextAssembler::new(self.budget(), self.tokens.as_ref())
     }
 
     /// ADR 0020: a new Message instead of an answer withdraws the requests waiting in the Session, and the model is
@@ -298,7 +304,7 @@ impl Core {
         let verbatim_turns = self.assembler().verbatim_turns(&history, state.as_ref(), batch, &read_back);
         let dropped_turns = history.len().saturating_sub(verbatim_turns.len());
         let known = self.durable_parts(session.thread_id)?;
-        let recalled = if self.settings.parts.recalled {
+        let recalled = if self.settings().parts.recalled {
             self.recall(&verbatim_turns, batch, &known.shown).await?
         } else {
             Vec::new()
@@ -328,7 +334,7 @@ impl Core {
         let answers: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
         let estimated_prompt = self.tokens.count(&context.system)
             + context.messages.iter().map(|m| self.tokens.count(m.text())).sum::<usize>();
-        let meter = Mutex::new(ReplyMeter::new(estimated_prompt, self.settings.budget.window));
+        let meter = Mutex::new(ReplyMeter::new(estimated_prompt, self.settings().budget.window));
         let streams = ports.streams.clone();
         let on_delta = |piece: &str| {
             let stats = meter.lock().expect("meter lock").on_piece();
@@ -379,7 +385,7 @@ impl Core {
                         .map(|e| ToolExchange {
                             result: capped_connector_content(
                                 &e.result,
-                                self.budget.connector_result,
+                                self.budget().connector_result,
                                 self.tokens.as_ref(),
                             ),
                             ..e
@@ -483,13 +489,13 @@ impl Core {
         if !calendar.enabled() {
             return None;
         }
-        let days = self.settings.calendar_days;
+        let days = self.settings().calendar_days;
         let events = calendar.upcoming(now, days).await;
         Some(calendar_block(
             events.as_deref(),
             days,
-            self.settings.place.zone,
-            self.budget.calendar,
+            self.settings().place.zone,
+            self.budget().calendar,
             self.tokens.as_ref(),
         ))
     }
@@ -560,7 +566,7 @@ impl Core {
     }
 
     fn session_state(&self, session_id: &SessionId) -> Result<Option<SessionState>, StoreError> {
-        if !self.settings.parts.session_state {
+        if !self.settings().parts.session_state {
             return Ok(None);
         }
         self.ports.session_states.find(session_id)
@@ -570,7 +576,7 @@ impl Core {
         let facts = &self.ports.facts;
         let preferences = facts.find_current_preferences()?;
         let backstory =
-            if self.settings.parts.backstory { facts.find_current_backstory()? } else { Vec::new() };
+            if self.settings().parts.backstory { facts.find_current_backstory()? } else { Vec::new() };
         let lexicon = match thread_id {
             Some(thread_id) => facts.find_current_terms(thread_id)?,
             None => Vec::new(),
@@ -594,8 +600,8 @@ impl Core {
         calendar: Option<&str>,
     ) -> Result<Context, Failure> {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
-        let framing = system_framing(session, &self.settings.place, self.settings.onboarding);
-        let mut time = time_line(now, &self.settings.place);
+        let framing = system_framing(session, &self.settings().place, self.settings().onboarding);
+        let mut time = time_line(now, &self.settings().place);
         if !session.is_onboarding()
             && let Some(focus) = self.todays_focus(now)?
         {
@@ -913,7 +919,7 @@ impl Core {
         }
         let others: Vec<Thread> = other_ids.iter().filter_map(|id| by_id.get(id).cloned()).collect();
         let mut summaries = HashMap::new();
-        if self.settings.parts.thread_summaries {
+        if self.settings().parts.thread_summaries {
             for id in current.iter().chain(others.iter().map(|t| &t.id)) {
                 if let Some(summary) = self.ports.summaries.find(*id)? {
                     summaries.insert(summary.thread_id, summary.text);
@@ -951,7 +957,7 @@ impl Core {
         batch: &[UserMessage],
         shown: &[Fact],
     ) -> Result<Vec<Fact>, StoreError> {
-        let settings = self.settings.recall;
+        let settings = self.settings().recall;
         let (batch_query, window_query) = recall_queries(verbatim_turns, batch, settings.window_turns);
         let read_verbatim: HashSet<MessageId> = verbatim_turns
             .iter()

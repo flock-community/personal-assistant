@@ -8,13 +8,13 @@ use pa_domain::recall::fuse;
 use super::{ConsolidationService, NotebookService, Ports, kind};
 use crate::port::inbound::{Consolidation, Erase, Notebook, SubjectErasure};
 use crate::port::outbound::{StoreError, in_transaction};
-use crate::settings::RecallSettings;
+use crate::settings::{LiveSettings, RecallSettings};
 
 pub struct EraseService {
     ports: Ports,
     consolidation: ConsolidationService,
     notebook: Arc<NotebookService>,
-    recall: RecallSettings,
+    settings: LiveSettings,
 }
 
 impl EraseService {
@@ -22,9 +22,9 @@ impl EraseService {
         ports: Ports,
         consolidation: ConsolidationService,
         notebook: Arc<NotebookService>,
-        recall: RecallSettings,
+        settings: LiveSettings,
     ) -> Self {
-        Self { ports, consolidation, notebook, recall }
+        Self { ports, consolidation, notebook, settings }
     }
 }
 
@@ -34,7 +34,7 @@ impl Erase for EraseService {
     /// Fact the store holds. The confirmation shows only what this returns, so it reaches further than Recall:
     /// superseded Facts and keyword matches of any score.
     async fn find(&self, request: &str) -> Result<Vec<Fact>, StoreError> {
-        let RecallSettings { limit, max_distance, .. } = self.recall;
+        let RecallSettings { limit, max_distance, .. } = self.settings.get().recall;
         let mut rankings = vec![self.ports.facts.search_history_by_keyword(request, limit)?];
         if !request.trim().is_empty() {
             match self.ports.model.embed_query(request).await {

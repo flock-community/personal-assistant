@@ -8,6 +8,7 @@ mod codec;
 mod encryption;
 mod facts;
 mod fts;
+mod harness;
 mod migrations;
 mod pages;
 mod relations;

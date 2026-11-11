@@ -1,3 +1,5 @@
+use std::sync::{Arc, RwLock};
+
 use pa_domain::context::{Budget, OnboardingLength, Place};
 
 /// How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), the cosine
@@ -63,5 +65,24 @@ impl Default for Settings {
             parts: ContextParts::ALL,
             calendar_days: 7,
         }
+    }
+}
+
+/// The settings the services read on each use, so a Harness Setting the user saves applies from the next turn on
+/// (ADR 0035).
+#[derive(Clone, Debug)]
+pub struct LiveSettings(Arc<RwLock<Settings>>);
+
+impl LiveSettings {
+    pub fn new(settings: Settings) -> Self {
+        Self(Arc::new(RwLock::new(settings)))
+    }
+
+    pub fn get(&self) -> Settings {
+        self.0.read().expect("settings lock").clone()
+    }
+
+    pub fn set(&self, settings: Settings) {
+        *self.0.write().expect("settings lock") = settings;
     }
 }

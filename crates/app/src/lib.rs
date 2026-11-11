@@ -15,9 +15,11 @@ use pa_adapters::outbound::notebook::NotebookDirectory;
 #[cfg(target_os = "macos")]
 use pa_adapters::outbound::persistence::Keychain;
 use pa_adapters::outbound::persistence::{KeyFile, SqliteStore};
+use pa_application::harness::Harness;
 use pa_application::port::inbound::{Consolidation, Notebook};
+use pa_application::port::outbound::HarnessStore;
 use pa_application::port::outbound::{Calendar, Connector, NotebookFolder, SystemClock};
-use pa_application::service::{Ports, Services};
+use pa_application::service::{HarnessStart, Ports, Services};
 use topcoat::router::Router;
 
 use config::{Config, Encryption, Environment};
@@ -28,10 +30,15 @@ pub struct App {
 }
 
 /// Wires every port to its adapter and builds the router: the JSON API, the reply stream and the pages.
-pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result<App> {
-    let store = open_store(config, environment)
-        .with_context(|| format!("opening the database at {}", config.database.path.display()))?;
-    let model = ModelServerGateway::new(config.model_server(environment)?, Arc::new(store.clone()))?;
+pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Result<App> {
+    let store = open_store(configured, environment)
+        .with_context(|| format!("opening the database at {}", configured.database.path.display()))?;
+    let defaults = configured.harness()?;
+    let saved = Harness::with_overrides(&defaults, &store.overrides()?);
+    let running = startable(configured, environment, &defaults, &saved);
+    let config = &configured.with_harness(&running);
+    let model =
+        Arc::new(ModelServerGateway::new(config.model_server(environment)?, Arc::new(store.clone()))?);
     let streams = Arc::new(ReplyStreamHub::default());
     let settings = config.settings()?;
     let calendar: Arc<dyn Calendar> = Arc::new(IcsCalendar::new(
@@ -69,19 +76,42 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
         approvals: Arc::new(store.clone()),
         disclosures: Arc::new(store.clone()),
         blocked: Arc::new(store.clone()),
+        harness: Arc::new(store.clone()),
         pages: Arc::new(store),
-        model: Arc::new(model),
+        model: model.clone(),
         streams: streams.clone(),
         clock: Arc::new(SystemClock),
         calendar,
         connectors,
         notebook,
     };
-    let services = Arc::new(Services::new(ports, settings, Arc::new(EstimatedTokenCounter))?);
+    let start = HarnessStart {
+        defaults,
+        saved,
+        running,
+        fixed: configured.fixed(environment),
+        secrets: configured.secrets(environment),
+    };
+    let services = Arc::new(Services::with_harness(ports, start, Arc::new(EstimatedTokenCounter))?);
+    services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
     let builder = trusted.guard(Router::builder()).app_context(Inbound::over(&services, streams));
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services })
+}
+
+/// `saved`, less a Connector the user switched on in the client that cannot start: without its credentials or program a
+/// Connector turned on in the configuration stops the start, but one switched on in the client must not (ADR 0035).
+fn startable(config: &Config, environment: &dyn Environment, defaults: &Harness, saved: &Harness) -> Harness {
+    let mut running = saved.clone();
+    if saved.connectors.gmail && !defaults.connectors.gmail {
+        let wanted = config.with_harness(saved);
+        if let Err(e) = wanted.gmail_environment(environment) {
+            tracing::warn!(error = %e, "the Gmail Connector switched on in the client stays off");
+            running.connectors.gmail = false;
+        }
+    }
+    running
 }
 
 /// Development data is plain; the user's own database is encrypted with a key kept apart from it (ADR 0030).

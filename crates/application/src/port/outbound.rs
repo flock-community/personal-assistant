@@ -495,6 +495,15 @@ pub trait DisclosureStore: Send + Sync {
 
 /// The Blocked Calls (ADR 0031), stored so the user can read them. Recording is synchronous, so an HTTP client can
 /// record from its redirect check.
+/// The user's Harness Setting overrides (ADR 0035): each value the user saved that differs from the configuration, by
+/// its key in `config.toml`, as text.
+pub trait HarnessStore: Send + Sync {
+    fn overrides(&self) -> Result<Vec<(String, String)>, StoreError>;
+
+    /// Replaces every stored override with these.
+    fn replace_overrides(&self, overrides: &[(String, String)]) -> Result<(), StoreError>;
+}
+
 pub trait BlockedCallLog: Send + Sync {
     fn record(&self, call: &BlockedCall) -> Result<(), StoreError>;
 

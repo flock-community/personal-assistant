@@ -813,6 +813,27 @@ mod transactions {
     }
 }
 
+mod harness_overrides {
+    use pa_application::port::outbound::HarnessStore;
+
+    use super::*;
+
+    #[test]
+    fn a_replace_keeps_only_the_new_overrides_across_a_reopen() {
+        let db = db();
+        let first = vec![("context.window".to_string(), "32000".to_string())];
+        db.store.replace_overrides(&first).unwrap();
+        let second = vec![
+            ("calendar.days".to_string(), "3".to_string()),
+            ("place.location".to_string(), "Utrecht".to_string()),
+        ];
+        db.store.replace_overrides(&second).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(reopened.overrides().unwrap(), second);
+    }
+}
+
 mod migrations {
     use super::*;
 
@@ -826,7 +847,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 10);
+        assert_eq!(versions, 11);
     }
 
     #[test]

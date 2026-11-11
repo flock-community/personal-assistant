@@ -1,0 +1,138 @@
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use pa_application::harness::Harness;
+use pa_application::port::inbound::{
+    HarnessSave, HarnessSettings, HarnessView, SendMessages, SendOutcome, Sessions,
+};
+use pa_application::port::outbound::HarnessStore;
+use pa_application::service::{HarnessStart, Services};
+use pa_application::settings::Settings;
+use pa_application::testing::Fakes;
+use pa_domain::model::{MessageId, UserMessage};
+use support::estimate;
+
+fn values(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+fn services(fakes: &Fakes, start: HarnessStart) -> Services {
+    Services::with_harness(fakes.ports(), start, Arc::new(estimate)).unwrap()
+}
+
+fn saved(outcome: HarnessSave) -> HarnessView {
+    match outcome {
+        HarnessSave::Saved(view) => *view,
+        HarnessSave::Invalid(invalid) => panic!("refused: {invalid}"),
+    }
+}
+
+#[tokio::test]
+async fn a_saved_place_reaches_the_next_reply_and_only_the_difference_from_the_configuration_is_stored() {
+    let fakes = Fakes::new();
+    let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
+
+    let view = saved(
+        services
+            .harness
+            .save(&values(&[("place.location", "Utrecht"), ("context.window", "16000")]))
+            .unwrap(),
+    );
+
+    assert_eq!(view.overridden, vec!["place.location"]);
+    assert_eq!(fakes.store.overrides().unwrap(), values(&[("place.location", "Utrecht")]));
+    let message = UserMessage::new(MessageId::mint(), "2026-09-24T10:00:00Z".parse().unwrap(), "hi");
+    let outcome = services
+        .sessions
+        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .await
+        .unwrap();
+    let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };
+    services.replies.idle(&session_id).await;
+    assert!(fakes.model.last_context().system.contains("Utrecht"));
+}
+
+#[test]
+fn a_budget_that_leaves_no_room_for_the_current_message_is_refused_and_nothing_is_saved() {
+    let fakes = Fakes::new();
+    let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
+
+    let outcome =
+        services.harness.save(&values(&[("place.location", "Utrecht"), ("context.window", "4000")])).unwrap();
+
+    let HarnessSave::Invalid(invalid) = outcome else { panic!("saved") };
+    assert_eq!(invalid.key, "context.window");
+    assert!(fakes.store.overrides().unwrap().is_empty());
+    assert_eq!(services.harness.view().saved.settings.place.location, "Mykonos");
+}
+
+#[test]
+fn a_value_out_of_its_range_an_unknown_key_and_a_bad_zone_are_refused_by_key() {
+    let fakes = Fakes::new();
+    let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
+    for (key, value) in [
+        ("context.recall.max_distance", "3"),
+        ("calendar.days", "-1"),
+        ("context.reply", "17000"),
+        ("server.port", "80"),
+        ("place.zone", "Mars/Olympus"),
+        ("context.parts.recalled", "yes"),
+    ] {
+        let outcome = services.harness.save(&values(&[(key, value)])).unwrap();
+        let HarnessSave::Invalid(invalid) = outcome else { panic!("{key} saved") };
+        assert_eq!(invalid.key, key);
+    }
+}
+
+#[test]
+fn a_value_that_applies_at_a_restart_is_saved_and_pending_while_the_live_ones_apply_and_thinking_is_told() {
+    let fakes = Fakes::new();
+    let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
+    let thinking = Arc::new(AtomicBool::new(false));
+    let told = thinking.clone();
+    services.harness.on_thinking_changed(Arc::new(move |on| told.store(on, Ordering::SeqCst)));
+
+    let view = saved(
+        services
+            .harness
+            .save(&values(&[
+                ("connectors.web_search.enabled", "true"),
+                ("place.zone", "Europe/Amsterdam"),
+                ("inference.enable_thinking", "true"),
+            ]))
+            .unwrap(),
+    );
+
+    assert_eq!(view.restart_pending, vec!["place.zone", "connectors.web_search.enabled"]);
+    assert!(thinking.load(Ordering::SeqCst));
+    assert!(view.saved.connectors.web_search);
+}
+
+#[test]
+fn a_reset_removes_every_override() {
+    let fakes = Fakes::new();
+    let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
+    saved(services.harness.save(&values(&[("calendar.days", "3")])).unwrap());
+
+    let view = services.harness.reset().unwrap();
+
+    assert!(view.overridden.is_empty());
+    assert!(fakes.store.overrides().unwrap().is_empty());
+    assert_eq!(view.saved.settings.calendar_days, 7);
+}
+
+#[test]
+fn stored_overrides_lie_over_the_defaults_and_one_this_version_does_not_know_is_left_out() {
+    let defaults = Harness::over(Settings::default());
+
+    let harness = Harness::with_overrides(
+        &defaults,
+        &values(&[("context.window", "32000"), ("server.host", "0.0.0.0"), ("calendar.days", "999")]),
+    );
+
+    assert_eq!(harness.settings.budget.window, 32_000);
+    assert_eq!(harness.settings.calendar_days, 7);
+    assert_eq!(harness.differing(&defaults), vec!["context.window"]);
+}

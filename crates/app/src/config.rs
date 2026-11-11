@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
+use pa_application::harness::{ConnectorSwitches, Harness};
+use pa_application::port::inbound::SecretStatus;
 use pa_application::settings::{ContextParts, RecallSettings, Settings};
 use pa_domain::context::{Budget, OnboardingLength, Place};
 use serde::Deserialize;
@@ -484,6 +486,97 @@ impl Config {
             },
             calendar_days: self.calendar.days,
         })
+    }
+}
+
+impl Config {
+    /// The Harness Settings of this configuration: the defaults the user's saved values lie over (ADR 0035).
+    pub fn harness(&self) -> anyhow::Result<Harness> {
+        Ok(Harness {
+            settings: self.settings()?,
+            enable_thinking: self.inference.enable_thinking,
+            connectors: ConnectorSwitches {
+                gmail: self.connectors.gmail.enabled,
+                web_search: self.connectors.web_search.enabled,
+            },
+        })
+    }
+
+    /// This configuration with the values of `harness` in place of its own.
+    pub fn with_harness(&self, harness: &Harness) -> Config {
+        let mut config = self.clone();
+        let s = &harness.settings;
+        let b = s.budget;
+        let c = &mut config.context;
+        (c.window, c.reply, c.framing, c.preferences, c.backstory, c.thread, c.recalled, c.session_state) =
+            (b.window, b.reply, b.framing, b.preferences, b.backstory, b.thread, b.recalled, b.session_state);
+        (c.min_turns, c.drop_block, c.part5_floor, c.chunk, c.calendar, c.connector_result) =
+            (b.min_turns, b.drop_block, b.part5_floor, b.chunk, b.calendar, b.connector_result);
+        c.recall = RecallConfig {
+            limit: s.recall.limit,
+            min_score: s.recall.min_score,
+            max_distance: s.recall.max_distance,
+            window_turns: s.recall.window_turns,
+        };
+        c.parts = PartsConfig {
+            backstory: s.parts.backstory,
+            recalled: s.parts.recalled,
+            session_state: s.parts.session_state,
+            thread_summaries: s.parts.thread_summaries,
+        };
+        config.onboarding =
+            OnboardingConfig { user_messages: s.onboarding.user_messages, minutes: s.onboarding.minutes };
+        config.place = PlaceConfig { location: s.place.location.clone(), zone: s.place.zone.name().into() };
+        config.calendar.days = s.calendar_days;
+        config.inference.enable_thinking = harness.enable_thinking;
+        config.connectors.gmail.enabled = harness.connectors.gmail;
+        config.connectors.web_search.enabled = harness.connectors.web_search;
+        config
+    }
+
+    /// The configuration the client shows and never changes (ADR 0035). The server and database sections are left
+    /// out, and so is every secret.
+    pub fn fixed(&self, environment: &dyn Environment) -> Vec<(&'static str, Option<String>)> {
+        vec![
+            ("inference.engine", Some(self.inference.engine.clone())),
+            ("inference.base_url", Some(self.inference.base_url.clone())),
+            ("inference.embedding_base_url", Some(self.inference.embedding_base_url.clone())),
+            ("inference.model", self.inference.model.clone()),
+            ("inference.embedding_model", self.inference.embedding_model.clone()),
+            ("notebook.path", self.notebook_folder(environment).map(|path| path.display().to_string())),
+            ("connectors.web_search.url", Some(self.connectors.web_search.url.clone())),
+        ]
+    }
+
+    /// Whether each secret is set, and where it comes from. Only presence is read here: no value leaves this function,
+    /// and the database key is never read for it.
+    pub fn secrets(&self, environment: &dyn Environment) -> Vec<SecretStatus> {
+        let set = |name: &str| environment.var(name).is_some();
+        let model_key = if self.inference.engine == "omlx" { "OMLX_API_KEY" } else { "LLAMA_API_KEY" };
+        let mut secrets = vec![
+            SecretStatus { name: "Model server API key", source: model_key, set: set(model_key) },
+            SecretStatus {
+                name: "Calendar address",
+                source: "CALENDAR_ICS_URL",
+                set: !self.calendar.ics_url.is_empty(),
+            },
+        ];
+        secrets.extend(GMAIL_CREDENTIALS.map(|name| SecretStatus {
+            name: match name {
+                "GMAIL_CLIENT_ID" => "Gmail client id",
+                "GMAIL_CLIENT_SECRET" => "Gmail client secret",
+                _ => "Gmail refresh token",
+            },
+            source: name,
+            set: set(name),
+        }));
+        let (source, encrypted) = match self.database.encryption {
+            Encryption::Off => ("none: database.encryption is off", false),
+            Encryption::KeyFile => ("the file PA_DB_KEY_FILE (database.key_file) names", true),
+            Encryption::Keychain => ("the macOS login Keychain", true),
+        };
+        secrets.push(SecretStatus { name: "Database key", source, set: encrypted });
+        secrets
     }
 }
 
