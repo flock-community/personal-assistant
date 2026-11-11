@@ -8,8 +8,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::api::clock_of;
 use crate::app::{
-    AGENDA_ROWS, AGENDA_TITLE, App, Body, COMMANDS, Entry, ModelPicker, Page, Picker, SIDEBAR_WIDTH, Status,
-    agenda_notice, agenda_start, ellipsize, role_color, session_list,
+    AGENDA_ROWS, AGENDA_TITLE, App, Body, COMMANDS, Entry, MailBox, ModelPicker, Page, Picker, SIDEBAR_WIDTH,
+    Status, agenda_notice, agenda_start, ellipsize, mail_row, role_color, session_list,
 };
 use crate::palette::{
     BAR, BORDER, CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, INK, MUTED, NIGHT, PAPYRUS, RULE, SURFACE,
@@ -51,6 +51,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
     if let Some(page) = &app.page {
         page_card(frame, page, body);
+    }
+    if let Some(mail) = &app.mail {
+        mail_card(frame, mail, body);
     }
     if let Some((text, _)) = &app.toast {
         toast(frame, text, body);
@@ -285,7 +288,7 @@ fn prompt(frame: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled(s.chars().skip(text.chars().count()).collect::<String>(), fg(FAINT)));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), field);
-    if app.picker.is_none() && app.model_picker.is_none() && app.page.is_none() {
+    if app.picker.is_none() && app.model_picker.is_none() && app.page.is_none() && app.mail.is_none() {
         let x = field.x + (cursor - skip) as u16;
         frame.set_cursor_position((x.min(field.right().saturating_sub(1)), field.y));
     }
@@ -347,6 +350,66 @@ fn model_picker_card(frame: &mut Frame, picker: &ModelPicker, area: Rect) {
     let block =
         Block::bordered().title(" ◈ MODELS ").border_style(fg(GOLD_DIM)).style(Style::new().bg(SURFACE));
     let top = picker.selected.saturating_sub(rect.height.saturating_sub(3) as usize);
+    frame.render_widget(Clear, rect);
+    frame.render_widget(Paragraph::new(lines).block(block).scroll((top as u16, 0)), rect);
+}
+
+fn mail_card(frame: &mut Frame, mail: &MailBox, area: Rect) {
+    if let Some(page) = &mail.open {
+        let rect = centered(area, area.width.saturating_sub(4).min(110), area.height.saturating_sub(2));
+        let block = Block::bordered()
+            .title(" ◈ MAIL ")
+            .title_bottom(Line::styled(" ↑/↓ PgUp/PgDn scroll · esc back to the list ", fg(FAINT)))
+            .border_style(fg(GOLD_DIM))
+            .style(Style::new().bg(SURFACE));
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            Paragraph::new(page.lines.clone())
+                .block(block.padding(ratatui::widgets::Padding::horizontal(1)))
+                .wrap(Wrap { trim: false })
+                .scroll((page.scroll.min(u16::MAX as usize) as u16, 0)),
+            rect,
+        );
+        return;
+    }
+    let rect = centered(area, area.width.saturating_sub(4).min(110), area.height.saturating_sub(2));
+    let title = if mail.query.is_empty() {
+        " ◈ MAIL · INBOX ".to_string()
+    } else {
+        format!(" ◈ MAIL · {} ", mail.query)
+    };
+    let mut hint = String::from(" ↑/↓ move · number ⏎ read · esc close ");
+    if mail.capped {
+        hint = format!(" 200 most recent · {}", hint.trim_start());
+    } else if mail.next.is_some() {
+        hint = format!(" more below · {}", hint.trim_start());
+    }
+    if !mail.number.is_empty() {
+        hint = format!(" go to {} ⏎ ", mail.number);
+    }
+    let block = Block::bordered()
+        .title(title)
+        .title_bottom(Line::styled(hint, fg(FAINT)))
+        .border_style(fg(GOLD_DIM))
+        .style(Style::new().bg(SURFACE));
+    let lines: Vec<Line> = if mail.items.is_empty() {
+        vec![Line::styled("(nothing found)", fg(MUTED))]
+    } else {
+        mail.items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let line =
+                    Line::styled(mail_row(i + 1, item), fg(if i == mail.selected { PAPYRUS } else { MUTED }));
+                if i == mail.selected {
+                    line.style(Style::new().bg(BORDER).add_modifier(Modifier::BOLD))
+                } else {
+                    line
+                }
+            })
+            .collect()
+    };
+    let top = mail.selected.saturating_sub(rect.height.saturating_sub(3) as usize);
     frame.render_widget(Clear, rect);
     frame.render_widget(Paragraph::new(lines).block(block).scroll((top as u16, 0)), rect);
 }
@@ -445,6 +508,40 @@ mod tests {
                 " esc  back   ^o  sessions   ^n  new session   ^b  sidebar",
             ]
         );
+    }
+
+    #[test]
+    fn the_mail_list_numbers_its_rows_marks_the_cap_and_a_mail_opens_over_it() {
+        use crate::api::{MailListing, MailMessage, MailSummary};
+        let mut app = app(100);
+        app.handle(Event::Mail(Ok(MailListing {
+            configured: true,
+            messages: vec![MailSummary {
+                id: "m1".into(),
+                from: "Anna de Vries <anna@example.com>".into(),
+                subject: "Viewing on Thursday".into(),
+                date: "Tue, 10 Nov 2026 09:12:00 +0100".into(),
+                snippet: "s".into(),
+            }],
+            next: None,
+            capped: true,
+        })));
+        let list = text(&app, 100, 20);
+        assert!(list.contains("MAIL · INBOX") && list.contains("200 most recent"), "{list}");
+        assert!(list.contains("  1  Anna de Vries") && list.contains("Viewing on Thursday"), "{list}");
+
+        app.mail.as_mut().unwrap().waiting = true;
+        app.handle(Event::MailRead(Ok(MailMessage {
+            id: "m1".into(),
+            from: "Anna <anna@example.com>".into(),
+            to: "me@example.com".into(),
+            subject: "Viewing on Thursday".into(),
+            date: "Tue, 10 Nov 2026 09:12:00 +0100".into(),
+            body: "See you at 14:00".into(),
+            truncated: false,
+        })));
+        let read = text(&app, 100, 20);
+        assert!(read.contains("See you at 14:00") && read.contains("esc back to the list"), "{read}");
     }
 
     #[test]

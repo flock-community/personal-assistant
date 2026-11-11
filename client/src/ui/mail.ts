@@ -1,0 +1,121 @@
+import type { MailLabel } from "../capture/port";
+
+export interface Sender {
+  name: string;
+  address: string;
+}
+
+/** Splits a From header such as `Anna de Vries <anna@example.com>` into the name shown and the address. */
+export function parseSender(header: string): Sender {
+  const text = header.trim();
+  const match = /^(.*?)\s*<([^<>]+)>$/.exec(text);
+  if (!match) return { name: text, address: text.includes("@") ? text : "" };
+  const name = match[1]!.replace(/^"(.*)"$/, "$1").trim();
+  const address = match[2]!.trim();
+  return { name: name === "" ? address : name, address };
+}
+
+export function initials(name: string): string {
+  const words = name
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  if (words.length === 0) return "?";
+  const first = words[0]!;
+  const second = words.length > 1 ? words[words.length - 1]! : "";
+  return (first.charAt(0) + second.charAt(0)).toUpperCase();
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * How the list shows a Date header: the time for today, the day and month this year, the full date before that. A
+ * header that does not parse is shown as it came.
+ */
+export function listDate(header: string, now: Date): string {
+  const date = new Date(header);
+  if (Number.isNaN(date.getTime())) return header;
+  if (date.toDateString() === now.toDateString()) {
+    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  }
+  const day = `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+  return date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear()}`;
+}
+
+/** The full date and time for the reading pane. */
+export function fullDate(header: string): string {
+  const date = new Date(header);
+  if (Number.isNaN(date.getTime())) return header;
+  const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}, ${time}`;
+}
+
+const FOLDER_ORDER = ["INBOX", "STARRED", "IMPORTANT", "SENT", "DRAFT", "UNREAD"];
+const FOLDER_NAMES: Record<string, string> = {
+  INBOX: "Inbox",
+  STARRED: "Starred",
+  IMPORTANT: "Important",
+  SENT: "Sent",
+  DRAFT: "Drafts",
+  UNREAD: "Unread",
+};
+
+export interface Folder {
+  /** The Gmail search the folder runs. */
+  query: string;
+  name: string;
+}
+
+/**
+ * The folders the label column shows: the few system labels a person reads from, in a fixed order, then the user's
+ * labels by name. Gmail's categories, chat, spam and trash are left out.
+ */
+export function folders(labels: MailLabel[]): Folder[] {
+  const system = FOLDER_ORDER.flatMap((id) => {
+    const label = labels.find((l) => l.kind === "system" && l.id === id);
+    return label ? [{ query: systemQuery(id), name: FOLDER_NAMES[id]! }] : [];
+  });
+  const user = labels
+    .filter((l) => l.kind === "user")
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((l) => ({ query: labelQuery(l.name), name: l.name }));
+  return [...system, ...user];
+}
+
+function systemQuery(id: string): string {
+  switch (id) {
+    case "INBOX":
+      return "in:inbox";
+    case "STARRED":
+      return "is:starred";
+    case "IMPORTANT":
+      return "is:important";
+    case "SENT":
+      return "in:sent";
+    case "DRAFT":
+      return "in:drafts";
+    default:
+      return "is:unread in:inbox";
+  }
+}
+
+/** `label:"Name"`, with the quotes inside a name removed: Gmail has no escape for them. */
+export function labelQuery(name: string): string {
+  return `label:"${name.replace(/"/g, "")}"`;
+}
+
+/** The index j and k move to, kept inside the list. -1 means nothing is selected yet. */
+export function stepSelection(current: number, length: number, delta: 1 | -1): number {
+  if (length === 0) return -1;
+  if (current < 0) return delta === 1 ? 0 : length - 1;
+  return Math.min(length - 1, Math.max(0, current + delta));
+}
+
+/** Plain text split into paragraphs on blank lines, runs of whitespace inside a line kept as they came. */
+export function paragraphs(body: string): string[] {
+  return body
+    .replace(/\r\n?/g, "\n")
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/^\n+|\n+$/g, ""))
+    .filter((p) => p.trim() !== "");
+}

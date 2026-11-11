@@ -229,6 +229,48 @@ export interface CalendarListing {
   events?: CalendarEvent[];
 }
 
+/** A Gmail label (ADR 0034); `kind` is "system" or "user". */
+export interface MailLabel {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+/** One hit of a mail search. `date` is the Date header as Gmail returned it. */
+export interface MailSummary {
+  id: string;
+  from: string;
+  subject: string;
+  date: string;
+  snippet: string;
+}
+
+/** `configured` is false when the Gmail Connector is off; the lists are then empty. */
+export interface MailListing {
+  configured: boolean;
+  messages: MailSummary[];
+  /** Asks for the page after this one; absent on the last. */
+  next?: string;
+  /** The search has more than the 200 most recent mails, which are all the tab reads. */
+  capped: boolean;
+}
+
+export interface MailLabelListing {
+  configured: boolean;
+  labels: MailLabel[];
+}
+
+export interface MailMessage {
+  id: string;
+  from: string;
+  to: string;
+  subject: string;
+  date: string;
+  body: string;
+  /** The Connector cut the body. */
+  truncated: boolean;
+}
+
 /**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
@@ -295,4 +337,9 @@ export interface Transport {
    */
   retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]>;
   getCalendar(): Promise<CalendarListing>;
+  /** The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. */
+  listMail(query: string, after?: string): Promise<MailListing>;
+  listMailLabels(): Promise<MailLabelListing>;
+  /** Resolves to undefined for a mail that is not there. */
+  getMail(id: string): Promise<MailMessage | undefined>;
 }

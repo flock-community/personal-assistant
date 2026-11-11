@@ -18,6 +18,9 @@ import type {
   AuditPage,
   MemoryShortfall,
   Calendar,
+  MailLabels,
+  MailList,
+  MailMessage,
   Message,
   ModelChoice,
   ModelHealth,
@@ -440,6 +443,94 @@ function requestApproval(store: Store, sessionId: string, answers: string[], tem
   log({ event: "approval-requested", sessionId });
 }
 
+const MAILBOX: (MailMessage & { labels: string[] })[] = [
+  {
+    id: "m1",
+    from: "Anna de Vries <anna@example.com>",
+    to: "me@example.com",
+    subject: "Viewing on Thursday at 14:00",
+    date: "Tue, 10 Nov 2026 09:12:00 +0100",
+    body: "Hi,\n\nThe agent confirmed the viewing at Kerkstraat 3 for Thursday at 14:00. Bring your ID, they ask for it at the door.\n\nShall I come along?\n\nAnna",
+    truncated: false,
+    labels: ["INBOX", "Houses"],
+  },
+  {
+    id: "m2",
+    from: "Gemeente Utrecht <noreply@utrecht.nl>",
+    to: "me@example.com",
+    subject: "Your appointment for a new passport",
+    date: "Mon, 09 Nov 2026 16:40:00 +0100",
+    body: "Dear Mr Korver,\n\nYour appointment is on 24 November at 10:15 at the Stadskantoor.\n\nKind regards,\nCivil affairs",
+    truncated: false,
+    labels: ["INBOX"],
+  },
+  {
+    id: "m3",
+    from: "Sam <sam@example.com>",
+    to: "me@example.com",
+    subject: "Re: Book club",
+    date: "Sat, 07 Nov 2026 20:05:00 +0100",
+    body: "Thursday works for me. I will bring the wine.",
+    truncated: false,
+    labels: ["INBOX", "STARRED"],
+  },
+  {
+    id: "m4",
+    from: "Newsletter <news@example.org>",
+    to: "me@example.com",
+    subject: "",
+    date: "Mon, 05 Oct 2026 07:00:00 +0200",
+    body: "This week: ".repeat(40),
+    truncated: true,
+    labels: ["INBOX"],
+  },
+];
+
+const MAIL_LABELS: MailLabels = {
+  configured: true,
+  labels: [
+    { id: "INBOX", name: "INBOX", kind: "system" },
+    { id: "STARRED", name: "STARRED", kind: "system" },
+    { id: "SENT", name: "SENT", kind: "system" },
+    { id: "CATEGORY_PROMOTIONS", name: "CATEGORY_PROMOTIONS", kind: "system" },
+    { id: "Label_1", name: "Houses", kind: "user" },
+  ],
+};
+
+/** The fake mailbox answers the folder queries the Mail tab sends and a plain-word search over subject and sender. */
+export function mailList(query: string, after?: string): MailList {
+  if (query === "many") return manyMails(after);
+  const folder = /^in:inbox$|^is:starred$|^label:"([^"]*)"$|^in:sent$/.exec(query);
+  const wanted = query === "in:inbox" ? "INBOX" : query === "is:starred" ? "STARRED" : query === "in:sent" ? "SENT" : folder?.[1];
+  const found = MAILBOX.filter((mail) =>
+    wanted ? mail.labels.includes(wanted) : `${mail.subject} ${mail.from} ${mail.body}`.toLowerCase().includes(query.toLowerCase()),
+  );
+  return {
+    configured: true,
+    next: undefined,
+    capped: false,
+    messages: found.map(({ id, from, subject, date, body }) => ({ id, from, subject, date, snippet: body.replace(/\s+/g, " ").slice(0, 90) })),
+  };
+}
+
+/** A mailbox with more than the 200 mails the tab reads, in pages of 25, to show the cap. */
+function manyMails(after?: string): MailList {
+  const start = Number(after ?? 0) || 0;
+  const messages = Array.from({ length: 25 }, (_, i) => {
+    const n = start + i + 1;
+    return { id: `big-${n}`, from: `Sender ${n} <s${n}@example.com>`, subject: `Mail number ${n}`, date: "Mon, 09 Nov 2026 16:40:00 +0100", snippet: "Filler" };
+  });
+  const end = start + 25;
+  return { configured: true, messages, next: end < 200 ? String(end) : undefined, capped: end >= 200 };
+}
+
+export function mailMessage(id: string): MailMessage | undefined {
+  const found = MAILBOX.find((mail) => mail.id === id);
+  if (!found) return undefined;
+  const { labels: _labels, ...message } = found;
+  return message;
+}
+
 /** A few events from today on, with a UTC offset like a backend whose place is on UTC. */
 export function calendar(now: Date): Calendar {
   const at = (days: number, hour: number, minute = 0) => {
@@ -704,10 +795,11 @@ export function fakeBackend(): Plugin {
         const isSessionsRoute = url === "/sessions";
         const isModelsRoute = url === "/models" || url === "/models/current" || url === "/models/health";
         const isCalendarRoute = url === "/calendar";
+        const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const relationMatch = /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !isFactsRoute && !relationMatch) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch) {
           next();
           return;
         }
@@ -789,6 +881,17 @@ export function fakeBackend(): Plugin {
         }
         if (method === "GET" && isCalendarRoute) {
           sendJson(res, 200, calendar(new Date()));
+          log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "GET" && mailMatch) {
+          const [, id, search] = mailMatch;
+          if (id === "labels") sendJson(res, 200, MAIL_LABELS);
+          else if (id) {
+            const found = mailMessage(decodeURIComponent(id));
+            if (found) sendJson(res, 200, found);
+            else sendJson(res, 404, problem("mail-not-found"));
+          } else sendJson(res, 200, mailList(new URLSearchParams(search ?? "").get("q") ?? "in:inbox", new URLSearchParams(search ?? "").get("after") ?? undefined));
           log({ method, path: url, status: 200 });
           return;
         }

@@ -140,6 +140,8 @@ fn only_the_outbound_port_calls_a_connector_which_is_how_every_call_gets_its_app
     let root = workspace();
     let allowed = [
         root.join("crates/application/src/service/outbound.rs"),
+        // The Mail tab reads for the user, not the model: no Approval or Disclosure (ADR 0034).
+        root.join("crates/application/src/service/mail.rs"),
         root.join("crates/application/src/testing.rs"),
         root.join("crates/adapters/src/outbound/connector"),
     ];
@@ -150,6 +152,18 @@ fn only_the_outbound_port_calls_a_connector_which_is_how_every_call_gets_its_app
         .map(|file| file.strip_prefix(&root).unwrap().display().to_string())
         .collect();
     assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_mail_service_calls_only_the_gmail_lookups_so_the_exemption_from_approval_cannot_cover_a_write() {
+    let source = std::fs::read_to_string(workspace().join("crates/application/src/service/mail.rs")).unwrap();
+    let tools = Regex::new(r#"lookup\(\s*"([a-z_]+)""#).unwrap();
+    let named: Vec<&str> = tools.captures_iter(&source).map(|c| c.get(1).unwrap().as_str()).collect();
+    assert!(!named.is_empty());
+    for tool in named {
+        assert!(["search_messages", "get_message", "list_labels"].contains(&tool), "{tool}");
+    }
+    assert!(!source.contains("modify_labels"));
 }
 
 #[test]

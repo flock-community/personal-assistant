@@ -169,8 +169,13 @@ async fn search(gmail: &GmailApi, arguments: &Value) -> Result<String, Failure> 
     if query.chars().count() > MAX_QUERY_CHARS {
         return Err(invalid(format!("query must be at most {MAX_QUERY_CHARS} characters")));
     }
-    let max_results = max_results_argument(arguments)?.clamp(1, MAX_RESULTS);
-    to_json(gmail.search(&query, max_results as u32).await)
+    let max_results = max_results_argument(arguments)?.clamp(1, MAX_RESULTS) as u32;
+    // The model does not know page_token: its schema does not list it, and without it the answer is the bare list.
+    match arguments.get("page_token") {
+        None | Some(Value::Null) => to_json(gmail.search(&query, max_results).await),
+        Some(Value::String(token)) => to_json(gmail.search_page(&query, max_results, Some(token)).await),
+        Some(_) => Err(invalid("page_token must be a string")),
+    }
 }
 
 async fn get_message(gmail: &GmailApi, arguments: &Value) -> Result<String, Failure> {

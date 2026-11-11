@@ -553,6 +553,45 @@ async fn the_calendar_lists_its_events_in_the_place_zone_and_says_when_it_is_not
     );
 }
 
+#[tokio::test]
+async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_and_read() {
+    let (status, off) = api().call("GET", "/mail", None).await;
+    assert_eq!(
+        (status, off),
+        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
+    );
+    let (status, off) = api().call("GET", "/mail/labels", None).await;
+    assert_eq!((status, off), (200, json!({ "configured": false, "labels": [] })));
+    assert_eq!(api().call("GET", "/mail/m1", None).await.0, 404);
+
+    let on = api_on(Fakes::new().with_gmail());
+    let (status, labels) = on.call("GET", "/mail/labels", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(labels["labels"][1], json!({ "id": "Label_1", "name": "Houses", "kind": "user" }));
+
+    let (status, list) = on.call("GET", "/mail?q=from%3Aanna", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(list["configured"], true);
+    assert_eq!(list["messages"][0]["subject"], "Viewing");
+    let calls = on.fakes.gmail.as_ref().unwrap().calls();
+    assert_eq!(calls[1].1, r#"{"max_results":25,"page_token":"","query":"from:anna"}"#);
+
+    let big = api_on(Fakes::new().with_gmail_mails(300));
+    let (_, first) = big.call("GET", "/mail?q=x", None).await;
+    assert_eq!((first["messages"].as_array().unwrap().len(), first["capped"].clone()), (25, json!(false)));
+    let next = first["next"].as_str().unwrap().to_string();
+    let (status, second) = big.call("GET", &format!("/mail?q=x&after={next}"), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(second["messages"][0]["id"], "m26");
+
+    let (status, message) = on.call("GET", "/mail/m1", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        (message["body"].clone(), message["truncated"].clone()),
+        (json!("See you at 14:00"), json!(true))
+    );
+}
+
 mod approvals {
     use pa_application::testing::StubConnector;
 
