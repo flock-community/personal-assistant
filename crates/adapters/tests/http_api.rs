@@ -751,6 +751,7 @@ async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_appl
     let (status, view) = api.call("GET", "/harness", None).await;
     assert_eq!(status, 200);
     assert_eq!(view["settings"]["context"]["window"], 16000);
+    assert_eq!(view["settings"]["context"]["vault"], 250);
     assert_eq!(view["settings"]["context"]["recall"]["maxDistance"], 0.55);
     assert_eq!(view["settings"]["context"]["parts"]["threadSummaries"], true);
     assert_eq!(view["settings"]["connectors"]["webSearch"]["enabled"], false);
@@ -780,4 +781,46 @@ async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_appl
     assert_eq!(status, 200);
     assert_eq!(reset["overridden"], json!([]));
     assert_eq!(reset["settings"]["context"]["part5Floor"], 1500);
+}
+
+#[tokio::test]
+async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
+    let fakes = Fakes::new();
+    fakes.vault.folder("/home/me/vault");
+    let api = api_on(fakes);
+
+    let (status, none) = api.call("GET", "/vault", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        none,
+        json!({ "path": null, "writableFolder": "Assistant", "source": "NONE", "available": false })
+    );
+
+    let (status, saved) = api
+        .call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "Claude/" })))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        saved,
+        json!({ "path": "/home/me/vault", "writableFolder": "Claude", "source": "SAVED", "available": true })
+    );
+    assert_eq!(api.call("GET", "/vault", None).await.1, saved);
+
+    let (status, problem) = api.call("PUT", "/vault", Some(json!({ "path": "/nowhere" }))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("vault-not-a-folder")));
+    let (status, problem) =
+        api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "../x" }))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("vault-writable-folder")));
+    assert_eq!(api.call("GET", "/vault", None).await.1, saved);
+
+    let (status, off) = api.call("PUT", "/vault", Some(json!({ "path": "" }))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        off,
+        json!({ "path": null, "writableFolder": "Assistant", "source": "SAVED", "available": false })
+    );
+
+    let (status, forgotten) = api.call("DELETE", "/vault", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(forgotten["source"], "NONE");
 }

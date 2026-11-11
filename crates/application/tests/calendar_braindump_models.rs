@@ -30,7 +30,7 @@ async fn the_reply_sees_the_calendar_block_after_the_time_line_and_neither_the_s
     assert!(current.contains(QUESTION));
     let extraction = app.fakes.model.last_extraction_prompt();
     assert!(extraction.instruction.contains(
-        "The calendar block in the conversation lists events from the user's calendar, not something the user said"
+        "The calendar block and the block of recent notes in the conversation list events from the user's calendar and notes from their vault, not something the user said"
     ));
     assert!(!extraction.instruction.split("Messages:").nth(1).unwrap_or_default().contains(TITLE));
     let stored: Vec<String> =

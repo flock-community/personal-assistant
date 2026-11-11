@@ -260,6 +260,7 @@ type ContextSettings {
   part5Floor: Integer?,
   chunk: Integer?,
   calendar: Integer?,
+  vault: Integer?,
   connectorResult: Integer?,
   recall: RecallTuning?,
   parts: ContextPartSwitches?
@@ -402,6 +403,41 @@ endpoint ListMail GET /mail ?{q: String?, after: String?} -> {
 endpoint GetMail GET /mail/{id: String} -> {
   200 -> MailMessage
   404 -> Problem
+}
+
+/* The user's Vault (ADR 0037): their own folder of notes, such as an Obsidian vault, which the assistant reads and writes new notes in, only inside writableFolder. path is the folder as given, absent when the Vault is off. source: SAVED when the user chose it here, CONFIGURATION when config.toml or PA_VAULT_PATH names it, NONE otherwise. available is true when the folder exists now. */
+enum VaultSource {
+  SAVED,
+  CONFIGURATION,
+  NONE
+}
+
+type VaultSetting {
+  path: String?,
+  writableFolder: String,
+  source: VaultSource,
+  available: Boolean
+}
+
+/* A blank path turns the Vault off, also when the configuration names one. writableFolder is relative to the Vault; absent means Assistant. */
+type VaultChoice {
+  path: String,
+  writableFolder: String?
+}
+
+endpoint GetVault GET /vault -> {
+  200 -> VaultSetting
+}
+
+/* 400 with code vault-not-a-folder when path is not an existing folder, vault-writable-folder when writableFolder is not a folder inside the Vault. */
+endpoint ChooseVault PUT VaultChoice /vault -> {
+  200 -> VaultSetting
+  400 -> Problem
+}
+
+/* Forgets the Vault chosen here, so the configured one is used again. */
+endpoint ForgetVault DELETE /vault -> {
+  200 -> VaultSetting
 }
 
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next

@@ -6,7 +6,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
     HarnessView, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, SendMessages,
-    SessionListItem, SessionView, Upcoming,
+    SessionListItem, SessionView, Upcoming, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
@@ -434,4 +434,27 @@ pub(super) fn harness_values(body: &Value) -> Result<Vec<(String, String)>, Inva
     }
     walk("", body, &mut out)?;
     Ok(out)
+}
+
+/// The Vault the user chooses (ADR 0037). A blank `path` turns the Vault off.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct VaultChoiceDto {
+    pub path: String,
+    #[serde(default)]
+    pub writable_folder: Option<String>,
+}
+
+pub(super) fn vault(view: &VaultView) -> Value {
+    let source = match view.source {
+        VaultSource::Saved => "SAVED",
+        VaultSource::Configuration => "CONFIGURATION",
+        VaultSource::None => "NONE",
+    };
+    json!({
+        "path": view.path,
+        "writableFolder": view.writable_folder,
+        "source": source,
+        "available": view.available,
+    })
 }

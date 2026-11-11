@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView, Sessions};
 use pa_application::service::{
     ApprovalService, AssistantService, ConsolidationService, EraseService, ModelService, NotebookService,
-    RelationService, ReplyService, Services, SessionService,
+    RelationService, ReplyService, Services, SessionService, VaultService,
 };
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
@@ -34,6 +34,7 @@ pub struct App {
     pub notebook: Arc<NotebookService>,
     pub models: Arc<ModelService>,
     pub backlog: Arc<pa_application::service::Backlog>,
+    pub vault: Arc<VaultService>,
     clock: std::sync::Mutex<DateTime<Utc>>,
 }
 
@@ -66,6 +67,7 @@ impl App {
             notebook: services.notebook,
             models: services.models,
             backlog: services.backlog,
+            vault: services.vault,
             clock: std::sync::Mutex::new("2026-09-20T08:00:00Z".parse().unwrap()),
         }
     }

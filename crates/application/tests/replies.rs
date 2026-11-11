@@ -652,6 +652,7 @@ async fn a_long_input_gets_one_reply_and_one_extraction_per_chunk_in_order() {
         chunk: 200,
         connector_result: 1_500,
         calendar: 0,
+        vault: 0,
     };
     let app = App::with_settings(settings);
     let paragraph = |name: &str| format!("{name} {}", "word ".repeat(120)).trim_end().to_string();

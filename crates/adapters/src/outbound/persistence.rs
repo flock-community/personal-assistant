@@ -16,6 +16,7 @@ mod relations;
 mod sessions;
 mod summaries;
 mod threads;
+mod vault;
 
 use std::cell::RefCell;
 use std::path::Path;

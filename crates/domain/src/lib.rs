@@ -11,5 +11,6 @@ pub mod extraction;
 pub mod model;
 pub mod notebook;
 pub mod recall;
+pub mod vault;
 
 mod format;
