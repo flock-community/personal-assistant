@@ -16,6 +16,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.graphics.drawable.Drawable
 import android.view.ContextThemeWrapper
 import android.widget.Chronometer
 import android.widget.EditText
@@ -44,6 +45,8 @@ class RecordActivity : Activity() {
     private lateinit var unlocked: View
     private lateinit var refused: View
     private lateinit var refusedCount: TextView
+    private lateinit var untranscribed: View
+    private lateinit var untranscribedCount: TextView
     private lateinit var address: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,6 +71,8 @@ class RecordActivity : Activity() {
         unlocked = findViewById(R.id.unlocked)
         refused = findViewById(R.id.refused)
         refusedCount = findViewById(R.id.refused_count)
+        untranscribed = findViewById(R.id.untranscribed)
+        untranscribedCount = findViewById(R.id.untranscribed_count)
         address = findViewById(R.id.address)
 
         Hud.button(primary, Hud.Button.Primary)
@@ -75,9 +80,13 @@ class RecordActivity : Activity() {
         Hud.button(findViewById(R.id.retry_refused), Hud.Button.Plain)
         Hud.button(findViewById(R.id.delete_refused), Hud.Button.Danger)
         Hud.button(findViewById(R.id.save_address), Hud.Button.Plain)
+        Hud.button(findViewById(R.id.retry_untranscribed), Hud.Button.Plain)
+        Hud.button(findViewById(R.id.delete_untranscribed), Hud.Button.Danger)
+        Hud.button(findViewById(R.id.download_pack), Hud.Button.Plain)
         Hud.input(address)
         Hud.frame(unlocked)
         showThemes()
+        showTranscription()
 
         primary.setOnClickListener { toggle() }
         discard.setOnClickListener { RecordingService.discard(this) }
@@ -91,6 +100,20 @@ class RecordActivity : Activity() {
             show()
         }
         findViewById<Button>(R.id.save_address).setOnClickListener { saveAddress() }
+        findViewById<Button>(R.id.retry_untranscribed).setOnClickListener {
+            voiceNoteQueue().retryUntranscribed()
+            Uploads.schedule(this)
+            show()
+        }
+        findViewById<Button>(R.id.delete_untranscribed).setOnClickListener {
+            voiceNoteQueue().deleteUntranscribed()
+            show()
+        }
+        findViewById<Button>(R.id.download_pack).setOnClickListener {
+            it.isEnabled = false
+            SpeechPacks.download(this, Settings.language(this)) { showTranscription() }
+            showTranscription()
+        }
         // Done on a soft keyboard, Enter on a hardware one.
         address.setOnEditorActionListener { _, action, event ->
             val entered = action == EditorInfo.IME_ACTION_DONE ||
@@ -119,6 +142,7 @@ class RecordActivity : Activity() {
     private fun toggle() {
         main.removeCallbacks(leave)
         when {
+            Recording.state is Recording.State.Transcribing -> return
             Recording.active -> RecordingService.stop(this)
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ->
                 RecordingService.start(this)
@@ -164,9 +188,11 @@ class RecordActivity : Activity() {
         val state = Recording.state
         val allowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val active = state is Recording.State.Active
+        val transcribing = state is Recording.State.Transcribing
 
         reactor.state = when {
             active -> ReactorView.State.Listening
+            transcribing -> ReactorView.State.Thinking
             !allowed || state is Recording.State.Failed -> ReactorView.State.Offline
             else -> ReactorView.State.Standby
         }
@@ -174,6 +200,7 @@ class RecordActivity : Activity() {
         status.setText(
             when {
                 active -> R.string.recording
+                transcribing -> R.string.transcribing
                 !allowed -> R.string.needs_microphone
                 state is Recording.State.Saved -> R.string.saved
                 state is Recording.State.Discarded -> R.string.discarded
@@ -183,6 +210,7 @@ class RecordActivity : Activity() {
         )
         hint.text = when {
             active -> getString(R.string.recording_hint)
+            transcribing -> getString(R.string.transcribing_hint)
             !allowed -> getString(R.string.needs_microphone_hint)
             state is Recording.State.Saved -> getString(R.string.saved_hint)
             state is Recording.State.Failed -> ""
@@ -203,6 +231,9 @@ class RecordActivity : Activity() {
                 else -> R.string.allow_microphone
             },
         )
+        // The service records again once it has transcribed: a press meanwhile would do nothing.
+        primary.isEnabled = !transcribing
+        primary.alpha = if (transcribing) 0.4f else 1f
         discard.visibility = if (active) View.VISIBLE else View.INVISIBLE
         // A recording goes on with the screen off, but while the screen shows it, it stays on.
         if (active) {
@@ -234,6 +265,9 @@ class RecordActivity : Activity() {
         val refusedNotes = queue.refused().size
         refused.visibility = if (refusedNotes > 0) View.VISIBLE else View.GONE
         refusedCount.text = resources.getQuantityString(R.plurals.refused, refusedNotes, refusedNotes)
+        val setAside = queue.untranscribed().size
+        untranscribed.visibility = if (setAside > 0) View.VISIBLE else View.GONE
+        untranscribedCount.text = resources.getQuantityString(R.plurals.untranscribed, setAside, setAside)
 
         // From the lock screen the user pressed, spoke and pressed: the phone goes back to sleep on its own.
         main.removeCallbacks(leave)
@@ -245,20 +279,81 @@ class RecordActivity : Activity() {
         val rows = findViewById<LinearLayout>(R.id.themes)
         val chosen = Settings.theme(this)
         for (theme in HudTheme.entries) {
-            val row = Button(ContextThemeWrapper(this, R.style.Hud_Option), null, 0, R.style.Hud_Option)
-            row.setText(theme.label)
-            row.isSelected = theme == chosen
-            row.setTextColor(Hud.color(this, if (row.isSelected) R.attr.hudAccentStrong else R.attr.hudMuted))
-            row.setCompoundDrawablesRelativeWithIntrinsicBounds(Hud.swatch(this, getColor(theme.swatch)), null, null, null)
-            Hud.button(row, Hud.Button.Quiet)
-            row.setOnClickListener {
-                if (theme == Settings.theme(this)) return@setOnClickListener
+            option(rows, theme.label, theme == chosen, Hud.swatch(this, getColor(theme.swatch))) {
+                if (theme == Settings.theme(this)) return@option
                 Settings.setTheme(this, theme)
                 // Made again with a saved state, so this starts and stops nothing; a recording goes on in its service.
                 recreate()
             }
-            rows.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
+    }
+
+    /** Where a voice note becomes text, and on the phone in which language, with the state of its speech pack. */
+    private fun showTranscription() {
+        val where = Settings.transcription(this)
+        val language = Settings.language(this)
+        val rows = findViewById<LinearLayout>(R.id.transcriptions)
+        rows.removeAllViews()
+        for ((choice, label) in listOf(
+            Transcription.LAPTOP to R.string.transcription_laptop,
+            Transcription.PHONE to R.string.transcription_phone,
+        )) {
+            option(rows, label, choice == where) {
+                Settings.setTranscription(this, choice)
+                // Audio that waits is now transcribed, or sent, the new way.
+                Uploads.schedule(this)
+                showTranscription()
+            }
+        }
+        findViewById<View>(R.id.on_phone).visibility = if (where == Transcription.PHONE) View.VISIBLE else View.GONE
+        if (where != Transcription.PHONE) return
+        val languages = findViewById<LinearLayout>(R.id.languages)
+        languages.removeAllViews()
+        for (choice in SpeechLanguage.entries) {
+            option(languages, choice.label, choice == language) {
+                Settings.setLanguage(this, choice)
+                showTranscription()
+            }
+        }
+        val status = findViewById<TextView>(R.id.pack_status)
+        val download = findViewById<Button>(R.id.download_pack)
+        status.setText(R.string.pack_checking)
+        status.setTextColor(Hud.color(this, R.attr.hudMuted))
+        download.visibility = View.GONE
+        SpeechPacks.check(this, language) { pack ->
+            if (isDestroyed || Settings.language(this) != language) return@check
+            status.setText(
+                when (pack) {
+                    SpeechPack.INSTALLED -> R.string.pack_installed
+                    SpeechPack.DOWNLOADING -> R.string.pack_downloading
+                    SpeechPack.AVAILABLE -> R.string.pack_available
+                    SpeechPack.UNSUPPORTED -> R.string.pack_unsupported
+                    SpeechPack.NO_RECOGNISER -> R.string.pack_no_recogniser
+                },
+            )
+            val ready = pack == SpeechPack.INSTALLED
+            status.setTextColor(
+                Hud.color(this, when {
+                    ready -> R.attr.hudMuted
+                    pack == SpeechPack.AVAILABLE || pack == SpeechPack.DOWNLOADING -> R.attr.hudPending
+                    else -> R.attr.hudDanger
+                }),
+            )
+            download.isEnabled = true
+            download.visibility = if (pack == SpeechPack.AVAILABLE) View.VISIBLE else View.GONE
+        }
+    }
+
+    /** `.hud-option`: a row of a choice, the chosen one marked. */
+    private fun option(rows: LinearLayout, label: Int, chosen: Boolean, swatch: Drawable? = null, choose: () -> Unit) {
+        val row = Button(ContextThemeWrapper(this, R.style.Hud_Option), null, 0, R.style.Hud_Option)
+        row.setText(label)
+        row.isSelected = chosen
+        row.setTextColor(Hud.color(this, if (chosen) R.attr.hudAccentStrong else R.attr.hudMuted))
+        row.setCompoundDrawablesRelativeWithIntrinsicBounds(swatch, null, null, null)
+        Hud.button(row, Hud.Button.Quiet)
+        row.setOnClickListener { choose() }
+        rows.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
     private fun saveAddress() {

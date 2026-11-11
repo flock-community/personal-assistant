@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use pa_domain::model::{ClientGroupRef, MessageId, SessionId, UserMessage};
 
 use super::SessionService;
-use crate::port::inbound::{SendMessages, SendOutcome, Sessions, VoiceNote, VoiceNoteOutcome, VoiceNotes};
+use crate::port::inbound::{
+    SendMessages, SendOutcome, Sessions, VoiceNote, VoiceNoteContent, VoiceNoteOutcome, VoiceNotes,
+};
 use crate::port::outbound::{StoreError, Transcriber, TranscriptionError};
 
 /// Receives a voice note (ADR 0034): the transcript enters as a Braindump Message, exactly as a typed one does.
@@ -44,24 +46,31 @@ impl VoiceNotes for VoiceNoteService {
         if let Some(session_id) = self.stored_in(&group, note.message_id)? {
             return Ok(VoiceNoteOutcome::Stored { session_id });
         }
-        let bytes = note.audio.len();
-        let started = std::time::Instant::now();
-        let text = match self.transcriber.transcribe(note.audio).await {
-            Ok(text) => text.trim().to_string(),
-            Err(error) => {
-                tracing::warn!(cause = %error, bytes, "voice note not transcribed");
-                return Ok(match error {
-                    TranscriptionError::Unavailable(_) => VoiceNoteOutcome::Unavailable,
-                    TranscriptionError::Failed(_) => VoiceNoteOutcome::Unreadable,
-                });
+        let text = match note.content {
+            // The phone transcribed it (ADR 0035): the laptop's transcriber is not asked.
+            VoiceNoteContent::Transcript(text) => text.trim().to_string(),
+            VoiceNoteContent::Audio(audio) => {
+                let bytes = audio.len();
+                let started = std::time::Instant::now();
+                let text = match self.transcriber.transcribe(audio).await {
+                    Ok(text) => text.trim().to_string(),
+                    Err(error) => {
+                        tracing::warn!(cause = %error, bytes, "voice note not transcribed");
+                        return Ok(match error {
+                            TranscriptionError::Unavailable(_) => VoiceNoteOutcome::Unavailable,
+                            TranscriptionError::Failed(_) => VoiceNoteOutcome::Unreadable,
+                        });
+                    }
+                };
+                tracing::debug!(
+                    bytes,
+                    took_ms = started.elapsed().as_millis() as u64,
+                    silent = text.is_empty(),
+                    "voice note transcribed"
+                );
+                text
             }
         };
-        tracing::debug!(
-            bytes,
-            took_ms = started.elapsed().as_millis() as u64,
-            silent = text.is_empty(),
-            "voice note transcribed"
-        );
         if text.is_empty() {
             return Ok(VoiceNoteOutcome::Silent);
         }

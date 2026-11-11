@@ -101,14 +101,22 @@ pub trait Sessions: Send + Sync {
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError>;
 }
 
-/// A voice note from the user's phone (ADR 0034): the audio of one Braindump, with the capture id and the capture
-/// time the device gave it.
+/// A voice note from the user's phone (ADR 0034): one Braindump, with the capture id and the capture time the device
+/// gave it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VoiceNote {
     pub message_id: MessageId,
     pub authored_at: DateTime<Utc>,
+    pub content: VoiceNoteContent,
+}
+
+/// What the phone sends of a voice note: the audio for the laptop to transcribe, or the transcript the phone made
+/// itself when the user chose transcription on the phone (ADR 0035).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VoiceNoteContent {
     /// A WAV file. Dropped when the call returns.
-    pub audio: Vec<u8>,
+    Audio(Vec<u8>),
+    Transcript(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,7 +134,8 @@ pub enum VoiceNoteOutcome {
 /// Voice notes as the phone sends them (ADR 0034).
 #[async_trait]
 pub trait VoiceNotes: Send + Sync {
-    /// Transcribes the audio and stores the transcript as a Braindump Message. A repeated `message_id` is stored
+    /// Transcribes the audio, unless the phone sent its own transcript, and stores the transcript as a Braindump
+    /// Message. A repeated `message_id` is stored
     /// once (ADR 0010).
     async fn receive(&self, note: VoiceNote) -> Result<VoiceNoteOutcome, StoreError>;
 }

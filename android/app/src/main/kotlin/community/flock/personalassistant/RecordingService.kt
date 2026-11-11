@@ -92,9 +92,20 @@ class RecordingService : Service() {
             audio.release()
         }
         val saved = if (keep) queue.commit(part) != null else false.also { part.delete() }
+        val onPhone = saved && Settings.transcription(this) == Transcription.PHONE
+        if (onPhone) {
+            mainExecutor.execute {
+                buzz(STOP_BUZZ)
+                Recording.set(Recording.State.Transcribing)
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(transcribing = true))
+            }
+            // Now, while the service is in the foreground: the recogniser may refuse an app in the background. What it
+            // cannot do now, a drain of the queue tries again.
+            transcribeWaiting(queue, PhoneTranscriber(this, Settings.language(this))::transcribe, Recording::queueChanged)
+        }
         mainExecutor.execute {
             recorder = null
-            buzz(STOP_BUZZ)
+            if (!onPhone) buzz(STOP_BUZZ)
             Recording.set(
                 when {
                     !keep -> Recording.State.Discarded
@@ -153,7 +164,7 @@ class RecordingService : Service() {
         return audio
     }
 
-    private fun notification(): Notification {
+    private fun notification(transcribing: Boolean = false): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.channel_recording), NotificationManager.IMPORTANCE_LOW),
@@ -168,12 +179,12 @@ class RecordingService : Service() {
         val stop = PendingIntent.getService(this, 1, command(this, STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle(getString(R.string.notification_recording))
+            .setContentTitle(getString(if (transcribing) R.string.notification_transcribing else R.string.notification_recording))
             .setContentIntent(open)
             .setOngoing(true)
-            .setUsesChronometer(true)
+            .setUsesChronometer(!transcribing)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(Notification.Action.Builder(null, getString(R.string.stop), stop).build())
+            .apply { if (!transcribing) addAction(Notification.Action.Builder(null, getString(R.string.stop), stop).build()) }
             .build()
     }
 

@@ -29,6 +29,9 @@ class ReactorView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         /** Recording: the scan turns, and the rings turn faster, as the web's "listening". */
         Listening(1.8f),
 
+        /** The phone transcribes: the web's "thinking", the fastest the rings turn. */
+        Thinking(4f),
+
         /** No microphone, or the recording failed: red, slow, and the core flickers, as the web's "offline". */
         Offline(0.15f),
     }
@@ -106,7 +109,7 @@ class ReactorView @JvmOverloads constructor(context: Context, attrs: AttributeSe
             arcs(canvas, 72f, floatArrayOf(58f, 12f, 22f, 12f, 74f, 12f, 34f, 12f, 58f, 66f))
         }
 
-        if (state == State.Listening) {
+        if (state == State.Listening || state == State.Thinking) {
             turned(canvas, t, 7.0) {
                 ring(canvas, color, 30, 9f)
                 arcs(canvas, 84f, floatArrayOf(34f, 326f))

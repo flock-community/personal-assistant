@@ -155,6 +155,46 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <!-- Voice notes the phone could not transcribe: amber, they wait for the user (ADR 0035). -->
+            <LinearLayout
+                android:id="@+id/untranscribed"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="20dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/untranscribed_count"
+                    style="@style/Hud.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="?attr/hudPending"
+                    android:textSize="14sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="end"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/retry_untranscribed"
+                        style="@style/Hud.Button"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/retry_untranscribed" />
+
+                    <Button
+                        android:id="@+id/delete_untranscribed"
+                        style="@style/Hud.Button.Danger"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="@string/delete_refused" />
+                </LinearLayout>
+            </LinearLayout>
+
             <TextView
                 style="@style/Hud.Label"
                 android:layout_width="wrap_content"
@@ -193,6 +233,58 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:text="@string/save" />
+            </LinearLayout>
+
+            <!-- Where a voice note becomes text (ADR 0035). Rows are made in code. -->
+            <TextView
+                style="@style/Hud.Label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/transcription_label" />
+
+            <LinearLayout
+                android:id="@+id/transcriptions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical" />
+
+            <LinearLayout
+                android:id="@+id/on_phone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Hud.Label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="@string/language_label" />
+
+                <LinearLayout
+                    android:id="@+id/languages"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:id="@+id/pack_status"
+                    style="@style/Hud.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/download_pack"
+                    style="@style/Hud.Button"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/download_pack" />
             </LinearLayout>
 
             <!-- The theme picker: one row per theme, as the web client's theme control. Rows are made in code. -->

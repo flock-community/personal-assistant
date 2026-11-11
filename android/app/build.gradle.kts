@@ -16,6 +16,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // A development build installs beside the user's own app, with storage of its own: it never sees the
+            // voice notes that wait in the real one.
+            applicationIdSuffix = ".dev"
+        }
         release {
             isMinifyEnabled = false
             // Sideloaded onto the user's own phone (ADR 0034): the debug key signs it, and no store sees it.

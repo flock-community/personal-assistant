@@ -5,7 +5,8 @@ mod dto;
 
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::port::inbound::{
-    AnswerOutcome, Rename, RetryOutcome, SendOutcome, SubjectErasure, VoiceNote, VoiceNoteOutcome,
+    AnswerOutcome, Rename, RetryOutcome, SendOutcome, SubjectErasure, VoiceNote, VoiceNoteContent,
+    VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
@@ -121,9 +122,10 @@ const VOICE_NOTE_LIMIT: usize = 64 * 1024 * 1024;
 
 /// A voice note from the phone (ADR 0034): a WAV body, with the capture id and the capture time in headers. The ack
 /// follows the transcription and the durable write of the transcript as a Braindump Message; the audio is not
-/// stored. Anything but a 200 tells the phone to keep the voice note.
+/// stored. A `text/plain` body is the transcript the phone made itself (ADR 0035), stored the same way. Anything but
+/// a 200 tells the phone to keep the voice note.
 #[route(POST "/voice-notes")]
-async fn post_voice_note(cx: &Cx, audio: Bytes) -> Result<JsonResponse> {
+async fn post_voice_note(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
     let header = |name: &str| headers(cx).get(name).and_then(|value| value.to_str().ok()).map(str::trim);
     let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string()));
     let Some(message_id) =
@@ -136,13 +138,24 @@ async fn post_voice_note(cx: &Cx, audio: Bytes) -> Result<JsonResponse> {
     else {
         return Ok(invalid("Voice-Note-Authored-At"));
     };
-    if audio.is_empty() {
+    if body.is_empty() {
         return Ok(invalid("body"));
     }
+    let transcript = header("content-type")
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/plain"));
+    let content = if transcript {
+        match String::from_utf8(body.to_vec()) {
+            Ok(text) => VoiceNoteContent::Transcript(text),
+            Err(_) => return Ok(invalid("body")),
+        }
+    } else {
+        VoiceNoteContent::Audio(body.to_vec())
+    };
     let note = VoiceNote {
         message_id: MessageId(message_id),
         authored_at: authored_at.with_timezone(&chrono::Utc),
-        audio: audio.to_vec(),
+        content,
     };
     let receipt = |session: Option<&SessionId>| {
         ok(json!({ "messageId": message_id.to_string(), "sessionId": session.map(|id| id.0.clone()) }))

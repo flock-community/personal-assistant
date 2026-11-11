@@ -694,13 +694,22 @@ mod approvals {
 
 impl Api {
     async fn voice_note(&self, id: &str, authored_at: &str, audio: Vec<u8>) -> (u16, Value) {
+        self.voice_note_as("audio/wav", id, authored_at, audio).await
+    }
+
+    /// A voice note the phone transcribed itself (ADR 0035).
+    async fn voice_note_transcript(&self, id: &str, text: &str) -> (u16, Value) {
+        self.voice_note_as("text/plain; charset=utf-8", id, NOTE_AT, text.as_bytes().to_vec()).await
+    }
+
+    async fn voice_note_as(&self, media: &str, id: &str, authored_at: &str, body: Vec<u8>) -> (u16, Value) {
         let request = topcoat::router::request::Request::builder()
             .method("POST")
             .uri("/voice-notes")
-            .header("content-type", "audio/wav")
+            .header("content-type", media)
             .header("voice-note-id", id)
             .header("voice-note-authored-at", authored_at)
-            .body(Body::from(audio))
+            .body(Body::from(body))
             .unwrap();
         let response = self.router.handle(request).await;
         let status = response.status().as_u16();
@@ -808,4 +817,38 @@ async fn a_voice_note_without_a_capture_id_a_capture_time_or_audio_is_a_bad_requ
         assert_eq!((status, problem["description"].as_str()), (400, Some(field)));
     }
     assert!(api.fakes.transcriber.as_ref().unwrap().heard().is_empty());
+}
+
+#[tokio::test]
+async fn a_transcript_the_phone_made_becomes_a_braindump_message_without_the_transcriber() {
+    // No transcriber at all: a transcript needs none.
+    let api = api();
+    let id = MessageId::mint().to_string();
+
+    let (status, first) = api.voice_note_transcript(&id, "  Koop melk. Call Anouk.\n").await;
+    let (_, again) = api.voice_note_transcript(&id, "Koop melk. Call Anouk.").await;
+
+    assert_eq!(status, 200);
+    assert_eq!(again, first);
+    let session_id = first["sessionId"].as_str().unwrap().to_string();
+    api.services.replies.idle(&SessionId(session_id.clone())).await;
+    let (_, session) = api.call("GET", &format!("/sessions/{session_id}"), None).await;
+    let messages = session["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["messageId"], id);
+    assert_eq!(messages[0]["text"], "Koop melk. Call Anouk.");
+    assert_eq!(messages[0]["braindump"], true);
+    assert_eq!(messages.iter().filter(|message| message["role"] == "USER").count(), 1);
+}
+
+#[tokio::test]
+async fn an_empty_transcript_stores_nothing_and_one_that_is_not_utf8_is_a_bad_request() {
+    let api = api();
+
+    let (status, receipt) = api.voice_note_transcript(&MessageId::mint().to_string(), " \n").await;
+    assert_eq!((status, receipt["sessionId"].clone()), (200, Value::Null));
+
+    let (status, problem) =
+        api.voice_note_as("text/plain", &MessageId::mint().to_string(), NOTE_AT, vec![0xff, 0xfe]).await;
+    assert_eq!((status, problem["description"].as_str()), (400, Some("body")));
+    assert_eq!(api.call("GET", "/sessions", None).await.1, json!([]));
 }

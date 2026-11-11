@@ -20,7 +20,8 @@ enum class Sent {
 }
 
 /**
- * Sends a voice note to the backend's `POST /voice-notes` (ADR 0034). Delivery is at-least-once: the capture id makes
+ * Sends a voice note to the backend's `POST /voice-notes` (ADR 0034): its audio, or the transcript the phone made of it
+ * (ADR 0035). Delivery is at-least-once: the capture id makes
  * a second arrival harmless (ADR 0010). Nothing of a voice note is logged.
  */
 class Uploader(private val address: String) {
@@ -39,11 +40,14 @@ class Uploader(private val address: String) {
             // answer instead of sending again a voice note the backend has stored.
             connection.readTimeout = 20 * 60_000
             connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Content-Type", "audio/wav")
+            connection.setRequestProperty(
+                "Content-Type",
+                if (note.isTranscript) "text/plain; charset=utf-8" else "audio/wav",
+            )
             connection.setRequestProperty("Voice-Note-Id", note.id.toString())
             connection.setRequestProperty("Voice-Note-Authored-At", note.authoredAt.toString())
             connection.setFixedLengthStreamingMode(note.file.length())
-            note.file.inputStream().use { audio -> connection.outputStream.use { audio.copyTo(it) } }
+            note.file.inputStream().use { body -> connection.outputStream.use { body.copyTo(it) } }
             when (connection.responseCode) {
                 200 -> Sent.ACKNOWLEDGED
                 400, 413, 422 -> Sent.REFUSED
