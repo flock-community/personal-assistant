@@ -44,9 +44,21 @@ import { Markdown } from "./Markdown";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
-import { loadLastSession, saveLastSession, sessionLabel, sessionList } from "./sessions";
+import { loadLastSession, saveLastSession, sessionLabel, sessionList, type SessionListItem } from "./sessions";
 import { Telemetry } from "./Telemetry";
-import { loadTheme, saveTheme, type Theme } from "./theme";
+import { loadTheme, saveTheme, THEME_LABELS, THEMES, type Theme } from "./theme";
+import { CommandPalette } from "./CommandPalette";
+import {
+  jumpTarget,
+  keysLabel,
+  sessionJump,
+  SHORTCUT_EVENT,
+  ShortcutHints,
+  useModifierHints,
+  type Command,
+  type MenuCommand,
+  type SessionJump,
+} from "./shortcuts";
 import { FailedReply } from "./FailedReply";
 import { modelProblem } from "./models";
 import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
@@ -104,6 +116,8 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const shortcutHints = useModifierHints();
   const isLg = useMediaQuery("(min-width: 1024px)");
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string | undefined>(undefined);
@@ -981,35 +995,120 @@ export function App() {
   });
 
   const sessionsPanel = (className: string) => (
-    <SessionsPanel
-      sessions={sessionList(sessions, sessionIdRef.current)}
-      onShowSession={onShowSession}
-      onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
-      onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
-      persistence={persistence}
-      pendingCount={pendingCount}
-      models={models}
-      onListModels={listModels}
-      onSwitchModel={switchModel}
-      onRenameAssistant={renameAssistant}
-      onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
-      onToggleMail={onToggleMail}
-      mailOpen={mail}
-      onToggleCalendar={onToggleCalendar}
-      calendarOpen={calendarOpen}
-      onToggleNotebook={() => void onToggleNotebook()}
-      notebookOpen={notebook !== undefined}
-      onToggleAudit={() => void onToggleAudit()}
-      auditOpen={audit !== undefined}
-      onTogglePrivacy={() => void onTogglePrivacy()}
-      privacyOpen={privacy !== undefined}
-      onToggleErase={onToggleErase}
-      eraseOpen={erase !== undefined}
-      viewError={viewError}
-      onStartOnboarding={() => void startSession(true)}
-      className={className}
-    />
+    <ShortcutHints.Provider value={shortcutHints}>
+      <SessionsPanel
+        sessions={sessionList(sessions, sessionIdRef.current)}
+        onShowSession={onShowSession}
+        onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
+        onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
+        persistence={persistence}
+        pendingCount={pendingCount}
+        models={models}
+        onListModels={listModels}
+        onSwitchModel={switchModel}
+        onRenameAssistant={renameAssistant}
+        onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
+        onToggleMail={onToggleMail}
+        mailOpen={mail}
+        onToggleCalendar={onToggleCalendar}
+        calendarOpen={calendarOpen}
+        onToggleNotebook={() => void onToggleNotebook()}
+        notebookOpen={notebook !== undefined}
+        onToggleAudit={() => void onToggleAudit()}
+        auditOpen={audit !== undefined}
+        onTogglePrivacy={() => void onTogglePrivacy()}
+        privacyOpen={privacy !== undefined}
+        onToggleErase={onToggleErase}
+        eraseOpen={erase !== undefined}
+        viewError={viewError}
+        onStartOnboarding={() => void startSession(true)}
+        className={className}
+      />
+    </ShortcutHints.Provider>
   );
+
+  function showListedSession({ sessionId, current }: SessionListItem) {
+    if (current || !sessionId) onShowSession();
+    else if (pendingCount === 0) void selectSession(sessionId);
+  }
+
+  function jumpToSession(jump: SessionJump) {
+    const list = sessionList(sessions, sessionIdRef.current);
+    const target = jumpTarget(jump, list.findIndex((item) => item.current), list.length);
+    if (target !== undefined) showListedSession(list[target]!);
+  }
+
+  function onMenuCommand(command: MenuCommand) {
+    if (command === "palette") {
+      setPaletteOpen((open) => !open);
+      return;
+    }
+    setPaletteOpen(false);
+    if (command === "new-chat" && pendingCount === 0) void startSession(false);
+    else if (command === "mail") onToggleMail();
+    else if (command === "calendar") onToggleCalendar();
+    else if (command === "notebook") void onToggleNotebook();
+    else if (command === "settings") void onToggleSettings();
+  }
+
+  // Assigned each render, so the listeners below, added once, see the current Session list and pending count.
+  const shortcuts = useRef({ onMenuCommand, jumpToSession });
+  shortcuts.current = { onMenuCommand, jumpToSession };
+  useEffect(() => {
+    const onCommand = (event: Event) => shortcuts.current.onMenuCommand((event as CustomEvent<MenuCommand>).detail);
+    const onKey = (event: KeyboardEvent) => {
+      const jump = sessionJump(event);
+      if (jump === undefined) return;
+      event.preventDefault();
+      setPaletteOpen(false);
+      shortcuts.current.jumpToSession(jump);
+    };
+    window.addEventListener(SHORTCUT_EVENT, onCommand);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener(SHORTCUT_EVENT, onCommand);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  /** What the ⌘K palette lists: the recent Sessions, then the actions of the Sessions panel. */
+  function paletteCommands(): Command[] {
+    const listed = sessionList(sessions, sessionIdRef.current).slice(0, 12);
+    return [
+      ...listed.map((item, index) => ({
+        id: `session-${item.sessionId ?? "new"}`,
+        group: "Sessions",
+        label: item.label,
+        shortcut: index < 9 ? keysLabel(String(index + 1)) : undefined,
+        disabled: !item.current && pendingCount > 0,
+        run: () => showListedSession(item),
+      })),
+      { id: "new-session", group: "Chat", label: "New session", shortcut: keysLabel("N"), disabled: pendingCount > 0, run: () => void startSession(false) },
+      { id: "close-session", group: "Chat", label: "Close session", disabled: !sessionIdRef.current || pendingCount > 0, run: () => void onCloseSession() },
+      { id: "onboarding", group: "Chat", label: "Start onboarding", run: () => void startSession(true) },
+      { id: "mail", group: "Views", label: "Mail", shortcut: keysLabel("M", true), run: onToggleMail },
+      { id: "calendar", group: "Views", label: "Calendar", shortcut: keysLabel("C", true), run: onToggleCalendar },
+      { id: "notebook", group: "Views", label: "Notebook", shortcut: keysLabel("N", true), run: () => void onToggleNotebook() },
+      { id: "audit", group: "Views", label: "Audit", run: () => void onToggleAudit() },
+      { id: "privacy", group: "Views", label: "Privacy Status", run: () => void onTogglePrivacy() },
+      { id: "erase", group: "Views", label: "Erase", run: onToggleErase },
+      { id: "settings", group: "Views", label: "Settings", shortcut: keysLabel(","), run: () => void onToggleSettings() },
+      ...THEMES.map((name) => ({
+        id: `theme-${name}`,
+        group: "Appearance & model",
+        label: `Theme: ${THEME_LABELS[name]}`,
+        disabled: name === theme,
+        run: () => setTheme(name),
+      })),
+      ...(models?.available ?? []).map((name) => ({
+        id: `model-${name}`,
+        group: "Appearance & model",
+        label: `Model: ${name}`,
+        disabled: name === models?.current,
+        run: () => void switchModel(name).catch((error: unknown) => setViewError(modelProblem(error))),
+      })),
+    ];
+  }
 
   function closeDrawers() {
     setSessionsOpen(false);
@@ -1212,6 +1311,7 @@ export function App() {
           {sessionsOpen && sessionsPanel("drawer drawer-left flex md:hidden")}
           {telemetryOpen && telemetry("drawer drawer-right flex lg:hidden")}
         </div>
+        {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
         <BootSequence />
       </div>
     </AssistantName.Provider>
