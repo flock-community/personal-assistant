@@ -165,3 +165,108 @@ async fn the_users_own_database_is_encrypted_with_a_key_file_and_development_dat
     config.database.key_file = String::new();
     assert!(format!("{:#}", pa_app::compose(&config, &NoVars).err().unwrap()).contains("key_file"));
 }
+
+struct Secrets;
+
+const SECRET_VALUES: [(&str, &str); 6] = [
+    ("LLAMA_API_KEY", "llama-key-5f1e9a"),
+    ("CALENDAR_ICS_URL", "https://calendar.example/private-c0ffee/basic.ics"),
+    ("GMAIL_CLIENT_ID", "gmail-id-77aa31"),
+    ("GMAIL_CLIENT_SECRET", "gmail-secret-90bd12"),
+    ("GMAIL_REFRESH_TOKEN", "gmail-refresh-4e8c55"),
+    ("PA_DB_KEY_FILE", ""),
+];
+
+impl Environment for Secrets {
+    fn var(&self, name: &str) -> Option<String> {
+        SECRET_VALUES.iter().find(|(n, v)| *n == name && !v.is_empty()).map(|(_, v)| v.to_string())
+    }
+}
+
+#[tokio::test]
+async fn the_settings_say_whether_each_secret_is_set_and_hold_no_secret_value() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::load(&Secrets).unwrap();
+    config.database.path = dir.path().join("own.db");
+    config.database.encryption = Encryption::KeyFile;
+    config.database.key_file = dir.path().join("database.key").to_string_lossy().to_string();
+    config.notebook.path = String::new();
+    let app = pa_app::compose(&config, &Secrets).unwrap();
+
+    let view = call(&app.router, "GET", "/harness", None).await;
+
+    let text = view.to_string();
+    let key = std::fs::read(dir.path().join("database.key")).unwrap();
+    for (_, value) in SECRET_VALUES.iter().filter(|(_, v)| !v.is_empty()) {
+        assert!(!text.contains(value), "the settings hold a secret value");
+        assert!(!text.contains(&value[value.len() - 4..]), "the settings hold part of a secret value");
+    }
+    assert!(!text.contains(&String::from_utf8_lossy(&key).trim().to_string()));
+    let secrets = view["secrets"].as_array().unwrap();
+    let set: Vec<(&str, bool)> =
+        secrets.iter().map(|s| (s["source"].as_str().unwrap(), s["set"].as_bool().unwrap())).collect();
+    assert!(set.contains(&("LLAMA_API_KEY", true)));
+    assert!(set.contains(&("CALENDAR_ICS_URL", true)));
+    assert!(set.contains(&("GMAIL_REFRESH_TOKEN", true)));
+    assert_eq!(secrets.last().unwrap()["name"], "Database key");
+    assert_eq!(secrets.last().unwrap()["set"], true);
+    assert!(
+        secrets.iter().all(|s| s
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|k| ["name", "source", "set"].contains(&k.as_str())))
+    );
+    assert!(
+        view["fixed"].as_array().unwrap().iter().all(|f| !f["key"].as_str().unwrap().starts_with("server."))
+    );
+
+    let refused = call(&app.router, "PUT", "/harness", Some(json!({ "inference": { "apiKey": "x" } }))).await;
+    assert_eq!(refused["code"], "invalid-setting");
+}
+
+#[tokio::test]
+async fn a_saved_setting_survives_a_restart_and_one_that_applies_at_a_restart_takes_effect_then() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("dev.db");
+    config.notebook.path = String::new();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+
+    let saved = call(
+        &app.router,
+        "PUT",
+        "/harness",
+        Some(json!({ "context": { "window": 24000 }, "place": { "zone": "Europe/Amsterdam" } })),
+    )
+    .await;
+    assert_eq!(saved["settings"]["context"]["window"], 24000);
+    assert_eq!(saved["restartPending"], json!(["place.zone"]));
+    drop(app);
+
+    let restarted = pa_app::compose(&config, &NoVars).unwrap();
+    let view = call(&restarted.router, "GET", "/harness", None).await;
+    assert_eq!(view["settings"]["context"]["window"], 24000);
+    assert_eq!(view["settings"]["place"]["zone"], "Europe/Amsterdam");
+    assert_eq!(view["defaults"]["place"]["zone"], "Europe/Athens");
+    assert_eq!(view["restartPending"], json!([]));
+    assert_eq!(view["overridden"], json!(["place.zone", "context.window"]));
+}
+
+#[tokio::test]
+async fn a_gmail_connector_switched_on_in_the_client_without_credentials_does_not_stop_the_start() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("dev.db");
+    config.notebook.path = String::new();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    call(&app.router, "PUT", "/harness", Some(json!({ "connectors": { "gmail": { "enabled": true } } })))
+        .await;
+    drop(app);
+
+    let restarted = pa_app::compose(&config, &NoVars).unwrap();
+
+    let view = call(&restarted.router, "GET", "/harness", None).await;
+    assert_eq!(view["settings"]["connectors"]["gmail"]["enabled"], true);
+    assert_eq!(view["restartPending"], json!(["connectors.gmail.enabled"]));
+}

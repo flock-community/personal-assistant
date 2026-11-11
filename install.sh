@@ -200,7 +200,7 @@ finish() {
 
 run_wizard() {
 
-TOTAL_STAGES=10
+TOTAL_STAGES=11
 
 # Piped from curl, stdin is the script itself; prompts must read the terminal.
 if [[ ! -t 0 ]]; then
@@ -444,6 +444,33 @@ fi
 pause
 
 # ── 6 ─────────────────────────────────────────────────────────────────────
+stage "Your own notes (optional)"
+say "The assistant can read a folder of your own notes, such as your Obsidian vault, and sees the notes you"
+say "changed last, so it knows what is going on in your life (ADR 0037). The notes stay on this machine."
+say "It writes new notes only in a folder of its own inside the vault, and asks you before each one."
+say "Type 'off' to skip. The settings in the client can change this later."
+current_vault=$(toml_get vault path)
+ask_default VAULT "Vault folder:" "${current_vault:-off}"
+if [[ "$VAULT" == off ]]; then
+  set_toml vault path '""'
+  note "No vault. Re-run this wizard or use the client's settings to add one later."
+elif [[ ! -d "$(expand_path "$VAULT")" ]]; then
+  warn "$VAULT is not a folder on this machine; no vault for now."
+  SKIPPED+=("your notes: $VAULT is not a folder; re-run this wizard or use the client's settings")
+else
+  current_writable=$(toml_get vault writable_folder)
+  ask_default VAULT_WRITABLE "Folder inside it the assistant writes in:" "${current_writable:-Assistant}"
+  while [[ "$VAULT_WRITABLE" == /* || "$VAULT_WRITABLE" == *..* || "$VAULT_WRITABLE" == .* ]]; do
+    warn "Name a folder inside the vault, such as Assistant."
+    ask_default VAULT_WRITABLE "Folder inside it the assistant writes in:" "Assistant"
+  done
+  set_toml vault path "$(toml_str "$VAULT")"
+  set_toml vault writable_folder "$(toml_str "$VAULT_WRITABLE")"
+  say "✓ config.toml: [vault] path = $VAULT, writable_folder = $VAULT_WRITABLE"
+fi
+pause
+
+# ── 7 ─────────────────────────────────────────────────────────────────────
 stage "Where you are"
 say "The assistant grounds its replies in your place and time zone."
 current_loc=$(toml_get place location)
@@ -459,7 +486,7 @@ set_toml inference engine "$(toml_str "$ENGINE")"
 say "✓ config.toml: [place] $PLACE, $ZONE"
 pause
 
-# ── 7 ─────────────────────────────────────────────────────────────────────
+# ── 8 ─────────────────────────────────────────────────────────────────────
 stage "Calendar (optional)"
 say "With a calendar's secret iCal address, the assistant sees the coming days (ADR 0023)."
 if confirm "Connect a calendar?"; then
@@ -474,7 +501,7 @@ else
   sleep 1
 fi
 
-# ── 8 ─────────────────────────────────────────────────────────────────────
+# ── 9 ─────────────────────────────────────────────────────────────────────
 stage "Gmail Connector (optional)"
 say "The assistant can read and label your mail through its Gmail Connector (ADR 0021, 0022)."
 say "It needs your own Google Cloud OAuth client; nothing leaves this machine except calls to Gmail."
@@ -506,7 +533,7 @@ else
   sleep 1
 fi
 
-# ── 9 ─────────────────────────────────────────────────────────────────────
+# ── 10 ────────────────────────────────────────────────────────────────────
 stage "Clients"
 say "Your own assistant ('make assistant') is a release build on :8080 with its data in"
 say "$HOME/.local/share/personal-assistant/, apart from the dev backend on :8090 the repo uses for development."
@@ -535,7 +562,7 @@ fi
 note "On your phone: 'tailscale serve' puts the client on your tailnet; see the README's phone section."
 pause
 
-# ── 10 ────────────────────────────────────────────────────────────────────
+# ── 11 ────────────────────────────────────────────────────────────────────
 stage "Desktop app"
 APP_NAME="Personal Assistant.app"
 APP_BUILT="desktop/src-tauri/target/release/bundle/macos/$APP_NAME"

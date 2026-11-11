@@ -1,11 +1,11 @@
-//! The SQLite stores of Approvals, Disclosures, Blocked Calls, Connector exchanges, Notebook pages and the Braindump flag, against
-//! a real database file.
+//! The SQLite stores of Approvals, Disclosures, Blocked Calls, Connector exchanges, Notebook pages, the Braindump flag
+//! and the saved Vault, against a real database file.
 
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     ApprovalStore, BlockedCallLog, DisclosureStore, FactStore, PageSources, PendingEdit, SessionRepository,
-    WrittenPage,
+    VaultSettingStore, WrittenPage,
 };
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
@@ -16,6 +16,7 @@ use pa_domain::model::{
     ApprovalId, AssistantMessage, DisclosureId, Fact, FactId, Message, MessageId, Provenance, Session,
     SessionId, Subject, UserMessage,
 };
+use pa_domain::vault::VaultChoice;
 use tempfile::TempDir;
 
 fn at(text: &str) -> DateTime<Utc> {
@@ -317,4 +318,21 @@ fn blocked_calls_are_kept_across_a_reopen_newest_first_until_the_user_erases_the
 
     assert_eq!(reopened.erase_all().unwrap(), 2);
     assert!(BlockedCallLog::all(&db.store).unwrap().is_empty());
+}
+
+#[test]
+fn the_saved_vault_is_one_choice_that_survives_a_reopen_is_replaced_by_the_next_and_can_be_forgotten() {
+    let db = db();
+    assert_eq!(db.store.saved_vault().unwrap(), None);
+
+    db.store.save_vault(&VaultChoice::new("~/vaults/me", None)).unwrap();
+    db.store.save_vault(&VaultChoice::new("~/Notes", Some("Claude"))).unwrap();
+
+    let reopened = SqliteStore::open(&db.path).unwrap();
+    let saved = VaultChoice { path: "~/Notes".into(), writable_folder: "Claude".into() };
+    assert_eq!(reopened.saved_vault().unwrap(), Some(saved));
+    reopened.save_vault(&VaultChoice::new("", None)).unwrap();
+    assert!(reopened.saved_vault().unwrap().unwrap().is_off());
+    reopened.forget_vault().unwrap();
+    assert_eq!(SqliteStore::open(&db.path).unwrap().saved_vault().unwrap(), None);
 }

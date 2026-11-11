@@ -492,6 +492,18 @@ mod relations {
     }
 }
 
+#[tokio::test]
+async fn the_assistant_goes_by_the_configured_name_until_renamed_and_a_blank_name_is_refused() {
+    let api = api();
+    assert_eq!(api.call("GET", "/assistant", None).await, (200, json!({ "name": "Milo" })));
+
+    let (status, problem) = api.call("PUT", "/assistant/name", Some(json!({ "name": " " }))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+    let renamed = api.call("PUT", "/assistant/name", Some(json!({ "name": " Sam " }))).await;
+    assert_eq!(renamed, (200, json!({ "name": "Sam" })));
+    assert_eq!(api.call("GET", "/assistant", None).await, (200, json!({ "name": "Sam" })));
+}
+
 mod models {
     use pa_application::port::outbound::ServedModels;
 
@@ -751,4 +763,86 @@ mod approvals {
         assert_eq!((status, erased), (200, json!({ "erased": 1 })));
         assert_eq!(api.call("GET", "/blocked-calls", None).await.1, json!([]));
     }
+}
+
+#[tokio::test]
+async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_applies_or_names_the_refused_key()
+{
+    let api = api();
+
+    let (status, view) = api.call("GET", "/harness", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(view["settings"]["context"]["window"], 16000);
+    assert_eq!(view["settings"]["context"]["vault"], 250);
+    assert_eq!(view["settings"]["context"]["recall"]["maxDistance"], 0.55);
+    assert_eq!(view["settings"]["context"]["parts"]["threadSummaries"], true);
+    assert_eq!(view["settings"]["connectors"]["webSearch"]["enabled"], false);
+    assert_eq!(
+        view["atRestart"],
+        json!(["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"])
+    );
+
+    let (status, saved) = api
+        .call(
+            "PUT",
+            "/harness",
+            Some(json!({ "context": { "part5Floor": 2000, "parts": { "backstory": false } } })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["settings"]["context"]["part5Floor"], 2000);
+    assert_eq!(saved["overridden"], json!(["context.part5_floor", "context.parts.backstory"]));
+
+    let (status, problem) =
+        api.call("PUT", "/harness", Some(json!({ "context": { "recall": { "maxDistance": 5 } } }))).await;
+    assert_eq!(status, 400);
+    assert_eq!(problem["code"], "invalid-setting");
+    assert!(problem["description"].as_str().unwrap().starts_with("context.recall.max_distance:"));
+
+    let (status, reset) = api.call("DELETE", "/harness", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(reset["overridden"], json!([]));
+    assert_eq!(reset["settings"]["context"]["part5Floor"], 1500);
+}
+
+#[tokio::test]
+async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
+    let fakes = Fakes::new();
+    fakes.vault.folder("/home/me/vault");
+    let api = api_on(fakes);
+
+    let (status, none) = api.call("GET", "/vault", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        none,
+        json!({ "path": null, "writableFolder": "Assistant", "source": "NONE", "available": false })
+    );
+
+    let (status, saved) = api
+        .call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "Claude/" })))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        saved,
+        json!({ "path": "/home/me/vault", "writableFolder": "Claude", "source": "SAVED", "available": true })
+    );
+    assert_eq!(api.call("GET", "/vault", None).await.1, saved);
+
+    let (status, problem) = api.call("PUT", "/vault", Some(json!({ "path": "/nowhere" }))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("vault-not-a-folder")));
+    let (status, problem) =
+        api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "../x" }))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("vault-writable-folder")));
+    assert_eq!(api.call("GET", "/vault", None).await.1, saved);
+
+    let (status, off) = api.call("PUT", "/vault", Some(json!({ "path": "" }))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        off,
+        json!({ "path": null, "writableFolder": "Assistant", "source": "SAVED", "available": false })
+    );
+
+    let (status, forgotten) = api.call("DELETE", "/vault", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(forgotten["source"], "NONE");
 }

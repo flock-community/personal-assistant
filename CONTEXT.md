@@ -58,6 +58,10 @@ _Avoid_: Citations, references, backlinks
 A change the user made to a Notebook page in the Notebook folder. The assistant reads it back as a Message from the user, framed as page text, so what it states enters Recall through Extraction; the next version of the page keeps it.
 _Avoid_: Sync, import, write-back
 
+**Vault**:
+The user's own folder of notes, such as an Obsidian vault, which the assistant reads for context and, on the user's Approval, adds new notes to, only in a folder of its own inside it. The notes stay on this machine, so a read needs no Approval and leaves no Disclosure; the notes the user changed last lead every turn. The model reaches it through tools offered like a Connector's, though no outside service is involved. It is not the Notebook: the user writes the Vault, the model writes the Notebook, and the Notebook folder is never read as part of the Vault. It is not Recall: a note becomes no Fact. The user chooses it on the settings page, next to the Harness Settings but not one of them: it is a path, checked against the file system when saved.
+_Avoid_: Second brain, knowledge base, notes folder, personal vault
+
 **Statement**:
 A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written when the Fact is extracted, rewritten only by Correct, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term. It says one thing, in the first person for what the user says about themself ("I bike to work"), and names anyone else ("Anouk lives in Lisbon").
 _Avoid_: Summary, paraphrase, rendering, description
@@ -233,6 +237,10 @@ _Avoid_: Local store, cache, offline history
 **Privacy Status**:
 The runtime counterpart of the threat model: what the system reports about its own current state, rather than what it asserts in prose.
 _Avoid_: Security settings, privacy dashboard
+
+**Harness Setting**:
+A value of the backend's configuration that the user changes in the client's settings page: a Context Assembly budget, a Recall setting, a context part, the place, the Onboarding length, the calendar's days ahead, thinking, or whether a Connector starts. It is stored as an override of `config.toml` and applies from the next turn or at the next start. It is never a secret, an address or a path. It is about how the assistant runs, where a Preference is a Fact about how the user wants to be treated.
+_Avoid_: Preference, option, config
 
 **Diagnostic Session**:
 A time-boxed, user-initiated, visible window in which content-bearing traces may be recorded. The traces are Personal Data and are subject to Erase.

@@ -23,13 +23,15 @@ use pa_domain::model::{
     ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
+use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
 use crate::port::outbound::{
-    ApprovalStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError, DisclosureStore, FactStore,
-    ListedSession, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
-    PendingExtraction, RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, ServedModels,
-    SessionRepository, SessionStateStore, StoreError, StreamedReply, ThreadStore, ThreadSummaryStore,
-    Transactions, WrittenPage,
+    ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError,
+    DisclosureStore, FactStore, HarnessStore, ListedSession, ModelError, ModelGateway, ModelSizes,
+    ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, RelationRename, RelationStore,
+    ReplyFailure, ReplyStats, ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError,
+    StreamedReply, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder,
+    VaultSettingStore, VaultText, WrittenPage,
 };
 use crate::service::Ports;
 
@@ -37,6 +39,7 @@ pub use logs::Logs;
 
 #[derive(Default)]
 struct State {
+    harness: Vec<(String, String)>,
     facts: Vec<Fact>,
     sessions: Vec<Session>,
     pending_extractions: Vec<(MessageId, usize)>,
@@ -52,6 +55,8 @@ struct State {
     disclosures: Vec<Disclosure>,
     blocked: Vec<BlockedCall>,
     pages: Vec<WrittenPage>,
+    assistant_name: Option<String>,
+    vault: Option<VaultChoice>,
 }
 
 /// Every store port over one in-memory state. Transactions run their work without isolation or rollback.
@@ -835,6 +840,17 @@ impl DisclosureStore for InMemoryStore {
     }
 }
 
+impl HarnessStore for InMemoryStore {
+    fn overrides(&self) -> Result<Vec<(String, String)>, StoreError> {
+        Ok(self.with(|s| s.harness.clone()))
+    }
+
+    fn replace_overrides(&self, overrides: &[(String, String)]) -> Result<(), StoreError> {
+        self.with(|s| s.harness = overrides.to_vec());
+        Ok(())
+    }
+}
+
 impl BlockedCallLog for InMemoryStore {
     fn record(&self, call: &BlockedCall) -> Result<(), StoreError> {
         self.with(|s| s.blocked.push(call.clone()));
@@ -847,6 +863,17 @@ impl BlockedCallLog for InMemoryStore {
 
     fn erase_all(&self) -> Result<usize, StoreError> {
         Ok(self.with(|s| std::mem::take(&mut s.blocked).len()))
+    }
+}
+
+impl AssistantNameStore for InMemoryStore {
+    fn assistant_name(&self) -> Result<Option<String>, StoreError> {
+        Ok(self.with(|s| s.assistant_name.clone()))
+    }
+
+    fn set_assistant_name(&self, name: &str) -> Result<(), StoreError> {
+        self.with(|s| s.assistant_name = Some(name.into()));
+        Ok(())
     }
 }
 
@@ -892,6 +919,133 @@ impl PageSources for InMemoryStore {
             }
             released
         }))
+    }
+}
+
+impl VaultSettingStore for InMemoryStore {
+    fn saved_vault(&self) -> Result<Option<VaultChoice>, StoreError> {
+        Ok(self.with(|s| s.vault.clone()))
+    }
+
+    fn save_vault(&self, choice: &VaultChoice) -> Result<(), StoreError> {
+        self.with(|s| s.vault = Some(choice.clone()));
+        Ok(())
+    }
+
+    fn forget_vault(&self) -> Result<(), StoreError> {
+        self.with(|s| s.vault = None);
+        Ok(())
+    }
+}
+
+/// A Vault in memory: the folders that exist, and notes by their path relative to the Vault with when they changed.
+/// Path checks are the domain's; what a link resolves to is the adapter's, and tested there.
+#[derive(Default)]
+pub struct InMemoryVault {
+    folders: Mutex<HashSet<String>>,
+    notes: Mutex<std::collections::BTreeMap<String, (String, DateTime<Utc>)>>,
+}
+
+impl InMemoryVault {
+    /// Makes `path` an existing folder, as the user's vault.
+    pub fn folder(&self, path: &str) {
+        self.folders.lock().unwrap().insert(path.into());
+    }
+
+    pub fn remove_folder(&self, path: &str) {
+        self.folders.lock().unwrap().remove(path);
+    }
+
+    pub fn put(&self, path: &str, content: &str, modified: &str) {
+        let at = modified.parse().expect("valid instant");
+        self.notes.lock().unwrap().insert(path.into(), (content.into(), at));
+    }
+
+    pub fn get(&self, path: &str) -> Option<String> {
+        self.notes.lock().unwrap().get(path).map(|(content, _)| content.clone())
+    }
+
+    fn summaries(&self) -> Vec<VaultNote> {
+        let mut notes: Vec<VaultNote> = self
+            .notes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, (content, at))| VaultNote {
+                path: path.clone(),
+                modified: *at,
+                excerpt: content.lines().next().unwrap_or_default().into(),
+            })
+            .collect();
+        notes.sort_by_key(|note| std::cmp::Reverse(note.modified));
+        notes
+    }
+}
+
+fn refused(e: pa_domain::vault::VaultPathError) -> VaultError {
+    VaultError(e.told().into())
+}
+
+impl VaultFolder for InMemoryVault {
+    fn resolve(&self, path: &str) -> Result<std::path::PathBuf, VaultError> {
+        if self.folders.lock().unwrap().contains(path) {
+            Ok(path.into())
+        } else {
+            Err(VaultError("The folder does not exist.".into()))
+        }
+    }
+
+    fn list(&self, _: &Vault, folder: &str) -> Result<Vec<VaultEntry>, VaultError> {
+        let prefix = vault_path(folder).map_err(refused)?.join("/");
+        let prefix = if prefix.is_empty() { prefix } else { format!("{prefix}/") };
+        let mut entries: Vec<VaultEntry> = Vec::new();
+        for path in self.notes.lock().unwrap().keys() {
+            let Some(rest) = path.strip_prefix(&prefix) else { continue };
+            let entry = match rest.split_once('/') {
+                Some((folder, _)) => VaultEntry { path: format!("{prefix}{folder}"), folder: true },
+                None => VaultEntry { path: path.clone(), folder: false },
+            };
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+        entries.sort_by_key(|e| (!e.folder, e.path.clone()));
+        Ok(entries)
+    }
+
+    fn read(&self, _: &Vault, note: &str) -> Result<VaultText, VaultError> {
+        let path = vault_path(note).map_err(refused)?.join("/");
+        let text = self.get(&path).ok_or_else(|| VaultError("There is no such note.".into()))?;
+        Ok(VaultText { text, truncated: false })
+    }
+
+    fn search(&self, _: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
+        let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+        let notes = self.notes.lock().unwrap().clone();
+        Ok(self
+            .summaries()
+            .into_iter()
+            .filter(|note| {
+                let haystack = format!("{}\n{}", note.path, notes[&note.path].0).to_lowercase();
+                words.iter().all(|word| haystack.contains(word))
+            })
+            .take(limit)
+            .collect())
+    }
+
+    fn recent(&self, _: &Vault, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
+        Ok(self.summaries().into_iter().take(limit).collect())
+    }
+
+    fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError> {
+        let path = format!("{}/{}", vault.writable_folder, note_to_write(note).map_err(refused)?.join("/"));
+        let mut notes = self.notes.lock().unwrap();
+        if notes.contains_key(&path) {
+            return Err(VaultError("A note with that name exists; choose another name.".into()));
+        }
+        let at = "2026-09-24T10:00:00Z".parse().expect("valid instant");
+        notes.insert(path.clone(), (content.into(), at));
+        Ok(path)
     }
 }
 
@@ -1462,6 +1616,7 @@ pub struct Fakes {
     pub calendar: Option<Arc<FakeCalendar>>,
     pub folder: Option<Arc<InMemoryFolder>>,
     pub gmail: Option<Arc<FakeGmail>>,
+    pub vault: Arc<InMemoryVault>,
 }
 
 impl Fakes {
@@ -1474,6 +1629,7 @@ impl Fakes {
             calendar: None,
             folder: None,
             gmail: None,
+            vault: Arc::new(InMemoryVault::default()),
         }
     }
 
@@ -1515,6 +1671,8 @@ impl Fakes {
             approvals: self.store.clone(),
             disclosures: self.store.clone(),
             blocked: self.store.clone(),
+            assistant_name: self.store.clone(),
+            harness: self.store.clone(),
             pages: self.store.clone(),
             model: self.model.clone(),
             streams: self.streams.clone(),
@@ -1532,6 +1690,8 @@ impl Fakes {
                 .chain(self.gmail.iter().map(|g| g.clone() as Arc<dyn Connector>))
                 .collect(),
             notebook: self.folder.as_ref().map(|f| f.clone() as Arc<dyn NotebookFolder>),
+            vault: self.vault.clone(),
+            vault_settings: self.store.clone(),
         }
     }
 }

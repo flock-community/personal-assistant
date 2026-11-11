@@ -41,6 +41,7 @@ pub fn pages(builder: RouterBuilder) -> RouterBuilder {
         .page(settings)
         .route(answer_approval)
         .route(switch_model)
+        .route(rename_assistant)
         .route(revoke_standing)
         .route(erase_disclosure)
         .route(open_session)
@@ -68,20 +69,21 @@ fn day(at: DateTime<Utc>) -> String {
 }
 
 #[layout("/")]
-async fn root_layout(slot: Slot<'_>) -> Result<impl View> {
+async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
+    let name = inbound(cx).assistant.name().await?;
     Ok(view! {
         <!DOCTYPE html>
         <html lang="en">
             <head>
                 <meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
-                <title>"Milo"</title>
+                <title>(name.clone())</title>
                 <link rel="stylesheet" href="/assets/app.css">
                 <script src="/assets/app.js" defer=""></script>
             </head>
             <body>
                 <header class="top">
-                    <a class="brand" href="/">"Milo"</a>
+                    <a class="brand" href="/">(name)</a>
                     <nav>
                         <a href="/">"Sessions"</a>
                         <a href="/log">"Notebook"</a>
@@ -487,18 +489,28 @@ async fn settings(cx: &Cx) -> Result<impl View> {
     let problem = problem.map(|code| match code.as_str() {
         "model-not-served" => "The model server serves no model by that name.",
         "model-fixed" => "The model server serves only the model it started with.",
+        "invalid-name" => "A name is 1 to 40 characters on one line.",
         _ => "The model server did not answer.",
     });
+    let name = inbound(cx).assistant.name().await?;
     let models = inbound(cx).models.list().await.ok();
     let standing = inbound(cx).approvals.standing_always().await?;
     let disclosures: Vec<Sent> =
         inbound(cx).approvals.disclosures().await?.iter().map(|d| Sent::of(d, "/settings")).collect();
     Ok(view! {
+        if let Some(problem) = problem {
+            <p class="problem">(problem)</p>
+        }
+        <section>
+            <h1>"Name"</h1>
+            <form class="model" method="post" action="/settings/name">
+                <input name="name" value=(name) maxlength="40" required="">
+                <button type="submit">"Rename"</button>
+            </form>
+            <p class="meta">"You can also ask the assistant in a Session to go by another name."</p>
+        </section>
         <section>
             <h1>"Model"</h1>
-            if let Some(problem) = problem {
-                <p class="problem">(problem)</p>
-            }
             if let Some(models) = models {
                 <form class="model" method="post" action="/settings/model">
                     <select name="name">
@@ -555,12 +567,12 @@ async fn settings(cx: &Cx) -> Result<impl View> {
 }
 
 #[derive(Deserialize)]
-struct ModelForm {
+struct NameForm {
     name: String,
 }
 
 #[route(POST "/settings/model")]
-async fn switch_model(cx: &Cx, Form(form): Form<ModelForm>) -> Result<SeeOther> {
+async fn switch_model(cx: &Cx, Form(form): Form<NameForm>) -> Result<SeeOther> {
     let problem = match inbound(cx).models.switch(&form.name).await {
         Ok(ModelSwitch::Switched(_)) => return Ok(see_other("/settings")),
         Ok(ModelSwitch::NotServed(_)) => "model-not-served",
@@ -568,6 +580,14 @@ async fn switch_model(cx: &Cx, Form(form): Form<ModelForm>) -> Result<SeeOther> 
         Err(_) => "models-unavailable",
     };
     Ok(see_other(format!("/settings?problem={problem}")))
+}
+
+#[route(POST "/settings/name")]
+async fn rename_assistant(cx: &Cx, Form(form): Form<NameForm>) -> Result<SeeOther> {
+    Ok(match inbound(cx).assistant.rename(&form.name).await? {
+        Some(_) => see_other("/settings"),
+        None => see_other("/settings?problem=invalid-name"),
+    })
 }
 
 #[route(POST "/approvals/standing/{id}/revoke")]

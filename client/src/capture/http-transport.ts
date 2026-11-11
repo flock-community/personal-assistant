@@ -11,11 +11,14 @@ import { client as wirespecClient } from "../generated/client";
 import { toShortfall } from "./reply-stream";
 import type {
   AssistantMessage,
+  HarnessSettings as WireHarnessSettings,
+  HarnessView as WireHarnessView,
   Message as WireMessage,
   ModelList as WireModelList,
   Session as WireSession,
   SessionSummary as WireSessionSummary,
   UserMessage,
+  VaultSetting,
 } from "../generated/model/index";
 import {
   BackendRejected,
@@ -30,6 +33,8 @@ import {
   type CalendarListing,
   type Disclosure,
   type ErasableFact,
+  type HarnessValues,
+  type HarnessView,
   type MailLabelListing,
   type MailListing,
   type MailMessage,
@@ -44,6 +49,7 @@ import {
   type SessionView,
   type Message,
   type Transport,
+  type VaultView,
 } from "./port";
 
 const serialization: Wirespec.Serialization = {
@@ -94,6 +100,55 @@ function toSessionView(session: WireSession): SessionView {
 
 function toModelList(list: WireModelList): ModelList {
   return { current: list.current ?? undefined, available: list.available };
+}
+
+const snake = (name: string) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+const camel = (name: string) => name.replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
+
+/** The contract nests the settings as config.toml does, in camelCase; the client keys them as config.toml does. */
+export function flattenHarness(settings: WireHarnessSettings): HarnessValues {
+  const values: HarnessValues = {};
+  const walk = (node: object, prefix: string) => {
+    for (const [name, value] of Object.entries(node)) {
+      const key = prefix ? `${prefix}.${snake(name)}` : snake(name);
+      if (value !== null && typeof value === "object") walk(value, key);
+      else if (value !== null && value !== undefined) values[key] = value as boolean | number | string;
+    }
+  };
+  walk(settings, "");
+  return values;
+}
+
+export function nestHarness(values: HarnessValues): WireHarnessSettings {
+  const root: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(values)) {
+    const path = key.split(".").map(camel);
+    let node = root;
+    for (const part of path.slice(0, -1)) node = (node[part] ??= {}) as Record<string, unknown>;
+    node[path[path.length - 1]!] = value;
+  }
+  return root as WireHarnessSettings;
+}
+
+function toVaultView(setting: VaultSetting): VaultView {
+  return {
+    path: setting.path ?? undefined,
+    writableFolder: setting.writableFolder,
+    source: setting.source,
+    available: setting.available,
+  };
+}
+
+function toHarnessView(view: WireHarnessView): HarnessView {
+  return {
+    settings: flattenHarness(view.settings),
+    defaults: flattenHarness(view.defaults),
+    overridden: view.overridden,
+    atRestart: view.atRestart,
+    restartPending: view.restartPending,
+    fixed: view.fixed.map((fixed) => ({ key: fixed.key, value: fixed.value ?? undefined })),
+    secrets: view.secrets.map(({ name, source, set }) => ({ name, source, set })),
+  };
 }
 
 function toUserMessage(message: Batch["messages"][number]): UserMessage {
@@ -260,6 +315,16 @@ export function httpTransport(): Transport {
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async getAssistantName(): Promise<string> {
+      return (await answered(() => api.GetAssistant())).body.name;
+    },
+
+    async renameAssistant(name: string): Promise<string> {
+      const response = await answered(() => api.RenameAssistant({ body: { name } }));
+      if (response.status === 200) return response.body.name;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
     async listModels(): Promise<ModelList> {
       const response = await answered(() => api.ListModels());
       if (response.status === 200) return toModelList(response.body);
@@ -306,6 +371,34 @@ export function httpTransport(): Transport {
     async getMail(id: string): Promise<MailMessage | undefined> {
       const response = await answered(() => api.GetMail({ id: encodeURIComponent(id) }));
       return response.status === 200 ? response.body : undefined;
+    },
+
+    async getHarness(): Promise<HarnessView> {
+      return toHarnessView((await answered(() => api.GetHarness())).body);
+    },
+
+    async saveHarness(values: HarnessValues): Promise<HarnessView> {
+      const response = await answered(() => api.SaveHarness({ body: nestHarness(values) }));
+      if (response.status === 200) return toHarnessView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async resetHarness(): Promise<HarnessView> {
+      return toHarnessView((await answered(() => api.ResetHarness())).body);
+    },
+
+    async getVault(): Promise<VaultView> {
+      return toVaultView((await answered(() => api.GetVault())).body);
+    },
+
+    async chooseVault(path: string, writableFolder?: string): Promise<VaultView> {
+      const response = await answered(() => api.ChooseVault({ body: { path, writableFolder } }));
+      if (response.status === 200) return toVaultView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async forgetVault(): Promise<VaultView> {
+      return toVaultView((await answered(() => api.ForgetVault())).body);
     },
   };
 }

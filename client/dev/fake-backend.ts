@@ -12,6 +12,8 @@ import type {
   ErasedFacts,
   EraseFactsRequest,
   FindFactsRequest,
+  HarnessSettings,
+  HarnessView,
   RelationName,
   RelationSummary,
   StandingApproval,
@@ -63,6 +65,7 @@ export interface Store {
   disclosures: Disclosure[];
   nextApprovalSeq: number;
   models: ModelList;
+  assistantName: string;
   /** Set over POST /__dev/backend/fail-next: the next reply the fake would write fails for lack of memory instead. */
   failNext?: MemoryShortfall;
   /** The standing refusal for memory, as GET /models/health reports it. A reply written ends it. */
@@ -73,6 +76,9 @@ export interface Store {
   people: FakeRelation[];
   /** Link Facts: the user said `a` and `b` are one person. */
   links: { factId: string; statement: string; a: string; b: string }[];
+  /** The Harness Settings the user saved over HARNESS_DEFAULTS (ADR 0036), nested as on the wire. */
+  harness: HarnessSettings;
+  vault: { path: string | null; writableFolder: string; source: "SAVED" | "CONFIGURATION" | "NONE"; available: boolean };
 }
 
 export interface FakeRelation {
@@ -108,13 +114,93 @@ export function createStore(): Store {
     disclosures: [],
     nextApprovalSeq: 1,
     models: { current: "Qwen3.8-27B-4bit", available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"] },
+    assistantName: "Milo",
     erasedFacts: new Set(),
     people: [
       { relationId: "r-al", name: "Al", facts: [heldFact("rf-1", "Al plays chess.")] },
       { relationId: "r-alice", name: "Alice", facts: [heldFact("rf-2", "Alice lives in Lisbon."), heldFact("rf-3", "Alice works at a bakery.")] },
     ],
     links: [{ factId: "rf-4", statement: "Al is Alice.", a: "r-al", b: "r-alice" }],
+    harness: structuredClone(HARNESS_DEFAULTS),
+    vault: { path: null, writableFolder: "Assistant", source: "NONE", available: false },
   };
+}
+
+/** The defaults of config.example.toml. */
+export const HARNESS_DEFAULTS: HarnessSettings = {
+  inference: { enableThinking: false },
+  place: { location: "Mykonos", zone: "Europe/Athens" },
+  onboarding: { userMessages: 8, minutes: 15 },
+  context: {
+    window: 16000,
+    reply: 2000,
+    framing: 950,
+    preferences: 800,
+    backstory: 600,
+    thread: 800,
+    recalled: 1200,
+    sessionState: 800,
+    minTurns: 8,
+    dropBlock: 8,
+    part5Floor: 1500,
+    chunk: 2000,
+    calendar: 400,
+    vault: 250,
+    connectorResult: 1500,
+    recall: { limit: 50, minScore: 0, maxDistance: 0.55, windowTurns: 4 },
+    parts: { backstory: true, recalled: true, sessionState: true, threadSummaries: true },
+  },
+  calendar: { days: 7 },
+  connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
+};
+
+const HARNESS_AT_RESTART = ["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"];
+
+function harnessLeaves(settings: object, prefix = ""): [string, unknown][] {
+  return Object.entries(settings).flatMap(([name, value]) => {
+    const key = `${prefix}${name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)}`;
+    return value !== null && typeof value === "object" ? harnessLeaves(value, `${key}.`) : [[key, value] as [string, unknown]];
+  });
+}
+
+export function harnessView(store: Store): HarnessView {
+  const defaults = new Map(harnessLeaves(HARNESS_DEFAULTS));
+  const overridden = harnessLeaves(store.harness).filter(([key, value]) => defaults.get(key) !== value).map(([key]) => key);
+  return {
+    settings: store.harness,
+    defaults: HARNESS_DEFAULTS,
+    overridden,
+    atRestart: HARNESS_AT_RESTART,
+    restartPending: overridden.filter((key) => HARNESS_AT_RESTART.includes(key)),
+    fixed: [
+      { key: "inference.engine", value: "omlx" },
+      { key: "inference.base_url", value: "http://127.0.0.1:8000" },
+      { key: "notebook.path", value: undefined },
+    ],
+    secrets: [
+      { name: "Model server API key", source: "OMLX_API_KEY", set: true },
+      { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
+    ],
+  };
+}
+
+function mergeHarness(target: Record<string, unknown>, patch: Record<string, unknown>) {
+  for (const [name, value] of Object.entries(patch)) {
+    if (value !== null && typeof value === "object") mergeHarness((target[name] ??= {}) as Record<string, unknown>, value as Record<string, unknown>);
+    else target[name] = value;
+  }
+}
+
+/** The fake checks one rule of the backend's, so the client's handling of a refusal can be seen. */
+export function saveHarness(store: Store, body: HarnessSettings): { status: 200; body: HarnessView } | { status: 400; body: Problem } {
+  const next = structuredClone(store.harness);
+  mergeHarness(next as Record<string, unknown>, body as Record<string, unknown>);
+  const distance = next.context?.recall?.maxDistance;
+  if (distance !== undefined && (distance < 0 || distance > 2)) {
+    return { status: 400, body: { code: "invalid-setting", description: "context.recall.max_distance: must be from 0 to 2" } };
+  }
+  store.harness = next;
+  return { status: 200, body: harnessView(store) };
 }
 
 function heldFact(factId: string, statement: string): ErasableFact {
@@ -353,7 +439,7 @@ export function openSession(store: Store, onboarding: boolean): Session {
       role: "ASSISTANT",
       messageId: crypto.randomUUID(),
       authoredAt: session.openedAt,
-      text: OPENING_MESSAGE,
+      text: OPENING_MESSAGE.replace("{assistant name}", store.assistantName),
       answers: [],
       recalled: [],
     });
@@ -550,6 +636,14 @@ export function calendar(now: Date): Calendar {
       { title: "Book club", start: at(7, 19), end: at(7, 21), allDay: false, location: undefined },
     ],
   };
+}
+
+/** As the backend: trimmed, 1 to 40 characters on one line (ADR 0035). */
+export function renameAssistant(store: Store, name: string): RelationResult<{ name: string }> {
+  const wanted = name.trim();
+  if (!wanted || [...wanted].length > 40 || /\p{Cc}/u.test(wanted)) return { status: 400, body: { code: "invalid-fields", description: "name" } };
+  store.assistantName = wanted;
+  return { status: 200, body: { name: wanted } };
 }
 
 /** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0024). */
@@ -788,6 +882,48 @@ export function fakeBackend(): Plugin {
           return;
         }
 
+        if (url === "/harness" && !asleep) {
+          if (method === "GET") sendJson(res, 200, harnessView(store));
+          else if (method === "DELETE") {
+            store.harness = structuredClone(HARNESS_DEFAULTS);
+            sendJson(res, 200, harnessView(store));
+          } else if (method === "PUT") {
+            void readBody(req).then((body) => {
+              const result = saveHarness(store, JSON.parse(body) as HarnessSettings);
+              sendJson(res, result.status, result.body);
+              log({ method, path: url, status: result.status });
+            });
+          } else next();
+          return;
+        }
+        if (url === "/vault" && !asleep) {
+          if (method === "GET") sendJson(res, 200, store.vault);
+          else if (method === "DELETE") {
+            store.vault = { path: null, writableFolder: "Assistant", source: "NONE", available: false };
+            sendJson(res, 200, store.vault);
+          } else if (method === "PUT") {
+            void readBody(req).then((body) => {
+              const choice = JSON.parse(body) as { path: string; writableFolder?: string };
+              const path = choice.path.trim();
+              const writableFolder = choice.writableFolder?.trim() || "Assistant";
+              if (path !== "" && !path.startsWith("/") && !path.startsWith("~")) {
+                sendJson(res, 400, { code: "vault-not-a-folder", description: "The Vault must be an existing folder." });
+              } else if (writableFolder.startsWith("/") || writableFolder.split("/").some((part) => part === ".." || part.startsWith("."))) {
+                sendJson(res, 400, { code: "vault-writable-folder", description: "The writable folder must be inside the Vault." });
+              } else {
+                store.vault = { path: path || null, writableFolder, source: "SAVED", available: path !== "" };
+                sendJson(res, 200, store.vault);
+              }
+              log({ method, path: url, status: 200 });
+            });
+          } else next();
+          return;
+        }
+        if (url === "/harness" || url === "/vault") {
+          req.socket.destroy();
+          return;
+        }
+
         const sessionMatch = /^\/sessions\/([^/]+)(\/close)?$/.exec(url);
         const isMessagesRoute = url === "/messages";
         const isNotebookRoute = url === "/notebook";
@@ -795,11 +931,12 @@ export function fakeBackend(): Plugin {
         const isSessionsRoute = url === "/sessions";
         const isModelsRoute = url === "/models" || url === "/models/current" || url === "/models/health";
         const isCalendarRoute = /^\/calendar(\?.*)?$/.test(url);
+        const isAssistantRoute = url === "/assistant" || url === "/assistant/name";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const relationMatch = /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch && !isAssistantRoute) {
           next();
           return;
         }
@@ -872,6 +1009,19 @@ export function fakeBackend(): Plugin {
         if (method === "GET" && isAuditRoute) {
           sendJson(res, 200, { pages: auditPages(store) });
           log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "GET" && url === "/assistant") {
+          sendJson(res, 200, { name: store.assistantName });
+          log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "PUT" && url === "/assistant/name") {
+          void readBody(req).then((body) => {
+            const result = renameAssistant(store, (JSON.parse(body) as { name: string }).name);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          });
           return;
         }
         if (method === "GET" && url === "/models") {

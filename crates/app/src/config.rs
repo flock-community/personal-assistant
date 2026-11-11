@@ -5,14 +5,18 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
+use pa_application::harness::{ConnectorSwitches, Harness};
+use pa_application::port::inbound::SecretStatus;
 use pa_application::settings::{ContextParts, RecallSettings, Settings};
-use pa_domain::context::{Budget, OnboardingLength, Place};
+use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
+use pa_domain::vault::{DEFAULT_WRITABLE_FOLDER, VaultChoice};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub server: ServerConfig,
+    pub assistant: AssistantConfig,
     pub database: DatabaseConfig,
     pub inference: InferenceConfig,
     pub place: PlaceConfig,
@@ -21,6 +25,22 @@ pub struct Config {
     pub notebook: NotebookConfig,
     pub calendar: CalendarConfig,
     pub connectors: ConnectorsConfig,
+    pub vault: VaultConfig,
+}
+
+/// The user's Vault (ADR 0037): their own folder of notes, off while `path` is blank. A Vault the user saves in the
+/// client takes the place of this one. `writable_folder` is the folder inside it the assistant writes in.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct VaultConfig {
+    pub path: String,
+    pub writable_folder: String,
+}
+
+impl Default for VaultConfig {
+    fn default() -> Self {
+        Self { path: String::new(), writable_folder: DEFAULT_WRITABLE_FOLDER.into() }
+    }
 }
 
 /// The folder the model keeps the Notebook's pages in (ADR 0025). On macOS and Linux the default is
@@ -153,6 +173,19 @@ pub struct PlaceConfig {
     pub zone: String,
 }
 
+/// The assistant's name until the user gives another in the client or a Session (ADR 0035).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AssistantConfig {
+    pub name: String,
+}
+
+impl Default for AssistantConfig {
+    fn default() -> Self {
+        Self { name: Settings::default().assistant_name }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct OnboardingConfig {
@@ -177,6 +210,8 @@ pub struct ContextConfig {
     pub chunk: usize,
     /// The cap of the calendar block (ADR 0023); part 5 keeps it when no calendar is configured.
     pub calendar: usize,
+    /// The cap of the block of recently changed notes (ADR 0037); part 5 keeps it while no Vault is in use.
+    pub vault: usize,
     /// A Connector result stored with the Session is cut to this many tokens (ADR 0021).
     pub connector_result: usize,
     pub recall: RecallConfig,
@@ -263,6 +298,7 @@ impl Default for ContextConfig {
             part5_floor: b.part5_floor,
             chunk: b.chunk,
             calendar: b.calendar,
+            vault: b.vault,
             connector_result: b.connector_result,
             recall: RecallConfig::default(),
             parts: PartsConfig::default(),
@@ -371,6 +407,9 @@ impl Config {
         if let Some(url) = environment.var("PA_SEARXNG_URL") {
             self.connectors.web_search.url = url;
         }
+        if let Some(path) = environment.var("PA_VAULT_PATH") {
+            self.vault.path = path;
+        }
         self.calendar.ics_url = environment.var("CALENDAR_ICS_URL").unwrap_or_default();
         Ok(())
     }
@@ -461,6 +500,7 @@ impl Config {
             chunk: c.chunk,
             connector_result: c.connector_result,
             calendar: c.calendar,
+            vault: c.vault,
         }
         .checked()?;
         Ok(Settings {
@@ -483,7 +523,107 @@ impl Config {
                 thread_summaries: c.parts.thread_summaries,
             },
             calendar_days: self.calendar.days,
+            assistant_name: assistant_name(&self.assistant.name)
+                .context("assistant.name must be 1 to 40 characters on one line")?,
+            vault: self.vault_choice(),
         })
+    }
+
+    /// The configured Vault, or None when `vault.path` is blank.
+    pub fn vault_choice(&self) -> Option<VaultChoice> {
+        let choice = VaultChoice::new(&self.vault.path, Some(&self.vault.writable_folder));
+        (!choice.is_off()).then_some(choice)
+    }
+}
+
+impl Config {
+    /// The Harness Settings of this configuration: the defaults the user's saved values lie over (ADR 0036).
+    pub fn harness(&self) -> anyhow::Result<Harness> {
+        Ok(Harness {
+            settings: self.settings()?,
+            enable_thinking: self.inference.enable_thinking,
+            connectors: ConnectorSwitches {
+                gmail: self.connectors.gmail.enabled,
+                web_search: self.connectors.web_search.enabled,
+            },
+        })
+    }
+
+    /// This configuration with the values of `harness` in place of its own.
+    pub fn with_harness(&self, harness: &Harness) -> Config {
+        let mut config = self.clone();
+        let s = &harness.settings;
+        let b = s.budget;
+        let c = &mut config.context;
+        (c.window, c.reply, c.framing, c.preferences, c.backstory, c.thread, c.recalled, c.session_state) =
+            (b.window, b.reply, b.framing, b.preferences, b.backstory, b.thread, b.recalled, b.session_state);
+        (c.min_turns, c.drop_block, c.part5_floor, c.chunk, c.calendar, c.vault, c.connector_result) =
+            (b.min_turns, b.drop_block, b.part5_floor, b.chunk, b.calendar, b.vault, b.connector_result);
+        c.recall = RecallConfig {
+            limit: s.recall.limit,
+            min_score: s.recall.min_score,
+            max_distance: s.recall.max_distance,
+            window_turns: s.recall.window_turns,
+        };
+        c.parts = PartsConfig {
+            backstory: s.parts.backstory,
+            recalled: s.parts.recalled,
+            session_state: s.parts.session_state,
+            thread_summaries: s.parts.thread_summaries,
+        };
+        config.onboarding =
+            OnboardingConfig { user_messages: s.onboarding.user_messages, minutes: s.onboarding.minutes };
+        config.place = PlaceConfig { location: s.place.location.clone(), zone: s.place.zone.name().into() };
+        config.calendar.days = s.calendar_days;
+        config.inference.enable_thinking = harness.enable_thinking;
+        config.connectors.gmail.enabled = harness.connectors.gmail;
+        config.connectors.web_search.enabled = harness.connectors.web_search;
+        config
+    }
+
+    /// The configuration the client shows and never changes (ADR 0036). The server and database sections are left
+    /// out, and so is every secret.
+    pub fn fixed(&self, environment: &dyn Environment) -> Vec<(&'static str, Option<String>)> {
+        vec![
+            ("inference.engine", Some(self.inference.engine.clone())),
+            ("inference.base_url", Some(self.inference.base_url.clone())),
+            ("inference.embedding_base_url", Some(self.inference.embedding_base_url.clone())),
+            ("inference.model", self.inference.model.clone()),
+            ("inference.embedding_model", self.inference.embedding_model.clone()),
+            ("notebook.path", self.notebook_folder(environment).map(|path| path.display().to_string())),
+            ("connectors.web_search.url", Some(self.connectors.web_search.url.clone())),
+        ]
+    }
+
+    /// Whether each secret is set, and where it comes from. Only presence is read here: no value leaves this function,
+    /// and the database key is never read for it.
+    pub fn secrets(&self, environment: &dyn Environment) -> Vec<SecretStatus> {
+        let set = |name: &str| environment.var(name).is_some();
+        let model_key = if self.inference.engine == "omlx" { "OMLX_API_KEY" } else { "LLAMA_API_KEY" };
+        let mut secrets = vec![
+            SecretStatus { name: "Model server API key", source: model_key, set: set(model_key) },
+            SecretStatus {
+                name: "Calendar address",
+                source: "CALENDAR_ICS_URL",
+                set: !self.calendar.ics_url.is_empty(),
+            },
+        ];
+        secrets.extend(GMAIL_CREDENTIALS.map(|name| SecretStatus {
+            name: match name {
+                "GMAIL_CLIENT_ID" => "Gmail client id",
+                "GMAIL_CLIENT_SECRET" => "Gmail client secret",
+                _ => "Gmail refresh token",
+            },
+            source: name,
+            set: set(name),
+        }));
+        let (source, encrypted) = match self.database.encryption {
+            Encryption::Off => ("none: database.encryption is off", false),
+            Encryption::KeyFile => ("the file PA_DB_KEY_FILE (database.key_file) names", true),
+            Encryption::Keychain => ("the macOS login Keychain", true),
+        };
+        secrets.push(SecretStatus { name: "Database key", source, set: encrypted });
+        secrets
     }
 }
 

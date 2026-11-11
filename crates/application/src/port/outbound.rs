@@ -19,6 +19,7 @@ use pa_domain::model::{
     Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
+use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
 #[derive(Debug, thiserror::Error)]
@@ -495,6 +496,15 @@ pub trait DisclosureStore: Send + Sync {
 
 /// The Blocked Calls (ADR 0031), stored so the user can read them. Recording is synchronous, so an HTTP client can
 /// record from its redirect check.
+/// The user's Harness Setting overrides (ADR 0036): each value the user saved that differs from the configuration, by
+/// its key in `config.toml`, as text.
+pub trait HarnessStore: Send + Sync {
+    fn overrides(&self) -> Result<Vec<(String, String)>, StoreError>;
+
+    /// Replaces every stored override with these.
+    fn replace_overrides(&self, overrides: &[(String, String)]) -> Result<(), StoreError>;
+}
+
 pub trait BlockedCallLog: Send + Sync {
     fn record(&self, call: &BlockedCall) -> Result<(), StoreError>;
 
@@ -503,6 +513,13 @@ pub trait BlockedCallLog: Send + Sync {
 
     /// Erases every Blocked Call and returns how many there were.
     fn erase_all(&self) -> Result<usize, StoreError>;
+}
+
+/// The name the user gave the assistant (ADR 0035). None until they give one.
+pub trait AssistantNameStore: Send + Sync {
+    fn assistant_name(&self) -> Result<Option<String>, StoreError>;
+
+    fn set_assistant_name(&self, name: &str) -> Result<(), StoreError>;
 }
 
 /// A Connector call failed. The text is fixed: what the Connector or the service said can be Personal Data.
@@ -518,6 +535,17 @@ pub trait Connector: Send + Sync {
     fn name(&self) -> &str;
 
     fn tools(&self) -> Vec<ConnectorTool>;
+
+    /// False while the Connector cannot be used, such as the Vault with no folder chosen: its tools are not on offer.
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    /// True for the Vault (ADR 0037): its Lookups read files on this machine, inside the Custody Boundary, so they
+    /// need no Approval and leave no Disclosure. Its Outward Acts ask as any other.
+    fn within_custody(&self) -> bool {
+        false
+    }
 
     /// Sends one call of `tool` with the JSON `arguments` and returns the text the service answered with.
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError>;
@@ -578,6 +606,89 @@ pub trait NotebookFolder: Send + Sync {
 
     /// The owned files, and what a write that stopped part way left behind.
     fn owned(&self) -> Result<Vec<String>, StoreError>;
+}
+
+/// A Vault operation was refused or failed. The text is fixed and may be told to the model: it names a rule or the
+/// kind of failure, never note text.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("vault: {0}")]
+pub struct VaultError(pub String);
+
+/// One entry of a folder in the Vault. `path` is relative to the Vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultEntry {
+    pub path: String,
+    pub folder: bool,
+}
+
+/// A note as read, cut when it was longer than the read limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultText {
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// The user's Vault on this machine (ADR 0037). Paths are relative to `vault.root`, checked with
+/// `pa_domain::vault::vault_path`, and never resolve outside it, also through a link; hidden folders such as
+/// `.obsidian` and `.trash`, and the Notebook folder when it lies inside the Vault, are never read. Notes are
+/// Markdown or text files.
+pub trait VaultFolder: Send + Sync {
+    /// The folder at `path`, `~` expanded and resolved, when it is an existing folder.
+    fn resolve(&self, path: &str) -> Result<std::path::PathBuf, VaultError>;
+
+    /// The folders and notes directly in `folder`, folders first.
+    fn list(&self, vault: &Vault, folder: &str) -> Result<Vec<VaultEntry>, VaultError>;
+
+    fn read(&self, vault: &Vault, note: &str) -> Result<VaultText, VaultError>;
+
+    /// The notes whose path or text holds every word of `query`, ignoring case: matches in the path first, then
+    /// the most recently changed. At most `limit`.
+    fn search(&self, vault: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError>;
+
+    /// The `limit` most recently changed notes, newest first.
+    fn recent(&self, vault: &Vault, limit: usize) -> Result<Vec<VaultNote>, VaultError>;
+
+    /// Writes a new note at `note`, relative to the writable folder, and returns its path relative to the Vault.
+    /// Never writes over a file, and never outside the writable folder.
+    fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError>;
+}
+
+/// No Vault can be used, as in the evaluations.
+pub struct NoVault;
+
+impl VaultFolder for NoVault {
+    fn resolve(&self, _: &str) -> Result<std::path::PathBuf, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
+    }
+
+    fn list(&self, _: &Vault, _: &str) -> Result<Vec<VaultEntry>, VaultError> {
+        Ok(Vec::new())
+    }
+
+    fn read(&self, _: &Vault, _: &str) -> Result<VaultText, VaultError> {
+        Err(VaultError("no such note".into()))
+    }
+
+    fn search(&self, _: &Vault, _: &str, _: usize) -> Result<Vec<VaultNote>, VaultError> {
+        Ok(Vec::new())
+    }
+
+    fn recent(&self, _: &Vault, _: usize) -> Result<Vec<VaultNote>, VaultError> {
+        Ok(Vec::new())
+    }
+
+    fn create(&self, _: &Vault, _: &str, _: &str) -> Result<String, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
+    }
+}
+
+/// The Vault the user chose in the client (ADR 0037), which takes the place of the configured one.
+pub trait VaultSettingStore: Send + Sync {
+    fn saved_vault(&self) -> Result<Option<VaultChoice>, StoreError>;
+
+    fn save_vault(&self, choice: &VaultChoice) -> Result<(), StoreError>;
+
+    fn forget_vault(&self) -> Result<(), StoreError>;
 }
 
 /// The Message a Page edit was read back as, while its Extraction has not run.

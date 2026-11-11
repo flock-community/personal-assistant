@@ -11,6 +11,7 @@ const RECALLED: &str = "Facts the user stated earlier, one per line (date · pro
 
 /// Context Assembly budgets in tokens. Parts 1 to 4 and 6 have fixed caps; part 5 gets what the window has left.
 /// `calendar` caps the calendar block in the first current Message (ADR 0023), 0 when no calendar is configured.
+/// `vault` caps the block of recently changed notes after it (ADR 0037), 0 when no Vault is in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
     pub window: usize,
@@ -28,6 +29,7 @@ pub struct Budget {
     /// The most tokens of a Connector result that is stored with the Session (ADR 0021).
     pub connector_result: usize,
     pub calendar: usize,
+    pub vault: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,7 +81,8 @@ impl Budget {
             + self.thread
             + self.recalled
             + self.session_state
-            + self.calendar) as i64
+            + self.calendar
+            + self.vault) as i64
     }
 
     pub fn part7_limit(&self) -> i64 {
@@ -136,6 +139,8 @@ pub struct Turn<'a> {
     pub time: Option<&'a str>,
     /// The calendar block after the time line (ADR 0023).
     pub calendar: Option<&'a str>,
+    /// The notes the user changed most recently, after the calendar block (ADR 0037).
+    pub vault: Option<&'a str>,
     /// For Onboarding only: the Statements extracted from the Session's Messages, for the Read-back.
     pub read_back: &'a [String],
 }
@@ -213,14 +218,15 @@ impl<'t> ContextAssembler<'t> {
         let recalled = self.section(RECALLED, &records(turn.recalled), budget.recalled);
         let state = turn.session_state.and_then(|state| self.render_state(state, turn.read_back));
 
-        // The time line, the calendar block, parts 3 and 4, and part 6 lead the first current Message, after the
-        // cached prefix (ADR 0018, ADR 0023, ADR 0012 amendment).
+        // The time line, the calendar block, the recent notes, parts 3 and 4, and part 6 lead the first current Message,
+        // after the cached prefix (ADR 0018, ADR 0023, ADR 0037, ADR 0012 amendment).
         let mut part7 = part7.into_iter();
         let mut messages = part5;
         if let Some(mut first) = part7.next() {
             first.text = [
                 turn.time.map(str::to_string),
                 turn.calendar.map(str::to_string),
+                turn.vault.map(str::to_string),
                 matching_threads,
                 recalled,
                 state,

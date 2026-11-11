@@ -1,0 +1,59 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { HarnessView } from "../capture/port";
+import { SettingsView } from "./SettingsView";
+
+const view: HarnessView = {
+  settings: { "inference.enable_thinking": true, "place.zone": "Europe/Amsterdam", "context.window": 16000, "connectors.gmail.enabled": true },
+  defaults: { "inference.enable_thinking": false, "place.zone": "Europe/Athens", "context.window": 16000, "connectors.gmail.enabled": false },
+  overridden: ["inference.enable_thinking", "place.zone", "connectors.gmail.enabled"],
+  atRestart: ["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"],
+  restartPending: ["place.zone"],
+  fixed: [{ key: "inference.engine", value: "omlx" }, { key: "notebook.path" }],
+  secrets: [
+    { name: "Model server API key", source: "OMLX_API_KEY", set: true },
+    { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
+  ],
+};
+
+const noop = async () => ({ ok: false as const, problem: "unused" });
+
+function render(shown?: HarnessView, loadError?: string): string {
+  return renderToStaticMarkup(<SettingsView view={shown} loadError={loadError} onSave={noop} onReset={noop} />);
+}
+
+describe("SettingsView", () => {
+  it("groups the settings by config.toml's sections, each input labelled, with when it applies", () => {
+    const html = render(view);
+
+    expect(html).toContain("<legend class=\"page-heading\">Inference</legend>");
+    expect(html).toContain("<legend class=\"page-heading\">Context budgets</legend>");
+    expect(html).toMatch(/<label for="([^"]+)"[^>]*>Window<\/label>[\s\S]*?id="\1"[^>]*type="number"[^>]*value="16000"/);
+    expect(html).toMatch(/role="switch"[^>]*checked=""/);
+    expect(html).toMatch(/data-key="place.zone"[\s\S]*?settings-badge-restart/);
+    expect(html).toContain("Saved; applies when the backend restarts.");
+    expect(html).toContain("Default Off.");
+  });
+
+  it("leaves out a setting the backend does not send, and shows the fixed configuration read-only", () => {
+    const html = render(view);
+
+    expect(html).not.toContain('data-key="calendar.days"');
+    expect(html).toContain("Inference engine");
+    expect(html).toContain("omlx");
+    expect(html).not.toMatch(/<input[^>]*value="omlx"/);
+  });
+
+  it("says only whether each secret is set and where it comes from", () => {
+    const html = render(view);
+
+    expect(html).toMatch(/Model server API key[\s\S]*OMLX_API_KEY[\s\S]*Set <span aria-hidden="true">••••••<\/span>/);
+    expect(html).toMatch(/CALENDAR_ICS_URL[\s\S]*Not set/);
+    expect(html).not.toMatch(/<input[^>]*OMLX_API_KEY/);
+  });
+
+  it("says when the settings could not be read", () => {
+    expect(render(undefined, "Backend unreachable. The settings could not be read.")).toContain('role="alert"');
+    expect(render()).toContain("Loading settings.");
+  });
+});

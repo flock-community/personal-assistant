@@ -14,6 +14,9 @@ import {GetCalendar} from "./endpoint/GetCalendar"
 import {ListMailLabels} from "./endpoint/ListMailLabels"
 import {ListMail} from "./endpoint/ListMail"
 import {GetMail} from "./endpoint/GetMail"
+import {GetVault} from "./endpoint/GetVault"
+import {ChooseVault} from "./endpoint/ChooseVault"
+import {ForgetVault} from "./endpoint/ForgetVault"
 import {AnswerApproval} from "./endpoint/AnswerApproval"
 import {ListPendingApprovals} from "./endpoint/ListPendingApprovals"
 import {ListStandingApprovals} from "./endpoint/ListStandingApprovals"
@@ -28,6 +31,11 @@ import {ListRelations} from "./endpoint/ListRelations"
 import {RelationFacts} from "./endpoint/RelationFacts"
 import {EraseRelation} from "./endpoint/EraseRelation"
 import {RenameRelation} from "./endpoint/RenameRelation"
+import {GetHarness} from "./endpoint/GetHarness"
+import {SaveHarness} from "./endpoint/SaveHarness"
+import {ResetHarness} from "./endpoint/ResetHarness"
+import {GetAssistant} from "./endpoint/GetAssistant"
+import {RenameAssistant} from "./endpoint/RenameAssistant"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -63,6 +71,9 @@ import {type MailLabels} from "./model/MailLabels"
 import {type MailSummary} from "./model/MailSummary"
 import {type MailList} from "./model/MailList"
 import {type MailMessage} from "./model/MailMessage"
+import {type VaultSource} from "./model/VaultSource"
+import {type VaultSetting} from "./model/VaultSetting"
+import {type VaultChoice} from "./model/VaultChoice"
 import {type ReplyEventKind} from "./model/ReplyEventKind"
 import {type ReplyStats} from "./model/ReplyStats"
 import {type ApprovalRequest} from "./model/ApprovalRequest"
@@ -81,6 +92,20 @@ import {type RelationLink} from "./model/RelationLink"
 import {type RelationSummary} from "./model/RelationSummary"
 import {type RelationName} from "./model/RelationName"
 import {type RenamedRelation} from "./model/RenamedRelation"
+import {type InferenceSettings} from "./model/InferenceSettings"
+import {type PlaceSettings} from "./model/PlaceSettings"
+import {type OnboardingSettings} from "./model/OnboardingSettings"
+import {type RecallTuning} from "./model/RecallTuning"
+import {type ContextPartSwitches} from "./model/ContextPartSwitches"
+import {type ContextSettings} from "./model/ContextSettings"
+import {type CalendarSettings} from "./model/CalendarSettings"
+import {type ConnectorSwitch} from "./model/ConnectorSwitch"
+import {type ConnectorSettings} from "./model/ConnectorSettings"
+import {type HarnessSettings} from "./model/HarnessSettings"
+import {type FixedSetting} from "./model/FixedSetting"
+import {type SecretStatus} from "./model/SecretStatus"
+import {type HarnessView} from "./model/HarnessView"
+import {type AssistantName} from "./model/AssistantName"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -162,6 +187,24 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = GetMail.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetMail.client(serialization).from(rawResponse)
+  },
+  GetVault: async () => {
+    const req = GetVault.request()
+    const rawRequest = GetVault.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetVault.client(serialization).from(rawResponse)
+  },
+  ChooseVault: async (params: {"body": VaultChoice}) => {
+    const req = ChooseVault.request(params)
+    const rawRequest = ChooseVault.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ChooseVault.client(serialization).from(rawResponse)
+  },
+  ForgetVault: async () => {
+    const req = ForgetVault.request()
+    const rawRequest = ForgetVault.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ForgetVault.client(serialization).from(rawResponse)
   },
   AnswerApproval: async (params: {"id": ApprovalId, "body": ApprovalAnswer}) => {
     const req = AnswerApproval.request(params)
@@ -246,5 +289,35 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = RenameRelation.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return RenameRelation.client(serialization).from(rawResponse)
+  },
+  GetHarness: async () => {
+    const req = GetHarness.request()
+    const rawRequest = GetHarness.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetHarness.client(serialization).from(rawResponse)
+  },
+  SaveHarness: async (params: {"body": HarnessSettings}) => {
+    const req = SaveHarness.request(params)
+    const rawRequest = SaveHarness.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SaveHarness.client(serialization).from(rawResponse)
+  },
+  ResetHarness: async () => {
+    const req = ResetHarness.request()
+    const rawRequest = ResetHarness.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ResetHarness.client(serialization).from(rawResponse)
+  },
+  GetAssistant: async () => {
+    const req = GetAssistant.request()
+    const rawRequest = GetAssistant.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetAssistant.client(serialization).from(rawResponse)
+  },
+  RenameAssistant: async (params: {"body": AssistantName}) => {
+    const req = RenameAssistant.request(params)
+    const rawRequest = RenameAssistant.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RenameAssistant.client(serialization).from(rawResponse)
   },
 })

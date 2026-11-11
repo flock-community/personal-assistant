@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useAssistantName } from "./assistantName";
 
 export function Composer({
   onCapture,
@@ -12,6 +13,7 @@ export function Composer({
    * reads whether the field is blank, never what is in it. */
   onHasTextChange: (hasText: boolean) => void;
 }) {
+  const name = useAssistantName();
   const [text, setText] = useState("");
   // Stays on for every utterance until the user switches it off.
   const [braindump, setBraindump] = useState(false);
@@ -77,7 +79,7 @@ export function Composer({
         <button
           type="button"
           aria-pressed={braindump}
-          title="Braindump: Milo lists your thoughts back instead of sparring"
+          title={`Braindump: ${name} lists your thoughts back instead of sparring`}
           onClick={() => setBraindump(!braindump)}
           className="hud-button braindump-toggle flex-none"
         >

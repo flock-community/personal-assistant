@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use pa_app::config::{Config, Encryption, Environment};
+use pa_domain::vault::VaultChoice;
 
 struct Vars(HashMap<&'static str, &'static str>);
 
@@ -200,4 +201,19 @@ fn web_search_is_off_by_default_and_once_on_reads_its_searxng_address_from_the_e
     let moved =
         Vars(HashMap::from([("PA_WEB_SEARCH_ENABLED", "true"), ("PA_SEARXNG_URL", "http://127.0.0.1:9999")]));
     assert_eq!(Config::load(&moved).unwrap().web_search_url(), Some("http://127.0.0.1:9999"));
+}
+
+#[test]
+fn the_vault_is_off_by_default_and_the_environment_names_its_folder() {
+    assert_eq!(Config::default().vault_choice(), None);
+    assert_eq!(Config::default().settings().unwrap().vault, None);
+    let on = Vars(HashMap::from([("PA_VAULT_PATH", "~/vaults/me")]));
+    let config = Config::load(&on).unwrap();
+    assert_eq!(config.vault_choice(), Some(VaultChoice::new("~/vaults/me", Some("Assistant"))));
+    assert_eq!(config.settings().unwrap().vault, config.vault_choice());
+    let file = Config::parse("[vault]\npath = \"/notes\"\nwritable_folder = \"Claude\"\n").unwrap();
+    assert_eq!(
+        file.vault_choice(),
+        Some(VaultChoice { path: "/notes".into(), writable_folder: "Claude".into() })
+    );
 }

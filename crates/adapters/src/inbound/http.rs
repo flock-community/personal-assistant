@@ -4,7 +4,10 @@
 mod dto;
 
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
-use pa_application::port::inbound::{AnswerOutcome, Rename, RetryOutcome, SendOutcome, SubjectErasure};
+use pa_application::harness::InvalidSetting;
+use pa_application::port::inbound::{
+    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, VaultChange, VaultRefusal,
+};
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
 use pa_domain::model::{ApprovalId, DisclosureId, RelationId, SessionId};
@@ -21,8 +24,8 @@ use topcoat::router::{Body, RouterBuilder, StatusCode, path_param, route};
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, OpenSessionRequest, RelationNameDto,
-    RetryReplyDto, SendMessagesDto,
+    ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto, OpenSessionRequest,
+    RetryReplyDto, SendMessagesDto, VaultChoiceDto,
 };
 
 mod params {
@@ -47,13 +50,21 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(erase_relation)
         .route(rename_relation)
         .route(reply_stream)
+        .route(get_assistant)
+        .route(rename_assistant)
         .route(list_models)
         .route(switch_model)
         .route(model_health)
+        .route(get_harness)
+        .route(save_harness)
+        .route(reset_harness)
         .route(get_calendar)
         .route(mail_labels)
         .route(list_mail)
         .route(get_mail)
+        .route(get_vault)
+        .route(choose_vault)
+        .route(forget_vault)
         .route(answer_approval)
         .route(pending_approvals)
         .route(standing_approvals)
@@ -245,7 +256,7 @@ async fn erase_relation(cx: &Cx, JsonBody(body): JsonBody<EraseFactsDto>) -> Res
 
 /// Correct applied to a misheard name (ADR 0033). The Facts and links stay.
 #[route(PUT "/relations/{id}/name")]
-async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<RelationNameDto>) -> Result<JsonResponse> {
+async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
     Ok(match inbound(cx).relations.rename(id, &body.name).await? {
         Rename::Renamed(relation) => ok(dto::relation(&relation)),
@@ -311,6 +322,20 @@ fn models_unavailable() -> JsonResponse {
     )
 }
 
+/// The assistant's name (ADR 0035).
+#[route(GET "/assistant")]
+async fn get_assistant(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(json!({ "name": inbound(cx).assistant.name().await? })))
+}
+
+#[route(PUT "/assistant/name")]
+async fn rename_assistant(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).assistant.rename(&body.name).await? {
+        Some(name) => ok(json!({ "name": name })),
+        None => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("name".into())),
+    })
+}
+
 /// The chat models the model server serves, and the one the assistant uses now (ADR 0024).
 #[route(GET "/models")]
 async fn list_models(cx: &Cx) -> Result<JsonResponse> {
@@ -336,6 +361,37 @@ async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Resu
         ),
         Err(_) => models_unavailable(),
     })
+}
+
+/// The Harness Settings (ADR 0036): what the user saved over the configuration, the defaults, which values wait for a
+/// restart, the fixed configuration, and whether each secret is set. No secret value is in it.
+#[route(GET "/harness")]
+async fn get_harness(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::harness_view(&inbound(cx).harness.view())))
+}
+
+/// Saves the values of the body over what is saved, all or none. 400 with code invalid-setting names the key that
+/// refused it.
+#[route(PUT "/harness")]
+async fn save_harness(cx: &Cx, JsonBody(body): JsonBody<Value>) -> Result<JsonResponse> {
+    let values = match dto::harness_values(&body) {
+        Ok(values) => values,
+        Err(invalid) => return Ok(invalid_setting(&invalid)),
+    };
+    Ok(match inbound(cx).harness.save(&values)? {
+        HarnessSave::Saved(view) => ok(dto::harness_view(&view)),
+        HarnessSave::Invalid(invalid) => invalid_setting(&invalid),
+    })
+}
+
+/// Removes every saved value: the configuration applies again.
+#[route(DELETE "/harness")]
+async fn reset_harness(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::harness_view(&inbound(cx).harness.reset()?)))
+}
+
+fn invalid_setting(invalid: &InvalidSetting) -> JsonResponse {
+    problem(StatusCode::BAD_REQUEST, "invalid-setting", Some(invalid.to_string()))
 }
 
 /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0028).
@@ -420,6 +476,34 @@ async fn get_mail(cx: &Cx) -> Result<JsonResponse> {
         Ok(None) => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
         Err(_) => mail_unavailable(),
     })
+}
+
+/// The user's Vault (ADR 0037): the folder in use, where it comes from, and whether it exists now.
+#[route(GET "/vault")]
+async fn get_vault(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::vault(&inbound(cx).vault.vault().await?)))
+}
+
+/// Saves the Vault the user chose; it takes the place of the configured one. A blank path turns the Vault off.
+#[route(PUT "/vault")]
+async fn choose_vault(cx: &Cx, JsonBody(body): JsonBody<VaultChoiceDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).vault.choose(&body.path, body.writable_folder.as_deref()).await? {
+        VaultChange::Changed(view) => ok(dto::vault(&view)),
+        VaultChange::Refused(VaultRefusal::NotAFolder) => problem(
+            StatusCode::BAD_REQUEST,
+            "vault-not-a-folder",
+            Some("The path is not an existing folder on this machine".into()),
+        ),
+        VaultChange::Refused(VaultRefusal::WritableFolder(rule)) => {
+            problem(StatusCode::BAD_REQUEST, "vault-writable-folder", Some(rule.into()))
+        }
+    })
+}
+
+/// Forgets the saved Vault, so the configured one is used again.
+#[route(DELETE "/vault")]
+async fn forget_vault(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::vault(&inbound(cx).vault.forget().await?)))
 }
 
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.

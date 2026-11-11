@@ -3,17 +3,20 @@
 //! encrypted with SQLCipher (ADR 0030).
 
 mod approvals;
+mod assistant;
 mod blocked;
 mod codec;
 mod encryption;
 mod facts;
 mod fts;
+mod harness;
 mod migrations;
 mod pages;
 mod relations;
 mod sessions;
 mod summaries;
 mod threads;
+mod vault;
 
 use std::cell::RefCell;
 use std::path::Path;

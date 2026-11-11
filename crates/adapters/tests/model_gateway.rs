@@ -590,3 +590,19 @@ async fn a_json_endpoint_fails_on_another_status_and_names_only_the_status() {
 
     assert!(matches!(&failure, ModelError::Failed(text) if text == "HTTP 500"), "{failure}");
 }
+
+#[tokio::test]
+async fn thinking_switched_on_while_running_is_asked_for_from_the_next_reply_on() {
+    let (mock, gateway) = llama().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(&[r#"{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"#, "[DONE]"]))
+        .mount(&mock)
+        .await;
+
+    gateway.set_thinking(true);
+    stream(&gateway).await.0.unwrap();
+
+    let request = body(&mock.received_requests().await.unwrap()[0]);
+    assert_eq!(request["chat_template_kwargs"]["enable_thinking"], true);
+}

@@ -107,6 +107,11 @@ struct Notebook {
 }
 
 /// The chat models the model server serves, and the one the assistant uses now (ADR 0024).
+#[derive(Deserialize)]
+struct AssistantName {
+    name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelList {
@@ -322,6 +327,18 @@ impl Backend {
 
     pub async fn audit(&self) -> Result<Vec<AuditPage>, String> {
         self.call::<AuditExport>(self.http.get(self.url(&["audit"])?)).await.map(|a| a.pages)
+    }
+
+    pub async fn assistant_name(&self) -> Result<String, String> {
+        let named: AssistantName = self.call(self.http.get(self.url(&["assistant"])?)).await?;
+        Ok(named.name)
+    }
+
+    pub async fn rename_assistant(&self, name: &str) -> Result<String, String> {
+        let body = serde_json::json!({ "name": name });
+        let named: AssistantName =
+            self.call(self.http.put(self.url(&["assistant", "name"])?).json(&body)).await?;
+        Ok(named.name)
     }
 
     pub async fn models(&self) -> Result<ModelList, String> {

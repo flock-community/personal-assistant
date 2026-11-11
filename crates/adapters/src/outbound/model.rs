@@ -5,6 +5,7 @@
 mod endpoint;
 mod wire;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -62,6 +63,8 @@ pub struct ModelServerGateway {
     embeddings: GuardedClient,
     /// ADR 0024: oMLX serves every model on disk, so a switch only changes the name the next request carries.
     model: RwLock<Option<String>>,
+    /// Starts as `server.enable_thinking`; a Harness Setting changes it from the next reply on (ADR 0036).
+    thinking: AtomicBool,
 }
 
 impl ModelServerGateway {
@@ -89,7 +92,12 @@ impl ModelServerGateway {
             })
             .map_err(|_| ModelError::Failed("could not build the HTTP client".into()))?;
         let model = RwLock::new(server.model.clone());
-        Ok(Self { server, chat, embeddings, model })
+        let thinking = AtomicBool::new(server.enable_thinking);
+        Ok(Self { server, chat, embeddings, model, thinking })
+    }
+
+    pub fn set_thinking(&self, on: bool) {
+        self.thinking.store(on, Ordering::Relaxed);
     }
 
     fn model(&self) -> Option<String> {
@@ -313,7 +321,7 @@ impl ModelGateway for ModelServerGateway {
     ) -> Result<ModelTurn, ModelError> {
         let mut messages = conversation(context);
         messages.extend(exchanges.iter().flat_map(ChatMessage::exchange));
-        let body = self.request(messages, self.server.enable_thinking).streamed().with_tools(tools);
+        let body = self.request(messages, self.thinking.load(Ordering::Relaxed)).streamed().with_tools(tools);
         let response = self.post_chat(&body).await?;
         let event_stream = response
             .headers()

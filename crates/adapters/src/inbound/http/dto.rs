@@ -3,9 +3,10 @@
 use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, SendMessages, SessionListItem,
-    SessionView, Upcoming,
+    HarnessView, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, SendMessages,
+    SessionListItem, SessionView, Upcoming, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
@@ -15,7 +16,7 @@ use pa_domain::model::{
 };
 use regex::Regex;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 static MESSAGE_ID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").expect("valid pattern")
@@ -99,7 +100,7 @@ pub(super) fn erasable_fact(fact: &Fact) -> Value {
 }
 
 #[derive(Deserialize)]
-pub(super) struct RelationNameDto {
+pub(super) struct NameDto {
     pub name: String,
 }
 
@@ -341,5 +342,120 @@ pub(super) fn mail_message(m: &MailMessage) -> Value {
     json!({
         "id": m.id, "from": m.from, "to": m.to, "subject": m.subject, "date": m.date, "body": m.body,
         "truncated": m.truncated,
+    })
+}
+
+fn camel(snake: &str) -> String {
+    let mut out = String::with_capacity(snake.len());
+    let mut upper = false;
+    for c in snake.chars() {
+        match (c, upper) {
+            ('_', _) => upper = true,
+            (c, true) => {
+                out.extend(c.to_uppercase());
+                upper = false;
+            }
+            (c, false) => out.push(c),
+        }
+    }
+    out
+}
+
+fn snake(camel: &str) -> String {
+    camel
+        .chars()
+        .flat_map(|c| if c.is_uppercase() { vec!['_', c.to_ascii_lowercase()] } else { vec![c] })
+        .collect()
+}
+
+/// The contract's HarnessSettings: the keys of `config.toml` nested as there, in camelCase, each value typed.
+fn harness_settings(harness: &Harness) -> Value {
+    let mut root = Map::new();
+    for (key, text) in harness.values() {
+        let value = match spec_of(key).map(|spec| spec.kind) {
+            Some(Kind::Switch) => Value::Bool(text == "true"),
+            Some(Kind::Count) => text.parse::<u64>().map(Value::from).unwrap_or(Value::Null),
+            Some(Kind::Number) => text.parse::<f64>().map(Value::from).unwrap_or(Value::Null),
+            _ => Value::String(text),
+        };
+        let path: Vec<String> = key.split('.').map(camel).collect();
+        let (last, parents) = path.split_last().expect("a key has a name");
+        let mut node = &mut root;
+        for parent in parents {
+            node = node
+                .entry(parent.clone())
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .expect("a section is an object");
+        }
+        node.insert(last.clone(), value);
+    }
+    Value::Object(root)
+}
+
+pub(super) fn harness_view(view: &HarnessView) -> Value {
+    json!({
+        "settings": harness_settings(&view.saved),
+        "defaults": harness_settings(&view.defaults),
+        "overridden": view.overridden,
+        "restartPending": view.restart_pending,
+        "atRestart": SPECS
+            .iter()
+            .filter(|spec| spec.applies == Applies::AtRestart)
+            .map(|spec| spec.key)
+            .collect::<Vec<_>>(),
+        "fixed": view.fixed.iter().map(|(key, value)| json!({ "key": key, "value": value })).collect::<Vec<_>>(),
+        "secrets": view.secrets.iter().map(|secret| json!({ "name": secret.name, "source": secret.source, "set": secret.set })).collect::<Vec<_>>(),
+    })
+}
+
+/// The values of a HarnessSettings body, by their key in `config.toml`. Any part of it may be left out.
+pub(super) fn harness_values(body: &Value) -> Result<Vec<(String, String)>, InvalidSetting> {
+    fn walk(prefix: &str, value: &Value, out: &mut Vec<(String, String)>) -> Result<(), InvalidSetting> {
+        let refused = |reason: &str| InvalidSetting { key: prefix.to_string(), reason: reason.to_string() };
+        match value {
+            Value::Object(fields) => {
+                for (name, field) in fields {
+                    let key =
+                        if prefix.is_empty() { snake(name) } else { format!("{prefix}.{}", snake(name)) };
+                    walk(&key, field, out)?;
+                }
+            }
+            Value::Bool(b) => out.push((prefix.to_string(), b.to_string())),
+            Value::Number(n) => out.push((prefix.to_string(), n.to_string())),
+            Value::String(text) => out.push((prefix.to_string(), text.clone())),
+            Value::Null | Value::Array(_) if prefix.is_empty() => return Err(refused("must be an object")),
+            Value::Null | Value::Array(_) => return Err(refused("must be a value")),
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    if !body.is_object() {
+        return Err(InvalidSetting { key: String::new(), reason: "must be an object".into() });
+    }
+    walk("", body, &mut out)?;
+    Ok(out)
+}
+
+/// The Vault the user chooses (ADR 0037). A blank `path` turns the Vault off.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct VaultChoiceDto {
+    pub path: String,
+    #[serde(default)]
+    pub writable_folder: Option<String>,
+}
+
+pub(super) fn vault(view: &VaultView) -> Value {
+    let source = match view.source {
+        VaultSource::Saved => "SAVED",
+        VaultSource::Configuration => "CONFIGURATION",
+        VaultSource::None => "NONE",
+    };
+    json!({
+        "path": view.path,
+        "writableFolder": view.writable_folder,
+        "source": source,
+        "available": view.available,
     })
 }

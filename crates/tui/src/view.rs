@@ -63,7 +63,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 fn top_bar(frame: &mut Frame, app: &App, area: Rect) {
     let mut brand = vec![
         Span::styled("◇ ", fg(GOLD)),
-        Span::styled("personal assistant", fg(PAPYRUS).add_modifier(Modifier::BOLD)),
+        Span::styled(app.assistant_name.clone(), fg(PAPYRUS).add_modifier(Modifier::BOLD)),
     ];
     if let Some(s) = &app.session {
         brand.push(Span::styled(format!("  {}", s.label()), fg(FAINT)));
@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(
             rows(&render(&app, 60, 12)),
             vec![
-                " ◇ personal assistant                      ● ready  │ 09:30",
+                " ◇ Milo                                    ● ready  │ 09:30",
                 " ◇────────────◇",
                 " p e r s o n a l   a s s i s t a n t",
                 "",
@@ -585,7 +585,7 @@ mod tests {
         }));
         let text = text(&app, 120, 30);
         for want in [
-            "personal assistant  Pay rise · Work",
+            "Milo  Pay rise · Work",
             "SESSION ───",
             "· thread   Work",
             "● live text on",
@@ -595,7 +595,7 @@ mod tests {
             "AGENDA ───",
             "10-26 09:30   Quarterly plan…",
             "http://127.0.0.1:8080",
-            "assistant · 09:30",
+            "Milo · 09:30",
             "Why",
         ] {
             assert!(text.contains(want), "missing {want:?} in\n{text}");

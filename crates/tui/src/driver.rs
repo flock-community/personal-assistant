@@ -92,6 +92,16 @@ impl Driver {
                     let _ = tx.send(Event::ModelSwitched(backend.switch_model(&name).await));
                 });
             }
+            Effect::AssistantName => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Named(backend.assistant_name().await));
+                });
+            }
+            Effect::RenameAssistant(name) => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Renamed(backend.rename_assistant(&name).await));
+                });
+            }
             Effect::ModelHealth => {
                 tokio::spawn(async move {
                     let _ = tx.send(Event::Health(backend.model_health().await));

@@ -17,12 +17,13 @@ use crate::markdown::render_markdown;
 use crate::palette::{CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
 use crate::reply::{self, Draft};
 
-pub const COMMANDS: [&str; 13] = [
+pub const COMMANDS: [&str; 14] = [
     "/help",
     "/new",
     "/onboarding",
     "/sessions",
     "/model",
+    "/name",
     "/retry",
     "/agenda",
     "/mail",
@@ -33,12 +34,13 @@ pub const COMMANDS: [&str; 13] = [
     "/exit",
 ];
 
-const HELP_LINES: [(&str, &str); 12] = [
+const HELP_LINES: [(&str, &str); 13] = [
     ("/help", "this help"),
     ("/new", "open a new Session (also Ctrl+N)"),
     ("/onboarding", "open the Onboarding Session"),
     ("/sessions", "return to another open Session (also Ctrl+O)"),
     ("/model", "switch the model; /model <name> switches directly"),
+    ("/name", "rename the assistant: /name <new name>"),
     ("/retry", "ask again for the reply that failed"),
     ("/agenda", "list the coming events of the calendar"),
     ("/mail", "read your mail; /mail <gmail query> searches, e.g. /mail from:anna"),
@@ -127,6 +129,9 @@ pub enum Event {
     Notebook(Result<String, String>),
     Audit(Result<Vec<AuditPage>, String>),
     Models(Result<ModelList, String>),
+    /// The assistant's name (ADR 0035), as read and as the user renamed it.
+    Named(Result<String, String>),
+    Renamed(Result<String, String>),
     ModelSwitched(Result<ModelList, String>),
     /// Time to ask whether the model server has memory for the model (ADR 0028).
     HealthDue,
@@ -158,6 +163,8 @@ pub enum Effect {
     Audit,
     ListModels,
     SwitchModel(String),
+    AssistantName,
+    RenameAssistant(String),
     ModelHealth,
     Retry {
         session_id: String,
@@ -268,6 +275,7 @@ pub struct App {
     pub page: Option<Page>,
     pub mail: Option<MailBox>,
     pub current_model: Option<String>,
+    pub assistant_name: String,
     /// Set while the model server has no memory for the model (ADR 0028).
     pub memory: Option<ModelHealth>,
     /// The Session and Messages of the last reply that failed, for /retry.
@@ -312,6 +320,7 @@ impl App {
             page: None,
             mail: None,
             current_model: None,
+            assistant_name: "Milo".into(),
             memory: None,
             failed: None,
             mail_query: String::new(),
@@ -339,7 +348,12 @@ impl App {
 
     /// The user opens a Session (ADR 0011); the client does the same on start.
     pub fn start(&self) -> Vec<Effect> {
-        vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth, Effect::Calendar]
+        vec![
+            Effect::OpenSession { onboarding: false },
+            Effect::ModelHealth,
+            Effect::Calendar,
+            Effect::AssistantName,
+        ]
     }
 
     /// The status-bar warning while the model server has no memory for the model (ADR 0028).
@@ -460,6 +474,13 @@ impl App {
             }
             Event::Models(Ok(list)) => self.open_model_picker(list),
             Event::Models(Err(e)) => self.error(friendly_model_error(&e)),
+            Event::Named(Ok(name)) => self.assistant_name = name,
+            Event::Named(Err(_)) => {}
+            Event::Renamed(Ok(name)) => {
+                self.info(muted(format!("Name: {name}")));
+                self.assistant_name = name;
+            }
+            Event::Renamed(Err(e)) => self.error(e),
             Event::ModelSwitched(Ok(list)) => {
                 self.current_model = list.current.clone();
                 let name = list.current.as_deref().unwrap_or("(none)");
@@ -571,7 +592,8 @@ impl App {
         let failed_ours = event.kind == ReplyKind::Failed && self.draft.is_some();
         self.draft = reply::apply(self.draft.take(), &event);
         match event.kind {
-            ReplyKind::Done => fx.push(Effect::Poll(id)),
+            // The reply may have renamed the assistant.
+            ReplyKind::Done => fx.extend([Effect::Poll(id), Effect::AssistantName]),
             ReplyKind::Failed if failed_ours || self.waiting_since.is_some() => {
                 self.waiting_since = None;
                 self.failed = Some((id, event.answers.clone()));
@@ -929,6 +951,10 @@ impl App {
                 self.mail_query = query.clone();
                 fx.push(Effect::Mail { query, after: None, more: false });
             }
+            "/name" => match text.trim_start_matches("/name").trim() {
+                "" => self.info(muted(format!("Name: {}. /name <new name> renames.", self.assistant_name))),
+                name => fx.push(Effect::RenameAssistant(name.to_string())),
+            },
             "/model" => match text.split_whitespace().nth(1) {
                 Some(name) => fx.push(Effect::SwitchModel(name.to_string())),
                 None => fx.push(Effect::ListModels),
@@ -950,7 +976,7 @@ impl App {
     fn chat(&self, role: Role, when: String, body: Body) -> Entry {
         let label = match role {
             Role::You => "you",
-            Role::Assistant => "assistant",
+            Role::Assistant => &self.assistant_name,
             Role::Error => "error",
             Role::Info => "",
         };
@@ -1217,10 +1243,15 @@ mod tests {
     }
 
     #[test]
-    fn the_client_opens_a_session_asks_after_the_model_and_reads_the_calendar_on_start() {
+    fn the_client_opens_a_session_asks_after_the_model_and_reads_the_calendar_and_the_name_on_start() {
         assert_eq!(
             app().start(),
-            vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth, Effect::Calendar]
+            vec![
+                Effect::OpenSession { onboarding: false },
+                Effect::ModelHealth,
+                Effect::Calendar,
+                Effect::AssistantName
+            ]
         );
         assert_eq!(app().handle(Event::RefreshDue), vec![Effect::ListSessions, Effect::Calendar]);
     }
@@ -1317,7 +1348,7 @@ mod tests {
         );
         assert_eq!(
             app.handle(reply(ReplyKind::Done, "s-1", &ids, "**Hello**")),
-            vec![Effect::Poll("s-1".into())]
+            vec![Effect::Poll("s-1".into()), Effect::AssistantName]
         );
         assert!(app.draft_entry().is_some(), "still on screen until the stored reply is");
         let before = app.entries.len();
@@ -1656,6 +1687,22 @@ mod tests {
         app.handle(ctrl('b'));
         app.handle(Event::Resize(60));
         assert!(app.sidebar_shown(), "the user's choice sticks");
+    }
+
+    #[test]
+    fn name_renames_the_assistant_and_its_replies_carry_the_new_name() {
+        let mut app = app();
+        assert_eq!(type_line(&mut app, "/name"), vec![]);
+        assert!(last_text(&app).contains("Name: Milo"));
+        assert_eq!(type_line(&mut app, "/name Sam Juno"), vec![Effect::RenameAssistant("Sam Juno".into())]);
+
+        app.handle(Event::Renamed(Ok("Sam Juno".into())));
+
+        assert_eq!(app.assistant_name, "Sam Juno");
+        let Entry::Chat { label, .. } = app.chat(Role::Assistant, "09:30".into(), Body::Lines(vec![])) else {
+            panic!("a chat entry")
+        };
+        assert_eq!(label, "Sam Juno");
     }
 
     #[test]

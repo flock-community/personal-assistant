@@ -148,6 +148,23 @@ endpoint GetAudit GET /audit -> {
   200 -> AuditExport
 }
 
+/* The assistant's name (ADR 0035): the one the user gave, in the client or by asking in a Session, else the configured
+   one. */
+type AssistantName {
+  name: String
+}
+
+endpoint GetAssistant GET /assistant -> {
+  200 -> AssistantName
+}
+
+/* The System Framing and the next Onboarding opening use the name from the next turn on. Messages already written keep
+   the old one. 400 with code invalid-fields: the name is blank, longer than 40 characters or spans lines. */
+endpoint RenameAssistant PUT AssistantName /assistant/name -> {
+  200 -> AssistantName
+  400 -> Problem
+}
+
 /* The chat models the model server serves, and the one the assistant uses now (ADR 0024). current is absent while
    the model server serves none. The embedding model is never listed. */
 type ModelList {
@@ -197,6 +214,121 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
   400 -> Problem
   409 -> Problem
   503 -> Problem
+}
+
+/* Harness Settings (ADR 0036): the values of config.toml the user may change in the client, nested and named as there
+   in camelCase. Every field of a body is optional: a PUT sets the fields it carries over what is saved. */
+type InferenceSettings {
+  enableThinking: Boolean?
+}
+
+type PlaceSettings {
+  location: String?,
+  zone: String?
+}
+
+type OnboardingSettings {
+  userMessages: Integer?,
+  minutes: Integer?
+}
+
+type RecallTuning {
+  limit: Integer?,
+  minScore: Number?,
+  maxDistance: Number?,
+  windowTurns: Integer?
+}
+
+type ContextPartSwitches {
+  backstory: Boolean?,
+  recalled: Boolean?,
+  sessionState: Boolean?,
+  threadSummaries: Boolean?
+}
+
+type ContextSettings {
+  window: Integer?,
+  reply: Integer?,
+  framing: Integer?,
+  preferences: Integer?,
+  backstory: Integer?,
+  thread: Integer?,
+  recalled: Integer?,
+  sessionState: Integer?,
+  minTurns: Integer?,
+  dropBlock: Integer?,
+  part5Floor: Integer?,
+  chunk: Integer?,
+  calendar: Integer?,
+  vault: Integer?,
+  connectorResult: Integer?,
+  recall: RecallTuning?,
+  parts: ContextPartSwitches?
+}
+
+type CalendarSettings {
+  days: Integer?
+}
+
+type ConnectorSwitch {
+  enabled: Boolean?
+}
+
+type ConnectorSettings {
+  gmail: ConnectorSwitch?,
+  webSearch: ConnectorSwitch?
+}
+
+type HarnessSettings {
+  inference: InferenceSettings?,
+  place: PlaceSettings?,
+  onboarding: OnboardingSettings?,
+  context: ContextSettings?,
+  calendar: CalendarSettings?,
+  connectors: ConnectorSettings?
+}
+
+/* A value of the configuration the client shows and cannot change, by its key in config.toml. */
+type FixedSetting {
+  key: String,
+  value: String?
+}
+
+/* A secret the backend reads from the environment or the Keychain. set says only whether it is set: no value, and no
+   part or length of one, is ever sent. source names where it comes from. */
+type SecretStatus {
+  name: String,
+  source: String,
+  set: Boolean
+}
+
+/* settings: what the user saved over defaults (config.toml and its PA_* overrides). overridden: the keys whose saved
+   value differs from the default. atRestart: the keys that apply at the next start of the backend; every other key
+   applies from the next reply. restartPending: the keys of atRestart whose saved value is not what runs now. Keys are
+   as in config.toml, such as context.recall.max_distance. */
+type HarnessView {
+  settings: HarnessSettings,
+  defaults: HarnessSettings,
+  overridden: String[],
+  atRestart: String[],
+  restartPending: String[],
+  fixed: FixedSetting[],
+  secrets: SecretStatus[]
+}
+
+endpoint GetHarness GET /harness -> {
+  200 -> HarnessView
+}
+
+/* All or none. 400 with code invalid-setting: the description starts with the key that refused it, then ": ". */
+endpoint SaveHarness PUT HarnessSettings /harness -> {
+  200 -> HarnessView
+  400 -> Problem
+}
+
+/* Removes every saved value: the configuration applies again. */
+endpoint ResetHarness DELETE /harness -> {
+  200 -> HarnessView
 }
 
 /* One event from the user's calendar (ADR 0023). start carries the offset of place.zone, so a client reads the date
@@ -275,6 +407,41 @@ endpoint ListMail GET /mail ?{q: String?, after: String?} -> {
 endpoint GetMail GET /mail/{id: String} -> {
   200 -> MailMessage
   404 -> Problem
+}
+
+/* The user's Vault (ADR 0037): their own folder of notes, such as an Obsidian vault, which the assistant reads and writes new notes in, only inside writableFolder. path is the folder as given, absent when the Vault is off. source: SAVED when the user chose it here, CONFIGURATION when config.toml or PA_VAULT_PATH names it, NONE otherwise. available is true when the folder exists now. */
+enum VaultSource {
+  SAVED,
+  CONFIGURATION,
+  NONE
+}
+
+type VaultSetting {
+  path: String?,
+  writableFolder: String,
+  source: VaultSource,
+  available: Boolean
+}
+
+/* A blank path turns the Vault off, also when the configuration names one. writableFolder is relative to the Vault; absent means Assistant. */
+type VaultChoice {
+  path: String,
+  writableFolder: String?
+}
+
+endpoint GetVault GET /vault -> {
+  200 -> VaultSetting
+}
+
+/* 400 with code vault-not-a-folder when path is not an existing folder, vault-writable-folder when writableFolder is not a folder inside the Vault. */
+endpoint ChooseVault PUT VaultChoice /vault -> {
+  200 -> VaultSetting
+  400 -> Problem
+}
+
+/* Forgets the Vault chosen here, so the configured one is used again. */
+endpoint ForgetVault DELETE /vault -> {
+  200 -> VaultSetting
 }
 
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next

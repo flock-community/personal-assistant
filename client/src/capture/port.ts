@@ -273,6 +273,44 @@ export interface MailMessage {
   truncated: boolean;
 }
 
+/** A Harness Setting's value, by its key in config.toml such as "context.recall.max_distance" (ADR 0036). */
+export type HarnessValue = boolean | number | string;
+export type HarnessValues = Record<string, HarnessValue>;
+
+/** A secret the backend holds. Only whether it is set ever reaches the client, never a value or any part of one. */
+export interface SecretStatus {
+  name: string;
+  /** Where the backend reads it from, such as the environment variable's name. */
+  source: string;
+  set: boolean;
+}
+
+/** The settings page (ADR 0036): what the user saved over the configuration, and what the client may not change. */
+export interface HarnessView {
+  settings: HarnessValues;
+  defaults: HarnessValues;
+  /** The keys whose saved value differs from the default. */
+  overridden: string[];
+  /** The keys that apply at the next start of the backend; the others apply from the next reply. */
+  atRestart: string[];
+  /** The keys of atRestart whose saved value is not what runs now. */
+  restartPending: string[];
+  fixed: { key: string; value?: string }[];
+  secrets: SecretStatus[];
+}
+
+/**
+ * The user's Vault (ADR 0037): their own folder of notes. `path` is absent while the Vault is off. `source` says where
+ * the choice comes from: SAVED in the client, CONFIGURATION from config.toml or PA_VAULT_PATH, NONE when neither names
+ * one. `available` is true when the folder exists now.
+ */
+export interface VaultView {
+  path?: string;
+  writableFolder: string;
+  source: "SAVED" | "CONFIGURATION" | "NONE";
+  available: boolean;
+}
+
 /**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
@@ -329,6 +367,10 @@ export interface Transport {
   eraseRelation(relationId: string, factIds: string[]): Promise<string[]>;
   /** Rewrites a misheard name in place; the Facts stay. Rejects with name-taken for the name of another Relation. */
   renameRelation(relationId: string, name: string): Promise<void>;
+  /** The assistant's name (ADR 0035). */
+  getAssistantName(): Promise<string>;
+  /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */
+  renameAssistant(name: string): Promise<string>;
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;
@@ -345,4 +387,17 @@ export interface Transport {
   listMailLabels(): Promise<MailLabelListing>;
   /** Resolves to undefined for a mail that is not there. */
   getMail(id: string): Promise<MailMessage | undefined>;
+  getHarness(): Promise<HarnessView>;
+  /** All or none. Rejects with BackendRejected "invalid-setting", whose message starts with the key and ": ". */
+  saveHarness(values: HarnessValues): Promise<HarnessView>;
+  /** Removes every saved value: the configuration applies again. */
+  resetHarness(): Promise<HarnessView>;
+  getVault(): Promise<VaultView>;
+  /**
+   * Saves the Vault over the configured one; a blank path turns it off. Rejects with BackendRejected
+   * "vault-not-a-folder" or "vault-writable-folder".
+   */
+  chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
+  /** Forgets the Vault chosen in the client: the configured one applies again. */
+  forgetVault(): Promise<VaultView>;
 }
