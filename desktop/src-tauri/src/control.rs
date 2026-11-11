@@ -50,7 +50,9 @@ pub fn serve(app: AppHandle) {
     let listener = match TcpListener::bind(("127.0.0.1", CONTROL_PORT)) {
         Ok(listener) => listener,
         Err(e) => {
-            stack.note(&format!(":{CONTROL_PORT} is in use ({e}); a browser cannot update or restart the app"));
+            stack.note(&format!(
+                ":{CONTROL_PORT} is in use ({e}); a browser cannot update or restart the app"
+            ));
             return;
         }
     };
@@ -107,7 +109,8 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<(String, String, bool)>
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let mut parts = line.split_whitespace();
-    let (method, path) = (parts.next().unwrap_or_default().to_owned(), parts.next().unwrap_or_default().to_owned());
+    let (method, path) =
+        (parts.next().unwrap_or_default().to_owned(), parts.next().unwrap_or_default().to_owned());
     let mut confirmed = false;
     loop {
         let mut header = String::new();
@@ -127,7 +130,9 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<(String, String, bool)>
 fn route(method: &str, path: &str, confirmed: bool) -> Route {
     match (method, path) {
         ("GET", "/desktop/state") => Route::State,
-        ("POST", "/desktop/check" | "/desktop/update" | "/desktop/relaunch") if !confirmed => Route::Forbidden,
+        ("POST", "/desktop/check" | "/desktop/update" | "/desktop/relaunch") if !confirmed => {
+            Route::Forbidden
+        }
         ("POST", "/desktop/check") => Route::Check,
         ("POST", "/desktop/update") => Route::Update,
         ("POST", "/desktop/relaunch") => Route::Relaunch,

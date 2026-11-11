@@ -531,7 +531,11 @@ fn behind_upstream(repo: &Path, env: &[(String, String)]) -> Result<bool, String
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
         } else {
-            Err(format!("`git {}` failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim()))
+            Err(format!(
+                "`git {}` failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
         }
     };
     git(&["fetch", "--quiet"])?;
