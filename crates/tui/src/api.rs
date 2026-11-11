@@ -107,6 +107,11 @@ struct Notebook {
 }
 
 /// The chat models the model server serves, and the one the assistant uses now (ADR 0024).
+#[derive(Deserialize)]
+struct AssistantName {
+    name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelList {
@@ -128,6 +133,53 @@ pub struct CalendarEvent {
 pub struct Calendar {
     pub configured: bool,
     pub events: Option<Vec<CalendarEvent>>,
+}
+
+/// One hit of a mail search (ADR 0034). `date` is the Date header as Gmail returned it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MailSummary {
+    pub id: String,
+    pub from: String,
+    pub subject: String,
+    pub date: String,
+    pub snippet: String,
+}
+
+/// A page of the mailbox. `configured` is false when the Gmail Connector is off. `next` asks for the page after
+/// this one; `capped` says the search has more than the 200 most recent mails, which are all the backend reads.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MailListing {
+    pub configured: bool,
+    pub messages: Vec<MailSummary>,
+    pub next: Option<String>,
+    pub capped: bool,
+}
+
+/// The labels endpoint is part of the client; /mail does not list labels yet.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MailLabels {
+    pub configured: bool,
+    pub labels: Vec<MailLabel>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MailLabel {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MailMessage {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub date: String,
+    pub body: String,
+    pub truncated: bool,
 }
 
 #[derive(Deserialize)]
@@ -277,6 +329,18 @@ impl Backend {
         self.call::<AuditExport>(self.http.get(self.url(&["audit"])?)).await.map(|a| a.pages)
     }
 
+    pub async fn assistant_name(&self) -> Result<String, String> {
+        let named: AssistantName = self.call(self.http.get(self.url(&["assistant"])?)).await?;
+        Ok(named.name)
+    }
+
+    pub async fn rename_assistant(&self, name: &str) -> Result<String, String> {
+        let body = serde_json::json!({ "name": name });
+        let named: AssistantName =
+            self.call(self.http.put(self.url(&["assistant", "name"])?).json(&body)).await?;
+        Ok(named.name)
+    }
+
     pub async fn models(&self) -> Result<ModelList, String> {
         self.call(self.http.get(self.url(&["models"])?)).await
     }
@@ -302,6 +366,30 @@ impl Backend {
 
     pub async fn calendar(&self) -> Result<Calendar, String> {
         self.call(self.http.get(self.url(&["calendar"])?)).await
+    }
+
+    /// A page of the mail matching a Gmail `query`; the inbox when it is blank. `after` is the `next` of the page before.
+    pub async fn mail(&self, query: &str, after: Option<&str>) -> Result<MailListing, String> {
+        let mut url = self.url(&["mail"])?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            if !query.trim().is_empty() {
+                pairs.append_pair("q", query.trim());
+            }
+            if let Some(after) = after {
+                pairs.append_pair("after", after);
+            }
+        }
+        self.call(self.http.get(url)).await
+    }
+
+    #[allow(dead_code)]
+    pub async fn mail_labels(&self) -> Result<MailLabels, String> {
+        self.call(self.http.get(self.url(&["mail", "labels"])?)).await
+    }
+
+    pub async fn mail_message(&self, id: &str) -> Result<MailMessage, String> {
+        self.call(self.http.get(self.url(&["mail", id])?)).await
     }
 
     fn url(&self, segments: &[&str]) -> Result<Url, String> {
@@ -479,6 +567,22 @@ mod tests {
         let json = r#"{"current": null, "available": ["gemma-4"]}"#;
         let list: ModelList = serde_json::from_str(json).unwrap();
         assert!(list.current.is_none());
+    }
+
+    #[test]
+    fn a_mail_page_reads_its_next_token_and_the_cap_and_a_message_its_body() {
+        let page: MailListing = serde_json::from_str(
+            r#"{"configured":true,"messages":[{"id":"m1","from":"A <a@x.nl>","subject":"Hi","date":"d","snippet":"s"}],"next":null,"capped":true}"#,
+        )
+        .unwrap();
+        assert_eq!((page.messages[0].id.as_str(), page.next, page.capped), ("m1", None, true));
+        let mail: MailMessage = serde_json::from_str(
+            r#"{"id":"m1","from":"A","to":"B","subject":"Hi","date":"d","body":"Hello","truncated":false}"#,
+        )
+        .unwrap();
+        assert_eq!(mail.body, "Hello");
+        let labels: MailLabels = serde_json::from_str(r#"{"configured":false,"labels":[]}"#).unwrap();
+        assert!(!labels.configured && labels.labels.is_empty());
     }
 
     #[test]

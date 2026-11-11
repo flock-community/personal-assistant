@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
 use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
@@ -14,6 +14,7 @@ use pa_domain::model::{
     SessionId, UserMessage,
 };
 
+use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError};
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
@@ -265,6 +266,15 @@ pub trait Approvals: Send + Sync {
     async fn erase_blocked_calls(&self) -> Result<usize, StoreError>;
 }
 
+/// The assistant's name (ADR 0035), the configured one until the user gives another.
+#[async_trait]
+pub trait Assistant: Send + Sync {
+    async fn name(&self) -> Result<String, StoreError>;
+
+    /// The name as stored, or None when it is not a valid name and nothing changed.
+    async fn rename(&self, name: &str) -> Result<Option<String>, StoreError>;
+}
+
 /// The model switcher (ADR 0024).
 #[async_trait]
 pub trait Models: Send + Sync {
@@ -274,6 +284,48 @@ pub trait Models: Send + Sync {
 
     /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0028).
     async fn health(&self) -> Result<ModelHealth, StoreError>;
+}
+
+/// The Harness Settings as the client shows them (ADR 0036). `saved` is what the user saved over `defaults`, the
+/// configuration and its environment overrides. `overridden`: the keys whose saved value differs from the default.
+/// `restart_pending`: the keys of values that apply at a restart and differ from what runs now. `fixed`: values of the
+/// configuration the client shows and never changes; no secret is among them. `secrets`: whether each secret is set,
+/// and where it comes from; never a value or any part of one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HarnessView {
+    pub saved: Harness,
+    pub defaults: Harness,
+    pub overridden: Vec<&'static str>,
+    pub restart_pending: Vec<&'static str>,
+    pub fixed: Vec<(&'static str, Option<String>)>,
+    pub secrets: Vec<SecretStatus>,
+}
+
+/// A secret the backend reads from outside the configuration file, as the client may see it: its name, where it comes
+/// from, and whether it is set. The composition root works out `set`; the value never reaches the application core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SecretStatus {
+    pub name: &'static str,
+    pub source: &'static str,
+    pub set: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum HarnessSave {
+    Saved(Box<HarnessView>),
+    /// Nothing was saved.
+    Invalid(InvalidSetting),
+}
+
+/// The settings page of the client (ADR 0036).
+pub trait HarnessSettings: Send + Sync {
+    fn view(&self) -> HarnessView;
+
+    /// Sets each key to its value over what is saved, all or none.
+    fn save(&self, values: &[(String, String)]) -> Result<HarnessSave, StoreError>;
+
+    /// Removes every override: the configuration applies again.
+    fn reset(&self) -> Result<HarnessView, StoreError>;
 }
 
 /// The Notebook (ADR 0025).
@@ -299,4 +351,116 @@ pub struct Upcoming {
 pub trait CalendarEvents: Send + Sync {
     /// The events of the configured days from now, soonest first.
     async fn upcoming(&self) -> Upcoming;
+
+    /// The events that overlap the days `from` up to, not including, `until` in the configured zone, soonest first.
+    async fn between(&self, from: NaiveDate, until: NaiveDate) -> Upcoming;
+}
+
+/// One hit of a mail search, as the Mail tab lists it (ADR 0034). `date` is the header text Gmail returned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailSummary {
+    pub id: String,
+    pub from: String,
+    pub subject: String,
+    pub date: String,
+    pub snippet: String,
+}
+
+/// One page of a mail search. `next` asks for the page after it. `capped` is true when the search has more mails than
+/// the Mail tab ever reads: it stops at the [`MAIL_CAP`] most recent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailSearch {
+    pub messages: Vec<MailSummary>,
+    pub next: Option<String>,
+    pub capped: bool,
+}
+
+/// The most mails one search of the Mail tab reads, newest first.
+pub const MAIL_CAP: u32 = 200;
+
+/// One mail, read in full for the user. `truncated` is true when the Connector cut the body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailMessage {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub date: String,
+    pub body: String,
+    pub truncated: bool,
+}
+
+/// A Gmail label; `kind` is `system` or `user`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailLabel {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// The Connector did not answer, or answered with something that is not mail. The text is fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the mailbox did not answer")]
+pub struct MailUnavailable;
+
+/// The user's mailbox as the Mail tab reads it (ADR 0034). Read-only; the model is not involved.
+#[async_trait]
+pub trait Mail: Send + Sync {
+    /// False when the Gmail Connector is off; every read then answers empty.
+    fn configured(&self) -> bool;
+
+    async fn labels(&self) -> Result<Vec<MailLabel>, MailUnavailable>;
+
+    /// A page of the mails matching a Gmail search `query`, newest first, and never more than [`MAIL_CAP`] mails
+    /// over all pages. A blank query lists the inbox. `after` is the `next` of the page before.
+    async fn search(&self, query: &str, after: Option<&str>) -> Result<MailSearch, MailUnavailable>;
+
+    /// None when there is no such mail.
+    async fn message(&self, id: &str) -> Result<Option<MailMessage>, MailUnavailable>;
+}
+
+/// Where the Vault in use comes from (ADR 0037): chosen in the client, or the configuration, or neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VaultSource {
+    Saved,
+    Configuration,
+    None,
+}
+
+/// The Vault as the settings show it. `path` is the folder as the user or the configuration gave it, None when the
+/// Vault is off. `available` is true when that folder exists now, so the model is offered the Vault's tools.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultView {
+    pub path: Option<String>,
+    pub writable_folder: String,
+    pub source: VaultSource,
+    pub available: bool,
+}
+
+/// Why a Vault was not saved. The text says which rule, for the client to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VaultRefusal {
+    /// The path is not an existing folder.
+    NotAFolder,
+    /// The writable folder is not a folder inside the Vault.
+    WritableFolder(&'static str),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VaultChange {
+    Changed(VaultView),
+    Refused(VaultRefusal),
+}
+
+/// The user's choice of Vault (ADR 0037), for the settings and the setup.
+#[async_trait]
+pub trait VaultSettings: Send + Sync {
+    async fn vault(&self) -> Result<VaultView, StoreError>;
+
+    /// Saves the Vault at `path`, with the folder inside it the assistant writes in (`Assistant` when None). A blank
+    /// path saves the Vault as off, also when the configuration names one.
+    async fn choose(&self, path: &str, writable_folder: Option<&str>) -> Result<VaultChange, StoreError>;
+
+    /// Forgets the saved choice, so the configuration's Vault is used again.
+    async fn forget(&self) -> Result<VaultView, StoreError>;
 }

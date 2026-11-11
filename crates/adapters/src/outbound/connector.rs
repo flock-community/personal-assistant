@@ -3,6 +3,8 @@
 
 mod gmail;
 mod process;
+mod web_search;
 
 pub use gmail::GmailConnector;
 pub use process::ConnectorProcess;
+pub use web_search::WebSearchConnector;

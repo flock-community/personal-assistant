@@ -1,8 +1,11 @@
 mod approvals;
+mod assistant;
 mod backfill;
 mod calendar;
 mod consolidation;
 mod erase;
+mod harness;
+mod mail;
 mod memory;
 mod models;
 mod notebook;
@@ -10,13 +13,17 @@ pub mod outbound;
 mod relations;
 mod reply;
 mod sessions;
+mod vault;
 mod voice_notes;
 
 pub use approvals::ApprovalService;
+pub use assistant::AssistantService;
 pub use backfill::EmbeddingBackfill;
 pub use calendar::CalendarService;
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
+pub use harness::{HarnessService, HarnessStart};
+pub use mail::MailService;
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use notebook::NotebookService;
@@ -24,15 +31,21 @@ pub use outbound::OutboundPort;
 pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use sessions::SessionService;
+pub use vault::{VaultService, VaultTools};
 pub use voice_notes::VoiceNoteService;
 
 use std::sync::Arc;
 
+use pa_domain::context::TokenCounter;
+
+use crate::harness::Harness;
 use crate::port::outbound::{
-    ApprovalStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore, FactStore, ModelGateway,
-    NotebookFolder, PageSources, RelationStore, ReplyStreams, SessionRepository, SessionStateStore,
-    ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
+    ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore,
+    FactStore, HarnessStore, ModelGateway, NotebookFolder, PageSources, RelationStore, ReplyStreams,
+    SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
+    VaultFolder, VaultSettingStore,
 };
+use crate::settings::{LiveSettings, Settings};
 
 /// The outbound ports the services share, as the composition root wires them.
 #[derive(Clone)]
@@ -47,6 +60,8 @@ pub struct Ports {
     pub approvals: Arc<dyn ApprovalStore>,
     pub disclosures: Arc<dyn DisclosureStore>,
     pub blocked: Arc<dyn BlockedCallLog>,
+    pub assistant_name: Arc<dyn AssistantNameStore>,
+    pub harness: Arc<dyn HarnessStore>,
     pub pages: Arc<dyn PageSources>,
     pub model: Arc<dyn ModelGateway>,
     pub streams: Arc<dyn ReplyStreams>,
@@ -58,6 +73,9 @@ pub struct Ports {
     pub connectors: Vec<Arc<dyn Connector>>,
     /// None turns the Notebook off.
     pub notebook: Option<Arc<dyn NotebookFolder>>,
+    /// The user's Vault on this machine (ADR 0037).
+    pub vault: Arc<dyn VaultFolder>,
+    pub vault_settings: Arc<dyn VaultSettingStore>,
 }
 
 /// A failure as a log line may show it. The ports' errors carry an operation, a status or a cause by contract, never
@@ -75,6 +93,7 @@ pub struct Services {
     pub relations: Arc<RelationService>,
     pub backfill: EmbeddingBackfill,
     pub approvals: Arc<ApprovalService>,
+    pub assistant: Arc<AssistantService>,
     pub notebook: Arc<NotebookService>,
     pub models: Arc<ModelService>,
     /// Every service's model port: the model server's, watched for refusals for memory (ADR 0028).
@@ -83,38 +102,61 @@ pub struct Services {
     pub backlog: Arc<Backlog>,
     pub calendar: Arc<CalendarService>,
     pub voice_notes: Arc<VoiceNoteService>,
+    pub mail: Arc<MailService>,
+    pub harness: Arc<HarnessService>,
+    pub vault: Arc<VaultService>,
 }
 
 impl Services {
     pub fn new(
         ports: Ports,
-        settings: crate::settings::Settings,
-        tokens: Arc<dyn pa_domain::context::TokenCounter>,
+        settings: Settings,
+        tokens: Arc<dyn TokenCounter>,
     ) -> Result<Self, outbound::ConnectorSetupError> {
+        Self::with_harness(ports, HarnessStart::of(Harness::over(settings)), tokens)
+    }
+
+    /// The services over what the backend started with: they run with `start.running` (ADR 0036).
+    pub fn with_harness(
+        ports: Ports,
+        start: HarnessStart,
+        tokens: Arc<dyn TokenCounter>,
+    ) -> Result<Self, outbound::ConnectorSetupError> {
+        let settings = LiveSettings::new(start.running.settings.clone());
+        let harness = Arc::new(HarnessService::new(start, settings.clone(), ports.harness.clone()));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
         let ports = Ports { model: memory.clone(), ..ports };
+        let vault = Arc::new(VaultService::new(
+            ports.vault.clone(),
+            ports.vault_settings.clone(),
+            settings.get().vault,
+        ));
+        let mut connectors = ports.connectors.clone();
+        connectors.push(Arc::new(VaultTools::new(vault.clone())));
         let outbound = Arc::new(OutboundPort::new(
-            &ports.connectors,
+            &connectors,
             ports.approvals.clone(),
             ports.disclosures.clone(),
             ports.blocked.clone(),
             ports.clock.clone(),
         )?);
-        let calendar = Arc::new(CalendarService::new(
-            ports.calendar.clone(),
-            ports.clock.clone(),
-            settings.calendar_days,
-            settings.place.zone,
+        let calendar =
+            Arc::new(CalendarService::new(ports.calendar.clone(), ports.clock.clone(), settings.clone()));
+        let mail = Arc::new(MailService::new(&ports.connectors));
+        let assistant = Arc::new(AssistantService::new(
+            ports.assistant_name.clone(),
+            settings.get().assistant_name.clone(),
         ));
-        let recall = settings.recall;
         let consolidation = ConsolidationService::new(ports.clone());
         let replies = Arc::new(ReplyService::new(
             ports.clone(),
-            settings,
+            settings.clone(),
             tokens,
             consolidation.clone(),
             outbound,
             memory.clone(),
+            assistant.clone(),
+            vault.clone(),
         ));
         let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
@@ -135,6 +177,7 @@ impl Services {
             replies.clone(),
             consolidation.clone(),
             notebook.clone(),
+            assistant.clone(),
         ));
         Ok(Self {
             voice_notes: Arc::new(VoiceNoteService::new(ports.transcriber.clone(), sessions.clone())),
@@ -143,12 +186,16 @@ impl Services {
                 ports.clone(),
                 consolidation.clone(),
                 notebook.clone(),
-                recall,
+                settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
+            mail,
+            harness,
+            assistant,
+            vault,
             backfill: EmbeddingBackfill::new(ports),
             backlog,
             memory,

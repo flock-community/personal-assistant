@@ -8,7 +8,7 @@ use pa_domain::model::{
     AssistantMessage, ClientGroupRef, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId,
 };
 
-use super::{ConsolidationService, NotebookService, Ports, ReplyService};
+use super::{AssistantService, ConsolidationService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
     Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionView, Sessions,
 };
@@ -19,6 +19,7 @@ pub struct SessionService {
     replies: Arc<ReplyService>,
     consolidation: ConsolidationService,
     notebook: Arc<NotebookService>,
+    assistant: Arc<AssistantService>,
 }
 
 impl SessionService {
@@ -27,8 +28,9 @@ impl SessionService {
         replies: Arc<ReplyService>,
         consolidation: ConsolidationService,
         notebook: Arc<NotebookService>,
+        assistant: Arc<AssistantService>,
     ) -> Self {
-        Self { ports, replies, consolidation, notebook }
+        Self { ports, replies, consolidation, notebook, assistant }
     }
 
     /// The Session minted for this client group ref, if one was.
@@ -86,9 +88,9 @@ impl Sessions for SessionService {
         let now = self.ports.clock.now();
         let id = self.ports.sessions.open(&Session::new(SessionId::mint(), now, None))?;
         let opening = if onboarding {
-            Some(opening_message())
+            Some(opening_message(&self.assistant.current()?))
         } else if self.replies.todays_focus()?.is_none() {
-            Some(check_in_message())
+            Some(check_in_message().to_string())
         } else {
             None
         };
@@ -96,7 +98,7 @@ impl Sessions for SessionService {
             let opening = AssistantMessage {
                 id: MessageId::mint(),
                 authored_at: now,
-                text: text.to_string(),
+                text,
                 answers: Vec::new(),
                 recalled: Vec::new(),
             };

@@ -12,7 +12,7 @@ Two properties are load-bearing:
 
 ## 🚀 Install
 
-`install.sh` is a setup wizard for macOS on Apple Silicon and Linux. It checks the build tools, clones the repository, installs the model server, downloads a model, asks for the Notebook folder, your place and time zone, and the optional calendar and Gmail Connector, then builds your own assistant, the terminal client and the desktop app. It asks before installing anything and keeps your answers when you run it again.
+`install.sh` is a setup wizard for macOS on Apple Silicon and Linux. It checks the build tools, clones the repository, installs the model server, downloads a model, asks for the Notebook folder, the optional folder of your own notes, your place and time zone, and the optional calendar and Gmail Connector, then builds your own assistant, the terminal client and the desktop app. It asks before installing anything and keeps your answers when you run it again.
 
 ```bash
 bash -c "$(gh api repos/flock-community/personal-assistant/contents/install.sh -H 'Accept: application/vnd.github.raw')"
@@ -74,7 +74,9 @@ The database is encrypted with SQLCipher ([ADR-0030](docs/adr/0030-the-users-own
 Every setting has a default. To change one, copy `config.example.toml` to `config.toml` (not committed) or set the matching `PA_*` variable listed in it. Secrets come from the environment only: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` and the three `GMAIL_*` values. The `make` targets load `.env` from the repository root, so put them there.
 
 - **Calendar.** Set `CALENDAR_ICS_URL` to the calendar's secret iCal address. Anyone with that address reads the whole calendar. The model sees the next 7 days on every turn ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)).
+- **Web search.** Off by default ([ADR-0034](docs/adr/0034-web-search-is-a-searxng-connector-with-an-approval-for-every-query.md)). Run a [SearXNG](https://docs.searxng.org) instance with `json` in `search.formats`, set `connectors.web_search.enabled = true` (or `PA_WEB_SEARCH_ENABLED=true`) and, if it is not on `127.0.0.1:8888`, `PA_SEARXNG_URL`. Every query asks for an Approval and shows the query; only "once" is offered.
 - **Gmail.** Off by default ([ADR-0022](docs/adr/0022-gmail-is-a-bundled-mcp-connector-with-read-only-access.md)). Create an OAuth client of type "Desktop app" for the Gmail API, copy `.env.example` to `.env` with its ID and secret, run `make gmail-consent`, and add the `GMAIL_REFRESH_TOKEN` it prints. Nothing reaches Gmail until you answer the Approval in the client.
+- **Your notes.** Off by default ([ADR-0037](docs/adr/0037-the-assistant-reads-the-users-vault-and-writes-only-in-its-own-folder.md)). Set `vault.path` (or `PA_VAULT_PATH`) to a folder of your own notes, such as your Obsidian vault, or choose it in the client's settings. The assistant sees the notes you changed last on every turn and can list, search and read the others; the notes stay on this machine, so reads ask nothing. It writes new notes only in `vault.writable_folder` (`Assistant/`), never over a file, and asks for an Approval for each. It never reads hidden folders such as `.obsidian` or the Notebook folder.
 - **Notebook.** A wiki the model writes from what you tell it, in `~/vaults/assistant` ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)). `NOTEBOOK_PATH` moves it, and an empty value turns it off. Pages are plain markdown, so the folder opens as an Obsidian vault. Edit a page and the assistant reads the edit back as a Message. It writes and deletes only pages that carry `owned-by: personal-assistant` in their frontmatter; remove that line and the page is yours.
 
 ### 💻 The terminal client
@@ -93,7 +95,7 @@ make desktop-dev        # runs it from its sources
 
 Linux needs the WebView first (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-dev` with apt, `webkit2gtk4.1-devel` with dnf). If the window stays empty on an NVIDIA GPU, start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
-The app uses whatever already answers on :8000, :8080 and :4173 and starts the rest, and quitting it stops what it started. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
+The app uses whatever already answers on :8000, :8080 and :4173 and starts the rest, and quitting it stops what it started. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. The client's header offers Update, and Restart after `make desktop`, in the window and in a browser on :4173 (ADR 0035). `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
 
 ### 📲 Installing on a phone
 

@@ -20,6 +20,9 @@ pub const MAX_LABEL_NAMES: usize = 5;
 /// archive or delete.
 pub const ALLOWED_SYSTEM_LABELS: [&str; 3] = ["STARRED", "IMPORTANT", "UNREAD"];
 
+static PAGE_TOKEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[\x21-\x7E]{1,1024}$").expect("a valid pattern"));
+
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_-]{1,64}$").expect("a valid pattern"));
 
 #[derive(Debug, Serialize)]
@@ -29,6 +32,14 @@ pub struct MessageSummary {
     pub subject: String,
     pub date: String,
     pub snippet: String,
+}
+
+/// A search result with a page token, for a client that reads more than one page. A search without a `page_token`
+/// argument answers with the bare list of hits.
+#[derive(Debug, Serialize)]
+pub struct SearchPage {
+    pub messages: Vec<MessageSummary>,
+    pub next_page_token: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,9 +82,35 @@ impl GmailApi {
 
     /// Listed ids that are not message ids are skipped.
     pub async fn search(&self, query: &str, max_results: u32) -> Result<Vec<MessageSummary>, Failure> {
+        Ok(self.search_page(query, max_results, None).await?.messages)
+    }
+
+    /// One page of a search. `page_token` is the `next_page_token` of the page before; an empty one asks for the first.
+    pub async fn search_page(
+        &self,
+        query: &str,
+        max_results: u32,
+        page_token: Option<&str>,
+    ) -> Result<SearchPage, Failure> {
         let query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
-        let listing =
-            self.get_json(&format!("/gmail/v1/users/me/messages?q={query}&maxResults={max_results}")).await?;
+        let token = match page_token.filter(|token| !token.is_empty()) {
+            None => String::new(),
+            Some(token) if PAGE_TOKEN.is_match(token) => {
+                format!(
+                    "&pageToken={}",
+                    url::form_urlencoded::byte_serialize(token.as_bytes()).collect::<String>()
+                )
+            }
+            Some(_) => return Err(invalid("page_token is not a Gmail page token")),
+        };
+        let listing = self
+            .get_json(&format!("/gmail/v1/users/me/messages?q={query}&maxResults={max_results}{token}"))
+            .await?;
+        let next_page_token = listing
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|t| PAGE_TOKEN.is_match(t))
+            .map(str::to_string);
         let mut hits = Vec::new();
         for entry in listing.get("messages").and_then(Value::as_array).into_iter().flatten() {
             let id = entry.get("id").and_then(Value::as_str).ok_or(Failure::Unusable)?;
@@ -94,7 +131,7 @@ impl GmailApi {
                 snippet: message.get("snippet").and_then(Value::as_str).unwrap_or_default().to_string(),
             });
         }
-        Ok(hits)
+        Ok(SearchPage { messages: hits, next_page_token })
     }
 
     /// The body is cut at [`MAX_BODY_CHARS`] characters, and `truncated` says so.

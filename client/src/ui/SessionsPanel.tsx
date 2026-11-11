@@ -1,6 +1,7 @@
 import type { PersistenceState } from "../capture/buffer";
 import type { ModelList, SessionId } from "../capture/port";
 import { ModelControl } from "./ModelControl";
+import { NameControl } from "./NameControl";
 import type { SessionListItem } from "./sessions";
 
 /** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Audit. */
@@ -14,7 +15,12 @@ export function SessionsPanel({
   models,
   onListModels,
   onSwitchModel,
+  onRenameAssistant,
   onCloseSession,
+  onToggleMail,
+  mailOpen,
+  onToggleCalendar,
+  calendarOpen,
   onToggleNotebook,
   notebookOpen,
   onToggleAudit,
@@ -36,6 +42,10 @@ export function SessionsPanel({
   onNewSession?: () => void;
   /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
   onCloseSession?: () => void;
+  onToggleMail: () => void;
+  mailOpen: boolean;
+  onToggleCalendar: () => void;
+  calendarOpen: boolean;
   onToggleNotebook: () => void;
   notebookOpen: boolean;
   onToggleAudit: () => void;
@@ -52,6 +62,7 @@ export function SessionsPanel({
   models?: ModelList;
   onListModels: () => Promise<unknown>;
   onSwitchModel: (name: string) => Promise<unknown>;
+  onRenameAssistant: (name: string) => Promise<unknown>;
   className?: string;
 }) {
   return (
@@ -94,6 +105,14 @@ export function SessionsPanel({
         </button>
       </div>
       <p className="m-0 flex-none text-xs text-muted">Closed sessions are in the Audit.</p>
+      <div className="grid flex-none grid-cols-2 gap-2">
+        <button type="button" aria-pressed={mailOpen} onClick={onToggleMail} className="hud-button">
+          Mail
+        </button>
+        <button type="button" aria-pressed={calendarOpen} onClick={onToggleCalendar} className="hud-button">
+          Calendar
+        </button>
+      </div>
       <div className="flex flex-none flex-col gap-2">
         <h2 className="hud-label m-0">Records</h2>
         <div className="grid grid-cols-2 gap-2">
@@ -126,6 +145,7 @@ export function SessionsPanel({
         <dd className={pendingCount > 0 ? "text-pending" : ""}>{pendingCount}</dd>
       </dl>
       <div className="flex flex-none flex-col items-start gap-1 border-t border-line-soft pt-2">
+        <NameControl onRename={onRenameAssistant} />
         <ModelControl models={models} onList={onListModels} onSwitch={onSwitchModel} openUp />
       </div>
     </nav>

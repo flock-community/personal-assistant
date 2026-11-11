@@ -492,6 +492,18 @@ mod relations {
     }
 }
 
+#[tokio::test]
+async fn the_assistant_goes_by_the_configured_name_until_renamed_and_a_blank_name_is_refused() {
+    let api = api();
+    assert_eq!(api.call("GET", "/assistant", None).await, (200, json!({ "name": "Milo" })));
+
+    let (status, problem) = api.call("PUT", "/assistant/name", Some(json!({ "name": " " }))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+    let renamed = api.call("PUT", "/assistant/name", Some(json!({ "name": " Sam " }))).await;
+    assert_eq!(renamed, (200, json!({ "name": "Sam" })));
+    assert_eq!(api.call("GET", "/assistant", None).await, (200, json!({ "name": "Sam" })));
+}
+
 mod models {
     use pa_application::port::outbound::ServedModels;
 
@@ -547,9 +559,70 @@ async fn the_calendar_lists_its_events_in_the_place_zone_and_says_when_it_is_not
         (
             200,
             json!({ "configured": true, "events": [
-                { "title": "Viewing", "start": "2026-09-24T14:00:01+03:00", "allDay": false, "location": "Kerkstraat 3" },
+                { "title": "Viewing", "start": "2026-09-24T14:00:01+03:00", "end": "2026-09-24T15:00:01+03:00", "allDay": false, "location": "Kerkstraat 3" },
             ] })
         )
+    );
+}
+
+#[tokio::test]
+async fn the_calendar_lists_the_days_from_up_to_to_in_the_place_zone_and_refuses_a_wrong_span() {
+    use pa_application::testing::FakeCalendar;
+
+    let calendar = FakeCalendar { events: vec![("Viewing".into(), None)] };
+    let api = api_on(Fakes::new().with_calendar(calendar));
+    let (status, found) = api.call("GET", "/calendar?from=2026-10-05&to=2026-10-12", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(found["events"][0]["start"], "2026-10-05T01:00:00+03:00");
+    assert_eq!(found["events"][0]["end"], "2026-10-05T02:00:00+03:00");
+
+    for query in [
+        "from=2026-10-05",
+        "from=2026-10-12&to=2026-10-05",
+        "from=2026-10-01&to=2026-11-13",
+        "from=5-10&to=6-10",
+    ] {
+        let (status, problem) = api.call("GET", &format!("/calendar?{query}"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{query}");
+    }
+}
+
+#[tokio::test]
+async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_and_read() {
+    let (status, off) = api().call("GET", "/mail", None).await;
+    assert_eq!(
+        (status, off),
+        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
+    );
+    let (status, off) = api().call("GET", "/mail/labels", None).await;
+    assert_eq!((status, off), (200, json!({ "configured": false, "labels": [] })));
+    assert_eq!(api().call("GET", "/mail/m1", None).await.0, 404);
+
+    let on = api_on(Fakes::new().with_gmail());
+    let (status, labels) = on.call("GET", "/mail/labels", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(labels["labels"][1], json!({ "id": "Label_1", "name": "Houses", "kind": "user" }));
+
+    let (status, list) = on.call("GET", "/mail?q=from%3Aanna", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(list["configured"], true);
+    assert_eq!(list["messages"][0]["subject"], "Viewing");
+    let calls = on.fakes.gmail.as_ref().unwrap().calls();
+    assert_eq!(calls[1].1, r#"{"max_results":25,"page_token":"","query":"from:anna"}"#);
+
+    let big = api_on(Fakes::new().with_gmail_mails(300));
+    let (_, first) = big.call("GET", "/mail?q=x", None).await;
+    assert_eq!((first["messages"].as_array().unwrap().len(), first["capped"].clone()), (25, json!(false)));
+    let next = first["next"].as_str().unwrap().to_string();
+    let (status, second) = big.call("GET", &format!("/mail?q=x&after={next}"), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(second["messages"][0]["id"], "m26");
+
+    let (status, message) = on.call("GET", "/mail/m1", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        (message["body"].clone(), message["truncated"].clone()),
+        (json!("See you at 14:00"), json!(true))
     );
 }
 
@@ -851,4 +924,86 @@ async fn an_empty_transcript_stores_nothing_and_one_that_is_not_utf8_is_a_bad_re
         api.voice_note_as("text/plain", &MessageId::mint().to_string(), NOTE_AT, vec![0xff, 0xfe]).await;
     assert_eq!((status, problem["description"].as_str()), (400, Some("body")));
     assert_eq!(api.call("GET", "/sessions", None).await.1, json!([]));
+}
+
+#[tokio::test]
+async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_applies_or_names_the_refused_key()
+{
+    let api = api();
+
+    let (status, view) = api.call("GET", "/harness", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(view["settings"]["context"]["window"], 16000);
+    assert_eq!(view["settings"]["context"]["vault"], 250);
+    assert_eq!(view["settings"]["context"]["recall"]["maxDistance"], 0.55);
+    assert_eq!(view["settings"]["context"]["parts"]["threadSummaries"], true);
+    assert_eq!(view["settings"]["connectors"]["webSearch"]["enabled"], false);
+    assert_eq!(
+        view["atRestart"],
+        json!(["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"])
+    );
+
+    let (status, saved) = api
+        .call(
+            "PUT",
+            "/harness",
+            Some(json!({ "context": { "part5Floor": 2000, "parts": { "backstory": false } } })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["settings"]["context"]["part5Floor"], 2000);
+    assert_eq!(saved["overridden"], json!(["context.part5_floor", "context.parts.backstory"]));
+
+    let (status, problem) =
+        api.call("PUT", "/harness", Some(json!({ "context": { "recall": { "maxDistance": 5 } } }))).await;
+    assert_eq!(status, 400);
+    assert_eq!(problem["code"], "invalid-setting");
+    assert!(problem["description"].as_str().unwrap().starts_with("context.recall.max_distance:"));
+
+    let (status, reset) = api.call("DELETE", "/harness", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(reset["overridden"], json!([]));
+    assert_eq!(reset["settings"]["context"]["part5Floor"], 1500);
+}
+
+#[tokio::test]
+async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
+    let fakes = Fakes::new();
+    fakes.vault.folder("/home/me/vault");
+    let api = api_on(fakes);
+
+    let (status, none) = api.call("GET", "/vault", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        none,
+        json!({ "path": null, "writableFolder": "Assistant", "source": "NONE", "available": false })
+    );
+
+    let (status, saved) = api
+        .call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "Claude/" })))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        saved,
+        json!({ "path": "/home/me/vault", "writableFolder": "Claude", "source": "SAVED", "available": true })
+    );
+    assert_eq!(api.call("GET", "/vault", None).await.1, saved);
+
+    let (status, problem) = api.call("PUT", "/vault", Some(json!({ "path": "/nowhere" }))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("vault-not-a-folder")));
+    let (status, problem) =
+        api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "../x" }))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("vault-writable-folder")));
+    assert_eq!(api.call("GET", "/vault", None).await.1, saved);
+
+    let (status, off) = api.call("PUT", "/vault", Some(json!({ "path": "" }))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        off,
+        json!({ "path": null, "writableFolder": "Assistant", "source": "SAVED", "available": false })
+    );
+
+    let (status, forgotten) = api.call("DELETE", "/vault", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(forgotten["source"], "NONE");
 }

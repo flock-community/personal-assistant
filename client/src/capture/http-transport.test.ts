@@ -235,16 +235,45 @@ describe("httpTransport", () => {
   });
 
   it("reads the calendar with GET /calendar, a null location and null events as absent", async () => {
-    const event = { title: "Dentist", start: "2026-10-27T14:00:00+01:00", allDay: false, location: null };
+    const event = { title: "Dentist", start: "2026-10-27T14:00:00+01:00", end: "2026-10-27T15:00:00+01:00", allDay: false, location: null };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, events: [event] }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: false, events: null }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: false, events: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, events: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "invalid-fields", description: "from, to" }), { status: 400 }));
     vi.stubGlobal("fetch", fetchMock);
 
     expect(await httpTransport().getCalendar()).toEqual({ configured: true, events: [{ ...event, location: undefined }] });
     expect(fetchMock.mock.calls[0]).toEqual(["/calendar", expect.objectContaining({ method: "GET" })]);
     expect(await httpTransport().getCalendar()).toEqual({ configured: false, events: undefined });
+    expect(await httpTransport().getCalendar("2026-10-26", "2026-11-02")).toEqual({ configured: true, events: [] });
+    expect(fetchMock.mock.calls[2]![0]).toBe("/calendar?from=2026-10-26&to=2026-11-02");
+    await expect(httpTransport().getCalendar("2026-11-02", "2026-10-26")).rejects.toThrow();
+  });
+
+  it("reads the mailbox with GET /mail, leaving q out for the inbox, and one mail with GET /mail/{id}", async () => {
+    const hit = { id: "m1", from: "Anna <a@x.nl>", subject: "Hi", date: "Tue, 10 Nov 2026 09:12:00 +0100", snippet: "Hello" };
+    const message = { ...hit, to: "me@x.nl", body: "Hello", truncated: false };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [hit], next: "25:abc", capped: false }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [], next: null, capped: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, labels: [{ id: "INBOX", name: "INBOX", kind: "system" }] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(message), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-not-found", description: null }), { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const page = await httpTransport().listMail("from:anna newer_than:7d");
+    expect(page).toEqual({ configured: true, messages: [hit], next: "25:abc", capped: false });
+    expect(fetchMock.mock.calls[0]![0]).toBe("/mail?q=from%3Aanna+newer_than%3A7d");
+    expect(await httpTransport().listMail("  ", "25:abc")).toEqual({ configured: true, messages: [], next: undefined, capped: true });
+    expect(fetchMock.mock.calls[1]![0]).toBe("/mail?after=25%3Aabc");
+    expect((await httpTransport().listMailLabels()).labels[0]!.name).toBe("INBOX");
+    expect(fetchMock.mock.calls[2]![0]).toBe("/mail/labels");
+    expect(await httpTransport().getMail("m1")).toEqual(message);
+    expect(fetchMock.mock.calls[3]![0]).toBe("/mail/m1");
+    expect(await httpTransport().getMail("gone")).toBeUndefined();
   });
 
   it("switches the model with PUT /models/current and returns the new list", async () => {

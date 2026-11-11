@@ -16,6 +16,7 @@ fn event(title: &str, start: &str, location: Option<&str>, all_day: bool) -> Cal
     CalendarEvent {
         title: title.into(),
         start: start.parse().unwrap(),
+        end: start.parse().unwrap(),
         all_day,
         location: location.map(str::to_string),
     }
@@ -86,6 +87,7 @@ fn at_most_20_events_and_the_rest_are_counted() {
         .map(|i| CalendarEvent {
             title: format!("Event {i}"),
             start: start + Duration::hours(i),
+            end: start + Duration::hours(i),
             all_day: false,
             location: None,
         })
@@ -104,6 +106,7 @@ fn the_block_stays_within_its_cap() {
         .map(|i| CalendarEvent {
             title: format!("Event {i}"),
             start: start + Duration::hours(i),
+            end: start + Duration::hours(i),
             all_day: false,
             location: None,
         })

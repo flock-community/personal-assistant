@@ -2,9 +2,13 @@
 import type {Wirespec} from '../Wirespec';
 
 import {type Calendar} from '../model'
+import {type Problem} from '../model'
 export namespace GetCalendar {
   type Path = {}
-  type Queries = {}
+  type Queries = {
+    "from": string | undefined,
+    "to": string | undefined,
+  }
   type Headers = {}
   export type Request = {
     path: Path
@@ -18,18 +22,29 @@ export namespace GetCalendar {
     headers: {}
     body: Calendar
   }
-  export type Response = Response200
-  export type RequestParams = {}
-  export const request = (): Request => ({
+  export type Response400 = {
+    status: 400
+    headers: {}
+    body: Problem
+  }
+  export type Response = Response200 | Response400
+  export type RequestParams = {"from"?: string, "to"?: string}
+  export const request = (params: RequestParams): Request => ({
     path: {},
     method: "GET",
-    queries: {},
+    queries: {"from": params["from"], "to": params["to"]},
     headers: {},
     body: undefined,
   })
   export type Response200Params = {"body": Calendar}
   export const response200 = (params: Response200Params): Response200 => ({
     status: 200,
+    headers: {},
+    body: params.body,
+  })
+  export type Response400Params = {"body": Problem}
+  export const response400 = (params: Response400Params): Response400 => ({
+    status: 400,
     headers: {},
     body: params.body,
   })
@@ -40,7 +55,10 @@ export namespace GetCalendar {
     to: (it) => ({
       method: "GET",
       path: ["calendar"],
-      queries: {},
+      queries: {
+        ...(it.queries["from"] === undefined ? {} : {"from": serialization.serialize(it.queries["from"])}),
+        ...(it.queries["to"] === undefined ? {} : {"to": serialization.serialize(it.queries["to"])}),
+      },
       headers: {},
       body: serialization.serialize(it.body)
     }),
@@ -51,6 +69,12 @@ export namespace GetCalendar {
             status: 200,
             headers: {},
             body: serialization.deserialize<Calendar>(it.body)
+          };
+        case 400:
+          return {
+            status: 400,
+            headers: {},
+            body: serialization.deserialize<Problem>(it.body)
           };
         default:
           throw new Error(`Cannot internalize response with status: ${it.status}`);
@@ -65,7 +89,8 @@ export namespace GetCalendar {
       
         },
         queries: {
-  
+          "from": it.queries["from"] === undefined ? undefined : serialization.deserialize(it.queries["from"]),
+          "to": it.queries["to"] === undefined ? undefined : serialization.deserialize(it.queries["to"])
         },
         headers: {
   
@@ -78,9 +103,13 @@ export namespace GetCalendar {
         case 200:
           return {
             status: 200,
-            headers: {
-      
-            } as Record<string, string>,
+            headers: {} as Record<string, string>,
+            body: serialization.serialize(it.body),
+          };
+        case 400:
+          return {
+            status: 400,
+            headers: {} as Record<string, string>,
             body: serialization.serialize(it.body),
           };
       }

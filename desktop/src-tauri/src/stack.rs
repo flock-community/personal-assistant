@@ -20,6 +20,8 @@ use crate::login_env::login_env;
 
 pub const BACKEND_PORT: u16 = 8080;
 pub const CLIENT_PORT: u16 = 4173;
+/// The app's control endpoint, which `vite preview` proxies at `/desktop`, so a browser reaches Update and Restart too.
+pub const CONTROL_PORT: u16 = 4174;
 const LOG_TAIL: usize = 500;
 const LOG_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
 const STOP_GRACE: Duration = Duration::from_secs(10);
@@ -34,6 +36,16 @@ pub enum Phase {
     Running,
     Updating,
     Failed,
+}
+
+/// What a check for updates found. Failed means the fetch failed; the log says why.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Check {
+    Available,
+    Current,
+    Failed,
+    Busy,
 }
 
 #[derive(Clone, Copy)]
@@ -132,12 +144,34 @@ impl Stack {
         });
     }
 
-    /// Fetches the upstream now, unless a step is running (an update may be pulling), and answers whether to offer Update.
-    pub fn check_for_updates(&self) -> bool {
-        if !self.state.lock().unwrap().busy {
-            self.update_available.store(behind_upstream(&self.repo, self.env()), Ordering::Relaxed);
+    /// Fetches the upstream now, unless a step is running (an update may be pulling).
+    pub fn check_for_updates(&self) -> Check {
+        if self.busy().is_some() {
+            return Check::Busy;
         }
-        self.update_available()
+        self.log.line("desktop", "checking for updates");
+        match behind_upstream(&self.repo, self.env()) {
+            Ok(behind) => {
+                self.update_available.store(behind, Ordering::Relaxed);
+                let outcome = if behind { "an update is available" } else { "up to date" };
+                self.log.line("desktop", outcome);
+                if behind { Check::Available } else { Check::Current }
+            }
+            Err(reason) => {
+                self.log.line("desktop", &format!("could not check for updates: {reason}"));
+                Check::Failed
+            }
+        }
+    }
+
+    /// The step running now, while a start, restart or update holds the stack.
+    pub fn busy(&self) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        state.busy.then(|| state.detail.clone())
+    }
+
+    pub fn note(&self, text: &str) {
+        self.log.line("desktop", text);
     }
 
     pub fn log_path(&self) -> &Path {
@@ -276,7 +310,8 @@ impl Stack {
         } else {
             let port = CLIENT_PORT.to_string();
             let backend = format!("BACKEND_URL=http://127.0.0.1:{BACKEND_PORT}");
-            let args = [&backend, "npm", "run", "preview", "--", "--port", &port, "--strictPort"];
+            let control = format!("DESKTOP_URL=http://127.0.0.1:{CONTROL_PORT}");
+            let args = [&backend, &control, "npm", "run", "preview", "--", "--port", &port, "--strictPort"];
             self.serve(generation, "client", "env", &args, &self.repo.join("client"))?;
             self.wait(generation, "client", Some("client"), None, client_up)?;
         }
@@ -480,26 +515,32 @@ fn alive(pgid: i32) -> bool {
     unsafe { libc::kill(-pgid, 0) == 0 }
 }
 
-/// Whether the checkout's upstream branch has commits the checkout lacks. A failed fetch (offline, no upstream, a
-/// key that needs a passphrase) counts as no update.
-fn behind_upstream(repo: &Path, env: &[(String, String)]) -> bool {
+/// Whether the checkout's upstream branch has commits the checkout lacks. Err says why the fetch or the count failed
+/// (offline, no upstream, a key that needs a passphrase).
+fn behind_upstream(repo: &Path, env: &[(String, String)]) -> Result<bool, String> {
     let git = |args: &[&str]| {
-        Command::new("git")
+        let output = Command::new("git")
             .args(args)
             .current_dir(repo)
             .env_clear()
             .envs(env.iter().cloned())
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
             .output()
-            .ok()
-            .filter(|output| output.status.success())
+            .map_err(|e| format!("could not run git: {e}"))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        } else {
+            Err(format!(
+                "`git {}` failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        }
     };
-    git(&["fetch", "--quiet"]).is_some()
-        && git(&["rev-list", "--count", "HEAD..@{upstream}"])
-            .and_then(|output| String::from_utf8_lossy(&output.stdout).trim().parse::<u32>().ok())
-            .is_some_and(|count| count > 0)
+    git(&["fetch", "--quiet"])?;
+    let count = git(&["rev-list", "--count", "HEAD..@{upstream}"])?;
+    count.parse::<u32>().map(|count| count > 0).map_err(|_| format!("unexpected count from git: {count:?}"))
 }
 
 fn port_open(port: u16) -> bool {
@@ -606,13 +647,24 @@ mod tests {
         git(&dir, &["init", "--quiet", "upstream"]);
         git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "one"]);
         git(&dir, &["clone", "--quiet", "upstream", "checkout"]);
-        assert!(!behind_upstream(&checkout, &env));
+        assert_eq!(behind_upstream(&checkout, &env), Ok(false));
 
         git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "two"]);
-        assert!(behind_upstream(&checkout, &env));
+        assert_eq!(behind_upstream(&checkout, &env), Ok(true));
 
         git(&checkout, &["pull", "--quiet", "--ff-only"]);
-        assert!(!behind_upstream(&checkout, &env));
+        assert_eq!(behind_upstream(&checkout, &env), Ok(false));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_checkout_without_an_upstream_says_why_it_cannot_check() {
+        let dir = env::temp_dir().join(format!("pa-desktop-no-upstream-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(Command::new("git").args(["init", "--quiet"]).current_dir(&dir).status().unwrap().success());
+        let env: Vec<_> = env::vars().collect();
+        assert!(behind_upstream(&dir, &env).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

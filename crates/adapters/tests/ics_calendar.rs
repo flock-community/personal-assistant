@@ -23,10 +23,12 @@ fn now() -> DateTime<Utc> {
     "2026-10-26T06:00:00Z".parse().unwrap()
 }
 
-fn event(title: &str, start: &str, location: Option<&str>, all_day: bool) -> CalendarEvent {
+fn event(title: &str, start: &str, minutes: i64, location: Option<&str>, all_day: bool) -> CalendarEvent {
+    let start: DateTime<Utc> = start.parse().unwrap();
     CalendarEvent {
         title: title.into(),
-        start: start.parse().unwrap(),
+        start,
+        end: start + Duration::minutes(minutes),
         all_day,
         location: location.map(str::to_string),
     }
@@ -65,19 +67,20 @@ fn the_events_of_the_window_soonest_first_with_recurrences_expanded_an_exdate_an
     assert_eq!(
         found,
         [
-            event("Early call", "2026-10-26T05:30:00Z", None, false),
-            event("Standup", "2026-10-26T08:30:00Z", Some("Zoom"), false),
-            event("Day off", "2026-10-26T23:00:00Z", None, true),
+            event("Early call", "2026-10-26T05:30:00Z", 60, None, false),
+            event("Standup", "2026-10-26T08:30:00Z", 15, Some("Zoom"), false),
+            event("Day off", "2026-10-26T23:00:00Z", 1440, None, true),
             event(
                 "Lunch with Anouk about the move to Lisbon and what it means for the kids",
                 "2026-10-28T11:30:00Z",
+                60,
                 Some("Café Lauw, Utrecht"),
                 false
             ),
-            event("Dentist", "2026-10-29T12:00:00Z", None, false),
-            event("Yoga", "2026-10-30T07:00:00Z", None, false),
-            event("Standup (moved)", "2026-11-02T10:00:00Z", Some("Zoom"), false),
-            event("Standup", "2026-11-04T08:30:00Z", Some("Zoom"), false),
+            event("Dentist", "2026-10-29T12:00:00Z", 60, None, false),
+            event("Yoga", "2026-10-30T07:00:00Z", 60, None, false),
+            event("Standup (moved)", "2026-11-02T10:00:00Z", 15, Some("Zoom"), false),
+            event("Standup", "2026-11-04T08:30:00Z", 15, Some("Zoom"), false),
         ]
     );
 }

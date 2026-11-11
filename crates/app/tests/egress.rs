@@ -1,6 +1,7 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
-//! calendar adapter is the one exception that reaches its configured host (ADR 0023). The Gmail Connector is a program
+//! calendar adapter reaches its configured host (ADR 0023), and so does the web search adapter its search origin
+//! (ADR 0034). The Gmail Connector is a program
 //! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). The
 //! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
 //! libraries that open their own connections, and a base URL overridden at start-up.
@@ -63,7 +64,7 @@ fn offenders(patterns: &[&str], allowed: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn only_the_egress_module_the_model_gateway_the_calendar_adapter_and_the_gmail_connectors_http_module_open_outbound_connections()
+fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_adapter_and_the_gmail_connectors_http_module_open_outbound_connections()
  {
     let found = offenders(
         &OUTBOUND,
@@ -73,6 +74,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_and_the_gmail_c
             "crates/adapters/src/outbound/model.rs",
             "crates/adapters/src/outbound/calendar.rs",
             "crates/adapters/src/outbound/transcription.rs",
+            "crates/adapters/src/outbound/connector/web_search.rs",
             "crates/connector-gmail/src/http.rs",
         ],
     );
@@ -142,6 +144,8 @@ fn only_the_outbound_port_calls_a_connector_which_is_how_every_call_gets_its_app
     let root = workspace();
     let allowed = [
         root.join("crates/application/src/service/outbound.rs"),
+        // The Mail tab reads for the user, not the model: no Approval or Disclosure (ADR 0034).
+        root.join("crates/application/src/service/mail.rs"),
         root.join("crates/application/src/testing.rs"),
         root.join("crates/adapters/src/outbound/connector"),
     ];
@@ -152,6 +156,18 @@ fn only_the_outbound_port_calls_a_connector_which_is_how_every_call_gets_its_app
         .map(|file| file.strip_prefix(&root).unwrap().display().to_string())
         .collect();
     assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_mail_service_calls_only_the_gmail_lookups_so_the_exemption_from_approval_cannot_cover_a_write() {
+    let source = std::fs::read_to_string(workspace().join("crates/application/src/service/mail.rs")).unwrap();
+    let tools = Regex::new(r#"lookup\(\s*"([a-z_]+)""#).unwrap();
+    let named: Vec<&str> = tools.captures_iter(&source).map(|c| c.get(1).unwrap().as_str()).collect();
+    assert!(!named.is_empty());
+    for tool in named {
+        assert!(["search_messages", "get_message", "list_labels"].contains(&tool), "{tool}");
+    }
+    assert!(!source.contains("modify_labels"));
 }
 
 #[test]
@@ -184,4 +200,5 @@ fn the_calendar_address_and_the_gmail_credentials_are_in_no_committed_file() {
     assert!(!example.contains("ics_url"));
     assert!(!example.contains("refresh_token"));
     assert!(example.contains("[connectors.gmail]\nenabled = false"));
+    assert!(example.contains("[connectors.web_search]\nenabled = false"));
 }

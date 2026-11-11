@@ -35,6 +35,8 @@ pub enum Assessment {
     Covered { call: ToolCall, standing: ApprovalId, choice: ApprovalChoice },
     /// The user must answer before the call is made: the request is to be stored, and the turn ends.
     NeedsApproval(Box<PendingApproval>),
+    /// A Lookup of the Vault, which reads inside the Custody Boundary (ADR 0037): no Approval, no Disclosure.
+    WithinCustody(ToolCall),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -103,6 +105,7 @@ impl OutboundPort {
     pub fn tools(&self) -> Vec<ModelTool> {
         self.order
             .iter()
+            .filter(|name| self.offered[*name].connector.enabled())
             .map(|name| {
                 let offered = &self.offered[name];
                 ModelTool {
@@ -116,7 +119,7 @@ impl OutboundPort {
 
     /// Decides what the model's call needs in the turn. Nothing is sent.
     pub fn assess(&self, turn: &TurnInProgress<'_>, call: &ToolCall) -> Result<Assessment, StoreError> {
-        let Some(target) = self.offered.get(&call.name) else {
+        let Some(target) = self.offered.get(&call.name).filter(|t| t.connector.enabled()) else {
             self.blocked.record(&BlockedCall::tool(
                 turn.session_id,
                 &call.name,
@@ -128,6 +131,9 @@ impl OutboundPort {
         };
         let Some(arguments) = canonical_json(&call.arguments) else { return Ok(Assessment::Refused) };
         let call = ToolCall { arguments: arguments.clone(), ..call.clone() };
+        if target.tool.kind == ToolKind::Lookup && target.connector.within_custody() {
+            return Ok(Assessment::WithinCustody(call));
+        }
         // ADR 0020 amendment: while the model reads Connector content, in its Context or from a call of this turn,
         // an Outward Act is asked again, even under Always.
         let ask_again = target.tool.kind == ToolKind::OutwardAct
@@ -172,6 +178,25 @@ impl OutboundPort {
     ) -> Result<ToolExchange, StoreError> {
         let target = &self.offered[&call.name];
         self.send(turn.session_id, turn.reply_id, target, call, standing, choice).await
+    }
+
+    /// Reads from the Vault (ADR 0037). Nothing leaves the machine, so there is no Disclosure; what comes back is the
+    /// user's note text and reaches the model as marked data. A refusal tells the model its fixed reason.
+    pub async fn read_within_custody(&self, session_id: &SessionId, call: &ToolCall) -> ToolExchange {
+        let Some(target) = self.offered.get(&call.name).filter(|t| t.connector.within_custody()) else {
+            return ToolExchange::told(call.clone(), NOT_ON_OFFER);
+        };
+        let connector = target.connector.name();
+        let tool = &target.tool.name;
+        tracing::debug!(session = %session_id, connector, tool, "reading within custody");
+        match target.connector.call(tool, &call.arguments).await {
+            Ok(content) => ToolExchange {
+                call: call.clone(),
+                result: wrap_connector_content(connector, tool, &content),
+                connector_content: true,
+            },
+            Err(e) => ToolExchange::told(call.clone(), format!("The call failed: {}", e.0)),
+        }
     }
 
     /// What the model is told about a request the user answered. A refusal gives the reason. An allowance sends the
@@ -222,6 +247,9 @@ impl OutboundPort {
     ) -> Result<ToolExchange, StoreError> {
         let connector = target.connector.name();
         let tool = &target.tool.name;
+        if asks_for_a_page(&call.arguments) {
+            return Ok(ToolExchange::told(call.clone(), "The call failed, so there is no result."));
+        }
         self.disclosures.save(&Disclosure {
             id: DisclosureId::mint(),
             session_id: session_id.clone(),
@@ -240,6 +268,11 @@ impl OutboundPort {
                 result: wrap_connector_content(connector, tool, &content),
                 connector_content: true,
             },
+            // The Vault's failures are fixed texts about this machine's files, and a refused write wrote nothing.
+            Err(e) if target.connector.within_custody() => {
+                tracing::warn!(session = %session_id, connector, tool, "vault call refused");
+                ToolExchange::told(call.clone(), format!("The call failed: {}", e.0))
+            }
             Err(_) => {
                 tracing::warn!(session = %session_id, connector, tool, "connector call failed");
                 // An Outward Act that failed or timed out may still have been made. The note says so and the exchange
@@ -256,6 +289,12 @@ impl OutboundPort {
             }
         })
     }
+}
+
+/// `page_token` is how the Mail tab reads on for the user (ADR 0034). No tool schema offers it to the model, and a
+/// model that writes it anyway, for example on the word of a mail, gets no call.
+fn asks_for_a_page(arguments: &str) -> bool {
+    serde_json::from_str::<Value>(arguments).is_ok_and(|v| v.get("page_token").is_some())
 }
 
 /// The JSON object with its keys in order at every level, so the same arguments always have the same hash. None
@@ -289,6 +328,13 @@ pub fn hash(canonical_arguments: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_token_in_a_model_call_is_refused() {
+        assert!(asks_for_a_page(r#"{"query":"a","page_token":"x"}"#));
+        assert!(!asks_for_a_page(r#"{"query":"a"}"#));
+        assert!(!asks_for_a_page("not json"));
+    }
 
     #[test]
     fn canonical_json_sorts_keys_at_every_level_and_refuses_what_is_not_an_object() {

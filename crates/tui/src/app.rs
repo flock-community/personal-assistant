@@ -8,22 +8,25 @@ use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
 use crate::api::{
-    AuditPage, Calendar, CalendarEvent, FailureReason, MemoryShortfall, Message, ModelHealth, ModelList,
-    Receipt, ReplyEvent, ReplyKind, ReplyStats, Role as Author, SendMessages, Session, UserMessage, clock_of,
+    AuditPage, Calendar, CalendarEvent, FailureReason, MailListing, MailMessage, MailSummary,
+    MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent, ReplyKind, ReplyStats,
+    Role as Author, SendMessages, Session, UserMessage, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
 use crate::palette::{CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
 use crate::reply::{self, Draft};
 
-pub const COMMANDS: [&str; 12] = [
+pub const COMMANDS: [&str; 14] = [
     "/help",
     "/new",
     "/onboarding",
     "/sessions",
     "/model",
+    "/name",
     "/retry",
     "/agenda",
+    "/mail",
     "/close",
     "/notebook",
     "/audit",
@@ -31,22 +34,25 @@ pub const COMMANDS: [&str; 12] = [
     "/exit",
 ];
 
-const HELP_LINES: [(&str, &str); 11] = [
+const HELP_LINES: [(&str, &str); 13] = [
     ("/help", "this help"),
     ("/new", "open a new Session (also Ctrl+N)"),
     ("/onboarding", "open the Onboarding Session"),
     ("/sessions", "return to another open Session (also Ctrl+O)"),
     ("/model", "switch the model; /model <name> switches directly"),
+    ("/name", "rename the assistant: /name <new name>"),
     ("/retry", "ask again for the reply that failed"),
     ("/agenda", "list the coming events of the calendar"),
+    ("/mail", "read your mail; /mail <gmail query> searches, e.g. /mail from:anna"),
     ("/close", "close this Session; the next Message opens a new one"),
     ("/notebook", "read the Notebook"),
     ("/audit", "read the Audit Export"),
     ("/quit", "quit (also Ctrl+Q)"),
 ];
 
-const KEY_LINES: [(&str, &str); 6] = [
-    ("Esc", "close the Notebook, the Audit Export, the Session list or the Model picker"),
+const KEY_LINES: [(&str, &str); 7] = [
+    ("Esc", "close the Notebook, the Audit Export, the Mail, the Session list or the Model picker"),
+    ("↑/↓ 1-9 ⏎", "in Mail: move, type a number, read the mail; Esc goes back to the list"),
     ("Ctrl+O", "open Sessions"),
     ("Ctrl+N", "new Session"),
     ("Ctrl+B", "show or hide the sidebar"),
@@ -123,6 +129,9 @@ pub enum Event {
     Notebook(Result<String, String>),
     Audit(Result<Vec<AuditPage>, String>),
     Models(Result<ModelList, String>),
+    /// The assistant's name (ADR 0035), as read and as the user renamed it.
+    Named(Result<String, String>),
+    Renamed(Result<String, String>),
     ModelSwitched(Result<ModelList, String>),
     /// Time to ask whether the model server has memory for the model (ADR 0028).
     HealthDue,
@@ -131,6 +140,10 @@ pub enum Event {
     Retried(Result<Option<Receipt>, String>),
     Calendar(Result<Calendar, String>),
     Agenda(Result<Calendar, String>),
+    /// The first page of a mail search, and the pages after it.
+    Mail(Result<MailListing, String>),
+    MailMore(Result<MailListing, String>),
+    MailRead(Result<MailMessage, String>),
 }
 
 /// What the UI asks of the backend; the driver runs these and answers with events.
@@ -150,6 +163,8 @@ pub enum Effect {
     Audit,
     ListModels,
     SwitchModel(String),
+    AssistantName,
+    RenameAssistant(String),
     ModelHealth,
     Retry {
         session_id: String,
@@ -157,6 +172,13 @@ pub enum Effect {
     },
     Calendar,
     Agenda,
+    /// A page of the mailbox. `more` is true for a page after the first, which adds to the list on screen.
+    Mail {
+        query: String,
+        after: Option<String>,
+        more: bool,
+    },
+    MailRead(String),
     Quit,
 }
 
@@ -174,6 +196,21 @@ pub struct ModelPicker {
     pub items: Vec<String>,
     pub current: Option<String>,
     pub selected: usize,
+}
+
+/// The mail the user reads with /mail (ADR 0034): the list of a search, and one mail open from it.
+#[derive(Debug)]
+pub struct MailBox {
+    pub query: String,
+    pub items: Vec<MailSummary>,
+    pub selected: usize,
+    /// The digits typed to pick a row by its number.
+    pub number: String,
+    pub next: Option<String>,
+    pub capped: bool,
+    /// A page or a mail was asked for and has not come.
+    pub waiting: bool,
+    pub open: Option<Page>,
 }
 
 #[derive(Debug)]
@@ -236,11 +273,15 @@ pub struct App {
     pub picker: Option<Picker>,
     pub model_picker: Option<ModelPicker>,
     pub page: Option<Page>,
+    pub mail: Option<MailBox>,
     pub current_model: Option<String>,
+    pub assistant_name: String,
     /// Set while the model server has no memory for the model (ADR 0028).
     pub memory: Option<ModelHealth>,
     /// The Session and Messages of the last reply that failed, for /retry.
     failed: Option<(String, Vec<String>)>,
+    /// The search the last /mail asked for, which its list keeps for the pages after the first.
+    mail_query: String,
     pub calendar: Option<Calendar>,
     pub toast: Option<(String, Instant)>,
     pub backend_error: Option<String>,
@@ -277,9 +318,12 @@ impl App {
             picker: None,
             model_picker: None,
             page: None,
+            mail: None,
             current_model: None,
+            assistant_name: "Milo".into(),
             memory: None,
             failed: None,
+            mail_query: String::new(),
             calendar: None,
             toast: None,
             backend_error: None,
@@ -304,7 +348,12 @@ impl App {
 
     /// The user opens a Session (ADR 0011); the client does the same on start.
     pub fn start(&self) -> Vec<Effect> {
-        vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth, Effect::Calendar]
+        vec![
+            Effect::OpenSession { onboarding: false },
+            Effect::ModelHealth,
+            Effect::Calendar,
+            Effect::AssistantName,
+        ]
     }
 
     /// The status-bar warning while the model server has no memory for the model (ADR 0028).
@@ -355,7 +404,10 @@ impl App {
         match event {
             Event::Key(key) => self.key(key, &mut fx),
             Event::Paste(text)
-                if self.page.is_none() && self.picker.is_none() && self.model_picker.is_none() =>
+                if self.page.is_none()
+                    && self.mail.is_none()
+                    && self.picker.is_none()
+                    && self.model_picker.is_none() =>
             {
                 self.prompt.insert(&text)
             }
@@ -410,8 +462,25 @@ impl App {
                 self.calendar = Some(calendar);
             }
             Event::Agenda(Err(e)) => self.error(e),
+            Event::Mail(Ok(listing)) => self.mail_opened(listing),
+            Event::MailMore(Ok(listing)) => self.mail_more(listing),
+            Event::MailRead(Ok(message)) => self.mail_read(&message),
+            Event::Mail(Err(e)) => self.error(e),
+            Event::MailMore(Err(e)) | Event::MailRead(Err(e)) => {
+                if let Some(mail) = self.mail.as_mut() {
+                    mail.waiting = false;
+                }
+                self.error(e);
+            }
             Event::Models(Ok(list)) => self.open_model_picker(list),
             Event::Models(Err(e)) => self.error(friendly_model_error(&e)),
+            Event::Named(Ok(name)) => self.assistant_name = name,
+            Event::Named(Err(_)) => {}
+            Event::Renamed(Ok(name)) => {
+                self.info(muted(format!("Name: {name}")));
+                self.assistant_name = name;
+            }
+            Event::Renamed(Err(e)) => self.error(e),
             Event::ModelSwitched(Ok(list)) => {
                 self.current_model = list.current.clone();
                 let name = list.current.as_deref().unwrap_or("(none)");
@@ -523,7 +592,8 @@ impl App {
         let failed_ours = event.kind == ReplyKind::Failed && self.draft.is_some();
         self.draft = reply::apply(self.draft.take(), &event);
         match event.kind {
-            ReplyKind::Done => fx.push(Effect::Poll(id)),
+            // The reply may have renamed the assistant.
+            ReplyKind::Done => fx.extend([Effect::Poll(id), Effect::AssistantName]),
             ReplyKind::Failed if failed_ours || self.waiting_since.is_some() => {
                 self.waiting_since = None;
                 self.failed = Some((id, event.answers.clone()));
@@ -611,6 +681,9 @@ impl App {
         if self.page.is_some() {
             return self.page_key(key);
         }
+        if self.mail.is_some() {
+            return self.mail_key(key, fx);
+        }
         if self.picker.is_some() {
             return self.picker_key(key, fx);
         }
@@ -661,6 +734,96 @@ impl App {
             KeyCode::PageDown | KeyCode::Char(' ') => page.scroll = (page.scroll + PAGE_STEP).min(last),
             KeyCode::Home => page.scroll = 0,
             KeyCode::End => page.scroll = last,
+            _ => {}
+        }
+    }
+
+    fn mail_opened(&mut self, listing: MailListing) {
+        if !listing.configured {
+            self.info(muted(
+                "Gmail is not connected. Turn on connectors.gmail.enabled in config.toml, run make gmail-consent, then restart the backend.",
+            ));
+            return;
+        }
+        self.mail = Some(MailBox {
+            query: self.mail_query.clone(),
+            items: listing.messages,
+            selected: 0,
+            number: String::new(),
+            next: listing.next,
+            capped: listing.capped,
+            waiting: false,
+            open: None,
+        });
+    }
+
+    fn mail_more(&mut self, listing: MailListing) {
+        let Some(mail) = self.mail.as_mut().filter(|mail| mail.waiting) else { return };
+        mail.items.extend(listing.messages);
+        mail.next = listing.next;
+        mail.capped = listing.capped;
+        mail.waiting = false;
+    }
+
+    fn mail_read(&mut self, message: &MailMessage) {
+        let Some(mail) = self.mail.as_mut().filter(|mail| mail.waiting) else { return };
+        mail.waiting = false;
+        mail.open = Some(Page { title: "MAIL", lines: mail_lines(message), scroll: 0 });
+    }
+
+    fn mail_key(&mut self, key: KeyEvent, fx: &mut Vec<Effect>) {
+        let Some(mail) = self.mail.as_mut() else { return };
+        if let Some(page) = mail.open.as_mut() {
+            let last = page.lines.len().saturating_sub(1);
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('q') => mail.open = None,
+                KeyCode::Up => page.scroll = page.scroll.saturating_sub(1),
+                KeyCode::Down => page.scroll = (page.scroll + 1).min(last),
+                KeyCode::PageUp => page.scroll = page.scroll.saturating_sub(PAGE_STEP),
+                KeyCode::PageDown | KeyCode::Char(' ') => page.scroll = (page.scroll + PAGE_STEP).min(last),
+                KeyCode::Home => page.scroll = 0,
+                KeyCode::End => page.scroll = last,
+                _ => {}
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.mail = None,
+            KeyCode::Up => {
+                mail.number.clear();
+                mail.selected = mail.selected.saturating_sub(1);
+            }
+            KeyCode::Down => {
+                mail.number.clear();
+                let last = mail.items.len().saturating_sub(1);
+                if mail.selected >= last
+                    && let (Some(after), false) = (mail.next.clone(), mail.waiting)
+                {
+                    mail.waiting = true;
+                    fx.push(Effect::Mail { query: mail.query.clone(), after: Some(after), more: true });
+                }
+                mail.selected = (mail.selected + 1).min(last);
+            }
+            KeyCode::PageUp => mail.selected = mail.selected.saturating_sub(PAGE_STEP),
+            KeyCode::PageDown => {
+                mail.selected = (mail.selected + PAGE_STEP).min(mail.items.len().saturating_sub(1))
+            }
+            KeyCode::Char(c) if c.is_ascii_digit() && mail.number.len() < 3 => mail.number.push(c),
+            KeyCode::Backspace => {
+                mail.number.pop();
+            }
+            KeyCode::Enter => {
+                if let Some(row) =
+                    mail.number.parse::<usize>().ok().filter(|n| (1..=mail.items.len()).contains(n))
+                {
+                    mail.selected = row - 1;
+                }
+                mail.number.clear();
+                if let (Some(item), false) = (mail.items.get(mail.selected), mail.waiting) {
+                    mail.waiting = true;
+                    fx.push(Effect::MailRead(item.id.clone()));
+                }
+            }
             _ => {}
         }
     }
@@ -783,6 +946,15 @@ impl App {
             "/audit" => fx.push(Effect::Audit),
             "/retry" => self.retry(fx),
             "/agenda" => fx.push(Effect::Agenda),
+            "/mail" => {
+                let query = text.trim_start_matches("/mail").trim().to_string();
+                self.mail_query = query.clone();
+                fx.push(Effect::Mail { query, after: None, more: false });
+            }
+            "/name" => match text.trim_start_matches("/name").trim() {
+                "" => self.info(muted(format!("Name: {}. /name <new name> renames.", self.assistant_name))),
+                name => fx.push(Effect::RenameAssistant(name.to_string())),
+            },
             "/model" => match text.split_whitespace().nth(1) {
                 Some(name) => fx.push(Effect::SwitchModel(name.to_string())),
                 None => fx.push(Effect::ListModels),
@@ -804,7 +976,7 @@ impl App {
     fn chat(&self, role: Role, when: String, body: Body) -> Entry {
         let label = match role {
             Role::You => "you",
-            Role::Assistant => "assistant",
+            Role::Assistant => &self.assistant_name,
             Role::Error => "error",
             Role::Info => "",
         };
@@ -880,6 +1052,64 @@ fn audit_lines(pages: &[AuditPage]) -> Vec<Line<'static>> {
     }
     if out.is_empty() {
         out = muted("(the Audit Export is empty)");
+    }
+    out
+}
+
+/// `Anna de Vries <anna@example.com>` as `Anna de Vries`; a bare address stays as it is.
+pub fn mail_sender(from: &str) -> String {
+    let from = from.trim();
+    match from.split_once('<') {
+        Some((name, _)) if !name.trim().trim_matches('"').is_empty() => {
+            name.trim().trim_matches('"').to_string()
+        }
+        Some((_, address)) => address.trim_end_matches('>').trim().to_string(),
+        None => from.to_string(),
+    }
+}
+
+/// A Date header as `10 Nov 09:12`, in the offset the header carries; one that does not parse is shown as it came.
+pub fn mail_date(date: &str) -> String {
+    chrono::DateTime::parse_from_rfc2822(date.trim())
+        .map(|d| d.format("%d %b %H:%M").to_string())
+        .unwrap_or_else(|_| date.to_string())
+}
+
+pub const MAIL_FROM: usize = 22;
+pub const MAIL_SUBJECT: usize = 44;
+
+/// One row of the mail list: its number, sender, subject and date. The selection is styled by the view.
+pub fn mail_row(number: usize, item: &MailSummary) -> String {
+    let subject = if item.subject.trim().is_empty() { "(no subject)" } else { item.subject.trim() };
+    format!(
+        "{number:>3}  {:<from$}  {:<subject_width$}  {}",
+        ellipsize(&mail_sender(&item.from), MAIL_FROM),
+        ellipsize(subject, MAIL_SUBJECT),
+        mail_date(&item.date),
+        from = MAIL_FROM,
+        subject_width = MAIL_SUBJECT,
+    )
+}
+
+fn mail_lines(message: &MailMessage) -> Vec<Line<'static>> {
+    let header = |name: &str, value: &str| {
+        Line::from(vec![
+            Span::styled(format!("{name:<8}"), Style::new().fg(GOLD_DIM)),
+            Span::raw(value.to_string()),
+        ])
+    };
+    let subject = if message.subject.trim().is_empty() { "(no subject)" } else { message.subject.trim() };
+    let mut out = vec![
+        Line::styled(subject.to_string(), Style::new().fg(GOLD).add_modifier(Modifier::BOLD)),
+        header("From", &message.from),
+        header("To", &message.to),
+        header("Date", &mail_date(&message.date)),
+        Line::styled("─".repeat(40), Style::new().fg(RULE)),
+    ];
+    out.extend(message.body.replace("\r\n", "\n").lines().map(|line| Line::raw(line.to_string())));
+    if message.truncated {
+        out.push(Line::raw(""));
+        out.push(Line::styled("(the mail is longer than this; the rest is cut off)", Style::new().fg(MUTED)));
     }
     out
 }
@@ -1013,10 +1243,15 @@ mod tests {
     }
 
     #[test]
-    fn the_client_opens_a_session_asks_after_the_model_and_reads_the_calendar_on_start() {
+    fn the_client_opens_a_session_asks_after_the_model_and_reads_the_calendar_and_the_name_on_start() {
         assert_eq!(
             app().start(),
-            vec![Effect::OpenSession { onboarding: false }, Effect::ModelHealth, Effect::Calendar]
+            vec![
+                Effect::OpenSession { onboarding: false },
+                Effect::ModelHealth,
+                Effect::Calendar,
+                Effect::AssistantName
+            ]
         );
         assert_eq!(app().handle(Event::RefreshDue), vec![Effect::ListSessions, Effect::Calendar]);
     }
@@ -1113,7 +1348,7 @@ mod tests {
         );
         assert_eq!(
             app.handle(reply(ReplyKind::Done, "s-1", &ids, "**Hello**")),
-            vec![Effect::Poll("s-1".into())]
+            vec![Effect::Poll("s-1".into()), Effect::AssistantName]
         );
         assert!(app.draft_entry().is_some(), "still on screen until the stored reply is");
         let before = app.entries.len();
@@ -1252,6 +1487,143 @@ mod tests {
         assert_eq!(app.session_id().as_deref(), Some("s-2"));
     }
 
+    fn mail_page(ids: &[&str], next: Option<&str>, capped: bool) -> MailListing {
+        MailListing {
+            configured: true,
+            messages: ids
+                .iter()
+                .map(|id| MailSummary {
+                    id: (*id).into(),
+                    from: "Anna de Vries <anna@example.com>".into(),
+                    subject: format!("Subject {id}"),
+                    date: "Tue, 10 Nov 2026 09:12:00 +0100".into(),
+                    snippet: "s".into(),
+                })
+                .collect(),
+            next: next.map(Into::into),
+            capped,
+        }
+    }
+
+    fn mail_message(body: &str) -> MailMessage {
+        MailMessage {
+            id: "m2".into(),
+            from: "Anna <anna@example.com>".into(),
+            to: "me@example.com".into(),
+            subject: "Viewing".into(),
+            date: "Tue, 10 Nov 2026 09:12:00 +0100".into(),
+            body: body.into(),
+            truncated: false,
+        }
+    }
+
+    #[test]
+    fn mail_asks_for_the_inbox_or_a_search_and_help_lists_it() {
+        let mut app = app();
+        assert_eq!(
+            type_line(&mut app, "/mail"),
+            vec![Effect::Mail { query: String::new(), after: None, more: false }]
+        );
+        assert_eq!(
+            type_line(&mut app, "/mail from:anna newer_than:7d"),
+            vec![Effect::Mail { query: "from:anna newer_than:7d".into(), after: None, more: false }]
+        );
+        assert!(COMMANDS.contains(&"/mail"));
+        type_line(&mut app, "/help");
+        assert!(last_text(&app).contains("/mail"));
+    }
+
+    #[test]
+    fn mail_says_so_when_gmail_is_not_connected_and_opens_nothing() {
+        let mut app = app();
+        app.handle(Event::Mail(Ok(MailListing {
+            configured: false,
+            messages: Vec::new(),
+            next: None,
+            capped: false,
+        })));
+        assert!(app.mail.is_none());
+        assert!(last_text(&app).contains("Gmail is not connected"));
+    }
+
+    #[test]
+    fn a_mail_is_picked_by_arrow_or_number_read_and_esc_goes_back_to_the_list_and_then_to_the_chat() {
+        let mut app = app();
+        type_line(&mut app, "/mail from:anna");
+        app.handle(Event::Mail(Ok(mail_page(&["m1", "m2", "m3"], None, false))));
+        assert_eq!(app.mail.as_ref().unwrap().query, "from:anna");
+
+        assert_eq!(app.handle(key(KeyCode::Enter)), vec![Effect::MailRead("m1".into())]);
+        app.handle(Event::MailRead(Ok(mail_message("Hi,\r\nSee you at two."))));
+        app.handle(key(KeyCode::Esc));
+        assert!(app.mail.as_ref().unwrap().open.is_none());
+
+        app.handle(key(KeyCode::Down));
+        assert_eq!(app.handle(key(KeyCode::Enter)), vec![Effect::MailRead("m2".into())]);
+        app.handle(Event::MailRead(Ok(mail_message("Hi,\r\nSee you at two."))));
+        let open = app.mail.as_ref().unwrap().open.as_ref().unwrap();
+        let text: Vec<String> = open.lines.iter().map(ToString::to_string).collect();
+        assert_eq!(text[0], "Viewing");
+        assert!(text[1].contains("Anna <anna@example.com>") && text[3].contains("10 Nov 09:12"));
+        assert_eq!(&text[5..], ["Hi,", "See you at two."]);
+        app.handle(key(KeyCode::Esc));
+
+        app.handle(key(KeyCode::Char('3')));
+        assert_eq!(app.handle(key(KeyCode::Enter)), vec![Effect::MailRead("m3".into())]);
+        app.handle(Event::MailRead(Ok(mail_message("x"))));
+        app.handle(key(KeyCode::Esc));
+        app.handle(key(KeyCode::Char('9')));
+        assert_eq!(
+            app.handle(key(KeyCode::Enter)),
+            vec![Effect::MailRead("m3".into())],
+            "a number past the list keeps the row"
+        );
+
+        app.handle(Event::MailRead(Ok(mail_message("x"))));
+        app.handle(key(KeyCode::Esc));
+        app.handle(key(KeyCode::Esc));
+        assert!(app.mail.is_none());
+    }
+
+    #[test]
+    fn the_list_asks_for_the_next_page_at_its_end_and_keeps_the_search() {
+        let mut app = app();
+        type_line(&mut app, "/mail from:anna");
+        app.handle(Event::Mail(Ok(mail_page(&["m1", "m2"], Some("2:tok"), false))));
+        assert!(app.handle(key(KeyCode::Down)).is_empty());
+        let asked = app.handle(key(KeyCode::Down));
+        assert_eq!(
+            asked,
+            vec![Effect::Mail { query: "from:anna".into(), after: Some("2:tok".into()), more: true }]
+        );
+        assert!(app.handle(key(KeyCode::Down)).is_empty(), "one page is asked for at a time");
+        app.handle(Event::MailMore(Ok(mail_page(&["m3"], None, true))));
+        let mail = app.mail.as_ref().unwrap();
+        assert_eq!((mail.items.len(), mail.next.clone(), mail.capped), (3, None, true));
+    }
+
+    #[test]
+    fn a_failed_mail_read_says_so_and_keeps_the_list() {
+        let mut app = app();
+        app.handle(Event::Mail(Ok(mail_page(&["m1"], None, false))));
+        app.handle(key(KeyCode::Enter));
+        app.handle(Event::MailRead(Err("the backend failed the request (HTTP 424)".into())));
+        assert!(app.mail.is_some() && !app.mail.as_ref().unwrap().waiting);
+        assert_eq!(app.handle(key(KeyCode::Enter)), vec![Effect::MailRead("m1".into())]);
+    }
+
+    #[test]
+    fn mail_rows_show_the_sender_name_the_subject_and_the_date_as_the_header_wrote_it() {
+        let item = mail_page(&["m1"], None, false).messages.remove(0);
+        assert_eq!(mail_sender("Anna <a@x.nl>"), "Anna");
+        assert_eq!(mail_sender("\"Vries, Anna\" <a@x.nl>"), "Vries, Anna");
+        assert_eq!(mail_sender("<a@x.nl>"), "a@x.nl");
+        assert_eq!(mail_sender("a@x.nl"), "a@x.nl");
+        assert_eq!(mail_date("last Tuesday"), "last Tuesday");
+        let row = mail_row(7, &item);
+        assert!(row.starts_with("  7  Anna de Vries") && row.ends_with("10 Nov 09:12"), "{row}");
+    }
+
     #[test]
     fn the_notebook_opens_as_a_page_that_scrolls_and_closes() {
         let mut app = app();
@@ -1315,6 +1687,22 @@ mod tests {
         app.handle(ctrl('b'));
         app.handle(Event::Resize(60));
         assert!(app.sidebar_shown(), "the user's choice sticks");
+    }
+
+    #[test]
+    fn name_renames_the_assistant_and_its_replies_carry_the_new_name() {
+        let mut app = app();
+        assert_eq!(type_line(&mut app, "/name"), vec![]);
+        assert!(last_text(&app).contains("Name: Milo"));
+        assert_eq!(type_line(&mut app, "/name Sam Juno"), vec![Effect::RenameAssistant("Sam Juno".into())]);
+
+        app.handle(Event::Renamed(Ok("Sam Juno".into())));
+
+        assert_eq!(app.assistant_name, "Sam Juno");
+        let Entry::Chat { label, .. } = app.chat(Role::Assistant, "09:30".into(), Body::Lines(vec![])) else {
+            panic!("a chat entry")
+        };
+        assert_eq!(label, "Sam Juno");
     }
 
     #[test]
