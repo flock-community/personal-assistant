@@ -101,7 +101,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: whisper android android-install android-test download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: whisper searxng android android-install android-test download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli
 
 help: ## Show this help
@@ -339,6 +339,15 @@ whisper: ## Serve speech to text for voice notes on :8002 (fetches the Whisper m
 	@echo "==> whisper-server  model=$(WHISPER_MODEL)  port=$(WHISPER_PORT)"
 	whisper-server -m "$(WHISPER_FILE)" --host 127.0.0.1 --port $(WHISPER_PORT) -l auto
 
+# ADR 0034: SearXNG for the web search Connector, in a container on 127.0.0.1:8888 (docker-compose.yml).
+COMPOSE ?= docker compose
+
+# $(call web_search,key): a shell command that prints key of [connectors.web_search] in $$conf, quotes removed.
+web_search = awk '/^\[/ { s = ($$0 =="[connectors.web_search]") } s && /^$(1)[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); gsub(/"/, ""); print; exit }' "$$conf" 2>/dev/null
+
+searxng: ## Run SearXNG for web search on :8888 in Docker (COMPOSE="podman compose" for Podman)
+	$(COMPOSE) up -d --wait searxng
+
 # ADR 0034: the Android app that records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
 ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ANDROID_APK  := android/app/build/outputs/apk/release/app-release.apk
@@ -368,7 +377,7 @@ else
 ASSISTANT_ENCRYPTION ?= key-file
 endif
 
-assistant: ## Run your own assistant on :8080, its encrypted database in ~/.local/share/personal-assistant
+assistant: ## Run your own assistant on :8080, its encrypted database in ~/.local/share/personal-assistant; starts SearXNG when web search is on
 	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
 	mkdir -p "$(ASSISTANT_DATA)"; \
 	if [ ! -e "$(ASSISTANT_DB)" ]; then \
@@ -385,6 +394,12 @@ assistant: ## Run your own assistant on :8080, its encrypted database in ~/.loca
 	done; \
 	set -a; [ -f .env ] && . ./.env; set +a; \
 	[ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && export PA_GMAIL_ENABLED=true; \
+	conf="$${PA_CONFIG:-config.toml}"; \
+	search="$${PA_WEB_SEARCH_ENABLED:-$$($(call web_search,enabled))}"; \
+	url="$${PA_SEARXNG_URL:-$$($(call web_search,url))}"; \
+	if [ "$$search" = true ] && [ "$${url:-http://127.0.0.1:8888}" = http://127.0.0.1:8888 ]; then \
+	  $(COMPOSE) up -d --wait searxng || echo "warning: SearXNG did not start, so web search fails until 'make searxng' works"; \
+	fi; \
 	cargo build --release --bin connector-gmail --bin personal-assistant; \
 	$(BACKEND_ENV) PA_PORT=8080 PA_DB_PATH="$(ASSISTANT_DB)" PA_DB_ENCRYPTION=$(ASSISTANT_ENCRYPTION) \
 	  PA_DB_KEY_FILE="$(ASSISTANT_KEY_FILE)" ./target/release/personal-assistant

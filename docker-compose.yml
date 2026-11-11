@@ -1,0 +1,46 @@
+# SearXNG for the web search Connector (ADR 0034): `make searxng`, or install.sh's web search stage.
+# One project name, so every checkout and worktree shares the one container and its volume.
+name: personal-assistant
+
+services:
+  searxng:
+    # Pinned, not :latest: a broken upstream latest would stop web search. Update the pin by hand.
+    image: docker.io/searxng/searxng:2026.10.24-ef0ec03da@sha256:7c7cbe509429e82755104b2a95f52085a98633c95d53f44e4e905fa3a59f08c8
+    # Writes settings.yml from the template, with a fresh secret, the first time only.
+    # shortcut: later template edits do not reach an existing volume; `docker compose down -v` resets it.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        if [ ! -s /etc/searxng/settings.yml ]; then
+          secret="$$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          sed "s|__SEARXNG_SECRET__|$$secret|g" /tmp/searxng-settings.yml.template > /etc/searxng/settings.yml
+        fi
+        exec /usr/local/searxng/entrypoint.sh
+    ports:
+      - "127.0.0.1:${SEARXNG_HOST_PORT:-8888}:8080"
+    volumes:
+      - searxng-data:/etc/searxng
+      - ./searxng/settings.yml:/tmp/searxng-settings.yml.template:ro,z
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:${SEARXNG_HOST_PORT:-8888}/
+    # The image's entrypoint chowns /etc/searxng and drops to the searxng user; it needs these and no more.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+    healthcheck:
+      # /healthz, not a search: a search every 5 seconds gets the engines to block this address.
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=5).read(1)\""]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  searxng-data:

@@ -1,0 +1,11 @@
+use_default_settings: true
+
+server:
+  secret_key: "__SEARXNG_SECRET__"
+  limiter: false
+
+# The Connector reads the JSON output; without json here SearXNG answers 403.
+search:
+  formats:
+    - html
+    - json

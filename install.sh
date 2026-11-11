@@ -200,7 +200,7 @@ finish() {
 
 run_wizard() {
 
-TOTAL_STAGES=11
+TOTAL_STAGES=12
 
 # Piped from curl, stdin is the script itself; prompts must read the terminal.
 if [[ ! -t 0 ]]; then
@@ -534,6 +534,46 @@ else
 fi
 
 # ── 10 ────────────────────────────────────────────────────────────────────
+stage "Web search (optional)"
+say "The assistant can search the web through SearXNG, a search engine you host yourself (ADR 0034)."
+say "Every search asks you first and shows the query. The query goes to SearXNG, then to the engines it asks."
+if confirm "Set up web search?"; then
+  current_url=$(toml_get connectors.web_search url)
+  ask_default SEARXNG_URL "SearXNG address (Enter for one on this machine):" "${current_url:-http://127.0.0.1:8888}"
+  runtime=""
+  has docker && runtime=docker
+  [[ -z "$runtime" ]] && has podman && runtime=podman
+  if [[ "$SEARXNG_URL" == http://127.0.0.1:8888 ]] && ! searxng_ok "$SEARXNG_URL"; then
+    if [[ -z "$runtime" ]]; then
+      warn "Docker or Podman runs SearXNG here; neither is installed."
+      open_url "https://docs.searxng.org/admin/installation.html"
+      step "Install SearXNG another way, with json in search.formats, on 127.0.0.1:8888. Then press Enter."
+      pause
+    elif ! "$runtime" info >/dev/null 2>&1; then
+      warn "$runtime is installed but not running. Start it (Docker Desktop, colima, ...), then press Enter."
+      pause
+    fi
+    if [[ -n "$runtime" ]] && "$runtime" info >/dev/null 2>&1; then
+      run_cmd "SearXNG in $runtime (docker-compose.yml)" make -s searxng COMPOSE="$runtime compose"
+    fi
+  fi
+  if searxng_ok "$SEARXNG_URL"; then
+    say "✓ SearXNG answers JSON at $SEARXNG_URL"
+  else
+    warn "No JSON answer from $SEARXNG_URL. A 403 means json is missing from search.formats."
+    SKIPPED+=("web search: SearXNG at $SEARXNG_URL does not answer JSON yet; it is enabled anyway")
+  fi
+  set_toml connectors.web_search enabled true
+  set_toml connectors.web_search url "$(toml_str "$SEARXNG_URL")"
+  say "✓ config.toml: [connectors.web_search] enabled = true, url = $SEARXNG_URL"
+  [[ "$runtime" == docker && "$OS" == Darwin ]] && note "SearXNG runs only while Docker runs; start Docker at login."
+  pause
+else
+  note "Skipped; config.toml keeps what it had. Re-run this wizard to add it later."
+  sleep 1
+fi
+
+# ── 11 ────────────────────────────────────────────────────────────────────
 stage "Clients"
 say "Your own assistant ('make assistant') is a release build on :8080 with its data in"
 say "$HOME/.local/share/personal-assistant/, apart from the dev backend on :8090 the repo uses for development."
@@ -562,7 +602,7 @@ fi
 note "On your phone: 'tailscale serve' puts the client on your tailnet; see the README's phone section."
 pause
 
-# ── 11 ────────────────────────────────────────────────────────────────────
+# ── 12 ────────────────────────────────────────────────────────────────────
 stage "Desktop app"
 APP_NAME="Personal Assistant.app"
 APP_BUILT="desktop/src-tauri/target/release/bundle/macos/$APP_NAME"
@@ -624,6 +664,9 @@ has() { command -v "$1" >/dev/null 2>&1; }
 has_nvcc() {
   [[ -x /opt/cuda/bin/nvcc || -x /usr/local/cuda/bin/nvcc ]] || has nvcc
 }
+
+# searxng_ok URL: SearXNG at URL answers a search in JSON.
+searxng_ok() { curl -fsS -o /dev/null --max-time 5 "$1/search?q=test&format=json" 2>/dev/null; }
 
 is_checkout() { [[ -f "$1/Makefile" && -d "$1/crates/app" && -f "$1/config.example.toml" ]]; }
 
