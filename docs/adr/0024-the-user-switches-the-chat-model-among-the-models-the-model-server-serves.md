@@ -65,8 +65,9 @@ llama-server on `EMBED_PORT` (ADR 0017).
   before, since only one fits on the GPU. A llama-server that lists one model still answers a switch with `model-fixed`.
 - The model in `.model` loads at start (`load-on-startup`), and the backend names it until a switch or a restart.
 - Each model gets its own flags in the preset: `CPU_MOE_<name>` for a MoE model, `NGL_<name>` for a dense model, and
-  llama-server's `--fit` for any other. `LLAMA_MTP=1` adds the MTP draft head in `<model>/mtp/` to the models that
-  have one.
+  llama-server's `--fit` for any other, plus extra preset keys in `PRESET_<name>` (Qwen3.8 27B: ubatch 512 and the
+  model card's non-thinking sampling). The MTP draft head in `<model>/mtp/` is used for the models that have one;
+  `LLAMA_MTP=0` turns it off.
 - The router reads models only from the preset. It gets an empty `LLAMA_CACHE`, so it does not also list the GGUFs in
   the Hugging Face cache. A catalog model that is only in that cache still gets a preset section with its absolute path.
 - The first reply after a switch waits while the router loads the model: 30 to 60 s for a model of 15 to 20 GB. The

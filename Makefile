@@ -84,13 +84,14 @@ EMBED_PORT    ?= 8001
 # Alone on the GPU, 28 filled 10.4 GB and wrote 62 tok/s instead of 48.
 CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 32
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
-# Qwen3.8 27B is dense: each layer off the GPU costs decode speed. Alone on the GPU at 32k context and q8_0 KV,
-# 40 layers fill 11.4 GB and decode 6.7 tok/s; with LLAMA_MTP=1, 32 layers fill 11.7 GB and decode 9-11 tok/s.
-# The embedding server takes 2.2 GB of VRAM next to it, so the defaults keep 16 layers of margin: 24, or 16 with MTP.
-# Neither default is measured next to the embedding server; raise it until the model no longer loads.
-NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),16,24)
+# Qwen3.8 27B is dense: each layer off the GPU costs decode speed. Measured 2026-11-11 next to the embedding server
+# (2.6 GB), 32k context, q8_0 KV, ubatch 512: with MTP 24 layers fill 11.8 GB and decode 7-9 tok/s (26 does not load);
+# without MTP 32 layers fill 11.7 GB and decode 4.6 tok/s. A ubatch of 1024 decodes no faster and costs ~375 MB.
+NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),24,32)
+# The model card's sampling for non-thinking mode, which the backend uses (enable_thinking is off by default).
+PRESET_Qwen3.8-27B-Q4_K_M ?= ubatch-size=512 temp=0.7 top-p=0.8 top-k=20 min-p=0 presence-penalty=1.5
 # 1 drafts tokens with the MTP head in <model dir>/mtp/*.gguf, for the models that have one.
-LLAMA_MTP       ?= 0
+LLAMA_MTP       ?= 1
 LLAMA_CTX       ?= 32768
 LLAMA_KV_TYPE   ?= q8_0
 LLAMA_THREADS   ?= 8
@@ -215,6 +216,7 @@ mtp=$$({ find "$(MODEL_DIR)/$(1)/mtp" -maxdepth 1 -name '*.gguf' 2>/dev/null || 
 if [ -n "$$gguf" ]; then \
   printf '\n[%s]\nmodel = %s\n' "$(1)" "$$gguf"; \
   $(if $(CPU_MOE_$(1)),echo 'n-gpu-layers = 99'; echo 'n-cpu-moe = $(CPU_MOE_$(1))';,$(if $(NGL_$(1)),echo 'n-gpu-layers = $(NGL_$(1))';)) \
+  $(foreach kv,$(PRESET_$(1)),echo '$(subst =, = ,$(kv))';) \
   $(if $(filter 1,$(LLAMA_MTP)),[ -z "$$mtp" ] || printf 'spec-type = draft-mtp\nmodel-draft = %s\nn-gpu-layers-draft = all\nspec-draft-n-max = 3\n' "$$mtp";) \
   $(if $(filter $(1),$(MODEL)),echo 'load-on-startup = true';) \
 fi;
