@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMediaQuery } from "./motion";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
@@ -48,6 +48,9 @@ import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } f
 import { Meters } from "./Meters";
 import { applyReplyUpdate, onReconnect, showsDraft, type Draft } from "./streaming";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
+
+// FullCalendar is most of a bundle; only the Calendar tab loads it.
+const CalendarView = lazy(() => import("./CalendarView").then((module) => ({ default: module.CalendarView })));
 
 const POLL_INTERVAL_MS = 3000;
 // A request waits for the user, not for the backend: the poll then runs every 18 s.
@@ -105,6 +108,7 @@ export function App() {
   const [models, setModels] = useState<ModelList | undefined>(undefined);
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [mail, setMail] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
@@ -142,7 +146,7 @@ export function App() {
   const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
   const replyActive =
     replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
-  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail;
+  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || calendarOpen;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
@@ -530,6 +534,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setMail(false);
+    setCalendarOpen(false);
     setViewError(undefined);
     setSessionsOpen(false);
   }
@@ -546,6 +551,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setCalendarOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Notebook: ${error.message}`);
@@ -557,6 +563,7 @@ export function App() {
     setViewError(undefined);
     if (mail) {
       setMail(false);
+      setCalendarOpen(false);
       return;
     }
     setNotebook(undefined);
@@ -567,7 +574,22 @@ export function App() {
     setMail(true);
   }
 
-  /** A read of the Mail tab. Unreachable marks the backend so for the whole client; the view words the failure. */
+  function onToggleCalendar() {
+    setViewError(undefined);
+    if (calendarOpen) {
+      setCalendarOpen(false);
+      return;
+    }
+    setNotebook(undefined);
+    setAudit(undefined);
+    setPrivacy(undefined);
+    setErase(undefined);
+    setMail(false);
+    setSessionsOpen(false);
+    setCalendarOpen(true);
+  }
+
+  /** A read of the Mail or Calendar tab. Unreachable marks the backend so for the whole client; the view words the failure. */
   const mailCall = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
     try {
       return await work();
@@ -579,6 +601,7 @@ export function App() {
   const onMailLabels = useCallback(() => mailCall(() => transportRef.current.listMailLabels()), [mailCall]);
   const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
   const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
+  const onCalendarRange = useCallback((from: string, to: string) => mailCall(() => transportRef.current.getCalendar(from, to)), [mailCall]);
 
   async function onToggleAudit() {
     setViewError(undefined);
@@ -592,6 +615,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setCalendarOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Audit: ${error.message}`);
@@ -612,6 +636,7 @@ export function App() {
       setAudit(undefined);
       setErase(undefined);
       setMail(false);
+      setCalendarOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return Privacy Status: ${error.message}`);
@@ -640,6 +665,7 @@ export function App() {
     setAudit(undefined);
     setPrivacy(undefined);
     setMail(false);
+    setCalendarOpen(false);
     setViewError(undefined);
     setSessionsOpen(false);
     eraseOpenings.current += 1;
@@ -873,6 +899,8 @@ export function App() {
       onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
       onToggleMail={onToggleMail}
       mailOpen={mail}
+      onToggleCalendar={onToggleCalendar}
+      calendarOpen={calendarOpen}
       onToggleNotebook={() => void onToggleNotebook()}
       notebookOpen={notebook !== undefined}
       onToggleAudit={() => void onToggleAudit()}
@@ -956,6 +984,10 @@ export function App() {
           >
             {mail ? (
               <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
+            ) : calendarOpen ? (
+              <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>
+                <CalendarView onRange={onCalendarRange} />
+              </Suspense>
             ) : erase !== undefined ? (
               <>
                 <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />

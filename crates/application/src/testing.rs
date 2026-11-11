@@ -1099,7 +1099,7 @@ impl Connector for FakeGmail {
     }
 }
 
-/// A calendar with fixed events, an hour after the time it is asked about.
+/// A calendar with fixed events of an hour, an hour after the start of the span it is asked about.
 pub struct FakeCalendar {
     pub events: Vec<(String, Option<String>)>,
 }
@@ -1110,13 +1110,19 @@ impl Calendar for FakeCalendar {
         true
     }
 
-    async fn upcoming(&self, now: DateTime<Utc>, _: u32) -> Option<Vec<CalendarEvent>> {
+    async fn between(
+        &self,
+        _: DateTime<Utc>,
+        from: DateTime<Utc>,
+        _: DateTime<Utc>,
+    ) -> Option<Vec<CalendarEvent>> {
         Some(
             self.events
                 .iter()
                 .map(|(title, location)| CalendarEvent {
                     title: title.clone(),
-                    start: now + Duration::hours(1),
+                    start: from + Duration::hours(1),
+                    end: from + Duration::hours(2),
                     all_day: false,
                     location: location.clone(),
                 })

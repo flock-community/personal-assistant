@@ -108,7 +108,12 @@ impl Calendar for IcsCalendar {
         self.address.is_some()
     }
 
-    async fn upcoming(&self, now: DateTime<Utc>, days: u32) -> Option<Vec<CalendarEvent>> {
+    async fn between(
+        &self,
+        now: DateTime<Utc>,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Option<Vec<CalendarEvent>> {
         let address = self.address.as_ref()?;
         let mut read = self.read.lock().await;
         if read.at.is_none_or(|at| now - at >= self.ttl) {
@@ -132,6 +137,6 @@ impl Calendar for IcsCalendar {
             read.at = Some(now);
         }
         let events = read.events.as_ref()?;
-        Some(occurrences(events, now, now + Duration::days(i64::from(days)), self.zone))
+        Some(occurrences(events, from, until, self.zone))
     }
 }

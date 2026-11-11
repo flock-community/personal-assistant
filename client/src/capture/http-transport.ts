@@ -283,8 +283,10 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
-    async getCalendar(): Promise<CalendarListing> {
-      const { body } = await answered(() => api.GetCalendar());
+    async getCalendar(from?: string, to?: string): Promise<CalendarListing> {
+      const response = await answered(() => api.GetCalendar({ from, to }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+      const { body } = response;
       return {
         configured: body.configured,
         events: body.events?.map((event) => ({ ...event, location: event.location ?? undefined })) ?? undefined,

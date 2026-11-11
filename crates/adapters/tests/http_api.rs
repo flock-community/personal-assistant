@@ -547,10 +547,32 @@ async fn the_calendar_lists_its_events_in_the_place_zone_and_says_when_it_is_not
         (
             200,
             json!({ "configured": true, "events": [
-                { "title": "Viewing", "start": "2026-09-24T14:00:01+03:00", "allDay": false, "location": "Kerkstraat 3" },
+                { "title": "Viewing", "start": "2026-09-24T14:00:01+03:00", "end": "2026-09-24T15:00:01+03:00", "allDay": false, "location": "Kerkstraat 3" },
             ] })
         )
     );
+}
+
+#[tokio::test]
+async fn the_calendar_lists_the_days_from_up_to_to_in_the_place_zone_and_refuses_a_wrong_span() {
+    use pa_application::testing::FakeCalendar;
+
+    let calendar = FakeCalendar { events: vec![("Viewing".into(), None)] };
+    let api = api_on(Fakes::new().with_calendar(calendar));
+    let (status, found) = api.call("GET", "/calendar?from=2026-10-05&to=2026-10-12", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(found["events"][0]["start"], "2026-10-05T01:00:00+03:00");
+    assert_eq!(found["events"][0]["end"], "2026-10-05T02:00:00+03:00");
+
+    for query in [
+        "from=2026-10-05",
+        "from=2026-10-12&to=2026-10-05",
+        "from=2026-10-01&to=2026-11-13",
+        "from=5-10&to=6-10",
+    ] {
+        let (status, problem) = api.call("GET", &format!("/calendar?{query}"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{query}");
+    }
 }
 
 #[tokio::test]

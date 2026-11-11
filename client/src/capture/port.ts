@@ -215,10 +215,12 @@ export interface RelationSummary {
   links: RelationLink[];
 }
 
-/** One event from the user's calendar (ADR 0023). `start` carries the offset of the configured place. */
+/** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
+ * is exclusive. */
 export interface CalendarEvent {
   title: string;
   start: string;
+  end: string;
   allDay: boolean;
   location?: string;
 }
@@ -336,7 +338,8 @@ export interface Transport {
    * "nothing-to-retry" when none is left to answer.
    */
   retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]>;
-  getCalendar(): Promise<CalendarListing>;
+  /** The coming days, or the days `from` up to, not including, `to` (YYYY-MM-DD in the place's zone). */
+  getCalendar(from?: string, to?: string): Promise<CalendarListing>;
   /** The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. */
   listMail(query: string, after?: string): Promise<MailListing>;
   listMailLabels(): Promise<MailLabelListing>;

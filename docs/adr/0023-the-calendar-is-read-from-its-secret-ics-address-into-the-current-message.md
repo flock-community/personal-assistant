@@ -82,3 +82,12 @@ same 5 minute cache). `configured` is false when no address is set; `events` is 
 terminal's own zone cannot move an event. The React client and the terminal client show the same AGENDA list: six rows
 of `MM-DD HH:MM` (or `all day`) and the title cut to 15 characters, and `/agenda` in the terminal lists every event.
 The list is Personal Data on screen, as the transcript is.
+
+## Amendment: the Calendar tab reads any span
+
+The React client has a Calendar tab with a day, week, month and list view, drawn by FullCalendar.
+`GET /calendar?from=YYYY-MM-DD&to=YYYY-MM-DD` lists the events that overlap the days `from` up to, not including,
+`to` in `place.zone`, at most 42 days apart (the six weeks a month view shows). It answers from the same read and the
+same 5 minute cache as the block, so moving through past and coming weeks makes no extra fetch. Each event now carries
+`end`, exclusive, with the offset of `place.zone`. The client cuts the offsets off and renders in UTC, so the browser's
+zone cannot move an event, as for the AGENDA list. The tab is read-only: the secret address cannot change the calendar.

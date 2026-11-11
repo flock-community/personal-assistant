@@ -224,6 +224,7 @@ fn the_calendar_block_follows_the_time_line_so_a_changed_calendar_leaves_the_cac
     let after = turn_with(&[CalendarEvent {
         title: "Viewing".into(),
         start: "2026-09-25T07:00:00Z".parse().unwrap(),
+        end: "2026-09-25T08:00:00Z".parse().unwrap(),
         all_day: false,
         location: Some("Kerkstraat 3".into()),
     }]);

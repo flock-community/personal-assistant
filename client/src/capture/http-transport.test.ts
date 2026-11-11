@@ -235,16 +235,21 @@ describe("httpTransport", () => {
   });
 
   it("reads the calendar with GET /calendar, a null location and null events as absent", async () => {
-    const event = { title: "Dentist", start: "2026-10-27T14:00:00+01:00", allDay: false, location: null };
+    const event = { title: "Dentist", start: "2026-10-27T14:00:00+01:00", end: "2026-10-27T15:00:00+01:00", allDay: false, location: null };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, events: [event] }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: false, events: null }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: false, events: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, events: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "invalid-fields", description: "from, to" }), { status: 400 }));
     vi.stubGlobal("fetch", fetchMock);
 
     expect(await httpTransport().getCalendar()).toEqual({ configured: true, events: [{ ...event, location: undefined }] });
     expect(fetchMock.mock.calls[0]).toEqual(["/calendar", expect.objectContaining({ method: "GET" })]);
     expect(await httpTransport().getCalendar()).toEqual({ configured: false, events: undefined });
+    expect(await httpTransport().getCalendar("2026-10-26", "2026-11-02")).toEqual({ configured: true, events: [] });
+    expect(fetchMock.mock.calls[2]![0]).toBe("/calendar?from=2026-10-26&to=2026-11-02");
+    await expect(httpTransport().getCalendar("2026-11-02", "2026-10-26")).rejects.toThrow();
   });
 
   it("reads the mailbox with GET /mail, leaving q out for the inbox, and one mail with GET /mail/{id}", async () => {

@@ -17,12 +17,14 @@ const MAX_LOCATION: usize = 80;
 
 static WHITESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("valid pattern"));
 
-/// One event from the user's calendar. An all-day event starts at midnight in the configured zone. The title and
-/// location are text written by whoever made the event, often someone who sent an invitation.
+/// One event from the user's calendar. An all-day event starts at midnight in the configured zone. `end` is
+/// exclusive and equals `start` for an event without length. The title and location are text written by whoever made
+/// the event, often someone who sent an invitation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarEvent {
     pub title: String,
     pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
     pub all_day: bool,
     pub location: Option<String>,
 }

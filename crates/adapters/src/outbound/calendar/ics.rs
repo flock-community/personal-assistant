@@ -234,6 +234,7 @@ fn occurrences_of(
             .map(|at| CalendarEvent {
                 title: event.summary.clone(),
                 start: at,
+                end: at + length,
                 all_day: matches!(start, When::Date(_)),
                 location: event.location.clone().filter(|l| !l.is_empty()),
             })
