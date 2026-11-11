@@ -643,6 +643,21 @@ mod sessions {
     }
 
     #[test]
+    fn finds_the_session_minted_for_a_client_group_ref_with_its_messages() {
+        let db = db();
+        let reference = ClientGroupRef("voice-note:1".into());
+        let id = db
+            .store
+            .open(&Session { client_group_ref: Some(reference.clone()), ..session("2026-01-01T00:00:00Z") })
+            .unwrap();
+        db.store.append(&id, &[Message::User(user("a", "2026-01-01T00:00:00Z"))]).unwrap();
+
+        let found = db.store.find_by_group_ref(&reference).unwrap().unwrap();
+        assert_eq!((found.id, found.messages.len()), (id, 1));
+        assert!(db.store.find_by_group_ref(&ClientGroupRef("voice-note:2".into())).unwrap().is_none());
+    }
+
+    #[test]
     fn lists_the_sessions_with_a_message_from_the_user_newest_first() {
         let db = db();
         let old = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();

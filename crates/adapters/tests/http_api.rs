@@ -749,6 +749,24 @@ async fn a_voice_note_that_is_sent_again_is_stored_once_in_the_same_session() {
     let from_user =
         session["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "USER").count();
     assert_eq!(from_user, 1);
+    assert_eq!(api.fakes.transcriber.as_ref().unwrap().heard().len(), 1);
+}
+
+#[tokio::test]
+async fn a_voice_note_sent_again_after_its_session_was_closed_is_still_acknowledged() {
+    let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing("Buy milk.")));
+    let id = MessageId::mint().to_string();
+    let (_, first) = api.voice_note(&id, NOTE_AT, vec![1]).await;
+    let session_id = first["sessionId"].as_str().unwrap().to_string();
+    api.services.replies.idle(&SessionId(session_id.clone())).await;
+    let (status, _) = api.call("POST", &format!("/sessions/{session_id}/close"), None).await;
+    assert_eq!(status, 200);
+
+    let (status, second) = api.voice_note(&id, NOTE_AT, vec![1]).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(second, first);
+    assert_eq!(api.fakes.transcriber.as_ref().unwrap().heard().len(), 1);
 }
 
 #[tokio::test]

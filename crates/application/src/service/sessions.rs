@@ -4,7 +4,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::{check_in_message, opening_message};
-use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId};
+use pa_domain::model::{
+    AssistantMessage, ClientGroupRef, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId,
+};
 
 use super::{ConsolidationService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
@@ -27,6 +29,11 @@ impl SessionService {
         notebook: Arc<NotebookService>,
     ) -> Self {
         Self { ports, replies, consolidation, notebook }
+    }
+
+    /// The Session minted for this client group ref, if one was.
+    pub fn find_by_group_ref(&self, reference: &ClientGroupRef) -> Result<Option<Session>, StoreError> {
+        self.ports.sessions.find_by_group_ref(reference)
     }
 
     fn view(&self, session: Session) -> Result<SessionView, StoreError> {

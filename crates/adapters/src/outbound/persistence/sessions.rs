@@ -142,6 +142,20 @@ impl SessionRepository for SqliteStore {
         })
     }
 
+    fn find_by_group_ref(&self, reference: &ClientGroupRef) -> Result<Option<Session>, StoreError> {
+        self.with(|c| {
+            let id: Option<String> = c
+                .query_row("SELECT id FROM sessions WHERE client_group_ref = ?1", [&reference.0], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            match id {
+                Some(id) => find_session(c, &SessionId(id)),
+                None => Ok(None),
+            }
+        })
+    }
+
     fn open(&self, session: &Session) -> Result<SessionId, StoreError> {
         self.atomic(|c| {
             c.execute(

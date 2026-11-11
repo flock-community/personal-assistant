@@ -18,8 +18,8 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId,
-    ModelPart, Provenance, Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId,
+    ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
+    MessageId, ModelPart, Provenance, Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId,
     ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
@@ -328,6 +328,12 @@ impl SessionRepository for InMemoryStore {
 
     fn all(&self) -> Result<Vec<Session>, StoreError> {
         Ok(self.with(|s| s.sessions.clone()))
+    }
+
+    fn find_by_group_ref(&self, reference: &ClientGroupRef) -> Result<Option<Session>, StoreError> {
+        Ok(self.with(|s| {
+            s.sessions.iter().find(|session| session.client_group_ref.as_ref() == Some(reference)).cloned()
+        }))
     }
 
     fn open(&self, session: &Session) -> Result<SessionId, StoreError> {

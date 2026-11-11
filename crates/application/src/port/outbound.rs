@@ -15,8 +15,8 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId,
-    Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
+    MessageId, Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
 
@@ -172,6 +172,9 @@ pub trait SessionRepository: Send + Sync {
     fn listed(&self) -> Result<Vec<ListedSession>, StoreError>;
 
     fn all(&self) -> Result<Vec<Session>, StoreError>;
+
+    /// The Session minted for this client group ref, with its Messages, or None when there is none.
+    fn find_by_group_ref(&self, reference: &ClientGroupRef) -> Result<Option<Session>, StoreError>;
 
     /// Stores the Session, unless one with the same client group ref exists. Returns the id of the stored Session.
     fn open(&self, session: &Session) -> Result<SessionId, StoreError>;

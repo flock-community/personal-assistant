@@ -31,8 +31,10 @@ class Uploader(private val address: String) {
             connection.requestMethod = "POST"
             connection.doOutput = true
             connection.connectTimeout = 10_000
-            // The backend answers after it transcribed: minutes for a long voice note on a small machine.
-            connection.readTimeout = 15 * 60_000
+            // The backend answers after it transcribed: minutes for a long voice note on a small machine. Its own
+            // transcription gives up after 15 minutes (WhisperServer); wait longer than that, so the phone hears the
+            // answer instead of sending again a voice note the backend has stored.
+            connection.readTimeout = 20 * 60_000
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Content-Type", "audio/wav")
             connection.setRequestProperty("Voice-Note-Id", note.id.toString())
