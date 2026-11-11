@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ground">#03070D</color>
+    <color name="ink">#E6EDF7</color>
+    <color name="muted">#8A97AB</color>
+    <color name="accent">#89B4FA</color>
+    <color name="alert">#F38BA8</color>
+
+    <style name="Theme.Braindump" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:statusBarColor">@color/ground</item>
+        <item name="android:navigationBarColor">@color/ground</item>
+    </style>
+</resources>

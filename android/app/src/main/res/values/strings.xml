@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Braindump</string>
+    <string name="recording">Recording</string>
+    <string name="recording_hint">Press the side button again, or tap Stop, to send it.</string>
+    <string name="saved">Saved</string>
+    <string name="saved_hint">It is sent when the assistant\'s laptop is reachable.</string>
+    <string name="discarded">Discarded</string>
+    <string name="idle">Ready</string>
+    <string name="stop">Stop and send</string>
+    <string name="discard">Discard</string>
+    <string name="record">Record</string>
+    <string name="needs_microphone">The microphone is not allowed</string>
+    <string name="needs_microphone_hint">Unlock the phone and allow the microphone once.</string>
+    <string name="allow_microphone">Allow the microphone</string>
+    <string name="could_not_record">Could not record</string>
+    <string name="waiting_none">No voice notes are waiting on this phone.</string>
+    <plurals name="waiting">
+        <item quantity="one">%d voice note is waiting on this phone.</item>
+        <item quantity="other">%d voice notes are waiting on this phone.</item>
+    </plurals>
+    <plurals name="refused">
+        <item quantity="one">The assistant could not read %d voice note.</item>
+        <item quantity="other">The assistant could not read %d voice notes.</item>
+    </plurals>
+    <string name="retry_refused">Send again</string>
+    <string name="delete_refused">Delete</string>
+    <string name="address_label">Address of the assistant</string>
+    <string name="address_hint">https://laptop.tailnet.ts.net</string>
+    <string name="address_missing">Unlock the phone and enter the address of the assistant. Voice notes wait on this phone until then.</string>
+    <string name="address_missing_unlocked">Enter the address of the assistant below. Voice notes wait on this phone until then.</string>
+    <string name="address_invalid">Enter an https address.</string>
+    <string name="save">Save</string>
+    <string name="channel_recording">Recording</string>
+    <string name="notification_recording">Recording a voice note</string>
+</resources>
