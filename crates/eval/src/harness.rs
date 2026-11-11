@@ -274,6 +274,7 @@ impl Backend {
             approvals: Arc::new(store.clone()),
             disclosures: Arc::new(store.clone()),
             blocked: Arc::new(store.clone()),
+            assistant_name: Arc::new(store.clone()),
             pages: Arc::new(store.clone()),
             model: model.clone(),
             streams: Arc::new(NoStreams),

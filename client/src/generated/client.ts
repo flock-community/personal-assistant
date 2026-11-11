@@ -28,6 +28,8 @@ import {ListRelations} from "./endpoint/ListRelations"
 import {RelationFacts} from "./endpoint/RelationFacts"
 import {EraseRelation} from "./endpoint/EraseRelation"
 import {RenameRelation} from "./endpoint/RenameRelation"
+import {GetAssistant} from "./endpoint/GetAssistant"
+import {RenameAssistant} from "./endpoint/RenameAssistant"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -81,6 +83,7 @@ import {type RelationLink} from "./model/RelationLink"
 import {type RelationSummary} from "./model/RelationSummary"
 import {type RelationName} from "./model/RelationName"
 import {type RenamedRelation} from "./model/RenamedRelation"
+import {type AssistantName} from "./model/AssistantName"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -246,5 +249,17 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = RenameRelation.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return RenameRelation.client(serialization).from(rawResponse)
+  },
+  GetAssistant: async () => {
+    const req = GetAssistant.request()
+    const rawRequest = GetAssistant.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetAssistant.client(serialization).from(rawResponse)
+  },
+  RenameAssistant: async (params: {"body": AssistantName}) => {
+    const req = RenameAssistant.request(params)
+    const rawRequest = RenameAssistant.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RenameAssistant.client(serialization).from(rawResponse)
   },
 })

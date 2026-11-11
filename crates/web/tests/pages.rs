@@ -286,4 +286,19 @@ mod connectors_and_settings {
             web.get("/settings?problem=model-not-served").await.body.contains("serves no model by that name")
         );
     }
+
+    #[tokio::test]
+    async fn the_settings_rename_the_assistant_and_every_page_shows_the_name() {
+        let web = web();
+
+        let renamed = web.post("/settings/name", "name=Sam").await;
+        assert_eq!(renamed.location.as_deref(), Some("/settings"));
+        let page = web.get("/").await.body;
+        assert!(page.contains("<title>Sam</title>"));
+        assert!(!page.contains("Milo"));
+
+        let refused = web.post("/settings/name", "name=+").await;
+        assert_eq!(refused.location.as_deref(), Some("/settings?problem=invalid-name"));
+        assert!(web.get("/settings").await.body.contains("value=\"Sam\""));
+    }
 }

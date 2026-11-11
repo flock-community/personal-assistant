@@ -3,7 +3,18 @@ use chrono_tz::Tz;
 
 use crate::model::Session;
 
-pub const ASSISTANT_NAME: &str = "Milo";
+/// The assistant's name until the user gives another (ADR 0035).
+pub const DEFAULT_ASSISTANT_NAME: &str = "Milo";
+
+const MAX_NAME_CHARS: usize = 40;
+
+/// A name the user gave the assistant, trimmed. None when blank, longer than 40 characters or holding a control
+/// character: the name goes into the System Framing, so it may not carry a line of its own.
+pub fn assistant_name(raw: &str) -> Option<String> {
+    let name = raw.trim();
+    (!name.is_empty() && name.chars().count() <= MAX_NAME_CHARS && !name.chars().any(char::is_control))
+        .then(|| name.to_string())
+}
 
 /// Leads a current Message the user sent with Braindump mode on. The framing says what it means.
 pub const BRAINDUMP_LINE: &str = "Braindump mode: on";
@@ -40,8 +51,8 @@ impl Place {
 /// Part 1 of ADR 0012, with the Onboarding instructions in the Onboarding Session and the Braindump and focus
 /// instructions in every other Session. The framing holds no value that changes between turns, so it stays the same between turns
 /// (ADR 0018); the current time goes at the start of the first current Message, from [`time_line`].
-pub fn system_framing(session: &Session, place: &Place, length: OnboardingLength) -> String {
-    let framing = STANDING.replace("{assistant name}", ASSISTANT_NAME).replace("{location}", &place.location);
+pub fn system_framing(session: &Session, name: &str, place: &Place, length: OnboardingLength) -> String {
+    let framing = STANDING.replace("{assistant name}", name).replace("{location}", &place.location);
     // Onboarding leaves no room under the framing cap for the Braindump instructions.
     if !session.is_onboarding() {
         let braindump = BRAINDUMP_INSTRUCTIONS.replace("{braindump line}", BRAINDUMP_LINE);
@@ -59,9 +70,9 @@ pub fn time_line(now: DateTime<Utc>, place: &Place) -> String {
     format!("Current time: {}", clock(now, place))
 }
 
-/// The assistant's fixed first Message of an Onboarding Session; no model writes it.
-pub fn opening_message() -> &'static str {
-    OPENING_MESSAGE.trim_end()
+/// The assistant's fixed first Message of an Onboarding Session, with its name; no model writes it.
+pub fn opening_message(name: &str) -> String {
+    OPENING_MESSAGE.trim_end().replace("{assistant name}", name)
 }
 
 /// Opens the first Session the user opens on a day; no model writes it.

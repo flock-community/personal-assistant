@@ -34,6 +34,7 @@ import { AuditView } from "./AuditView";
 import { MailView } from "./MailView";
 import { Composer } from "./Composer";
 import { BootSequence } from "./BootSequence";
+import { AssistantName } from "./assistantName";
 import { Header, type BackendStatus } from "./Header";
 import { Markdown } from "./Markdown";
 import { SessionsPanel } from "./SessionsPanel";
@@ -103,6 +104,7 @@ export function App() {
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
   const [models, setModels] = useState<ModelList | undefined>(undefined);
+  const [assistantName, setAssistantName] = useState("Milo");
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [mail, setMail] = useState(false);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
@@ -412,6 +414,8 @@ export function App() {
         // A reply to the failed Messages is under way again, from this device or another.
         setFailed((current) => (current && update.answers.some((id) => current.answers.includes(id)) ? undefined : current));
         if (update.kind === "done") {
+          // The reply may have renamed the assistant.
+          void refreshAssistantName();
           void refreshHealth();
           void pollOnce();
           void refreshDisclosures();
@@ -713,6 +717,18 @@ export function App() {
     setCalendar(await transportRef.current.getCalendar());
   }
 
+  async function refreshAssistantName() {
+    try {
+      setAssistantName(await transportRef.current.getAssistantName());
+    } catch (error) {
+      if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
+    }
+  }
+
+  async function renameAssistant(name: string) {
+    setAssistantName(await transportRef.current.renameAssistant(name));
+  }
+
   async function listModels() {
     setModels(await transportRef.current.listModels());
   }
@@ -777,6 +793,8 @@ export function App() {
   // The model switcher shows the current model before it is opened; a backend that does not answer leaves it unknown.
   useEffect(() => {
     listModels().catch(() => undefined);
+    void refreshAssistantName();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Dev-only, no UI: produces a long enough session for the stage to
@@ -870,6 +888,7 @@ export function App() {
       models={models}
       onListModels={listModels}
       onSwitchModel={switchModel}
+      onRenameAssistant={renameAssistant}
       onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
       onToggleMail={onToggleMail}
       mailOpen={mail}
@@ -922,157 +941,159 @@ export function App() {
   );
 
   return (
-    <div className="app flex flex-col text-ink" data-reactor-state={reactor}>
-      <div aria-hidden="true" className="hud-backdrop" />
-      <Header
-        title={sessionTitle}
-        showReactor={!isColdOpen}
-        reactor={reactor}
-        flow={flow}
-        tokensPerSecond={stats?.tokensPerSecond ?? 0}
-        backend={backend}
-        pendingCount={pendingCount}
-        memory={health}
-        theme={theme}
-        onThemeChange={setTheme}
-        sessionsOpen={sessionsOpen}
-        onToggleSessions={() => {
-          setTelemetryOpen(false);
-          setSessionsOpen((open) => !open);
-        }}
-        telemetryOpen={telemetryOpen}
-        onToggleTelemetry={() => {
-          setSessionsOpen(false);
-          setTelemetryOpen((open) => !open);
-        }}
-      />
-      <div className="relative flex min-h-0 flex-1">
-        {sessionsPanel("hidden w-68 flex-none border-r md:flex")}
-        <div className="relative flex min-w-0 flex-1 flex-col">
-          <main
-            ref={transcriptRef}
-            onScroll={onTranscriptScroll}
-            className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
-          >
-            {mail ? (
-              <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
-            ) : erase !== undefined ? (
-              <>
-                <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />
-                <RelationsView
-                  key={`people-${erase.key}`}
-                  onList={() => relationCall(() => transportRef.current.listRelations())}
-                  onHeld={(relationId) => relationCall(() => transportRef.current.relationFacts(relationId))}
-                  onEraseRelation={(relationId, factIds) => relationCall(() => transportRef.current.eraseRelation(relationId, factIds), true)}
-                  onUnlink={(factId) => relationCall(() => transportRef.current.eraseFacts([factId]), true)}
-                  onRename={(relationId, name) => relationCall(() => transportRef.current.renameRelation(relationId, name))}
-                />
-              </>
-            ) : privacy !== undefined ? (
-              <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
-            ) : audit !== undefined ? (
-              <AuditView pages={audit} />
-            ) : notebook !== undefined ? (
-              <article aria-label="Notebook" className="page hud-frame">
-                <p aria-hidden="true" className="hud-label page-kicker">
-                  Notebook <span className="text-accent">//</span> vault projection
-                </p>
-                <div className="prose-hud leading-relaxed break-words text-ink">
-                  <Markdown text={notebook} />
-                </div>
-              </article>
-            ) : isColdOpen ? (
-              <ColdOpen reactor={reactor} backend={backend} persistence={persistence} pendingCount={pendingCount} />
-            ) : (
-              <div className="transcript mx-auto flex w-full max-w-[76ch] flex-col gap-5 px-4 py-5">
-                {messages.map((message) =>
-                  message.role === "assistant" ? (
-                    <Reply
-                      key={message.messageId}
-                      message={message}
-                      answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
-                      disclosures={sentByReply.get(message.messageId)}
-                    />
-                  ) : (
-                    <Utterance key={message.messageId} message={message} />
-                  ),
-                )}
-                {approvals
-                  .filter((card) => card.request.sessionId === streamedSession)
-                  .map((card) => (
-                    <ApprovalCard
-                      key={card.request.approvalId}
-                      card={card}
-                      onAnswer={(choice, reason) => onAnswerApproval(card.request.approvalId, choice, reason)}
-                    />
-                  ))}
-                <ReplyIndicator active={replyActive} streaming={streaming} />
-                {showsDraft(draft, messages) && <DraftReply draft={draft} />}
-                {failedShown && failed && (
-                  <FailedReply
-                    failure={failed.failure}
-                    shortfall={failed.shortfall}
-                    problem={failed.problem}
-                    onRetry={retryFailed}
-                    onSwitchAndRetry={switchAndRetry}
+    <AssistantName.Provider value={assistantName}>
+      <div className="app flex flex-col text-ink" data-reactor-state={reactor}>
+        <div aria-hidden="true" className="hud-backdrop" />
+        <Header
+          title={sessionTitle}
+          showReactor={!isColdOpen}
+          reactor={reactor}
+          flow={flow}
+          tokensPerSecond={stats?.tokensPerSecond ?? 0}
+          backend={backend}
+          pendingCount={pendingCount}
+          memory={health}
+          theme={theme}
+          onThemeChange={setTheme}
+          sessionsOpen={sessionsOpen}
+          onToggleSessions={() => {
+            setTelemetryOpen(false);
+            setSessionsOpen((open) => !open);
+          }}
+          telemetryOpen={telemetryOpen}
+          onToggleTelemetry={() => {
+            setSessionsOpen(false);
+            setTelemetryOpen((open) => !open);
+          }}
+        />
+        <div className="relative flex min-h-0 flex-1">
+          {sessionsPanel("hidden w-68 flex-none border-r md:flex")}
+          <div className="relative flex min-w-0 flex-1 flex-col">
+            <main
+              ref={transcriptRef}
+              onScroll={onTranscriptScroll}
+              className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
+            >
+              {mail ? (
+                <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
+              ) : erase !== undefined ? (
+                <>
+                  <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />
+                  <RelationsView
+                    key={`people-${erase.key}`}
+                    onList={() => relationCall(() => transportRef.current.listRelations())}
+                    onHeld={(relationId) => relationCall(() => transportRef.current.relationFacts(relationId))}
+                    onEraseRelation={(relationId, factIds) => relationCall(() => transportRef.current.eraseRelation(relationId, factIds), true)}
+                    onUnlink={(factId) => relationCall(() => transportRef.current.eraseFacts([factId]), true)}
+                    onRename={(relationId, name) => relationCall(() => transportRef.current.renameRelation(relationId, name))}
                   />
+                </>
+              ) : privacy !== undefined ? (
+                <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
+              ) : audit !== undefined ? (
+                <AuditView pages={audit} />
+              ) : notebook !== undefined ? (
+                <article aria-label="Notebook" className="page hud-frame">
+                  <p aria-hidden="true" className="hud-label page-kicker">
+                    Notebook <span className="text-accent">//</span> vault projection
+                  </p>
+                  <div className="prose-hud leading-relaxed break-words text-ink">
+                    <Markdown text={notebook} />
+                  </div>
+                </article>
+              ) : isColdOpen ? (
+                <ColdOpen reactor={reactor} backend={backend} persistence={persistence} pendingCount={pendingCount} />
+              ) : (
+                <div className="transcript mx-auto flex w-full max-w-[76ch] flex-col gap-5 px-4 py-5">
+                  {messages.map((message) =>
+                    message.role === "assistant" ? (
+                      <Reply
+                        key={message.messageId}
+                        message={message}
+                        answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
+                        disclosures={sentByReply.get(message.messageId)}
+                      />
+                    ) : (
+                      <Utterance key={message.messageId} message={message} />
+                    ),
+                  )}
+                  {approvals
+                    .filter((card) => card.request.sessionId === streamedSession)
+                    .map((card) => (
+                      <ApprovalCard
+                        key={card.request.approvalId}
+                        card={card}
+                        onAnswer={(choice, reason) => onAnswerApproval(card.request.approvalId, choice, reason)}
+                      />
+                    ))}
+                  <ReplyIndicator active={replyActive} streaming={streaming} />
+                  {showsDraft(draft, messages) && <DraftReply draft={draft} />}
+                  {failedShown && failed && (
+                    <FailedReply
+                      failure={failed.failure}
+                      shortfall={failed.shortfall}
+                      problem={failed.problem}
+                      onRetry={retryFailed}
+                      onSwitchAndRetry={switchAndRetry}
+                    />
+                  )}
+                </div>
+              )}
+            </main>
+            <div ref={dockRef} className="dock relative z-10 flex-none">
+              <div className="notices space-y-1 px-4 pb-1 empty:hidden">
+                {stats && !pageOpen && <div className="lg:hidden"><Meters stats={stats} /></div>}
+                {persistence !== "granted" && <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>}
+                {bufferFull && (
+                  <p role="alert" className="notice-danger m-0">
+                    Buffer full. Nothing new is captured until the backend takes the pending captures.
+                  </p>
+                )}
+                {askedElsewhere[0] && (
+                  <p className="notice-warn m-0">
+                    {askedElsewhere.length === 1 ? "A request is" : `${askedElsewhere.length} requests are`} waiting for your answer in another Session.{" "}
+                    <button
+                      type="button"
+                      onClick={() => void selectSession(askedElsewhere[0]!.request.sessionId)}
+                      className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-warn underline underline-offset-2"
+                    >
+                      Open that Session
+                    </button>
+                  </p>
+                )}
+                {(backend.kind === "unreachable" || pendingCount > 0) && (
+                  <p className="m-0">
+                    {backend.kind === "unreachable" && <span className="text-danger">Backend unreachable</span>}
+                    {backend.kind === "unreachable" && pendingCount > 0 && " · "}
+                    {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
+                  </p>
                 )}
               </div>
-            )}
-          </main>
-          <div ref={dockRef} className="dock relative z-10 flex-none">
-            <div className="notices space-y-1 px-4 pb-1 empty:hidden">
-              {stats && !pageOpen && <div className="lg:hidden"><Meters stats={stats} /></div>}
-              {persistence !== "granted" && <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>}
-              {bufferFull && (
-                <p role="alert" className="notice-danger m-0">
-                  Buffer full. Nothing new is captured until the backend takes the pending captures.
-                </p>
-              )}
-              {askedElsewhere[0] && (
-                <p className="notice-warn m-0">
-                  {askedElsewhere.length === 1 ? "A request is" : `${askedElsewhere.length} requests are`} waiting for your answer in another Session.{" "}
-                  <button
-                    type="button"
-                    onClick={() => void selectSession(askedElsewhere[0]!.request.sessionId)}
-                    className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-warn underline underline-offset-2"
-                  >
-                    Open that Session
-                  </button>
-                </p>
-              )}
-              {(backend.kind === "unreachable" || pendingCount > 0) && (
-                <p className="m-0">
-                  {backend.kind === "unreachable" && <span className="text-danger">Backend unreachable</span>}
-                  {backend.kind === "unreachable" && pendingCount > 0 && " · "}
-                  {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
-                </p>
-              )}
+              {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
+              <div hidden={pageOpen}>
+                <Composer onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+              </div>
             </div>
-            {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
-            <div hidden={pageOpen}>
-              <Composer onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
-            </div>
+            {/*
+              At the cold open this spacer holds the composer at mid-height, under
+              the cold-open content. When the content and the spacer do not both
+              fit (a short window, a phone keyboard), the spacer shrinks first and
+              the transcript only after it, so the composer stays on screen. The
+              first utterance collapses the spacer and the dock moves to the bottom
+              edge. The Composer is not remounted, so the field keeps its focus
+              and its text through the move.
+            */}
+            <div aria-hidden="true" className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"}`} />
           </div>
-          {/*
-            At the cold open this spacer holds the composer at mid-height, under
-            the cold-open content. When the content and the spacer do not both
-            fit (a short window, a phone keyboard), the spacer shrinks first and
-            the transcript only after it, so the composer stays on screen. The
-            first utterance collapses the spacer and the dock moves to the bottom
-            edge. The Composer is not remounted, so the field keeps its focus
-            and its text through the move.
-          */}
-          <div aria-hidden="true" className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"}`} />
+          {isLg && telemetry("w-76 flex-none border-l flex")}
+          {(sessionsOpen || telemetryOpen) && (
+            <div aria-hidden="true" className={`drawer-scrim ${sessionsOpen ? "md:hidden" : "lg:hidden"}`} onClick={closeDrawers} />
+          )}
+          {sessionsOpen && sessionsPanel("drawer drawer-left flex md:hidden")}
+          {telemetryOpen && telemetry("drawer drawer-right flex lg:hidden")}
         </div>
-        {isLg && telemetry("w-76 flex-none border-l flex")}
-        {(sessionsOpen || telemetryOpen) && (
-          <div aria-hidden="true" className={`drawer-scrim ${sessionsOpen ? "md:hidden" : "lg:hidden"}`} onClick={closeDrawers} />
-        )}
-        {sessionsOpen && sessionsPanel("drawer drawer-left flex md:hidden")}
-        {telemetryOpen && telemetry("drawer drawer-right flex lg:hidden")}
+        <BootSequence />
       </div>
-      <BootSequence />
-    </div>
+    </AssistantName.Provider>
   );
 }

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView, Sessions};
 use pa_application::service::{
-    ApprovalService, ConsolidationService, EraseService, ModelService, NotebookService, RelationService,
-    ReplyService, Services, SessionService,
+    ApprovalService, AssistantService, ConsolidationService, EraseService, ModelService, NotebookService,
+    RelationService, ReplyService, Services, SessionService,
 };
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
@@ -30,6 +30,7 @@ pub struct App {
     pub erase: Arc<EraseService>,
     pub relations: Arc<RelationService>,
     pub approvals: Arc<ApprovalService>,
+    pub assistant: Arc<AssistantService>,
     pub notebook: Arc<NotebookService>,
     pub models: Arc<ModelService>,
     pub backlog: Arc<pa_application::service::Backlog>,
@@ -61,6 +62,7 @@ impl App {
             erase: services.erase,
             relations: services.relations,
             approvals: services.approvals,
+            assistant: services.assistant,
             notebook: services.notebook,
             models: services.models,
             backlog: services.backlog,

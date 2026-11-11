@@ -99,7 +99,7 @@ pub(super) fn erasable_fact(fact: &Fact) -> Value {
 }
 
 #[derive(Deserialize)]
-pub(super) struct RelationNameDto {
+pub(super) struct NameDto {
     pub name: String,
 }
 

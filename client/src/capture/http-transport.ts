@@ -260,6 +260,16 @@ export function httpTransport(): Transport {
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async getAssistantName(): Promise<string> {
+      return (await answered(() => api.GetAssistant())).body.name;
+    },
+
+    async renameAssistant(name: string): Promise<string> {
+      const response = await answered(() => api.RenameAssistant({ body: { name } }));
+      if (response.status === 200) return response.body.name;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
     async listModels(): Promise<ModelList> {
       const response = await answered(() => api.ListModels());
       if (response.status === 200) return toModelList(response.body);

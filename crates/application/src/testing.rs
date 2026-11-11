@@ -25,11 +25,11 @@ use pa_domain::model::{
 use pa_domain::notebook::{PagePrompt, is_owned};
 
 use crate::port::outbound::{
-    ApprovalStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError, DisclosureStore, FactStore,
-    ListedSession, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
-    PendingExtraction, RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, ServedModels,
-    SessionRepository, SessionStateStore, StoreError, StreamedReply, ThreadStore, ThreadSummaryStore,
-    Transactions, WrittenPage,
+    ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError,
+    DisclosureStore, FactStore, ListedSession, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn,
+    NotebookFolder, PageSources, PendingExtraction, RelationRename, RelationStore, ReplyFailure, ReplyStats,
+    ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply, ThreadStore,
+    ThreadSummaryStore, Transactions, WrittenPage,
 };
 use crate::service::Ports;
 
@@ -52,6 +52,7 @@ struct State {
     disclosures: Vec<Disclosure>,
     blocked: Vec<BlockedCall>,
     pages: Vec<WrittenPage>,
+    assistant_name: Option<String>,
 }
 
 /// Every store port over one in-memory state. Transactions run their work without isolation or rollback.
@@ -850,6 +851,17 @@ impl BlockedCallLog for InMemoryStore {
     }
 }
 
+impl AssistantNameStore for InMemoryStore {
+    fn assistant_name(&self) -> Result<Option<String>, StoreError> {
+        Ok(self.with(|s| s.assistant_name.clone()))
+    }
+
+    fn set_assistant_name(&self, name: &str) -> Result<(), StoreError> {
+        self.with(|s| s.assistant_name = Some(name.into()));
+        Ok(())
+    }
+}
+
 impl PageSources for InMemoryStore {
     fn all(&self) -> Result<Vec<WrittenPage>, StoreError> {
         let mut pages = self.with(|s| s.pages.clone());
@@ -1509,6 +1521,7 @@ impl Fakes {
             approvals: self.store.clone(),
             disclosures: self.store.clone(),
             blocked: self.store.clone(),
+            assistant_name: self.store.clone(),
             pages: self.store.clone(),
             model: self.model.clone(),
             streams: self.streams.clone(),

@@ -813,6 +813,23 @@ mod transactions {
     }
 }
 
+mod assistant_name {
+    use pa_application::port::outbound::AssistantNameStore;
+
+    use super::*;
+
+    #[test]
+    fn holds_no_name_until_one_is_set_and_the_last_one_set_wins() {
+        let db = db();
+        assert_eq!(db.store.assistant_name().unwrap(), None);
+
+        db.store.set_assistant_name("Sam").unwrap();
+        db.store.set_assistant_name("Juno").unwrap();
+
+        assert_eq!(SqliteStore::open(&db.path).unwrap().assistant_name().unwrap(), Some("Juno".into()));
+    }
+}
+
 mod migrations {
     use super::*;
 
@@ -826,7 +843,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 10);
+        assert_eq!(versions, 11);
     }
 
     #[test]

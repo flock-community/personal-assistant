@@ -1,4 +1,5 @@
 mod approvals;
+mod assistant;
 mod backfill;
 mod calendar;
 mod consolidation;
@@ -13,6 +14,7 @@ mod reply;
 mod sessions;
 
 pub use approvals::ApprovalService;
+pub use assistant::AssistantService;
 pub use backfill::EmbeddingBackfill;
 pub use calendar::CalendarService;
 pub use consolidation::ConsolidationService;
@@ -29,9 +31,9 @@ pub use sessions::SessionService;
 use std::sync::Arc;
 
 use crate::port::outbound::{
-    ApprovalStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore, FactStore, ModelGateway,
-    NotebookFolder, PageSources, RelationStore, ReplyStreams, SessionRepository, SessionStateStore,
-    ThreadStore, ThreadSummaryStore, Transactions,
+    ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore,
+    FactStore, ModelGateway, NotebookFolder, PageSources, RelationStore, ReplyStreams, SessionRepository,
+    SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions,
 };
 
 /// The outbound ports the services share, as the composition root wires them.
@@ -47,6 +49,7 @@ pub struct Ports {
     pub approvals: Arc<dyn ApprovalStore>,
     pub disclosures: Arc<dyn DisclosureStore>,
     pub blocked: Arc<dyn BlockedCallLog>,
+    pub assistant_name: Arc<dyn AssistantNameStore>,
     pub pages: Arc<dyn PageSources>,
     pub model: Arc<dyn ModelGateway>,
     pub streams: Arc<dyn ReplyStreams>,
@@ -73,6 +76,7 @@ pub struct Services {
     pub relations: Arc<RelationService>,
     pub backfill: EmbeddingBackfill,
     pub approvals: Arc<ApprovalService>,
+    pub assistant: Arc<AssistantService>,
     pub notebook: Arc<NotebookService>,
     pub models: Arc<ModelService>,
     /// Every service's model port: the model server's, watched for refusals for memory (ADR 0028).
@@ -105,6 +109,8 @@ impl Services {
             settings.place.zone,
         ));
         let mail = Arc::new(MailService::new(&ports.connectors));
+        let assistant =
+            Arc::new(AssistantService::new(ports.assistant_name.clone(), settings.assistant_name.clone()));
         let recall = settings.recall;
         let consolidation = ConsolidationService::new(ports.clone());
         let replies = Arc::new(ReplyService::new(
@@ -114,6 +120,7 @@ impl Services {
             consolidation.clone(),
             outbound,
             memory.clone(),
+            assistant.clone(),
         ));
         let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
@@ -135,6 +142,7 @@ impl Services {
                 replies.clone(),
                 consolidation.clone(),
                 notebook.clone(),
+                assistant.clone(),
             )),
             erase: Arc::new(EraseService::new(
                 ports.clone(),
@@ -147,6 +155,7 @@ impl Services {
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
             mail,
+            assistant,
             backfill: EmbeddingBackfill::new(ports),
             backlog,
             memory,
