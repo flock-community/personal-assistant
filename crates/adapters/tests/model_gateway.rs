@@ -515,18 +515,16 @@ mod tool_calling {
 
     fn models() -> ResponseTemplate {
         ResponseTemplate::new(200).set_body_json(json!({ "object": "list", "data": [
-            { "id": "qwen", "object": "model" }, { "id": "embedder", "object": "model" }, { "id": "gemma", "object": "model" }
+            { "id": "qwen", "object": "model", "status": { "value": "loaded" } }, { "id": "embedder", "object": "model" }, { "id": "gemma", "object": "model" }
         ] }))
     }
 
-    #[tokio::test]
-    async fn omlx_lists_its_chat_models_without_the_embedding_model_and_the_next_request_names_the_switched_one()
-     {
+    async fn lists_the_chat_models_and_the_next_request_names_the_switched_one(engine: Engine) {
         let mock = MockServer::start().await;
         let gateway = new_gateway(ModelServer {
             model: Some("qwen".into()),
             embedding_model: Some("embedder".into()),
-            ..server(Engine::Omlx, &mock.uri())
+            ..server(engine, &mock.uri())
         })
         .unwrap();
         Mock::given(method("GET")).and(path("/v1/models")).respond_with(models()).mount(&mock).await;
@@ -547,9 +545,29 @@ mod tool_calling {
     }
 
     #[tokio::test]
-    async fn llama_server_serves_only_the_model_it_started_with_and_an_unreachable_server_fails() {
+    async fn omlx_lists_its_chat_models_without_the_embedding_model_and_the_next_request_names_the_switched_one()
+     {
+        lists_the_chat_models_and_the_next_request_names_the_switched_one(Engine::Omlx).await;
+    }
+
+    #[tokio::test]
+    async fn a_llama_server_router_lists_its_chat_models_and_the_next_request_names_the_switched_one() {
+        lists_the_chat_models_and_the_next_request_names_the_switched_one(Engine::LlamaCpp).await;
+    }
+
+    #[tokio::test]
+    async fn a_single_model_llama_server_serves_only_the_model_it_started_with_and_an_unreachable_server_fails()
+     {
         let (mock, gateway) = llama().await;
-        Mock::given(method("GET")).and(path("/v1/models")).respond_with(models()).mount(&mock).await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    json!({ "object": "list", "data": [{ "id": "qwen", "object": "model" }] }),
+                ),
+            )
+            .mount(&mock)
+            .await;
 
         assert_eq!(gateway.models().await.unwrap().current.as_deref(), Some("qwen"));
         assert_eq!(gateway.switch_model("gemma").await.unwrap(), ModelSwitch::Fixed);

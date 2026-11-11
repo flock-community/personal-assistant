@@ -15,3 +15,5 @@ dev-notebook/
 *.db-shm
 *.db-wal
 config.toml
+# The preset and empty model cache of the llama-server router (make serve).
+.llama-router/

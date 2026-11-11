@@ -34,8 +34,9 @@ use wire::{
 // Qwen3-Embedding embeds a query with a task instruction, and a Statement without one (ADR 0017).
 const RECALL_TASK: &str = "Given what the user says in a conversation, retrieve the statements about the user's life that are relevant to it";
 
-/// Which server answers. llama-server enforces the reply schema while sampling and serves only the model it started
-/// with; oMLX serves models by name and falls back from schema enforcement with a Warning header (ADR 0005).
+/// Which server answers. llama-server enforces the reply schema while sampling and, in router mode, serves every model
+/// in its preset by name; oMLX serves models by name and falls back from schema enforcement with a Warning header
+/// (ADR 0005, ADR 0024).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
     LlamaCpp,
@@ -48,7 +49,7 @@ pub struct ModelServer {
     pub base_url: String,
     /// llama.cpp serves the embedding model from a second llama-server; oMLX serves it next to the chat model.
     pub embedding_base_url: String,
-    /// The chat model to name in each request; llama-server takes none.
+    /// The chat model to name in each request; a llama-server outside router mode ignores it.
     pub model: Option<String>,
     pub embedding_model: Option<String>,
     /// Sent as an Authorization: Bearer header when set.
@@ -61,7 +62,8 @@ pub struct ModelServerGateway {
     server: ModelServer,
     chat: GuardedClient,
     embeddings: GuardedClient,
-    /// ADR 0024: oMLX serves every model on disk, so a switch only changes the name the next request carries.
+    /// ADR 0024: oMLX and a llama-server router serve every model on disk, so a switch only changes the name the next
+    /// request carries.
     model: RwLock<Option<String>>,
     /// Starts as `server.enable_thinking`; a Harness Setting changes it from the next reply on (ADR 0036).
     thinking: AtomicBool,
@@ -441,27 +443,20 @@ impl ModelGateway for ModelServerGateway {
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
-        match self.server.engine {
-            // The chat server lists only the model it started with; the embedding model is on the other server.
-            Engine::LlamaCpp => {
-                let ids = self.model_ids().await?;
-                Ok(ServedModels { current: ids.first().cloned(), available: ids })
-            }
-            Engine::Omlx => Ok(ServedModels { current: self.model(), available: self.chat_models().await? }),
+        let available = self.chat_models().await?;
+        // A llama-server outside router mode lists only the model it started with and ignores the name (ADR 0024).
+        if self.server.engine == Engine::LlamaCpp && available.len() < 2 {
+            return Ok(ServedModels { current: available.first().cloned(), available });
         }
+        Ok(ServedModels { current: self.model(), available })
     }
 
     async fn switch_model(&self, name: &str) -> Result<ModelSwitch, ModelError> {
-        if self.server.engine == Engine::LlamaCpp {
-            let served = self.models().await?;
-            return Ok(if served.current.as_deref() == Some(name) {
-                ModelSwitch::Switched(served)
-            } else {
-                ModelSwitch::Fixed
-            });
-        }
         let available = self.chat_models().await?;
         if !available.iter().any(|model| model == name) {
+            if self.server.engine == Engine::LlamaCpp && available.len() < 2 {
+                return Ok(ModelSwitch::Fixed);
+            }
             return Ok(ModelSwitch::NotServed(ServedModels { current: self.model(), available }));
         }
         *self.model.write().expect("model lock") = Some(name.to_string());
