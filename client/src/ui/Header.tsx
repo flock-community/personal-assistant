@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import type { ModelHealth } from "../capture/port";
 import { memoryLightText, shortfallSentence } from "./memory";
+import { useAssistantName } from "./assistantName";
 import { Clock } from "./Clock";
 import { DesktopUpdate } from "./DesktopUpdate";
 import { Reactor } from "./Reactor";
@@ -40,7 +41,7 @@ export interface HeaderProps {
   onToggleSessions: () => void;
   telemetryOpen: boolean;
   onToggleTelemetry: () => void;
-  /** The settings page (ADR 0035). */
+  /** The settings page (ADR 0036). */
   settingsOpen: boolean;
   onToggleSettings: () => void;
 }
@@ -87,6 +88,7 @@ export function Header({
   settingsOpen,
   onToggleSettings,
 }: HeaderProps) {
+  const name = useAssistantName();
   const [memoryOpen, setMemoryOpen] = useState(false);
   const memoryId = useId();
   const shortfall = memory?.shortfall;
@@ -100,7 +102,7 @@ export function Header({
         )}
         <div className="min-w-0 flex-1">
           <p aria-hidden="true" className="hud-label m-0 truncate leading-tight">
-            Milo <span className="hidden sm:inline"><span className="text-accent">//</span> Session</span>
+            {name} <span className="hidden sm:inline"><span className="text-accent">//</span> Session</span>
           </p>
           <h1 className="m-0 truncate font-display text-lg leading-tight font-semibold tracking-[0.06em] text-ink uppercase sm:text-xl">
             {title}

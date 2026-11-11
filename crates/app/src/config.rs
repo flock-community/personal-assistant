@@ -8,13 +8,14 @@ use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
 use pa_application::settings::{ContextParts, RecallSettings, Settings};
-use pa_domain::context::{Budget, OnboardingLength, Place};
+use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub server: ServerConfig,
+    pub assistant: AssistantConfig,
     pub database: DatabaseConfig,
     pub inference: InferenceConfig,
     pub place: PlaceConfig,
@@ -153,6 +154,19 @@ pub struct InferenceConfig {
 pub struct PlaceConfig {
     pub location: String,
     pub zone: String,
+}
+
+/// The assistant's name until the user gives another in the client or a Session (ADR 0035).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AssistantConfig {
+    pub name: String,
+}
+
+impl Default for AssistantConfig {
+    fn default() -> Self {
+        Self { name: Settings::default().assistant_name }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -485,12 +499,14 @@ impl Config {
                 thread_summaries: c.parts.thread_summaries,
             },
             calendar_days: self.calendar.days,
+            assistant_name: assistant_name(&self.assistant.name)
+                .context("assistant.name must be 1 to 40 characters on one line")?,
         })
     }
 }
 
 impl Config {
-    /// The Harness Settings of this configuration: the defaults the user's saved values lie over (ADR 0035).
+    /// The Harness Settings of this configuration: the defaults the user's saved values lie over (ADR 0036).
     pub fn harness(&self) -> anyhow::Result<Harness> {
         Ok(Harness {
             settings: self.settings()?,
@@ -534,7 +550,7 @@ impl Config {
         config
     }
 
-    /// The configuration the client shows and never changes (ADR 0035). The server and database sections are left
+    /// The configuration the client shows and never changes (ADR 0036). The server and database sections are left
     /// out, and so is every secret.
     pub fn fixed(&self, environment: &dyn Environment) -> Vec<(&'static str, Option<String>)> {
         vec![

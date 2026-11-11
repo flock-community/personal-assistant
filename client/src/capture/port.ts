@@ -271,7 +271,7 @@ export interface MailMessage {
   truncated: boolean;
 }
 
-/** A Harness Setting's value, by its key in config.toml such as "context.recall.max_distance" (ADR 0035). */
+/** A Harness Setting's value, by its key in config.toml such as "context.recall.max_distance" (ADR 0036). */
 export type HarnessValue = boolean | number | string;
 export type HarnessValues = Record<string, HarnessValue>;
 
@@ -283,7 +283,7 @@ export interface SecretStatus {
   set: boolean;
 }
 
-/** The settings page (ADR 0035): what the user saved over the configuration, and what the client may not change. */
+/** The settings page (ADR 0036): what the user saved over the configuration, and what the client may not change. */
 export interface HarnessView {
   settings: HarnessValues;
   defaults: HarnessValues;
@@ -353,6 +353,10 @@ export interface Transport {
   eraseRelation(relationId: string, factIds: string[]): Promise<string[]>;
   /** Rewrites a misheard name in place; the Facts stay. Rejects with name-taken for the name of another Relation. */
   renameRelation(relationId: string, name: string): Promise<void>;
+  /** The assistant's name (ADR 0035). */
+  getAssistantName(): Promise<string>;
+  /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */
+  renameAssistant(name: string): Promise<string>;
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;

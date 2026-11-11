@@ -1,7 +1,7 @@
 import type { HarnessValue, HarnessValues, HarnessView } from "../capture/port";
 
 /**
- * The settings page (ADR 0035): each Harness Setting the client shows, by its key in config.toml. The backend checks
+ * The settings page (ADR 0036): each Harness Setting the client shows, by its key in config.toml. The backend checks
  * every value again; the ranges here only keep the inputs honest.
  */
 export type FieldKind = "switch" | "count" | "number" | "text";

@@ -63,7 +63,7 @@ pub struct ModelServerGateway {
     embeddings: GuardedClient,
     /// ADR 0024: oMLX serves every model on disk, so a switch only changes the name the next request carries.
     model: RwLock<Option<String>>,
-    /// Starts as `server.enable_thinking`; a Harness Setting changes it from the next reply on (ADR 0035).
+    /// Starts as `server.enable_thinking`; a Harness Setting changes it from the next reply on (ADR 0036).
     thinking: AtomicBool,
 }
 

@@ -1,4 +1,4 @@
-//! Harness Settings (ADR 0035): the values of the configuration the user may change in the client, by their key in
+//! Harness Settings (ADR 0036): the values of the configuration the user may change in the client, by their key in
 //! `config.toml`. The user's overrides are stored apart from the configuration and laid over it at each start.
 
 use chrono_tz::Tz;

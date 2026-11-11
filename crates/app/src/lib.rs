@@ -76,6 +76,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         approvals: Arc::new(store.clone()),
         disclosures: Arc::new(store.clone()),
         blocked: Arc::new(store.clone()),
+        assistant_name: Arc::new(store.clone()),
         harness: Arc::new(store.clone()),
         pages: Arc::new(store),
         model: model.clone(),
@@ -101,7 +102,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
 }
 
 /// `saved`, less a Connector the user switched on in the client that cannot start: without its credentials or program a
-/// Connector turned on in the configuration stops the start, but one switched on in the client must not (ADR 0035).
+/// Connector turned on in the configuration stops the start, but one switched on in the client must not (ADR 0036).
 fn startable(config: &Config, environment: &dyn Environment, defaults: &Harness, saved: &Harness) -> Harness {
     let mut running = saved.clone();
     if saved.connectors.gmail && !defaults.connectors.gmail {

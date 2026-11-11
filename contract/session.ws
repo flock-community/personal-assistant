@@ -148,6 +148,23 @@ endpoint GetAudit GET /audit -> {
   200 -> AuditExport
 }
 
+/* The assistant's name (ADR 0035): the one the user gave, in the client or by asking in a Session, else the configured
+   one. */
+type AssistantName {
+  name: String
+}
+
+endpoint GetAssistant GET /assistant -> {
+  200 -> AssistantName
+}
+
+/* The System Framing and the next Onboarding opening use the name from the next turn on. Messages already written keep
+   the old one. 400 with code invalid-fields: the name is blank, longer than 40 characters or spans lines. */
+endpoint RenameAssistant PUT AssistantName /assistant/name -> {
+  200 -> AssistantName
+  400 -> Problem
+}
+
 /* The chat models the model server serves, and the one the assistant uses now (ADR 0024). current is absent while
    the model server serves none. The embedding model is never listed. */
 type ModelList {
@@ -199,7 +216,7 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
   503 -> Problem
 }
 
-/* Harness Settings (ADR 0035): the values of config.toml the user may change in the client, nested and named as there
+/* Harness Settings (ADR 0036): the values of config.toml the user may change in the client, nested and named as there
    in camelCase. Every field of a body is optional: a PUT sets the fields it carries over what is saved. */
 type InferenceSettings {
   enableThinking: Boolean?

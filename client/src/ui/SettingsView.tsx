@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import type { HarnessValues, HarnessView } from "../capture/port";
 import type { Outcome } from "./EraseView";
+import { NameControl } from "./NameControl";
 import { SECTIONS, changes, draftOf, formatValue, refusedKey, type Draft, type Field } from "./settings";
 
 const FIXED_LABELS: Record<string, string> = {
@@ -109,7 +110,7 @@ function FieldRow({
 }
 
 /**
- * The settings page (ADR 0035): the Harness Settings by config.toml's sections, the configuration the client cannot
+ * The settings page (ADR 0036): the Harness Settings by config.toml's sections, the configuration the client cannot
  * change, and whether each secret is set. A secret's value never reaches the client.
  */
 export function SettingsView({
@@ -117,11 +118,14 @@ export function SettingsView({
   loadError,
   onSave,
   onReset,
+  onRenameAssistant,
 }: {
   view?: HarnessView;
   loadError?: string;
   onSave: (values: HarnessValues) => Promise<Outcome<HarnessView>>;
   onReset: () => Promise<Outcome<HarnessView>>;
+  /** The assistant's name has its own route and store (ADR 0035); the page edits it there. */
+  onRenameAssistant?: (name: string) => Promise<unknown>;
 }) {
   const [shown, setShown] = useState<HarnessView | undefined>(view);
   const [draft, setDraft] = useState<Draft>(() => (view ? draftOf(view.settings) : {}));
@@ -199,6 +203,15 @@ export function SettingsView({
         Saved values lie over config.toml and its environment overrides. <Applies atRestart={false} /> applies from the
         next reply; <Applies atRestart /> applies when the backend restarts.
       </p>
+      {onRenameAssistant && (
+        <section aria-label="Assistant" className="settings-section">
+          <h2 className="page-heading">Assistant</h2>
+          <p className="m-0 mb-2 text-sm text-muted">
+            <Applies atRestart={false} /> Saved on its own, at once. You can also ask the assistant in a Session.
+          </p>
+          <NameControl onRename={onRenameAssistant} />
+        </section>
+      )}
       <form onSubmit={(event) => void save(event)} aria-label="Harness Settings" noValidate>
         {SECTIONS.map((section) => (
           <fieldset key={section.id} className="settings-section">

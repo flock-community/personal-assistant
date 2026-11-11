@@ -497,6 +497,20 @@ body {
     box-shadow: none;
   }
 
+  /* An indeterminate progress bar running around a button's outline, shown only while its work runs. */
+  .progress-edge {
+    position: absolute;
+    inset: 0;
+    padding: 2px;
+    pointer-events: none;
+    background: conic-gradient(from var(--edge-sweep), transparent 0 60%, var(--color-accent) 95%, transparent);
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: edge-sweep 1.4s linear infinite;
+  }
+
   .hud-button-primary {
     color: var(--color-on-accent);
     background: var(--color-accent);
@@ -1341,7 +1355,7 @@ body {
     background: var(--bevel), color-mix(in oklab, var(--color-accent) 4%, transparent);
   }
 
-  /* Settings (ADR 0035) */
+  /* Settings (ADR 0036) */
   .settings-section {
     margin: 0 0 1.5rem;
     padding: 0;
@@ -1823,6 +1837,18 @@ body {
   background: var(--color-accent);
   box-shadow: 0 0 8px var(--color-accent);
   animation: blink 0.9s step-end infinite;
+}
+
+@property --edge-sweep {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes edge-sweep {
+  to {
+    --edge-sweep: 360deg;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

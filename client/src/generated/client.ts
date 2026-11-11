@@ -31,6 +31,8 @@ import {RenameRelation} from "./endpoint/RenameRelation"
 import {GetHarness} from "./endpoint/GetHarness"
 import {SaveHarness} from "./endpoint/SaveHarness"
 import {ResetHarness} from "./endpoint/ResetHarness"
+import {GetAssistant} from "./endpoint/GetAssistant"
+import {RenameAssistant} from "./endpoint/RenameAssistant"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -97,6 +99,7 @@ import {type HarnessSettings} from "./model/HarnessSettings"
 import {type FixedSetting} from "./model/FixedSetting"
 import {type SecretStatus} from "./model/SecretStatus"
 import {type HarnessView} from "./model/HarnessView"
+import {type AssistantName} from "./model/AssistantName"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -280,5 +283,17 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = ResetHarness.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return ResetHarness.client(serialization).from(rawResponse)
+  },
+  GetAssistant: async () => {
+    const req = GetAssistant.request()
+    const rawRequest = GetAssistant.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetAssistant.client(serialization).from(rawResponse)
+  },
+  RenameAssistant: async (params: {"body": AssistantName}) => {
+    const req = RenameAssistant.request(params)
+    const rawRequest = RenameAssistant.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RenameAssistant.client(serialization).from(rawResponse)
   },
 })

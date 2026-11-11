@@ -64,3 +64,4 @@ export type {HarnessSettings} from './HarnessSettings';
 export type {FixedSetting} from './FixedSetting';
 export type {SecretStatus} from './SecretStatus';
 export type {HarnessView} from './HarnessView';
+export type {AssistantName} from './AssistantName';

@@ -36,6 +36,8 @@ sections of `config.toml`, the configuration it cannot change, and whether each 
   off and the start continues. A Connector switched on in `config.toml` still stops the start (ADR 0022).
 - **Validation.** Each value has a range. Each budget must not exceed `context.window`, and the budgets must leave
   room for the current Message (ADR 0012). A refused save names the key and changes nothing.
+- **Assistant name.** The page shows the assistant's name and changes it through `PUT /assistant/name` (ADR 0035).
+  The name keeps its own store; it is not a Harness Setting.
 - **Fixed values.** The client shows the inference engine, the model server and embedding server addresses, the model
   names at start, the Notebook folder and the SearXNG address, read-only. The `[server]` and `[database]` sections
   are not shown and cannot be changed.

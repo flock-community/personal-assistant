@@ -495,7 +495,7 @@ pub trait DisclosureStore: Send + Sync {
 
 /// The Blocked Calls (ADR 0031), stored so the user can read them. Recording is synchronous, so an HTTP client can
 /// record from its redirect check.
-/// The user's Harness Setting overrides (ADR 0035): each value the user saved that differs from the configuration, by
+/// The user's Harness Setting overrides (ADR 0036): each value the user saved that differs from the configuration, by
 /// its key in `config.toml`, as text.
 pub trait HarnessStore: Send + Sync {
     fn overrides(&self) -> Result<Vec<(String, String)>, StoreError>;
@@ -512,6 +512,13 @@ pub trait BlockedCallLog: Send + Sync {
 
     /// Erases every Blocked Call and returns how many there were.
     fn erase_all(&self) -> Result<usize, StoreError>;
+}
+
+/// The name the user gave the assistant (ADR 0035). None until they give one.
+pub trait AssistantNameStore: Send + Sync {
+    fn assistant_name(&self) -> Result<Option<String>, StoreError>;
+
+    fn set_assistant_name(&self, name: &str) -> Result<(), StoreError>;
 }
 
 /// A Connector call failed. The text is fixed: what the Connector or the service said can be Personal Data.

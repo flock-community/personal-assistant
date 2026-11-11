@@ -58,3 +58,16 @@ test("a setting that applies at a restart says so, and the gear closes the page"
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(settings).toBeHidden();
 });
+
+test("the settings page renames the assistant through the assistant's own route", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const assistant = page.getByRole("article", { name: "Settings" }).getByRole("region", { name: "Assistant" });
+
+  await assistant.getByLabel("Assistant name").fill("Juno");
+  await assistant.getByRole("button", { name: "Rename" }).click();
+
+  await expect(page.getByRole("navigation", { name: "Sessions" }).getByLabel("Assistant name")).toHaveValue("Juno");
+  expect(await (await page.request.get("/assistant")).json()).toMatchObject({ name: "Juno" });
+  await page.request.put("/assistant/name", { data: { name: "Milo" } });
+});

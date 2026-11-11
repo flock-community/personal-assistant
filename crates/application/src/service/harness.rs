@@ -7,7 +7,7 @@ use crate::settings::LiveSettings;
 
 type ThinkingHook = Arc<dyn Fn(bool) + Send + Sync>;
 
-/// What the backend started with (ADR 0035): the configuration, what the user had saved over it, and what runs.
+/// What the backend started with (ADR 0036): the configuration, what the user had saved over it, and what runs.
 /// `running` differs from `saved` where a saved value could not apply, such as a Connector without its credentials.
 #[derive(Clone, Debug)]
 pub struct HarnessStart {
@@ -31,7 +31,7 @@ impl HarnessStart {
     }
 }
 
-/// Saves the user's Harness Settings over the configuration and applies the live ones at once (ADR 0035).
+/// Saves the user's Harness Settings over the configuration and applies the live ones at once (ADR 0036).
 pub struct HarnessService {
     start: HarnessStart,
     saved: Mutex<Harness>,

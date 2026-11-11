@@ -227,6 +227,15 @@ pub trait Approvals: Send + Sync {
     async fn erase_blocked_calls(&self) -> Result<usize, StoreError>;
 }
 
+/// The assistant's name (ADR 0035), the configured one until the user gives another.
+#[async_trait]
+pub trait Assistant: Send + Sync {
+    async fn name(&self) -> Result<String, StoreError>;
+
+    /// The name as stored, or None when it is not a valid name and nothing changed.
+    async fn rename(&self, name: &str) -> Result<Option<String>, StoreError>;
+}
+
 /// The model switcher (ADR 0024).
 #[async_trait]
 pub trait Models: Send + Sync {
@@ -238,7 +247,7 @@ pub trait Models: Send + Sync {
     async fn health(&self) -> Result<ModelHealth, StoreError>;
 }
 
-/// The Harness Settings as the client shows them (ADR 0035). `saved` is what the user saved over `defaults`, the
+/// The Harness Settings as the client shows them (ADR 0036). `saved` is what the user saved over `defaults`, the
 /// configuration and its environment overrides. `overridden`: the keys whose saved value differs from the default.
 /// `restart_pending`: the keys of values that apply at a restart and differ from what runs now. `fixed`: values of the
 /// configuration the client shows and never changes; no secret is among them. `secrets`: whether each secret is set,
@@ -269,7 +278,7 @@ pub enum HarnessSave {
     Invalid(InvalidSetting),
 }
 
-/// The settings page of the client (ADR 0035).
+/// The settings page of the client (ADR 0036).
 pub trait HarnessSettings: Send + Sync {
     fn view(&self) -> HarnessView;
 

@@ -24,7 +24,7 @@ use topcoat::router::{Body, RouterBuilder, StatusCode, path_param, route};
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, OpenSessionRequest, RelationNameDto,
+    ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto, OpenSessionRequest,
     RetryReplyDto, SendMessagesDto,
 };
 
@@ -50,6 +50,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(erase_relation)
         .route(rename_relation)
         .route(reply_stream)
+        .route(get_assistant)
+        .route(rename_assistant)
         .route(list_models)
         .route(switch_model)
         .route(model_health)
@@ -251,7 +253,7 @@ async fn erase_relation(cx: &Cx, JsonBody(body): JsonBody<EraseFactsDto>) -> Res
 
 /// Correct applied to a misheard name (ADR 0033). The Facts and links stay.
 #[route(PUT "/relations/{id}/name")]
-async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<RelationNameDto>) -> Result<JsonResponse> {
+async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
     Ok(match inbound(cx).relations.rename(id, &body.name).await? {
         Rename::Renamed(relation) => ok(dto::relation(&relation)),
@@ -317,6 +319,20 @@ fn models_unavailable() -> JsonResponse {
     )
 }
 
+/// The assistant's name (ADR 0035).
+#[route(GET "/assistant")]
+async fn get_assistant(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(json!({ "name": inbound(cx).assistant.name().await? })))
+}
+
+#[route(PUT "/assistant/name")]
+async fn rename_assistant(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).assistant.rename(&body.name).await? {
+        Some(name) => ok(json!({ "name": name })),
+        None => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("name".into())),
+    })
+}
+
 /// The chat models the model server serves, and the one the assistant uses now (ADR 0024).
 #[route(GET "/models")]
 async fn list_models(cx: &Cx) -> Result<JsonResponse> {
@@ -344,7 +360,7 @@ async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Resu
     })
 }
 
-/// The Harness Settings (ADR 0035): what the user saved over the configuration, the defaults, which values wait for a
+/// The Harness Settings (ADR 0036): what the user saved over the configuration, the defaults, which values wait for a
 /// restart, the fixed configuration, and whether each secret is set. No secret value is in it.
 #[route(GET "/harness")]
 async fn get_harness(cx: &Cx) -> Result<JsonResponse> {
