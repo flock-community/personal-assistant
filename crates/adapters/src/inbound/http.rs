@@ -369,15 +369,16 @@ struct MailQuery {
     #[serde(default)]
     q: Option<String>,
     #[serde(default)]
-    max: Option<u32>,
+    after: Option<String>,
 }
 
-/// Mail matching a Gmail search, newest first; the inbox when `q` is absent (ADR 0034).
+/// A page of mail matching a Gmail search, newest first; the inbox when `q` is absent. At most 200 mails over all
+/// pages (ADR 0034).
 #[route(GET "/mail")]
 async fn list_mail(cx: &Cx) -> Result<JsonResponse> {
     let query = topcoat::router::parse_query_params::<MailQuery>(cx).unwrap_or_default();
     let mail = &inbound(cx).mail;
-    Ok(match mail.search(query.q.as_deref().unwrap_or(""), query.max.unwrap_or(25)).await {
+    Ok(match mail.search(query.q.as_deref().unwrap_or(""), query.after.as_deref()).await {
         Ok(found) => ok(dto::mail_list(mail.configured(), &found)),
         Err(_) => mail_unavailable(),
     })

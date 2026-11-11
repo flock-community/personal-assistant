@@ -6,7 +6,7 @@ export namespace ListMail {
   type Path = {}
   type Queries = {
     "q"?: string,
-    "max"?: number,
+    "after"?: string,
   }
   type Headers = {}
   export type Request = {
@@ -22,11 +22,11 @@ export namespace ListMail {
     body: MailList
   }
   export type Response = Response200
-  export type RequestParams = {"q"?: string, "max"?: number}
+  export type RequestParams = {"q"?: string, "after"?: string}
   export const request = (params: RequestParams): Request => ({
     path: {},
     method: "GET",
-    queries: {"q": params["q"], "max": params["max"]},
+    queries: {"q": params["q"], "after": params["after"]},
     headers: {},
     body: undefined,
   })
@@ -45,7 +45,7 @@ export namespace ListMail {
       path: ["mail"],
       queries: {
         ...(it.queries["q"] === undefined ? {} : {"q": serialization.serialize(it.queries["q"])}),
-        ...(it.queries["max"] === undefined ? {} : {"max": serialization.serialize(it.queries["max"])}),
+        ...(it.queries["after"] === undefined ? {} : {"after": serialization.serialize(it.queries["after"])}),
       },
       headers: {},
       body: serialization.serialize(it.body)
@@ -72,7 +72,7 @@ export namespace ListMail {
         },
         queries: {
           "q": it.queries["q"] === undefined ? undefined : serialization.deserialize(it.queries["q"]),
-          "max": it.queries["max"] === undefined ? undefined : serialization.deserialize(it.queries["max"])
+          "after": it.queries["after"] === undefined ? undefined : serialization.deserialize(it.queries["after"])
         },
         headers: {
   

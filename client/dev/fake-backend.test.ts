@@ -265,6 +265,12 @@ describe("mail", () => {
     expect(mailList("is:starred").messages.map((m) => m.id)).toEqual(["m3"]);
     expect(mailList("passport").messages.map((m) => m.id)).toEqual(["m2"]);
   });
+  it("pages a big mailbox by 25 and says when the 200 most recent are all it reads", () => {
+    const first = mailList("many");
+    expect([first.messages.length, first.next, first.capped]).toEqual([25, "25", false]);
+    const last = mailList("many", "175");
+    expect([last.messages[24]!.id, last.next, last.capped]).toEqual(["big-200", undefined, true]);
+  });
   it("reads one mail and nothing for an unknown id", () => {
     expect(mailMessage("m2")?.subject).toBe("Your appointment for a new passport");
     expect(mailMessage("m2")).not.toHaveProperty("labels");

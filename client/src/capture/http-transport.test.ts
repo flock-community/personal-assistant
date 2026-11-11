@@ -252,17 +252,18 @@ describe("httpTransport", () => {
     const message = { ...hit, to: "me@x.nl", body: "Hello", truncated: false };
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [hit] }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [hit], next: "25:abc", capped: false }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [], next: null, capped: true }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, labels: [{ id: "INBOX", name: "INBOX", kind: "system" }] }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(message), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-not-found", description: null }), { status: 404 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    expect((await httpTransport().listMail("from:anna newer_than:7d")).messages).toEqual([hit]);
+    const page = await httpTransport().listMail("from:anna newer_than:7d");
+    expect(page).toEqual({ configured: true, messages: [hit], next: "25:abc", capped: false });
     expect(fetchMock.mock.calls[0]![0]).toBe("/mail?q=from%3Aanna+newer_than%3A7d");
-    await httpTransport().listMail("  ");
-    expect(fetchMock.mock.calls[1]![0]).toBe("/mail");
+    expect(await httpTransport().listMail("  ", "25:abc")).toEqual({ configured: true, messages: [], next: undefined, capped: true });
+    expect(fetchMock.mock.calls[1]![0]).toBe("/mail?after=25%3Aabc");
     expect((await httpTransport().listMailLabels()).labels[0]!.name).toBe("INBOX");
     expect(fetchMock.mock.calls[2]![0]).toBe("/mail/labels");
     expect(await httpTransport().getMail("m1")).toEqual(message);

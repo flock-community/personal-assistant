@@ -94,6 +94,33 @@ async fn max_results_limits_the_hits() {
 }
 
 #[tokio::test]
+async fn a_page_token_argument_returns_the_page_with_its_next_token_and_the_next_page_follows() {
+    let (google, mut connector) = started().await;
+
+    let first = connector
+        .call("search_messages", json!({ "query": "x", "max_results": 1, "page_token": "" }))
+        .await
+        .json();
+    assert_eq!(first["messages"].as_array().unwrap().len(), 1);
+    let token = first["next_page_token"].as_str().unwrap().to_string();
+    let second = connector
+        .call("search_messages", json!({ "query": "x", "max_results": 1, "page_token": token }))
+        .await
+        .json();
+    assert_ne!(second["messages"][0]["id"], first["messages"][0]["id"]);
+    let listings: Vec<_> =
+        google.gmail_requests().await.into_iter().filter(|r| r.path.ends_with("/messages")).collect();
+    assert!(!listings[0].query.contains_key("pageToken"));
+    assert_eq!(listings[1].query["pageToken"], [token]);
+
+    let bare = connector.call("search_messages", json!({ "query": "x", "max_results": 1 })).await.json();
+    assert!(bare.is_array());
+    let bad = connector.call("search_messages", json!({ "query": "x", "page_token": "../../x" })).await;
+    assert!(bad.is_error);
+    connector.close().await;
+}
+
+#[tokio::test]
 async fn get_message_returns_the_headers_and_prefers_the_text_plain_part() {
     let (_google, mut connector) = started().await;
 

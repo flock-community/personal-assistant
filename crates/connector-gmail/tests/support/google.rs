@@ -228,7 +228,14 @@ impl Respond for Google {
             (200, state.labels_body.clone().unwrap_or_else(|| generated.to_string()))
         } else if path == "/gmail/v1/users/me/messages" {
             let max: usize = first("maxResults").and_then(|m| m.parse().ok()).unwrap_or(100);
-            let generated = json!({ "messages": state.mails.iter().take(max).map(|m| json!({ "id": m.id, "threadId": format!("t-{}", m.id) })).collect::<Vec<_>>() });
+            let start: usize = first("pageToken")
+                .and_then(|t| t.strip_prefix("after-").and_then(|n| n.parse().ok()))
+                .unwrap_or(0);
+            let page: Vec<_> = state.mails.iter().skip(start).take(max).collect();
+            let mut generated = json!({ "messages": page.iter().map(|m| json!({ "id": m.id, "threadId": format!("t-{}", m.id) })).collect::<Vec<_>>() });
+            if start + page.len() < state.mails.len() {
+                generated["nextPageToken"] = json!(format!("after-{}", start + page.len()));
+            }
             (200, state.listing_body.clone().unwrap_or_else(|| generated.to_string()))
         } else if let Some(id) = path.strip_prefix("/gmail/v1/users/me/messages/") {
             match &state.message_body {

@@ -240,9 +240,12 @@ type MailSummary {
   snippet: String
 }
 
+/* A page of 25. next asks for the page after it; absent on the last page. capped is true when the search has more than the 200 most recent mails, which the tab never reads. */
 type MailList {
   configured: Boolean,
-  messages: MailSummary[]
+  messages: MailSummary[],
+  next: String?,
+  capped: Boolean
 }
 
 /* truncated is true when the Connector cut the body. */
@@ -260,8 +263,8 @@ endpoint ListMailLabels GET /mail/labels -> {
   200 -> MailLabels
 }
 
-/* q is a Gmail search query; absent lists the inbox. max is 1 to 25. */
-endpoint ListMail GET /mail ?{q: String?, max: Integer?} -> {
+/* q is a Gmail search query; absent lists the inbox. after is the next of the page before. A failed read answers 424. */
+endpoint ListMail GET /mail ?{q: String?, after: String?} -> {
   200 -> MailList
 }
 

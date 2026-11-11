@@ -249,6 +249,10 @@ export interface MailSummary {
 export interface MailListing {
   configured: boolean;
   messages: MailSummary[];
+  /** Asks for the page after this one; absent on the last. */
+  next?: string;
+  /** The search has more than the 200 most recent mails, which are all the tab reads. */
+  capped: boolean;
 }
 
 export interface MailLabelListing {
@@ -334,7 +338,7 @@ export interface Transport {
   retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]>;
   getCalendar(): Promise<CalendarListing>;
   /** The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. */
-  listMail(query: string, max?: number): Promise<MailListing>;
+  listMail(query: string, after?: string): Promise<MailListing>;
   listMailLabels(): Promise<MailLabelListing>;
   /** Resolves to undefined for a mail that is not there. */
   getMail(id: string): Promise<MailMessage | undefined>;

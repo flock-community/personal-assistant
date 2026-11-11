@@ -272,6 +272,18 @@ pub struct MailSummary {
     pub snippet: String,
 }
 
+/// One page of a mail search. `next` asks for the page after it. `capped` is true when the search has more mails than
+/// the Mail tab ever reads: it stops at the [`MAIL_CAP`] most recent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailSearch {
+    pub messages: Vec<MailSummary>,
+    pub next: Option<String>,
+    pub capped: bool,
+}
+
+/// The most mails one search of the Mail tab reads, newest first.
+pub const MAIL_CAP: u32 = 200;
+
 /// One mail, read in full for the user. `truncated` is true when the Connector cut the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailMessage {
@@ -305,8 +317,9 @@ pub trait Mail: Send + Sync {
 
     async fn labels(&self) -> Result<Vec<MailLabel>, MailUnavailable>;
 
-    /// Mails matching a Gmail search `query`, newest first. A blank query lists the inbox.
-    async fn search(&self, query: &str, max: u32) -> Result<Vec<MailSummary>, MailUnavailable>;
+    /// A page of the mails matching a Gmail search `query`, newest first, and never more than [`MAIL_CAP`] mails
+    /// over all pages. A blank query lists the inbox. `after` is the `next` of the page before.
+    async fn search(&self, query: &str, after: Option<&str>) -> Result<MailSearch, MailUnavailable>;
 
     /// None when there is no such mail.
     async fn message(&self, id: &str) -> Result<Option<MailMessage>, MailUnavailable>;

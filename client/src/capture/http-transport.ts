@@ -291,9 +291,9 @@ export function httpTransport(): Transport {
       };
     },
 
-    async listMail(query: string, max?: number): Promise<MailListing> {
-      const { body } = await answered(() => api.ListMail({ q: query.trim() === "" ? undefined : query, max }));
-      return body;
+    async listMail(query: string, after?: string): Promise<MailListing> {
+      const { body } = await answered(() => api.ListMail({ q: query.trim() === "" ? undefined : query, after }));
+      return { configured: body.configured, messages: body.messages, next: body.next ?? undefined, capped: body.capped };
     },
 
     async listMailLabels(): Promise<MailLabelListing> {

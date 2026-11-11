@@ -498,7 +498,8 @@ const MAIL_LABELS: MailLabels = {
 };
 
 /** The fake mailbox answers the folder queries the Mail tab sends and a plain-word search over subject and sender. */
-export function mailList(query: string): MailList {
+export function mailList(query: string, after?: string): MailList {
+  if (query === "many") return manyMails(after);
   const folder = /^in:inbox$|^is:starred$|^label:"([^"]*)"$|^in:sent$/.exec(query);
   const wanted = query === "in:inbox" ? "INBOX" : query === "is:starred" ? "STARRED" : query === "in:sent" ? "SENT" : folder?.[1];
   const found = MAILBOX.filter((mail) =>
@@ -506,8 +507,21 @@ export function mailList(query: string): MailList {
   );
   return {
     configured: true,
+    next: undefined,
+    capped: false,
     messages: found.map(({ id, from, subject, date, body }) => ({ id, from, subject, date, snippet: body.replace(/\s+/g, " ").slice(0, 90) })),
   };
+}
+
+/** A mailbox with more than the 200 mails the tab reads, in pages of 25, to show the cap. */
+function manyMails(after?: string): MailList {
+  const start = Number(after ?? 0) || 0;
+  const messages = Array.from({ length: 25 }, (_, i) => {
+    const n = start + i + 1;
+    return { id: `big-${n}`, from: `Sender ${n} <s${n}@example.com>`, subject: `Mail number ${n}`, date: "Mon, 09 Nov 2026 16:40:00 +0100", snippet: "Filler" };
+  });
+  const end = start + 25;
+  return { configured: true, messages, next: end < 200 ? String(end) : undefined, capped: end >= 200 };
 }
 
 export function mailMessage(id: string): MailMessage | undefined {
@@ -877,7 +891,7 @@ export function fakeBackend(): Plugin {
             const found = mailMessage(decodeURIComponent(id));
             if (found) sendJson(res, 200, found);
             else sendJson(res, 404, problem("mail-not-found"));
-          } else sendJson(res, 200, mailList(new URLSearchParams(search ?? "").get("q") ?? "in:inbox"));
+          } else sendJson(res, 200, mailList(new URLSearchParams(search ?? "").get("q") ?? "in:inbox", new URLSearchParams(search ?? "").get("after") ?? undefined));
           log({ method, path: url, status: 200 });
           return;
         }

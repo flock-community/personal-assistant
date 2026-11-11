@@ -112,6 +112,17 @@ impl Driver {
                     let _ = tx.send(Event::Agenda(backend.calendar().await));
                 });
             }
+            Effect::Mail { query, after, more } => {
+                tokio::spawn(async move {
+                    let listing = backend.mail(&query, after.as_deref()).await;
+                    let _ = tx.send(if more { Event::MailMore(listing) } else { Event::Mail(listing) });
+                });
+            }
+            Effect::MailRead(id) => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::MailRead(backend.mail_message(&id).await));
+                });
+            }
             Effect::Follow(id) => self.follow(id),
             Effect::Quit => self.follow(None),
         }

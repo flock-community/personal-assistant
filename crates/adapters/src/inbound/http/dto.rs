@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::port::inbound::{
-    MailLabel, MailMessage, MailSummary, ModelHealth, RelationListing, SendMessages, SessionListItem,
+    MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, SendMessages, SessionListItem,
     SessionView, Upcoming,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
@@ -327,12 +327,13 @@ pub(super) fn mail_labels(configured: bool, labels: &[MailLabel]) -> Value {
     json!({ "configured": configured, "labels": labels })
 }
 
-pub(super) fn mail_list(configured: bool, messages: &[MailSummary]) -> Value {
-    let messages: Vec<_> = messages
+pub(super) fn mail_list(configured: bool, found: &MailSearch) -> Value {
+    let messages: Vec<_> = found
+        .messages
         .iter()
         .map(|m| json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "snippet": m.snippet }))
         .collect();
-    json!({ "configured": configured, "messages": messages })
+    json!({ "configured": configured, "messages": messages, "next": found.next, "capped": found.capped })
 }
 
 pub(super) fn mail_message(m: &MailMessage) -> Value {

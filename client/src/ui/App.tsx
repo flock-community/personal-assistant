@@ -577,7 +577,7 @@ export function App() {
     }
   }, []);
   const onMailLabels = useCallback(() => mailCall(() => transportRef.current.listMailLabels()), [mailCall]);
-  const onMailList = useCallback((query: string) => mailCall(() => transportRef.current.listMail(query)), [mailCall]);
+  const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
   const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
 
   async function onToggleAudit() {

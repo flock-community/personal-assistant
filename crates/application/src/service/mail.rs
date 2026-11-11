@@ -3,12 +3,15 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::port::inbound::{Mail, MailLabel, MailMessage, MailSummary, MailUnavailable};
+use crate::port::inbound::{
+    MAIL_CAP, Mail, MailLabel, MailMessage, MailSearch, MailSummary, MailUnavailable,
+};
 use crate::port::outbound::Connector;
 
 const CONNECTOR: &str = "gmail";
 const INBOX: &str = "in:inbox";
-const MAX_HITS: u32 = 25;
+/// The Connector's most hits for one call.
+const PAGE: u32 = 25;
 
 /// Reads the mailbox for the user through the Gmail Connector (ADR 0034). It names only the Connector's Lookups, so
 /// the Connector's tool list stays the limit, and it writes no Approval or Disclosure: nothing goes to the model.
@@ -61,16 +64,26 @@ impl Mail for MailService {
             .collect())
     }
 
-    async fn search(&self, query: &str, max: u32) -> Result<Vec<MailSummary>, MailUnavailable> {
+    async fn search(&self, query: &str, after: Option<&str>) -> Result<MailSearch, MailUnavailable> {
         if !self.configured() {
-            return Ok(Vec::new());
+            return Ok(MailSearch { messages: Vec::new(), next: None, capped: false });
         }
         let query = if query.trim().is_empty() { INBOX } else { query.trim() };
-        let found = items(
-            self.lookup("search_messages", json!({ "query": query, "max_results": max.clamp(1, MAX_HITS) }))
-                .await?,
-        )?;
-        Ok(found
+        // `after` is "<mails read so far>:<Gmail page token>". The count keeps the cap across pages; a token that does
+        // not read that way starts again from the newest mail.
+        let (read, token) = after
+            .and_then(|after| after.split_once(':'))
+            .and_then(|(read, token)| Some((read.parse::<u32>().ok()?, token)))
+            .unwrap_or((0, ""));
+        if read >= MAIL_CAP {
+            return Ok(MailSearch { messages: Vec::new(), next: None, capped: true });
+        }
+        let take = PAGE.min(MAIL_CAP - read);
+        let page = self
+            .lookup("search_messages", json!({ "query": query, "max_results": take, "page_token": token }))
+            .await?;
+        let found = items(page.get("messages").cloned().unwrap_or(Value::Null))?;
+        let messages: Vec<MailSummary> = found
             .iter()
             .filter(|hit| hit.get("id").is_some_and(Value::is_string))
             .map(|hit| MailSummary {
@@ -80,7 +93,15 @@ impl Mail for MailService {
                 date: text(hit, "date"),
                 snippet: text(hit, "snippet"),
             })
-            .collect())
+            .take(take as usize)
+            .collect();
+        let read = read + found.len().min(take as usize) as u32;
+        let more = page.get("next_page_token").and_then(Value::as_str).filter(|t| !t.is_empty());
+        Ok(match more {
+            Some(_) if read >= MAIL_CAP => MailSearch { messages, next: None, capped: true },
+            Some(more) => MailSearch { messages, next: Some(format!("{read}:{more}")), capped: false },
+            None => MailSearch { messages, next: None, capped: false },
+        })
     }
 
     async fn message(&self, id: &str) -> Result<Option<MailMessage>, MailUnavailable> {

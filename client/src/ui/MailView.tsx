@@ -4,7 +4,7 @@ import { fullDate, folders, initials, listDate, paragraphs, parseSender, stepSel
 
 export interface MailViewProps {
   onLabels: () => Promise<MailLabelListing>;
-  onList: (query: string) => Promise<MailListing>;
+  onList: (query: string, after?: string) => Promise<MailListing>;
   onGet: (id: string) => Promise<MailMessage | undefined>;
 }
 
@@ -24,6 +24,9 @@ export function MailView({ onLabels, onList, onGet }: MailViewProps) {
   const [query, setQuery] = useState(INBOX);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<MailSummary[]>([]);
+  const [next, setNext] = useState<string | undefined>(undefined);
+  const [capped, setCapped] = useState(false);
+  const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState(-1);
@@ -61,6 +64,8 @@ export function MailView({ onLabels, onList, onGet }: MailViewProps) {
         if (request !== requests.current) return;
         setConfigured(listing.configured);
         setMessages(listing.messages);
+        setNext(listing.next);
+        setCapped(listing.capped);
         setSelected(-1);
         setOpen(undefined);
         setReading(false);
@@ -74,6 +79,26 @@ export function MailView({ onLabels, onList, onGet }: MailViewProps) {
       },
     );
   }, [query, onList]);
+
+  function loadMore() {
+    if (next === undefined || more) return;
+    const request = requests.current;
+    setMore(true);
+    onList(query, next).then(
+      (listing) => {
+        if (request !== requests.current) return;
+        setMessages((current) => [...current, ...listing.messages]);
+        setNext(listing.next);
+        setCapped(listing.capped);
+        setMore(false);
+      },
+      () => {
+        if (request !== requests.current) return;
+        setFailed(true);
+        setMore(false);
+      },
+    );
+  }
 
   const read = useCallback(
     (id: string) => {
@@ -240,6 +265,18 @@ export function MailView({ onLabels, onList, onGet }: MailViewProps) {
                 </li>
               );
             })}
+            {next !== undefined && (
+              <li className="p-3">
+                <button type="button" disabled={more} onClick={loadMore} className="hud-button w-full">
+                  {more ? "Loading…" : "Load more"}
+                </button>
+              </li>
+            )}
+            {capped && (
+              <li className="m-0 p-3 text-center font-mono text-[0.6875rem] tracking-[0.1em] text-muted uppercase">
+                Showing the 200 most recent mails. Narrow the search to reach older ones.
+              </li>
+            )}
           </ul>
         </div>
         <article

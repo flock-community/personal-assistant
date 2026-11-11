@@ -4,5 +4,7 @@ import type {Wirespec} from '../Wirespec';
 import type {MailSummary} from './MailSummary';
 export type MailList = {
   "configured": boolean,
-  "messages": MailSummary[]
+  "messages": MailSummary[],
+  "next": string | undefined,
+  "capped": boolean
 }

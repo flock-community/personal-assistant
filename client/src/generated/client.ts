@@ -151,7 +151,7 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return ListMailLabels.client(serialization).from(rawResponse)
   },
-  ListMail: async (params: {"q"?: string, "max"?: number}) => {
+  ListMail: async (params: {"q"?: string, "after"?: string}) => {
     const req = ListMail.request(params)
     const rawRequest = ListMail.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
