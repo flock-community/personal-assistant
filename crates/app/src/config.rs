@@ -55,6 +55,21 @@ pub struct CalendarConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct ConnectorsConfig {
     pub gmail: GmailConfig,
+    pub web_search: WebSearchConfig,
+}
+
+/// The web search Connector (ADR 0034), off by default: a SearXNG instance at `url`.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebSearchConfig {
+    pub enabled: bool,
+    pub url: String,
+}
+
+impl Default for WebSearchConfig {
+    fn default() -> Self {
+        Self { enabled: false, url: "http://127.0.0.1:8888".into() }
+    }
 }
 
 /// The Gmail Connector (ADR 0021, ADR 0022), off by default. `command` is trusted local configuration: the backend runs
@@ -350,6 +365,12 @@ impl Config {
         if let Some(enabled) = environment.var("PA_GMAIL_ENABLED") {
             self.connectors.gmail.enabled = enabled == "true";
         }
+        if let Some(enabled) = environment.var("PA_WEB_SEARCH_ENABLED") {
+            self.connectors.web_search.enabled = enabled == "true";
+        }
+        if let Some(url) = environment.var("PA_SEARXNG_URL") {
+            self.connectors.web_search.url = url;
+        }
         self.calendar.ics_url = environment.var("CALENDAR_ICS_URL").unwrap_or_default();
         Ok(())
     }
@@ -414,6 +435,12 @@ impl Config {
             .collect();
         variables.insert("PATH".into(), "/usr/bin:/bin".into());
         Ok(Some(variables))
+    }
+
+    /// The SearXNG address of the web search Connector when it is enabled.
+    pub fn web_search_url(&self) -> Option<&str> {
+        let search = &self.connectors.web_search;
+        search.enabled.then_some(search.url.as_str())
     }
 
     /// The application settings; fails on a budget without room for the current Message or an unknown time zone.
