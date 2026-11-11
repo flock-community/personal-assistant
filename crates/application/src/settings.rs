@@ -35,6 +35,8 @@ pub struct Settings {
     pub parts: ContextParts,
     /// How many days ahead the calendar block reads (ADR 0023).
     pub calendar_days: u32,
+    /// The assistant's name until the user gives another (ADR 0035).
+    pub assistant_name: String,
 }
 
 impl Default for Settings {
@@ -62,6 +64,7 @@ impl Default for Settings {
             recall: RecallSettings { limit: 50, min_score: 0.0, max_distance: 0.55, window_turns: 4 },
             parts: ContextParts::ALL,
             calendar_days: 7,
+            assistant_name: pa_domain::context::DEFAULT_ASSISTANT_NAME.into(),
         }
     }
 }

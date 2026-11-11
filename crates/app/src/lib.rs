@@ -69,6 +69,7 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
         approvals: Arc::new(store.clone()),
         disclosures: Arc::new(store.clone()),
         blocked: Arc::new(store.clone()),
+        assistant_name: Arc::new(store.clone()),
         pages: Arc::new(store),
         model: Arc::new(model),
         streams: streams.clone(),

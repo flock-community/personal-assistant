@@ -51,3 +51,4 @@ export type {RelationLink} from './RelationLink';
 export type {RelationSummary} from './RelationSummary';
 export type {RelationName} from './RelationName';
 export type {RenamedRelation} from './RenamedRelation';
+export type {AssistantName} from './AssistantName';

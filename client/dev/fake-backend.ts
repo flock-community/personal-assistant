@@ -63,6 +63,7 @@ export interface Store {
   disclosures: Disclosure[];
   nextApprovalSeq: number;
   models: ModelList;
+  assistantName: string;
   /** Set over POST /__dev/backend/fail-next: the next reply the fake would write fails for lack of memory instead. */
   failNext?: MemoryShortfall;
   /** The standing refusal for memory, as GET /models/health reports it. A reply written ends it. */
@@ -108,6 +109,7 @@ export function createStore(): Store {
     disclosures: [],
     nextApprovalSeq: 1,
     models: { current: "Qwen3.8-27B-4bit", available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"] },
+    assistantName: "Milo",
     erasedFacts: new Set(),
     people: [
       { relationId: "r-al", name: "Al", facts: [heldFact("rf-1", "Al plays chess.")] },
@@ -353,7 +355,7 @@ export function openSession(store: Store, onboarding: boolean): Session {
       role: "ASSISTANT",
       messageId: crypto.randomUUID(),
       authoredAt: session.openedAt,
-      text: OPENING_MESSAGE,
+      text: OPENING_MESSAGE.replace("{assistant name}", store.assistantName),
       answers: [],
       recalled: [],
     });
@@ -550,6 +552,14 @@ export function calendar(now: Date): Calendar {
       { title: "Book club", start: at(7, 19), allDay: false, location: undefined },
     ],
   };
+}
+
+/** As the backend: trimmed, 1 to 40 characters on one line (ADR 0035). */
+export function renameAssistant(store: Store, name: string): RelationResult<{ name: string }> {
+  const wanted = name.trim();
+  if (!wanted || [...wanted].length > 40 || /\p{Cc}/u.test(wanted)) return { status: 400, body: { code: "invalid-fields", description: "name" } };
+  store.assistantName = wanted;
+  return { status: 200, body: { name: wanted } };
 }
 
 /** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0024). */
@@ -795,11 +805,12 @@ export function fakeBackend(): Plugin {
         const isSessionsRoute = url === "/sessions";
         const isModelsRoute = url === "/models" || url === "/models/current" || url === "/models/health";
         const isCalendarRoute = url === "/calendar";
+        const isAssistantRoute = url === "/assistant" || url === "/assistant/name";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const relationMatch = /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch && !isAssistantRoute) {
           next();
           return;
         }
@@ -872,6 +883,19 @@ export function fakeBackend(): Plugin {
         if (method === "GET" && isAuditRoute) {
           sendJson(res, 200, { pages: auditPages(store) });
           log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "GET" && url === "/assistant") {
+          sendJson(res, 200, { name: store.assistantName });
+          log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "PUT" && url === "/assistant/name") {
+          void readBody(req).then((body) => {
+            const result = renameAssistant(store, (JSON.parse(body) as { name: string }).name);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          });
           return;
         }
         if (method === "GET" && url === "/models") {

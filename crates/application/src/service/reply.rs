@@ -17,8 +17,9 @@ use pa_domain::model::{
 use pa_domain::recall::{fuse, recall_queries};
 use tokio::sync::{mpsc, oneshot};
 
+use super::assistant::RENAME_TOOL;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
-use super::{ConsolidationService, MemoryWatch, Ports, kind};
+use super::{AssistantService, ConsolidationService, MemoryWatch, Ports, kind};
 use crate::port::outbound::{
     ModelError, ModelTurn, PendingExtraction, ReplyFailure, ReplyStats, StoreError, StreamedReply,
     in_transaction,
@@ -52,6 +53,7 @@ struct Core {
     consolidation: ConsolidationService,
     outbound: Arc<OutboundPort>,
     memory: Arc<MemoryWatch>,
+    assistant: Arc<AssistantService>,
     facts_changed: OnceLock<Hook>,
 }
 
@@ -83,6 +85,7 @@ impl ReplyService {
         consolidation: ConsolidationService,
         outbound: Arc<OutboundPort>,
         memory: Arc<MemoryWatch>,
+        assistant: Arc<AssistantService>,
     ) -> Self {
         let mut budget = settings.budget;
         // An unconfigured calendar leaves its cap to part 5.
@@ -98,6 +101,7 @@ impl ReplyService {
                 consolidation,
                 outbound,
                 memory,
+                assistant,
                 facts_changed: OnceLock::new(),
             }),
             queues: Mutex::new(HashMap::new()),
@@ -438,7 +442,8 @@ impl Core {
         carried: Vec<ToolExchange>,
         on_delta: &(dyn for<'p> Fn(&'p str) + Send + Sync),
     ) -> Result<Conversation, Failure> {
-        let tools = self.outbound.tools();
+        let mut tools = self.outbound.tools();
+        tools.push(AssistantService::tool());
         let mut exchanges = carried;
         loop {
             let offered = if exchanges.len() < MAX_CALLS_PER_TURN { tools.as_slice() } else { &[] };
@@ -452,14 +457,19 @@ impl Core {
                         exchanges: &exchanges,
                         context_tainted: turn.tainted,
                     };
-                    let exchange = match self.outbound.assess(&in_turn, &call)? {
-                        Assessment::NeedsApproval(approval) => {
-                            return Ok(Conversation::NeedsApproval(approval));
+                    let exchange = if call.name == RENAME_TOOL {
+                        let tainted = turn.tainted || exchanges.iter().any(|e| e.connector_content);
+                        self.assistant.answer(call, tainted)?
+                    } else {
+                        match self.outbound.assess(&in_turn, &call)? {
+                            Assessment::NeedsApproval(approval) => {
+                                return Ok(Conversation::NeedsApproval(approval));
+                            }
+                            Assessment::Covered { call, standing, choice } => {
+                                self.outbound.send_covered(&in_turn, &call, standing, choice).await?
+                            }
+                            Assessment::Refused => ToolExchange::told(call, NOT_ON_OFFER),
                         }
-                        Assessment::Covered { call, standing, choice } => {
-                            self.outbound.send_covered(&in_turn, &call, standing, choice).await?
-                        }
-                        Assessment::Refused => ToolExchange::told(call, NOT_ON_OFFER),
                     };
                     let note = if ignored_calls == 0 {
                         String::new()
@@ -594,7 +604,12 @@ impl Core {
         calendar: Option<&str>,
     ) -> Result<Context, Failure> {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
-        let framing = system_framing(session, &self.settings.place, self.settings.onboarding);
+        let framing = system_framing(
+            session,
+            &self.assistant.current()?,
+            &self.settings.place,
+            self.settings.onboarding,
+        );
         let mut time = time_line(now, &self.settings.place);
         if !session.is_onboarding()
             && let Some(focus) = self.todays_focus(now)?

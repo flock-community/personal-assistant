@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { PersistenceState } from "../capture/buffer";
 import type { Disclosure, RecalledFact } from "../capture/port";
+import { useAssistantName } from "./assistantName";
 import { DisclosureDot, DisclosureList } from "./DisclosureList";
 import { Markdown } from "./Markdown";
 import { Reactor } from "./Reactor";
@@ -48,6 +49,7 @@ export function Reply({
   /** What left the machine for this reply (ADR 0020). */
   disclosures?: Disclosure[];
 }) {
+  const name = useAssistantName();
   const re = answered.map((utterance) => formatClock(utterance.authoredAt)).join(", ");
   const facts = message.recalled ?? [];
   const [showRecalled, setShowRecalled] = useState(false);
@@ -60,7 +62,7 @@ export function Reply({
       <header className="reply-head flex flex-wrap items-center gap-x-3 gap-y-1">
         <span aria-hidden="true" className="reply-sigil" />
         <span aria-hidden="true" className="hud-label text-accent">
-          Milo
+          {name}
         </span>
         <span className="hud-label tabular-nums">{formatClock(message.authoredAt)}</span>
         {re && <span className="hud-label">Re {re}</span>}
@@ -167,11 +169,12 @@ export function ColdOpen({
   persistence: PersistenceState;
   pendingCount: number;
 }) {
+  const name = useAssistantName();
   const link = backendStatusText(backend);
   return (
     <div className="cold-open mt-auto flex flex-col items-center gap-3 px-4 pt-2 pb-4 sm:gap-4 sm:pt-6">
       <div className="relative">
-        <Reactor state={reactor} label={`Milo's core: ${REACTOR_LABEL[reactor].toLowerCase()}`} className="cold-reactor" />
+        <Reactor state={reactor} label={`${name}'s core: ${REACTOR_LABEL[reactor].toLowerCase()}`} className="cold-reactor" />
         <span aria-hidden="true" className="reactor-caption hud-label">
           {REACTOR_LABEL[reactor]}
         </span>

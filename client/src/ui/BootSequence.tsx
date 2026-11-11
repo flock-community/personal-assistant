@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAssistantName } from "./assistantName";
 import { prefersReducedMotion } from "./motion";
 
 const SEEN_KEY = "booted";
@@ -26,6 +27,7 @@ function markSeen() {
  * underneath is usable from the first frame, and any key or tap dismisses it. Skipped under reduced motion.
  */
 export function BootSequence() {
+  const name = useAssistantName();
   const [shown, setShown] = useState(() => !prefersReducedMotion() && !seen());
 
   useEffect(() => {
@@ -47,7 +49,7 @@ export function BootSequence() {
     <div aria-hidden="true" className="boot">
       <div className="boot-panel">
         <p className="boot-title">
-          Milo <span className="text-accent">//</span> personal assistant
+          {name} <span className="text-accent">//</span> personal assistant
         </p>
         <ol className="boot-lines">
           {LINES.map((line, i) => (

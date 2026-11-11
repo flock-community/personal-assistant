@@ -226,6 +226,15 @@ pub trait Approvals: Send + Sync {
     async fn erase_blocked_calls(&self) -> Result<usize, StoreError>;
 }
 
+/// The assistant's name (ADR 0035), the configured one until the user gives another.
+#[async_trait]
+pub trait Assistant: Send + Sync {
+    async fn name(&self) -> Result<String, StoreError>;
+
+    /// The name as stored, or None when it is not a valid name and nothing changed.
+    async fn rename(&self, name: &str) -> Result<Option<String>, StoreError>;
+}
+
 /// The model switcher (ADR 0024).
 #[async_trait]
 pub trait Models: Send + Sync {

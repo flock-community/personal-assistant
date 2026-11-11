@@ -8,7 +8,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::outbound::{ModelGateway, RelationStore, SessionStateStore};
 use pa_application::settings::Settings;
-use pa_domain::context::{SessionState, opening_message};
+use pa_domain::context::{DEFAULT_ASSISTANT_NAME, SessionState, opening_message};
 use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, ModelPart, Relation, Session, Subject};
 use serde::Deserialize;
 
@@ -224,7 +224,7 @@ pub async fn run_case(
             vec![Message::Assistant(AssistantMessage {
                 id: MessageId::mint(),
                 authored_at: start,
-                text: opening_message().into(),
+                text: opening_message(DEFAULT_ASSISTANT_NAME),
                 answers: Vec::new(),
                 recalled: Vec::new(),
             })],

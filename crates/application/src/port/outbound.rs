@@ -505,6 +505,13 @@ pub trait BlockedCallLog: Send + Sync {
     fn erase_all(&self) -> Result<usize, StoreError>;
 }
 
+/// The name the user gave the assistant (ADR 0035). None until they give one.
+pub trait AssistantNameStore: Send + Sync {
+    fn assistant_name(&self) -> Result<Option<String>, StoreError>;
+
+    fn set_assistant_name(&self, name: &str) -> Result<(), StoreError>;
+}
+
 /// A Connector call failed. The text is fixed: what the Connector or the service said can be Personal Data.
 #[derive(Debug, thiserror::Error)]
 #[error("connector: {0}")]

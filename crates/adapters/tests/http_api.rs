@@ -492,6 +492,18 @@ mod relations {
     }
 }
 
+#[tokio::test]
+async fn the_assistant_goes_by_the_configured_name_until_renamed_and_a_blank_name_is_refused() {
+    let api = api();
+    assert_eq!(api.call("GET", "/assistant", None).await, (200, json!({ "name": "Milo" })));
+
+    let (status, problem) = api.call("PUT", "/assistant/name", Some(json!({ "name": " " }))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+    let renamed = api.call("PUT", "/assistant/name", Some(json!({ "name": " Sam " }))).await;
+    assert_eq!(renamed, (200, json!({ "name": "Sam" })));
+    assert_eq!(api.call("GET", "/assistant", None).await, (200, json!({ "name": "Sam" })));
+}
+
 mod models {
     use pa_application::port::outbound::ServedModels;
 

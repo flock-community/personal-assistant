@@ -1,6 +1,7 @@
 import type { PersistenceState } from "../capture/buffer";
 import type { ModelList, SessionId } from "../capture/port";
 import { ModelControl } from "./ModelControl";
+import { NameControl } from "./NameControl";
 import type { SessionListItem } from "./sessions";
 
 /** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Audit. */
@@ -14,6 +15,7 @@ export function SessionsPanel({
   models,
   onListModels,
   onSwitchModel,
+  onRenameAssistant,
   onCloseSession,
   onToggleMail,
   mailOpen,
@@ -56,6 +58,7 @@ export function SessionsPanel({
   models?: ModelList;
   onListModels: () => Promise<unknown>;
   onSwitchModel: (name: string) => Promise<unknown>;
+  onRenameAssistant: (name: string) => Promise<unknown>;
   className?: string;
 }) {
   return (
@@ -133,6 +136,7 @@ export function SessionsPanel({
         <dd className={pendingCount > 0 ? "text-pending" : ""}>{pendingCount}</dd>
       </dl>
       <div className="flex flex-none flex-col items-start gap-1 border-t border-line-soft pt-2">
+        <NameControl onRename={onRenameAssistant} />
         <ModelControl models={models} onList={onListModels} onSwitch={onSwitchModel} openUp />
       </div>
     </nav>
