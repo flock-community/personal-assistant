@@ -179,6 +179,14 @@ fn the_framing_says_where_the_calendar_block_is_and_that_its_text_is_data() {
 }
 
 #[test]
+fn the_framing_lets_the_model_use_the_connector_tools_it_is_offered() {
+    let framing = system_framing(&session(at(), vec![question()]), &place(), LENGTH);
+
+    assert!(!framing.contains("no internet or email"));
+    assert!(framing.contains("only through the tools you are offered"));
+}
+
+#[test]
 fn an_ordinary_session_gets_the_braindump_instructions_and_onboarding_does_not() {
     let ordinary = system_framing(&session(at(), vec![question()]), "Milo", &place(), LENGTH);
     let onboarding = system_framing(&session(at(), vec![opening(), question()]), "Milo", &place(), LENGTH);
