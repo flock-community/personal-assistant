@@ -11,10 +11,15 @@ import { fakeBackend } from "./dev/fake-backend.ts";
 const fake = process.env.FAKE_BACKEND === "1";
 // 127.0.0.1: the backend listens on IPv4 loopback only, and `localhost` may resolve to ::1 first.
 const backend = process.env.BACKEND_URL ?? "http://127.0.0.1:8090";
+// DESKTOP_URL: the desktop app's control endpoint (ADR 0035), set when the app runs `vite preview`.
+const desktop = process.env.DESKTOP_URL;
 // ws: the reply stream is a WebSocket at /sessions/{id}/stream (docs/spec/streaming.md).
 const proxy = fake
   ? undefined
-  : Object.fromEntries(apiPrefixes.map((prefix) => [prefix, prefix === "/sessions" ? { target: backend, ws: true } : backend]));
+  : {
+      ...Object.fromEntries(apiPrefixes.map((prefix) => [prefix, prefix === "/sessions" ? { target: backend, ws: true } : backend])),
+      ...(desktop ? { "/desktop": desktop } : {}),
+    };
 // .ts.net: `tailscale serve` fronts the server with HTTPS under the tailnet's MagicDNS name.
 const allowedHosts = [".ts.net"];
 

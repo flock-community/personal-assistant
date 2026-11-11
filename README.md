@@ -94,7 +94,7 @@ make desktop-dev        # runs it from its sources
 
 Linux needs the WebView first (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-dev` with apt, `webkit2gtk4.1-devel` with dnf). If the window stays empty on an NVIDIA GPU, start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
-The app uses whatever already answers on :8000, :8080 and :4173 and starts the rest, and quitting it stops what it started. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
+The app uses whatever already answers on :8000, :8080 and :4173 and starts the rest, and quitting it stops what it started. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. The client's header offers Update, and Restart after `make desktop`, in the window and in a browser on :4173 (ADR 0035). `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
 
 ### 📲 Installing on a phone
 
