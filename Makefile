@@ -39,7 +39,7 @@ SERVE_PREREQ = $(LLAMA_SERVER)
 MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
-# Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and does not fit.
+# Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and fits only partly (NGL_<name>).
 MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
@@ -59,7 +59,9 @@ CACHED_NAMES := $(foreach m,$(MODELS_ALL),$(if $(call cached_gguf,$(m)),$(m)))
 EMBED_MODEL   := Qwen3-Embedding-0.6B-Q8_0
 EMBED_REPO    := Qwen/Qwen3-Embedding-0.6B-GGUF
 EMBED_FILE    := Qwen3-Embedding-0.6B-Q8_0.gguf
-BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
+# The backend names the model in each request; the router loads it (ADR 0024).
+BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+              PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
 
 LLAMA_CPP_TAG := v0.5.0
@@ -73,11 +75,23 @@ NVCC          ?= $(firstword $(wildcard /opt/cuda/bin/nvcc /usr/local/cuda/bin/n
 EMBED_PORT    ?= 8001
 
 # llama-server tuning for the desktop: RTX 4070 12 GB, Ryzen 7 7800X3D (8 cores), 32 GB RAM.
-# ponytail: every expert layer on the CPU is safe on 12 GB; lower LLAMA_N_CPU_MOE until VRAM is full for speed.
+# ADR 0024: the chat llama-server runs in router mode and loads one model of MODEL_DIR at a time, so each model gets
+# its own flags in the generated preset. Override one on the command line, e.g. `make serve NGL_Qwen3.8-27B-Q4_K_M=30`.
+# A MoE model with CPU_MOE_<name> puts every layer on the GPU and the expert tensors of the first N layers on the CPU;
+# a model with NGL_<name> puts that many layers on the GPU; any other model is sized by llama-server's --fit.
+# ponytail: every expert layer on the CPU is safe on 12 GB; lower CPU_MOE_<name> until VRAM is full for speed.
 # Measured on the 4070 next to the embedding server and ~2.3 GB of desktop apps: 32 fills 11.5 GB; 30 does not load.
 # Alone on the GPU, 28 filled 10.4 GB and wrote 62 tok/s instead of 48.
-CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M := 32
-LLAMA_N_CPU_MOE ?= $(or $(CPU_MOE_$(MODEL)),99)
+CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 32
+CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
+# Qwen3.8 27B is dense: each layer off the GPU costs decode speed. Measured 2026-11-11 next to the embedding server
+# (2.6 GB), 32k context, q8_0 KV, ubatch 512: with MTP 24 layers fill 11.8 GB and decode 7-9 tok/s (26 does not load);
+# without MTP 32 layers fill 11.7 GB and decode 4.6 tok/s. A ubatch of 1024 decodes no faster and costs ~375 MB.
+NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),24,32)
+# The model card's sampling for non-thinking mode, which the backend uses (enable_thinking is off by default).
+PRESET_Qwen3.8-27B-Q4_K_M ?= ubatch-size=512 temp=0.7 top-p=0.8 top-k=20 min-p=0 presence-penalty=1.5
+# 1 drafts tokens with the MTP head in <model dir>/mtp/*.gguf, for the models that have one.
+LLAMA_MTP       ?= 1
 LLAMA_CTX       ?= 32768
 LLAMA_KV_TYPE   ?= q8_0
 LLAMA_THREADS   ?= 8
@@ -188,6 +202,26 @@ ifdef MODEL
 
 MODEL_PATH := $(MODEL_DIR)/$(MODEL)
 
+# ADR 0024: the chat llama-server serves every chat model in MODEL_DIR from this preset and names each by its directory.
+# Its own cache directory stays empty, so the router does not also list the GGUFs in the Hugging Face cache.
+ROUTER_DIR    := .llama-router
+ROUTER_PRESET := $(ROUTER_DIR)/models.ini
+ROUTER_NAMES   = $(shell $(PRESENT_NAMES))
+# One preset section: the first top-level .gguf of the model directory (mtp/ and mmproj files are not models), the
+# catalog file in the HF cache otherwise, and the model's flags. The model in .model loads at start.
+define router_preset
+gguf=$$({ find "$(MODEL_DIR)/$(1)" -maxdepth 1 -name '*.gguf' ! -name 'mmproj*' 2>/dev/null || true; } | sort | head -1); \
+[ -n "$$gguf" ] || gguf="$(call cached_gguf,$(1))"; \
+mtp=$$({ find "$(MODEL_DIR)/$(1)/mtp" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
+if [ -n "$$gguf" ]; then \
+  printf '\n[%s]\nmodel = %s\n' "$(1)" "$$gguf"; \
+  $(if $(CPU_MOE_$(1)),echo 'n-gpu-layers = 99'; echo 'n-cpu-moe = $(CPU_MOE_$(1))';,$(if $(NGL_$(1)),echo 'n-gpu-layers = $(NGL_$(1))';)) \
+  $(foreach kv,$(PRESET_$(1)),echo '$(subst =, = ,$(kv))';) \
+  $(if $(filter 1,$(LLAMA_MTP)),[ -z "$$mtp" ] || printf 'spec-type = draft-mtp\nmodel-draft = %s\nn-gpu-layers-draft = all\nspec-draft-n-max = 3\n' "$$mtp";) \
+  $(if $(filter $(1),$(MODEL)),echo 'load-on-startup = true';) \
+fi;
+endef
+
 fetch:
 	@present=$$($(PRESENT_NAMES)); \
 	if [ -f "$(MODEL_PATH)/.download-complete" ]; then \
@@ -229,20 +263,22 @@ ifeq ($(ENGINE),omlx)
 		--model-dir $(MODEL_DIR) \
 		--host 127.0.0.1 --port $(MODEL_PORT)
 else
-	@echo "==> llama-server  model=$(MODEL)  port=$(MODEL_PORT)  embedding=$(EMBED_MODEL)  port=$(EMBED_PORT)"
+	@echo "==> llama-server router  models=$(ROUTER_NAMES)  first=$(MODEL)  port=$(MODEL_PORT)"
+	@echo "    embedding=$(EMBED_MODEL)  port=$(EMBED_PORT)"
+	@mkdir -p $(ROUTER_DIR)/cache
+	@{ echo 'version = 1'; echo '[*]'; \
+	  echo 'flash-attn = on'; echo 'jinja = true'; echo 'ctx-size = $(LLAMA_CTX)'; echo 'threads = $(LLAMA_THREADS)'; \
+	  echo 'cache-type-k = $(LLAMA_KV_TYPE)'; echo 'cache-type-v = $(LLAMA_KV_TYPE)'; \
+	  $(foreach m,$(ROUTER_NAMES),$(call router_preset,$(m))) \
+	} > $(ROUTER_PRESET)
+	@grep -qxF '[$(MODEL)]' $(ROUTER_PRESET) || { echo "no .gguf in $(MODEL_PATH) or the HF cache -- run 'make forget-model' to pick again."; exit 1; }
 	@trap 'kill $$(jobs -p) 2>/dev/null' EXIT; \
 	$(OFFLINE_ENV) $(LLAMA_SERVER) -m "$(MODEL_DIR)/$(EMBED_MODEL)/$(EMBED_FILE)" \
 		--host 127.0.0.1 --port $(EMBED_PORT) \
 		--embedding --pooling last -ngl 99 -fa on -c 2048 -b 2048 -ub 2048 & \
-	gguf=$$({ find "$(MODEL_PATH)" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
-	[ -n "$$gguf" ] || gguf="$(call cached_gguf,$(MODEL))"; \
-	[ -n "$$gguf" ] || { echo "no .gguf in $(MODEL_PATH) or the HF cache -- run 'make forget-model' to pick again."; exit 1; }; \
-	set -x; $(OFFLINE_ENV) $(LLAMA_SERVER) \
-		-m "$$gguf" --alias $(MODEL) \
-		--host 127.0.0.1 --port $(MODEL_PORT) \
-		-ngl 99 --n-cpu-moe $(LLAMA_N_CPU_MOE) -fa on \
-		-ctk $(LLAMA_KV_TYPE) -ctv $(LLAMA_KV_TYPE) -c $(LLAMA_CTX) \
-		-t $(LLAMA_THREADS) --jinja & \
+	set -x; $(OFFLINE_ENV) LLAMA_CACHE="$(CURDIR)/$(ROUTER_DIR)/cache" $(LLAMA_SERVER) \
+		--models-preset $(ROUTER_PRESET) --models-max 1 \
+		--host 127.0.0.1 --port $(MODEL_PORT) & \
 	wait -n
 endif
 
