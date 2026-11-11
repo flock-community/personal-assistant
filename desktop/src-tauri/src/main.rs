@@ -145,8 +145,24 @@ fn quit_on_signal(app: AppHandle) {
     });
 }
 
+/// With the `webdriver` feature, `PA_DESKTOP_CLIENT_URL` is the client a demo is recorded against. The app then starts
+/// no stack, no control endpoint and no Assistant menu, so nothing starts the user's own backend on :8080.
+#[cfg(feature = "webdriver")]
+fn demo_client() -> Option<Url> {
+    let url = env::var("PA_DESKTOP_CLIENT_URL").ok()?;
+    Some(url.parse().unwrap_or_else(|e| panic!("PA_DESKTOP_CLIENT_URL {url:?} is not a URL: {e}")))
+}
+
+#[cfg(not(feature = "webdriver"))]
+fn demo_client() -> Option<Url> {
+    None
+}
+
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "webdriver")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    let app = builder
         .plugin(external_links())
         .invoke_handler(tauri::generate_handler![status, restart, log, assistant])
         .setup(|app| {
@@ -161,6 +177,11 @@ fn main() {
             app.manage(status_url);
             app.manage(Launched { exe: env::current_exe().ok(), at: SystemTime::now() });
             app.manage(stack.clone());
+            if let Some(client) = demo_client() {
+                app.get_webview_window("main").expect("the main window").navigate(client)?;
+                quit_on_signal(handle);
+                return Ok(());
+            }
             app.set_menu(menu(&handle)?)?;
             control::serve(handle.clone());
             quit_on_signal(handle);
