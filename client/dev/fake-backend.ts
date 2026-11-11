@@ -12,6 +12,8 @@ import type {
   ErasedFacts,
   EraseFactsRequest,
   FindFactsRequest,
+  HarnessSettings,
+  HarnessView,
   RelationName,
   RelationSummary,
   StandingApproval,
@@ -73,6 +75,8 @@ export interface Store {
   people: FakeRelation[];
   /** Link Facts: the user said `a` and `b` are one person. */
   links: { factId: string; statement: string; a: string; b: string }[];
+  /** The Harness Settings the user saved over HARNESS_DEFAULTS (ADR 0035), nested as on the wire. */
+  harness: HarnessSettings;
 }
 
 export interface FakeRelation {
@@ -114,7 +118,84 @@ export function createStore(): Store {
       { relationId: "r-alice", name: "Alice", facts: [heldFact("rf-2", "Alice lives in Lisbon."), heldFact("rf-3", "Alice works at a bakery.")] },
     ],
     links: [{ factId: "rf-4", statement: "Al is Alice.", a: "r-al", b: "r-alice" }],
+    harness: structuredClone(HARNESS_DEFAULTS),
   };
+}
+
+/** The defaults of config.example.toml. */
+export const HARNESS_DEFAULTS: HarnessSettings = {
+  inference: { enableThinking: false },
+  place: { location: "Mykonos", zone: "Europe/Athens" },
+  onboarding: { userMessages: 8, minutes: 15 },
+  context: {
+    window: 16000,
+    reply: 2000,
+    framing: 950,
+    preferences: 800,
+    backstory: 600,
+    thread: 800,
+    recalled: 1200,
+    sessionState: 800,
+    minTurns: 8,
+    dropBlock: 8,
+    part5Floor: 1500,
+    chunk: 2000,
+    calendar: 400,
+    connectorResult: 1500,
+    recall: { limit: 50, minScore: 0, maxDistance: 0.55, windowTurns: 4 },
+    parts: { backstory: true, recalled: true, sessionState: true, threadSummaries: true },
+  },
+  calendar: { days: 7 },
+  connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
+};
+
+const HARNESS_AT_RESTART = ["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"];
+
+function harnessLeaves(settings: object, prefix = ""): [string, unknown][] {
+  return Object.entries(settings).flatMap(([name, value]) => {
+    const key = `${prefix}${name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)}`;
+    return value !== null && typeof value === "object" ? harnessLeaves(value, `${key}.`) : [[key, value] as [string, unknown]];
+  });
+}
+
+export function harnessView(store: Store): HarnessView {
+  const defaults = new Map(harnessLeaves(HARNESS_DEFAULTS));
+  const overridden = harnessLeaves(store.harness).filter(([key, value]) => defaults.get(key) !== value).map(([key]) => key);
+  return {
+    settings: store.harness,
+    defaults: HARNESS_DEFAULTS,
+    overridden,
+    atRestart: HARNESS_AT_RESTART,
+    restartPending: overridden.filter((key) => HARNESS_AT_RESTART.includes(key)),
+    fixed: [
+      { key: "inference.engine", value: "omlx" },
+      { key: "inference.base_url", value: "http://127.0.0.1:8000" },
+      { key: "notebook.path", value: undefined },
+    ],
+    secrets: [
+      { name: "Model server API key", source: "OMLX_API_KEY", set: true },
+      { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
+    ],
+  };
+}
+
+function mergeHarness(target: Record<string, unknown>, patch: Record<string, unknown>) {
+  for (const [name, value] of Object.entries(patch)) {
+    if (value !== null && typeof value === "object") mergeHarness((target[name] ??= {}) as Record<string, unknown>, value as Record<string, unknown>);
+    else target[name] = value;
+  }
+}
+
+/** The fake checks one rule of the backend's, so the client's handling of a refusal can be seen. */
+export function saveHarness(store: Store, body: HarnessSettings): { status: 200; body: HarnessView } | { status: 400; body: Problem } {
+  const next = structuredClone(store.harness);
+  mergeHarness(next as Record<string, unknown>, body as Record<string, unknown>);
+  const distance = next.context?.recall?.maxDistance;
+  if (distance !== undefined && (distance < 0 || distance > 2)) {
+    return { status: 400, body: { code: "invalid-setting", description: "context.recall.max_distance: must be from 0 to 2" } };
+  }
+  store.harness = next;
+  return { status: 200, body: harnessView(store) };
 }
 
 function heldFact(factId: string, statement: string): ErasableFact {
@@ -784,6 +865,25 @@ export function fakeBackend(): Plugin {
           return;
         }
         if (isApprovalRoute) {
+          req.socket.destroy();
+          return;
+        }
+
+        if (url === "/harness" && !asleep) {
+          if (method === "GET") sendJson(res, 200, harnessView(store));
+          else if (method === "DELETE") {
+            store.harness = structuredClone(HARNESS_DEFAULTS);
+            sendJson(res, 200, harnessView(store));
+          } else if (method === "PUT") {
+            void readBody(req).then((body) => {
+              const result = saveHarness(store, JSON.parse(body) as HarnessSettings);
+              sendJson(res, result.status, result.body);
+              log({ method, path: url, status: result.status });
+            });
+          } else next();
+          return;
+        }
+        if (url === "/harness") {
           req.socket.destroy();
           return;
         }

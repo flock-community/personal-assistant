@@ -14,6 +14,7 @@ import {
   type Disclosure,
   type ErasableFact,
   type FailureReason,
+  type HarnessView,
   type MemoryShortfall,
   type MessageId,
   type ModelHealth,
@@ -32,6 +33,7 @@ import { eraseCommand } from "./erase";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
 import { MailView } from "./MailView";
+import { SettingsView } from "./SettingsView";
 import { Composer } from "./Composer";
 import { BootSequence } from "./BootSequence";
 import { Header, type BackendStatus } from "./Header";
@@ -105,6 +107,7 @@ export function App() {
   const [models, setModels] = useState<ModelList | undefined>(undefined);
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [mail, setMail] = useState(false);
+  const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
@@ -142,7 +145,7 @@ export function App() {
   const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
   const replyActive =
     replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
-  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail;
+  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || settings !== undefined;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
@@ -530,6 +533,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setMail(false);
+    setSettings(undefined);
     setViewError(undefined);
     setSessionsOpen(false);
   }
@@ -546,6 +550,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setSettings(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Notebook: ${error.message}`);
@@ -563,8 +568,50 @@ export function App() {
     setAudit(undefined);
     setPrivacy(undefined);
     setErase(undefined);
+    setSettings(undefined);
     setSessionsOpen(false);
     setMail(true);
+  }
+
+  async function onToggleSettings() {
+    setViewError(undefined);
+    if (settings !== undefined) {
+      setSettings(undefined);
+      return;
+    }
+    setNotebook(undefined);
+    setAudit(undefined);
+    setPrivacy(undefined);
+    setErase(undefined);
+    setMail(false);
+    setSessionsOpen(false);
+    setTelemetryOpen(false);
+    setSettings({});
+    try {
+      const view = await transportRef.current.getHarness();
+      setSettings((current) => current && { view });
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        setSettings((current) => current && { error: "Backend unreachable. The settings could not be read." });
+      } else if (error instanceof BackendRejected) {
+        setSettings((current) => current && { error: `The backend did not return the settings: ${error.message}` });
+      } else throw error;
+    }
+  }
+
+  /** A write of the settings page, its failure in words. Unreachable marks the backend so for the whole client. */
+  async function harnessCall(work: () => Promise<HarnessView>): Promise<Outcome<HarnessView>> {
+    try {
+      return { ok: true, value: await work() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: error.message };
+      throw error;
+    }
   }
 
   /** A read of the Mail tab. Unreachable marks the backend so for the whole client; the view words the failure. */
@@ -592,6 +639,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setSettings(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Audit: ${error.message}`);
@@ -612,6 +660,7 @@ export function App() {
       setAudit(undefined);
       setErase(undefined);
       setMail(false);
+      setSettings(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return Privacy Status: ${error.message}`);
@@ -640,6 +689,7 @@ export function App() {
     setAudit(undefined);
     setPrivacy(undefined);
     setMail(false);
+    setSettings(undefined);
     setViewError(undefined);
     setSessionsOpen(false);
     eraseOpenings.current += 1;
@@ -945,6 +995,8 @@ export function App() {
           setSessionsOpen(false);
           setTelemetryOpen((open) => !open);
         }}
+        settingsOpen={settings !== undefined}
+        onToggleSettings={() => void onToggleSettings()}
       />
       <div className="relative flex min-h-0 flex-1">
         {sessionsPanel("hidden w-68 flex-none border-r md:flex")}
@@ -954,7 +1006,14 @@ export function App() {
             onScroll={onTranscriptScroll}
             className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
           >
-            {mail ? (
+            {settings !== undefined ? (
+              <SettingsView
+                view={settings.view}
+                loadError={settings.error}
+                onSave={(values) => harnessCall(() => transportRef.current.saveHarness(values))}
+                onReset={() => harnessCall(() => transportRef.current.resetHarness())}
+              />
+            ) : mail ? (
               <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
             ) : erase !== undefined ? (
               <>

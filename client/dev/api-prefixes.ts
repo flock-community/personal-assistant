@@ -7,6 +7,7 @@ export const apiPrefixes = [
   "/calendar",
   "/disclosures",
   "/facts",
+  "/harness",
   "/mail",
   "/messages",
   "/models",

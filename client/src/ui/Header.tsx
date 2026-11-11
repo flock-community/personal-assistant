@@ -40,6 +40,9 @@ export interface HeaderProps {
   onToggleSessions: () => void;
   telemetryOpen: boolean;
   onToggleTelemetry: () => void;
+  /** The settings page (ADR 0035). */
+  settingsOpen: boolean;
+  onToggleSettings: () => void;
 }
 
 /** A drawer toggle: an icon on a phone, the word beside it from sm up. The word is the name either way. */
@@ -81,6 +84,8 @@ export function Header({
   onToggleSessions,
   telemetryOpen,
   onToggleTelemetry,
+  settingsOpen,
+  onToggleSettings,
 }: HeaderProps) {
   const [memoryOpen, setMemoryOpen] = useState(false);
   const memoryId = useId();
@@ -116,6 +121,25 @@ export function Header({
           icon={<path d="M2 14V9M6 14V5M10 14V7M14 14V2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />}
         />
         <DesktopUpdate />
+        <button
+          type="button"
+          aria-pressed={settingsOpen}
+          aria-label="Settings"
+          title="Settings"
+          onClick={onToggleSettings}
+          className="hud-button hud-button-quiet min-w-11 flex-none"
+        >
+          <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-none">
+            <path
+              d="M6.9 1.5h2.2l.4 1.8 1.3.6 1.6-1 1.6 1.6-1 1.6.6 1.3 1.8.4v2.2l-1.8.4-.6 1.3 1 1.6-1.6 1.6-1.6-1-1.3.6-.4 1.8H6.9l-.4-1.8-1.3-.6-1.6 1-1.6-1.6 1-1.6-.6-1.3-1.8-.4V6.9l1.8-.4.6-1.3-1-1.6 1.6-1.6 1.6 1 1.3-.6z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.25"
+              strokeLinejoin="round"
+            />
+            <circle cx="8" cy="8" r="2.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+        </button>
         <ThemeControl theme={theme} onChange={onThemeChange} />
       </div>
       <div className="ticker flex h-7 items-center gap-4 overflow-hidden border-t border-line-soft px-4 font-mono text-[0.6875rem] tracking-[0.12em] whitespace-nowrap text-muted uppercase">

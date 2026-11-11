@@ -1,0 +1,60 @@
+import { expect, test } from "@playwright/test";
+
+test.use({ viewport: { width: 1280, height: 800 } });
+
+test.afterEach(async ({ page }) => {
+  await page.request.delete("/harness");
+});
+
+test("opens the settings with the gear, saves a change and keeps it after a reload", async ({ page }) => {
+  await page.goto("/");
+  const gear = page.getByRole("button", { name: "Settings" });
+  await gear.click();
+  await expect(gear).toHaveAttribute("aria-pressed", "true");
+  const settings = page.getByRole("article", { name: "Settings" });
+
+  const window = settings.getByLabel("Window", { exact: true });
+  await expect(window).toHaveValue("16000");
+  await window.fill("24000");
+  await settings.getByRole("switch", { name: "Backstory" }).uncheck();
+  await settings.getByRole("button", { name: "Save 2 changes" }).click();
+
+  await expect(settings.getByRole("status")).toHaveText("Saved. They apply from the next reply.");
+  await expect(settings.getByRole("button", { name: "Use the default for Window" })).toBeVisible();
+  await expect(settings.getByLabel("Secrets")).toContainText("OMLX_API_KEY");
+
+  await page.reload();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("article", { name: "Settings" }).getByLabel("Window", { exact: true })).toHaveValue("24000");
+  await expect(page.getByRole("article", { name: "Settings" }).getByRole("switch", { name: "Backstory" })).not.toBeChecked();
+});
+
+test("a value the backend refuses is named next to its field and nothing is saved", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("article", { name: "Settings" });
+
+  await settings.getByLabel("Maximum vector distance").fill("1.5");
+  await page.route("**/harness", (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ status: 400, body: JSON.stringify({ code: "invalid-setting", description: "context.recall.max_distance: must be from 0 to 2" }) })
+      : route.continue(),
+  );
+  await settings.getByRole("button", { name: "Save" }).click();
+
+  await expect(settings.getByRole("alert")).toHaveText("must be from 0 to 2");
+  expect((await (await page.request.get("/harness")).json()).overridden).toEqual([]);
+});
+
+test("a setting that applies at a restart says so, and the gear closes the page", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("article", { name: "Settings" });
+
+  await settings.getByRole("switch", { name: "Web search" }).check();
+  await settings.getByRole("button", { name: "Save" }).click();
+
+  await expect(settings.getByText("Saved; applies when the backend restarts.")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(settings).toBeHidden();
+});

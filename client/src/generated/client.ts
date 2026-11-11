@@ -28,6 +28,9 @@ import {ListRelations} from "./endpoint/ListRelations"
 import {RelationFacts} from "./endpoint/RelationFacts"
 import {EraseRelation} from "./endpoint/EraseRelation"
 import {RenameRelation} from "./endpoint/RenameRelation"
+import {GetHarness} from "./endpoint/GetHarness"
+import {SaveHarness} from "./endpoint/SaveHarness"
+import {ResetHarness} from "./endpoint/ResetHarness"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -81,6 +84,19 @@ import {type RelationLink} from "./model/RelationLink"
 import {type RelationSummary} from "./model/RelationSummary"
 import {type RelationName} from "./model/RelationName"
 import {type RenamedRelation} from "./model/RenamedRelation"
+import {type InferenceSettings} from "./model/InferenceSettings"
+import {type PlaceSettings} from "./model/PlaceSettings"
+import {type OnboardingSettings} from "./model/OnboardingSettings"
+import {type RecallTuning} from "./model/RecallTuning"
+import {type ContextPartSwitches} from "./model/ContextPartSwitches"
+import {type ContextSettings} from "./model/ContextSettings"
+import {type CalendarSettings} from "./model/CalendarSettings"
+import {type ConnectorSwitch} from "./model/ConnectorSwitch"
+import {type ConnectorSettings} from "./model/ConnectorSettings"
+import {type HarnessSettings} from "./model/HarnessSettings"
+import {type FixedSetting} from "./model/FixedSetting"
+import {type SecretStatus} from "./model/SecretStatus"
+import {type HarnessView} from "./model/HarnessView"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -246,5 +262,23 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = RenameRelation.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return RenameRelation.client(serialization).from(rawResponse)
+  },
+  GetHarness: async () => {
+    const req = GetHarness.request()
+    const rawRequest = GetHarness.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetHarness.client(serialization).from(rawResponse)
+  },
+  SaveHarness: async (params: {"body": HarnessSettings}) => {
+    const req = SaveHarness.request(params)
+    const rawRequest = SaveHarness.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SaveHarness.client(serialization).from(rawResponse)
+  },
+  ResetHarness: async () => {
+    const req = ResetHarness.request()
+    const rawRequest = ResetHarness.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ResetHarness.client(serialization).from(rawResponse)
   },
 })
