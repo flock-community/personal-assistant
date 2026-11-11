@@ -1,3 +1,4 @@
+mod control;
 mod login_env;
 mod stack;
 
@@ -119,43 +120,19 @@ fn assistant(app: AppHandle, status_url: State<Url>) {
     show(&app, &status_url, Screen::Assistant);
 }
 
-#[tauri::command]
-fn update_available(stack: State<Arc<Stack>>) -> bool {
-    stack.update_available()
-}
-
-/// Async so the fetch runs off the main thread and the window stays responsive.
-#[tauri::command]
-async fn check_for_updates(stack: State<'_, Arc<Stack>>) -> Result<bool, ()> {
-    let stack = stack.inner().clone();
-    Ok(tauri::async_runtime::spawn_blocking(move || stack.check_for_updates()).await.unwrap_or(false))
-}
-
 struct Launched {
     exe: Option<PathBuf>,
     at: SystemTime,
 }
 
-/// Whether the app's binary was rebuilt (`make desktop`) since it started, so a relaunch would run the new one.
-#[tauri::command]
-fn relaunch_pending(launched: State<Launched>) -> bool {
-    launched
-        .exe
-        .as_ref()
-        .and_then(|exe| fs::metadata(exe).and_then(|meta| meta.modified()).ok())
-        .is_some_and(|modified| modified > launched.at)
-}
-
-#[tauri::command]
-fn update(stack: State<Arc<Stack>>) {
-    stack.update();
-}
-
-/// Quits and opens the app again: the stack stops on the way out and starts afresh, in a rebuilt app when `make
-/// desktop` ran since.
-#[tauri::command]
-fn relaunch(app: AppHandle) {
-    app.request_restart();
+impl Launched {
+    /// Whether the app's binary was rebuilt (`make desktop`) since it started, so a relaunch would run the new one.
+    fn relaunch_pending(&self) -> bool {
+        self.exe
+            .as_ref()
+            .and_then(|exe| fs::metadata(exe).and_then(|meta| meta.modified()).ok())
+            .is_some_and(|modified| modified > self.at)
+    }
 }
 
 /// A terminal's Ctrl+C (`make desktop-dev`) or a `kill` quits the app as its menu does, so the stack stops with it.
@@ -171,17 +148,7 @@ fn quit_on_signal(app: AppHandle) {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(external_links())
-        .invoke_handler(tauri::generate_handler![
-            status,
-            restart,
-            log,
-            assistant,
-            update_available,
-            check_for_updates,
-            update,
-            relaunch_pending,
-            relaunch
-        ])
+        .invoke_handler(tauri::generate_handler![status, restart, log, assistant])
         .setup(|app| {
             let handle = app.handle().clone();
             let status_url = app.get_webview_window("main").expect("the main window").url()?;
@@ -195,6 +162,7 @@ fn main() {
             app.manage(Launched { exe: env::current_exe().ok(), at: SystemTime::now() });
             app.manage(stack.clone());
             app.set_menu(menu(&handle)?)?;
+            control::serve(handle.clone());
             quit_on_signal(handle);
             stack.start();
             stack.watch_for_updates();

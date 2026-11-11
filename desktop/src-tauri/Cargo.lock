@@ -2101,6 +2101,7 @@ dependencies = [
  "chrono",
  "libc",
  "serde",
+ "serde_json",
  "signal-hook",
  "tauri",
  "tauri-build",

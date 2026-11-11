@@ -1,8 +1,0 @@
-{
-  "$schema": "../gen/schemas/remote-schema.json",
-  "identifier": "client",
-  "description": "The client in the main window: only its Update and Restart button reaches the app.",
-  "windows": ["main"],
-  "remote": { "urls": ["http://127.0.0.1:4173"] },
-  "permissions": ["allow-update-available", "allow-check-for-updates", "allow-update", "allow-relaunch-pending", "allow-relaunch"]
-}
