@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { BackendRejected } from "../capture/port";
 import { useAssistantName } from "./assistantName";
 
 /** Renames the assistant (ADR 0035). The user can also ask the assistant itself in a Session. */
 export function NameControl({ onRename }: { onRename: (name: string) => Promise<unknown> }) {
   const current = useAssistantName();
+  const inputId = useId();
   const [draft, setDraft] = useState<string | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const value = draft ?? current;
@@ -24,12 +25,12 @@ export function NameControl({ onRename }: { onRename: (name: string) => Promise<
 
   return (
     <form onSubmit={(event) => void submit(event)} className="flex w-full flex-col gap-1">
-      <label className="hud-label" htmlFor="assistant-name">
+      <label className="hud-label" htmlFor={inputId}>
         Assistant name
       </label>
       <div className="flex gap-2">
         <input
-          id="assistant-name"
+          id={inputId}
           value={value}
           maxLength={40}
           onChange={(event) => setDraft(event.target.value)}

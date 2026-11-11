@@ -4,7 +4,10 @@
 mod dto;
 
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
-use pa_application::port::inbound::{AnswerOutcome, Rename, RetryOutcome, SendOutcome, SubjectErasure};
+use pa_application::harness::InvalidSetting;
+use pa_application::port::inbound::{
+    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure,
+};
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
 use pa_domain::model::{ApprovalId, DisclosureId, RelationId, SessionId};
@@ -52,6 +55,9 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(list_models)
         .route(switch_model)
         .route(model_health)
+        .route(get_harness)
+        .route(save_harness)
+        .route(reset_harness)
         .route(get_calendar)
         .route(mail_labels)
         .route(list_mail)
@@ -352,6 +358,37 @@ async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Resu
         ),
         Err(_) => models_unavailable(),
     })
+}
+
+/// The Harness Settings (ADR 0036): what the user saved over the configuration, the defaults, which values wait for a
+/// restart, the fixed configuration, and whether each secret is set. No secret value is in it.
+#[route(GET "/harness")]
+async fn get_harness(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::harness_view(&inbound(cx).harness.view())))
+}
+
+/// Saves the values of the body over what is saved, all or none. 400 with code invalid-setting names the key that
+/// refused it.
+#[route(PUT "/harness")]
+async fn save_harness(cx: &Cx, JsonBody(body): JsonBody<Value>) -> Result<JsonResponse> {
+    let values = match dto::harness_values(&body) {
+        Ok(values) => values,
+        Err(invalid) => return Ok(invalid_setting(&invalid)),
+    };
+    Ok(match inbound(cx).harness.save(&values)? {
+        HarnessSave::Saved(view) => ok(dto::harness_view(&view)),
+        HarnessSave::Invalid(invalid) => invalid_setting(&invalid),
+    })
+}
+
+/// Removes every saved value: the configuration applies again.
+#[route(DELETE "/harness")]
+async fn reset_harness(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::harness_view(&inbound(cx).harness.reset()?)))
+}
+
+fn invalid_setting(invalid: &InvalidSetting) -> JsonResponse {
+    problem(StatusCode::BAD_REQUEST, "invalid-setting", Some(invalid.to_string()))
 }
 
 /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0028).

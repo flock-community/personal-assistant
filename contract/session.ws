@@ -216,6 +216,120 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
   503 -> Problem
 }
 
+/* Harness Settings (ADR 0036): the values of config.toml the user may change in the client, nested and named as there
+   in camelCase. Every field of a body is optional: a PUT sets the fields it carries over what is saved. */
+type InferenceSettings {
+  enableThinking: Boolean?
+}
+
+type PlaceSettings {
+  location: String?,
+  zone: String?
+}
+
+type OnboardingSettings {
+  userMessages: Integer?,
+  minutes: Integer?
+}
+
+type RecallTuning {
+  limit: Integer?,
+  minScore: Number?,
+  maxDistance: Number?,
+  windowTurns: Integer?
+}
+
+type ContextPartSwitches {
+  backstory: Boolean?,
+  recalled: Boolean?,
+  sessionState: Boolean?,
+  threadSummaries: Boolean?
+}
+
+type ContextSettings {
+  window: Integer?,
+  reply: Integer?,
+  framing: Integer?,
+  preferences: Integer?,
+  backstory: Integer?,
+  thread: Integer?,
+  recalled: Integer?,
+  sessionState: Integer?,
+  minTurns: Integer?,
+  dropBlock: Integer?,
+  part5Floor: Integer?,
+  chunk: Integer?,
+  calendar: Integer?,
+  connectorResult: Integer?,
+  recall: RecallTuning?,
+  parts: ContextPartSwitches?
+}
+
+type CalendarSettings {
+  days: Integer?
+}
+
+type ConnectorSwitch {
+  enabled: Boolean?
+}
+
+type ConnectorSettings {
+  gmail: ConnectorSwitch?,
+  webSearch: ConnectorSwitch?
+}
+
+type HarnessSettings {
+  inference: InferenceSettings?,
+  place: PlaceSettings?,
+  onboarding: OnboardingSettings?,
+  context: ContextSettings?,
+  calendar: CalendarSettings?,
+  connectors: ConnectorSettings?
+}
+
+/* A value of the configuration the client shows and cannot change, by its key in config.toml. */
+type FixedSetting {
+  key: String,
+  value: String?
+}
+
+/* A secret the backend reads from the environment or the Keychain. set says only whether it is set: no value, and no
+   part or length of one, is ever sent. source names where it comes from. */
+type SecretStatus {
+  name: String,
+  source: String,
+  set: Boolean
+}
+
+/* settings: what the user saved over defaults (config.toml and its PA_* overrides). overridden: the keys whose saved
+   value differs from the default. atRestart: the keys that apply at the next start of the backend; every other key
+   applies from the next reply. restartPending: the keys of atRestart whose saved value is not what runs now. Keys are
+   as in config.toml, such as context.recall.max_distance. */
+type HarnessView {
+  settings: HarnessSettings,
+  defaults: HarnessSettings,
+  overridden: String[],
+  atRestart: String[],
+  restartPending: String[],
+  fixed: FixedSetting[],
+  secrets: SecretStatus[]
+}
+
+endpoint GetHarness GET /harness -> {
+  200 -> HarnessView
+}
+
+/* All or none. 400 with code invalid-setting: the description starts with the key that refused it, then ": ". */
+endpoint SaveHarness PUT HarnessSettings /harness -> {
+  200 -> HarnessView
+  400 -> Problem
+}
+
+/* Removes every saved value: the configuration applies again. */
+endpoint ResetHarness DELETE /harness -> {
+  200 -> HarnessView
+}
+
 /* One event from the user's calendar (ADR 0023). start carries the offset of place.zone, so a client reads the date
    and time the event has there. An all-day event starts at midnight. */
 type CalendarEvent {

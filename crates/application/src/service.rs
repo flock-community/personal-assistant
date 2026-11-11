@@ -4,6 +4,7 @@ mod backfill;
 mod calendar;
 mod consolidation;
 mod erase;
+mod harness;
 mod mail;
 mod memory;
 mod models;
@@ -19,6 +20,7 @@ pub use backfill::EmbeddingBackfill;
 pub use calendar::CalendarService;
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
+pub use harness::{HarnessService, HarnessStart};
 pub use mail::MailService;
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
@@ -30,11 +32,15 @@ pub use sessions::SessionService;
 
 use std::sync::Arc;
 
+use pa_domain::context::TokenCounter;
+
+use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore,
-    FactStore, ModelGateway, NotebookFolder, PageSources, RelationStore, ReplyStreams, SessionRepository,
-    SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions,
+    FactStore, HarnessStore, ModelGateway, NotebookFolder, PageSources, RelationStore, ReplyStreams,
+    SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions,
 };
+use crate::settings::{LiveSettings, Settings};
 
 /// The outbound ports the services share, as the composition root wires them.
 #[derive(Clone)]
@@ -50,6 +56,7 @@ pub struct Ports {
     pub disclosures: Arc<dyn DisclosureStore>,
     pub blocked: Arc<dyn BlockedCallLog>,
     pub assistant_name: Arc<dyn AssistantNameStore>,
+    pub harness: Arc<dyn HarnessStore>,
     pub pages: Arc<dyn PageSources>,
     pub model: Arc<dyn ModelGateway>,
     pub streams: Arc<dyn ReplyStreams>,
@@ -85,14 +92,26 @@ pub struct Services {
     pub backlog: Arc<Backlog>,
     pub calendar: Arc<CalendarService>,
     pub mail: Arc<MailService>,
+    pub harness: Arc<HarnessService>,
 }
 
 impl Services {
     pub fn new(
         ports: Ports,
-        settings: crate::settings::Settings,
-        tokens: Arc<dyn pa_domain::context::TokenCounter>,
+        settings: Settings,
+        tokens: Arc<dyn TokenCounter>,
     ) -> Result<Self, outbound::ConnectorSetupError> {
+        Self::with_harness(ports, HarnessStart::of(Harness::over(settings)), tokens)
+    }
+
+    /// The services over what the backend started with: they run with `start.running` (ADR 0036).
+    pub fn with_harness(
+        ports: Ports,
+        start: HarnessStart,
+        tokens: Arc<dyn TokenCounter>,
+    ) -> Result<Self, outbound::ConnectorSetupError> {
+        let settings = LiveSettings::new(start.running.settings.clone());
+        let harness = Arc::new(HarnessService::new(start, settings.clone(), ports.harness.clone()));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
         let ports = Ports { model: memory.clone(), ..ports };
         let outbound = Arc::new(OutboundPort::new(
@@ -102,20 +121,17 @@ impl Services {
             ports.blocked.clone(),
             ports.clock.clone(),
         )?);
-        let calendar = Arc::new(CalendarService::new(
-            ports.calendar.clone(),
-            ports.clock.clone(),
-            settings.calendar_days,
-            settings.place.zone,
-        ));
+        let calendar =
+            Arc::new(CalendarService::new(ports.calendar.clone(), ports.clock.clone(), settings.clone()));
         let mail = Arc::new(MailService::new(&ports.connectors));
-        let assistant =
-            Arc::new(AssistantService::new(ports.assistant_name.clone(), settings.assistant_name.clone()));
-        let recall = settings.recall;
+        let assistant = Arc::new(AssistantService::new(
+            ports.assistant_name.clone(),
+            settings.get().assistant_name.clone(),
+        ));
         let consolidation = ConsolidationService::new(ports.clone());
         let replies = Arc::new(ReplyService::new(
             ports.clone(),
-            settings,
+            settings.clone(),
             tokens,
             consolidation.clone(),
             outbound,
@@ -148,13 +164,14 @@ impl Services {
                 ports.clone(),
                 consolidation.clone(),
                 notebook.clone(),
-                recall,
+                settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
             mail,
+            harness,
             assistant,
             backfill: EmbeddingBackfill::new(ports),
             backlog,

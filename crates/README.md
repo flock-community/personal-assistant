@@ -122,6 +122,7 @@ run and every turn whose Approval was answered is queued before the server takes
 | --- | --- |
 | `POST /messages`, `POST /sessions`, `GET /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit` | The Session API of `contract/session.ws`; a user Message carries `braindump`. |
 | `GET /models`, `PUT /models/current` | The model switcher (ADR 0024). |
+| `GET /harness`, `PUT /harness`, `DELETE /harness` | The Harness Settings (ADR 0036): the user's values over `config.toml`, stored in `harness_overrides`, with the fixed configuration and whether each secret is set (never a value). |
 | `POST /approvals/{id}/answer`, `GET /approvals/pending`, `GET /approvals/standing`, `DELETE /approvals/standing/{id}`, `GET /disclosures`, `DELETE /disclosures/{id}` | Approvals and Disclosures (ADR 0020). |
 | `POST /facts/find`, `POST /facts/erase` | Erase (ADR 0013): the find step, which destroys nothing, and the erase of the Facts the user confirmed in the client. |
 | `GET /relations`, `GET /relations/{id}/facts`, `POST /relations/{id}/erase`, `PUT /relations/{id}/name` | Relations (ADR 0033): the list with Fact counts and current links, what Erase of a Relation destroys, the erase of exactly those Facts and the Relation, and the rename of a misheard name. A link is undone with `POST /facts/erase`. |

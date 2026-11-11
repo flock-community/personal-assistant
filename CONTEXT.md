@@ -234,6 +234,10 @@ _Avoid_: Local store, cache, offline history
 The runtime counterpart of the threat model: what the system reports about its own current state, rather than what it asserts in prose.
 _Avoid_: Security settings, privacy dashboard
 
+**Harness Setting**:
+A value of the backend's configuration that the user changes in the client's settings page: a Context Assembly budget, a Recall setting, a context part, the place, the Onboarding length, the calendar's days ahead, thinking, or whether a Connector starts. It is stored as an override of `config.toml` and applies from the next turn or at the next start. It is never a secret, an address or a path. It is about how the assistant runs, where a Preference is a Fact about how the user wants to be treated.
+_Avoid_: Preference, option, config
+
 **Diagnostic Session**:
 A time-boxed, user-initiated, visible window in which content-bearing traces may be recorded. The traces are Personal Data and are subject to Erase.
 _Avoid_: Debug mode, verbose logging

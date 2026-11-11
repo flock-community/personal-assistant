@@ -26,10 +26,10 @@ use pa_domain::notebook::{PagePrompt, is_owned};
 
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError,
-    DisclosureStore, FactStore, ListedSession, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn,
-    NotebookFolder, PageSources, PendingExtraction, RelationRename, RelationStore, ReplyFailure, ReplyStats,
-    ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply, ThreadStore,
-    ThreadSummaryStore, Transactions, WrittenPage,
+    DisclosureStore, FactStore, HarnessStore, ListedSession, ModelError, ModelGateway, ModelSizes,
+    ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, RelationRename, RelationStore,
+    ReplyFailure, ReplyStats, ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError,
+    StreamedReply, ThreadStore, ThreadSummaryStore, Transactions, WrittenPage,
 };
 use crate::service::Ports;
 
@@ -37,6 +37,7 @@ pub use logs::Logs;
 
 #[derive(Default)]
 struct State {
+    harness: Vec<(String, String)>,
     facts: Vec<Fact>,
     sessions: Vec<Session>,
     pending_extractions: Vec<(MessageId, usize)>,
@@ -836,6 +837,17 @@ impl DisclosureStore for InMemoryStore {
     }
 }
 
+impl HarnessStore for InMemoryStore {
+    fn overrides(&self) -> Result<Vec<(String, String)>, StoreError> {
+        Ok(self.with(|s| s.harness.clone()))
+    }
+
+    fn replace_overrides(&self, overrides: &[(String, String)]) -> Result<(), StoreError> {
+        self.with(|s| s.harness = overrides.to_vec());
+        Ok(())
+    }
+}
+
 impl BlockedCallLog for InMemoryStore {
     fn record(&self, call: &BlockedCall) -> Result<(), StoreError> {
         self.with(|s| s.blocked.push(call.clone()));
@@ -1522,6 +1534,7 @@ impl Fakes {
             disclosures: self.store.clone(),
             blocked: self.store.clone(),
             assistant_name: self.store.clone(),
+            harness: self.store.clone(),
             pages: self.store.clone(),
             model: self.model.clone(),
             streams: self.streams.clone(),

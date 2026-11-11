@@ -271,6 +271,32 @@ export interface MailMessage {
   truncated: boolean;
 }
 
+/** A Harness Setting's value, by its key in config.toml such as "context.recall.max_distance" (ADR 0036). */
+export type HarnessValue = boolean | number | string;
+export type HarnessValues = Record<string, HarnessValue>;
+
+/** A secret the backend holds. Only whether it is set ever reaches the client, never a value or any part of one. */
+export interface SecretStatus {
+  name: string;
+  /** Where the backend reads it from, such as the environment variable's name. */
+  source: string;
+  set: boolean;
+}
+
+/** The settings page (ADR 0036): what the user saved over the configuration, and what the client may not change. */
+export interface HarnessView {
+  settings: HarnessValues;
+  defaults: HarnessValues;
+  /** The keys whose saved value differs from the default. */
+  overridden: string[];
+  /** The keys that apply at the next start of the backend; the others apply from the next reply. */
+  atRestart: string[];
+  /** The keys of atRestart whose saved value is not what runs now. */
+  restartPending: string[];
+  fixed: { key: string; value?: string }[];
+  secrets: SecretStatus[];
+}
+
 /**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
@@ -346,4 +372,9 @@ export interface Transport {
   listMailLabels(): Promise<MailLabelListing>;
   /** Resolves to undefined for a mail that is not there. */
   getMail(id: string): Promise<MailMessage | undefined>;
+  getHarness(): Promise<HarnessView>;
+  /** All or none. Rejects with BackendRejected "invalid-setting", whose message starts with the key and ": ". */
+  saveHarness(values: HarnessValues): Promise<HarnessView>;
+  /** Removes every saved value: the configuration applies again. */
+  resetHarness(): Promise<HarnessView>;
 }

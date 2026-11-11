@@ -742,3 +742,42 @@ mod approvals {
         assert_eq!(api.call("GET", "/blocked-calls", None).await.1, json!([]));
     }
 }
+
+#[tokio::test]
+async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_applies_or_names_the_refused_key()
+{
+    let api = api();
+
+    let (status, view) = api.call("GET", "/harness", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(view["settings"]["context"]["window"], 16000);
+    assert_eq!(view["settings"]["context"]["recall"]["maxDistance"], 0.55);
+    assert_eq!(view["settings"]["context"]["parts"]["threadSummaries"], true);
+    assert_eq!(view["settings"]["connectors"]["webSearch"]["enabled"], false);
+    assert_eq!(
+        view["atRestart"],
+        json!(["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"])
+    );
+
+    let (status, saved) = api
+        .call(
+            "PUT",
+            "/harness",
+            Some(json!({ "context": { "part5Floor": 2000, "parts": { "backstory": false } } })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["settings"]["context"]["part5Floor"], 2000);
+    assert_eq!(saved["overridden"], json!(["context.part5_floor", "context.parts.backstory"]));
+
+    let (status, problem) =
+        api.call("PUT", "/harness", Some(json!({ "context": { "recall": { "maxDistance": 5 } } }))).await;
+    assert_eq!(status, 400);
+    assert_eq!(problem["code"], "invalid-setting");
+    assert!(problem["description"].as_str().unwrap().starts_with("context.recall.max_distance:"));
+
+    let (status, reset) = api.call("DELETE", "/harness", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(reset["overridden"], json!([]));
+    assert_eq!(reset["settings"]["context"]["part5Floor"], 1500);
+}

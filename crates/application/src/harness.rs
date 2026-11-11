@@ -1,0 +1,292 @@
+//! Harness Settings (ADR 0036): the values of the configuration the user may change in the client, by their key in
+//! `config.toml`. The user's overrides are stored apart from the configuration and laid over it at each start.
+
+use chrono_tz::Tz;
+use pa_domain::context::Place;
+
+use crate::settings::Settings;
+
+/// Which Connectors the backend starts. A Connector starts only at a start of the backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConnectorSwitches {
+    pub gmail: bool,
+    pub web_search: bool,
+}
+
+/// Every Harness Setting.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Harness {
+    pub settings: Settings,
+    pub enable_thinking: bool,
+    pub connectors: ConnectorSwitches,
+}
+
+/// When a saved value takes effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Applies {
+    /// From the next model call or Context Assembly on.
+    Live,
+    /// At the next start of the backend.
+    AtRestart,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Switch,
+    Count,
+    Number,
+    Text,
+    Zone,
+}
+
+/// One Harness Setting: its key in `config.toml`, its kind, the range a value must fall in, and when it applies.
+#[derive(Clone, Copy, Debug)]
+pub struct Spec {
+    pub key: &'static str,
+    pub kind: Kind,
+    pub min: f64,
+    pub max: f64,
+    pub applies: Applies,
+}
+
+const MAX_TOKENS: f64 = 1_048_576.0;
+
+const fn spec(key: &'static str, kind: Kind, min: f64, max: f64, applies: Applies) -> Spec {
+    Spec { key, kind, min, max, applies }
+}
+
+const fn switch(key: &'static str, applies: Applies) -> Spec {
+    spec(key, Kind::Switch, 0.0, 1.0, applies)
+}
+
+const fn tokens(key: &'static str, min: f64) -> Spec {
+    spec(key, Kind::Count, min, MAX_TOKENS, Applies::Live)
+}
+
+/// In the order of `config.example.toml`.
+pub const SPECS: [Spec; 30] = [
+    switch("inference.enable_thinking", Applies::Live),
+    spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
+    spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
+    spec("onboarding.user_messages", Kind::Count, 1.0, 100.0, Applies::Live),
+    spec("onboarding.minutes", Kind::Count, 1.0, 1_440.0, Applies::Live),
+    tokens("context.window", 1_024.0),
+    tokens("context.reply", 1.0),
+    tokens("context.framing", 0.0),
+    tokens("context.preferences", 0.0),
+    tokens("context.backstory", 0.0),
+    tokens("context.thread", 0.0),
+    tokens("context.recalled", 0.0),
+    tokens("context.session_state", 0.0),
+    spec("context.min_turns", Kind::Count, 0.0, 1_000.0, Applies::Live),
+    spec("context.drop_block", Kind::Count, 1.0, 1_000.0, Applies::Live),
+    tokens("context.part5_floor", 0.0),
+    tokens("context.chunk", 1.0),
+    tokens("context.calendar", 0.0),
+    tokens("context.connector_result", 1.0),
+    spec("context.recall.limit", Kind::Count, 1.0, 1_000.0, Applies::Live),
+    spec("context.recall.min_score", Kind::Number, 0.0, 1_000.0, Applies::Live),
+    spec("context.recall.max_distance", Kind::Number, 0.0, 2.0, Applies::Live),
+    spec("context.recall.window_turns", Kind::Count, 0.0, 100.0, Applies::Live),
+    switch("context.parts.backstory", Applies::Live),
+    switch("context.parts.recalled", Applies::Live),
+    switch("context.parts.session_state", Applies::Live),
+    switch("context.parts.thread_summaries", Applies::Live),
+    spec("calendar.days", Kind::Count, 1.0, 60.0, Applies::Live),
+    switch("connectors.gmail.enabled", Applies::AtRestart),
+    switch("connectors.web_search.enabled", Applies::AtRestart),
+];
+
+pub fn spec_of(key: &str) -> Option<&'static Spec> {
+    SPECS.iter().find(|spec| spec.key == key)
+}
+
+fn keys() -> impl Iterator<Item = &'static Spec> {
+    SPECS.iter()
+}
+
+/// A value the user gave that the harness cannot run with. `reason` is fixed text and the limits; never the value.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{key}: {reason}")]
+pub struct InvalidSetting {
+    pub key: String,
+    pub reason: String,
+}
+
+impl InvalidSetting {
+    fn new(key: &str, reason: impl Into<String>) -> Self {
+        Self { key: key.into(), reason: reason.into() }
+    }
+}
+
+enum Slot<'a> {
+    Switch(&'a mut bool),
+    Size(&'a mut usize),
+    Small(&'a mut u32),
+    Number(&'a mut f64),
+    Location(&'a mut String),
+    Zone(&'a mut Place),
+}
+
+impl Harness {
+    /// The harness of `settings` with thinking off and no Connector.
+    pub fn over(settings: Settings) -> Self {
+        Self {
+            settings,
+            enable_thinking: false,
+            connectors: ConnectorSwitches { gmail: false, web_search: false },
+        }
+    }
+
+    fn slot(&mut self, key: &str) -> Option<Slot<'_>> {
+        let s = &mut self.settings;
+        let b = &mut s.budget;
+        Some(match key {
+            "inference.enable_thinking" => Slot::Switch(&mut self.enable_thinking),
+            "place.location" => Slot::Location(&mut s.place.location),
+            "place.zone" => Slot::Zone(&mut s.place),
+            "onboarding.user_messages" => Slot::Small(&mut s.onboarding.user_messages),
+            "onboarding.minutes" => Slot::Small(&mut s.onboarding.minutes),
+            "context.window" => Slot::Size(&mut b.window),
+            "context.reply" => Slot::Size(&mut b.reply),
+            "context.framing" => Slot::Size(&mut b.framing),
+            "context.preferences" => Slot::Size(&mut b.preferences),
+            "context.backstory" => Slot::Size(&mut b.backstory),
+            "context.thread" => Slot::Size(&mut b.thread),
+            "context.recalled" => Slot::Size(&mut b.recalled),
+            "context.session_state" => Slot::Size(&mut b.session_state),
+            "context.min_turns" => Slot::Size(&mut b.min_turns),
+            "context.drop_block" => Slot::Size(&mut b.drop_block),
+            "context.part5_floor" => Slot::Size(&mut b.part5_floor),
+            "context.chunk" => Slot::Size(&mut b.chunk),
+            "context.calendar" => Slot::Size(&mut b.calendar),
+            "context.connector_result" => Slot::Size(&mut b.connector_result),
+            "context.recall.limit" => Slot::Size(&mut s.recall.limit),
+            "context.recall.min_score" => Slot::Number(&mut s.recall.min_score),
+            "context.recall.max_distance" => Slot::Number(&mut s.recall.max_distance),
+            "context.recall.window_turns" => Slot::Size(&mut s.recall.window_turns),
+            "context.parts.backstory" => Slot::Switch(&mut s.parts.backstory),
+            "context.parts.recalled" => Slot::Switch(&mut s.parts.recalled),
+            "context.parts.session_state" => Slot::Switch(&mut s.parts.session_state),
+            "context.parts.thread_summaries" => Slot::Switch(&mut s.parts.thread_summaries),
+            "calendar.days" => Slot::Small(&mut s.calendar_days),
+            "connectors.gmail.enabled" => Slot::Switch(&mut self.connectors.gmail),
+            "connectors.web_search.enabled" => Slot::Switch(&mut self.connectors.web_search),
+            _ => return None,
+        })
+    }
+
+    /// The value of `key` as text: `true`/`false`, a decimal number, the place name or the IANA zone name.
+    pub fn get(&self, key: &str) -> Option<String> {
+        let mut copy = self.clone();
+        Some(match copy.slot(key)? {
+            Slot::Switch(v) => v.to_string(),
+            Slot::Size(v) => v.to_string(),
+            Slot::Small(v) => v.to_string(),
+            Slot::Number(v) => v.to_string(),
+            Slot::Location(v) => v.clone(),
+            Slot::Zone(place) => place.zone.name().to_string(),
+        })
+    }
+
+    /// Every key and its value, in the order of [`SPECS`].
+    pub fn values(&self) -> Vec<(&'static str, String)> {
+        keys().filter_map(|spec| self.get(spec.key).map(|value| (spec.key, value))).collect()
+    }
+
+    /// Sets one value, in its range. The whole harness is checked by [`Harness::validated`].
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), InvalidSetting> {
+        let spec =
+            spec_of(key).ok_or_else(|| InvalidSetting::new(key, "not a setting the client can change"))?;
+        let range = || format!("must be from {} to {}", spec.min, spec.max);
+        let number = |parsed: Option<f64>| match parsed {
+            Some(n) if n.is_finite() && n >= spec.min && n <= spec.max => Ok(n),
+            Some(_) => Err(InvalidSetting::new(key, range())),
+            None => Err(InvalidSetting::new(key, "must be a number")),
+        };
+        let whole = |text: &str| number(text.trim().parse::<u64>().ok().map(|n| n as f64));
+        match self.slot(key).expect("every spec has a slot") {
+            Slot::Switch(v) => {
+                *v = value.parse().map_err(|_| InvalidSetting::new(key, "must be true or false"))?;
+            }
+            Slot::Size(v) => *v = whole(value)? as usize,
+            Slot::Small(v) => *v = whole(value)? as u32,
+            Slot::Number(v) => *v = number(value.trim().parse::<f64>().ok())?,
+            Slot::Location(v) => {
+                let trimmed = value.trim();
+                let length = trimmed.chars().count() as f64;
+                if length < spec.min || length > spec.max || trimmed.chars().any(char::is_control) {
+                    return Err(InvalidSetting::new(key, "must be 1 to 100 characters on one line"));
+                }
+                *v = trimmed.to_string();
+            }
+            Slot::Zone(place) => {
+                place.zone = value.trim().parse::<Tz>().map_err(|_| {
+                    InvalidSetting::new(key, "must be an IANA time zone, such as Europe/Athens")
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The harness when its budgets leave room for the current Message and each fits the window.
+    pub fn validated(self) -> Result<Self, InvalidSetting> {
+        let b = self.settings.budget;
+        let parts = [
+            ("context.reply", b.reply),
+            ("context.framing", b.framing),
+            ("context.preferences", b.preferences),
+            ("context.backstory", b.backstory),
+            ("context.thread", b.thread),
+            ("context.recalled", b.recalled),
+            ("context.session_state", b.session_state),
+            ("context.part5_floor", b.part5_floor),
+            ("context.chunk", b.chunk),
+            ("context.calendar", b.calendar),
+            ("context.connector_result", b.connector_result),
+        ];
+        if let Some((key, _)) = parts.iter().find(|(_, tokens)| *tokens > b.window) {
+            return Err(InvalidSetting::new(key, "must not exceed context.window"));
+        }
+        b.checked().map_err(|e| InvalidSetting::new("context.window", e.to_string()))?;
+        Ok(self)
+    }
+
+    /// The keys whose values differ between the two.
+    pub fn differing(&self, other: &Harness) -> Vec<&'static str> {
+        keys().filter(|spec| self.get(spec.key) != other.get(spec.key)).map(|spec| spec.key).collect()
+    }
+
+    /// What to store: each value that differs from `defaults`.
+    pub fn overrides_over(&self, defaults: &Harness) -> Vec<(String, String)> {
+        self.differing(defaults)
+            .into_iter()
+            .filter_map(|key| self.get(key).map(|value| (key.to_string(), value)))
+            .collect()
+    }
+
+    /// `defaults` with the stored overrides laid over them. An override this version does not know, or one that no
+    /// longer fits with the others, is left out and logged by key.
+    pub fn with_overrides(defaults: &Harness, overrides: &[(String, String)]) -> Harness {
+        let mut harness = defaults.clone();
+        for (key, value) in overrides {
+            let mut next = harness.clone();
+            match next.set(key, value).and_then(|()| next.validated()) {
+                Ok(valid) => harness = valid,
+                Err(e) => tracing::warn!(key = %e.key, "a stored Harness Setting was left out"),
+            }
+        }
+        harness
+    }
+
+    /// `self` with the values that apply at a restart taken from `running`: what the services run with now.
+    pub fn live_over(&self, running: &Harness) -> Harness {
+        let mut live = self.clone();
+        for spec in keys().filter(|spec| spec.applies == Applies::AtRestart) {
+            if let Some(value) = running.get(spec.key) {
+                live.set(spec.key, &value).expect("a running value is valid");
+            }
+        }
+        live
+    }
+}
