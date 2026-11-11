@@ -87,7 +87,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: whisper android android-install android-test download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli
 
 help: ## Show this help
@@ -285,6 +285,37 @@ backend: ## Run the dev backend on :8090 with dev.db, against the model server
 	export NOTEBOOK_PATH="$${DEV_NOTEBOOK_PATH:-dev-notebook}"; \
 	cargo build --bin connector-gmail; \
 	$(BACKEND_ENV) cargo run --bin personal-assistant
+
+# ADR 0034: speech to text for the voice notes of the Android app, by whisper.cpp's whisper-server on loopback. The
+# download below is the only step that reaches the network; the server itself makes no outbound call. large-v3-turbo
+# is 1.6 GB on disk and handles Dutch and English; WHISPER_MODEL=small (0.5 GB) fits next to a large chat model.
+WHISPER_MODEL ?= large-v3-turbo
+WHISPER_PORT  ?= 8002
+WHISPER_FILE  := $(MODEL_DIR)/whisper/ggml-$(WHISPER_MODEL).bin
+
+whisper: ## Serve speech to text for voice notes on :8002 (fetches the Whisper model the first time)
+	@command -v whisper-server >/dev/null || { echo "whisper-server not found -- install whisper.cpp (macOS: brew install whisper-cpp)"; exit 1; }
+	@[ -f "$(WHISPER_FILE)" ] || { \
+	  echo "==> fetching ggml-$(WHISPER_MODEL).bin to $(WHISPER_FILE)"; \
+	  mkdir -p "$(dir $(WHISPER_FILE))"; \
+	  curl -L --fail -o "$(WHISPER_FILE).part" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$(WHISPER_MODEL).bin"; \
+	  mv "$(WHISPER_FILE).part" "$(WHISPER_FILE)"; }
+	@echo "==> whisper-server  model=$(WHISPER_MODEL)  port=$(WHISPER_PORT)"
+	whisper-server -m "$(WHISPER_FILE)" --host 127.0.0.1 --port $(WHISPER_PORT) -l auto
+
+# ADR 0034: the Android app that records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
+ANDROID_HOME ?= $(HOME)/Library/Android/sdk
+ANDROID_APK  := android/app/build/outputs/apk/release/app-release.apk
+
+android: ## Build the Android voice-note app
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew assembleRelease
+	@echo "==> $(ANDROID_APK)"
+
+android-test: ## Run the unit tests of the Android app
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest
+
+android-install: android ## Build the Android app and install it on the phone on USB
+	"$(ANDROID_HOME)/platform-tools/adb" install -r $(ANDROID_APK)
 
 # Your own assistant: a release build on 8080 whose database lives outside the checkout, in ASSISTANT_DATA, so a coding
 # agent working in the repository does not come across it (.claude/settings.json also denies reading it). The Notebook

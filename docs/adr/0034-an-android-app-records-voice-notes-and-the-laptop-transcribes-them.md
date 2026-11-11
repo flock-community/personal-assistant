@@ -25,7 +25,9 @@ Replaces ADR 0003 for voice notes. Amends ADR 0009 and ADR 0010.
 ## Decision
 
 A native Android app records a voice note. Opening the app starts a recording, and opening it again stops the
-recording and queues it. The app shows over the lock screen. The side button of the phone is set to open the app.
+recording and queues it. The app shows over the lock screen. The side button of the phone is set to open the app,
+by one of two settings: a double press that opens the app, or a press and hold that calls the digital assistant app,
+with this app chosen as the digital assistant app.
 
 The app writes each voice note to a WAV file in its private storage: 16 kHz, mono, 16-bit PCM. That directory is the
 Capture Buffer for voice notes. The app sends each file to the backend at `POST /voice-notes`, with a capture id and
@@ -63,8 +65,6 @@ The Progressive Web App stays the client for everything else, on every platform.
   would have to store it. The phone already has a durable queue.
 - **Add the voice note to the Session that is open.** Rejected. The server never chooses an existing Session for a
   capture (ADR 0011).
-- **A long press of the side button, with the app as the digital assistant app.** Not built. It replaces the phone's
-  assistant. The user can still choose it later; the activity is the same.
 
 ## Consequences
 
@@ -90,6 +90,8 @@ The Progressive Web App stays the client for everything else, on every platform.
 - **The lock screen.** Anyone who holds the phone can record a voice note without an unlock. The screen over the lock
   shows the state of the recorder and the number of voice notes that wait, and nothing that was said. The address of
   the assistant can be read and changed only on an unlocked phone.
+- **The digital assistant app.** The app handles the assist action, so the user can choose it in place of the
+  phone's assistant. The phone then has no other assistant on that gesture.
 - **Opening the app records.** There is no way to open the app that does not start a recording, apart from the
   recording notification. The user discards an unwanted recording on the screen.
 - **A recording that is cut off** by a crash or an empty battery is kept: the next start of the app repairs its

@@ -20,6 +20,10 @@ static MESSAGE_ID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").expect("valid pattern")
 });
 
+pub(super) fn is_message_id(id: &str) -> bool {
+    MESSAGE_ID.is_match(id)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SendMessagesDto {

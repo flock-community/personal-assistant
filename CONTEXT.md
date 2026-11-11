@@ -226,8 +226,16 @@ _Avoid_: Data dump, backup, memory export
 A Notebook page scoped to one topic or project: a selective read shaped by the user's stated preferences. A product surface; it discharges no claim.
 _Avoid_: Summary, report, export
 
+**Voice note**:
+A recording of the user speaking a Braindump, made by the Android app from the phone's side button. It exists only until the backend has transcribed it: the transcript is stored as a Message in Braindump mode, in a Session of its own, and the audio is destroyed on the phone and never stored on the laptop. A voice note is a capture whose utterance is still audio.
+_Avoid_: Voice memo, audio message, recording (for the thing the assistant holds), dictation
+
+**Transcription**:
+Turning the audio of a Voice note into the text of a Message, by a Whisper server on the laptop. It adds nothing and removes only what is not speech. What the user dictates into a text field is transcribed by the operating system instead, outside the custody boundary.
+_Avoid_: Speech recognition, dictation, speech-to-text
+
 **Capture Buffer**:
-The queue of utterances held on the client between capture and a durable write on the backend. It holds the only copy of an utterance until that write is acknowledged, and never a copy after it — a drained entry is destroyed, not retained. A capture is a Message from the user that the backend has not yet acknowledged. The word exists only in the client.
+The queue of utterances held on the client between capture and a durable write on the backend. It holds the only copy of an utterance until that write is acknowledged, and never a copy after it — a drained entry is destroyed, not retained. A capture is a Message from the user that the backend has not yet acknowledged. The word exists only in the clients: the web client buffers text, the Android app buffers Voice notes.
 _Avoid_: Local store, cache, offline history
 
 **Privacy Status**:

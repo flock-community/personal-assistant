@@ -72,6 +72,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_and_the_gmail_c
             "crates/adapters/src/outbound/model",
             "crates/adapters/src/outbound/model.rs",
             "crates/adapters/src/outbound/calendar.rs",
+            "crates/adapters/src/outbound/transcription.rs",
             "crates/connector-gmail/src/http.rs",
         ],
     );
@@ -104,6 +105,7 @@ fn the_model_gateway_and_the_calendar_adapter_get_their_clients_from_the_egress_
         "crates/adapters/src/outbound/model.rs",
         "crates/adapters/src/outbound/model/endpoint.rs",
         "crates/adapters/src/outbound/calendar.rs",
+        "crates/adapters/src/outbound/transcription.rs",
     ] {
         let source = std::fs::read_to_string(workspace().join(file)).unwrap();
         assert!(source.contains("Egress::allowing("), "{file}");

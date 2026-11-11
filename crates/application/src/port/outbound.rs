@@ -548,6 +548,36 @@ impl Calendar for NoCalendar {
     }
 }
 
+/// A voice note could not be turned into text. The text holds a status or a cause, never audio or a transcript.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum TranscriptionError {
+    /// No transcription server is configured, or it did not answer. The device keeps the voice note and sends it
+    /// again.
+    #[error("transcription unavailable: {0}")]
+    Unavailable(String),
+    /// The server answered and could not transcribe this audio. Sending it again gives the same answer.
+    #[error("transcription failed: {0}")]
+    Failed(String),
+}
+
+/// Turns the audio of a voice note into text on this machine (ADR 0034). The audio is held in memory for the call
+/// and nowhere else.
+#[async_trait]
+pub trait Transcriber: Send + Sync {
+    /// The words spoken in `audio`, a WAV file. Empty when nothing was said.
+    async fn transcribe(&self, audio: Vec<u8>) -> Result<String, TranscriptionError>;
+}
+
+/// No transcription server configured.
+pub struct NoTranscriber;
+
+#[async_trait]
+impl Transcriber for NoTranscriber {
+    async fn transcribe(&self, _: Vec<u8>) -> Result<String, TranscriptionError> {
+        Err(TranscriptionError::Unavailable("no transcription server is configured".into()))
+    }
+}
+
 /// The folder the Notebook is kept in, such as an Obsidian vault (ADR 0025). Paths are relative to it. A file is
 /// owned when the folder wrote it; the folder never writes over or deletes a file it does not own.
 pub trait NotebookFolder: Send + Sync {

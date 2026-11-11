@@ -99,6 +99,20 @@ endpoint PostMessages POST SendMessages /messages -> {
   400 -> Problem
 }
 
+/* A voice note the Android app recorded (ADR 0034). sessionId is the Session minted for its transcript; absent when nothing was said in the audio, so nothing was stored. Either way the phone deletes the voice note. */
+type VoiceNoteReceipt {
+  messageId: MessageId,
+  sessionId: SessionId?
+}
+
+/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with braindump true; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. */
+endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant} -> {
+  200 -> VoiceNoteReceipt
+  400 -> Problem
+  422 -> Problem
+  503 -> Problem
+}
+
 /* onboarding: the user asks for the Onboarding Session, which starts with the assistant's opening Message. The trigger is the user's action and nothing else (throwaway: a product with more than one user replaces it). */
 type OpenSessionRequest {
   onboarding: Boolean

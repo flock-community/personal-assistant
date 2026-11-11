@@ -7,7 +7,7 @@ pub mod stream;
 use std::sync::Arc;
 
 use pa_application::port::inbound::{
-    Approvals, CalendarEvents, Erase, Models, Notebook, Relations, Sessions,
+    Approvals, CalendarEvents, Erase, Models, Notebook, Relations, Sessions, VoiceNotes,
 };
 
 pub use stream::ReplyStreamHub;
@@ -21,6 +21,7 @@ pub struct Inbound {
     pub models: Arc<dyn Models>,
     pub notebook: Arc<dyn Notebook>,
     pub calendar: Arc<dyn CalendarEvents>,
+    pub voice_notes: Arc<dyn VoiceNotes>,
     pub streams: Arc<ReplyStreamHub>,
 }
 
@@ -35,6 +36,7 @@ impl Inbound {
             models: services.models.clone(),
             notebook: services.notebook.clone(),
             calendar: services.calendar.clone(),
+            voice_notes: services.voice_notes.clone(),
             streams,
         }
     }

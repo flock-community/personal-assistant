@@ -10,6 +10,7 @@ pub mod outbound;
 mod relations;
 mod reply;
 mod sessions;
+mod voice_notes;
 
 pub use approvals::ApprovalService;
 pub use backfill::EmbeddingBackfill;
@@ -23,13 +24,14 @@ pub use outbound::OutboundPort;
 pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use sessions::SessionService;
+pub use voice_notes::VoiceNoteService;
 
 use std::sync::Arc;
 
 use crate::port::outbound::{
     ApprovalStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore, FactStore, ModelGateway,
     NotebookFolder, PageSources, RelationStore, ReplyStreams, SessionRepository, SessionStateStore,
-    ThreadStore, ThreadSummaryStore, Transactions,
+    ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
 };
 
 /// The outbound ports the services share, as the composition root wires them.
@@ -50,6 +52,8 @@ pub struct Ports {
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
     pub calendar: Arc<dyn Calendar>,
+    /// Turns a voice note into text (ADR 0034).
+    pub transcriber: Arc<dyn Transcriber>,
     /// The Connectors the user connected. Empty: the model is offered no tools.
     pub connectors: Vec<Arc<dyn Connector>>,
     /// None turns the Notebook off.
@@ -78,6 +82,7 @@ pub struct Services {
     /// The background work a refusal for memory leaves waiting.
     pub backlog: Arc<Backlog>,
     pub calendar: Arc<CalendarService>,
+    pub voice_notes: Arc<VoiceNoteService>,
 }
 
 impl Services {
@@ -125,13 +130,15 @@ impl Services {
             notebook.clone(),
         ));
         memory.on_freed(Backlog::hook(&backlog));
+        let sessions = Arc::new(SessionService::new(
+            ports.clone(),
+            replies.clone(),
+            consolidation.clone(),
+            notebook.clone(),
+        ));
         Ok(Self {
-            sessions: Arc::new(SessionService::new(
-                ports.clone(),
-                replies.clone(),
-                consolidation.clone(),
-                notebook.clone(),
-            )),
+            voice_notes: Arc::new(VoiceNoteService::new(ports.transcriber.clone(), sessions.clone())),
+            sessions,
             erase: Arc::new(EraseService::new(
                 ports.clone(),
                 consolidation.clone(),

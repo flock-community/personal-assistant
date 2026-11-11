@@ -3,10 +3,10 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
-use pa_application::port::outbound::ReplyStreams;
+use pa_application::port::outbound::{ReplyStreams, TranscriptionError};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
-use pa_application::testing::Fakes;
+use pa_application::testing::{Fakes, ScriptedTranscriber};
 use pa_domain::model::{MessageId, SessionId};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -690,4 +690,104 @@ mod approvals {
         assert_eq!((status, erased), (200, json!({ "erased": 1 })));
         assert_eq!(api.call("GET", "/blocked-calls", None).await.1, json!([]));
     }
+}
+
+impl Api {
+    async fn voice_note(&self, id: &str, authored_at: &str, audio: Vec<u8>) -> (u16, Value) {
+        let request = topcoat::router::request::Request::builder()
+            .method("POST")
+            .uri("/voice-notes")
+            .header("content-type", "audio/wav")
+            .header("voice-note-id", id)
+            .header("voice-note-authored-at", authored_at)
+            .body(Body::from(audio))
+            .unwrap();
+        let response = self.router.handle(request).await;
+        let status = response.status().as_u16();
+        let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+}
+
+const NOTE_AT: &str = "2026-09-24T09:30:00+02:00";
+
+#[tokio::test]
+async fn a_voice_note_becomes_a_braindump_message_in_a_session_of_its_own_and_is_answered() {
+    let api =
+        api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing("  Buy milk. Call Anouk.\n")));
+    let id = MessageId::mint().to_string();
+
+    let (status, receipt) = api.voice_note(&id, NOTE_AT, vec![0; 3 * 1024 * 1024]).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(receipt["messageId"], id);
+    let session_id = receipt["sessionId"].as_str().unwrap().to_string();
+    api.services.replies.idle(&SessionId(session_id.clone())).await;
+    let (_, session) = api.call("GET", &format!("/sessions/{session_id}"), None).await;
+    let messages = session["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["messageId"], id);
+    assert_eq!(messages[0]["text"], "Buy milk. Call Anouk.");
+    assert_eq!(messages[0]["braindump"], true);
+    assert_eq!(messages[0]["authoredAt"], "2026-09-24T07:30:00Z");
+    assert_eq!(messages[1]["role"], "ASSISTANT");
+    assert_eq!(api.fakes.transcriber.as_ref().unwrap().heard(), [3 * 1024 * 1024]);
+}
+
+#[tokio::test]
+async fn a_voice_note_that_is_sent_again_is_stored_once_in_the_same_session() {
+    let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing("Buy milk.")));
+    let id = MessageId::mint().to_string();
+
+    let (_, first) = api.voice_note(&id, NOTE_AT, vec![1]).await;
+    let (status, second) = api.voice_note(&id, NOTE_AT, vec![1]).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(second, first);
+    let session_id = first["sessionId"].as_str().unwrap();
+    api.services.replies.idle(&SessionId(session_id.to_string())).await;
+    let (_, session) = api.call("GET", &format!("/sessions/{session_id}"), None).await;
+    let from_user =
+        session["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "USER").count();
+    assert_eq!(from_user, 1);
+}
+
+#[tokio::test]
+async fn a_voice_note_of_silence_is_acknowledged_and_stores_nothing() {
+    let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing(" \n")));
+
+    let (status, receipt) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(receipt["sessionId"], Value::Null);
+    assert_eq!(api.call("GET", "/sessions", None).await.1, json!([]));
+}
+
+#[tokio::test]
+async fn a_voice_note_is_refused_so_the_phone_keeps_it_while_nothing_transcribes() {
+    let without = api();
+    let (status, problem) = without.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
+    assert_eq!((status, problem["code"].as_str()), (503, Some("transcription-unavailable")));
+
+    let unreadable = api_on(
+        Fakes::new()
+            .with_transcriber(ScriptedTranscriber::failing(TranscriptionError::Failed("status 400".into()))),
+    );
+    let (status, problem) = unreadable.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
+    assert_eq!((status, problem["code"].as_str()), (422, Some("voice-note-unreadable")));
+    assert_eq!(unreadable.call("GET", "/sessions", None).await.1, json!([]));
+}
+
+#[tokio::test]
+async fn a_voice_note_without_a_capture_id_a_capture_time_or_audio_is_a_bad_request() {
+    let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing("Buy milk.")));
+    let id = MessageId::mint().to_string();
+    for (id, at, audio, field) in [
+        ("not-an-id", NOTE_AT, vec![1], "Voice-Note-Id"),
+        (id.as_str(), "yesterday", vec![1], "Voice-Note-Authored-At"),
+        (id.as_str(), NOTE_AT, vec![], "body"),
+    ] {
+        let (status, problem) = api.voice_note(id, at, audio).await;
+        assert_eq!((status, problem["description"].as_str()), (400, Some(field)));
+    }
+    assert!(api.fakes.transcriber.as_ref().unwrap().heard().is_empty());
 }

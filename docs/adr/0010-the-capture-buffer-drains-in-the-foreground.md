@@ -39,3 +39,10 @@ The client always accepts input. Queued entries render as pending.
 - The buffer holds the only copy of a capture until the backend acknowledges. Against a laptop that sleeps overnight that period is hours. The phone is therefore a device inside the custody boundary. Erase reaches the queue at the next app open, and Privacy Status reports the number of pending captures.
 - The buffer holds plain text in IndexedDB behind the device lock. There is no application-level encryption. The threat model reports a thief and does not defend against one.
 - We open this decision again if the backend moves to hardware that stays awake, because background delivery then has a reachable target.
+
+## Amendment: the Android app drains in the background (ADR 0034)
+
+The Android app keeps its own Capture Buffer: one WAV file for each voice note, in storage that is excluded from the
+device backup. It sends at once, and every 15 minutes through WorkManager while a voice note waits, whether the app is
+open or not. Delivery is still at-least-once with the capture id as the idempotency key, and an entry is still removed
+only on acknowledgement. The Progressive Web App keeps the foreground drain of this decision.

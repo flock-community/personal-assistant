@@ -13,7 +13,7 @@ const backend = process.env.BACKEND_URL ?? "http://127.0.0.1:8090";
 // ws: the reply stream is a WebSocket at /sessions/{id}/stream (docs/spec/streaming.md).
 const proxy = fake
   ? undefined
-  : { "/messages": backend, "/sessions": { target: backend, ws: true }, "/audit": backend, "/notebook": backend, "/approvals": backend, "/disclosures": backend, "/facts": backend, "/models": backend, "/calendar": backend };
+  : { "/messages": backend, "/voice-notes": backend, "/sessions": { target: backend, ws: true }, "/audit": backend, "/notebook": backend, "/approvals": backend, "/disclosures": backend, "/facts": backend, "/models": backend, "/calendar": backend };
 // .ts.net: `tailscale serve` fronts the server with HTTPS under the tailnet's MagicDNS name.
 const allowedHosts = [".ts.net"];
 

@@ -204,6 +204,35 @@ tailscale serve --bg 4173                        # https://<machine>.<tailnet>.t
 
 The backend, the dev server and the preview listen on loopback only, so `tailscale serve` is the only way in from another device; the backend has no authentication of its own. Enable HTTPS certificates for the tailnet in the Tailscale admin console first. Open the `ts.net` URL on the phone. Use "Add to Home Screen" in Safari, or "Install app" in Chrome. A service worker caches the app shell, so the app opens while the laptop sleeps.
 
+### 🎙️ Voice notes from the side button (Android)
+
+A small Android app in [`android/`](android/) records a Braindump from the phone's side button, also while the phone is asleep and locked ([ADR-0034](docs/adr/0034-an-android-app-records-voice-notes-and-the-laptop-transcribes-them.md)). Press to start, speak, press again to stop. The phone buzzes once when it starts and twice when it stops. The voice note waits on the phone until the laptop is reachable; the laptop transcribes it with Whisper and the assistant lists your thoughts back in a new Session. The audio is deleted from the phone then, and is never stored on the laptop.
+
+On the laptop, next to `make serve` and your assistant:
+
+```
+brew install whisper-cpp     # once; other platforms: build whisper.cpp's whisper-server
+make whisper                 # fetches the Whisper model the first time (1.6 GB), then serves on :8002
+```
+
+The route `/voice-notes` must be reachable from the phone: the `tailscale serve` set-up above proxies it.
+
+Build and install the app with the phone on USB and USB debugging on. This needs the Android SDK and a JDK 17 or later:
+
+```
+make android-install
+```
+
+On the phone:
+
+1. Open **Braindump** once, unlocked. Allow the microphone and notifications, and enter the address of the assistant: the `https://<machine>.<tailnet>.ts.net` URL.
+2. Bind the side button, one of:
+   - **Double press:** Settings → Advanced features → Side button → Double press → Open app → Braindump.
+   - **Press and hold:** make Braindump the digital assistant app (Settings → Apps → Choose default apps → Digital assistant app), then Settings → Advanced features → Side button → Press and hold → Digital assistant. Braindump then takes the place of Gemini or Bixby on that gesture.
+3. Tailscale must be on for a voice note to leave the phone. Until then it waits.
+
+Opening the app always starts a recording, so that the button works without a look at the screen. Tap Discard for one you did not mean.
+
 ## 🧭 How this is being built
 
 **Decide before building.** Questions are worked one at a time on a wayfinding map in Linear, each resolved with its reasoning recorded. Decisions that are hard to reverse become ADRs.

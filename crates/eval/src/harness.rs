@@ -8,8 +8,9 @@ use pa_adapters::outbound::model::EstimatedTokenCounter;
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::inbound::{Consolidation, Sessions};
 use pa_application::port::outbound::{
-    Clock, FactStore, ModelError, ModelGateway, ModelSwitch, ModelTurn, NoCalendar, ReplyStats, ReplyStreams,
-    ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply, SystemClock,
+    Clock, FactStore, ModelError, ModelGateway, ModelSwitch, ModelTurn, NoCalendar, NoTranscriber,
+    ReplyStats, ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
+    SystemClock,
 };
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
@@ -279,6 +280,7 @@ impl Backend {
             streams: Arc::new(NoStreams),
             clock: clock.clone(),
             calendar: Arc::new(NoCalendar),
+            transcriber: Arc::new(NoTranscriber),
             connectors: Vec::new(),
             notebook: None,
         };
