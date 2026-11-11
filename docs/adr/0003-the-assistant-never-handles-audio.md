@@ -27,3 +27,14 @@ There is no audio port, no speech-to-text adapter and no audio in the capture bu
 - Raw audio is not in the list of protected assets, not in the erasure scope of ADR 0001, and not in the capture buffer. If we add an in-app engine later, we must add audio to all three.
 - The app accepts text and returns text. The operating system handles voice input.
 - Transcription quality, for example for mixed Dutch and English, is a product-quality topic. It has no effect on privacy, because the app never receives the audio.
+
+## Amendment: voice notes (ADR 0034)
+
+The Android app records voice notes, and the backend sends their audio to a Whisper server on the laptop. The
+assistant therefore handles audio in two places: the queue of the Android app, and the memory of the backend for the
+time of one transcription. Neither stores audio after the backend acknowledges the voice note. Audio is in the list of
+protected assets and in the Capture Buffer of the Android app. It is not in the erasure scope of ADR 0001, because
+the laptop never stores it.
+
+What the user dictates into the Progressive Web App is still transcribed by the operating system, and the rest of this
+decision holds for it.

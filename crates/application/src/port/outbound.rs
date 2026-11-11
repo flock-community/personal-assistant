@@ -15,8 +15,8 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId,
-    Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
+    MessageId, Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
@@ -173,6 +173,9 @@ pub trait SessionRepository: Send + Sync {
     fn listed(&self) -> Result<Vec<ListedSession>, StoreError>;
 
     fn all(&self) -> Result<Vec<Session>, StoreError>;
+
+    /// The Session minted for this client group ref, with its Messages, or None when there is none.
+    fn find_by_group_ref(&self, reference: &ClientGroupRef) -> Result<Option<Session>, StoreError>;
 
     /// Stores the Session, unless one with the same client group ref exists. Returns the id of the stored Session.
     fn open(&self, session: &Session) -> Result<SessionId, StoreError>;
@@ -588,6 +591,36 @@ impl Calendar for NoCalendar {
         _: DateTime<Utc>,
     ) -> Option<Vec<CalendarEvent>> {
         None
+    }
+}
+
+/// A voice note could not be turned into text. The text holds a status or a cause, never audio or a transcript.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum TranscriptionError {
+    /// No transcription server is configured, or it did not answer. The device keeps the voice note and sends it
+    /// again.
+    #[error("transcription unavailable: {0}")]
+    Unavailable(String),
+    /// The server answered and could not transcribe this audio. Sending it again gives the same answer.
+    #[error("transcription failed: {0}")]
+    Failed(String),
+}
+
+/// Turns the audio of a voice note into text on this machine (ADR 0034). The audio is held in memory for the call
+/// and nowhere else.
+#[async_trait]
+pub trait Transcriber: Send + Sync {
+    /// The words spoken in `audio`, a WAV file. Empty when nothing was said.
+    async fn transcribe(&self, audio: Vec<u8>) -> Result<String, TranscriptionError>;
+}
+
+/// No transcription server configured.
+pub struct NoTranscriber;
+
+#[async_trait]
+impl Transcriber for NoTranscriber {
+    async fn transcribe(&self, _: Vec<u8>) -> Result<String, TranscriptionError> {
+        Err(TranscriptionError::Unavailable("no transcription server is configured".into()))
     }
 }
 

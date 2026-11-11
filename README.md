@@ -108,6 +108,18 @@ tailscale serve --bg 4173                                                       
 
 Open the `ts.net` URL on the phone and use "Add to Home Screen" in Safari or "Install app" in Chrome. Everything listens on loopback only and the backend has no authentication of its own, so `tailscale serve` is the only way in from another device.
 
+### 🎙️ Voice notes from the side button (Android)
+
+The Android app in [`android/`](android/) records a Braindump from the phone's side button, also while the phone is locked ([ADR-0034](docs/adr/0034-an-android-app-records-voice-notes-and-the-laptop-transcribes-them.md)). Press to start, press again to stop. The note waits on the phone until the laptop is reachable; the laptop transcribes it with Whisper and the assistant answers in a new Session. The audio is then deleted from the phone and is never stored on the laptop.
+
+```
+brew install whisper-cpp     # once; elsewhere build whisper.cpp's whisper-server
+make whisper                 # fetches the Whisper model the first time (1.6 GB), then serves on :8002
+make android-install         # with the phone on USB debugging; needs the Android SDK and JDK 17+
+```
+
+Open **Braindump** once, unlocked: allow the microphone and notifications and enter the `https://<machine>.<tailnet>.ts.net` address. Then bind the side button: make Braindump the digital assistant app (Settings → Apps → Default apps → Digital assistant app) and set Settings → Advanced features → Side button → Press and hold to the digital assistant. Tailscale must be on for a note to leave the phone. The side button starts a recording and stops it again; the Braindump icon only opens the screen, where you tap Record.
+
 ### 🧪 Tests
 
 ```

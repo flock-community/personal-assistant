@@ -102,6 +102,45 @@ pub trait Sessions: Send + Sync {
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError>;
 }
 
+/// A voice note from the user's phone (ADR 0034): one Braindump, with the capture id and the capture time the device
+/// gave it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceNote {
+    pub message_id: MessageId,
+    pub authored_at: DateTime<Utc>,
+    pub content: VoiceNoteContent,
+}
+
+/// What the phone sends of a voice note: the audio for the laptop to transcribe, or the transcript the phone made
+/// itself when the user chose transcription on the phone (ADR 0035).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VoiceNoteContent {
+    /// A WAV file. Dropped when the call returns.
+    Audio(Vec<u8>),
+    Transcript(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VoiceNoteOutcome {
+    /// The transcript is stored as a Braindump Message in a Session minted for it, and its reply follows.
+    Stored { session_id: SessionId },
+    /// Nothing was said in the audio. Nothing is stored; the device may delete the voice note.
+    Silent,
+    /// The audio was not transcribed now. The device keeps the voice note and sends it again.
+    Unavailable,
+    /// The transcription server refused this audio. The device keeps the voice note for the user to decide on.
+    Unreadable,
+}
+
+/// Voice notes as the phone sends them (ADR 0034).
+#[async_trait]
+pub trait VoiceNotes: Send + Sync {
+    /// Transcribes the audio, unless the phone sent its own transcript, and stores the transcript as a Braindump
+    /// Message. A repeated `message_id` is stored
+    /// once (ADR 0010).
+    async fn receive(&self, note: VoiceNote) -> Result<VoiceNoteOutcome, StoreError>;
+}
+
 /// Erase as the user asks for it (ADR 0013): a find step that destroys nothing, then an erase of the Facts the user
 /// confirmed in the client.
 #[async_trait]

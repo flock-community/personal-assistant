@@ -18,8 +18,8 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, ConnectorExchange, DisclosureId, Fact, FactId, Message, MessageId,
-    ModelPart, Provenance, Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId,
+    ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
+    MessageId, ModelPart, Provenance, Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId,
     ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
@@ -333,6 +333,12 @@ impl SessionRepository for InMemoryStore {
 
     fn all(&self) -> Result<Vec<Session>, StoreError> {
         Ok(self.with(|s| s.sessions.clone()))
+    }
+
+    fn find_by_group_ref(&self, reference: &ClientGroupRef) -> Result<Option<Session>, StoreError> {
+        Ok(self.with(|s| {
+            s.sessions.iter().find(|session| session.client_group_ref.as_ref() == Some(reference)).cloned()
+        }))
     }
 
     fn open(&self, session: &Session) -> Result<SessionId, StoreError> {
@@ -1606,6 +1612,35 @@ impl Clock for SteppingClock {
     }
 }
 
+/// A transcriber that gives one fixed answer and counts the audio it was given.
+pub struct ScriptedTranscriber {
+    answer: Result<String, crate::port::outbound::TranscriptionError>,
+    heard: Mutex<Vec<usize>>,
+}
+
+impl ScriptedTranscriber {
+    pub fn hearing(text: &str) -> Self {
+        Self { answer: Ok(text.to_string()), heard: Mutex::new(Vec::new()) }
+    }
+
+    pub fn failing(error: crate::port::outbound::TranscriptionError) -> Self {
+        Self { answer: Err(error), heard: Mutex::new(Vec::new()) }
+    }
+
+    /// The size in bytes of each audio it was given, in order.
+    pub fn heard(&self) -> Vec<usize> {
+        self.heard.lock().expect("transcriber lock").clone()
+    }
+}
+
+#[async_trait]
+impl crate::port::outbound::Transcriber for ScriptedTranscriber {
+    async fn transcribe(&self, audio: Vec<u8>) -> Result<String, crate::port::outbound::TranscriptionError> {
+        self.heard.lock().expect("transcriber lock").push(audio.len());
+        self.answer.clone()
+    }
+}
+
 /// The fakes, wired as the ports the services take.
 #[derive(Clone)]
 pub struct Fakes {
@@ -1615,6 +1650,7 @@ pub struct Fakes {
     pub connectors: Vec<Arc<StubConnector>>,
     pub calendar: Option<Arc<FakeCalendar>>,
     pub folder: Option<Arc<InMemoryFolder>>,
+    pub transcriber: Option<Arc<ScriptedTranscriber>>,
     pub gmail: Option<Arc<FakeGmail>>,
     pub vault: Arc<InMemoryVault>,
 }
@@ -1628,6 +1664,7 @@ impl Fakes {
             connectors: Vec::new(),
             calendar: None,
             folder: None,
+            transcriber: None,
             gmail: None,
             vault: Arc::new(InMemoryVault::default()),
         }
@@ -1651,6 +1688,11 @@ impl Fakes {
 
     pub fn with_calendar(mut self, calendar: FakeCalendar) -> Self {
         self.calendar = Some(Arc::new(calendar));
+        self
+    }
+
+    pub fn with_transcriber(mut self, transcriber: ScriptedTranscriber) -> Self {
+        self.transcriber = Some(Arc::new(transcriber));
         self
     }
 
@@ -1682,6 +1724,10 @@ impl Fakes {
             calendar: match &self.calendar {
                 Some(calendar) => calendar.clone(),
                 None => Arc::new(crate::port::outbound::NoCalendar),
+            },
+            transcriber: match &self.transcriber {
+                Some(transcriber) => transcriber.clone(),
+                None => Arc::new(crate::port::outbound::NoTranscriber),
             },
             connectors: self
                 .connectors

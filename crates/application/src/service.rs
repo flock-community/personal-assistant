@@ -14,6 +14,7 @@ mod relations;
 mod reply;
 mod sessions;
 mod vault;
+mod voice_notes;
 
 pub use approvals::ApprovalService;
 pub use assistant::AssistantService;
@@ -31,6 +32,7 @@ pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use sessions::SessionService;
 pub use vault::{VaultService, VaultTools};
+pub use voice_notes::VoiceNoteService;
 
 use std::sync::Arc;
 
@@ -40,8 +42,8 @@ use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore,
     FactStore, HarnessStore, ModelGateway, NotebookFolder, PageSources, RelationStore, ReplyStreams,
-    SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions, VaultFolder,
-    VaultSettingStore,
+    SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
+    VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -65,6 +67,8 @@ pub struct Ports {
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
     pub calendar: Arc<dyn Calendar>,
+    /// Turns a voice note into text (ADR 0034).
+    pub transcriber: Arc<dyn Transcriber>,
     /// The Connectors the user connected. Empty: the model is offered no tools.
     pub connectors: Vec<Arc<dyn Connector>>,
     /// None turns the Notebook off.
@@ -97,6 +101,7 @@ pub struct Services {
     /// The background work a refusal for memory leaves waiting.
     pub backlog: Arc<Backlog>,
     pub calendar: Arc<CalendarService>,
+    pub voice_notes: Arc<VoiceNoteService>,
     pub mail: Arc<MailService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
@@ -167,14 +172,16 @@ impl Services {
             notebook.clone(),
         ));
         memory.on_freed(Backlog::hook(&backlog));
+        let sessions = Arc::new(SessionService::new(
+            ports.clone(),
+            replies.clone(),
+            consolidation.clone(),
+            notebook.clone(),
+            assistant.clone(),
+        ));
         Ok(Self {
-            sessions: Arc::new(SessionService::new(
-                ports.clone(),
-                replies.clone(),
-                consolidation.clone(),
-                notebook.clone(),
-                assistant.clone(),
-            )),
+            voice_notes: Arc::new(VoiceNoteService::new(ports.transcriber.clone(), sessions.clone())),
+            sessions,
             erase: Arc::new(EraseService::new(
                 ports.clone(),
                 consolidation.clone(),

@@ -1,6 +1,7 @@
 # Copy to config.toml (git-ignored) or point PA_CONFIG at a file. Every field is optional; these are the defaults.
 # Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_DB_ENCRYPTION, PA_DB_KEY_FILE, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
-# PA_EMBEDDING_MODEL, NOTEBOOK_PATH, PA_GMAIL_ENABLED, PA_WEB_SEARCH_ENABLED, PA_SEARXNG_URL, PA_VAULT_PATH.
+# PA_EMBEDDING_MODEL, PA_TRANSCRIPTION_URL, NOTEBOOK_PATH, PA_GMAIL_ENABLED, PA_WEB_SEARCH_ENABLED, PA_SEARXNG_URL,
+# PA_VAULT_PATH.
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
@@ -40,6 +41,13 @@ embedding_base_url = "http://127.0.0.1:8001"
 # model = "Qwen3-14B-4bit"
 # embedding_model = "Qwen3-Embedding-0.6B-8bit"
 enable_thinking = false
+
+# Speech to text for the voice notes the Android app sends (ADR 0034): whisper.cpp's whisper-server on this machine,
+# started by `make whisper`. While it does not answer the backend refuses a voice note and the phone keeps it;
+# base_url = "" does the same. language is a Whisper language code such as "nl" or "en", or "auto" to detect it.
+[transcription]
+base_url = "http://127.0.0.1:8002"
+language = "auto"
 
 [place]
 location = "Mykonos"

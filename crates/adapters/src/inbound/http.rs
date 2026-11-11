@@ -7,10 +7,11 @@ pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
     AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, VaultChange, VaultRefusal,
+    VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
-use pa_domain::model::{ApprovalId, DisclosureId, RelationId, SessionId};
+use pa_domain::model::{ApprovalId, DisclosureId, MessageId, RelationId, SessionId};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -18,9 +19,9 @@ use topcoat::Result;
 use topcoat::context::{Cx, app_context};
 use topcoat::router::content::Json;
 use topcoat::router::content::websocket::{Message as Frame, WebSocketUpgrade};
-use topcoat::router::request::{Bytes, FromRequest};
+use topcoat::router::request::{Bytes, FromRequest, headers};
 use topcoat::router::response::Response;
-use topcoat::router::{Body, RouterBuilder, StatusCode, path_param, route};
+use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, route};
 
 use super::Inbound;
 use dto::{
@@ -35,7 +36,9 @@ mod params {
 /// Registers the API's routes. The router's app context must hold an [`Inbound`].
 pub fn routes(builder: RouterBuilder) -> RouterBuilder {
     builder
+        .layer(BodyLimit::max(VOICE_NOTE_LIMIT).at("/voice-notes"))
         .route(post_messages)
+        .route(post_voice_note)
         .route(open_session)
         .route(list_sessions)
         .route(get_session)
@@ -122,6 +125,66 @@ async fn post_messages(cx: &Cx, JsonBody(body): JsonBody<SendMessagesDto>) -> Re
         SendOutcome::UnknownSession(id) => {
             problem(StatusCode::BAD_REQUEST, "unknown-session", Some(format!("No session with id {id}")))
         }
+    })
+}
+
+/// The largest voice note the backend takes: about half an hour of 16 kHz mono 16-bit WAV. The phone stops a
+/// recording before that.
+const VOICE_NOTE_LIMIT: usize = 64 * 1024 * 1024;
+
+/// A voice note from the phone (ADR 0034): a WAV body, with the capture id and the capture time in headers. The ack
+/// follows the transcription and the durable write of the transcript as a Braindump Message; the audio is not
+/// stored. A `text/plain` body is the transcript the phone made itself (ADR 0035), stored the same way. Anything but
+/// a 200 tells the phone to keep the voice note.
+#[route(POST "/voice-notes")]
+async fn post_voice_note(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
+    let header = |name: &str| headers(cx).get(name).and_then(|value| value.to_str().ok()).map(str::trim);
+    let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string()));
+    let Some(message_id) =
+        header("voice-note-id").filter(|id| dto::is_message_id(id)).and_then(|id| id.parse().ok())
+    else {
+        return Ok(invalid("Voice-Note-Id"));
+    };
+    let Some(authored_at) =
+        header("voice-note-authored-at").and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+    else {
+        return Ok(invalid("Voice-Note-Authored-At"));
+    };
+    if body.is_empty() {
+        return Ok(invalid("body"));
+    }
+    let transcript = header("content-type")
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/plain"));
+    let content = if transcript {
+        match String::from_utf8(body.to_vec()) {
+            Ok(text) => VoiceNoteContent::Transcript(text),
+            Err(_) => return Ok(invalid("body")),
+        }
+    } else {
+        VoiceNoteContent::Audio(body.to_vec())
+    };
+    let note = VoiceNote {
+        message_id: MessageId(message_id),
+        authored_at: authored_at.with_timezone(&chrono::Utc),
+        content,
+    };
+    let receipt = |session: Option<&SessionId>| {
+        ok(json!({ "messageId": message_id.to_string(), "sessionId": session.map(|id| id.0.clone()) }))
+    };
+    Ok(match inbound(cx).voice_notes.receive(note).await? {
+        VoiceNoteOutcome::Stored { session_id } => receipt(Some(&session_id)),
+        VoiceNoteOutcome::Silent => receipt(None),
+        VoiceNoteOutcome::Unavailable => problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "transcription-unavailable",
+            Some("The transcription server did not answer. Send the voice note again later".into()),
+        ),
+        VoiceNoteOutcome::Unreadable => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "voice-note-unreadable",
+            Some("The transcription server could not read the audio".into()),
+        ),
     })
 }
 

@@ -15,11 +15,14 @@ use pa_adapters::outbound::notebook::NotebookDirectory;
 #[cfg(target_os = "macos")]
 use pa_adapters::outbound::persistence::Keychain;
 use pa_adapters::outbound::persistence::{KeyFile, SqliteStore};
+use pa_adapters::outbound::transcription::WhisperServer;
 use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
 use pa_application::port::inbound::{Consolidation, Notebook};
 use pa_application::port::outbound::HarnessStore;
-use pa_application::port::outbound::{Calendar, Connector, NotebookFolder, SystemClock};
+use pa_application::port::outbound::{
+    Calendar, Connector, NoTranscriber, NotebookFolder, SystemClock, Transcriber,
+};
 use pa_application::service::{HarnessStart, Ports, Services};
 use topcoat::router::Router;
 
@@ -49,6 +52,13 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
             HttpGet::new(&config.calendar.ics_url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?,
         ),
     )?);
+    let transcriber: Arc<dyn Transcriber> = match config.transcription.base_url.trim() {
+        "" => Arc::new(NoTranscriber),
+        url => Arc::new(
+            WhisperServer::new(url, &config.transcription.language, Arc::new(store.clone()))
+                .map_err(anyhow::Error::msg)?,
+        ),
+    };
     let mut connectors: Vec<Arc<dyn Connector>> = Vec::new();
     if let Some(variables) = config.gmail_environment(environment)? {
         let command = config.connectors.gmail.program().canonicalize()?.to_string_lossy().to_string();
@@ -87,6 +97,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         streams: streams.clone(),
         clock: Arc::new(SystemClock),
         calendar,
+        transcriber,
         connectors,
         notebook,
         vault: Arc::new(vault),

@@ -19,6 +19,7 @@ pub struct Config {
     pub assistant: AssistantConfig,
     pub database: DatabaseConfig,
     pub inference: InferenceConfig,
+    pub transcription: TranscriptionConfig,
     pub place: PlaceConfig,
     pub onboarding: OnboardingConfig,
     pub context: ContextConfig,
@@ -164,6 +165,22 @@ pub struct InferenceConfig {
     pub model: Option<String>,
     pub embedding_model: Option<String>,
     pub enable_thinking: bool,
+}
+
+/// Speech to text for voice notes (ADR 0034): a whisper.cpp `whisper-server` on this machine. While it does not
+/// answer, or with an empty `base_url`, the backend refuses a voice note so the phone keeps it.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct TranscriptionConfig {
+    pub base_url: String,
+    /// A Whisper language code such as `nl` or `en`, or `auto`.
+    pub language: String,
+}
+
+impl Default for TranscriptionConfig {
+    fn default() -> Self {
+        Self { base_url: "http://127.0.0.1:8002".into(), language: "auto".into() }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -394,6 +411,9 @@ impl Config {
         }
         if let Some(model) = environment.var("PA_EMBEDDING_MODEL") {
             self.inference.embedding_model = Some(model);
+        }
+        if let Some(url) = environment.var("PA_TRANSCRIPTION_URL") {
+            self.transcription.base_url = url;
         }
         if let Some(path) = environment.var("NOTEBOOK_PATH") {
             self.notebook.path = path;

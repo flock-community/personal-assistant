@@ -39,6 +39,7 @@ fn every_model_base_url_of_the_defaults_points_at_this_machine() {
     let config = Config::default();
     assert!(is_loopback(&config.inference.base_url));
     assert!(is_loopback(&config.inference.embedding_base_url));
+    assert!(is_loopback(&config.transcription.base_url));
     assert!(!is_loopback("http://gpu_box:8000"));
 }
 
@@ -191,6 +192,22 @@ fn the_database_is_plain_by_default_and_the_environment_turns_encryption_on() {
     assert!(Config::load(&Vars(HashMap::from([("PA_DB_ENCRYPTION", "yes")]))).is_err());
     assert!(Config::parse("[database]\nencryption = \"aes\"\n").is_err());
     assert!(Config::default().key_file(&none()).is_err());
+}
+
+#[test]
+fn the_environment_names_the_transcription_server() {
+    let vars = Vars(HashMap::from([("PA_TRANSCRIPTION_URL", "http://127.0.0.1:8012")]));
+    let path = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(path.path(), "[transcription]\nlanguage = \"nl\"\n").unwrap();
+    let file = path.path().to_str().unwrap().to_string();
+    let vars = Vars(
+        vars.0.into_iter().chain([("PA_CONFIG", Box::leak(file.into_boxed_str()) as &'static str)]).collect(),
+    );
+
+    let config = Config::load(&vars).unwrap();
+
+    assert_eq!(config.transcription.base_url, "http://127.0.0.1:8012");
+    assert_eq!(config.transcription.language, "nl");
 }
 
 #[test]
