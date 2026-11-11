@@ -17,3 +17,8 @@ toml = "1"
 libc = "0.2"
 signal-hook = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tauri-plugin-wdio-webdriver = { version = "1.5", optional = true }
+
+[features]
+# Recording a demo: an embedded WebDriver server, and PA_DESKTOP_CLIENT_URL in place of the stack.
+webdriver = ["dep:tauri-plugin-wdio-webdriver"]
