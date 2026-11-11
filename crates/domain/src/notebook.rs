@@ -407,7 +407,7 @@ pub fn readable(content: &str) -> String {
     LINK.replace_all(&page_body(content), "$2").into_owned()
 }
 
-fn strip_frontmatter(content: &str) -> &str {
+pub(crate) fn strip_frontmatter(content: &str) -> &str {
     if !content.starts_with("---\n") {
         return content;
     }

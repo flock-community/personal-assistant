@@ -33,6 +33,7 @@ fn budget_with(window: usize, chunk: usize) -> Budget {
         chunk,
         connector_result: 1_500,
         calendar: 0,
+        vault: 0,
     }
 }
 
@@ -89,6 +90,7 @@ struct Assembly {
     budget: Budget,
     time: Option<String>,
     calendar: Option<String>,
+    vault: Option<String>,
 }
 
 impl Default for Assembly {
@@ -105,6 +107,7 @@ impl Default for Assembly {
             budget: budget(),
             time: None,
             calendar: None,
+            vault: None,
         }
     }
 }
@@ -122,6 +125,7 @@ impl Assembly {
             current: &self.current,
             time: self.time.as_deref(),
             calendar: self.calendar.as_deref(),
+            vault: self.vault.as_deref(),
             read_back: &[],
         })
     }
@@ -834,6 +838,30 @@ mod the_calendar_block_and_braindump {
         assert_eq!(
             context.messages.last().unwrap().text(),
             "Current time: 16:40\n\nCalendar, next 7 days: nothing planned.\n\nThe thread of this conversation:\n- Move\n\nnow"
+        );
+    }
+
+    #[test]
+    fn the_vault_cap_comes_out_of_part_5_and_its_digest_follows_the_calendar_block() {
+        let history = turns(6);
+        let mut budget = budget_with(220, 10);
+        budget.drop_block = 2;
+        let without = Assembly { history: history.clone(), budget, ..Assembly::default() }.assemble();
+        budget.vault = 30;
+        let with = Assembly { history, budget, ..Assembly::default() }.assemble();
+        let context = Assembly {
+            time: Some("Current time: 16:40".into()),
+            calendar: Some("Calendar, next 7 days: nothing planned.".into()),
+            vault: Some("Vault, last 14 days: no note changed.".into()),
+            ..Assembly::default()
+        }
+        .assemble();
+
+        assert_eq!(without.messages.len(), 7);
+        assert_eq!(with.messages.len(), 5);
+        assert_eq!(
+            context.messages.last().unwrap().text(),
+            "Current time: 16:40\n\nCalendar, next 7 days: nothing planned.\n\nVault, last 14 days: no note changed.\n\nnow"
         );
     }
 

@@ -120,6 +120,7 @@ fn the_time_is_in_the_first_current_message_so_the_cached_prefix_is_the_same_at_
         chunk: 2_000,
         connector_result: 1_500,
         calendar: 0,
+        vault: 0,
     };
     let framing = system_framing(&session, &place(), LENGTH);
     let threads = MatchingThreads::default();
@@ -139,6 +140,7 @@ fn the_time_is_in_the_first_current_message_so_the_cached_prefix_is_the_same_at_
                 current: &current,
                 time: Some(&time),
                 calendar: None,
+                vault: None,
                 read_back: &[],
             })
             .unwrap()
@@ -194,6 +196,7 @@ fn the_calendar_block_follows_the_time_line_so_a_changed_calendar_leaves_the_cac
         chunk: 2_000,
         connector_result: 1_500,
         calendar: 400,
+        vault: 0,
     };
     let framing = system_framing(&session, &place(), LENGTH);
     let threads = MatchingThreads::default();
@@ -215,6 +218,7 @@ fn the_calendar_block_follows_the_time_line_so_a_changed_calendar_leaves_the_cac
                 current: &current,
                 time: Some(&time),
                 calendar: Some(&calendar),
+                vault: None,
                 read_back: &[],
             })
             .unwrap()
