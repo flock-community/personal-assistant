@@ -626,14 +626,14 @@ export function calendar(now: Date): Calendar {
   return {
     configured: true,
     events: [
-      { title: "Standup", start: at(0, 9, 30), allDay: false, location: "Zoom" },
-      { title: "Dentist", start: at(1, 14), allDay: false, location: undefined },
-      { title: "Quarterly planning review with the whole team", start: at(2, 10), allDay: false, location: "Room 3" },
-      { title: "Day off", start: at(3, 0), allDay: true, location: undefined },
-      { title: "Haircut", start: at(4, 17, 30), allDay: false, location: undefined },
-      { title: "Lunch with Sam", start: at(5, 12), allDay: false, location: "Cafe" },
-      { title: "Gym", start: at(6, 7), allDay: false, location: undefined },
-      { title: "Book club", start: at(7, 19), allDay: false, location: undefined },
+      { title: "Standup", start: at(0, 9, 30), end: at(0, 9, 45), allDay: false, location: "Zoom" },
+      { title: "Dentist", start: at(1, 14), end: at(1, 15), allDay: false, location: undefined },
+      { title: "Quarterly planning review with the whole team", start: at(2, 10), end: at(2, 11, 30), allDay: false, location: "Room 3" },
+      { title: "Day off", start: at(3, 0), end: at(4, 0), allDay: true, location: undefined },
+      { title: "Haircut", start: at(4, 17, 30), end: at(4, 18), allDay: false, location: undefined },
+      { title: "Lunch with Sam", start: at(5, 12), end: at(5, 13), allDay: false, location: "Cafe" },
+      { title: "Gym", start: at(6, 7), end: at(6, 8), allDay: false, location: undefined },
+      { title: "Book club", start: at(7, 19), end: at(7, 21), allDay: false, location: undefined },
     ],
   };
 }
@@ -930,7 +930,7 @@ export function fakeBackend(): Plugin {
         const isAuditRoute = url === "/audit";
         const isSessionsRoute = url === "/sessions";
         const isModelsRoute = url === "/models" || url === "/models/current" || url === "/models/health";
-        const isCalendarRoute = url === "/calendar";
+        const isCalendarRoute = /^\/calendar(\?.*)?$/.test(url);
         const isAssistantRoute = url === "/assistant" || url === "/assistant/name";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);

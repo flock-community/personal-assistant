@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
 use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
@@ -312,6 +312,9 @@ pub struct Upcoming {
 pub trait CalendarEvents: Send + Sync {
     /// The events of the configured days from now, soonest first.
     async fn upcoming(&self) -> Upcoming;
+
+    /// The events that overlap the days `from` up to, not including, `until` in the configured zone, soonest first.
+    async fn between(&self, from: NaiveDate, until: NaiveDate) -> Upcoming;
 }
 
 /// One hit of a mail search, as the Mail tab lists it (ADR 0034). `date` is the header text Gmail returned.

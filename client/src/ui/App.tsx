@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery } from "./motion";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
@@ -53,6 +53,9 @@ import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } f
 import { Meters } from "./Meters";
 import { applyReplyUpdate, onReconnect, showsDraft, type Draft } from "./streaming";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
+
+// FullCalendar is most of a bundle; only the Calendar tab loads it.
+const CalendarView = lazy(() => import("./CalendarView").then((module) => ({ default: module.CalendarView })));
 
 const POLL_INTERVAL_MS = 3000;
 // A request waits for the user, not for the backend: the poll then runs every 18 s.
@@ -111,6 +114,7 @@ export function App() {
   const [assistantName, setAssistantName] = useState("Milo");
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [mail, setMail] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   // The reply the model is still writing, and the meters of the last reply of this Session.
@@ -149,7 +153,7 @@ export function App() {
   const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
   const replyActive =
     replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
-  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || settings !== undefined;
+  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || calendarOpen || settings !== undefined;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
@@ -539,6 +543,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setMail(false);
+    setCalendarOpen(false);
     setSettings(undefined);
     setViewError(undefined);
     setSessionsOpen(false);
@@ -556,6 +561,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
@@ -568,6 +574,7 @@ export function App() {
     setViewError(undefined);
     if (mail) {
       setMail(false);
+      setCalendarOpen(false);
       return;
     }
     setNotebook(undefined);
@@ -575,6 +582,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setSettings(undefined);
+    setCalendarOpen(false);
     setSessionsOpen(false);
     setMail(true);
   }
@@ -590,6 +598,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setMail(false);
+    setCalendarOpen(false);
     setSessionsOpen(false);
     setTelemetryOpen(false);
     setSettings({});
@@ -642,7 +651,23 @@ export function App() {
     [vaultCall],
   );
 
-  /** A read of the Mail tab. Unreachable marks the backend so for the whole client; the view words the failure. */
+  function onToggleCalendar() {
+    setViewError(undefined);
+    if (calendarOpen) {
+      setCalendarOpen(false);
+      return;
+    }
+    setNotebook(undefined);
+    setAudit(undefined);
+    setPrivacy(undefined);
+    setErase(undefined);
+    setMail(false);
+    setSettings(undefined);
+    setSessionsOpen(false);
+    setCalendarOpen(true);
+  }
+
+  /** A read of the Mail or Calendar tab. Unreachable marks the backend so for the whole client; the view words the failure. */
   const mailCall = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
     try {
       return await work();
@@ -654,6 +679,7 @@ export function App() {
   const onMailLabels = useCallback(() => mailCall(() => transportRef.current.listMailLabels()), [mailCall]);
   const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
   const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
+  const onCalendarRange = useCallback((from: string, to: string) => mailCall(() => transportRef.current.getCalendar(from, to)), [mailCall]);
 
   async function onToggleAudit() {
     setViewError(undefined);
@@ -667,6 +693,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
@@ -688,6 +715,7 @@ export function App() {
       setAudit(undefined);
       setErase(undefined);
       setMail(false);
+      setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
@@ -717,6 +745,7 @@ export function App() {
     setAudit(undefined);
     setPrivacy(undefined);
     setMail(false);
+    setCalendarOpen(false);
     setSettings(undefined);
     setViewError(undefined);
     setSessionsOpen(false);
@@ -966,6 +995,8 @@ export function App() {
       onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
       onToggleMail={onToggleMail}
       mailOpen={mail}
+      onToggleCalendar={onToggleCalendar}
+      calendarOpen={calendarOpen}
       onToggleNotebook={() => void onToggleNotebook()}
       notebookOpen={notebook !== undefined}
       onToggleAudit={() => void onToggleAudit()}
@@ -1061,6 +1092,10 @@ export function App() {
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
+              ) : calendarOpen ? (
+                <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>
+                  <CalendarView onRange={onCalendarRange} />
+                </Suspense>
               ) : erase !== undefined ? (
                 <>
                   <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />

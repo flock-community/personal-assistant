@@ -313,6 +313,7 @@ pub(super) fn calendar(upcoming: &Upcoming) -> Value {
                 json!({
                     "title": event.title,
                     "start": event.start.with_timezone(&upcoming.zone).to_rfc3339_opts(SecondsFormat::Secs, false),
+                    "end": event.end.with_timezone(&upcoming.zone).to_rfc3339_opts(SecondsFormat::Secs, false),
                     "allDay": event.all_day,
                     "location": event.location,
                 })

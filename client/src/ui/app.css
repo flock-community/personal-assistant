@@ -1248,6 +1248,33 @@ body {
     min-width: 4.5rem;
   }
 
+  /* Calendar (ADR 0023): FullCalendar's classic palette, set from the theme so every theme applies. */
+  .calendar {
+    --fc-classic-button: var(--color-crust);
+    --fc-classic-button-border: var(--color-line);
+    --fc-classic-button-strong: var(--color-accent);
+    --fc-classic-button-strong-border: var(--color-accent);
+    --fc-classic-button-outline: var(--color-focus);
+    --fc-classic-button-foreground: var(--color-ink);
+    --fc-classic-primary: var(--color-accent);
+    --fc-classic-primary-foreground: var(--color-on-accent);
+    --fc-classic-event: var(--color-accent);
+    --fc-classic-event-contrast: var(--color-on-accent);
+    --fc-classic-highlight: var(--color-user);
+    --fc-classic-today: var(--color-user);
+    --fc-classic-now: var(--color-danger);
+    --fc-classic-background: var(--color-page);
+    --fc-classic-faint: var(--color-line-soft);
+    --fc-classic-muted: var(--color-line-soft);
+    --fc-classic-strong: var(--color-line);
+    --fc-classic-foreground: var(--color-ink);
+    --fc-classic-faint-foreground: var(--color-muted);
+    --fc-classic-muted-foreground: var(--color-muted);
+    --fc-classic-border: var(--color-line-soft);
+    --fc-classic-strong-border: var(--color-line);
+    font-size: 0.8125rem;
+  }
+
   /* Mail (ADR 0034) */
   .mail-chip,
   .mail-folder {

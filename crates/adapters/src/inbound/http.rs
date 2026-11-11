@@ -400,10 +400,37 @@ async fn model_health(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::model_health(&inbound(cx).models.health().await?)))
 }
 
-/// The coming events of the user's calendar (ADR 0023), soonest first.
+#[derive(serde::Deserialize, Default)]
+struct CalendarQuery {
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+}
+
+/// The longest span one read lists: the six weeks a month view shows.
+const MAX_CALENDAR_DAYS: i64 = 42;
+
+/// The events of the user's calendar (ADR 0023), soonest first: the coming days, or the days `from` up to, not
+/// including, `to` in the configured zone.
 #[route(GET "/calendar")]
 async fn get_calendar(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(dto::calendar(&inbound(cx).calendar.upcoming().await)))
+    let Ok(query) = topcoat::router::parse_query_params::<CalendarQuery>(cx) else {
+        return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("from, to".into())));
+    };
+    let day = |text: Option<String>| text.map(|t| chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").ok());
+    let calendar = &inbound(cx).calendar;
+    Ok(match (day(query.from), day(query.to)) {
+        (None, None) => ok(dto::calendar(&calendar.upcoming().await)),
+        (Some(Some(from)), Some(Some(to))) if from < to && (to - from).num_days() <= MAX_CALENDAR_DAYS => {
+            ok(dto::calendar(&calendar.between(from, to).await))
+        }
+        _ => problem(
+            StatusCode::BAD_REQUEST,
+            "invalid-fields",
+            Some(format!("from and to together, from before to, at most {MAX_CALENDAR_DAYS} days apart")),
+        ),
+    })
 }
 
 fn mail_unavailable() -> JsonResponse {

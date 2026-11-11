@@ -557,9 +557,19 @@ pub trait Calendar: Send + Sync {
     /// False when no calendar address is configured; `upcoming` then reads nothing.
     fn enabled(&self) -> bool;
 
-    /// The events that overlap the `days` days from `now`, soonest first. When a read fails, the events of the last
-    /// read that worked. None when off or when no read has worked yet.
-    async fn upcoming(&self, now: DateTime<Utc>, days: u32) -> Option<Vec<CalendarEvent>>;
+    /// The events that overlap `from` to `until`, soonest first, from the read kept at `now`. When a read fails, the
+    /// events of the last read that worked. None when off or when no read has worked yet.
+    async fn between(
+        &self,
+        now: DateTime<Utc>,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Option<Vec<CalendarEvent>>;
+
+    /// The events that overlap the `days` days from `now`.
+    async fn upcoming(&self, now: DateTime<Utc>, days: u32) -> Option<Vec<CalendarEvent>> {
+        self.between(now, now, now + chrono::Duration::days(i64::from(days))).await
+    }
 }
 
 /// No calendar configured.
@@ -571,7 +581,12 @@ impl Calendar for NoCalendar {
         false
     }
 
-    async fn upcoming(&self, _: DateTime<Utc>, _: u32) -> Option<Vec<CalendarEvent>> {
+    async fn between(
+        &self,
+        _: DateTime<Utc>,
+        _: DateTime<Utc>,
+        _: DateTime<Utc>,
+    ) -> Option<Vec<CalendarEvent>> {
         None
     }
 }

@@ -332,23 +332,27 @@ endpoint ResetHarness DELETE /harness -> {
 }
 
 /* One event from the user's calendar (ADR 0023). start carries the offset of place.zone, so a client reads the date
-   and time the event has there. An all-day event starts at midnight. */
+   and time the event has there. An all-day event starts at midnight. end is exclusive and carries the same offset;
+   it equals start for an event without length. */
 type CalendarEvent {
   title: String,
   start: Instant,
+  end: Instant,
   allDay: Boolean,
   location: String?
 }
 
-/* The events of the next calendar.days days, soonest first. configured is false when no calendar address is set.
+/* The events of the next calendar.days days, or of the days from up to, not including, to (YYYY-MM-DD in place.zone,
+   at most 42 days apart), soonest first. configured is false when no calendar address is set.
    events is absent while no read of the calendar has worked yet. */
 type Calendar {
   configured: Boolean,
   events: CalendarEvent[]?
 }
 
-endpoint GetCalendar GET /calendar -> {
+endpoint GetCalendar GET /calendar ?{from: String?, to: String?} -> {
   200 -> Calendar
+  400 -> Problem
 }
 
 /* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user and never shown to the model. configured is false when the Connector is off; the lists are then empty. kind is system or user. */

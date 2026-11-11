@@ -164,8 +164,8 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return SwitchModel.client(serialization).from(rawResponse)
   },
-  GetCalendar: async () => {
-    const req = GetCalendar.request()
+  GetCalendar: async (params: {"from": string | undefined, "to": string | undefined}) => {
+    const req = GetCalendar.request(params)
     const rawRequest = GetCalendar.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetCalendar.client(serialization).from(rawResponse)

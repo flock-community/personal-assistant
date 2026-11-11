@@ -5,6 +5,7 @@ import type {Instant} from './Instant';
 export type CalendarEvent = {
   "title": string,
   "start": Instant,
+  "end": Instant,
   "allDay": boolean,
   "location": string | undefined
 }

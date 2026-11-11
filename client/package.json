@@ -15,11 +15,13 @@
     "e2e:real": "playwright test -c playwright.real.config.ts"
   },
   "dependencies": {
+    "@fullcalendar/react": "^7.1.4",
     "idb": "^8.0.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "temporal-polyfill": "^1.0.8"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
