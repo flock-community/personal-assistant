@@ -17,6 +17,7 @@ export type ContextSettings = {
   "part5Floor": number | undefined,
   "chunk": number | undefined,
   "calendar": number | undefined,
+  "vault": number | undefined,
   "connectorResult": number | undefined,
   "recall": RecallTuning | undefined,
   "parts": ContextPartSwitches | undefined

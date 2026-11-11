@@ -298,6 +298,18 @@ export interface HarnessView {
 }
 
 /**
+ * The user's Vault (ADR 0037): their own folder of notes. `path` is absent while the Vault is off. `source` says where
+ * the choice comes from: SAVED in the client, CONFIGURATION from config.toml or PA_VAULT_PATH, NONE when neither names
+ * one. `available` is true when the folder exists now.
+ */
+export interface VaultView {
+  path?: string;
+  writableFolder: string;
+  source: "SAVED" | "CONFIGURATION" | "NONE";
+  available: boolean;
+}
+
+/**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
  * indistinguishable from here, and the surface must not claim otherwise.
@@ -377,4 +389,12 @@ export interface Transport {
   saveHarness(values: HarnessValues): Promise<HarnessView>;
   /** Removes every saved value: the configuration applies again. */
   resetHarness(): Promise<HarnessView>;
+  getVault(): Promise<VaultView>;
+  /**
+   * Saves the Vault over the configured one; a blank path turns it off. Rejects with BackendRejected
+   * "vault-not-a-folder" or "vault-writable-folder".
+   */
+  chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
+  /** Forgets the Vault chosen in the client: the configured one applies again. */
+  forgetVault(): Promise<VaultView>;
 }

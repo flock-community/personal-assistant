@@ -1,0 +1,324 @@
+//! The user's Vault on this machine (ADR 0037): a folder of their own notes, such as an Obsidian vault. Every path is
+//! checked by the domain's rules first, then resolved and refused unless it stays inside the Vault: a link that
+//! leads out, into a hidden folder or into the Notebook folder is not followed. Walks skip links, hidden folders
+//! (`.obsidian`, `.trash`) and the Notebook folder. The assistant writes only new notes, only in its writable folder.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use chrono::{DateTime, Utc};
+use pa_application::port::outbound::{VaultEntry, VaultError, VaultFolder, VaultText};
+use pa_domain::vault::{Vault, VaultNote, VaultPathError, note_to_write, vault_path};
+
+const NOTE_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
+/// A read returns at most this much of a note; the stored result is cut further to its token cap (ADR 0021).
+const MAX_READ_BYTES: u64 = 24_000;
+/// A larger note is matched by its path only.
+const MAX_SEARCHED_NOTE_BYTES: u64 = 1_000_000;
+/// One search reads at most this much text in all.
+const MAX_SEARCHED_BYTES: u64 = 64_000_000;
+const MAX_DEPTH: usize = 24;
+const MAX_NOTES: usize = 20_000;
+const MAX_LISTED: usize = 200;
+const EXCERPT_BYTES: u64 = 4_096;
+const EXCERPT_CHARS: usize = 200;
+
+pub struct VaultDirectory {
+    excluded: Vec<PathBuf>,
+    home: Option<PathBuf>,
+}
+
+struct Found {
+    path: String,
+    file: PathBuf,
+    modified: SystemTime,
+    size: u64,
+}
+
+fn refused(error: VaultPathError) -> VaultError {
+    VaultError(error.told().into())
+}
+
+fn error(text: &str) -> VaultError {
+    VaultError(text.into())
+}
+
+// Only the kind of failure: a path is Personal Data.
+fn io(operation: &'static str) -> impl Fn(std::io::Error) -> VaultError {
+    move |e| VaultError(format!("Could not {operation} ({:?}).", e.kind()))
+}
+
+fn is_note(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| NOTE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
+}
+
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn read_start(file: &Path, limit: u64) -> std::io::Result<(String, bool)> {
+    let mut bytes = Vec::new();
+    File::open(file)?.take(limit + 1).read_to_end(&mut bytes)?;
+    let cut = bytes.len() as u64 > limit;
+    bytes.truncate(limit as usize);
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if cut && text.ends_with('\u{FFFD}') {
+        text.pop();
+    }
+    Ok((text, cut))
+}
+
+/// The first words of a note: its text after the frontmatter, headings without their marks, on one line.
+fn excerpt(text: &str) -> String {
+    let body = match text.strip_prefix("---\n") {
+        Some(rest) => rest.split_once("\n---").map_or(rest, |(_, after)| after.trim_start_matches('-')),
+        None => text,
+    };
+    let flat = body
+        .lines()
+        .map(|line| line.trim().trim_start_matches('#').trim())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    flat.chars().take(EXCERPT_CHARS).collect()
+}
+
+/// The text around the first place `word` occurs in `text`, ignoring case.
+fn around(text: &str, word: &str) -> String {
+    let lower = text.to_lowercase();
+    let Some(at) = lower.find(word) else { return excerpt(text) };
+    let at = lower[..at].chars().count();
+    let chars: Vec<char> = text.chars().collect();
+    let start = at.saturating_sub(EXCERPT_CHARS / 3).min(chars.len());
+    let end = (start + EXCERPT_CHARS).min(chars.len());
+    let window: String = chars[start..end].iter().collect();
+    let window = window.split_whitespace().collect::<Vec<_>>().join(" ");
+    if start > 0 { format!("…{window}") } else { window }
+}
+
+impl VaultDirectory {
+    /// `excluded` are folders never read through the Vault, such as the Notebook folder when it lies inside it.
+    /// `home` expands a leading `~` in a chosen path.
+    pub fn new(excluded: impl IntoIterator<Item = PathBuf>, home: Option<PathBuf>) -> Self {
+        let excluded = excluded.into_iter().map(|path| fs::canonicalize(&path).unwrap_or(path)).collect();
+        Self { excluded, home }
+    }
+
+    fn is_excluded(&self, path: &Path) -> bool {
+        self.excluded.iter().any(|excluded| path.starts_with(excluded))
+    }
+
+    /// The resolved path of `parts` inside the Vault, when it exists and stays inside it.
+    fn inside(&self, vault: &Vault, parts: &[String]) -> Result<PathBuf, VaultError> {
+        let joined = parts.iter().fold(vault.root.clone(), |path, part| path.join(part));
+        let resolved = fs::canonicalize(&joined).map_err(|_| error("There is no such note or folder."))?;
+        if !resolved.starts_with(&vault.root) {
+            return Err(error("The path leads out of the vault."));
+        }
+        if relative(&vault.root, &resolved).split('/').any(|part| part.starts_with('.')) {
+            return Err(refused(VaultPathError::Hidden));
+        }
+        if self.is_excluded(&resolved) {
+            return Err(error("The assistant's own Notebook is not read through the vault."));
+        }
+        Ok(resolved)
+    }
+
+    fn walk(&self, vault: &Vault) -> Vec<Found> {
+        let mut found = Vec::new();
+        let mut folders = vec![(vault.root.clone(), 0)];
+        while let Some((folder, depth)) = folders.pop() {
+            let Ok(entries) = fs::read_dir(&folder) else { continue };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Ok(kind) = entry.file_type() else { continue };
+                if name.starts_with('.') || kind.is_symlink() {
+                    continue;
+                }
+                let path = entry.path();
+                if kind.is_dir() {
+                    if depth < MAX_DEPTH && !self.is_excluded(&path) {
+                        folders.push((path, depth + 1));
+                    }
+                } else if kind.is_file() && is_note(&name) && !self.is_excluded(&path) {
+                    let Ok(metadata) = entry.metadata() else { continue };
+                    found.push(Found {
+                        path: relative(&vault.root, &path),
+                        file: path,
+                        modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                        size: metadata.len(),
+                    });
+                    if found.len() >= MAX_NOTES {
+                        return found;
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    fn newest_first(&self, vault: &Vault) -> Vec<Found> {
+        let mut found = self.walk(vault);
+        found.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+        found
+    }
+
+    /// Steps into `parts` below `folder`, creating each missing folder, and refuses a link or a file on the way.
+    fn make_folders(&self, folder: &Path, parts: &[String]) -> Result<PathBuf, VaultError> {
+        let mut current = folder.to_path_buf();
+        for part in parts {
+            current.push(part);
+            if self.is_excluded(&current) {
+                return Err(error("The assistant does not write in its Notebook through the vault."));
+            }
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => return Err(error("A part of the path is a file or a link, not a folder.")),
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    fs::create_dir(&current).map_err(io("create a folder"))?
+                }
+                Err(e) => return Err(io("open a folder")(e)),
+            }
+        }
+        Ok(current)
+    }
+}
+
+fn note(found: &Found, excerpt: String) -> VaultNote {
+    VaultNote { path: found.path.clone(), modified: DateTime::<Utc>::from(found.modified), excerpt }
+}
+
+impl VaultFolder for VaultDirectory {
+    fn resolve(&self, path: &str) -> Result<PathBuf, VaultError> {
+        let path = path.trim();
+        let expanded = match (path.strip_prefix('~'), &self.home) {
+            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+                home.join(rest.trim_start_matches('/'))
+            }
+            _ => PathBuf::from(path),
+        };
+        if path.is_empty() || !expanded.is_absolute() {
+            return Err(error("The vault must be an absolute path to a folder."));
+        }
+        fs::canonicalize(&expanded)
+            .ok()
+            .filter(|resolved| resolved.is_dir())
+            .ok_or_else(|| error("The folder does not exist."))
+    }
+
+    fn list(&self, vault: &Vault, folder: &str) -> Result<Vec<VaultEntry>, VaultError> {
+        let folder = self.inside(vault, &vault_path(folder).map_err(refused)?)?;
+        if !folder.is_dir() {
+            return Err(error("That is a note, not a folder."));
+        }
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&folder).map_err(io("list the folder"))?.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(kind) = entry.file_type() else { continue };
+            let path = entry.path();
+            if name.starts_with('.') || kind.is_symlink() || self.is_excluded(&path) {
+                continue;
+            }
+            if kind.is_dir() || (kind.is_file() && is_note(&name)) {
+                entries.push(VaultEntry { path: relative(&vault.root, &path), folder: kind.is_dir() });
+            }
+        }
+        entries.sort_by(|a, b| b.folder.cmp(&a.folder).then_with(|| a.path.cmp(&b.path)));
+        entries.truncate(MAX_LISTED);
+        Ok(entries)
+    }
+
+    fn read(&self, vault: &Vault, note: &str) -> Result<VaultText, VaultError> {
+        let parts = vault_path(note).map_err(refused)?;
+        if parts.is_empty() {
+            return Err(refused(VaultPathError::Empty));
+        }
+        let file = self.inside(vault, &parts)?;
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if !file.is_file() || !is_note(&name) {
+            return Err(error("Only Markdown and text notes can be read."));
+        }
+        let (text, truncated) = read_start(&file, MAX_READ_BYTES).map_err(io("read the note"))?;
+        Ok(VaultText { text, truncated })
+    }
+
+    fn search(&self, vault: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
+        let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+        if words.is_empty() {
+            return Err(error("The query is empty."));
+        }
+        let mut by_path = Vec::new();
+        let mut by_text = Vec::new();
+        let mut read = 0;
+        for found in self.newest_first(vault) {
+            if by_path.len() >= limit {
+                break;
+            }
+            let path = found.path.to_lowercase();
+            if words.iter().all(|word| path.contains(word)) {
+                let start = read_start(&found.file, EXCERPT_BYTES).map(|(t, _)| t).unwrap_or_default();
+                by_path.push(note(&found, excerpt(&start)));
+                continue;
+            }
+            if by_text.len() >= limit || found.size > MAX_SEARCHED_NOTE_BYTES || read > MAX_SEARCHED_BYTES {
+                continue;
+            }
+            read += found.size;
+            let Ok(text) = fs::read_to_string(&found.file) else { continue };
+            let haystack = format!("{path}\n{}", text.to_lowercase());
+            if words.iter().all(|word| haystack.contains(word)) {
+                by_text.push(note(&found, around(&text, &words[0])));
+            }
+        }
+        by_path.extend(by_text);
+        by_path.truncate(limit);
+        Ok(by_path)
+    }
+
+    fn recent(&self, vault: &Vault, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
+        Ok(self
+            .newest_first(vault)
+            .iter()
+            .take(limit)
+            .map(|found| {
+                let start = read_start(&found.file, EXCERPT_BYTES).map(|(t, _)| t).unwrap_or_default();
+                note(found, excerpt(&start))
+            })
+            .collect())
+    }
+
+    fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError> {
+        let writable = vault_path(&vault.writable_folder).map_err(refused)?;
+        if writable.is_empty() {
+            return Err(refused(VaultPathError::Empty));
+        }
+        let mut parts = note_to_write(note).map_err(refused)?;
+        let name = parts.pop().expect("a note has a name");
+        let folder = self.make_folders(&vault.root, &writable)?;
+        let folder = self.make_folders(&folder, &parts)?;
+        let file = folder.join(&name);
+        let mut opened = OpenOptions::new().write(true).create_new(true).open(&file).map_err(|e| {
+            if e.kind() == ErrorKind::AlreadyExists {
+                error("A note with that name exists; choose another name.")
+            } else {
+                io("create the note")(e)
+            }
+        })?;
+        if let Err(e) = opened.write_all(content.as_bytes()).and_then(|()| opened.sync_all()) {
+            drop(opened);
+            let _ = fs::remove_file(&file);
+            return Err(io("write the note")(e));
+        }
+        Ok(relative(&vault.root, &file))
+    }
+}

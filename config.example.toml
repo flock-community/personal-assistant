@@ -1,6 +1,6 @@
 # Copy to config.toml (git-ignored) or point PA_CONFIG at a file. Every field is optional; these are the defaults.
 # Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_DB_ENCRYPTION, PA_DB_KEY_FILE, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
-# PA_EMBEDDING_MODEL, NOTEBOOK_PATH, PA_GMAIL_ENABLED.
+# PA_EMBEDDING_MODEL, NOTEBOOK_PATH, PA_GMAIL_ENABLED, PA_WEB_SEARCH_ENABLED, PA_SEARXNG_URL, PA_VAULT_PATH.
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
@@ -65,6 +65,8 @@ part5_floor = 1500
 chunk = 2000
 # The calendar block (ADR 0023), at most 20 events. Part 5 keeps it when no calendar is configured.
 calendar = 400
+# The block of the notes you changed last in your Vault (ADR 0037). Part 5 keeps it while no Vault is in use.
+vault = 250
 # A Connector result is stored with the Session and stays in part 5 (ADR 0021); a longer one is cut to this many tokens.
 connector_result = 1500
 
@@ -103,3 +105,11 @@ enabled = false
 [connectors.web_search]
 enabled = false
 url = "http://127.0.0.1:8888"
+
+# Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
+# reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes
+# only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose in the
+# client's settings takes the place of this one. PA_VAULT_PATH overrides path.
+[vault]
+path = ""
+writable_folder = "Assistant"

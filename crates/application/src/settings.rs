@@ -1,6 +1,7 @@
 use std::sync::{Arc, RwLock};
 
 use pa_domain::context::{Budget, OnboardingLength, Place};
+use pa_domain::vault::VaultChoice;
 
 /// How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), the cosine
 /// distance a vector match may not exceed (ADR 0017), and how many of the user's last turns before the batch form
@@ -39,6 +40,8 @@ pub struct Settings {
     pub calendar_days: u32,
     /// The assistant's name until the user gives another (ADR 0035).
     pub assistant_name: String,
+    /// The Vault the configuration names (ADR 0037); one the user saves in the client takes its place.
+    pub vault: Option<VaultChoice>,
 }
 
 impl Default for Settings {
@@ -60,6 +63,7 @@ impl Default for Settings {
                 chunk: 2_000,
                 connector_result: 1_500,
                 calendar: 400,
+                vault: 250,
             },
             onboarding: OnboardingLength { user_messages: 8, minutes: 15 },
             place: Place::new("Mykonos", "Europe/Athens").expect("a known time zone"),
@@ -67,6 +71,7 @@ impl Default for Settings {
             parts: ContextParts::ALL,
             calendar_days: 7,
             assistant_name: pa_domain::context::DEFAULT_ASSISTANT_NAME.into(),
+            vault: None,
         }
     }
 }

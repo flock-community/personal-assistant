@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery } from "./motion";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
@@ -23,10 +23,12 @@ import {
   type SessionId,
   type SessionSummary,
   type StandingApproval,
+  type VaultView,
 } from "../capture/port";
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
+import type { VaultActions, VaultOutcome } from "./VaultSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
 import { eraseCommand } from "./erase";
@@ -618,6 +620,28 @@ export function App() {
     }
   }
 
+  /** A call of the settings page's Vault section, its failure in words and the Problem's code for the field it names. */
+  const vaultCall = useCallback(async (work: () => Promise<VaultView>): Promise<VaultOutcome> => {
+    try {
+      return { ok: true, value: await work() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: error.message, code: error.code };
+      throw error;
+    }
+  }, []);
+  const vaultActions = useMemo<VaultActions>(
+    () => ({
+      onLoad: () => vaultCall(() => transportRef.current.getVault()),
+      onChoose: (path, writableFolder) => vaultCall(() => transportRef.current.chooseVault(path, writableFolder)),
+      onForget: () => vaultCall(() => transportRef.current.forgetVault()),
+    }),
+    [vaultCall],
+  );
+
   /** A read of the Mail tab. Unreachable marks the backend so for the whole client; the view words the failure. */
   const mailCall = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
     try {
@@ -1033,6 +1057,7 @@ export function App() {
                   onSave={(values) => harnessCall(() => transportRef.current.saveHarness(values))}
                   onReset={() => harnessCall(() => transportRef.current.resetHarness())}
                   onRenameAssistant={renameAssistant}
+                  vault={vaultActions}
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />

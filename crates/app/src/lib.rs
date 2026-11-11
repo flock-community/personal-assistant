@@ -15,6 +15,7 @@ use pa_adapters::outbound::notebook::NotebookDirectory;
 #[cfg(target_os = "macos")]
 use pa_adapters::outbound::persistence::Keychain;
 use pa_adapters::outbound::persistence::{KeyFile, SqliteStore};
+use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
 use pa_application::port::inbound::{Consolidation, Notebook};
 use pa_application::port::outbound::HarnessStore;
@@ -58,13 +59,16 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         let search = WebSearchConnector::new(url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?;
         connectors.push(Arc::new(search));
     }
-    let notebook: Option<Arc<dyn NotebookFolder>> = config.notebook_folder(environment).map(|path| {
+    let notebook_path = config.notebook_folder(environment);
+    let notebook: Option<Arc<dyn NotebookFolder>> = notebook_path.clone().map(|path| {
         let dir = NotebookDirectory::new(path);
         if let Err(e) = dir.prepare() {
             tracing::warn!(error = %e, "could not prepare Notebook folder; will be created on first write");
         }
         Arc::new(dir) as Arc<dyn NotebookFolder>
     });
+    // The Notebook may lie inside the Vault; its pages reach the model through Recall only (ADR 0008).
+    let vault = VaultDirectory::new(notebook_path, environment.var("HOME").map(Into::into));
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),
@@ -78,13 +82,15 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         blocked: Arc::new(store.clone()),
         assistant_name: Arc::new(store.clone()),
         harness: Arc::new(store.clone()),
-        pages: Arc::new(store),
+        pages: Arc::new(store.clone()),
         model: model.clone(),
         streams: streams.clone(),
         clock: Arc::new(SystemClock),
         calendar,
         connectors,
         notebook,
+        vault: Arc::new(vault),
+        vault_settings: Arc::new(store),
     };
     let start = HarnessStart {
         defaults,

@@ -376,3 +376,49 @@ pub trait Mail: Send + Sync {
     /// None when there is no such mail.
     async fn message(&self, id: &str) -> Result<Option<MailMessage>, MailUnavailable>;
 }
+
+/// Where the Vault in use comes from (ADR 0037): chosen in the client, or the configuration, or neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VaultSource {
+    Saved,
+    Configuration,
+    None,
+}
+
+/// The Vault as the settings show it. `path` is the folder as the user or the configuration gave it, None when the
+/// Vault is off. `available` is true when that folder exists now, so the model is offered the Vault's tools.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultView {
+    pub path: Option<String>,
+    pub writable_folder: String,
+    pub source: VaultSource,
+    pub available: bool,
+}
+
+/// Why a Vault was not saved. The text says which rule, for the client to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VaultRefusal {
+    /// The path is not an existing folder.
+    NotAFolder,
+    /// The writable folder is not a folder inside the Vault.
+    WritableFolder(&'static str),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VaultChange {
+    Changed(VaultView),
+    Refused(VaultRefusal),
+}
+
+/// The user's choice of Vault (ADR 0037), for the settings and the setup.
+#[async_trait]
+pub trait VaultSettings: Send + Sync {
+    async fn vault(&self) -> Result<VaultView, StoreError>;
+
+    /// Saves the Vault at `path`, with the folder inside it the assistant writes in (`Assistant` when None). A blank
+    /// path saves the Vault as off, also when the configuration names one.
+    async fn choose(&self, path: &str, writable_folder: Option<&str>) -> Result<VaultChange, StoreError>;
+
+    /// Forgets the saved choice, so the configuration's Vault is used again.
+    async fn forget(&self) -> Result<VaultView, StoreError>;
+}

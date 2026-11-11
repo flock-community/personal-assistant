@@ -6,7 +6,7 @@ mod dto;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
-    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure,
+    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, VaultChange, VaultRefusal,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
@@ -25,7 +25,7 @@ use topcoat::router::{Body, RouterBuilder, StatusCode, path_param, route};
 use super::Inbound;
 use dto::{
     ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto, OpenSessionRequest,
-    RetryReplyDto, SendMessagesDto,
+    RetryReplyDto, SendMessagesDto, VaultChoiceDto,
 };
 
 mod params {
@@ -62,6 +62,9 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(mail_labels)
         .route(list_mail)
         .route(get_mail)
+        .route(get_vault)
+        .route(choose_vault)
+        .route(forget_vault)
         .route(answer_approval)
         .route(pending_approvals)
         .route(standing_approvals)
@@ -446,6 +449,34 @@ async fn get_mail(cx: &Cx) -> Result<JsonResponse> {
         Ok(None) => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
         Err(_) => mail_unavailable(),
     })
+}
+
+/// The user's Vault (ADR 0037): the folder in use, where it comes from, and whether it exists now.
+#[route(GET "/vault")]
+async fn get_vault(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::vault(&inbound(cx).vault.vault().await?)))
+}
+
+/// Saves the Vault the user chose; it takes the place of the configured one. A blank path turns the Vault off.
+#[route(PUT "/vault")]
+async fn choose_vault(cx: &Cx, JsonBody(body): JsonBody<VaultChoiceDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).vault.choose(&body.path, body.writable_folder.as_deref()).await? {
+        VaultChange::Changed(view) => ok(dto::vault(&view)),
+        VaultChange::Refused(VaultRefusal::NotAFolder) => problem(
+            StatusCode::BAD_REQUEST,
+            "vault-not-a-folder",
+            Some("The path is not an existing folder on this machine".into()),
+        ),
+        VaultChange::Refused(VaultRefusal::WritableFolder(rule)) => {
+            problem(StatusCode::BAD_REQUEST, "vault-writable-folder", Some(rule.into()))
+        }
+    })
+}
+
+/// Forgets the saved Vault, so the configured one is used again.
+#[route(DELETE "/vault")]
+async fn forget_vault(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::vault(&inbound(cx).vault.forget().await?)))
 }
 
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.

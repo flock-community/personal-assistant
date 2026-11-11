@@ -9,6 +9,7 @@ use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
 use pa_application::settings::{ContextParts, RecallSettings, Settings};
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
+use pa_domain::vault::{DEFAULT_WRITABLE_FOLDER, VaultChoice};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -24,6 +25,22 @@ pub struct Config {
     pub notebook: NotebookConfig,
     pub calendar: CalendarConfig,
     pub connectors: ConnectorsConfig,
+    pub vault: VaultConfig,
+}
+
+/// The user's Vault (ADR 0037): their own folder of notes, off while `path` is blank. A Vault the user saves in the
+/// client takes the place of this one. `writable_folder` is the folder inside it the assistant writes in.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct VaultConfig {
+    pub path: String,
+    pub writable_folder: String,
+}
+
+impl Default for VaultConfig {
+    fn default() -> Self {
+        Self { path: String::new(), writable_folder: DEFAULT_WRITABLE_FOLDER.into() }
+    }
 }
 
 /// The folder the model keeps the Notebook's pages in (ADR 0025). On macOS and Linux the default is
@@ -193,6 +210,8 @@ pub struct ContextConfig {
     pub chunk: usize,
     /// The cap of the calendar block (ADR 0023); part 5 keeps it when no calendar is configured.
     pub calendar: usize,
+    /// The cap of the block of recently changed notes (ADR 0037); part 5 keeps it while no Vault is in use.
+    pub vault: usize,
     /// A Connector result stored with the Session is cut to this many tokens (ADR 0021).
     pub connector_result: usize,
     pub recall: RecallConfig,
@@ -279,6 +298,7 @@ impl Default for ContextConfig {
             part5_floor: b.part5_floor,
             chunk: b.chunk,
             calendar: b.calendar,
+            vault: b.vault,
             connector_result: b.connector_result,
             recall: RecallConfig::default(),
             parts: PartsConfig::default(),
@@ -387,6 +407,9 @@ impl Config {
         if let Some(url) = environment.var("PA_SEARXNG_URL") {
             self.connectors.web_search.url = url;
         }
+        if let Some(path) = environment.var("PA_VAULT_PATH") {
+            self.vault.path = path;
+        }
         self.calendar.ics_url = environment.var("CALENDAR_ICS_URL").unwrap_or_default();
         Ok(())
     }
@@ -477,6 +500,7 @@ impl Config {
             chunk: c.chunk,
             connector_result: c.connector_result,
             calendar: c.calendar,
+            vault: c.vault,
         }
         .checked()?;
         Ok(Settings {
@@ -501,7 +525,14 @@ impl Config {
             calendar_days: self.calendar.days,
             assistant_name: assistant_name(&self.assistant.name)
                 .context("assistant.name must be 1 to 40 characters on one line")?,
+            vault: self.vault_choice(),
         })
+    }
+
+    /// The configured Vault, or None when `vault.path` is blank.
+    pub fn vault_choice(&self) -> Option<VaultChoice> {
+        let choice = VaultChoice::new(&self.vault.path, Some(&self.vault.writable_folder));
+        (!choice.is_off()).then_some(choice)
     }
 }
 
@@ -526,8 +557,8 @@ impl Config {
         let c = &mut config.context;
         (c.window, c.reply, c.framing, c.preferences, c.backstory, c.thread, c.recalled, c.session_state) =
             (b.window, b.reply, b.framing, b.preferences, b.backstory, b.thread, b.recalled, b.session_state);
-        (c.min_turns, c.drop_block, c.part5_floor, c.chunk, c.calendar, c.connector_result) =
-            (b.min_turns, b.drop_block, b.part5_floor, b.chunk, b.calendar, b.connector_result);
+        (c.min_turns, c.drop_block, c.part5_floor, c.chunk, c.calendar, c.vault, c.connector_result) =
+            (b.min_turns, b.drop_block, b.part5_floor, b.chunk, b.calendar, b.vault, b.connector_result);
         c.recall = RecallConfig {
             limit: s.recall.limit,
             min_score: s.recall.min_score,

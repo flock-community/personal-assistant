@@ -15,11 +15,12 @@ use pa_domain::model::{
     Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
 };
 use pa_domain::recall::{fuse, recall_queries};
+use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
 use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
-use super::{AssistantService, ConsolidationService, MemoryWatch, Ports, kind};
+use super::{AssistantService, ConsolidationService, MemoryWatch, Ports, VaultService, kind};
 use crate::port::outbound::{
     ModelError, ModelTurn, PendingExtraction, ReplyFailure, ReplyStats, StoreError, StreamedReply,
     in_transaction,
@@ -53,6 +54,7 @@ struct Core {
     outbound: Arc<OutboundPort>,
     memory: Arc<MemoryWatch>,
     assistant: Arc<AssistantService>,
+    vault: Arc<VaultService>,
     facts_changed: OnceLock<Hook>,
 }
 
@@ -77,6 +79,7 @@ enum Failure {
 }
 
 impl ReplyService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         ports: Ports,
         settings: LiveSettings,
@@ -85,6 +88,7 @@ impl ReplyService {
         outbound: Arc<OutboundPort>,
         memory: Arc<MemoryWatch>,
         assistant: Arc<AssistantService>,
+        vault: Arc<VaultService>,
     ) -> Self {
         Self {
             core: Arc::new(Core {
@@ -95,6 +99,7 @@ impl ReplyService {
                 outbound,
                 memory,
                 assistant,
+                vault,
                 facts_changed: OnceLock::new(),
             }),
             queues: Mutex::new(HashMap::new()),
@@ -197,6 +202,10 @@ impl Core {
         // An unconfigured calendar leaves its cap to part 5.
         if !self.ports.calendar.enabled() {
             budget.calendar = 0;
+        }
+        // The Vault can be chosen while the backend runs, so its cap is left to part 5 whenever none is in use.
+        if self.vault.in_use().is_none() {
+            budget.vault = 0;
         }
         budget
     }
@@ -315,6 +324,7 @@ impl Core {
         };
         let now = ports.clock.now();
         let calendar = self.calendar_block(now).await;
+        let vault = self.vault_block();
         let context = self.assemble(
             &session,
             &history,
@@ -325,6 +335,7 @@ impl Core {
             &recalled,
             now,
             calendar.as_deref(),
+            vault.as_deref(),
         )?;
         tracing::debug!(
             session = %session_id,
@@ -474,6 +485,9 @@ impl Core {
                             Assessment::Covered { call, standing, choice } => {
                                 self.outbound.send_covered(&in_turn, &call, standing, choice).await?
                             }
+                            Assessment::WithinCustody(call) => {
+                                self.outbound.read_within_custody(turn.session_id, &call).await
+                            }
                             Assessment::Refused => ToolExchange::told(call, NOT_ON_OFFER),
                         }
                     };
@@ -508,6 +522,13 @@ impl Core {
             self.budget().calendar,
             self.tokens.as_ref(),
         ))
+    }
+
+    /// The notes the user changed most recently, after the calendar block (ADR 0037), or None when no Vault is in
+    /// use or it holds no notes.
+    fn vault_block(&self) -> Option<String> {
+        let notes = self.vault.recent(RECENT_IN_CONTEXT)?;
+        vault_block(&notes, self.settings().place.zone, self.budget().vault, self.tokens.as_ref())
     }
 
     /// Runs the Extraction of a stored reply on the conversation the reply had. Context Assembly is pure (ADR 0012),
@@ -561,6 +582,7 @@ impl Core {
             &recalled,
             reply.authored_at,
             None,
+            None,
         )?;
         self.extract(
             &as_of_reply,
@@ -608,6 +630,7 @@ impl Core {
         recalled: &[Fact],
         now: chrono::DateTime<chrono::Utc>,
         calendar: Option<&str>,
+        vault: Option<&str>,
     ) -> Result<Context, Failure> {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
         let framing = system_framing(
@@ -633,6 +656,7 @@ impl Core {
             current: batch,
             time: Some(&time),
             calendar,
+            vault,
             read_back,
         };
         let assembler = self.assembler();

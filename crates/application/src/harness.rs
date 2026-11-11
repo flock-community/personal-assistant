@@ -64,7 +64,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 30] = [
+pub const SPECS: [Spec; 31] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -83,6 +83,7 @@ pub const SPECS: [Spec; 30] = [
     tokens("context.part5_floor", 0.0),
     tokens("context.chunk", 1.0),
     tokens("context.calendar", 0.0),
+    tokens("context.vault", 0.0),
     tokens("context.connector_result", 1.0),
     spec("context.recall.limit", Kind::Count, 1.0, 1_000.0, Applies::Live),
     spec("context.recall.min_score", Kind::Number, 0.0, 1_000.0, Applies::Live),
@@ -160,6 +161,7 @@ impl Harness {
             "context.part5_floor" => Slot::Size(&mut b.part5_floor),
             "context.chunk" => Slot::Size(&mut b.chunk),
             "context.calendar" => Slot::Size(&mut b.calendar),
+            "context.vault" => Slot::Size(&mut b.vault),
             "context.connector_result" => Slot::Size(&mut b.connector_result),
             "context.recall.limit" => Slot::Size(&mut s.recall.limit),
             "context.recall.min_score" => Slot::Number(&mut s.recall.min_score),
@@ -243,6 +245,7 @@ impl Harness {
             ("context.part5_floor", b.part5_floor),
             ("context.chunk", b.chunk),
             ("context.calendar", b.calendar),
+            ("context.vault", b.vault),
             ("context.connector_result", b.connector_result),
         ];
         if let Some((key, _)) = parts.iter().find(|(_, tokens)| *tokens > b.window) {

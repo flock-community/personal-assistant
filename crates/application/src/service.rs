@@ -13,6 +13,7 @@ pub mod outbound;
 mod relations;
 mod reply;
 mod sessions;
+mod vault;
 
 pub use approvals::ApprovalService;
 pub use assistant::AssistantService;
@@ -29,6 +30,7 @@ pub use outbound::OutboundPort;
 pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use sessions::SessionService;
+pub use vault::{VaultService, VaultTools};
 
 use std::sync::Arc;
 
@@ -38,7 +40,8 @@ use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore,
     FactStore, HarnessStore, ModelGateway, NotebookFolder, PageSources, RelationStore, ReplyStreams,
-    SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions,
+    SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions, VaultFolder,
+    VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -66,6 +69,9 @@ pub struct Ports {
     pub connectors: Vec<Arc<dyn Connector>>,
     /// None turns the Notebook off.
     pub notebook: Option<Arc<dyn NotebookFolder>>,
+    /// The user's Vault on this machine (ADR 0037).
+    pub vault: Arc<dyn VaultFolder>,
+    pub vault_settings: Arc<dyn VaultSettingStore>,
 }
 
 /// A failure as a log line may show it. The ports' errors carry an operation, a status or a cause by contract, never
@@ -93,6 +99,7 @@ pub struct Services {
     pub calendar: Arc<CalendarService>,
     pub mail: Arc<MailService>,
     pub harness: Arc<HarnessService>,
+    pub vault: Arc<VaultService>,
 }
 
 impl Services {
@@ -114,8 +121,15 @@ impl Services {
         let harness = Arc::new(HarnessService::new(start, settings.clone(), ports.harness.clone()));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
         let ports = Ports { model: memory.clone(), ..ports };
+        let vault = Arc::new(VaultService::new(
+            ports.vault.clone(),
+            ports.vault_settings.clone(),
+            settings.get().vault,
+        ));
+        let mut connectors = ports.connectors.clone();
+        connectors.push(Arc::new(VaultTools::new(vault.clone())));
         let outbound = Arc::new(OutboundPort::new(
-            &ports.connectors,
+            &connectors,
             ports.approvals.clone(),
             ports.disclosures.clone(),
             ports.blocked.clone(),
@@ -137,6 +151,7 @@ impl Services {
             outbound,
             memory.clone(),
             assistant.clone(),
+            vault.clone(),
         ));
         let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
@@ -173,6 +188,7 @@ impl Services {
             mail,
             harness,
             assistant,
+            vault,
             backfill: EmbeddingBackfill::new(ports),
             backlog,
             memory,

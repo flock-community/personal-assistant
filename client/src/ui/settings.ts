@@ -81,6 +81,7 @@ export const SECTIONS: Section[] = [
       tokens("context.part5_floor", "Part 5 floor"),
       tokens("context.chunk", "Chunk", "Long input is split into chunks of this size.", 1),
       tokens("context.calendar", "Calendar block"),
+      tokens("context.vault", "Vault block", "The notes you changed last. Part 5 keeps it while no Vault is in use."),
       tokens("context.connector_result", "Connector result", "A longer Connector result is cut to this.", 1),
     ],
   },
