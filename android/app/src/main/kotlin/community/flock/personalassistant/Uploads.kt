@@ -11,6 +11,8 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -39,54 +41,81 @@ object Uploads {
     const val WHILE_WAITING = "send-waiting-voice-notes"
     private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
+    /** One drain on a thread of the app at a time; a voice note saved meanwhile is picked up by that drain. */
+    private val sending = AtomicBoolean(false)
+
+    /** Orders "nothing waits, so stop the periodic work" against "a voice note was saved, so start it". */
+    private val waitingLock = Any()
+
     fun schedule(context: Context) {
-        val work = WorkManager.getInstance(context)
-        if (context.voiceNoteQueue().waiting().isEmpty()) {
-            work.cancelUniqueWork(WHILE_WAITING)
-            return
+        val app = context.applicationContext
+        val work = WorkManager.getInstance(app)
+        synchronized(waitingLock) {
+            if (app.voiceNoteQueue().waiting().isEmpty()) {
+                work.cancelUniqueWork(WHILE_WAITING)
+                return
+            }
+            work.enqueueUniquePeriodicWork(
+                WHILE_WAITING,
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequest.Builder(SendVoiceNotes::class.java, 15, TimeUnit.MINUTES)
+                    .setConstraints(online)
+                    .build(),
+            )
         }
         // The system runs scheduled work only on a network it has validated, and when it sees fit.
-        val app = context.applicationContext
-        thread(name = "send-voice-notes") {
-            if (drain(app)) work.cancelUniqueWork(WHILE_WAITING)
+        if (sending.compareAndSet(false, true)) {
+            thread(name = "send-voice-notes") {
+                try {
+                    drain(app)
+                } finally {
+                    sending.set(false)
+                }
+            }
         }
+        // KEEP: a drain that is already queued or running sends this voice note too.
         work.enqueueUniqueWork(
             NOW,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            ExistingWorkPolicy.KEEP,
             OneTimeWorkRequest.Builder(SendVoiceNotes::class.java).setConstraints(online).build(),
-        )
-        work.enqueueUniquePeriodicWork(
-            WHILE_WAITING,
-            ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequest.Builder(SendVoiceNotes::class.java, 15, TimeUnit.MINUTES)
-                .setConstraints(online)
-                .build(),
         )
     }
 
-    /** Sends what waits, oldest first, and stops at the first voice note the backend cannot take now. */
+    /** Sends what waits, and stops the periodic work once nothing does. */
     @Synchronized
-    fun drain(context: Context): Boolean {
+    fun drain(context: Context) {
+        val address = Settings.address(context) ?: return
         val queue = context.voiceNoteQueue()
-        val address = Settings.address(context) ?: return false
-        val uploader = Uploader(address)
-        for (note in queue.waiting()) {
-            when (uploader.send(note)) {
-                Sent.ACKNOWLEDGED -> queue.delete(note)
-                Sent.REFUSED -> queue.refuse(note)
-                Sent.LATER -> return false
-            }
-            Recording.queueChanged()
+        sendWaiting(queue, Uploader(address)::send, Recording::queueChanged)
+        synchronized(waitingLock) {
+            if (queue.waiting().isEmpty()) WorkManager.getInstance(context).cancelUniqueWork(WHILE_WAITING)
         }
-        return true
     }
+}
+
+/**
+ * Sends each voice note that waits, oldest first, also those saved while it runs. A voice note the backend cannot
+ * take now is passed over, so it does not hold back the ones after it; when the backend does not answer, the rest
+ * waits too. Returns whether nothing waits any more.
+ */
+fun sendWaiting(queue: VoiceNoteQueue, send: (VoiceNote) -> Sent, changed: () -> Unit = {}): Boolean {
+    val later = mutableSetOf<UUID>()
+    while (true) {
+        val note = queue.waiting().firstOrNull { it.id !in later } ?: break
+        when (send(note)) {
+            Sent.ACKNOWLEDGED -> queue.delete(note)
+            Sent.REFUSED -> queue.refuse(note)
+            Sent.LATER -> later += note.id
+            Sent.UNREACHABLE -> return false
+        }
+        changed()
+    }
+    return queue.waiting().isEmpty()
 }
 
 class SendVoiceNotes(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
     override fun doWork(): Result {
-        if (Uploads.drain(applicationContext)) {
-            WorkManager.getInstance(applicationContext).cancelUniqueWork(Uploads.WHILE_WAITING)
-        }
+        Uploads.drain(applicationContext)
         // Never Result.retry(): the periodic work is the retry, at a period that does not grow.
         return Result.success()
     }

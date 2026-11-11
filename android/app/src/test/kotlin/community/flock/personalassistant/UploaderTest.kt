@@ -63,14 +63,22 @@ class UploaderTest {
     }
 
     @Test
-    fun `a backend that cannot transcribe now or is not there gets the voice note later`() {
-        for (code in listOf(503, 502, 500, 404, 302)) {
+    fun `a backend that cannot take the voice note now gets it later`() {
+        for (code in listOf(503, 502, 500)) {
             status = code
             assertEquals(Sent.LATER, Uploader(address).send(note()))
         }
+    }
+
+    @Test
+    fun `a backend that is not there is unreachable`() {
+        for (code in listOf(404, 302)) {
+            status = code
+            assertEquals(Sent.UNREACHABLE, Uploader(address).send(note()))
+        }
         server.stop(0)
-        assertEquals(Sent.LATER, Uploader(address).send(note()))
-        assertEquals(Sent.LATER, Uploader("https://laptop.invalid").send(note()))
+        assertEquals(Sent.UNREACHABLE, Uploader(address).send(note()))
+        assertEquals(Sent.UNREACHABLE, Uploader("https://laptop.invalid").send(note()))
     }
 
     @Test

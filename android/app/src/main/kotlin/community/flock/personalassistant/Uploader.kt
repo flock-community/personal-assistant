@@ -9,8 +9,11 @@ enum class Sent {
     /** The backend stored the transcript, or heard nothing to store. The voice note can go. */
     ACKNOWLEDGED,
 
-    /** The backend or its transcription was not reachable. Send it again later. */
+    /** The backend answered but could not take this voice note now. Send it again later; the next may go now. */
     LATER,
+
+    /** The backend did not answer. Send it again later, and the others with it. */
+    UNREACHABLE,
 
     /** The backend could not read this voice note. Sending it again gives the same answer. */
     REFUSED,
@@ -25,7 +28,7 @@ class Uploader(private val address: String) {
         val connection = try {
             URI("$address/voice-notes").toURL().openConnection() as HttpURLConnection
         } catch (_: Exception) {
-            return Sent.LATER
+            return Sent.UNREACHABLE
         }
         return try {
             connection.requestMethod = "POST"
@@ -44,10 +47,12 @@ class Uploader(private val address: String) {
             when (connection.responseCode) {
                 200 -> Sent.ACKNOWLEDGED
                 400, 413, 422 -> Sent.REFUSED
-                else -> Sent.LATER
+                in 500..599 -> Sent.LATER
+                // A redirect or a 404 comes from something in front of the backend, or from no backend at all.
+                else -> Sent.UNREACHABLE
             }
         } catch (_: IOException) {
-            Sent.LATER
+            Sent.UNREACHABLE
         } finally {
             connection.disconnect()
         }
