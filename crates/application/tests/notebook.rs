@@ -235,3 +235,61 @@ async fn without_a_folder_the_notebook_is_off_and_the_page_says_how_to_turn_it_o
     assert!(app.notebook.read().await.unwrap().contains("Set `notebook.path`"));
     assert!(app.page_inputs().is_empty());
 }
+
+#[tokio::test]
+async fn a_fact_erased_while_its_page_is_being_written_stays_off_the_page_and_is_not_read_back_as_an_edit() {
+    let app = app();
+    let work = app.thread("Work");
+    let session = app.session_on(&work);
+    let erased = app.fact("My manager is Pieter.", Some(&work), &session, Provenance::Asserted);
+    app.notebook.update().await;
+    app.fact("I work at Acme.", Some(&work), &session, Provenance::Asserted);
+
+    let hold = app.fakes.model.hold_next_page();
+    let notebook = app.notebook.clone();
+    let writing = tokio::spawn(async move { notebook.update().await });
+    hold.started.notified().await;
+    let erase = app.erase.clone();
+    let erasing = tokio::spawn(async move { erase.erase(erased.id).await.unwrap() });
+    while FactStore::find_by_id(app.fakes.store.as_ref(), erased.id).unwrap().is_some() {
+        tokio::task::yield_now().await;
+    }
+    hold.released.notify_one();
+    writing.await.unwrap();
+    erasing.await.unwrap();
+
+    assert!(!app.file("Threads/Work.md").contains("Pieter"));
+    assert!(app.file("Threads/Work.md").contains("I work at Acme."));
+    for session in SessionRepository::all(app.fakes.store.as_ref()).unwrap() {
+        for message in &session.messages {
+            assert!(!message.text().contains("Pieter"), "read back as a Message: {}", message.text());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_fact_corrected_while_its_page_is_being_written_is_written_again_from_its_sources_alone() {
+    let app = app();
+    let work = app.thread("Work");
+    let session = app.session_on(&work);
+    app.fact("I work at Rabobenk.", Some(&work), &session, Provenance::Asserted);
+    app.notebook.update().await;
+    app.fact("I like the commute.", Some(&work), &session, Provenance::Asserted);
+
+    let hold = app.fakes.model.hold_next_page();
+    let notebook = app.notebook.clone();
+    let writing = tokio::spawn(async move { notebook.update().await });
+    hold.started.notified().await;
+    app.fakes.model.extraction(Ok(ExtractionReply {
+        corrects: vec![Correction { fact: 0, statement: "I work at Rabobank.".into() }],
+        ..ExtractionReply::default()
+    }));
+    app.send(Some(&session.id), "Rabobenk should be Rabobank").await;
+    hold.released.notify_one();
+    writing.await.unwrap();
+    app.notebook.update().await;
+
+    assert!(app.file("Threads/Work.md").contains("I work at Rabobank."));
+    assert!(!app.file("Threads/Work.md").contains("Rabobenk"));
+    assert!(!app.page_inputs().last().unwrap().contains("<page>"));
+}
