@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { apiPrefixes } from "./dev/api-prefixes.ts";
 import { fakeBackend } from "./dev/fake-backend.ts";
 
 // Throwaway: the dev server and `vite preview` both proxy to the backend, so the phone only ever reaches this port.
@@ -13,7 +14,7 @@ const backend = process.env.BACKEND_URL ?? "http://127.0.0.1:8090";
 // ws: the reply stream is a WebSocket at /sessions/{id}/stream (docs/spec/streaming.md).
 const proxy = fake
   ? undefined
-  : { "/messages": backend, "/voice-notes": backend, "/sessions": { target: backend, ws: true }, "/audit": backend, "/notebook": backend, "/approvals": backend, "/disclosures": backend, "/facts": backend, "/models": backend, "/calendar": backend };
+  : Object.fromEntries(apiPrefixes.map((prefix) => [prefix, prefix === "/sessions" ? { target: backend, ws: true } : backend]));
 // .ts.net: `tailscale serve` fronts the server with HTTPS under the tailnet's MagicDNS name.
 const allowedHosts = [".ts.net"];
 

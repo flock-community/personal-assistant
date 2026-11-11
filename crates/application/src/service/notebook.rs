@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 
 use super::{Ports, ReplyService};
 use crate::port::inbound::Notebook;
-use crate::port::outbound::{NotebookFolder, PendingEdit, StoreError, WrittenPage};
+use crate::port::outbound::{NotebookFolder, PendingEdit, StoreError, WrittenPage, in_transaction};
 
 const OFF: &str = "# Notebook\n\nThe Notebook is off. Set `notebook.path` to a folder, such as an Obsidian vault, and the assistant keeps it there.\n";
 const EMPTY: &str = "# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n";
@@ -258,6 +258,40 @@ impl<'a> Update<'a> {
                 }
             };
         let content = page_file(page, &body, self.now);
+        // The store is held from the check to the save, so an Erase or a Correct lands before or after both.
+        let inner = self.inner;
+        in_transaction(inner.ports.transactions.as_ref(), || {
+            if !self.current(page, last.as_ref())? {
+                self.count("stale");
+                return Ok(());
+            }
+            self.put(page, last, content, hash)
+        })
+    }
+
+    /// An Erase or a Correct that lands while the model writes a page releases it or changes a source. That version
+    /// is dropped and the page stays due, so the update that follows writes it from the sources as they are now.
+    fn current(&self, page: &NotebookPage, last: Option<&WrittenPage>) -> Result<bool, StoreError> {
+        let ports = &self.inner.ports;
+        if ports.pages.all()?.iter().find(|p| p.path == page.path) != last {
+            return Ok(false);
+        }
+        for source in &page.sources {
+            match ports.facts.find_by_id(source.id)? {
+                Some(fact) if fact.statement == source.statement && fact.valid_to == source.valid_to => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
+    fn put(
+        &mut self,
+        page: &NotebookPage,
+        last: Option<WrittenPage>,
+        content: String,
+        hash: String,
+    ) -> Result<(), StoreError> {
         let expected = match &last {
             Some(last) if !self.missing.contains(&page.path) => Some(last.content.as_str()),
             _ => None,

@@ -1080,6 +1080,14 @@ pub struct TurnRequest {
     pub exchanges: Vec<ToolExchange>,
 }
 
+/// A page the scripted model is writing: `started` fires when the model call begins, and the call returns once
+/// `released` is notified.
+#[derive(Clone, Default)]
+pub struct PageHold {
+    pub started: Arc<tokio::sync::Notify>,
+    pub released: Arc<tokio::sync::Notify>,
+}
+
 #[derive(Default)]
 pub struct ScriptedModel {
     replies: Mutex<VecDeque<Result<Answer, ModelError>>>,
@@ -1096,6 +1104,7 @@ pub struct ScriptedModel {
     pub extraction_prompts: Mutex<Vec<ExtractionPrompt>>,
     pub summary_prompts: Mutex<Vec<ThreadSummaryPrompt>>,
     summary_time: Mutex<std::time::Duration>,
+    page_hold: Mutex<Option<PageHold>>,
     summaries_in_flight: std::sync::atomic::AtomicUsize,
     /// The most summaries the model was writing at once.
     pub most_summaries_in_flight: std::sync::atomic::AtomicUsize,
@@ -1119,6 +1128,14 @@ impl ScriptedModel {
     /// what the model was given.
     pub fn page(&self, page: Result<&str, ModelError>) {
         self.pages.lock().unwrap().push_back(page.map(str::to_string));
+    }
+
+    /// The next page waits inside the model call until the hold is released, so a test can change the store while
+    /// the page is being written.
+    pub fn hold_next_page(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.page_hold.lock().unwrap() = Some(hold.clone());
+        hold
     }
 
     /// The models the server serves; `switchable` is false for a server that serves only the model it started with.
@@ -1233,6 +1250,11 @@ impl ModelGateway for ScriptedModel {
 
     async fn write_page(&self, prompt: &PagePrompt) -> Result<String, ModelError> {
         self.page_prompts.lock().unwrap().push(prompt.clone());
+        let hold = self.page_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.started.notify_one();
+            hold.released.notified().await;
+        }
         self.pages.lock().unwrap().pop_front().unwrap_or_else(|| Ok(prompt.input.clone()))
     }
 
