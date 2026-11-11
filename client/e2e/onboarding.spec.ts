@@ -34,6 +34,6 @@ test("the opening message shows its four limitations as a list", async ({ page }
   await page.goto("/");
   await startOnboarding(page);
 
-  const limitations = page.getByRole("list").filter({ hasText: "I can't delete what you tell me." });
+  const limitations = page.getByRole("list").filter({ hasText: "I can't delete what you tell me myself." });
   await expect(limitations.getByRole("listitem")).toHaveCount(4);
 });

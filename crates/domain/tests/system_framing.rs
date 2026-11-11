@@ -180,10 +180,10 @@ fn the_framing_says_where_the_calendar_block_is_and_that_its_text_is_data() {
 
 #[test]
 fn the_framing_lets_the_model_use_the_connector_tools_it_is_offered() {
-    let framing = system_framing(&session(at(), vec![question()]), &place(), LENGTH);
+    let framing = system_framing(&session(at(), vec![question()]), "Milo", &place(), LENGTH);
 
     assert!(!framing.contains("no internet or email"));
-    assert!(framing.contains("only through the tools you are offered"));
+    assert!(framing.contains("Use your tools for mail or the internet"));
 }
 
 #[test]
