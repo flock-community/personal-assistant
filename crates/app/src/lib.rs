@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
-use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector};
+use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector, WebSearchConnector};
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
 use pa_adapters::outbound::notebook::NotebookDirectory;
 #[cfg(target_os = "macos")]
@@ -46,6 +46,10 @@ pub fn compose(config: &Config, environment: &dyn Environment) -> anyhow::Result
         let command = config.connectors.gmail.program().canonicalize()?.to_string_lossy().to_string();
         let process = ConnectorProcess::new(vec![command], variables, std::time::Duration::from_secs(30));
         connectors.push(Arc::new(GmailConnector::new(process)));
+    }
+    if let Some(url) = config.web_search_url() {
+        let search = WebSearchConnector::new(url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?;
+        connectors.push(Arc::new(search));
     }
     let notebook: Option<Arc<dyn NotebookFolder>> = config.notebook_folder(environment).map(|path| {
         let dir = NotebookDirectory::new(path);

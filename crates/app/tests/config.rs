@@ -191,3 +191,13 @@ fn the_database_is_plain_by_default_and_the_environment_turns_encryption_on() {
     assert!(Config::parse("[database]\nencryption = \"aes\"\n").is_err());
     assert!(Config::default().key_file(&none()).is_err());
 }
+
+#[test]
+fn web_search_is_off_by_default_and_once_on_reads_its_searxng_address_from_the_environment() {
+    assert_eq!(Config::default().web_search_url(), None);
+    let on = Vars(HashMap::from([("PA_WEB_SEARCH_ENABLED", "true")]));
+    assert_eq!(Config::load(&on).unwrap().web_search_url(), Some("http://127.0.0.1:8888"));
+    let moved =
+        Vars(HashMap::from([("PA_WEB_SEARCH_ENABLED", "true"), ("PA_SEARXNG_URL", "http://127.0.0.1:9999")]));
+    assert_eq!(Config::load(&moved).unwrap().web_search_url(), Some("http://127.0.0.1:9999"));
+}

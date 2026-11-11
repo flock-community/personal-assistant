@@ -91,3 +91,9 @@ days = 7
 [connectors.gmail]
 enabled = false
 # command = "/path/to/connector-gmail"
+
+# The web search Connector (ADR 0034), off by default: a SearXNG instance at url, with json in its search.formats. Each
+# search asks for an Approval that shows the query, and offers "once" only. PA_SEARXNG_URL overrides url.
+[connectors.web_search]
+enabled = false
+url = "http://127.0.0.1:8888"
