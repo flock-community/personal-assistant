@@ -1,0 +1,15 @@
+// The first path segment of every endpoint in contract/session.ws. The dev server and `vite preview` proxy these to
+// the backend; api-prefixes.test.ts fails when the contract gains one that is missing here.
+export const apiPrefixes = [
+  "/approvals",
+  "/audit",
+  "/blocked-calls",
+  "/calendar",
+  "/disclosures",
+  "/facts",
+  "/messages",
+  "/models",
+  "/notebook",
+  "/relations",
+  "/sessions",
+] as const;
