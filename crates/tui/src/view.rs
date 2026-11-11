@@ -530,6 +530,7 @@ mod tests {
         assert!(list.contains("MAIL · INBOX") && list.contains("200 most recent"), "{list}");
         assert!(list.contains("  1  Anna de Vries") && list.contains("Viewing on Thursday"), "{list}");
 
+        app.mail.as_mut().unwrap().waiting = true;
         app.handle(Event::MailRead(Ok(MailMessage {
             id: "m1".into(),
             from: "Anna <anna@example.com>".into(),

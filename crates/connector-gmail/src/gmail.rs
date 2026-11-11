@@ -21,7 +21,7 @@ pub const MAX_LABEL_NAMES: usize = 5;
 pub const ALLOWED_SYSTEM_LABELS: [&str; 3] = ["STARRED", "IMPORTANT", "UNREAD"];
 
 static PAGE_TOKEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new("^[A-Za-z0-9_-]{1,256}$").expect("a valid pattern"));
+    LazyLock::new(|| Regex::new(r"^[\x21-\x7E]{1,1024}$").expect("a valid pattern"));
 
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_-]{1,64}$").expect("a valid pattern"));
 
@@ -95,7 +95,12 @@ impl GmailApi {
         let query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
         let token = match page_token.filter(|token| !token.is_empty()) {
             None => String::new(),
-            Some(token) if PAGE_TOKEN.is_match(token) => format!("&pageToken={token}"),
+            Some(token) if PAGE_TOKEN.is_match(token) => {
+                format!(
+                    "&pageToken={}",
+                    url::form_urlencoded::byte_serialize(token.as_bytes()).collect::<String>()
+                )
+            }
             Some(_) => return Err(invalid("page_token is not a Gmail page token")),
         };
         let listing = self

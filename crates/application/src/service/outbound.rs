@@ -222,6 +222,9 @@ impl OutboundPort {
     ) -> Result<ToolExchange, StoreError> {
         let connector = target.connector.name();
         let tool = &target.tool.name;
+        if asks_for_a_page(&call.arguments) {
+            return Ok(ToolExchange::told(call.clone(), "The call failed, so there is no result."));
+        }
         self.disclosures.save(&Disclosure {
             id: DisclosureId::mint(),
             session_id: session_id.clone(),
@@ -258,6 +261,12 @@ impl OutboundPort {
     }
 }
 
+/// `page_token` is how the Mail tab reads on for the user (ADR 0034). No tool schema offers it to the model, and a
+/// model that writes it anyway, for example on the word of a mail, gets no call.
+fn asks_for_a_page(arguments: &str) -> bool {
+    serde_json::from_str::<Value>(arguments).is_ok_and(|v| v.get("page_token").is_some())
+}
+
 /// The JSON object with its keys in order at every level, so the same arguments always have the same hash. None
 /// when the arguments are not an object.
 pub fn canonical_json(arguments: &str) -> Option<String> {
@@ -289,6 +298,13 @@ pub fn hash(canonical_arguments: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_token_in_a_model_call_is_refused() {
+        assert!(asks_for_a_page(r#"{"query":"a","page_token":"x"}"#));
+        assert!(!asks_for_a_page(r#"{"query":"a"}"#));
+        assert!(!asks_for_a_page("not json"));
+    }
 
     #[test]
     fn canonical_json_sorts_keys_at_every_level_and_refuses_what_is_not_an_object() {

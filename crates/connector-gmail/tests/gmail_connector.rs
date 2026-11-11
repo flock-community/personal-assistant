@@ -115,7 +115,7 @@ async fn a_page_token_argument_returns_the_page_with_its_next_token_and_the_next
 
     let bare = connector.call("search_messages", json!({ "query": "x", "max_results": 1 })).await.json();
     assert!(bare.is_array());
-    let bad = connector.call("search_messages", json!({ "query": "x", "page_token": "../../x" })).await;
+    let bad = connector.call("search_messages", json!({ "query": "x", "page_token": "a b\n" })).await;
     assert!(bad.is_error);
     connector.close().await;
 }

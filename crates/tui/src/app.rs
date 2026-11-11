@@ -736,7 +736,7 @@ impl App {
     }
 
     fn mail_more(&mut self, listing: MailListing) {
-        let Some(mail) = self.mail.as_mut() else { return };
+        let Some(mail) = self.mail.as_mut().filter(|mail| mail.waiting) else { return };
         mail.items.extend(listing.messages);
         mail.next = listing.next;
         mail.capped = listing.capped;
@@ -744,7 +744,7 @@ impl App {
     }
 
     fn mail_read(&mut self, message: &MailMessage) {
-        let Some(mail) = self.mail.as_mut() else { return };
+        let Some(mail) = self.mail.as_mut().filter(|mail| mail.waiting) else { return };
         mail.waiting = false;
         mail.open = Some(Page { title: "MAIL", lines: mail_lines(message), scroll: 0 });
     }

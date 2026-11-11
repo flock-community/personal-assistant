@@ -69,12 +69,16 @@ export function MailView({ onLabels, onList, onGet }: MailViewProps) {
         setSelected(-1);
         setOpen(undefined);
         setReading(false);
+        setMore(false);
         setLoading(false);
       },
       () => {
         if (request !== requests.current) return;
         setMessages([]);
+        setNext(undefined);
+        setCapped(false);
         setFailed(true);
+        setMore(false);
         setLoading(false);
       },
     );

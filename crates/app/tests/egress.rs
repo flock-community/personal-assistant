@@ -155,6 +155,18 @@ fn only_the_outbound_port_calls_a_connector_which_is_how_every_call_gets_its_app
 }
 
 #[test]
+fn the_mail_service_calls_only_the_gmail_lookups_so_the_exemption_from_approval_cannot_cover_a_write() {
+    let source = std::fs::read_to_string(workspace().join("crates/application/src/service/mail.rs")).unwrap();
+    let tools = Regex::new(r#"lookup\(\s*"([a-z_]+)""#).unwrap();
+    let named: Vec<&str> = tools.captures_iter(&source).map(|c| c.get(1).unwrap().as_str()).collect();
+    assert!(!named.is_empty());
+    for tool in named {
+        assert!(["search_messages", "get_message", "list_labels"].contains(&tool), "{tool}");
+    }
+    assert!(!source.contains("modify_labels"));
+}
+
+#[test]
 fn only_the_connector_adapters_and_the_wiring_name_them_so_the_application_reaches_a_connector_through_its_port()
  {
     let found = offenders(
