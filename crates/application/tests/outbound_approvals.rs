@@ -850,3 +850,23 @@ async fn a_reply_after_tool_calls_keeps_its_id_and_the_session_repository_holds_
     assert_eq!(reply, request.reply_id);
     assert_eq!(SessionRepository::exchanges(app.fakes.store.as_ref(), &id).unwrap()[&reply].len(), 1);
 }
+
+#[tokio::test]
+async fn a_resumed_turn_after_an_answered_approval_counts_and_ends_at_zero() {
+    let app = app();
+    let id = app.open().await;
+    let turns = app.replies.turns();
+    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+    app.send(Some(&id), "find my visa mail").await;
+    assert_eq!(*turns.borrow(), 0);
+    let request = app.the_pending().await;
+    let hold = app.fakes.model.hold_next_turn();
+
+    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    hold.started.notified().await;
+    assert_eq!(*turns.borrow(), 1);
+
+    hold.released.notify_one();
+    app.replies.all_idle().await;
+    assert_eq!(*turns.borrow(), 0);
+}

@@ -125,6 +125,18 @@ async fn a_message_and_the_labels_are_read_whole() {
 }
 
 #[tokio::test]
+async fn a_read_mail_carries_its_thread_id_and_authentication_results() {
+    let app = app(Fakes::new().with_gmail());
+
+    let found = app.services.mail.message("m7").await.unwrap().unwrap();
+
+    assert_eq!(found.id, "m7");
+    assert_eq!(found.thread_id, "t-m7");
+    assert_eq!(found.authentication_results.len(), 1);
+    assert!(found.authentication_results[0].starts_with("mx.google.com;"));
+}
+
+#[tokio::test]
 async fn the_reads_write_no_approval_and_no_disclosure() {
     let fakes = Fakes::new().with_gmail();
     let store = fakes.store.clone();

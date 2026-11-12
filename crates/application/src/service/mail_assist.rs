@@ -1,0 +1,394 @@
+use std::sync::Arc;
+
+use chrono::{DateTime, Duration, Utc};
+use tokio::sync::watch;
+
+use async_trait::async_trait;
+use pa_domain::context::TokenCounter;
+use pa_domain::mail::{
+    AuthResult, MailAssistEntry, MailAssistKind, MailPrompt, MailText, MailVerdict, mail_auth,
+    mail_summary_prompt, mail_verdict_prompt,
+};
+use serde_json::{Value, json};
+
+use crate::port::inbound::{Mail, MailAssistError, MailAssistUnavailable, MailMessage};
+use crate::port::outbound::{
+    Clock, MailAssistStore, MailDetector, ModelGateway, StoreError, Transactions, in_transaction,
+};
+use crate::service::{MailService, MemoryWatch, Ports, kind};
+use crate::settings::{LiveSettings, MailAssistSettings};
+
+/// The room the window leaves for the instruction and the mail: the window minus the reply budget, less a margin.
+///
+/// shortcut: a margin of 25% of the room, because `EstimatedTokenCounter` undercounts text in CJK scripts and emoji;
+/// upgrade by counting with the model server's own tokenizer.
+fn room(settings: &LiveSettings) -> usize {
+    let budget = settings.get().budget;
+    let room = budget.window.saturating_sub(budget.reply);
+    room - room / 4
+}
+
+fn prompt_of(
+    mail: &MailMessage,
+    settings: &LiveSettings,
+    tokens: &dyn TokenCounter,
+    build: fn(&MailText<'_>, usize, &dyn TokenCounter) -> Option<MailPrompt>,
+) -> Result<MailPrompt, MailAssistUnavailable> {
+    let text = MailText {
+        from: &mail.from,
+        to: &mail.to,
+        subject: &mail.subject,
+        date: &mail.date,
+        body: &mail.body,
+    };
+    build(&text, room(settings), tokens).ok_or(MailAssistUnavailable::Model)
+}
+
+/// The first MailDetector: the chat model answers, and the header Gmail added says whether the sender is who it
+/// claims. The model's answers are hints for the user, not a control for anything else (ADR 0038).
+pub struct ChatModelDetector {
+    model: Arc<dyn ModelGateway>,
+    tokens: Arc<dyn TokenCounter>,
+    settings: LiveSettings,
+}
+
+impl ChatModelDetector {
+    pub fn new(model: Arc<dyn ModelGateway>, tokens: Arc<dyn TokenCounter>, settings: LiveSettings) -> Self {
+        Self { model, tokens, settings }
+    }
+}
+
+#[async_trait]
+impl MailDetector for ChatModelDetector {
+    async fn check(&self, mail: &MailMessage) -> Result<MailVerdict, MailAssistUnavailable> {
+        let prompt = prompt_of(mail, &self.settings, &*self.tokens, mail_verdict_prompt)?;
+        let reply = self.model.check_mail(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
+        let auth = mail_auth(&mail.authentication_results);
+        Ok(MailVerdict {
+            spam_or_phishing: reply.spam_or_phishing,
+            assistant_instructions: reply.assistant_instructions,
+            auth: auth.result,
+            auth_domain: auth.domain,
+            reason: reply.reason,
+        })
+    }
+}
+
+fn verdict_body(verdict: &MailVerdict) -> String {
+    json!({
+        "spamOrPhishing": verdict.spam_or_phishing,
+        "assistantInstructions": verdict.assistant_instructions,
+        "auth": verdict.auth.name(),
+        "authDomain": verdict.auth_domain,
+        "reason": verdict.reason,
+    })
+    .to_string()
+}
+
+fn parse_verdict(body: &str) -> Option<MailVerdict> {
+    let stored: Value = serde_json::from_str(body).ok()?;
+    Some(MailVerdict {
+        spam_or_phishing: stored.get("spamOrPhishing")?.as_bool()?,
+        assistant_instructions: stored.get("assistantInstructions")?.as_bool()?,
+        auth: AuthResult::from_name(stored.get("auth")?.as_str()?)?,
+        auth_domain: stored.get("authDomain").and_then(Value::as_str).map(str::to_string),
+        reason: stored.get("reason")?.as_str()?.to_string(),
+    })
+}
+
+enum Prefetched {
+    Done,
+    Stopped,
+}
+
+/// Runs `call` unless a turn is running or starts first. None: the turn won, and `call` was dropped.
+async fn until_turn<T>(turns: &mut watch::Receiver<usize>, call: impl Future<Output = T>) -> Option<T> {
+    let turn_started = async {
+        // The guard of `wait_for` is dropped here, so nothing is held across the await of the call.
+        let _ = turns.wait_for(|running| *running > 0).await;
+    };
+    tokio::select! {
+        out = call => Some(out),
+        () = turn_started => None,
+    }
+}
+
+/// What the assistant writes about the user's mail, once, and keeps (ADR 0038). It reaches the mailbox through
+/// [`MailService`] only. No Session, Extraction, Approval or Disclosure is involved.
+pub struct MailAssistService {
+    mail: Arc<MailService>,
+    model: Arc<dyn ModelGateway>,
+    detector: Arc<dyn MailDetector>,
+    store: Arc<dyn MailAssistStore>,
+    clock: Arc<dyn Clock>,
+    tokens: Arc<dyn TokenCounter>,
+    settings: LiveSettings,
+    transactions: Arc<dyn Transactions>,
+    memory: Arc<MemoryWatch>,
+    turns: watch::Receiver<usize>,
+}
+
+impl MailAssistService {
+    pub fn new(
+        mail: Arc<MailService>,
+        detector: Arc<dyn MailDetector>,
+        ports: &Ports,
+        tokens: Arc<dyn TokenCounter>,
+        settings: LiveSettings,
+        memory: Arc<MemoryWatch>,
+        turns: watch::Receiver<usize>,
+    ) -> Self {
+        Self {
+            mail,
+            model: ports.model.clone(),
+            detector,
+            store: ports.mail_assist.clone(),
+            clock: ports.clock.clone(),
+            tokens,
+            settings,
+            transactions: ports.transactions.clone(),
+            memory,
+            turns,
+        }
+    }
+
+    /// The stored summary of the mail, or one the model writes now and that is stored. None: no such mail.
+    pub async fn summary(&self, mail_id: &str) -> Result<Option<String>, MailAssistError> {
+        if let Some(row) = self.store.find(mail_id, MailAssistKind::Summary)? {
+            return Ok(Some(row.body));
+        }
+        match self.read(mail_id).await? {
+            Some(mail) => self.write_summary(&mail).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The stored verdict, or one the detector gives now and that is stored. None: no such mail.
+    pub async fn verdict(&self, mail_id: &str) -> Result<Option<MailVerdict>, MailAssistError> {
+        if let Some(stored) = self.stored_verdict(mail_id)? {
+            return Ok(Some(stored));
+        }
+        match self.read(mail_id).await? {
+            Some(mail) => self.write_verdict(&mail).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Deletes every row of the mail. A plain delete, not an Erase.
+    pub fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
+        self.store.delete_for_mail(mail_id)
+    }
+
+    fn stored_verdict(&self, mail_id: &str) -> Result<Option<MailVerdict>, MailAssistError> {
+        Ok(self.store.find(mail_id, MailAssistKind::Verdict)?.and_then(|row| parse_verdict(&row.body)))
+    }
+
+    async fn read(&self, mail_id: &str) -> Result<Option<MailMessage>, MailAssistError> {
+        self.mail.message(mail_id).await.map_err(|_| MailAssistUnavailable::Mailbox.into())
+    }
+
+    /// Asks the model, then stores as the last step, so a call that is dropped while it waits stores nothing.
+    async fn write_summary(&self, mail: &MailMessage) -> Result<String, MailAssistError> {
+        let prompt = prompt_of(mail, &self.settings, &*self.tokens, mail_summary_prompt)?;
+        let summary = self.model.summarize_mail(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
+        self.keep(mail, MailAssistKind::Summary, summary.clone()).await?;
+        Ok(summary)
+    }
+
+    async fn write_verdict(&self, mail: &MailMessage) -> Result<MailVerdict, MailAssistError> {
+        let verdict = self.detector.check(mail).await?;
+        self.keep(mail, MailAssistKind::Verdict, verdict_body(&verdict)).await?;
+        Ok(verdict)
+    }
+
+    async fn keep(
+        &self,
+        mail: &MailMessage,
+        kind: MailAssistKind,
+        body: String,
+    ) -> Result<(), MailAssistError> {
+        let model = self.model.models().await.ok().and_then(|served| served.current);
+        let now = self.clock.now();
+        let entry = MailAssistEntry {
+            mail_id: mail.id.clone(),
+            thread_id: mail.thread_id.clone(),
+            kind,
+            body,
+            model,
+            created_at: now,
+            updated_at: now,
+        };
+        Ok(self.store.save(&entry)?)
+    }
+
+    /// Minutes between two wakes of the background task, as saved now, and at least 1: the configuration file has no
+    /// range check.
+    pub fn wake_minutes(&self) -> u32 {
+        self.settings.get().mail_assist.wake_minutes.max(1)
+    }
+
+    /// Stores the user's draft for a mail. A new draft at the cap is refused; a draft that exists is replaced.
+    pub fn save_draft(&self, mail_id: &str, thread_id: &str, body: &str) -> Result<(), MailAssistError> {
+        let cap = self.settings.get().mail_assist.draft.cap as usize;
+        let now = self.clock.now();
+        let saved = in_transaction(&*self.transactions, || {
+            let existing = self.store.find(mail_id, MailAssistKind::Draft)?;
+            if existing.is_none() && self.store.count(MailAssistKind::Draft)? >= cap {
+                return Ok(false);
+            }
+            self.store.save(&MailAssistEntry {
+                mail_id: mail_id.into(),
+                thread_id: thread_id.into(),
+                kind: MailAssistKind::Draft,
+                body: body.into(),
+                model: None,
+                created_at: existing.map_or(now, |e| e.created_at),
+                updated_at: now,
+            })?;
+            Ok(true)
+        })?;
+        if saved { Ok(()) } else { Err(MailAssistError::DraftsFull) }
+    }
+
+    /// One wake of the background task: the sweeper when it is due, then the prefetch when it is due. It does
+    /// nothing while the Gmail Connector is off.
+    pub async fn wake(&self) {
+        if !self.mail.configured() {
+            return;
+        }
+        let settings = self.settings.get().mail_assist;
+        let now = self.clock.now();
+        self.sweep(&settings, now);
+        self.prefetch(&settings, now).await;
+    }
+
+    /// Whether the task last ran at least `hours` ago, or never. A store that cannot answer counts as not due.
+    fn due(&self, task: &str, hours: u32, now: DateTime<Utc>) -> bool {
+        match self.store.last_run(task) {
+            Ok(last) => last.is_none_or(|at| now - at >= Duration::hours(i64::from(hours))),
+            Err(error) => {
+                tracing::warn!(task, error = kind(&error), "the mail-assist last run could not be read");
+                false
+            }
+        }
+    }
+
+    /// Deletes rows past their TTL, and the oldest summaries and verdicts over their cap. Never a draft for the cap.
+    fn sweep(&self, settings: &MailAssistSettings, now: DateTime<Utc>) {
+        if !self.due("sweep", settings.sweep_every_hours, now) {
+            return;
+        }
+        let swept = (|| -> Result<usize, StoreError> {
+            let mut deleted = 0;
+            for (row_kind, limit) in [
+                (MailAssistKind::Summary, settings.summary),
+                (MailAssistKind::Verdict, settings.verdict),
+                (MailAssistKind::Draft, settings.draft),
+            ] {
+                deleted += self
+                    .store
+                    .delete_older_than(row_kind, now - Duration::days(i64::from(limit.ttl_days)))?;
+                if row_kind != MailAssistKind::Draft {
+                    deleted += self.store.delete_oldest_over(row_kind, limit.cap as usize)?;
+                }
+            }
+            self.store.record_run("sweep", now)?;
+            Ok(deleted)
+        })();
+        match swept {
+            Ok(deleted) => tracing::info!(deleted, "the mail-assist sweep ran"),
+            Err(error) => tracing::warn!(error = kind(&error), "the mail-assist sweep failed"),
+        }
+    }
+
+    /// Writes the summary and the verdict of inbox mails that lack one, at most `prefetch_max_mails` mails. It stops
+    /// when a turn starts, cancelling the model call in flight, and records its run only when it reached its end.
+    async fn prefetch(&self, settings: &MailAssistSettings, now: DateTime<Utc>) {
+        if settings.prefetch_max_mails == 0
+            || !self.due("prefetch", settings.prefetch_every_hours, now)
+            || self.memory.refused()
+            || *self.turns.borrow() > 0
+        {
+            return;
+        }
+        let ids = match self.inbox_mails_to_prefetch(settings.prefetch_max_mails as usize).await {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::warn!(error = kind(&error), "the mail-assist prefetch could not list the inbox");
+                return;
+            }
+        };
+        let mut turns = self.turns.clone();
+        let (mut handled, mut skipped) = (0usize, 0usize);
+        for id in &ids {
+            if *turns.borrow() > 0 || self.memory.refused() {
+                tracing::info!(handled, skipped, "the mail-assist prefetch stopped");
+                return;
+            }
+            match self.prefetch_mail(id, &mut turns).await {
+                Ok(Prefetched::Done) => handled += 1,
+                Ok(Prefetched::Stopped) => {
+                    tracing::info!(handled, skipped, "the mail-assist prefetch stopped for a turn");
+                    return;
+                }
+                Err(_) => skipped += 1,
+            }
+        }
+        if let Err(error) = self.store.record_run("prefetch", now) {
+            tracing::warn!(error = kind(&error), "the mail-assist prefetch run could not be recorded");
+        }
+        tracing::info!(handled, skipped, "the mail-assist prefetch ran");
+    }
+
+    /// Reads the mail to the end, then writes what is missing. Only the model calls give way to a turn: a call to the
+    /// mailbox dropped half way could leave a partial request in the Connector's input.
+    async fn prefetch_mail(
+        &self,
+        id: &str,
+        turns: &mut watch::Receiver<usize>,
+    ) -> Result<Prefetched, MailAssistError> {
+        let Some(mail) = self.read(id).await? else { return Ok(Prefetched::Done) };
+        if *turns.borrow() > 0 {
+            return Ok(Prefetched::Stopped);
+        }
+        if self.store.find(id, MailAssistKind::Summary)?.is_none() {
+            let Some(written) = until_turn(turns, self.write_summary(&mail)).await else {
+                return Ok(Prefetched::Stopped);
+            };
+            written?;
+        }
+        if self.stored_verdict(id)?.is_none() {
+            if *turns.borrow() > 0 {
+                return Ok(Prefetched::Stopped);
+            }
+            let Some(written) = until_turn(turns, self.write_verdict(&mail)).await else {
+                return Ok(Prefetched::Stopped);
+            };
+            written?;
+        }
+        Ok(Prefetched::Done)
+    }
+
+    /// The ids of inbox mails, newest first, that have no summary or no verdict, at most `limit`.
+    async fn inbox_mails_to_prefetch(&self, limit: usize) -> Result<Vec<String>, MailAssistError> {
+        let (mut ids, mut after) = (Vec::new(), None::<String>);
+        loop {
+            let page =
+                self.mail.search("", after.as_deref()).await.map_err(|_| MailAssistUnavailable::Mailbox)?;
+            for mail in page.messages {
+                let complete = self.store.find(&mail.id, MailAssistKind::Summary)?.is_some()
+                    && self.stored_verdict(&mail.id)?.is_some();
+                if !complete {
+                    ids.push(mail.id);
+                    if ids.len() >= limit {
+                        return Ok(ids);
+                    }
+                }
+            }
+            match page.next {
+                Some(next) if !page.capped => after = Some(next),
+                _ => return Ok(ids),
+            }
+        }
+    }
+}

@@ -5,7 +5,7 @@
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
-# [calendar] and the Connectors' enabled over this file, in the database (ADR 0036).
+# [calendar], [mail_assist] and the Connectors' enabled over this file, in the database (ADR 0036).
 
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
@@ -100,6 +100,20 @@ path = "~/vaults/assistant"
 # ahead the block in the current Message reads.
 [calendar]
 days = 7
+
+# What the assistant stores about your mail (ADR 0038): summaries, verdicts and drafts. A cap is the most rows of a kind;
+# the sweeper deletes the oldest summaries and verdicts over it, and a new draft over its cap is refused. ttl_days is the
+# days after the last update that a row stays. The background task wakes every wake_minutes; the sweeper runs every
+# sweep_every_hours and the prefetch every prefetch_every_hours, for at most prefetch_max_mails mails. 0 switches the
+# prefetch off. It runs only when the Gmail Connector is on.
+[mail_assist]
+summary = { cap = 500, ttl_days = 14 }
+verdict = { cap = 2000, ttl_days = 30 }
+draft = { cap = 100, ttl_days = 60 }
+wake_minutes = 15
+sweep_every_hours = 6
+prefetch_every_hours = 1
+prefetch_max_mails = 25
 
 # The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
 # credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the

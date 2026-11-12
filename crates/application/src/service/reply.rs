@@ -56,6 +56,24 @@ struct Core {
     assistant: Arc<AssistantService>,
     vault: Arc<VaultService>,
     facts_changed: OnceLock<Hook>,
+    /// How many turns run now: replies, resumed turns and left-over Extractions (ADR 0038 lets background work yield).
+    turns: tokio::sync::watch::Sender<usize>,
+}
+
+/// Counts one running turn for as long as it lives, also when the turn fails or panics.
+struct TurnGuard<'a>(&'a tokio::sync::watch::Sender<usize>);
+
+impl<'a> TurnGuard<'a> {
+    fn start(turns: &'a tokio::sync::watch::Sender<usize>) -> Self {
+        turns.send_modify(|n| *n += 1);
+        Self(turns)
+    }
+}
+
+impl Drop for TurnGuard<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
 }
 
 enum Conversation {
@@ -101,9 +119,15 @@ impl ReplyService {
                 assistant,
                 vault,
                 facts_changed: OnceLock::new(),
+                turns: tokio::sync::watch::channel(0).0,
             }),
             queues: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The number of turns running now, as a value that changes when one starts or ends.
+    pub fn turns(&self) -> tokio::sync::watch::Receiver<usize> {
+        self.core.turns.subscribe()
     }
 
     /// Called after each Extraction that ran, so the Notebook follows the Facts.
@@ -224,6 +248,7 @@ impl Core {
     }
 
     async fn run(&self, session_id: &SessionId, job: &Job) {
+        let _turn = (!matches!(job, Job::Barrier(_))).then(|| TurnGuard::start(&self.turns));
         let result = match job {
             Job::Reply(batch) => self.reply(session_id, batch).await,
             Job::Resume(approval) => self.resume(*approval).await,

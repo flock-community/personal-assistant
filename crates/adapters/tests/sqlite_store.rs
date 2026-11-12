@@ -866,6 +866,123 @@ mod harness_overrides {
     }
 }
 
+mod mail_assist {
+    use chrono::Duration;
+    use pa_application::port::outbound::MailAssistStore;
+    use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+
+    use super::*;
+
+    fn store(db: &Db) -> &dyn MailAssistStore {
+        &db.store
+    }
+
+    fn store_of(store: &SqliteStore) -> &dyn MailAssistStore {
+        store
+    }
+
+    fn at(hours: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap() + Duration::hours(hours)
+    }
+
+    fn entry(mail: &str, kind: MailAssistKind, updated: i64) -> MailAssistEntry {
+        MailAssistEntry {
+            mail_id: mail.into(),
+            thread_id: format!("t-{mail}"),
+            kind,
+            body: format!("body of {mail}"),
+            model: Some("m".into()),
+            created_at: at(updated),
+            updated_at: at(updated),
+        }
+    }
+
+    #[test]
+    fn a_saved_row_is_found_by_mail_and_kind_and_a_second_save_keeps_created_at() {
+        let db = db();
+        let first = entry("m1", MailAssistKind::Summary, 1);
+        store(&db).save(&first).unwrap();
+        assert_eq!(store(&db).find("m1", MailAssistKind::Summary).unwrap(), Some(first.clone()));
+        assert_eq!(store(&db).find("m1", MailAssistKind::Verdict).unwrap(), None);
+
+        let second = MailAssistEntry {
+            body: "new".into(),
+            model: None,
+            thread_id: "t-other".into(),
+            created_at: at(9),
+            updated_at: at(9),
+            ..first.clone()
+        };
+        store(&db).save(&second).unwrap();
+
+        let found = store(&db).find("m1", MailAssistKind::Summary).unwrap().unwrap();
+        assert_eq!(found, MailAssistEntry { created_at: first.created_at, ..second });
+        assert_eq!(store(&db).count(MailAssistKind::Summary).unwrap(), 1);
+    }
+
+    #[test]
+    fn rows_older_than_the_ttl_are_deleted_for_that_kind_only() {
+        let db = db();
+        for kind in [MailAssistKind::Summary, MailAssistKind::Verdict] {
+            store(&db).save(&entry("old", kind, 1)).unwrap();
+            store(&db).save(&entry("new", kind, 10)).unwrap();
+        }
+
+        assert_eq!(store(&db).delete_older_than(MailAssistKind::Summary, at(5)).unwrap(), 1);
+
+        assert_eq!(store(&db).find("old", MailAssistKind::Summary).unwrap(), None);
+        assert!(store(&db).find("new", MailAssistKind::Summary).unwrap().is_some());
+        assert!(store(&db).find("old", MailAssistKind::Verdict).unwrap().is_some());
+    }
+
+    #[test]
+    fn over_the_cap_the_oldest_by_updated_at_go_first() {
+        let db = db();
+        for (mail, hour) in [("a", 3), ("b", 1), ("c", 2), ("d", 4)] {
+            store(&db).save(&entry(mail, MailAssistKind::Summary, hour)).unwrap();
+        }
+        store(&db).save(&entry("a", MailAssistKind::Verdict, 0)).unwrap();
+
+        assert_eq!(store(&db).delete_oldest_over(MailAssistKind::Summary, 2).unwrap(), 2);
+
+        let left: Vec<String> = store(&db)
+            .all()
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == MailAssistKind::Summary)
+            .map(|e| e.mail_id)
+            .collect();
+        assert_eq!(left, ["d", "a"]);
+        assert_eq!(store(&db).count(MailAssistKind::Verdict).unwrap(), 1);
+        assert_eq!(store(&db).delete_oldest_over(MailAssistKind::Summary, 5).unwrap(), 0);
+    }
+
+    #[test]
+    fn deleting_a_mail_removes_its_rows_of_every_kind() {
+        let db = db();
+        for kind in [MailAssistKind::Summary, MailAssistKind::Verdict, MailAssistKind::Draft] {
+            store(&db).save(&entry("m1", kind, 1)).unwrap();
+        }
+        store(&db).save(&entry("m2", MailAssistKind::Summary, 1)).unwrap();
+
+        assert_eq!(store(&db).delete_for_mail("m1").unwrap(), 3);
+
+        assert_eq!(store(&db).all().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_last_run_time_survives_a_reopen() {
+        let db = db();
+        assert_eq!(store(&db).last_run("sweep").unwrap(), None);
+        store(&db).record_run("sweep", at(1)).unwrap();
+        store(&db).record_run("sweep", at(2)).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(store_of(&reopened).last_run("sweep").unwrap(), Some(at(2)));
+        assert_eq!(store_of(&reopened).last_run("prefetch").unwrap(), None);
+    }
+}
+
 mod migrations {
     use super::*;
 
@@ -879,7 +996,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 13);
+        assert_eq!(versions, 14);
     }
 
     #[test]

@@ -114,11 +114,20 @@ impl Mail for MailService {
         }
         Ok(Some(MailMessage {
             id: text(&found, "id"),
+            thread_id: text(&found, "thread_id"),
             from: text(&found, "from"),
             to: text(&found, "to"),
             subject: text(&found, "subject"),
             date: text(&found, "date"),
             body: text(&found, "body"),
+            authentication_results: found
+                .get("authentication_results")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
             truncated: found.get("truncated").and_then(Value::as_bool).unwrap_or(false),
         }))
     }

@@ -12,6 +12,7 @@ use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
+use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::notebook::PagePrompt;
 
 use super::{ConsolidationService, EmbeddingBackfill, NotebookService, ReplyService, kind};
@@ -178,6 +179,14 @@ impl ModelGateway for MemoryWatch {
         self.observe(self.inner.write_page(prompt).await, true)
     }
 
+    async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.observe(self.inner.summarize_mail(prompt).await, true)
+    }
+
+    async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError> {
+        self.observe(self.inner.check_mail(prompt).await, true)
+    }
+
     async fn models(&self) -> Result<ServedModels, ModelError> {
         self.inner.models().await
     }
@@ -275,6 +284,18 @@ mod tests {
             }),
             true,
         );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_for_a_mail_summary_is_recorded_like_any_other_refusal() {
+        let model = Arc::new(ScriptedModel::default());
+        model.mail_summary(Err(refused("big", 15.0, 14.6)));
+        let watch = watch(model);
+        let prompt = MailPrompt { instruction: String::new(), mail: String::new() };
+
+        assert!(matches!(watch.summarize_mail(&prompt).await, Err(ModelError::OutOfMemory { .. })));
+
+        assert!(watch.refused());
     }
 
     #[tokio::test]

@@ -79,11 +79,39 @@ fn a_value_out_of_its_range_an_unknown_key_and_a_bad_zone_are_refused_by_key() {
         ("server.port", "80"),
         ("place.zone", "Mars/Olympus"),
         ("context.parts.recalled", "yes"),
+        ("mail_assist.summary.cap", "0"),
+        ("mail_assist.draft.ttl_days", "366"),
+        ("mail_assist.wake_minutes", "1441"),
+        ("mail_assist.sweep_every_hours", "169"),
+        ("mail_assist.prefetch_max_mails", "201"),
     ] {
         let outcome = services.harness.save(&values(&[(key, value)])).unwrap();
         let HarnessSave::Invalid(invalid) = outcome else { panic!("{key} saved") };
         assert_eq!(invalid.key, key);
     }
+}
+
+#[test]
+fn the_mail_assist_settings_are_saved_as_overrides_and_reach_the_live_settings() {
+    let fakes = Fakes::new();
+    let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
+
+    let view = saved(
+        services
+            .harness
+            .save(&values(&[("mail_assist.summary.cap", "10"), ("mail_assist.prefetch_max_mails", "0")]))
+            .unwrap(),
+    );
+
+    assert_eq!(
+        fakes.store.overrides().unwrap(),
+        values(&[("mail_assist.summary.cap", "10"), ("mail_assist.prefetch_max_mails", "0")])
+    );
+    let mail_assist = view.saved.settings.mail_assist;
+    assert_eq!(
+        (mail_assist.summary.cap, mail_assist.summary.ttl_days, mail_assist.prefetch_max_mails),
+        (10, 14, 0)
+    );
 }
 
 #[test]

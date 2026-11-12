@@ -6,6 +6,7 @@ mod consolidation;
 mod erase;
 mod harness;
 mod mail;
+mod mail_assist;
 mod memory;
 mod models;
 mod notebook;
@@ -24,6 +25,7 @@ pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
 pub use harness::{HarnessService, HarnessStart};
 pub use mail::MailService;
+pub use mail_assist::{ChatModelDetector, MailAssistService};
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use notebook::NotebookService;
@@ -41,9 +43,9 @@ use pa_domain::context::TokenCounter;
 use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore,
-    FactStore, HarnessStore, ModelGateway, NotebookFolder, PageSources, RelationStore, ReplyStreams,
-    SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
-    VaultFolder, VaultSettingStore,
+    FactStore, HarnessStore, MailAssistStore, ModelGateway, NotebookFolder, PageSources, RelationStore,
+    ReplyStreams, SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions,
+    Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -60,6 +62,7 @@ pub struct Ports {
     pub approvals: Arc<dyn ApprovalStore>,
     pub disclosures: Arc<dyn DisclosureStore>,
     pub blocked: Arc<dyn BlockedCallLog>,
+    pub mail_assist: Arc<dyn MailAssistStore>,
     pub assistant_name: Arc<dyn AssistantNameStore>,
     pub harness: Arc<dyn HarnessStore>,
     pub pages: Arc<dyn PageSources>,
@@ -103,6 +106,7 @@ pub struct Services {
     pub calendar: Arc<CalendarService>,
     pub voice_notes: Arc<VoiceNoteService>,
     pub mail: Arc<MailService>,
+    pub mail_assist: Arc<MailAssistService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
 }
@@ -151,12 +155,21 @@ impl Services {
         let replies = Arc::new(ReplyService::new(
             ports.clone(),
             settings.clone(),
-            tokens,
+            tokens.clone(),
             consolidation.clone(),
             outbound,
             memory.clone(),
             assistant.clone(),
             vault.clone(),
+        ));
+        let mail_assist = Arc::new(MailAssistService::new(
+            mail.clone(),
+            Arc::new(ChatModelDetector::new(ports.model.clone(), tokens.clone(), settings.clone())),
+            &ports,
+            tokens,
+            settings.clone(),
+            memory.clone(),
+            replies.turns(),
         ));
         let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
@@ -193,6 +206,7 @@ impl Services {
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
             mail,
+            mail_assist,
             harness,
             assistant,
             vault,
