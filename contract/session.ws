@@ -284,6 +284,21 @@ type CalendarSettings {
   days: Integer?
 }
 
+type MailAssistLimit {
+  cap: Integer?,
+  ttlDays: Integer?
+}
+
+type MailAssistSettings {
+  summary: MailAssistLimit?,
+  verdict: MailAssistLimit?,
+  draft: MailAssistLimit?,
+  wakeMinutes: Integer?,
+  sweepEveryHours: Integer?,
+  prefetchEveryHours: Integer?,
+  prefetchMaxMails: Integer?
+}
+
 type ConnectorSwitch {
   enabled: Boolean?
 }
@@ -299,6 +314,7 @@ type HarnessSettings {
   onboarding: OnboardingSettings?,
   context: ContextSettings?,
   calendar: CalendarSettings?,
+  mailAssist: MailAssistSettings?,
   connectors: ConnectorSettings?
 }
 

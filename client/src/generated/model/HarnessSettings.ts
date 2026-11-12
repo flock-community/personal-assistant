@@ -6,6 +6,7 @@ import type {PlaceSettings} from './PlaceSettings';
 import type {OnboardingSettings} from './OnboardingSettings';
 import type {ContextSettings} from './ContextSettings';
 import type {CalendarSettings} from './CalendarSettings';
+import type {MailAssistSettings} from './MailAssistSettings';
 import type {ConnectorSettings} from './ConnectorSettings';
 export type HarnessSettings = {
   "inference": InferenceSettings | undefined,
@@ -13,5 +14,6 @@ export type HarnessSettings = {
   "onboarding": OnboardingSettings | undefined,
   "context": ContextSettings | undefined,
   "calendar": CalendarSettings | undefined,
+  "mailAssist": MailAssistSettings | undefined,
   "connectors": ConnectorSettings | undefined
 }

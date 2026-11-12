@@ -112,6 +112,23 @@ export const SECTIONS: Section[] = [
     fields: [{ key: "calendar.days", label: "Days ahead", kind: "count", min: 1, max: 60, unit: "days" }],
   },
   {
+    id: "mail-assist",
+    title: "Mail assist",
+    hint: "What the assistant stores about your mail, and when its background task runs. It runs only while Gmail is on. 0 prefetch mails switches the prefetch off.",
+    fields: [
+      { key: "mail_assist.summary.cap", label: "Summaries kept", kind: "count", min: 1, max: 10000, unit: "mails" },
+      { key: "mail_assist.summary.ttl_days", label: "Summary lifetime", kind: "count", min: 1, max: 365, unit: "days" },
+      { key: "mail_assist.verdict.cap", label: "Verdicts kept", kind: "count", min: 1, max: 10000, unit: "mails" },
+      { key: "mail_assist.verdict.ttl_days", label: "Verdict lifetime", kind: "count", min: 1, max: 365, unit: "days" },
+      { key: "mail_assist.draft.cap", label: "Drafts kept", kind: "count", min: 1, max: 10000, unit: "mails", hint: "A new draft over this is refused. No draft is deleted to make room." },
+      { key: "mail_assist.draft.ttl_days", label: "Draft lifetime", kind: "count", min: 1, max: 365, unit: "days" },
+      { key: "mail_assist.wake_minutes", label: "Wake every", kind: "count", min: 1, max: 1440, unit: "min" },
+      { key: "mail_assist.sweep_every_hours", label: "Delete old rows every", kind: "count", min: 1, max: 168, unit: "h" },
+      { key: "mail_assist.prefetch_every_hours", label: "Prefetch every", kind: "count", min: 1, max: 168, unit: "h" },
+      { key: "mail_assist.prefetch_max_mails", label: "Mails per prefetch", kind: "count", min: 0, max: 200, unit: "mails" },
+    ],
+  },
+  {
     id: "connectors",
     title: "Connectors",
     hint: "A Connector also needs its credentials. Every call still asks for an Approval.",

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BackendRejected, type HarnessView } from "../capture/port";
 import { flattenHarness, httpTransport, nestHarness } from "../capture/http-transport";
-import { FIELDS, changes, draftOf, parseField, refusedKey } from "./settings";
+import { FIELDS, SECTIONS, changes, draftOf, parseField, refusedKey } from "./settings";
 
 const saved = { "context.window": 16000, "context.parts.backstory": true, "place.location": "Mykonos", "context.recall.max_distance": 0.55 };
 
@@ -31,17 +31,40 @@ describe("settings", () => {
     expect(parseField(count, "3")).toEqual({ value: 3 });
   });
 
+  it("the mail assist section has the ten settings with the backend's ranges", () => {
+    const section = SECTIONS.find((s) => s.id === "mail-assist")!;
+
+    expect(section.fields.map((f) => f.key)).toEqual([
+      "mail_assist.summary.cap",
+      "mail_assist.summary.ttl_days",
+      "mail_assist.verdict.cap",
+      "mail_assist.verdict.ttl_days",
+      "mail_assist.draft.cap",
+      "mail_assist.draft.ttl_days",
+      "mail_assist.wake_minutes",
+      "mail_assist.sweep_every_hours",
+      "mail_assist.prefetch_every_hours",
+      "mail_assist.prefetch_max_mails",
+    ]);
+    const field = (key: string) => FIELDS.find((f) => f.key === key)!;
+    expect(parseField(field("mail_assist.summary.cap"), "0")).toEqual({ problem: expect.any(String) });
+    expect(parseField(field("mail_assist.summary.cap"), "10001")).toEqual({ problem: expect.any(String) });
+    expect(parseField(field("mail_assist.prefetch_max_mails"), "0")).toEqual({ value: 0 });
+    expect(parseField(field("mail_assist.prefetch_max_mails"), "201")).toEqual({ problem: expect.any(String) });
+    expect(parseField(field("mail_assist.wake_minutes"), "1441")).toEqual({ problem: expect.any(String) });
+  });
+
   it("reads the refused key from an invalid-setting description", () => {
     expect(refusedKey("context.window: the context window leaves no room for the current Message")).toBe("context.window");
     expect(refusedKey("something else")).toBeUndefined();
   });
 
   it("flattens the contract's nesting to config.toml keys and back", () => {
-    const wire = { context: { part5Floor: 1500, recall: { maxDistance: 0.55 } }, connectors: { webSearch: { enabled: true } } } as unknown as Parameters<typeof flattenHarness>[0];
+    const wire = { context: { part5Floor: 1500, recall: { maxDistance: 0.55 } }, mailAssist: { summary: { ttlDays: 14 }, prefetchMaxMails: 25 }, connectors: { webSearch: { enabled: true } } } as unknown as Parameters<typeof flattenHarness>[0];
 
     const flat = flattenHarness(wire);
 
-    expect(flat).toEqual({ "context.part5_floor": 1500, "context.recall.max_distance": 0.55, "connectors.web_search.enabled": true });
+    expect(flat).toEqual({ "context.part5_floor": 1500, "context.recall.max_distance": 0.55, "mail_assist.summary.ttl_days": 14, "mail_assist.prefetch_max_mails": 25, "connectors.web_search.enabled": true });
     expect(nestHarness(flat)).toEqual(wire);
   });
 
