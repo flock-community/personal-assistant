@@ -166,10 +166,10 @@ export function Telemetry({
           </dd>
           <dt>Stance</dt>
           <dd>{posture.toLowerCase()}</dd>
-          <dt>Storage</dt>
-          <dd className={persistence === "granted" ? "" : "text-pending"}>{persistence === "granted" ? "persisted" : "not persisted"}</dd>
-          <dt>Queue</dt>
-          <dd className={pendingCount > 0 ? "text-pending" : ""}>{pendingCount}</dd>
+          <dt>Offline queue</dt>
+          <dd className={pendingCount > 0 ? "text-pending" : ""}>
+            {pendingCount} · {persistence === "granted" ? "protected" : "not protected"}
+          </dd>
         </dl>
       </Section>
       <Section label="Agenda">

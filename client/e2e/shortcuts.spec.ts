@@ -59,14 +59,14 @@ test("New Chat starts a Session, and Mod+1…9 and Mod+Shift+[ ] move between th
   await expect(page.getByRole("main").getByText("Help me choose a bike")).toHaveCount(0);
   await send(page, "Plan the garden");
   await expect(page.getByText("Stored.")).toHaveCount(1);
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("Plan the garden");
+  await expect(sessions.locator("[aria-current=true]")).toContainText("Plan the garden");
 
   await page.keyboard.press(`${mod}+Shift+BracketRight`);
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("Help me choose a bike");
+  await expect(sessions.locator("[aria-current=true]")).toContainText("Help me choose a bike");
   await page.keyboard.press(`${mod}+Shift+BracketLeft`);
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("Plan the garden");
+  await expect(sessions.locator("[aria-current=true]")).toContainText("Plan the garden");
   await page.keyboard.press(`${mod}+Digit2`);
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("Help me choose a bike");
+  await expect(sessions.locator("[aria-current=true]")).toContainText("Help me choose a bike");
 });
 
 test("holding Mod shows the shortcuts in the desktop app only, until it is released", async ({ page }) => {

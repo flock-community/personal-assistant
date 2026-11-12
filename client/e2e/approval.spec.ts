@@ -105,6 +105,7 @@ test("an always Approval is listed in Privacy Status and revoking it removes it"
   await card.getByRole("button", { name: "Always allow" }).click();
   await expect(page.getByText("Found two matching messages.")).toBeVisible({ timeout: 10_000 });
 
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Privacy Status" }).click();
   const privacy = page.getByRole("article", { name: "Privacy Status" });
   await expect(privacy.getByRole("list", { name: "Always allowed" })).toContainText("Mailbox · search_messages");
@@ -192,6 +193,7 @@ test("erasing a Disclosure asks first, then removes it", async ({ page }) => {
   const card = await askForApproval(page);
   await card.getByRole("button", { name: "Allow once" }).click();
   await expect(page.getByText("Found two matching messages.")).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Privacy Status" }).click();
   const privacy = page.getByRole("article", { name: "Privacy Status" });
 

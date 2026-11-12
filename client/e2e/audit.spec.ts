@@ -8,6 +8,7 @@ test("the Audit opens at the index, follows a link to a Session page and goes ba
   await page.getByRole("button", { name: "Send" }).click();
   await stored;
 
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Audit", exact: true }).click();
   const audit = page.getByRole("article", { name: "Audit" });
   await expect(audit.getByRole("heading", { name: "Index", level: 1 })).toBeVisible();
@@ -31,6 +32,7 @@ test("says so when the backend does not return the Audit", async ({ page }) => {
   );
   await page.goto("/");
 
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Audit", exact: true }).click();
 
   await expect(page.getByRole("alert")).toContainText("The backend did not return the Audit");

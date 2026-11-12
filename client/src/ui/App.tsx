@@ -998,15 +998,15 @@ export function App() {
     <ShortcutHints.Provider value={shortcutHints}>
       <SessionsPanel
         sessions={sessionList(sessions, sessionIdRef.current)}
+        replyingSession={replyActive ? streamedSession : undefined}
+        waitingSessions={new Set(approvals.filter((card) => !card.outcome).map((card) => card.request.sessionId))}
         onShowSession={onShowSession}
         onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
         onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
-        persistence={persistence}
-        pendingCount={pendingCount}
+        onOpenPalette={() => setPaletteOpen(true)}
         models={models}
         onListModels={listModels}
         onSwitchModel={switchModel}
-        onRenameAssistant={renameAssistant}
         onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
         onToggleMail={onToggleMail}
         mailOpen={mail}
@@ -1221,7 +1221,7 @@ export function App() {
                   </div>
                 </article>
               ) : isColdOpen ? (
-                <ColdOpen reactor={reactor} backend={backend} persistence={persistence} pendingCount={pendingCount} />
+                <ColdOpen reactor={reactor} backend={backend} pendingCount={pendingCount} />
               ) : (
                 <div className="transcript mx-auto flex w-full max-w-[76ch] flex-col gap-5 px-4 py-5">
                   {messages.map((message) =>
@@ -1262,7 +1262,12 @@ export function App() {
             <div ref={dockRef} className="dock relative z-10 flex-none">
               <div className="notices space-y-1 px-4 pb-1 empty:hidden">
                 {stats && !pageOpen && <div className="lg:hidden"><Meters stats={stats} /></div>}
-                {persistence !== "granted" && <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>}
+                {pendingCount > 0 && persistence !== "granted" && (
+                  <p className="m-0">
+                    {pendingCount === 1 ? "1 message waits" : `${pendingCount} messages wait`} to send. The browser may clear{" "}
+                    {pendingCount === 1 ? "it" : "them"} before {pendingCount === 1 ? "it does" : "they do"}.
+                  </p>
+                )}
                 {bufferFull && (
                   <p role="alert" className="notice-danger m-0">
                     Buffer full. Nothing new is captured until the backend takes the pending captures.

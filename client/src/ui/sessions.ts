@@ -11,6 +11,8 @@ export interface SessionListItem {
   sessionId?: SessionId;
   label: string;
   current: boolean;
+  /** When the Session opened; absent for a new one. */
+  openedAt?: string;
 }
 
 /** The title Extraction gave the Session; until it has one, the Thread (or "Session") and the time [at]. */
@@ -30,6 +32,7 @@ export function sessionList(sessions: SessionSummary[], current: SessionId | und
       sessionId: session.sessionId,
       label: sessionLabel(session, session.openedAt),
       current: session.sessionId === current,
+      openedAt: session.openedAt,
     }));
   return open.some((item) => item.current) ? open : [{ sessionId: current, label: "New session", current: true }, ...open];
 }
