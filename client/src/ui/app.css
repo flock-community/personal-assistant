@@ -618,6 +618,73 @@ body {
     font-weight: 600;
   }
 
+  /* The ⌘K palette: a hud-popover in the top layer, centred near the top of the window. */
+  .palette {
+    position: fixed;
+    margin: 12vh auto auto;
+    width: min(36rem, calc(100vw - 2rem));
+    max-height: 70vh;
+    color: var(--color-ink);
+    background: transparent;
+    border: 0;
+  }
+
+  .palette[open] {
+    display: flex;
+  }
+
+  .palette::backdrop {
+    background: var(--color-scrim);
+  }
+
+  .palette-option[aria-selected="true"] {
+    background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+  }
+
+  .palette-option[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  .palette-keys {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--color-muted);
+  }
+
+  /* Rendered while the user holds ⌘ in the desktop app (useModifierHints). */
+  .shortcut-hint {
+    position: absolute;
+    top: 50%;
+    right: 0.5rem;
+    translate: 0 -50%;
+    display: inline-flex;
+    padding: 1px 5px;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--color-on-accent);
+    background: var(--color-accent);
+    pointer-events: none;
+  }
+
+  /* A button's label is centred and fills it: the hint sits in the corner above the label. */
+  .hud-button > .shortcut-hint {
+    top: 3px;
+    right: 8px;
+    translate: none;
+    padding: 0 3px;
+    font-size: 0.5625rem;
+  }
+
+  .shortcut-hint-inline {
+    position: static;
+    translate: none;
+  }
+
   .option-pip {
     flex: none;
     width: 7px;

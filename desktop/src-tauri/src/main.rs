@@ -21,6 +21,7 @@ use tauri::{
     AppHandle, Manager, RunEvent, Runtime, State, Url,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     plugin::{self, TauriPlugin},
+    webview::PageLoadEvent,
 };
 
 #[derive(Deserialize, Default)]
@@ -79,8 +80,33 @@ fn external_links<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
+/// The Chat menu's items, which the client runs (client/src/ui/shortcuts.ts). The ids are its `MenuCommand`s.
+const CLIENT_COMMANDS: [&str; 6] = ["new-chat", "palette", "mail", "calendar", "notebook", "settings"];
+
+/// Hands a Chat menu item to the client as a DOM event. The Status screen has no listener, so there it does nothing.
+fn send_to_client(app: &AppHandle, command: &str) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let _ = window
+        .eval(format!("window.dispatchEvent(new CustomEvent('pa:shortcut', {{ detail: '{command}' }}))"));
+}
+
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
+    let chat = Submenu::with_items(
+        app,
+        "Chat",
+        true,
+        &[
+            &MenuItem::with_id(app, "new-chat", "New Chat", true, Some("CmdOrCtrl+N"))?,
+            &MenuItem::with_id(app, "palette", "Command Palette…", true, Some("CmdOrCtrl+K"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "mail", "Mail", true, Some("CmdOrCtrl+Shift+M"))?,
+            &MenuItem::with_id(app, "calendar", "Calendar", true, Some("CmdOrCtrl+Shift+C"))?,
+            &MenuItem::with_id(app, "notebook", "Notebook", true, Some("CmdOrCtrl+Shift+N"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
+        ],
+    )?;
     let stack = Submenu::with_items(
         app,
         "Assistant",
@@ -96,7 +122,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         ],
     )?;
     let before_window_and_help = menu.items()?.len().saturating_sub(2);
-    menu.insert(&stack, before_window_and_help)?;
+    menu.insert_items(&[&chat, &stack], before_window_and_help)?;
     Ok(menu)
 }
 
@@ -164,6 +190,12 @@ fn main() {
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     let app = builder
         .plugin(external_links())
+        // The client shows shortcut hints only in this window, where the Chat menu sends the shortcuts.
+        .on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                let _ = webview.eval("document.documentElement.dataset.desktop = ''");
+            }
+        })
         .invoke_handler(tauri::generate_handler![status, restart, log, assistant])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -197,6 +229,7 @@ fn main() {
                 "restart" => stack.restart(),
                 "update" => stack.update(),
                 "log" => open_log(&stack),
+                id if CLIENT_COMMANDS.contains(&id) => send_to_client(app, id),
                 _ => {}
             }
         })

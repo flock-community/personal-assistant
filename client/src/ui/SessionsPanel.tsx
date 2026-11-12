@@ -1,8 +1,25 @@
+import { useContext } from "react";
 import type { PersistenceState } from "../capture/buffer";
 import type { ModelList, SessionId } from "../capture/port";
 import { ModelControl } from "./ModelControl";
 import { NameControl } from "./NameControl";
 import type { SessionListItem } from "./sessions";
+import { ariaKeys, keysLabel, ShortcutHints } from "./shortcuts";
+
+/** The keys of a control, while the user holds ⌘ (useModifierHints). */
+function Hint({ keys, inline = false }: { keys: string; inline?: boolean }) {
+  if (!useContext(ShortcutHints)) return null;
+  return (
+    <kbd aria-hidden="true" className={`shortcut-hint${inline ? " shortcut-hint-inline" : ""}`}>
+      {keys}
+    </kbd>
+  );
+}
+
+/** Mod+1…9 for the first nine rows. */
+function rowKeys(index: number) {
+  return index < 9 ? String(index + 1) : undefined;
+}
 
 /** The Sessions view: the open Sessions, the current one marked. Closed ones are in the Audit. */
 export function SessionsPanel({
@@ -68,18 +85,28 @@ export function SessionsPanel({
   return (
     <nav aria-label="Sessions" className={`hud-rail flex-col gap-4 p-4 text-sm ${className}`}>
       <div className="flex flex-none items-baseline justify-between gap-2">
-        <h2 className="hud-label m-0 text-accent">Sessions</h2>
+        <h2 className="hud-label m-0 text-accent">
+          Sessions <Hint keys={keysLabel("K")} inline />
+        </h2>
         <span aria-hidden="true" className="hud-label tabular-nums">
           {String(sessions.length).padStart(2, "0")} open
         </span>
       </div>
       {/* The list scrolls on its own, so a long one never pushes the controls below out of reach. */}
       <ul className="session-list m-0 flex min-h-0 shrink list-none flex-col gap-1 overflow-y-auto p-0">
-        {sessions.map(({ sessionId, label, current }) =>
-          current || !sessionId ? (
+        {sessions.map(({ sessionId, label, current }, index) => {
+          const keys = rowKeys(index);
+          const hint = keys && <Hint keys={keysLabel(keys)} />;
+          return current || !sessionId ? (
             <li key={sessionId ?? "new"} aria-current="true">
-              <button type="button" onClick={onShowSession} className="session-item w-full truncate">
+              <button
+                type="button"
+                aria-keyshortcuts={keys && ariaKeys(keys)}
+                onClick={onShowSession}
+                className="session-item w-full truncate"
+              >
                 {label}
+                {hint}
               </button>
             </li>
           ) : (
@@ -87,18 +114,27 @@ export function SessionsPanel({
               <button
                 type="button"
                 disabled={!onSelectSession}
+                aria-keyshortcuts={keys && ariaKeys(keys)}
                 onClick={() => onSelectSession?.(sessionId)}
                 className="session-item w-full truncate"
               >
                 {label}
+                {hint}
               </button>
             </li>
-          ),
-        )}
+          );
+        })}
       </ul>
       <div className="grid flex-none grid-cols-2 gap-2">
-        <button type="button" disabled={!onNewSession} onClick={onNewSession} className="hud-button">
+        <button
+          type="button"
+          disabled={!onNewSession}
+          aria-keyshortcuts={ariaKeys("N")}
+          onClick={onNewSession}
+          className="hud-button"
+        >
           New session
+          <Hint keys={keysLabel("N")} />
         </button>
         <button type="button" disabled={!onCloseSession} onClick={onCloseSession} className="hud-button">
           Close session
@@ -106,18 +142,39 @@ export function SessionsPanel({
       </div>
       <p className="m-0 flex-none text-xs text-muted">Closed sessions are in the Audit.</p>
       <div className="grid flex-none grid-cols-2 gap-2">
-        <button type="button" aria-pressed={mailOpen} onClick={onToggleMail} className="hud-button">
+        <button
+          type="button"
+          aria-pressed={mailOpen}
+          aria-keyshortcuts={ariaKeys("M", true)}
+          onClick={onToggleMail}
+          className="hud-button"
+        >
           Mail
+          <Hint keys={keysLabel("M", true)} />
         </button>
-        <button type="button" aria-pressed={calendarOpen} onClick={onToggleCalendar} className="hud-button">
+        <button
+          type="button"
+          aria-pressed={calendarOpen}
+          aria-keyshortcuts={ariaKeys("C", true)}
+          onClick={onToggleCalendar}
+          className="hud-button"
+        >
           Calendar
+          <Hint keys={keysLabel("C", true)} />
         </button>
       </div>
       <div className="flex flex-none flex-col gap-2">
         <h2 className="hud-label m-0">Records</h2>
         <div className="grid grid-cols-2 gap-2">
-          <button type="button" aria-pressed={notebookOpen} onClick={onToggleNotebook} className="hud-button">
+          <button
+            type="button"
+            aria-pressed={notebookOpen}
+            aria-keyshortcuts={ariaKeys("N", true)}
+            onClick={onToggleNotebook}
+            className="hud-button"
+          >
             Notebook
+            <Hint keys={keysLabel("N", true)} />
           </button>
           <button type="button" aria-pressed={auditOpen} onClick={onToggleAudit} className="hud-button">
             Audit
