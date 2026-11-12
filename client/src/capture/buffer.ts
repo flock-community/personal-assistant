@@ -87,7 +87,17 @@ export class CaptureBuffer {
   }
 }
 
-export type PersistenceState = "granted" | "denied" | "unavailable";
+/** "app": the Android app holds the storage in its own, which Android does not evict (ADR 0038). */
+export type PersistenceState = "granted" | "denied" | "unavailable" | "app";
+
+/** Whether pending captures are safe from eviction. */
+export function persistenceKept(state: PersistenceState): boolean {
+  return state === "granted" || state === "app";
+}
+
+export function persistenceLabel(state: PersistenceState): string {
+  return state === "app" ? "App storage" : state === "granted" ? "Persisted" : "Not persisted";
+}
 
 /**
  * Maps an injected `persist`/`persisted` pair to a tri-state result, so it is

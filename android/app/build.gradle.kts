@@ -1,18 +1,40 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
+
+// The upload key for Google Play lives outside the checkout. Point at another properties file with
+// -PuploadKeyProperties=<path>. Without one, a release build is signed with the debug key, for sideloading (ADR 0034).
+val uploadKeyProperties = file(
+    providers.gradleProperty("uploadKeyProperties").orNull
+        ?: "${System.getProperty("user.home")}/.android/personal-assistant-upload.properties"
+)
 
 android {
     namespace = "community.flock.personalassistant"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "community.flock.personalassistant"
+        applicationId = "dev.tamrell.pa"
         // 31: the vibrator manager, and a microphone foreground service as Android 14 and later require it.
         minSdk = 31
         targetSdk = 36
+        // Google Play refuses a bundle whose versionCode it has seen: raise it for every upload.
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    signingConfigs {
+        if (uploadKeyProperties.exists()) {
+            val key = Properties().apply { uploadKeyProperties.inputStream().use { load(it) } }
+            create("upload") {
+                storeFile = file(key.getProperty("storeFile"))
+                storePassword = key.getProperty("storePassword")
+                keyAlias = key.getProperty("keyAlias")
+                keyPassword = key.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -23,8 +45,8 @@ android {
         }
         release {
             isMinifyEnabled = false
-            // Sideloaded onto the user's own phone (ADR 0034): the debug key signs it, and no store sees it.
-            signingConfig = signingConfigs.getByName("debug")
+            // The upload key when present, so that Google Play accepts the bundle; the debug key otherwise.
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
 

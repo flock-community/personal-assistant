@@ -1,0 +1,18 @@
+{
+  "global": "PersonalAssistantAndroid",
+  "changedEvent": "personal-assistant-android",
+  "transcriptions": ["laptop", "phone"],
+  "speechPacks": ["installed", "downloading", "available", "unsupported", "no_recogniser"],
+  "themes": ["jarvis", "gilded", "catppuccin-mocha"],
+  "methods": [
+    "checkSpeechPack",
+    "downloadSpeechPack",
+    "openVoiceNotes",
+    "phoneSettings",
+    "recordVoiceNote",
+    "setAddress",
+    "setLanguage",
+    "setTheme",
+    "setTranscription"
+  ]
+}

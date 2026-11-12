@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { PersistenceState } from "../capture/buffer";
+import { persistenceKept, persistenceLabel, type PersistenceState } from "../capture/buffer";
 import type { Disclosure, RecalledFact } from "../capture/port";
 import { useAssistantName } from "./assistantName";
 import { DisclosureDot, DisclosureList } from "./DisclosureList";
@@ -189,7 +189,7 @@ export function ColdOpen({
         </div>
         <div>
           <dt>Storage</dt>
-          <dd className={persistence === "granted" ? "" : "text-pending"}>{persistence === "granted" ? "Persisted" : "Not persisted"}</dd>
+          <dd className={persistenceKept(persistence) ? "" : "text-pending"}>{persistenceLabel(persistence)}</dd>
         </div>
         <div>
           <dt>Queue</dt>

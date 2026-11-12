@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery } from "./motion";
-import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
+import { BufferFull, CaptureBuffer, persistenceKept, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
@@ -47,6 +47,8 @@ import { deriveReactorState } from "./reactorState";
 import { loadLastSession, saveLastSession, sessionLabel, sessionList } from "./sessions";
 import { Telemetry } from "./Telemetry";
 import { loadTheme, saveTheme, type Theme } from "./theme";
+import { androidApp } from "./android";
+import { PhoneSettingsSection } from "./PhoneSettingsSection";
 import { FailedReply } from "./FailedReply";
 import { modelProblem } from "./models";
 import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
@@ -79,6 +81,8 @@ type DevWindow = Window & { __seedLongSession?: () => void };
 /** Replaceable (ADR 0009): the surface over the capture buffer. */
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
+  // The Android app's bridge (ADR 0038): there from the first script, or not at all.
+  const [android] = useState(() => androidApp());
   const transportRef = useRef(httpTransport());
   // Throwaway: a new one per cold open or close.
   const clientGroupRef = useRef(crypto.randomUUID());
@@ -99,7 +103,7 @@ export function App() {
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [composerHasText, setComposerHasText] = useState(false);
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
-  const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
+  const [persistence, setPersistence] = useState<PersistenceState>(android ? "app" : "unavailable");
   const [bufferFull, setBufferFull] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sessionsOpen, setSessionsOpen] = useState(false);
@@ -136,6 +140,7 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     saveTheme(theme);
+    android?.setTheme(theme);
   }, [theme]);
 
   // While a request waits for the user, the assistant is not replying: the turn is held on the answer.
@@ -479,7 +484,7 @@ export function App() {
       openErase(eraseRequest);
       return true;
     }
-    if (!askedToPersist.current) {
+    if (!askedToPersist.current && !android) {
       askedToPersist.current = true;
       void persistenceState(navigator.storage).then(setPersistence);
     }
@@ -986,6 +991,7 @@ export function App() {
       onShowSession={onShowSession}
       onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
       onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
+      onRecordVoiceNote={android ? () => android.recordVoiceNote() : undefined}
       persistence={persistence}
       pendingCount={pendingCount}
       models={models}
@@ -1089,6 +1095,7 @@ export function App() {
                   onReset={() => harnessCall(() => transportRef.current.resetHarness())}
                   onRenameAssistant={renameAssistant}
                   vault={vaultActions}
+                  phone={android && <PhoneSettingsSection app={android} />}
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
@@ -1163,7 +1170,7 @@ export function App() {
             <div ref={dockRef} className="dock relative z-10 flex-none">
               <div className="notices space-y-1 px-4 pb-1 empty:hidden">
                 {stats && !pageOpen && <div className="lg:hidden"><Meters stats={stats} /></div>}
-                {persistence !== "granted" && <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>}
+                {!persistenceKept(persistence) && <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>}
                 {bufferFull && (
                   <p role="alert" className="notice-danger m-0">
                     Buffer full. Nothing new is captured until the backend takes the pending captures.

@@ -106,7 +106,7 @@ cd client && npm run build && BACKEND_URL=http://127.0.0.1:8080 npm run preview 
 tailscale serve --bg 4173                                                         # https://<machine>.<tailnet>.ts.net
 ```
 
-Open the `ts.net` URL on the phone and use "Add to Home Screen" in Safari or "Install app" in Chrome. Everything listens on loopback only and the backend has no authentication of its own, so `tailscale serve` is the only way in from another device.
+Open the `ts.net` URL on an iPhone and use "Add to Home Screen" in Safari. On Android, use the app below instead. Everything listens on loopback only and the backend has no authentication of its own, so `tailscale serve` is the only way in from another device.
 
 ### 🎙️ Voice notes from the side button (Android)
 
@@ -118,7 +118,7 @@ make whisper                 # fetches the Whisper model the first time (1.6 GB)
 make android-install         # with the phone on USB debugging; needs the Android SDK and JDK 17+
 ```
 
-Open **Braindump** once, unlocked: allow the microphone and notifications and enter the `https://<machine>.<tailnet>.ts.net` address. Then bind the side button: make Braindump the digital assistant app (Settings → Apps → Default apps → Digital assistant app) and set Settings → Advanced features → Side button → Press and hold to the digital assistant. Tailscale must be on for a note to leave the phone. The side button starts a recording and stops it again; the Braindump icon only opens the screen, where you tap Record.
+On Android the app is also the client ([ADR-0038](docs/adr/0038-the-android-app-is-the-client-on-android.md)): its **Assistant** icon opens the full web client, everything the PWA does. The microphone next to **New session** in the Sessions panel opens the recorder and records a voice note, which the assistant answers in a new Session; **‹ Assistant** or back returns to the client. Open it once, unlocked, and enter the `https://<machine>.<tailnet>.ts.net` address. The address, the transcription and the language are in the client's Settings under **This phone**; the theme follows the client's. Then bind the side button: make the app the digital assistant app (Settings → Apps → Default apps → Digital assistant app) and set Settings → Advanced features → Side button → Press and hold to the digital assistant. Tailscale must be on for the client to load and for a note to leave the phone. The side button starts a recording and stops it again, also from the lock screen, where only the recorder shows.
 
 ### 🧪 Tests
 

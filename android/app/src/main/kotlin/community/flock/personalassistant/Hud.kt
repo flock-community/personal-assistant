@@ -41,8 +41,8 @@ object Hud {
     enum class Button { Plain, Primary, Danger, Quiet }
 
     /** `.hud-button` and its variants: a bevel cut of 6dp, and a brighter edge while pressed (the web's hover). */
-    fun button(view: View, kind: Button) {
-        val c = view.context
+    /** [c]: the context whose theme gives the colours; another theme's, to paint a view again in it. */
+    fun button(view: View, kind: Button, c: Context = view.context) {
         val accent = color(c, R.attr.hudAccent)
         val line = color(c, R.attr.hudLine)
         val danger = color(c, R.attr.hudDanger)

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The HUD of the web client on one screen: the reactor says what the recorder does, and the frame below holds what
-     only an unlocked phone may see. Backgrounds of the controls are bevelled in code (Hud). -->
+<!-- The Voice notes view (ADR 0038), and all there is over the lock screen: the reactor says what the recorder does, and
+     the frame below holds what only an unlocked phone may see. Backgrounds of the controls are bevelled in code (Hud). -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/root"
+    android:id="@+id/voice_notes"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true">
@@ -20,6 +20,15 @@
             android:layout_height="48dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
+
+            <!-- Back to the client; not over the lock screen. -->
+            <Button
+                android:id="@+id/to_assistant"
+                style="@style/Hud.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="12dp"
+                android:text="@string/to_assistant" />
 
             <TextView
                 style="@style/Hud.Label"
@@ -195,112 +204,14 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <!-- Where the settings are: the address and the transcription are the assistant's, under This phone. -->
             <TextView
-                style="@style/Hud.Label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:labelFor="@+id/address"
-                android:text="@string/address_label" />
-
-            <LinearLayout
+                android:id="@+id/settings_hint"
+                style="@style/Hud.Body"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <EditText
-                    android:id="@+id/address"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:fontFamily="@font/jetbrains_mono"
-                    android:hint="@string/address_hint"
-                    android:imeOptions="actionDone"
-                    android:importantForAutofill="no"
-                    android:inputType="textUri"
-                    android:minHeight="44dp"
-                    android:singleLine="true"
-                    android:textColor="?attr/hudInk"
-                    android:textColorHint="?attr/hudMuted"
-                    android:textCursorDrawable="@null"
-                    android:textSize="14sp" />
-
-                <Button
-                    android:id="@+id/save_address"
-                    style="@style/Hud.Button"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:text="@string/save" />
-            </LinearLayout>
-
-            <!-- Where a voice note becomes text (ADR 0035). Rows are made in code. -->
-            <TextView
-                style="@style/Hud.Label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:text="@string/transcription_label" />
-
-            <LinearLayout
-                android:id="@+id/transcriptions"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="vertical" />
-
-            <LinearLayout
-                android:id="@+id/on_phone"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <TextView
-                    style="@style/Hud.Label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="@string/language_label" />
-
-                <LinearLayout
-                    android:id="@+id/languages"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="vertical" />
-
-                <TextView
-                    android:id="@+id/pack_status"
-                    style="@style/Hud.Body"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:textSize="14sp" />
-
-                <Button
-                    android:id="@+id/download_pack"
-                    style="@style/Hud.Button"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="@string/download_pack" />
-            </LinearLayout>
-
-            <!-- The theme picker: one row per theme, as the web client's theme control. Rows are made in code. -->
-            <TextView
-                style="@style/Hud.Label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:text="@string/theme_label" />
-
-            <LinearLayout
-                android:id="@+id/themes"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="vertical" />
+                android:text="@string/voice_settings_hint"
+                android:textSize="14sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

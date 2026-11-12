@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import type { HarnessValues, HarnessView } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { NameControl } from "./NameControl";
@@ -121,6 +121,7 @@ export function SettingsView({
   onReset,
   onRenameAssistant,
   vault,
+  phone,
 }: {
   view?: HarnessView;
   loadError?: string;
@@ -129,6 +130,8 @@ export function SettingsView({
   /** The assistant's name has its own route and store (ADR 0035); the page edits it there. */
   onRenameAssistant?: (name: string) => Promise<unknown>;
   vault?: VaultActions;
+  /** The settings of the phone, in the Android app (ADR 0038): they do not need the backend. */
+  phone?: ReactNode;
 }) {
   const [shown, setShown] = useState<HarnessView | undefined>(view);
   const [draft, setDraft] = useState<Draft>(() => (view ? draftOf(view.settings) : {}));
@@ -149,6 +152,7 @@ export function SettingsView({
         <p aria-hidden="true" className="hud-label page-kicker">
           Settings <span className="text-accent">//</span> harness
         </p>
+        {phone}
         <p role={loadError ? "alert" : "status"} className={`m-0 ${loadError ? "text-danger" : "text-muted"}`}>
           {loadError ?? "Loading settings."}
         </p>
@@ -202,6 +206,7 @@ export function SettingsView({
       <p aria-hidden="true" className="hud-label page-kicker">
         Settings <span className="text-accent">//</span> harness
       </p>
+      {phone}
       <p className="m-0 mb-4 text-sm text-muted">
         Saved values lie over config.toml and its environment overrides. <Applies atRestart={false} /> applies from the
         next reply; <Applies atRestart /> applies when the backend restarts.

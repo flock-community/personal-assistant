@@ -101,7 +101,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: whisper android android-install android-test download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: whisper android android-bundle android-install android-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli
 
 help: ## Show this help
@@ -339,16 +339,27 @@ whisper: ## Serve speech to text for voice notes on :8002 (fetches the Whisper m
 	@echo "==> whisper-server  model=$(WHISPER_MODEL)  port=$(WHISPER_PORT)"
 	whisper-server -m "$(WHISPER_FILE)" --host 127.0.0.1 --port $(WHISPER_PORT) -l auto
 
-# ADR 0034: the Android app that records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
+# ADR 0034, ADR 0038: the Android app, the client on Android that also records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
 ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ANDROID_APK  := android/app/build/outputs/apk/release/app-release.apk
+ANDROID_AAB  := android/app/build/outputs/bundle/release/app-release.aab
 
-android: ## Build the Android voice-note app
+android: ## Build the Android app: the client, and voice notes from the side button
 	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew assembleRelease
 	@echo "==> $(ANDROID_APK)"
 
+android-bundle: ## Build the Android app bundle for Google Play, signed with the upload key in ~/.android
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew bundleRelease
+	@echo "==> $(ANDROID_AAB)"
+
 android-test: ## Run the unit tests of the Android app
 	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest
+
+# ADR 0038: the client in the app and the app's bridge must agree (client/src/ui/android-bridge). Run after a change to
+# either side; the browser tests start their own dev server with the fake backend on :5199.
+android-contract: ## Check the client and the Android app against their bridge contract, both sides
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest --tests '*BridgeContractTest' --tests '*PhoneSettingsTest'
+	cd client && npx vitest run src/ui/android src/ui/PhoneSettingsSection src/ui/SessionsPanel && npx playwright test e2e/android.spec.ts
 
 android-install: android ## Build the Android app and install it on the phone on USB
 	"$(ANDROID_HOME)/platform-tools/adb" install -r $(ANDROID_APK)

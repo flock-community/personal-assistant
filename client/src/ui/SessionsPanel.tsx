@@ -1,4 +1,4 @@
-import type { PersistenceState } from "../capture/buffer";
+import { persistenceKept, persistenceLabel, type PersistenceState } from "../capture/buffer";
 import type { ModelList, SessionId } from "../capture/port";
 import { ModelControl } from "./ModelControl";
 import { NameControl } from "./NameControl";
@@ -10,6 +10,7 @@ export function SessionsPanel({
   onShowSession,
   onSelectSession,
   onNewSession,
+  onRecordVoiceNote,
   persistence,
   pendingCount,
   models,
@@ -40,6 +41,8 @@ export function SessionsPanel({
   onSelectSession?: (sessionId: SessionId) => void;
   /** Absent while captures are pending, as [onSelectSession]. */
   onNewSession?: () => void;
+  /** In the Android app only (ADR 0038): a voice note, which the backend answers in a Session of its own. */
+  onRecordVoiceNote?: () => void;
   /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
   onCloseSession?: () => void;
   onToggleMail: () => void;
@@ -96,10 +99,24 @@ export function SessionsPanel({
           ),
         )}
       </ul>
-      <div className="grid flex-none grid-cols-2 gap-2">
+      <div className={`grid flex-none gap-2 ${onRecordVoiceNote ? "grid-cols-[1fr_auto_1fr]" : "grid-cols-2"}`}>
         <button type="button" disabled={!onNewSession} onClick={onNewSession} className="hud-button">
           New session
         </button>
+        {onRecordVoiceNote && (
+          <button
+            type="button"
+            aria-label="New session from a voice note"
+            title="New session from a voice note"
+            onClick={onRecordVoiceNote}
+            className="hud-button min-w-11"
+          >
+            <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-none">
+              <rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25V14.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+            </svg>
+          </button>
+        )}
         <button type="button" disabled={!onCloseSession} onClick={onCloseSession} className="hud-button">
           Close session
         </button>
@@ -140,7 +157,7 @@ export function SessionsPanel({
       </button>
       <dl className="readout m-0 mt-auto grid flex-none grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         <dt>Storage</dt>
-        <dd className={persistence === "granted" ? "" : "text-pending"}>{persistence === "granted" ? "Persisted" : "Not persisted"}</dd>
+        <dd className={persistenceKept(persistence) ? "" : "text-pending"}>{persistenceLabel(persistence)}</dd>
         <dt>Pending</dt>
         <dd className={pendingCount > 0 ? "text-pending" : ""}>{pendingCount}</dd>
       </dl>
