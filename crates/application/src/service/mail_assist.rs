@@ -304,7 +304,7 @@ impl MailAssistService {
     /// Writes the summary and the verdict of inbox mails that lack one, at most `prefetch_max_mails` mails. It stops
     /// when a turn starts, cancelling the model call in flight, and records its run only when it reached its end.
     async fn prefetch(&self, settings: &MailAssistSettings, now: DateTime<Utc>) {
-        if settings.prefetch_max_mails == 0
+        if !settings.prefetch
             || !self.due("prefetch", settings.prefetch_every_hours, now)
             || self.memory.refused()
             || *self.turns.borrow() > 0
@@ -376,6 +376,9 @@ impl MailAssistService {
     /// The ids of inbox mails, newest first, that have no summary or no verdict, at most `limit`.
     async fn inbox_mails_to_prefetch(&self, limit: usize) -> Result<Vec<String>, MailAssistError> {
         let (mut ids, mut after) = (Vec::new(), None::<String>);
+        if limit == 0 {
+            return Ok(ids);
+        }
         loop {
             let page =
                 self.mail.search("", after.as_deref()).await.map_err(|_| MailAssistUnavailable::Mailbox)?;

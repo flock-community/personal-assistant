@@ -25,12 +25,13 @@ Each kind has a cap and a TTL. The TTL counts from `updated_at` and applies to a
 verdicts are over their cap, the sweeper deletes the oldest by `updated_at`. A draft is never deleted to make room. A
 new draft over the cap is refused, also after the user lowers the cap.
 
-A background task runs a sweeper and a prefetch. The prefetch writes the summary and the verdict of inbox mails that
-have none, at most a set number of mails in one run. Both keep their last run time in the database, so a restart inside
-the gate does not run them again. The prefetch writes its last run time at the end of a run. A run that a turn or a
-refusal of the model server stopped does not count, so the next wake continues it. The prefetch does not start while a
-turn runs and stops when a turn starts. It cancels the model call in flight and stores nothing from it. It also skips
-its run while the model server has no memory. When Gmail is not connected, the task does not start.
+A background task runs a sweeper and a prefetch. The prefetch is off by default and runs only after the user switches it
+on. Before that, no mail goes to the model in the background. The prefetch writes the summary and the verdict of inbox
+mails that have none, at most a set number of mails in one run. Both keep their last run time in the database, so a
+restart inside the gate does not run them again. The prefetch writes its last run time at the end of a run. A run that a
+turn or a refusal of the model server stopped does not count, so the next wake continues it. The prefetch does not start
+while a turn runs and stops when a turn starts. It cancels the model call in flight and stores nothing from it. It also
+skips its run while the model server has no memory. When Gmail is not connected, the task does not start.
 
 A mail longer than the room in the model window is cut. The cut keeps the closing marker and adds a note. The room is
 the window minus the reply budget and a safety margin, because the token count is an estimate. When the room cannot

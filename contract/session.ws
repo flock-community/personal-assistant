@@ -295,6 +295,7 @@ type MailAssistSettings {
   draft: MailAssistLimit?,
   wakeMinutes: Integer?,
   sweepEveryHours: Integer?,
+  prefetch: Boolean?,
   prefetchEveryHours: Integer?,
   prefetchMaxMails: Integer?
 }

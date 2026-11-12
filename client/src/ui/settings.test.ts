@@ -43,15 +43,50 @@ describe("settings", () => {
       "mail_assist.draft.ttl_days",
       "mail_assist.wake_minutes",
       "mail_assist.sweep_every_hours",
+      "mail_assist.prefetch",
       "mail_assist.prefetch_every_hours",
       "mail_assist.prefetch_max_mails",
     ]);
     const field = (key: string) => FIELDS.find((f) => f.key === key)!;
     expect(parseField(field("mail_assist.summary.cap"), "0")).toEqual({ problem: expect.any(String) });
     expect(parseField(field("mail_assist.summary.cap"), "10001")).toEqual({ problem: expect.any(String) });
-    expect(parseField(field("mail_assist.prefetch_max_mails"), "0")).toEqual({ value: 0 });
+    expect(parseField(field("mail_assist.prefetch_max_mails"), "0")).toEqual({ problem: expect.any(String) });
+    expect(parseField(field("mail_assist.prefetch_max_mails"), "1")).toEqual({ value: 1 });
+    expect(field("mail_assist.prefetch").kind).toBe("switch");
+    expect(field("mail_assist.prefetch_every_hours").shownWhen).toBe("mail_assist.prefetch");
+    expect(field("mail_assist.prefetch_max_mails").shownWhen).toBe("mail_assist.prefetch");
+    expect(field("mail_assist.wake_minutes").shownWhen).toBeUndefined();
     expect(parseField(field("mail_assist.prefetch_max_mails"), "201")).toEqual({ problem: expect.any(String) });
     expect(parseField(field("mail_assist.wake_minutes"), "1441")).toEqual({ problem: expect.any(String) });
+  });
+
+  describe("a field that is shown only while a switch is on", () => {
+    const stored = { "mail_assist.prefetch": false, "mail_assist.prefetch_every_hours": 1, "mail_assist.prefetch_max_mails": 25 };
+
+    it("is ignored while the switch is off: a cleared value is no problem, is not counted and is not sent", () => {
+      const on = { ...draftOf(stored), "mail_assist.prefetch": true, "mail_assist.prefetch_max_mails": "" };
+      expect(changes(on, stored).problems).toEqual({ "mail_assist.prefetch_max_mails": "Required." });
+
+      const off = { ...on, "mail_assist.prefetch": false };
+
+      expect(changes(off, stored)).toEqual({ values: {}, problems: {} });
+    });
+
+    it("is not checked when the saved value is out of range, as 0 from an older config.toml is", () => {
+      const old = { ...stored, "mail_assist.prefetch_max_mails": 0 };
+
+      expect(changes(draftOf(old), old)).toEqual({ values: {}, problems: {} });
+    });
+
+    it("is not counted or saved when it changed while hidden, and is again when the switch is on", () => {
+      const hidden = { ...draftOf(stored), "mail_assist.prefetch_max_mails": "50" };
+      expect(changes(hidden, stored)).toEqual({ values: {}, problems: {} });
+
+      expect(changes({ ...hidden, "mail_assist.prefetch": true }, stored)).toEqual({
+        values: { "mail_assist.prefetch": true, "mail_assist.prefetch_max_mails": 50 },
+        problems: {},
+      });
+    });
   });
 
   it("reads the refused key from an invalid-setting description", () => {

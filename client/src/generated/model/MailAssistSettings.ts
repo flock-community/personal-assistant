@@ -8,6 +8,7 @@ export type MailAssistSettings = {
   "draft": MailAssistLimit | undefined,
   "wakeMinutes": number | undefined,
   "sweepEveryHours": number | undefined,
+  "prefetch": boolean | undefined,
   "prefetchEveryHours": number | undefined,
   "prefetchMaxMails": number | undefined
 }

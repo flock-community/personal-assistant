@@ -341,7 +341,7 @@ async fn the_prefetch_handles_only_inbox_mails_without_a_summary_or_verdict_and_
     let fakes = Fakes::new().with_gmail_mails(40);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch_max_mails", "3")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "3")]);
     let now = clock.now();
     fakes.store.save(&row("m1", MailAssistKind::Summary, now)).unwrap();
     fakes.store.save(&MailAssistEntry {
@@ -374,7 +374,7 @@ async fn a_prefetch_inside_its_gate_does_nothing() {
     let fakes = Fakes::new().with_gmail_mails(40);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch_max_mails", "1")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "1")]);
     services.mail_assist.wake().await;
     clock.advance(0);
 
@@ -391,6 +391,7 @@ async fn the_prefetch_yields_to_a_turn_that_starts_mid_run_and_stores_nothing_fr
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = Arc::new(services_on(&fakes, &clock));
+    save_settings(&services, &[("mail_assist.prefetch", "true")]);
     let summary = fakes.model.hold_next_mail_summary();
     let wake = tokio::spawn({
         let services = services.clone();
@@ -417,6 +418,7 @@ async fn the_prefetch_does_not_start_while_a_turn_runs() {
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]);
     let turn = fakes.model.hold_next_turn();
     let session = send(&services, "hi").await;
     turn.started.notified().await;
@@ -434,6 +436,7 @@ async fn the_prefetch_is_skipped_while_the_model_server_has_no_memory() {
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]);
     fakes.model.reply(Err(ModelError::OutOfMemory { model: None, model_gb: None, ceiling_gb: None }));
     let session = send(&services, "hi").await;
     services.replies.idle(&session).await;
@@ -449,6 +452,7 @@ async fn a_prefetch_the_model_server_refuses_for_memory_on_its_last_mail_does_no
     let fakes = Fakes::new().with_gmail_mails(1);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]);
     fakes.model.mail_summary(Err(ModelError::OutOfMemory { model: None, model_gb: None, ceiling_gb: None }));
 
     services.mail_assist.wake().await;
@@ -458,16 +462,35 @@ async fn a_prefetch_the_model_server_refuses_for_memory_on_its_last_mail_does_no
 }
 
 #[tokio::test]
-async fn a_prefetch_maximum_of_zero_switches_the_prefetch_off() {
+async fn the_prefetch_does_nothing_while_it_is_off_which_it_is_by_default_and_the_sweeper_still_runs() {
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch_max_mails", "0")]);
+    fakes.store.save(&row("old", MailAssistKind::Summary, clock.now() - Duration::days(15))).unwrap();
 
     services.mail_assist.wake().await;
 
     assert_eq!(searches(&fakes), 0);
+    assert!(fakes.model.mail_prompts.lock().unwrap().is_empty());
+    assert_eq!(fakes.store.last_run("prefetch").unwrap(), None);
     assert!(fakes.store.all().unwrap().is_empty());
+    assert_eq!(fakes.store.last_run("sweep").unwrap(), Some(clock.now()));
+}
+
+#[tokio::test]
+async fn a_prefetch_switched_on_by_a_saved_setting_runs_at_the_next_wake_and_off_again_stops_it() {
+    let fakes = Fakes::new().with_gmail_mails(3);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "1")]);
+
+    services.mail_assist.wake().await;
+    assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1"]);
+
+    save_settings(&services, &[("mail_assist.prefetch", "false")]);
+    clock.advance(2);
+    services.mail_assist.wake().await;
+    assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1"]);
 }
 
 #[tokio::test]
@@ -475,7 +498,7 @@ async fn a_saved_setting_applies_at_the_next_wake() {
     let fakes = Fakes::new().with_gmail_mails(5);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch_max_mails", "1")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "1")]);
 
     services.mail_assist.wake().await;
 
@@ -487,6 +510,7 @@ async fn a_mail_that_fails_is_skipped_and_the_run_goes_on() {
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]);
     fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
 
     services.mail_assist.wake().await;
@@ -533,4 +557,20 @@ async fn the_audit_export_contains_the_mail_assist_rows() {
     let page = pages.iter().find(|p| p.title == "Mail assist").expect("a Mail assist page");
     assert!(page.markdown.contains("m1 · thread t-m1 · summary · test-model"));
     assert!(page.markdown.contains("> Mail summary."));
+}
+
+#[tokio::test]
+async fn a_prefetch_limit_of_zero_from_the_configuration_takes_no_mail() {
+    let fakes = Fakes::new().with_gmail_mails(3);
+    let clock = TestClock::new();
+    let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
+    let mut settings = Settings::default();
+    settings.mail_assist.prefetch = true;
+    settings.mail_assist.prefetch_max_mails = 0;
+    let services = Services::new(Ports { clock, ..fakes.ports() }, settings, tokens).unwrap();
+
+    services.mail_assist.wake().await;
+
+    assert!(fakes.model.mail_prompts.lock().unwrap().is_empty());
+    assert!(fakes.store.all().unwrap().is_empty());
 }

@@ -36,8 +36,8 @@ fn the_mail_assist_defaults_are_the_ones_of_the_decision() {
     assert_eq!((m.verdict.cap, m.verdict.ttl_days), (2000, 30));
     assert_eq!((m.draft.cap, m.draft.ttl_days), (100, 60));
     assert_eq!(
-        (m.wake_minutes, m.sweep_every_hours, m.prefetch_every_hours, m.prefetch_max_mails),
-        (15, 6, 1, 25)
+        (m.prefetch, m.wake_minutes, m.sweep_every_hours, m.prefetch_every_hours, m.prefetch_max_mails),
+        (false, 15, 6, 1, 25)
     );
 }
 

@@ -157,6 +157,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     draft: { cap: 100, ttlDays: 60 },
     wakeMinutes: 15,
     sweepEveryHours: 6,
+    prefetch: false,
     prefetchEveryHours: 1,
     prefetchMaxMails: 25,
   },

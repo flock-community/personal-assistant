@@ -44,6 +44,23 @@ describe("SettingsView", () => {
     expect(html).not.toMatch(/<input[^>]*value="omlx"/);
   });
 
+  it("hides the prefetch's own settings while the prefetch is off and shows them when it is on", () => {
+    const mail = (prefetch: boolean): HarnessView => ({
+      ...view,
+      settings: { ...view.settings, "mail_assist.prefetch": prefetch, "mail_assist.prefetch_every_hours": 1, "mail_assist.prefetch_max_mails": 25, "mail_assist.wake_minutes": 15 },
+    });
+
+    const off = render(mail(false));
+    const on = render(mail(true));
+
+    expect(off).toContain('data-key="mail_assist.prefetch"');
+    expect(off).toContain('data-key="mail_assist.wake_minutes"');
+    expect(off).not.toContain('data-key="mail_assist.prefetch_every_hours"');
+    expect(off).not.toContain('data-key="mail_assist.prefetch_max_mails"');
+    expect(on).toContain('data-key="mail_assist.prefetch_every_hours"');
+    expect(on).toContain('data-key="mail_assist.prefetch_max_mails"');
+  });
+
   it("says only whether each secret is set and where it comes from", () => {
     const html = render(view);
 

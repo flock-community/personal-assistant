@@ -36,8 +36,8 @@ pub struct KindLimit {
     pub ttl_days: u32,
 }
 
-/// The mail-assist limits and the timing of its background task (ADR 0038). 0 prefetch mails switches the prefetch
-/// off.
+/// The mail-assist limits and the timing of its background task (ADR 0038). The prefetch is off until the user
+/// switches it on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MailAssistSettings {
     pub summary: KindLimit,
@@ -45,6 +45,7 @@ pub struct MailAssistSettings {
     pub draft: KindLimit,
     pub wake_minutes: u32,
     pub sweep_every_hours: u32,
+    pub prefetch: bool,
     pub prefetch_every_hours: u32,
     pub prefetch_max_mails: u32,
 }
@@ -97,6 +98,7 @@ impl Default for Settings {
                 draft: KindLimit { cap: 100, ttl_days: 60 },
                 wake_minutes: 15,
                 sweep_every_hours: 6,
+                prefetch: false,
                 prefetch_every_hours: 1,
                 prefetch_max_mails: 25,
             },

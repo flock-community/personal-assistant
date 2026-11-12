@@ -71,8 +71,8 @@ pub struct MailAssistKindConfig {
     pub ttl_days: u32,
 }
 
-/// What the assistant stores about the user's mail, and when its background task runs (ADR 0038). 0 for
-/// `prefetch_max_mails` switches the prefetch off.
+/// What the assistant stores about the user's mail, and when its background task runs (ADR 0038). `prefetch` switches
+/// the prefetch on; it is off by default.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct MailAssistConfig {
@@ -81,6 +81,7 @@ pub struct MailAssistConfig {
     pub draft: MailAssistKindConfig,
     pub wake_minutes: u32,
     pub sweep_every_hours: u32,
+    pub prefetch: bool,
     pub prefetch_every_hours: u32,
     pub prefetch_max_mails: u32,
 }
@@ -94,6 +95,7 @@ impl From<MailAssistSettings> for MailAssistConfig {
             draft: kind(m.draft),
             wake_minutes: m.wake_minutes,
             sweep_every_hours: m.sweep_every_hours,
+            prefetch: m.prefetch,
             prefetch_every_hours: m.prefetch_every_hours,
             prefetch_max_mails: m.prefetch_max_mails,
         }
@@ -596,6 +598,7 @@ impl Config {
                     draft: kind(&m.draft),
                     wake_minutes: m.wake_minutes,
                     sweep_every_hours: m.sweep_every_hours,
+                    prefetch: m.prefetch,
                     prefetch_every_hours: m.prefetch_every_hours,
                     prefetch_max_mails: m.prefetch_max_mails,
                 }
