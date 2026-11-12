@@ -24,6 +24,7 @@ object Settings {
     private const val THEME = "theme"
     private const val TRANSCRIPTION = "transcription"
     private const val LANGUAGE = "language"
+    private const val ASSISTANT_NAME = "assistant-name"
 
     private fun preferences(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -38,6 +39,13 @@ object Settings {
 
     fun setTheme(context: Context, theme: HudTheme) {
         preferences(context).edit().putString(THEME, theme.key).apply()
+    }
+
+    /** The assistant's name (ADR 0035), as the client last told it; null until it has. */
+    fun assistantName(context: Context): String? = preferences(context).getString(ASSISTANT_NAME, null)
+
+    fun setAssistantName(context: Context, name: String) {
+        preferences(context).edit().putString(ASSISTANT_NAME, name).apply()
     }
 
     /** Where a voice note becomes text: on the laptop, the default, or on this phone (ADR 0035). */

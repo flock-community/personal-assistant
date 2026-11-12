@@ -98,6 +98,19 @@ test("the client's theme reaches the app, at start and when it changes", async (
   await expect.poll(async () => (await called(page, "setTheme")).at(-1)).toEqual(["gilded"]);
 });
 
+test("the assistant's name reaches the app, at start and when it is renamed", async ({ page }) => {
+  await asAndroidApp(page);
+  await page.goto("/");
+  const told = async () => [...new Set((await called(page, "setAssistantName")).map(([name]) => name))];
+  await expect.poll(told).toEqual(["Milo"]);
+
+  const sessions = page.getByRole("navigation", { name: "Sessions" });
+  await sessions.getByLabel("Assistant name").fill("Sam");
+  await sessions.getByRole("button", { name: "Rename" }).click();
+  await expect.poll(told).toEqual(["Milo", "Sam"]);
+  await page.request.put("/assistant/name", { data: { name: "Milo" } });
+});
+
 test("This phone shows the app's settings and changes them through the app", async ({ page }) => {
   await asAndroidApp(page, { ...phoneSettings, transcription: "laptop" });
   await page.goto("/");

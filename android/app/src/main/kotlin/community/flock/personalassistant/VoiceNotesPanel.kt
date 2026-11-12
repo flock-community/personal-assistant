@@ -28,8 +28,12 @@ class VoiceNotesPanel(private val activity: Activity, private val onRecord: () -
     private val refusedCount: TextView = activity.findViewById(R.id.refused_count)
     private val untranscribed: View = activity.findViewById(R.id.untranscribed)
     private val untranscribedCount: TextView = activity.findViewById(R.id.untranscribed_count)
+    private val headerName: TextView = activity.findViewById(R.id.header_name)
 
     init {
+        Hud.header(activity.findViewById(R.id.voice_header))
+        activity.findViewById<View>(R.id.brand_mark).background = Hud.BrandMark(activity)
+        showName()
         Hud.button(primary, Hud.Button.Primary)
         Hud.button(discard, Hud.Button.Danger)
         Hud.button(activity.findViewById(R.id.retry_refused), Hud.Button.Plain)
@@ -137,6 +141,15 @@ class VoiceNotesPanel(private val activity: Activity, private val onRecord: () -
         val setAside = queue.untranscribed().size
         untranscribed.visibility = if (setAside > 0) View.VISIBLE else View.GONE
         untranscribedCount.text = activity.resources.getQuantityString(R.plurals.untranscribed, setAside, setAside)
+    }
+
+    /** "Milo // Voice notes", as the client's header reads "Milo // Session": the name the client last told. */
+    fun showName() {
+        val name = Settings.assistantName(activity) ?: activity.getString(R.string.assistant_name_default)
+        val slashes = android.text.SpannableString("//").apply {
+            setSpan(android.text.style.ForegroundColorSpan(Hud.color(activity, R.attr.hudAccent)), 0, length, 0)
+        }
+        headerName.text = android.text.TextUtils.concat("$name ", slashes, " ${activity.getString(R.string.brand_detail)}")
     }
 
     fun stopTimer() = timer.stop()

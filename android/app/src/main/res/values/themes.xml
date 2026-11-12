@@ -6,6 +6,7 @@
     <style name="Theme.Braindump" parent="android:Theme.Material.NoActionBar">
         <item name="hudPage">#03070D</item>
         <item name="hudPanel">#071423</item>
+        <item name="hudChrome">#E0040C16</item>
         <item name="hudInk">#D6F1FF</item>
         <item name="hudMuted">#86A9BE</item>
         <item name="hudLine">#474FD8FF</item>
@@ -37,6 +38,7 @@
     <style name="Theme.Braindump.CatppuccinMocha">
         <item name="hudPage">#1C1C20</item>
         <item name="hudPanel">#161619</item>
+        <item name="hudChrome">#E0161619</item>
         <item name="hudInk">#CDD6F4</item>
         <item name="hudMuted">#A6ADC8</item>
         <item name="hudLine">#479399B2</item>
@@ -59,6 +61,7 @@
     <style name="Theme.Braindump.Gilded" parent="android:Theme.Material.Light.NoActionBar">
         <item name="hudPage">#F4F5F7</item>
         <item name="hudPanel">#FFFFFF</item>
+        <item name="hudChrome">#E6FAFBFC</item>
         <item name="hudInk">#1F2430</item>
         <item name="hudMuted">#5D6573</item>
         <item name="hudLine">#5C8A93A3</item>
@@ -105,6 +108,16 @@
         <item name="android:textColor">?attr/hudCaption</item>
         <item name="android:shadowColor">?attr/hudGlow</item>
         <item name="android:shadowRadius">12</item>
+    </style>
+
+    <!-- The title of a header: .font-display, text-lg, semibold, tracking 0.06em, capitals. -->
+    <style name="Hud.Title" parent="">
+        <item name="android:fontFamily">@font/rajdhani_semibold</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:letterSpacing">0.06</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:textColor">?attr/hudInk</item>
+        <item name="android:includeFontPadding">false</item>
     </style>
 
     <style name="Hud.Readout" parent="">

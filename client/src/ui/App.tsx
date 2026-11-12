@@ -827,14 +827,20 @@ export function App() {
 
   async function refreshAssistantName() {
     try {
-      setAssistantName(await transportRef.current.getAssistantName());
+      showAssistantName(await transportRef.current.getAssistantName());
     } catch (error) {
       if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
     }
   }
 
   async function renameAssistant(name: string) {
-    setAssistantName(await transportRef.current.renameAssistant(name));
+    showAssistantName(await transportRef.current.renameAssistant(name));
+  }
+
+  /** The backend's name for the assistant; the Android app's Voice notes header shows it too. */
+  function showAssistantName(name: string) {
+    setAssistantName(name);
+    android?.setAssistantName(name);
   }
 
   async function listModels() {

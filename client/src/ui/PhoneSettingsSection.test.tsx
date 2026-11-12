@@ -25,6 +25,7 @@ function bridge(json: string): AndroidApp {
     recordVoiceNote: noop,
     openVoiceNotes: noop,
     setTheme: noop,
+    setAssistantName: noop,
     phoneSettings: () => json,
     setAddress: () => "",
     setTranscription: noop,

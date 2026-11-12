@@ -11,6 +11,7 @@
     "phoneSettings",
     "recordVoiceNote",
     "setAddress",
+    "setAssistantName",
     "setLanguage",
     "setTheme",
     "setTranscription"

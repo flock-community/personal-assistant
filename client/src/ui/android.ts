@@ -9,6 +9,8 @@ export interface AndroidApp {
   openVoiceNotes(): void;
   /** Tells the app the client's theme, so the Voice notes tab and the system bars wear the same one. */
   setTheme(theme: string): void;
+  /** Tells the app the assistant's name (ADR 0035), for the header of the Voice notes tab. */
+  setAssistantName(name: string): void;
   /** This phone's settings as JSON: PhoneSettings, or "null". */
   phoneSettings(): string;
   /** Takes the address and loads the client from it. Returns why not, or an empty string. */
@@ -33,6 +35,7 @@ export const ANDROID_METHODS = [
   "phoneSettings",
   "recordVoiceNote",
   "setAddress",
+  "setAssistantName",
   "setLanguage",
   "setTheme",
   "setTranscription",

@@ -101,6 +101,85 @@ object Hud {
         }
     }
 
+    /** `.hud-header`: the chrome over the grid, with a rule along its bottom. */
+    fun header(view: View) {
+        val c = view.context
+        val line = dp(c, 1f).toInt()
+        view.background = android.graphics.drawable.LayerDrawable(
+            arrayOf(
+                android.graphics.drawable.ColorDrawable(color(c, R.attr.hudLine)),
+                android.graphics.drawable.ColorDrawable(color(c, R.attr.hudChrome)),
+            ),
+        ).apply { setLayerInset(1, 0, 0, 0, line) }
+    }
+
+    /**
+     * `.brand-mark`: the assistant's light in its rings, as the client's header shows it where the reactor is left out.
+     * A ring of the line colour, the core's light inside, a band of the page and a second ring, and a glow around it.
+     * The glow is drawn in the drawable's bounds: the mark is [glowWidth] smaller than them on every side.
+     */
+    class BrandMark(context: Context) : Drawable() {
+        private val page = color(context, R.attr.hudPage)
+        private val line = color(context, R.attr.hudLine)
+        private val core = color(context, R.attr.hudCore)
+        private val light = color(context, R.attr.hudLight)
+        private val glow = color(context, R.attr.hudGlow)
+        private val px = dp(context, 1f)
+        private val glowWidth = dp(context, 8f)
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onBoundsChange(bounds: Rect) {
+            val cx = bounds.exactCenterX()
+            val cy = bounds.exactCenterY()
+            val r = minOf(bounds.width(), bounds.height()) / 2f - glowWidth
+            if (r <= 0) return
+            // radial-gradient(circle, core 0 14%, light 20%, transparent 46%) over the box inside the border: its
+            // 100% is the farthest corner of that box.
+            val reach = (r - px) * Math.sqrt(2.0).toFloat()
+            lightPaint.shader = RadialGradient(
+                cx, cy, reach,
+                intArrayOf(core, core, light, Color.TRANSPARENT),
+                floatArrayOf(0f, 0.14f, 0.20f, 0.46f),
+                Shader.TileMode.CLAMP,
+            )
+            // box-shadow: 0 0 14px glow, outside the circle.
+            val outer = r + glowWidth
+            glowPaint.shader = RadialGradient(
+                cx, cy, outer,
+                intArrayOf(Color.TRANSPARENT, glow, Color.TRANSPARENT),
+                floatArrayOf(0f, r / outer, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+
+        override fun draw(canvas: Canvas) {
+            val cx = bounds.exactCenterX()
+            val cy = bounds.exactCenterY()
+            val r = minOf(bounds.width(), bounds.height()) / 2f - glowWidth
+            canvas.drawCircle(cx, cy, r + glowWidth, glowPaint)
+            canvas.drawCircle(cx, cy, r - px, lightPaint)
+            // inset 0 0 0 5px page, then inset 0 0 0 6px line: a band of the page, and a 1px ring inside it.
+            paint.style = Paint.Style.STROKE
+            paint.color = page
+            paint.strokeWidth = 5 * px
+            canvas.drawCircle(cx, cy, r - px - 2.5f * px, paint)
+            paint.color = line
+            paint.strokeWidth = px
+            canvas.drawCircle(cx, cy, r - px - 5.5f * px, paint)
+            // border: 1px solid line.
+            canvas.drawCircle(cx, cy, r - px / 2, paint)
+        }
+
+        override fun setAlpha(alpha: Int) = Unit
+
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
     /** `.hud-chip-pending`: a dashed amber chip. */
     fun pendingChip(view: View) {
         val c = view.context

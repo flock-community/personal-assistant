@@ -3,6 +3,8 @@
     <string name="app_name">Assistant</string>
     <string name="brand">Braindump</string>
     <string name="brand_detail">Voice notes</string>
+    <!-- Until the client has told the app the assistant's name. -->
+    <string name="assistant_name_default">Milo</string>
     <string name="recording">Recording</string>
     <string name="recording_hint">Press the side button again, or tap Stop, to send it.</string>
     <string name="saved">Saved</string>

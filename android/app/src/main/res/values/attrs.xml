@@ -3,6 +3,8 @@
 <resources>
     <attr name="hudPage" format="color" />
     <attr name="hudPanel" format="color" />
+    <!-- The header, over the grid. -->
+    <attr name="hudChrome" format="color" />
     <attr name="hudInk" format="color" />
     <attr name="hudMuted" format="color" />
     <attr name="hudLine" format="color" />

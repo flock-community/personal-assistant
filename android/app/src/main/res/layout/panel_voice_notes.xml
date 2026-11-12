@@ -10,16 +10,55 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_horizontal"
-        android:orientation="vertical"
-        android:paddingHorizontal="24dp"
-        android:paddingBottom="24dp">
+        android:orientation="vertical">
 
+        <!-- The client's header (Header.tsx) in its size and colours: the brand mark, the assistant's name over the title,
+             and the way back. Full width; its chrome and bottom rule are drawn in code (Hud.header). -->
         <LinearLayout
+            android:id="@+id/voice_header"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
+            android:clipChildren="false"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:minHeight="56dp"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="6dp">
+
+            <!-- 40dp, with 8dp around it for the glow: a view's drawable is clipped to the view. -->
+            <View
+                android:id="@+id/brand_mark"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:layout_marginHorizontal="-8dp"
+                android:layout_marginVertical="-8dp"
+                android:importantForAccessibility="no" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/header_name"
+                    style="@style/Hud.Label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:importantForAccessibility="no"
+                    android:singleLine="true" />
+
+                <TextView
+                    style="@style/Hud.Title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:accessibilityHeading="true"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:text="@string/brand" />
+            </LinearLayout>
 
             <!-- Back to the client; not over the lock screen. -->
             <Button
@@ -27,191 +66,181 @@
                 style="@style/Hud.Button"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="12dp"
+                android:layout_marginStart="8dp"
                 android:text="@string/to_assistant" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingHorizontal="24dp"
+            android:paddingBottom="24dp">
+
+            <community.flock.personalassistant.ReactorView
+                android:id="@+id/reactor"
+                android:layout_width="220dp"
+                android:layout_height="220dp"
+                android:layout_marginTop="32dp"
+                android:importantForAccessibility="no" />
 
             <TextView
-                style="@style/Hud.Label"
-                android:layout_width="0dp"
+                android:id="@+id/status"
+                style="@style/Hud.Caption"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/brand"
-                android:textColor="?attr/hudInk" />
+                android:layout_marginTop="16dp"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center" />
+
+            <Chronometer
+                android:id="@+id/timer"
+                style="@style/Hud.Readout"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
 
             <TextView
+                android:id="@+id/hint"
+                style="@style/Hud.Body"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center" />
+
+            <Button
+                android:id="@+id/primary"
+                style="@style/Hud.Button.Primary"
+                android:layout_width="match_parent"
+                android:layout_height="64dp"
+                android:layout_marginTop="28dp" />
+
+            <Button
+                android:id="@+id/discard"
+                style="@style/Hud.Button.Danger"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/discard" />
+
+            <TextView
+                android:id="@+id/waiting"
                 style="@style/Hud.Label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/brand_detail" />
-        </LinearLayout>
+                android:layout_marginTop="28dp"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="6dp" />
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="?attr/hudLine" />
-
-        <community.flock.personalassistant.ReactorView
-            android:id="@+id/reactor"
-            android:layout_width="220dp"
-            android:layout_height="220dp"
-            android:layout_marginTop="32dp"
-            android:importantForAccessibility="no" />
-
-        <TextView
-            android:id="@+id/status"
-            style="@style/Hud.Caption"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:accessibilityLiveRegion="polite"
-            android:gravity="center" />
-
-        <Chronometer
-            android:id="@+id/timer"
-            style="@style/Hud.Readout"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp" />
-
-        <TextView
-            android:id="@+id/hint"
-            style="@style/Hud.Body"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:gravity="center" />
-
-        <Button
-            android:id="@+id/primary"
-            style="@style/Hud.Button.Primary"
-            android:layout_width="match_parent"
-            android:layout_height="64dp"
-            android:layout_marginTop="28dp" />
-
-        <Button
-            android:id="@+id/discard"
-            style="@style/Hud.Button.Danger"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="@string/discard" />
-
-        <TextView
-            android:id="@+id/waiting"
-            style="@style/Hud.Label"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
-            android:gravity="center"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="6dp" />
-
-        <TextView
-            android:id="@+id/notice"
-            style="@style/Hud.Body"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:textColor="?attr/hudDanger"
-            android:textSize="14sp" />
-
-        <!-- Shown only while the phone is unlocked: nothing here can be changed from the lock screen. -->
-        <LinearLayout
-            android:id="@+id/unlocked"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <LinearLayout
-                android:id="@+id/refused"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="20dp"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/refused_count"
-                    style="@style/Hud.Body"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textColor="?attr/hudDanger"
-                    android:textSize="14sp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="end"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/retry_refused"
-                        style="@style/Hud.Button"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/retry_refused" />
-
-                    <Button
-                        android:id="@+id/delete_refused"
-                        style="@style/Hud.Button.Danger"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="@string/delete_refused" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Voice notes the phone could not transcribe: amber, they wait for the user (ADR 0035). -->
-            <LinearLayout
-                android:id="@+id/untranscribed"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="20dp"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/untranscribed_count"
-                    style="@style/Hud.Body"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textColor="?attr/hudPending"
-                    android:textSize="14sp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="end"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/retry_untranscribed"
-                        style="@style/Hud.Button"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/retry_untranscribed" />
-
-                    <Button
-                        android:id="@+id/delete_untranscribed"
-                        style="@style/Hud.Button.Danger"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="@string/delete_refused" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Where the settings are: the address and the transcription are the assistant's, under This phone. -->
             <TextView
-                android:id="@+id/settings_hint"
+                android:id="@+id/notice"
                 style="@style/Hud.Body"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:textColor="?attr/hudDanger"
+                android:textSize="14sp" />
+
+            <!-- Shown only while the phone is unlocked: nothing here can be changed from the lock screen. -->
+            <LinearLayout
+                android:id="@+id/unlocked"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/voice_settings_hint"
-                android:textSize="14sp" />
+                android:layout_marginTop="28dp"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:id="@+id/refused"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="20dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/refused_count"
+                        style="@style/Hud.Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="?attr/hudDanger"
+                        android:textSize="14sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="end"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/retry_refused"
+                            style="@style/Hud.Button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/retry_refused" />
+
+                        <Button
+                            android:id="@+id/delete_refused"
+                            style="@style/Hud.Button.Danger"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="@string/delete_refused" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Voice notes the phone could not transcribe: amber, they wait for the user (ADR 0035). -->
+                <LinearLayout
+                    android:id="@+id/untranscribed"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="20dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/untranscribed_count"
+                        style="@style/Hud.Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="?attr/hudPending"
+                        android:textSize="14sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="end"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/retry_untranscribed"
+                            style="@style/Hud.Button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/retry_untranscribed" />
+
+                        <Button
+                            android:id="@+id/delete_untranscribed"
+                            style="@style/Hud.Button.Danger"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="@string/delete_refused" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Where the settings are: the address and the transcription are the assistant's, under This phone. -->
+                <TextView
+                    android:id="@+id/settings_hint"
+                    style="@style/Hud.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/voice_settings_hint"
+                    android:textSize="14sp" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

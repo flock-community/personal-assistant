@@ -486,6 +486,17 @@ class MainActivity : Activity() {
             show()
         }
 
+        /** The assistant's name, for the header of the Voice notes tab. */
+        @JavascriptInterface
+        fun setAssistantName(name: String) = onMain {
+            // The backend allows 1 to 40 characters on one line; anything else is not a name.
+            val trimmed = name.trim()
+            if (trimmed.isEmpty() || trimmed.length > 40 || trimmed.any { it.isISOControl() }) return@onMain
+            if (trimmed == Settings.assistantName(this@MainActivity)) return@onMain
+            Settings.setAssistantName(this@MainActivity, trimmed)
+            voice.showName()
+        }
+
         /** This phone's settings, as JSON (PhoneSettings). */
         @JavascriptInterface
         fun phoneSettings(): String = if (clientShown) this@MainActivity.phoneSettings().json() else "null"
