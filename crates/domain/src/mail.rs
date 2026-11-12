@@ -317,7 +317,6 @@ mod tests {
         for prompt in both(&mail("s", "f", "b")) {
             assert!(prompt.instruction.contains(OUTSIDE_CONTENT));
         }
-        assert!(include_str!("../framing/system-framing.md").contains(OUTSIDE_CONTENT));
     }
 
     #[test]

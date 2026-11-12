@@ -334,6 +334,10 @@ impl MailAssistService {
                 Err(_) => skipped += 1,
             }
         }
+        if self.memory.refused() {
+            tracing::info!(handled, skipped, "the mail-assist prefetch stopped");
+            return;
+        }
         if let Err(error) = self.store.record_run("prefetch", now) {
             tracing::warn!(error = kind(&error), "the mail-assist prefetch run could not be recorded");
         }

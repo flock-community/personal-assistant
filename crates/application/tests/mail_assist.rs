@@ -445,6 +445,19 @@ async fn the_prefetch_is_skipped_while_the_model_server_has_no_memory() {
 }
 
 #[tokio::test]
+async fn a_prefetch_the_model_server_refuses_for_memory_on_its_last_mail_does_not_count_as_run() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    fakes.model.mail_summary(Err(ModelError::OutOfMemory { model: None, model_gb: None, ceiling_gb: None }));
+
+    services.mail_assist.wake().await;
+
+    assert!(services.memory.refused());
+    assert_eq!(fakes.store.last_run("prefetch").unwrap(), None);
+}
+
+#[tokio::test]
 async fn a_prefetch_maximum_of_zero_switches_the_prefetch_off() {
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
