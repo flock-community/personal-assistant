@@ -45,11 +45,13 @@ pub struct SearchPage {
 #[derive(Debug, Serialize)]
 pub struct MessageDetail {
     pub id: String,
+    pub thread_id: String,
     pub from: String,
     pub to: String,
     pub subject: String,
     pub date: String,
     pub body: String,
+    pub authentication_results: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
 }
@@ -145,10 +147,12 @@ impl GmailApi {
         let kept = take(&body, MAX_BODY_CHARS);
         Ok(MessageDetail {
             id: id.to_string(),
+            thread_id: message.get("threadId").and_then(Value::as_str).unwrap_or_default().to_string(),
             from: message_text::header(&payload, "From"),
             to: message_text::header(&payload, "To"),
             subject: message_text::header(&payload, "Subject"),
             date: message_text::header(&payload, "Date"),
+            authentication_results: message_text::headers(&payload, "Authentication-Results"),
             truncated: kept.len() < body.len(),
             body: kept.to_string(),
         })

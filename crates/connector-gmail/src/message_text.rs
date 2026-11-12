@@ -34,16 +34,20 @@ fn regex(pattern: &str) -> Regex {
 
 /// The value of the first header called `name`, in any case, or "".
 pub fn header(payload: &Value, name: &str) -> String {
+    headers(payload, name).into_iter().next().unwrap_or_default()
+}
+
+/// The values of every header called `name`, in any case, in the order they appear.
+pub fn headers(payload: &Value, name: &str) -> Vec<String> {
     payload
         .get("headers")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .find(|h| h.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(name)))
-        .and_then(|h| h.get("value"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
+        .filter(|h| h.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        .filter_map(|h| h.get("value").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Prefers a non-blank text/plain part anywhere in the tree; falls back to the first non-blank text/html part with
