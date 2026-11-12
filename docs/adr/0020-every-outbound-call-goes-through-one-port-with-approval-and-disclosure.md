@@ -1,5 +1,7 @@
 # Every call that leaves the machine goes through one port, with an Approval and a Disclosure
 
+Amended by ADR 0039: an Outward Act the user starts with a button offers "always".
+
 ## Context
 
 - ADR 0002 sends all model traffic through one outbound port. The egress test checks that only the model adapters
