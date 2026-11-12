@@ -83,6 +83,9 @@ class MainActivity : Activity() {
     private var loaded: String? = null
     private var failed = false
 
+    /** WebView reported a failed load of the page; whether the client failed is known once the page finished. */
+    private var mainFrameError = false
+
     /** The speech pack of the chosen language, once checked; the client's This phone section shows it. */
     private var pack: SpeechPack? = null
 
@@ -196,6 +199,8 @@ class MainActivity : Activity() {
         // A protected broadcast that only the system sends, so the receiver needs no export.
         registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_PRESENT), RECEIVER_NOT_EXPORTED)
         Uploads.schedule(this)
+        // The laptop may be back: the client is tried again each time the app comes to the front.
+        if (failed) Settings.address(this)?.let { load(it, force = true) }
         show()
     }
 
@@ -349,7 +354,7 @@ class MainActivity : Activity() {
     private fun load(address: String, force: Boolean) {
         if (!force && address == loaded) return
         loaded = address
-        failed = false
+        // Failed stays until the client loads (Client.onPageFinished): a try again shows Unreachable until then.
         val current = web.url
         if (force && current != null && ClientOrigin.matches(address, current)) web.reload() else web.loadUrl(address)
     }
@@ -443,14 +448,36 @@ class MainActivity : Activity() {
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             clientShown = onClient(url)
+            mainFrameError = false
         }
 
+        /**
+         * Not proof the client failed: WebView reports the network's failure to fetch the page even when the service
+         * worker answered it with the cached shell (ADR 0010). Whether the shell is there is checked once it finished.
+         */
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (!request.isForMainFrame) return
-            // The service worker answers with the cached shell when it can (ADR 0010), so this is a first load, or
-            // one after the cache was cleared, with the laptop out of reach.
-            failed = true
-            clientShown = false
+            if (request.isForMainFrame) mainFrameError = true
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            if (!mainFrameError) return loaded(url)
+            mainFrameError = false
+            // The client's shell has #root; WebView's error page has not. No shell: a first load, or one after the
+            // cache was cleared, with the laptop out of reach.
+            view.evaluateJavascript("document.getElementById('root') !== null") { shell ->
+                if (isDestroyed) return@evaluateJavascript
+                if (shell == "true") return@evaluateJavascript loaded(url)
+                failed = true
+                clientShown = false
+                show()
+            }
+        }
+
+        /** The client is there: from the laptop, or the cached shell while the laptop is out of reach. */
+        private fun loaded(url: String) {
+            if (!failed) return
+            failed = false
+            clientShown = onClient(url)
             show()
         }
 
@@ -468,13 +495,15 @@ class MainActivity : Activity() {
         /** Starts a voice note on the Voice notes tab, as the side button does; the Assistant tab comes back after. */
         @JavascriptInterface
         fun recordVoiceNote() = onMain {
-            fromClient = true
-            select(Tab.VOICE_NOTES)
-            toggle()
+            alignReactor {
+                fromClient = true
+                select(Tab.VOICE_NOTES)
+                toggle()
+            }
         }
 
         @JavascriptInterface
-        fun openVoiceNotes() = onMain { select(Tab.VOICE_NOTES) }
+        fun openVoiceNotes() = onMain { alignReactor { select(Tab.VOICE_NOTES) } }
 
         /** The client's theme: the Voice notes tab and the system bars wear the same one. */
         @JavascriptInterface
@@ -539,6 +568,18 @@ class MainActivity : Activity() {
             SpeechPacks.download(this@MainActivity, Settings.language(this@MainActivity)) { checkPack() }
         }
 
+        /**
+         * Asks the client where its cold open draws the reactor, so Voice notes draws its own in the same place, and
+         * then goes on. Without a cold open on screen the reactor stays where the client last drew it.
+         */
+        private fun alignReactor(then: () -> Unit) {
+            web.evaluateJavascript(REACTOR_TOP) { top ->
+                if (isDestroyed) return@evaluateJavascript
+                top.toFloatOrNull()?.let { voice.alignTo(it) }
+                then()
+            }
+        }
+
         private fun onMain(action: () -> Unit) {
             if (!clientShown) return
             main.post { if (clientShown && !locked()) action() }
@@ -555,5 +596,8 @@ class MainActivity : Activity() {
         const val CHANGED_EVENT = "personal-assistant-android"
         private const val TAB = "tab"
         private const val OVER_LOCK = "over-lock"
+
+        /** The top of the cold open's reactor in the client's viewport (Transcript.tsx, `.cold-reactor`), or null. */
+        private const val REACTOR_TOP = "document.querySelector('.cold-reactor')?.getBoundingClientRect().top ?? null"
     }
 }

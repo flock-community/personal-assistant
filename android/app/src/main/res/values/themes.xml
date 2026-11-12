@@ -103,7 +103,6 @@
 
     <!-- .reactor-caption: the state word under the reactor. -->
     <style name="Hud.Caption" parent="Hud.Label">
-        <item name="android:textSize">15sp</item>
         <item name="android:letterSpacing">0.32</item>
         <item name="android:textColor">?attr/hudCaption</item>
         <item name="android:shadowColor">?attr/hudGlow</item>

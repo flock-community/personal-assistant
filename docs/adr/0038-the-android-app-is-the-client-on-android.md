@@ -61,8 +61,11 @@ the bridge is there.
   installs in Chrome on Android.
 - **Two Capture Buffers.** Typed captures wait in the WebView's IndexedDB and drain in the foreground (ADR 0010).
   Voice notes wait in the app's queue and drain in the background (ADR 0034).
-- **The service worker** is registered in the WebView, as in Chrome, so the shell loads while the laptop sleeps. A
-  first load with the laptop out of reach shows Unreachable in Assistant, with the address, Connect and Voice notes.
+- **The service worker** is registered in the WebView, as in Chrome, so the shell loads while the laptop sleeps. It
+  caches the shell when it installs, so one visit is enough. A first load with the laptop out of reach shows
+  Unreachable in Assistant, with the address, Connect and Voice notes, and the app tries again each time it comes to the
+  front. The WebView reports a failed page load even when the service worker answered with the cached shell, so the app
+  shows Unreachable only when the loaded page has no shell.
 - **The bridge** is exposed to the WebView's page. The WebView does not navigate off the assistant's origin, and each
   bridge call does nothing unless the page shown is of that origin and the phone is unlocked.
 - **A secure context.** The client needs one (it calls `crypto.randomUUID`). The `https://*.ts.net` address is one.

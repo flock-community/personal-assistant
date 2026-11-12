@@ -21,8 +21,8 @@ android {
         minSdk = 31
         targetSdk = 36
         // Google Play refuses a bundle whose versionCode it has seen: raise it for every upload.
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.1.2"
     }
 
     signingConfigs {

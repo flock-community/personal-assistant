@@ -2,7 +2,6 @@
 <resources>
     <string name="app_name">Assistant</string>
     <string name="brand">Braindump</string>
-    <string name="brand_detail">Voice notes</string>
     <!-- Until the client has told the app the assistant's name. -->
     <string name="assistant_name_default">Milo</string>
     <string name="recording">Recording</string>
@@ -68,7 +67,6 @@
     <string name="connect_first_body">Enter the address of your assistant. Voice notes record without it and wait on this phone.</string>
     <string name="connect_unreachable">Unreachable</string>
     <string name="connect_unreachable_body">The assistant does not answer at this address. Is the laptop awake, and Tailscale on? Voice notes still record and wait on this phone.</string>
-    <string name="voice_settings_hint">The address and the transcription are in the assistant\'s Settings, under This phone.</string>
     <string name="address_missing_short">No address yet: connect under ‹ Assistant. Voice notes wait on this phone until then.</string>
     <string name="to_assistant">‹ Assistant</string>
 </resources>

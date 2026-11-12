@@ -78,6 +78,7 @@
             android:paddingHorizontal="24dp"
             android:paddingBottom="24dp">
 
+            <!-- Sized in code (VoiceNotesPanel.sizeReactor) as the client sizes its cold-open reactor. -->
             <community.flock.personalassistant.ReactorView
                 android:id="@+id/reactor"
                 android:layout_width="220dp"
@@ -90,7 +91,7 @@
                 style="@style/Hud.Caption"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="4dp"
                 android:accessibilityLiveRegion="polite"
                 android:gravity="center" />
 
@@ -144,7 +145,8 @@
                 android:textColor="?attr/hudDanger"
                 android:textSize="14sp" />
 
-            <!-- Shown only while the phone is unlocked: nothing here can be changed from the lock screen. -->
+            <!-- The voice notes the user must act on. Shown only while the phone is unlocked, as nothing here can be changed
+                 from the lock screen, and only while there are such notes. -->
             <LinearLayout
                 android:id="@+id/unlocked"
                 android:layout_width="match_parent"
@@ -157,7 +159,6 @@
                     android:id="@+id/refused"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="20dp"
                     android:orientation="vertical">
 
                     <TextView
@@ -197,7 +198,6 @@
                     android:id="@+id/untranscribed"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="20dp"
                     android:orientation="vertical">
 
                     <TextView
@@ -232,14 +232,6 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Where the settings are: the address and the transcription are the assistant's, under This phone. -->
-                <TextView
-                    android:id="@+id/settings_hint"
-                    style="@style/Hud.Body"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/voice_settings_hint"
-                    android:textSize="14sp" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

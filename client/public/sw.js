@@ -5,7 +5,25 @@
 const CACHE = "shell-v2";
 const SHELL = ["/assets/", "/fonts/", "/icons/", "/manifest.webmanifest"];
 
-self.addEventListener("install", () => self.skipWaiting());
+// The first visit loads the page and its bundles before this worker controls it, so they are cached here: without
+// them, the app opened once and then away from the laptop would have no shell to open.
+self.addEventListener("install", (event) =>
+  event.waitUntil(
+    caches
+      .open(CACHE)
+      .then(async (cache) => {
+        const page = await fetch("/");
+        if (!page.ok) return;
+        const html = await page.clone().text();
+        const shell = [...new Set([...html.matchAll(/(?:src|href)="(\/(?:assets|fonts)\/[^"]+)"/g)].map((match) => match[1]))];
+        await cache.addAll(shell);
+        await cache.put("/", page);
+      })
+      // Offline at install: the shell is cached as it is fetched instead.
+      .catch(() => {})
+      .then(() => self.skipWaiting()),
+  ),
+);
 self.addEventListener("activate", (event) =>
   event.waitUntil(
     caches
@@ -24,7 +42,9 @@ self.addEventListener("fetch", (event) => {
   const key = navigation ? "/" : event.request;
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
-      const cached = await cache.match(key);
+      // ignoreVary: the server marks the shell Vary: Origin, and the page asks for its bundles with an Origin (crossorigin)
+      // where the precache above did not. The shell is the same whatever the Origin.
+      const cached = await cache.match(key, { ignoreVary: true });
       const fresh = fetch(event.request).then((response) => {
         if (response.ok) cache.put(key, response.clone());
         return response;

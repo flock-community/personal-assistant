@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.Chronometer
 import android.widget.TextView
@@ -29,9 +30,10 @@ class VoiceNotesPanel(private val activity: Activity, private val onRecord: () -
     private val untranscribed: View = activity.findViewById(R.id.untranscribed)
     private val untranscribedCount: TextView = activity.findViewById(R.id.untranscribed_count)
     private val headerName: TextView = activity.findViewById(R.id.header_name)
+    private val header: View = activity.findViewById(R.id.voice_header)
 
     init {
-        Hud.header(activity.findViewById(R.id.voice_header))
+        Hud.header(header)
         activity.findViewById<View>(R.id.brand_mark).background = Hud.BrandMark(activity)
         showName()
         Hud.button(primary, Hud.Button.Primary)
@@ -41,6 +43,7 @@ class VoiceNotesPanel(private val activity: Activity, private val onRecord: () -
         Hud.button(activity.findViewById(R.id.retry_untranscribed), Hud.Button.Plain)
         Hud.button(activity.findViewById(R.id.delete_untranscribed), Hud.Button.Danger)
         Hud.frame(unlocked)
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeReactor() }
 
         primary.setOnClickListener { onRecord() }
         discard.setOnClickListener { RecordingService.discard(activity) }
@@ -62,6 +65,34 @@ class VoiceNotesPanel(private val activity: Activity, private val onRecord: () -
             activity.voiceNoteQueue().deleteUntranscribed()
             changed()
         }
+    }
+
+    /**
+     * The reactor where, and in the size, the client's cold open draws it, so it stays put between the client and this
+     * view. The size is that of app.css `.cold-reactor`: min(22vh, 15rem, 60vw), and min(36vh, 20rem) on a screen of
+     * 768 by 720 or more. The view fills what the WebView fills, so its size is the client's viewport, and a CSS pixel
+     * is a dp. The top is where the client last drew it ([alignTo]); until the client has, a fixed gap under the header.
+     */
+    private fun placeReactor() {
+        val width = view.width
+        val height = view.height
+        if (width == 0 || height == 0) return
+        val dp = activity.resources.displayMetrics.density
+        val large = width >= 768 * dp && height >= 720 * dp
+        val size = (if (large) minOf(height * 0.36f, 320 * dp) else minOf(height * 0.22f, 240 * dp, width * 0.6f)).toInt()
+        val margin = clientReactorTop?.let { (it * dp - header.height).toInt().coerceAtLeast((8 * dp).toInt()) } ?: (32 * dp).toInt()
+        val params = reactor.layoutParams as ViewGroup.MarginLayoutParams
+        if (params.width == size && params.height == size && params.topMargin == margin) return
+        params.width = size
+        params.height = size
+        params.topMargin = margin
+        reactor.post { reactor.layoutParams = params }
+    }
+
+    /** Puts the reactor at the top, in CSS pixels of the client's viewport, the client's cold open draws it at. */
+    fun alignTo(top: Float) {
+        clientReactorTop = top
+        placeReactor()
     }
 
     fun show(locked: Boolean) {
@@ -134,23 +165,26 @@ class VoiceNotesPanel(private val activity: Activity, private val onRecord: () -
             else -> activity.getString(R.string.address_missing_short)
         }
         notice.visibility = if (notice.text.isEmpty()) View.GONE else View.VISIBLE
-        unlocked.visibility = if (locked) View.GONE else View.VISIBLE
         val refusedNotes = queue.refused().size
         refused.visibility = if (refusedNotes > 0) View.VISIBLE else View.GONE
         refusedCount.text = activity.resources.getQuantityString(R.plurals.refused, refusedNotes, refusedNotes)
         val setAside = queue.untranscribed().size
         untranscribed.visibility = if (setAside > 0) View.VISIBLE else View.GONE
         untranscribedCount.text = activity.resources.getQuantityString(R.plurals.untranscribed, setAside, setAside)
+        (untranscribed.layoutParams as ViewGroup.MarginLayoutParams).topMargin =
+            if (refusedNotes > 0) (20 * activity.resources.displayMetrics.density).toInt() else 0
+        unlocked.visibility = if (locked || refusedNotes + setAside == 0) View.GONE else View.VISIBLE
     }
 
-    /** "Milo // Voice notes", as the client's header reads "Milo // Session": the name the client last told. */
+    /** The name the client last told, over the title, as the client's header reads it. */
     fun showName() {
-        val name = Settings.assistantName(activity) ?: activity.getString(R.string.assistant_name_default)
-        val slashes = android.text.SpannableString("//").apply {
-            setSpan(android.text.style.ForegroundColorSpan(Hud.color(activity, R.attr.hudAccent)), 0, length, 0)
-        }
-        headerName.text = android.text.TextUtils.concat("$name ", slashes, " ${activity.getString(R.string.brand_detail)}")
+        headerName.text = Settings.assistantName(activity) ?: activity.getString(R.string.assistant_name_default)
     }
 
     fun stopTimer() = timer.stop()
+
+    private companion object {
+        /** Where the client's cold open last drew its reactor; kept while the app runs, as a change of theme remakes this view. */
+        var clientReactorTop: Float? = null
+    }
 }

@@ -45,7 +45,8 @@
                         android:id="@+id/connect_title"
                         style="@style/Hud.Caption"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
+                        android:layout_height="wrap_content"
+                        android:textSize="15sp" />
 
                     <TextView
                         android:id="@+id/connect_body"
