@@ -40,8 +40,8 @@ fn setup() -> Setup {
     note(&root, "attachment.png", "not a note", 0);
     note(&root, ".obsidian/workspace.md", "hidden settings", 0);
     note(&root, ".trash/old.md", "thrown away", 0);
-    note(&root, "assistant/Threads/House.md", "the Notebook's own page", 0);
-    let folder = VaultDirectory::new([root.join("assistant")], Some(base.clone()));
+    note(&root, "assistant-pages/Threads/House.md", "the Notebook's own page", 0);
+    let folder = VaultDirectory::new([root.join("assistant-pages")], Some(base.clone()));
     let vault =
         Vault { root: folder.resolve(root.to_str().unwrap()).unwrap(), writable_folder: "Assistant".into() };
     Setup { _dir: dir, outside, vault, folder }
@@ -87,7 +87,7 @@ fn a_path_out_of_the_vault_into_a_hidden_folder_the_notebook_or_a_file_that_is_n
         outside.to_str().unwrap(),
         ".obsidian/workspace.md",
         ".trash/old.md",
-        "assistant/Threads/House.md",
+        "assistant-pages/Threads/House.md",
         "attachment.png",
         "Projects",
         "Projects/Missing.md",
@@ -173,9 +173,9 @@ fn a_write_through_a_link_or_into_the_notebook_is_refused_and_leaves_nothing_out
     assert!(s.folder.create(&s.vault, "x.md", "leak").is_err());
     assert!(!s.outside.join("x.md").exists());
 
-    let into_notebook = Vault { writable_folder: "assistant".into(), ..s.vault.clone() };
+    let into_notebook = Vault { writable_folder: "assistant-pages".into(), ..s.vault.clone() };
     assert!(s.folder.create(&into_notebook, "Threads/New.md", "x").is_err());
-    assert!(!s.vault.root.join("assistant/Threads/New.md").exists());
+    assert!(!s.vault.root.join("assistant-pages/Threads/New.md").exists());
 
     fs::remove_file(s.vault.root.join("Assistant")).unwrap();
     fs::create_dir(s.vault.root.join("Assistant")).unwrap();
