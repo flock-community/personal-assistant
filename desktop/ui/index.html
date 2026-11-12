@@ -105,8 +105,26 @@
       button:hover {
         border-color: var(--accent);
       }
-      button[hidden] {
+      button[hidden],
+      #quit[hidden] {
         display: none;
+      }
+      #quit {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        max-width: 560px;
+        padding: 16px;
+        border: 1px solid var(--accent);
+        border-radius: 4px;
+        background: var(--panel);
+      }
+      #quit p {
+        margin: 0;
+      }
+      #quit label {
+        color: var(--muted);
       }
       main {
         min-height: 0;
@@ -168,6 +186,17 @@
       </svg>
       <h1 id="phase">Starting</h1>
       <p id="detail"></p>
+      <section id="quit" hidden aria-labelledby="quit-question">
+        <p id="quit-question">The model server is still running. Keep it running after the app quits? Then the model
+          stays loaded, the next start takes it over, and <code>make dev</code> can use it too.</p>
+        <label><input type="checkbox" id="remember" /> Remember my answer (<code>keep_model_server</code> in the
+          app's config.toml)</label>
+        <div class="actions">
+          <button id="keep">Keep Running and Quit</button>
+          <button id="stop">Stop It and Quit</button>
+          <button id="stay">Cancel</button>
+        </div>
+      </section>
       <div class="actions">
         <button id="assistant" hidden>Back to the Assistant</button>
         <button id="restart" hidden>Restart</button>
@@ -202,6 +231,10 @@
       document.getElementById("assistant").onclick = () => invoke("assistant");
       document.getElementById("restart").onclick = () => invoke("restart");
       document.getElementById("log").onclick = () => invoke("log");
+      const answer = (keep) => invoke("answer_quit", { keep, remember: document.getElementById("remember").checked });
+      document.getElementById("keep").onclick = () => answer(true);
+      document.getElementById("stop").onclick = () => answer(false);
+      document.getElementById("stay").onclick = () => answer(null);
 
       async function refresh() {
         try {
@@ -212,6 +245,12 @@
           document.getElementById("assistant").hidden = !status.assistant_up;
           document.getElementById("restart").hidden = status.phase === "starting" || status.phase === "updating";
           document.getElementById("log").title = status.log_path;
+          const quit = document.getElementById("quit");
+          if (quit.hidden && status.quit_question) {
+            quit.hidden = false;
+            document.getElementById("keep").focus();
+          }
+          quit.hidden = !status.quit_question;
           const atBottom = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 24;
           const text = status.log.join("\n");
           if (lines.textContent !== text) {

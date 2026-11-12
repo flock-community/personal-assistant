@@ -575,7 +575,7 @@ fi
 
 # ── 11 ────────────────────────────────────────────────────────────────────
 stage "Clients"
-say "Your own assistant ('make assistant') is a release build on :8080 with its data in"
+say "Your own assistant ('make assistant') is a release build on :18080 with its data in"
 say "$HOME/.local/share/personal-assistant/, apart from the dev backend on :8090 the repo uses for development."
 if [[ "$OS" == Darwin ]]; then
   say "Its database is encrypted, with the key in your login Keychain. After each build macOS asks once"
@@ -593,9 +593,14 @@ fi
 if confirm "Install the terminal client, so 'pa-tui' works from any shell?"; then
   run_cmd "pa-tui" cargo install --locked --path crates/tui
   rc=$(shell_rc)
-  if ! grep -qs "PA_BACKEND_URL" "$rc" && confirm "pa-tui talks to the dev backend by default. Point it at your assistant on :8080 in $rc?"; then
-    if [[ "$rc" == *.fish ]]; then printf '\nset -gx PA_BACKEND_URL http://127.0.0.1:8080\n' >> "$rc"
-    else printf '\nexport PA_BACKEND_URL=http://127.0.0.1:8080\n' >> "$rc"; fi
+  # Earlier versions ran your assistant on :8080.
+  if grep -qs "PA_BACKEND_URL.*127.0.0.1:8080" "$rc" && confirm "Your assistant moved from :8080 to :18080. Update PA_BACKEND_URL in $rc?"; then
+    sed -i.bak '/PA_BACKEND_URL/s|127.0.0.1:8080|127.0.0.1:18080|' "$rc" && rm "$rc.bak"
+    say "✓ updated $rc"
+  fi
+  if ! grep -qs "PA_BACKEND_URL" "$rc" && confirm "pa-tui talks to the dev backend by default. Point it at your assistant on :18080 in $rc?"; then
+    if [[ "$rc" == *.fish ]]; then printf '\nset -gx PA_BACKEND_URL http://127.0.0.1:18080\n' >> "$rc"
+    else printf '\nexport PA_BACKEND_URL=http://127.0.0.1:18080\n' >> "$rc"; fi
     say "✓ added to $rc"
   fi
 fi
@@ -610,7 +615,7 @@ app=""
 if [[ "$OS" != Darwin ]]; then
   LINUX_APP="$PA_DIR/desktop/src-tauri/target/release/pa-desktop"
   say "A desktop app that starts the model server, your assistant and the client from this checkout,"
-  say "shows the client in its own window, and stops them all when you quit (ADR 0029, 0030)."
+  say "shows the client in its own window, and stops them when you quit; it asks whether the model server keeps running (ADR 0029, 0030)."
   if confirm "Build the desktop app and add it to the application launcher? (installs tauri-cli once; several minutes)"; then
     case "$PKG" in
       pacman) pkg_install webkit2gtk-4.1 ;;
@@ -623,7 +628,8 @@ if [[ "$OS" != Darwin ]]; then
   fi
 else
   say "A Mac app that starts the model server, your assistant and the client from this checkout,"
-  say "shows the client in its own window, and stops them all when you quit. Its Update menu pulls and rebuilds."
+  say "shows the client in its own window, and stops them when you quit, asking whether the model server keeps running."
+  say "Its Update menu pulls and rebuilds."
   [[ -d "/Applications/$APP_NAME" ]] && app="/Applications/$APP_NAME"
   if [[ -n "$app" ]] && ! confirm "It is in /Applications already. Rebuild it?"; then
     :
@@ -651,7 +657,7 @@ else
   say "Start your assistant, each in its own terminal:"
   printf '\n    %scd %q && make serve%s\n' "$BOLD" "$PA_DIR" "$RESET"
   printf '    %scd %q && make assistant%s\n\n' "$BOLD" "$PA_DIR" "$RESET"
-  say "Then open http://127.0.0.1:8080, or run 'pa-tui'."
+  say "Then open http://127.0.0.1:18080, or run 'pa-tui'."
   note "'make dev' is for working on the code: the dev backend on :8090 with dev.db, not your data."
   printf '\n'
 fi

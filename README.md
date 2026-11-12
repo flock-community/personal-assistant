@@ -53,17 +53,17 @@ On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pac
 The backend needs Rust 1.99 or newer and a C compiler.
 
 ```
-make dev          # the model server, the dev backend on :8090 and the client on :5173
+make dev          # the model server (or a running one, left running), the dev backend on :8090 and the client on :5173
 make backend      # only the dev backend, after `make serve`
 make tui          # the terminal client against the dev backend
-make assistant    # your own assistant: release build on :8080, encrypted database
+make assistant    # your own assistant: release build on :18080, encrypted database
 ```
 
 The dev backend keeps its database in `dev.db` and its Notebook in `dev-notebook/` (`DEV_NOTEBOOK_PATH`), both git-ignored, so test conversations never mix with yours.
 
 ### 🗣️ Your own assistant
 
-`make assistant` runs the assistant you actually talk to, apart from the one you develop. Open `http://127.0.0.1:8080`, or point a client at it with `BACKEND_URL=http://127.0.0.1:8080 npm run dev` or `PA_BACKEND_URL=http://127.0.0.1:8080 make tui`. Its data is in `~/.local/share/personal-assistant/` (`ASSISTANT_DATA`), and `.claude/settings.json` denies Claude Code reads of that folder, the key folder and any `personal-assistant.db`.
+`make assistant` runs the assistant you actually talk to, apart from the one you develop. Open `http://127.0.0.1:18080`, or point a client at it with `BACKEND_URL=http://127.0.0.1:18080 npm run dev` or `PA_BACKEND_URL=http://127.0.0.1:18080 make tui`. Its data is in `~/.local/share/personal-assistant/` (`ASSISTANT_DATA`), and `.claude/settings.json` denies Claude Code reads of that folder, the key folder and any `personal-assistant.db`.
 
 The database is encrypted with SQLCipher ([ADR-0030](docs/adr/0030-the-users-own-database-is-encrypted-with-sqlcipher.md)). The key is created on the first start: in your login Keychain on a Mac (service `community.flock.personal-assistant`, account `database-key`; choose Always Allow when macOS asks), or in `~/.config/personal-assistant/database.key` on Linux (`ASSISTANT_KEY_FILE`). `dev.db` stays plain.
 
@@ -95,15 +95,15 @@ make desktop-dev        # runs it from its sources
 
 Linux needs the WebView first (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-dev` with apt, `webkit2gtk4.1-devel` with dnf). If the window stays empty on an NVIDIA GPU, start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
-The app uses whatever already answers on :8000, :8080 and :4173 and starts the rest, and quitting it stops what it started. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. The client's header offers Update, and Restart after `make desktop`, in the window and in a browser on :4173 (ADR 0035). `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
+The app uses whatever already answers on :8000, :18080 and :14173 and starts the rest. Quitting it stops what it started, except that it asks whether the model server keeps running, so the model stays loaded; the next start takes that server over, and `make dev` can use it. `keep_model_server = true` or `false` in the app's `config.toml` answers the question for good. The model server's output is in `model-server.log` next to the app's log. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. The client's header offers Update, and Restart after `make desktop`, in the window and in a browser on :14173 (ADR 0035). `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
 
 ### 📲 Installing on a phone
 
 The installed app needs HTTPS. Enable HTTPS certificates for your tailnet, then serve the build on it:
 
 ```
-cd client && npm run build && BACKEND_URL=http://127.0.0.1:8080 npm run preview   # :4173, proxies to your own assistant
-tailscale serve --bg 4173                                                         # https://<machine>.<tailnet>.ts.net
+cd client && npm run build && BACKEND_URL=http://127.0.0.1:18080 npm run preview -- --port 14173   # proxies to your own assistant
+tailscale serve --bg 14173                                                        # https://<machine>.<tailnet>.ts.net
 ```
 
 Open the `ts.net` URL on the phone and use "Add to Home Screen" in Safari or "Install app" in Chrome. Everything listens on loopback only and the backend has no authentication of its own, so `tailscale serve` is the only way in from another device.

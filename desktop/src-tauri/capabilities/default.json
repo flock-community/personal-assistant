@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "The status view in the main window.",
   "windows": ["main"],
-  "permissions": ["core:default", "allow-status", "allow-restart", "allow-log", "allow-assistant"]
+  "permissions": ["core:default", "allow-status", "allow-restart", "allow-log", "allow-assistant", "allow-answer-quit"]
 }

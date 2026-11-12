@@ -294,11 +294,21 @@ endif
 # 503, which llama-server sends while it loads the model; a 401 for a missing API key must not keep the backend waiting.
 MODEL_UP = { code=$$(curl -s -m 5 -o /dev/null -w '%{http_code}' $${$(MODEL_API_KEY_VAR):+-H "Authorization: Bearer $$$(MODEL_API_KEY_VAR)"} http://127.0.0.1:$(MODEL_PORT)/v1/models); [ "$$code" != 000 ] && [ "$$code" != 503 ]; }
 
+# Succeeds when something listens on MODEL_PORT, also while it is still loading and does not answer yet.
+MODEL_LISTENING = (exec 3<>/dev/tcp/127.0.0.1/$(MODEL_PORT)) 2>/dev/null
+
 # macOS ships bash 3.2, which has no `wait -n`; poll the three processes instead.
 # Check each pid on its own: `kill -0 a b c` succeeds while any one of them is alive.
-dev: choose client/node_modules ## Run the model server, the dev backend (:8090) and the client (:5173)
+# A model server that already listens (the desktop app's, or `make serve` in another terminal) is used, and `kill 0`
+# does not reach it: it runs in a process group of its own.
+dev: choose client/node_modules ## Run the model server (or use a running one), the dev backend (:8090) and the client (:5173)
 	@trap 'kill 0' EXIT; \
-	(make serve) & pids=$$!; \
+	pids=""; \
+	if $(MODEL_LISTENING); then \
+	  echo "==> a model server listens on :$(MODEL_PORT); using it, and leaving it running afterwards"; \
+	else \
+	  (make serve) & pids=$$!; \
+	fi; \
 	(echo "==> the backend starts when the model server answers on :$(MODEL_PORT)"; \
 	 until $(MODEL_UP); do sleep 2; done; \
 	 $(MAKE) --no-print-directory backend) & pids="$$pids $$!"; \
@@ -362,7 +372,7 @@ android-test: ## Run the unit tests of the Android app
 android-install: android ## Build the Android app and install it on the phone on USB
 	"$(ANDROID_HOME)/platform-tools/adb" install -r $(ANDROID_APK)
 
-# Your own assistant: a release build on 8080 whose database lives outside the checkout, in ASSISTANT_DATA, so a coding
+# Your own assistant: a release build on 18080 whose database lives outside the checkout, in ASSISTANT_DATA, so a coding
 # agent working in the repository does not come across it (.claude/settings.json also denies reading it). The Notebook
 # is the configured one (~/vaults/assistant by default). On the first start it moves a database that an older checkout
 # kept in the repository there. The database is encrypted with SQLCipher (ADR 0030): the key is in the login Keychain on
@@ -377,7 +387,7 @@ else
 ASSISTANT_ENCRYPTION ?= key-file
 endif
 
-assistant: ## Run your own assistant on :8080, its encrypted database in ~/.local/share/personal-assistant; starts SearXNG when web search is on
+assistant: ## Run your own assistant on :18080, its encrypted database in ~/.local/share/personal-assistant; starts SearXNG when web search is on
 	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
 	mkdir -p "$(ASSISTANT_DATA)"; \
 	if [ ! -e "$(ASSISTANT_DB)" ]; then \
@@ -401,7 +411,7 @@ assistant: ## Run your own assistant on :8080, its encrypted database in ~/.loca
 	  $(COMPOSE) up -d --wait searxng || echo "warning: SearXNG did not start, so web search fails until 'make searxng' works"; \
 	fi; \
 	cargo build --release --bin connector-gmail --bin personal-assistant; \
-	$(BACKEND_ENV) PA_PORT=8080 PA_DB_PATH="$(ASSISTANT_DB)" PA_DB_ENCRYPTION=$(ASSISTANT_ENCRYPTION) \
+	$(BACKEND_ENV) PA_PORT=18080 PA_DB_PATH="$(ASSISTANT_DB)" PA_DB_ENCRYPTION=$(ASSISTANT_ENCRYPTION) \
 	  PA_DB_KEY_FILE="$(ASSISTANT_KEY_FILE)" ./target/release/personal-assistant
 
 build: ## Build the backend, the Gmail Connector, the evaluations and the terminal client
