@@ -90,6 +90,8 @@ fn answer(app: &AppHandle, mut stream: TcpStream) -> io::Result<()> {
         }
         Route::Relaunch => {
             stack.note("relaunching the app");
+            // The relaunched app takes the model server over, so the model stays loaded.
+            crate::keep_model_server_without_asking(app, true);
             app.request_restart();
             ("202 Accepted", None)
         }

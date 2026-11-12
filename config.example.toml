@@ -10,7 +10,7 @@
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
 host = "127.0.0.1"
-# 8090 is for development; `make assistant` runs your own assistant on 8080.
+# 8090 is for development; `make assistant` runs your own assistant on 18080.
 port = 8090
 # Origins whose pages may post and open the reply stream besides the server's own: the dev server and `vite preview`
 # on this machine (any port), and the tailnet name `tailscale serve` fronts them with. An entry is an origin (scheme,
