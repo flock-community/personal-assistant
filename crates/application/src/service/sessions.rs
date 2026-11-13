@@ -253,6 +253,7 @@ impl Sessions for SessionService {
             disclosures: &disclosures,
             exchanges: &exchanges,
             relations: &self.ports.relations.all()?.into_iter().map(|r| (r.id, r)).collect(),
+            mail_assist: &self.ports.mail_assist.all()?,
         });
         tracing::debug!(
             pages = pages.len(),

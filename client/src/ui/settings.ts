@@ -11,6 +11,8 @@ export interface Field {
   label: string;
   kind: FieldKind;
   hint?: string;
+  /** The key of a switch: the field is shown only while that switch is on in the draft. */
+  shownWhen?: string;
   min?: number;
   max?: number;
   step?: number;
@@ -112,6 +114,24 @@ export const SECTIONS: Section[] = [
     fields: [{ key: "calendar.days", label: "Days ahead", kind: "count", min: 1, max: 60, unit: "days" }],
   },
   {
+    id: "mail-assist",
+    title: "Mail assist",
+    hint: "What the assistant stores about your mail, and when its background task runs. It runs only while Gmail is on. The prefetch sends your mail to the local model in the background and is off until you switch it on.",
+    fields: [
+      { key: "mail_assist.summary.cap", label: "Summaries kept", kind: "count", min: 1, max: 10000, unit: "mails" },
+      { key: "mail_assist.summary.ttl_days", label: "Summary lifetime", kind: "count", min: 1, max: 365, unit: "days" },
+      { key: "mail_assist.verdict.cap", label: "Verdicts kept", kind: "count", min: 1, max: 10000, unit: "mails" },
+      { key: "mail_assist.verdict.ttl_days", label: "Verdict lifetime", kind: "count", min: 1, max: 365, unit: "days" },
+      { key: "mail_assist.draft.cap", label: "Drafts kept", kind: "count", min: 1, max: 10000, unit: "mails", hint: "A new draft over this is refused. No draft is deleted to make room." },
+      { key: "mail_assist.draft.ttl_days", label: "Draft lifetime", kind: "count", min: 1, max: 365, unit: "days" },
+      { key: "mail_assist.wake_minutes", label: "Wake every", kind: "count", min: 1, max: 1440, unit: "min" },
+      { key: "mail_assist.sweep_every_hours", label: "Delete old rows every", kind: "count", min: 1, max: 168, unit: "h" },
+      { key: "mail_assist.prefetch", label: "Prefetch", kind: "switch", hint: "Summarise and check new mail in the background, before you open it." },
+      { key: "mail_assist.prefetch_every_hours", label: "Prefetch every", kind: "count", min: 1, max: 168, unit: "h", shownWhen: "mail_assist.prefetch" },
+      { key: "mail_assist.prefetch_max_mails", label: "Mails per prefetch", kind: "count", min: 1, max: 200, unit: "mails", shownWhen: "mail_assist.prefetch" },
+    ],
+  },
+  {
     id: "connectors",
     title: "Connectors",
     hint: "A Connector also needs its credentials. Every call still asks for an Approval.",
@@ -158,6 +178,8 @@ export function changes(draft: Draft, saved: HarnessValues): { values: HarnessVa
   const problems: Record<string, string> = {};
   for (const field of FIELDS) {
     if (!(field.key in draft)) continue;
+    // A field of a switch that is off is not on the page: its stored value stays and is not checked or sent.
+    if (field.shownWhen && draft[field.shownWhen] !== true) continue;
     const parsed = parseField(field, draft[field.key]);
     if ("problem" in parsed) problems[field.key] = parsed.problem;
     else if (parsed.value !== saved[field.key]) values[field.key] = parsed.value;

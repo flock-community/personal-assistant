@@ -29,6 +29,27 @@ impl ContextParts {
         ContextParts { backstory: true, recalled: true, session_state: true, thread_summaries: true };
 }
 
+/// How many rows of one kind mail assist keeps, and for how many days after the last update (ADR 0038).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KindLimit {
+    pub cap: u32,
+    pub ttl_days: u32,
+}
+
+/// The mail-assist limits and the timing of its background task (ADR 0038). The prefetch is off until the user
+/// switches it on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MailAssistSettings {
+    pub summary: KindLimit,
+    pub verdict: KindLimit,
+    pub draft: KindLimit,
+    pub wake_minutes: u32,
+    pub sweep_every_hours: u32,
+    pub prefetch: bool,
+    pub prefetch_every_hours: u32,
+    pub prefetch_max_mails: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub budget: Budget,
@@ -38,6 +59,7 @@ pub struct Settings {
     pub parts: ContextParts,
     /// How many days ahead the calendar block reads (ADR 0023).
     pub calendar_days: u32,
+    pub mail_assist: MailAssistSettings,
     /// The assistant's name until the user gives another (ADR 0035).
     pub assistant_name: String,
     /// The Vault the configuration names (ADR 0037); one the user saves in the client takes its place.
@@ -70,6 +92,16 @@ impl Default for Settings {
             recall: RecallSettings { limit: 50, min_score: 0.0, max_distance: 0.55, window_turns: 4 },
             parts: ContextParts::ALL,
             calendar_days: 7,
+            mail_assist: MailAssistSettings {
+                summary: KindLimit { cap: 500, ttl_days: 14 },
+                verdict: KindLimit { cap: 2000, ttl_days: 30 },
+                draft: KindLimit { cap: 100, ttl_days: 60 },
+                wake_minutes: 15,
+                sweep_every_hours: 6,
+                prefetch: false,
+                prefetch_every_hours: 1,
+                prefetch_max_mails: 25,
+            },
             assistant_name: pa_domain::context::DEFAULT_ASSISTANT_NAME.into(),
             vault: None,
         }

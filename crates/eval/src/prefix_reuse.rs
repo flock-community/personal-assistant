@@ -20,6 +20,7 @@ use pa_application::settings::Settings;
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, TokenCounter};
 use pa_domain::extraction::{ExtractedStatement, ExtractionPrompt, ExtractionReply};
+use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::model::{Message, MessageId, SessionId};
 use pa_domain::notebook::PagePrompt;
 use regex::Regex;
@@ -167,6 +168,14 @@ impl ModelGateway for StubModel {
 
     async fn write_page(&self, _: &PagePrompt) -> Result<String, ModelError> {
         Err(ModelError::Failed("no Notebook".into()))
+    }
+
+    async fn summarize_mail(&self, _: &MailPrompt) -> Result<String, ModelError> {
+        Err(ModelError::Failed("no mail assist".into()))
+    }
+
+    async fn check_mail(&self, _: &MailPrompt) -> Result<VerdictReply, ModelError> {
+        Err(ModelError::Failed("no mail assist".into()))
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {

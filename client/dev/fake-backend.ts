@@ -151,6 +151,16 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     parts: { backstory: true, recalled: true, sessionState: true, threadSummaries: true },
   },
   calendar: { days: 7 },
+  mailAssist: {
+    summary: { cap: 500, ttlDays: 14 },
+    verdict: { cap: 2000, ttlDays: 30 },
+    draft: { cap: 100, ttlDays: 60 },
+    wakeMinutes: 15,
+    sweepEveryHours: 6,
+    prefetch: false,
+    prefetchEveryHours: 1,
+    prefetchMaxMails: 25,
+  },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
 

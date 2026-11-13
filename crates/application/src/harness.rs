@@ -64,7 +64,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 31] = [
+pub const SPECS: [Spec; 42] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -94,6 +94,17 @@ pub const SPECS: [Spec; 31] = [
     switch("context.parts.session_state", Applies::Live),
     switch("context.parts.thread_summaries", Applies::Live),
     spec("calendar.days", Kind::Count, 1.0, 60.0, Applies::Live),
+    spec("mail_assist.summary.cap", Kind::Count, 1.0, 10_000.0, Applies::Live),
+    spec("mail_assist.summary.ttl_days", Kind::Count, 1.0, 365.0, Applies::Live),
+    spec("mail_assist.verdict.cap", Kind::Count, 1.0, 10_000.0, Applies::Live),
+    spec("mail_assist.verdict.ttl_days", Kind::Count, 1.0, 365.0, Applies::Live),
+    spec("mail_assist.draft.cap", Kind::Count, 1.0, 10_000.0, Applies::Live),
+    spec("mail_assist.draft.ttl_days", Kind::Count, 1.0, 365.0, Applies::Live),
+    spec("mail_assist.wake_minutes", Kind::Count, 1.0, 1_440.0, Applies::Live),
+    spec("mail_assist.sweep_every_hours", Kind::Count, 1.0, 168.0, Applies::Live),
+    switch("mail_assist.prefetch", Applies::Live),
+    spec("mail_assist.prefetch_every_hours", Kind::Count, 1.0, 168.0, Applies::Live),
+    spec("mail_assist.prefetch_max_mails", Kind::Count, 1.0, 200.0, Applies::Live),
     switch("connectors.gmail.enabled", Applies::AtRestart),
     switch("connectors.web_search.enabled", Applies::AtRestart),
 ];
@@ -172,6 +183,17 @@ impl Harness {
             "context.parts.session_state" => Slot::Switch(&mut s.parts.session_state),
             "context.parts.thread_summaries" => Slot::Switch(&mut s.parts.thread_summaries),
             "calendar.days" => Slot::Small(&mut s.calendar_days),
+            "mail_assist.summary.cap" => Slot::Small(&mut s.mail_assist.summary.cap),
+            "mail_assist.summary.ttl_days" => Slot::Small(&mut s.mail_assist.summary.ttl_days),
+            "mail_assist.verdict.cap" => Slot::Small(&mut s.mail_assist.verdict.cap),
+            "mail_assist.verdict.ttl_days" => Slot::Small(&mut s.mail_assist.verdict.ttl_days),
+            "mail_assist.draft.cap" => Slot::Small(&mut s.mail_assist.draft.cap),
+            "mail_assist.draft.ttl_days" => Slot::Small(&mut s.mail_assist.draft.ttl_days),
+            "mail_assist.wake_minutes" => Slot::Small(&mut s.mail_assist.wake_minutes),
+            "mail_assist.sweep_every_hours" => Slot::Small(&mut s.mail_assist.sweep_every_hours),
+            "mail_assist.prefetch" => Slot::Switch(&mut s.mail_assist.prefetch),
+            "mail_assist.prefetch_every_hours" => Slot::Small(&mut s.mail_assist.prefetch_every_hours),
+            "mail_assist.prefetch_max_mails" => Slot::Small(&mut s.mail_assist.prefetch_max_mails),
             "connectors.gmail.enabled" => Slot::Switch(&mut self.connectors.gmail),
             "connectors.web_search.enabled" => Slot::Switch(&mut self.connectors.web_search),
             _ => return None,

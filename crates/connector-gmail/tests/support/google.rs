@@ -102,6 +102,8 @@ fn mails() -> Vec<Mail> {
                 ("To", "test.person@example.invalid"),
                 ("Subject", "Invoice INV-0001"),
                 ("Date", "Mon, 5 Oct 2026 09:00:00 +0000"),
+                ("Authentication-Results", "mx.google.com; dmarc=pass header.from=example.invalid"),
+                ("authentication-results", "evil.example; dmarc=fail"),
             ]),
             mime_type: "multipart/alternative".into(),
             parts: json!([
@@ -305,5 +307,9 @@ fn message(state: &State, id: &str, format: Option<&str>) -> (u16, String) {
         .map(|(name, value)| json!({ "name": name, "value": value }))
         .collect();
     let payload = json!({ "mimeType": mail.mime_type, "headers": headers, "parts": mail.parts });
-    (200, json!({ "id": id, "snippet": mail.snippet, "payload": payload }).to_string())
+    (
+        200,
+        json!({ "id": id, "threadId": format!("t-{id}"), "snippet": mail.snippet, "payload": payload })
+            .to_string(),
+    )
 }

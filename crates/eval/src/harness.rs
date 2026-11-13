@@ -18,6 +18,7 @@ use pa_domain::connector::{ModelTool, PendingApproval, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState, TokenCounter};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
+use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, SessionId, UserMessage};
 use pa_domain::notebook::PagePrompt;
 
@@ -167,6 +168,14 @@ impl ModelGateway for RecordingModel {
         self.inner.write_page(prompt).await
     }
 
+    async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.inner.summarize_mail(prompt).await
+    }
+
+    async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError> {
+        self.inner.check_mail(prompt).await
+    }
+
     async fn models(&self) -> Result<ServedModels, ModelError> {
         self.inner.models().await
     }
@@ -275,6 +284,7 @@ impl Backend {
             approvals: Arc::new(store.clone()),
             disclosures: Arc::new(store.clone()),
             blocked: Arc::new(store.clone()),
+            mail_assist: Arc::new(store.clone()),
             assistant_name: Arc::new(store.clone()),
             harness: Arc::new(store.clone()),
             pages: Arc::new(store.clone()),

@@ -27,12 +27,14 @@ use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path}
 
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError,
-    DisclosureStore, FactStore, HarnessStore, ListedSession, ModelError, ModelGateway, ModelSizes,
-    ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, RelationRename, RelationStore,
-    ReplyFailure, ReplyStats, ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError,
-    StreamedReply, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder,
-    VaultSettingStore, VaultText, WrittenPage,
+    DisclosureStore, FactStore, HarnessStore, ListedSession, MailAssistStore, ModelError, ModelGateway,
+    ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, RelationRename,
+    RelationStore, ReplyFailure, ReplyStats, ReplyStreams, ServedModels, SessionRepository,
+    SessionStateStore, StoreError, StreamedReply, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry,
+    VaultError, VaultFolder, VaultSettingStore, VaultText, WrittenPage,
 };
+use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
+
 use crate::service::Ports;
 
 pub use logs::Logs;
@@ -54,6 +56,8 @@ struct State {
     standing: Vec<StandingApproval>,
     disclosures: Vec<Disclosure>,
     blocked: Vec<BlockedCall>,
+    mail_assist: Vec<MailAssistEntry>,
+    mail_assist_runs: HashMap<String, DateTime<Utc>>,
     pages: Vec<WrittenPage>,
     assistant_name: Option<String>,
     vault: Option<VaultChoice>,
@@ -872,6 +876,81 @@ impl BlockedCallLog for InMemoryStore {
     }
 }
 
+impl MailAssistStore for InMemoryStore {
+    fn find(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistEntry>, StoreError> {
+        Ok(self.with(|s| s.mail_assist.iter().find(|e| e.mail_id == mail_id && e.kind == kind).cloned()))
+    }
+
+    fn save(&self, entry: &MailAssistEntry) -> Result<(), StoreError> {
+        self.with(|s| {
+            match s.mail_assist.iter_mut().find(|e| e.mail_id == entry.mail_id && e.kind == entry.kind) {
+                Some(row) => {
+                    *row = MailAssistEntry { created_at: row.created_at, ..entry.clone() };
+                }
+                None => s.mail_assist.push(entry.clone()),
+            }
+        });
+        Ok(())
+    }
+
+    fn all(&self) -> Result<Vec<MailAssistEntry>, StoreError> {
+        Ok(self.with(|s| {
+            let mut rows = s.mail_assist.clone();
+            rows.reverse();
+            rows.sort_by_key(|e| std::cmp::Reverse(e.updated_at));
+            rows
+        }))
+    }
+
+    fn count(&self, kind: MailAssistKind) -> Result<usize, StoreError> {
+        Ok(self.with(|s| s.mail_assist.iter().filter(|e| e.kind == kind).count()))
+    }
+
+    fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let before = s.mail_assist.len();
+            s.mail_assist.retain(|e| e.mail_id != mail_id);
+            before - s.mail_assist.len()
+        }))
+    }
+
+    fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let count = s.mail_assist.len();
+            s.mail_assist.retain(|e| e.kind != kind || e.updated_at >= before);
+            count - s.mail_assist.len()
+        }))
+    }
+
+    fn delete_oldest_over(&self, kind: MailAssistKind, cap: usize) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let mut of_kind: Vec<(usize, DateTime<Utc>)> = s
+                .mail_assist
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.kind == kind)
+                .map(|(i, e)| (i, e.updated_at))
+                .collect();
+            of_kind.sort_by_key(|(i, at)| std::cmp::Reverse((*at, *i)));
+            let mut gone: Vec<usize> = of_kind.into_iter().skip(cap).map(|(i, _)| i).collect();
+            gone.sort_unstable_by(|a, b| b.cmp(a));
+            gone.iter().for_each(|i| {
+                s.mail_assist.remove(*i);
+            });
+            gone.len()
+        }))
+    }
+
+    fn last_run(&self, task: &str) -> Result<Option<DateTime<Utc>>, StoreError> {
+        Ok(self.with(|s| s.mail_assist_runs.get(task).copied()))
+    }
+
+    fn record_run(&self, task: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
+        self.with(|s| s.mail_assist_runs.insert(task.into(), at));
+        Ok(())
+    }
+}
+
 impl AssistantNameStore for InMemoryStore {
     fn assistant_name(&self) -> Result<Option<String>, StoreError> {
         Ok(self.with(|s| s.assistant_name.clone()))
@@ -1251,7 +1330,22 @@ impl Connector for FakeGmail {
                 let next = (end < self.total).then(|| format!("after-{end}"));
                 return Ok(serde_json::json!({ "messages": messages, "next_page_token": next }).to_string());
             }
-            "get_message" => r#"{"id":"m1","from":"Anna <anna@example.com>","to":"me@example.com","subject":"Viewing","date":"Tue, 22 Sep 2026 09:00:00 +0200","body":"See you at 14:00","truncated":true}"#,
+            "get_message" => {
+                let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
+                let id = asked["id"].as_str().unwrap_or("m1");
+                return Ok(serde_json::json!({
+                    "id": id,
+                    "thread_id": format!("t-{id}"),
+                    "from": "Anna <anna@example.com>",
+                    "to": "me@example.com",
+                    "subject": "Viewing",
+                    "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+                    "body": "See you at 14:00",
+                    "authentication_results": ["mx.google.com; dmarc=pass header.from=example.com"],
+                    "truncated": true
+                })
+                .to_string());
+            }
             "list_labels" => r#"[{"id":"INBOX","name":"INBOX","type":"system"},{"id":"Label_1","name":"Houses","type":"user"}]"#,
             _ => return Err(ConnectorError("unknown tool".into())),
         }
@@ -1338,6 +1432,12 @@ pub struct ScriptedModel {
     pub summary_prompts: Mutex<Vec<ThreadSummaryPrompt>>,
     summary_time: Mutex<std::time::Duration>,
     page_hold: Mutex<Option<PageHold>>,
+    mail_summaries: Mutex<VecDeque<Result<String, ModelError>>>,
+    verdicts: Mutex<VecDeque<Result<VerdictReply, ModelError>>>,
+    mail_summary_hold: Mutex<Option<PageHold>>,
+    turn_hold: Mutex<Option<PageHold>>,
+    /// Every prompt the model was given about a mail, summary or verdict, in order.
+    pub mail_prompts: Mutex<Vec<MailPrompt>>,
     summaries_in_flight: std::sync::atomic::AtomicUsize,
     /// The most summaries the model was writing at once.
     pub most_summaries_in_flight: std::sync::atomic::AtomicUsize,
@@ -1368,6 +1468,30 @@ impl ScriptedModel {
     pub fn hold_next_page(&self) -> PageHold {
         let hold = PageHold::default();
         *self.page_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    /// The next mail summary. Without one the summary is "Mail summary.".
+    pub fn mail_summary(&self, summary: Result<&str, ModelError>) {
+        self.mail_summaries.lock().unwrap().push_back(summary.map(str::to_string));
+    }
+
+    /// The next verdict. Without one the verdict is clean with the reason "ok".
+    pub fn verdict(&self, verdict: Result<VerdictReply, ModelError>) {
+        self.verdicts.lock().unwrap().push_back(verdict);
+    }
+
+    /// The next chat turn waits inside the model call until the hold is released.
+    pub fn hold_next_turn(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.turn_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    /// The next mail summary waits inside the model call until the hold is released.
+    pub fn hold_next_mail_summary(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.mail_summary_hold.lock().unwrap() = Some(hold.clone());
         hold
     }
 
@@ -1462,6 +1586,11 @@ impl ModelGateway for ScriptedModel {
             tools: tools.to_vec(),
             exchanges: exchanges.to_vec(),
         });
+        let hold = self.turn_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.started.notify_one();
+            hold.released.notified().await;
+        }
         let answer =
             self.replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(Answer::Text("ok".into())))?;
         let call = |name: String, arguments: String| ToolCall { id: "call_1".into(), name, arguments };
@@ -1489,6 +1618,23 @@ impl ModelGateway for ScriptedModel {
             hold.released.notified().await;
         }
         self.pages.lock().unwrap().pop_front().unwrap_or_else(|| Ok(prompt.input.clone()))
+    }
+
+    async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.mail_prompts.lock().unwrap().push(prompt.clone());
+        let hold = self.mail_summary_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.started.notify_one();
+            hold.released.notified().await;
+        }
+        self.mail_summaries.lock().unwrap().pop_front().unwrap_or_else(|| Ok("Mail summary.".into()))
+    }
+
+    async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError> {
+        self.mail_prompts.lock().unwrap().push(prompt.clone());
+        self.verdicts.lock().unwrap().pop_front().unwrap_or_else(|| {
+            Ok(VerdictReply { spam_or_phishing: false, assistant_instructions: false, reason: "ok".into() })
+        })
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
@@ -1713,6 +1859,7 @@ impl Fakes {
             approvals: self.store.clone(),
             disclosures: self.store.clone(),
             blocked: self.store.clone(),
+            mail_assist: self.store.clone(),
             assistant_name: self.store.clone(),
             harness: self.store.clone(),
             pages: self.store.clone(),

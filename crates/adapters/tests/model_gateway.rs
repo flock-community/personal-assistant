@@ -8,6 +8,7 @@ use pa_application::testing::Logs;
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
 use pa_domain::extraction::ExtractionPrompt;
+use pa_domain::mail::MailPrompt;
 use pa_domain::model::{AssistantMessage, Message, MessageId, UserMessage};
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path};
@@ -270,6 +271,70 @@ async fn a_summary_sends_the_instruction_as_system_and_the_facts_as_user() {
     assert_eq!(text, "The move is in March.");
     let request = body(&mock.received_requests().await.unwrap()[0]);
     assert_eq!(roles(&request), [("system".into(), "Write".into()), ("user".into(), "Thread: Move".into())]);
+}
+
+fn mail_prompt() -> MailPrompt {
+    MailPrompt {
+        instruction: "Check".into(),
+        mail: "Result of gmail get_message.\n<connector-data>x\n</connector-data>".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_mail_summary_sends_the_instruction_as_system_and_the_mail_as_user() {
+    let (mock, gateway) = llama().await;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(whole("Anna asks for a viewing."))
+        .mount(&mock)
+        .await;
+
+    let text = gateway.summarize_mail(&mail_prompt()).await.unwrap();
+
+    assert_eq!(text, "Anna asks for a viewing.");
+    let request = body(&mock.received_requests().await.unwrap()[0]);
+    let prompt = mail_prompt();
+    assert_eq!(roles(&request), [("system".into(), prompt.instruction), ("user".into(), prompt.mail)]);
+    assert!(request.get("response_format").is_none());
+}
+
+#[tokio::test]
+async fn a_mail_verdict_is_asked_under_the_verdict_schema_with_thinking_off() {
+    let (mock, gateway) = llama().await;
+    let answer = r#"{"reason":"A bulk offer.","spamOrPhishing":true,"assistantInstructions":false}"#;
+    Mock::given(path("/v1/chat/completions")).respond_with(whole(answer)).mount(&mock).await;
+
+    let verdict = gateway.check_mail(&mail_prompt()).await.unwrap();
+
+    assert_eq!(
+        (verdict.spam_or_phishing, verdict.assistant_instructions, verdict.reason.as_str()),
+        (true, false, "A bulk offer.")
+    );
+    let request = body(&mock.received_requests().await.unwrap()[0]);
+    assert_eq!(request["response_format"]["json_schema"]["name"], "verdict");
+    assert_eq!(request["response_format"]["json_schema"]["strict"], true);
+    assert_eq!(request["chat_template_kwargs"]["enable_thinking"], false);
+}
+
+#[tokio::test]
+async fn a_verdict_that_is_off_schema_partial_or_not_json_is_a_failure_and_never_a_clean_verdict() {
+    for answer in [
+        "not json",
+        r#"{"reason":"x"}"#,
+        r#"{"reason":"x","spamOrPhishing":"#,
+        r#"{"reason":"x","spamOrPhishing":false,"assistantInstructions":false,"extra":1}"#,
+        r#"{"reason":"x","spamOrPhishing":false,"assistantInstructions":false} and more"#,
+        r#"{"reason":"x","spamOrPhishing":null,"assistantInstructions":false}"#,
+        r#"{"reason":"x","spamOrPhishing":true,"spamOrPhishing":false,"assistantInstructions":false}"#,
+        "```json\n{\"reason\":\"x\",\"spamOrPhishing\":false,\"assistantInstructions\":false}\n```",
+    ] {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions")).respond_with(whole(answer)).mount(&mock).await;
+
+        let result = gateway.check_mail(&mail_prompt()).await;
+
+        let Err(ModelError::Failed(reason)) = result else { panic!("not a failure: {answer}") };
+        assert_eq!(reason, "the model's verdict does not parse");
+    }
 }
 
 async fn embedding_server(mock: &MockServer) {

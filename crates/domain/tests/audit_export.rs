@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, TimeZone, Utc};
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::SessionState;
+use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{
     AssistantMessage, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, Session, SessionId,
     Subject, Thread, ThreadId, ThreadSummary, UserMessage,
@@ -131,6 +132,7 @@ fn render(records: &Records) -> Vec<AuditPage> {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        mail_assist: &[],
     })
 }
 
@@ -286,6 +288,7 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        mail_assist: &[],
     });
     assert!(
         page(&pages, "Thread House move 7a7a")
@@ -349,6 +352,7 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        mail_assist: &[],
     });
 
     assert_eq!(
@@ -400,6 +404,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         disclosures: std::slice::from_ref(&disclosure),
         exchanges: &exchanges,
         relations: &HashMap::new(),
+        mail_assist: &[],
     });
 
     let first = page(&pages, "Session 2026-09-16 aaaa");
@@ -433,6 +438,8 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &[(al.id, al.clone()), (alice.id, alice.clone())].into_iter().collect(),
+
+        mail_assist: &[],
     });
 
     for title in ["Relation Al a1a1", "Relation Alice a11c"] {
@@ -442,4 +449,57 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         page(&pages, "Index")
             .contains("- [[Relation Al a1a1]] · Facts: 1\n- [[Relation Alice a11c]] · Facts: 1\n")
     );
+}
+
+fn mail_assist_row(mail: &str, kind: MailAssistKind, model: Option<&str>, body: &str) -> MailAssistEntry {
+    MailAssistEntry {
+        mail_id: mail.into(),
+        thread_id: format!("t-{mail}"),
+        kind,
+        body: body.into(),
+        model: model.map(str::to_string),
+        created_at: at(16, 1),
+        updated_at: at(16, 5),
+    }
+}
+
+fn render_mail_assist(rows: &[MailAssistEntry]) -> Vec<AuditPage> {
+    audit_export(&AuditRecords {
+        sessions: &[],
+        facts: &[],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        mail_assist: rows,
+    })
+}
+
+#[test]
+fn the_mail_assist_page_lists_every_row_with_its_mail_thread_kind_model_dates_and_body() {
+    let pages = render_mail_assist(&[
+        mail_assist_row("m1", MailAssistKind::Summary, Some("test-model"), "Anna asks\nfor a viewing."),
+        mail_assist_row("m2", MailAssistKind::Draft, None, "Dear Anna"),
+    ]);
+
+    assert_eq!(
+        page(&pages, "Mail assist"),
+        "# Mail assist\n\n\
+         m1 · thread t-m1 · summary · test-model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         > Anna asks\n> for a viewing.\n\n\
+         m2 · thread t-m2 · draft · no model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         > Dear Anna\n"
+    );
+    assert_eq!(pages.iter().find(|p| p.title == "Mail assist").unwrap().path, "Mail assist.md");
+    assert!(page(&pages, "Index").contains("## Mail assist (2)\n\n- [[Mail assist]]"));
+}
+
+#[test]
+fn without_mail_assist_rows_there_is_no_mail_assist_page() {
+    let pages = render_mail_assist(&[]);
+
+    assert!(pages.iter().all(|p| p.title != "Mail assist"));
+    assert!(!page(&pages, "Index").contains("Mail assist"));
 }

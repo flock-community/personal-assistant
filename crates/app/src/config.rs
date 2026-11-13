@@ -7,7 +7,7 @@ use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
-use pa_application::settings::{ContextParts, RecallSettings, Settings};
+use pa_application::settings::{ContextParts, KindLimit, MailAssistSettings, RecallSettings, Settings};
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
 use pa_domain::vault::{DEFAULT_WRITABLE_FOLDER, VaultChoice};
 use serde::Deserialize;
@@ -25,6 +25,7 @@ pub struct Config {
     pub context: ContextConfig,
     pub notebook: NotebookConfig,
     pub calendar: CalendarConfig,
+    pub mail_assist: MailAssistConfig,
     pub connectors: ConnectorsConfig,
     pub vault: VaultConfig,
 }
@@ -59,6 +60,51 @@ impl Default for NotebookConfig {
         #[cfg(not(unix))]
         let path = String::new();
         Self { path }
+    }
+}
+
+/// The limits of one kind of mail-assist row (ADR 0038). A table that is given names both values.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MailAssistKindConfig {
+    pub cap: u32,
+    pub ttl_days: u32,
+}
+
+/// What the assistant stores about the user's mail, and when its background task runs (ADR 0038). `prefetch` switches
+/// the prefetch on; it is off by default.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct MailAssistConfig {
+    pub summary: MailAssistKindConfig,
+    pub verdict: MailAssistKindConfig,
+    pub draft: MailAssistKindConfig,
+    pub wake_minutes: u32,
+    pub sweep_every_hours: u32,
+    pub prefetch: bool,
+    pub prefetch_every_hours: u32,
+    pub prefetch_max_mails: u32,
+}
+
+impl From<MailAssistSettings> for MailAssistConfig {
+    fn from(m: MailAssistSettings) -> Self {
+        let kind = |l: KindLimit| MailAssistKindConfig { cap: l.cap, ttl_days: l.ttl_days };
+        Self {
+            summary: kind(m.summary),
+            verdict: kind(m.verdict),
+            draft: kind(m.draft),
+            wake_minutes: m.wake_minutes,
+            sweep_every_hours: m.sweep_every_hours,
+            prefetch: m.prefetch,
+            prefetch_every_hours: m.prefetch_every_hours,
+            prefetch_max_mails: m.prefetch_max_mails,
+        }
+    }
+}
+
+impl Default for MailAssistConfig {
+    fn default() -> Self {
+        Settings::default().mail_assist.into()
     }
 }
 
@@ -543,6 +589,20 @@ impl Config {
                 thread_summaries: c.parts.thread_summaries,
             },
             calendar_days: self.calendar.days,
+            mail_assist: {
+                let m = &self.mail_assist;
+                let kind = |k: &MailAssistKindConfig| KindLimit { cap: k.cap, ttl_days: k.ttl_days };
+                MailAssistSettings {
+                    summary: kind(&m.summary),
+                    verdict: kind(&m.verdict),
+                    draft: kind(&m.draft),
+                    wake_minutes: m.wake_minutes,
+                    sweep_every_hours: m.sweep_every_hours,
+                    prefetch: m.prefetch,
+                    prefetch_every_hours: m.prefetch_every_hours,
+                    prefetch_max_mails: m.prefetch_max_mails,
+                }
+            },
             assistant_name: assistant_name(&self.assistant.name)
                 .context("assistant.name must be 1 to 40 characters on one line")?,
             vault: self.vault_choice(),
@@ -595,6 +655,7 @@ impl Config {
             OnboardingConfig { user_messages: s.onboarding.user_messages, minutes: s.onboarding.minutes };
         config.place = PlaceConfig { location: s.place.location.clone(), zone: s.place.zone.name().into() };
         config.calendar.days = s.calendar_days;
+        config.mail_assist = s.mail_assist.into();
         config.inference.enable_thinking = harness.enable_thinking;
         config.connectors.gmail.enabled = harness.connectors.gmail;
         config.connectors.web_search.enabled = harness.connectors.web_search;

@@ -10,6 +10,7 @@ mod encryption;
 mod facts;
 mod fts;
 mod harness;
+mod mail_assist;
 mod migrations;
 mod pages;
 mod relations;

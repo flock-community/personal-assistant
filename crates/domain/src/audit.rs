@@ -10,6 +10,7 @@ use regex::Regex;
 use crate::connector::Disclosure;
 use crate::context::SessionState;
 use crate::format::{day, minute};
+use crate::mail::MailAssistEntry;
 use crate::model::{
     ConnectorExchange, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, Session,
     SessionId, Subject, Thread, ThreadId, ThreadSummary,
@@ -17,6 +18,7 @@ use crate::model::{
 
 const NO_THREAD: &str = "No thread";
 const DISCLOSURES: &str = "Disclosures";
+const MAIL_ASSIST: &str = "Mail assist";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +39,8 @@ pub struct AuditRecords<'a> {
     /// The Connector exchanges by the reply they led to.
     pub exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     pub relations: &'a HashMap<RelationId, Relation>,
+    /// What the assistant stored about the user's mail (ADR 0038).
+    pub mail_assist: &'a [MailAssistEntry],
 }
 
 pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
@@ -46,6 +50,7 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.threads.iter().map(|thread| pages.thread_page(thread)));
     result.extend(pages.subjects.iter().map(|subject| pages.subject_page(*subject)));
     result.extend(pages.disclosures_page());
+    result.extend(pages.mail_assist_page());
     result
 }
 
@@ -60,6 +65,7 @@ struct Pages<'a> {
     disclosures: Vec<&'a Disclosure>,
     exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     relations: &'a HashMap<RelationId, Relation>,
+    mail_assist: Vec<&'a MailAssistEntry>,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -90,6 +96,10 @@ impl<'a> Pages<'a> {
         let fact_by_id = facts.iter().map(|fact| (fact.id, *fact)).collect();
         let mut disclosures: Vec<&Disclosure> = records.disclosures.iter().collect();
         disclosures.sort_by_key(|disclosure| disclosure.disclosed_at);
+        let mut mail_assist: Vec<&MailAssistEntry> = records.mail_assist.iter().collect();
+        mail_assist.sort_by(|a, b| {
+            (a.updated_at, &a.mail_id, a.kind.name()).cmp(&(b.updated_at, &b.mail_id, b.kind.name()))
+        });
         Self {
             sessions,
             facts,
@@ -101,6 +111,7 @@ impl<'a> Pages<'a> {
             disclosures,
             exchanges: records.exchanges,
             relations: records.relations,
+            mail_assist,
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -146,6 +157,10 @@ impl<'a> Pages<'a> {
         if !self.disclosures.is_empty() {
             let _ =
                 write!(body, "\n## Disclosures ({})\n\n- {}\n", self.disclosures.len(), link(DISCLOSURES));
+        }
+        if !self.mail_assist.is_empty() {
+            let _ =
+                write!(body, "\n## {MAIL_ASSIST} ({})\n\n- {}\n", self.mail_assist.len(), link(MAIL_ASSIST));
         }
         page("Index".into(), "Index.md".into(), body)
     }
@@ -285,6 +300,29 @@ impl<'a> Pages<'a> {
             let _ = writeln!(body, "- {}", self.disclosure_line(disclosure));
         }
         Some(page(DISCLOSURES.into(), format!("{DISCLOSURES}.md"), body))
+    }
+
+    fn mail_assist_page(&self) -> Option<AuditPage> {
+        if self.mail_assist.is_empty() {
+            return None;
+        }
+        let blocks: Vec<String> = self
+            .mail_assist
+            .iter()
+            .map(|row| {
+                format!(
+                    "{} · thread {} · {} · {} · created {} · updated {}\n\n{}\n",
+                    row.mail_id,
+                    row.thread_id,
+                    row.kind.name(),
+                    row.model.as_deref().unwrap_or("no model"),
+                    minute(row.created_at),
+                    minute(row.updated_at),
+                    quote(&row.body)
+                )
+            })
+            .collect();
+        Some(page(MAIL_ASSIST.into(), format!("{MAIL_ASSIST}.md"), blocks.join("\n")))
     }
 
     fn disclosure_line(&self, disclosure: &Disclosure) -> String {

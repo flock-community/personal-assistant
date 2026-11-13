@@ -198,15 +198,20 @@ pub fn wrap_connector_content(connector: &str, tool: &str, content: &str) -> Str
 /// The result as far as it fits in `limit` tokens, with a note that it was cut. What follows the closing marker,
 /// such as the note about further calls, is kept, so the marker pair stays balanced.
 pub fn capped_connector_content(result: &str, limit: usize, tokens: &dyn TokenCounter) -> String {
+    capped_with_note(result, limit, tokens, CUT_NOTE)
+}
+
+/// [`capped_connector_content`] with another note for the cut, for a result that is not a stored one.
+pub fn capped_with_note(result: &str, limit: usize, tokens: &dyn TokenCounter, note: &str) -> String {
     if tokens.count(result) <= limit {
         return result.to_string();
     }
     let closing = result.rfind(CLOSING).unwrap_or(result.len());
     let body: Vec<char> = result[..closing].chars().collect();
     let tail = if closing < result.len() {
-        format!("\n{CUT_NOTE}\n{}", &result[closing..])
+        format!("\n{note}\n{}", &result[closing..])
     } else {
-        format!("\n{CUT_NOTE}")
+        format!("\n{note}")
     };
     let cut = |length: usize| body[..length].iter().collect::<String>() + &tail;
     let (mut fits, mut too_long) = (0, body.len());

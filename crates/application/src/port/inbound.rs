@@ -382,12 +382,35 @@ pub const MAIL_CAP: u32 = 200;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailMessage {
     pub id: String,
+    pub thread_id: String,
     pub from: String,
     pub to: String,
     pub subject: String,
     pub date: String,
     pub body: String,
+    /// Every `Authentication-Results` header of the mail, topmost first.
+    pub authentication_results: Vec<String>,
     pub truncated: bool,
+}
+
+/// A mail-assist task could not run (ADR 0038). The texts are fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum MailAssistUnavailable {
+    #[error("the mailbox did not answer")]
+    Mailbox,
+    #[error("the model did not answer with a usable result")]
+    Model,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MailAssistError {
+    #[error(transparent)]
+    Unavailable(#[from] MailAssistUnavailable),
+    #[error(transparent)]
+    Store(#[from] super::outbound::StoreError),
+    /// The drafts are at their cap; a new draft is refused, and none is deleted to make room.
+    #[error("the drafts are at their cap")]
+    DraftsFull,
 }
 
 /// A Gmail label; `kind` is `system` or `user`.

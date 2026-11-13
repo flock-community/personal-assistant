@@ -14,12 +14,15 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
+use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, MailVerdict, VerdictReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
     MessageId, Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
+
+use super::inbound::{MailAssistUnavailable, MailMessage};
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
 #[derive(Debug, thiserror::Error)]
@@ -371,6 +374,12 @@ pub trait ModelGateway: Send + Sync {
     /// The body of one Notebook page (ADR 0025).
     async fn write_page(&self, prompt: &PagePrompt) -> Result<String, ModelError>;
 
+    /// The summary of one mail, as plain text (ADR 0038).
+    async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError>;
+
+    /// The verdict on one mail; the engine enforces the reply schema during sampling (ADR 0005).
+    async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError>;
+
     /// The chat models the model server serves, and the one the calls use (ADR 0024).
     async fn models(&self) -> Result<ServedModels, ModelError>;
 
@@ -516,6 +525,40 @@ pub trait BlockedCallLog: Send + Sync {
 
     /// Erases every Blocked Call and returns how many there were.
     fn erase_all(&self) -> Result<usize, StoreError>;
+}
+
+/// Says whether a mail is spam, phishing, or text that instructs the assistant (ADR 0038).
+#[async_trait]
+pub trait MailDetector: Send + Sync {
+    async fn check(&self, mail: &MailMessage) -> Result<MailVerdict, MailAssistUnavailable>;
+}
+
+/// What the assistant stored about the user's mail, and when its background tasks last ran (ADR 0038).
+pub trait MailAssistStore: Send + Sync {
+    fn find(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistEntry>, StoreError>;
+
+    /// Inserts, or replaces body, thread_id, model and updated_at of the row of the same mail and kind. created_at
+    /// stays.
+    fn save(&self, entry: &MailAssistEntry) -> Result<(), StoreError>;
+
+    /// Every row, newest update first.
+    fn all(&self) -> Result<Vec<MailAssistEntry>, StoreError>;
+
+    fn count(&self, kind: MailAssistKind) -> Result<usize, StoreError>;
+
+    /// Deletes every row of the mail and returns how many there were.
+    fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError>;
+
+    /// Deletes the rows of `kind` last updated before `before`.
+    fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError>;
+
+    /// Deletes the oldest rows of `kind` by updated_at until `cap` are left.
+    fn delete_oldest_over(&self, kind: MailAssistKind, cap: usize) -> Result<usize, StoreError>;
+
+    /// `task` is "sweep" or "prefetch".
+    fn last_run(&self, task: &str) -> Result<Option<DateTime<Utc>>, StoreError>;
+
+    fn record_run(&self, task: &str, at: DateTime<Utc>) -> Result<(), StoreError>;
 }
 
 /// The name the user gave the assistant (ADR 0035). None until they give one.

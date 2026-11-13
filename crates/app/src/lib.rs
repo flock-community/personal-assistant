@@ -18,7 +18,7 @@ use pa_adapters::outbound::persistence::{KeyFile, SqliteStore};
 use pa_adapters::outbound::transcription::WhisperServer;
 use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
-use pa_application::port::inbound::{Consolidation, Notebook};
+use pa_application::port::inbound::{Consolidation, Mail, Notebook};
 use pa_application::port::outbound::HarnessStore;
 use pa_application::port::outbound::{
     Calendar, Connector, NoTranscriber, NotebookFolder, SystemClock, Transcriber,
@@ -90,6 +90,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         approvals: Arc::new(store.clone()),
         disclosures: Arc::new(store.clone()),
         blocked: Arc::new(store.clone()),
+        mail_assist: Arc::new(store.clone()),
         assistant_name: Arc::new(store.clone()),
         harness: Arc::new(store.clone()),
         pages: Arc::new(store.clone()),
@@ -162,6 +163,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let pending = services.replies.resume_pending_extractions()?;
     tracing::info!(pending, "queued pending extractions");
     let services_for_watch = services.clone();
+    let services_for_mail = services.clone();
     let services = services.clone();
     tokio::spawn(async move {
         services.consolidation.write_pending_summaries().await;
@@ -170,12 +172,27 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
         tracing::info!(embedded, "start-up work done");
     });
     watch_memory(services_for_watch);
+    if services_for_mail.mail.configured() {
+        watch_mail(services_for_mail);
+    }
     Ok(())
 }
 
 /// How often the work a refusal for memory left waiting is tried again while the refusal stands (ADR 0028). A model
 /// server with no memory refuses at once, so a try is cheap.
 const MEMORY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The mail-assist task (ADR 0038): the sweeper and the prefetch, each when due. The first wake is one interval after
+/// the start, so it does not compete with the start-up work. The interval is read again on each round.
+fn watch_mail(services: Arc<Services>) {
+    tokio::spawn(async move {
+        loop {
+            let minutes = u64::from(services.mail_assist.wake_minutes());
+            tokio::time::sleep(std::time::Duration::from_secs(60 * minutes)).await;
+            services.mail_assist.wake().await;
+        }
+    });
+}
 
 fn watch_memory(services: Arc<Services>) {
     tokio::spawn(async move {
