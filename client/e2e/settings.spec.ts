@@ -67,7 +67,8 @@ test("the settings page renames the assistant through the assistant's own route"
   await assistant.getByLabel("Assistant name").fill("Juno");
   await assistant.getByRole("button", { name: "Rename" }).click();
 
-  await expect(page.getByRole("navigation", { name: "Sessions" }).getByLabel("Assistant name")).toHaveValue("Juno");
+  // Rename is disabled once the field holds the current name.
+  await expect(assistant.getByRole("button", { name: "Rename" })).toBeDisabled();
   expect(await (await page.request.get("/assistant")).json()).toMatchObject({ name: "Juno" });
   await page.request.put("/assistant/name", { data: { name: "Milo" } });
 });

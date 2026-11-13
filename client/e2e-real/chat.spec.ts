@@ -17,7 +17,7 @@ test("the session list shows the title Extraction gave the Session, and returns 
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("heard: plan the garden")).toBeVisible({ timeout: 15_000 });
   // The list refreshes every 15 seconds; Extraction runs after the reply.
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("Titled: plan the garden", { timeout: 30_000 });
+  await expect(sessions.locator("[aria-current=true]")).toContainText("Titled: plan the garden", { timeout: 30_000 });
 
   await sessions.getByRole("button", { name: "New session", exact: true }).click();
   await sessions.getByRole("button", { name: "Titled: plan the garden" }).click();

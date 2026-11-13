@@ -21,15 +21,15 @@ describe("sessionLabel", () => {
 describe("sessionList", () => {
   it("lists the open Sessions in the order the backend gave, and marks the current one", () => {
     expect(sessionList([bike, garden, closed], "s-1")).toEqual([
-      { sessionId: "s-2", label: "Choosing a bike", current: false },
-      { sessionId: "s-1", label: `Garden ${formatClock(garden.openedAt)}`, current: true },
+      { sessionId: "s-2", label: "Choosing a bike", current: false, openedAt: bike.openedAt },
+      { sessionId: "s-1", label: `Garden ${formatClock(garden.openedAt)}`, current: true, openedAt: undefined },
     ]);
   });
 
   it("puts a current Session the backend does not list yet first, as a new session", () => {
     expect(sessionList([bike], "s-9")).toEqual([
       { sessionId: "s-9", label: "New session", current: true },
-      { sessionId: "s-2", label: "Choosing a bike", current: false },
+      { sessionId: "s-2", label: "Choosing a bike", current: false, openedAt: bike.openedAt },
     ]);
   });
 

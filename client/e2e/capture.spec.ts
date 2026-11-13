@@ -9,6 +9,11 @@ async function send(page: Page, text: string) {
   await page.getByRole("button", { name: "Send" }).click();
 }
 
+/** The Audit is in the Sessions view's Records group, which starts collapsed; the Notebook is not. */
+async function showRecords(page: Page, name: string) {
+  if (name === "Audit") await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
+}
+
 async function hideAndShow(page: Page) {
   for (const state of ["hidden", "visible"]) {
     await page.evaluate((value) => {
@@ -141,6 +146,7 @@ for (const name of ["Notebook", "Audit"] as const) {
     await page.goto("/");
     const composer = page.getByPlaceholder("Say the thing");
     await composer.fill("a draft");
+    await showRecords(page, name);
     const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name, exact: true });
     await toggle.click();
     await expect(page.getByRole("article", { name })).toBeVisible();
@@ -157,10 +163,11 @@ for (const name of ["Notebook", "Audit"] as const) {
     await send(page, "in this session");
     await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
     const sessions = page.getByRole("navigation", { name: "Sessions" });
+    await showRecords(page, name);
     await sessions.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("article", { name })).toBeVisible();
 
-    await sessions.locator("[aria-current=true]").getByRole("button").click();
+    await sessions.locator("[aria-current=true]").getByRole("button").first().click();
     await expect(page.getByRole("article", { name })).toHaveCount(0);
     await expect(page.getByRole("main").getByText("in this session")).toBeVisible();
 
@@ -177,7 +184,8 @@ for (const name of ["Notebook", "Audit"] as const) {
     await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
     const sessions = page.getByRole("navigation", { name: "Sessions" });
     await sessions.getByRole("button", { name: "Close session" }).click();
-    await expect(sessions.locator("[aria-current=true]")).toHaveText("New session");
+    await expect(sessions.locator("[aria-current=true]")).toContainText("New session");
+    await showRecords(page, name);
     await sessions.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("article", { name })).toBeVisible();
 
@@ -199,6 +207,7 @@ for (const name of ["Notebook", "Audit"] as const) {
     const stored = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
     await send(page, "before reading");
     await stored;
+    await showRecords(page, name);
     const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name, exact: true });
     await toggle.click();
     await expect(page.getByRole("article", { name })).toBeVisible();

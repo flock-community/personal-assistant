@@ -1,0 +1,34 @@
+/** 16px line icons drawn in the stroke of the Header's icons (1.5, square caps), in the current text colour. */
+const PATHS = {
+  plus: <path d="M8 2.5v11M2.5 8h11" />,
+  search: (
+    <>
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="M10.25 10.25L14 14" />
+    </>
+  ),
+  mail: <path d="M1.75 3.5h12.5v9H1.75zM2 4l6 4.5L14 4" />,
+  calendar: <path d="M2 3.5h12v10.5H2zM2 6.75h12M5 1.5v3M11 1.5v3" />,
+  notebook: <path d="M2.5 2h8.5v12H2.5zM11 4h2.5v10H5M5 5h3.5M5 7.5h3.5" />,
+  records: <path d="M1.75 2.5h12.5v3H1.75zM2.75 5.5v8h10.5v-8M6 8.5h4" />,
+  chevron: <path d="M4 6l4 4 4-4" />,
+  close: <path d="M4 4l8 8M12 4l-8 8" />,
+};
+
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name, className = "h-4 w-4" }: { name: IconName; className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="square"
+      className={`flex-none ${className}`}
+    >
+      {PATHS[name]}
+    </svg>
+  );
+}

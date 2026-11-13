@@ -300,6 +300,7 @@ body {
   .hud-frame,
   .hud-button,
   .session-item,
+  .nav-row,
   .hud-chip,
   .hud-dot,
   .hud-input,
@@ -323,6 +324,7 @@ body {
   .boot-panel::after,
   .hud-button::after,
   .session-item::after,
+  .nav-row::after,
   .hud-chip::after,
   .hud-dot::after,
   .hud-input,
@@ -339,6 +341,7 @@ body {
   .boot-panel::after,
   .hud-button::after,
   .session-item::after,
+  .nav-row::after,
   .hud-chip::after,
   .hud-dot::after {
     content: "";
@@ -352,6 +355,7 @@ body {
   .hud-frame:focus-visible,
   .hud-button:focus-visible,
   .session-item:focus-visible,
+  .nav-row:focus-visible,
   .hud-chip:focus-visible,
   .hud-dot:focus-visible {
     outline-offset: -3px;
@@ -824,9 +828,22 @@ body {
     animation: drawer-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
   }
 
+  .session-list {
+    min-height: 0;
+    flex-shrink: 1;
+    overflow-y: auto;
+  }
+
+  /* On a short phone the views leave the Session list no room, so the whole drawer scrolls instead of the list. */
   .drawer-left {
     left: 0;
     border-right-width: 1px;
+    overflow-y: auto;
+  }
+
+  .drawer-left .session-list {
+    flex-shrink: 0;
+    overflow-y: visible;
   }
 
   .drawer-right {
@@ -843,16 +860,89 @@ body {
     background: var(--color-scrim);
   }
 
+  /* A row of the Sessions view's views: an icon and a name, quieter than a hud-button. */
+  .nav-row {
+    --cut: 5px;
+    --edge: transparent;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    min-height: 2.25rem;
+    padding: 0 0.625rem;
+    text-align: left;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--color-ink);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+
+  .nav-row > svg {
+    color: var(--color-muted);
+  }
+
+  .nav-row:enabled:hover {
+    --edge: var(--color-line-soft);
+    border-color: var(--color-line-soft);
+    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+  }
+
+  .nav-row[aria-pressed="true"] {
+    --edge: var(--color-line);
+    color: var(--color-accent-strong);
+    border-color: var(--color-line);
+    background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+  }
+
+  .nav-row[aria-pressed="true"] > svg,
+  .nav-row-accent,
+  .nav-row-accent > svg {
+    color: var(--color-accent);
+  }
+
+  .nav-row:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  /* Under the group's name: past the icon (0.625rem padding, 1rem icon, 0.625rem gap). */
+  .nav-row-sub {
+    padding-left: 2.25rem;
+  }
+
+  .nav-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2rem;
+    padding: 0;
+    font: inherit;
+    color: var(--color-link);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+
+  .nav-link:hover {
+    color: var(--color-link-strong);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
   .session-item {
     --cut: 5px;
     --edge: transparent;
     position: relative;
-    display: block;
-    min-height: 2.75rem;
-    padding: 0.5rem 0.75rem 0.5rem 1rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.25rem;
+    padding: 0 0.625rem 0 0.875rem;
     text-align: left;
     font-family: var(--font-display);
-    font-size: 1rem;
+    font-size: 0.9375rem;
     font-weight: 500;
     letter-spacing: 0.04em;
     color: var(--color-muted);
@@ -878,6 +968,63 @@ body {
     color: var(--color-ink);
     border-color: var(--color-line);
     background: linear-gradient(90deg, color-mix(in oklab, var(--color-current) 16%, transparent), transparent);
+  }
+
+  /* Room for the close button, which sits over the row's right end. */
+  [aria-current="true"] > .session-item {
+    padding-right: 2.25rem;
+  }
+
+  .session-meta {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .session-close {
+    position: absolute;
+    top: 50%;
+    right: 0.25rem;
+    translate: 0 -50%;
+    display: inline-grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    color: var(--color-muted);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+
+  .session-close:enabled:hover {
+    color: var(--color-ink);
+    background: color-mix(in oklab, var(--color-accent) 12%, transparent);
+  }
+
+  .session-close:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  /* Touch screens keep 44px targets. */
+  @media (pointer: coarse) {
+    .nav-row,
+    .session-item,
+    .nav-link {
+      min-height: 2.75rem;
+    }
+
+    .session-close {
+      right: 0;
+      width: 2.75rem;
+      height: 2.75rem;
+    }
+
+    [aria-current="true"] > .session-item {
+      padding-right: 2.75rem;
+    }
   }
 
   [aria-current="true"] > .session-item::before {
