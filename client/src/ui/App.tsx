@@ -181,6 +181,11 @@ export function App() {
     followTranscript.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
   }
 
+  // Captures left by an earlier visit need the real state before the first new one asks persist() (ADR 0010).
+  useEffect(() => {
+    void navigator.storage?.persisted?.().then((persisted) => persisted && setPersistence("granted"));
+  }, []);
+
   // ADR 0010: the queue drains while the app is open, and queued entries
   // render as pending. Captures left by an earlier visit show and leave now.
   // The user opens a Session first (ADR 0011).
@@ -1003,7 +1008,10 @@ export function App() {
         onShowSession={onShowSession}
         onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
         onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
-        onOpenPalette={() => setPaletteOpen(true)}
+        onOpenPalette={() => {
+          setSessionsOpen(false);
+          setPaletteOpen(true);
+        }}
         models={models}
         onListModels={listModels}
         onSwitchModel={switchModel}
@@ -1263,10 +1271,7 @@ export function App() {
               <div className="notices space-y-1 px-4 pb-1 empty:hidden">
                 {stats && !pageOpen && <div className="lg:hidden"><Meters stats={stats} /></div>}
                 {pendingCount > 0 && persistence !== "granted" && (
-                  <p className="m-0">
-                    {pendingCount === 1 ? "1 message waits" : `${pendingCount} messages wait`} to send. The browser may clear{" "}
-                    {pendingCount === 1 ? "it" : "them"} before {pendingCount === 1 ? "it does" : "they do"}.
-                  </p>
+                  <p className="m-0">The browser may clear pending messages before they send.</p>
                 )}
                 {bufferFull && (
                   <p role="alert" className="notice-danger m-0">

@@ -71,10 +71,17 @@ function NavRow({
 }
 
 /** What a row shows after its label: the Session's state, or the time it opened. */
-function RowState({ replying, waiting, openedAt }: { replying: boolean; waiting: boolean; openedAt?: string }) {
-  if (waiting) return <span className="session-meta text-warn">approval</span>;
-  if (replying) return <span className="session-meta text-accent">replying</span>;
-  return openedAt ? <span className="session-meta">{formatClock(openedAt)}</span> : null;
+function RowState({ replying, waiting, openedAt, hinted }: { replying: boolean; waiting: boolean; openedAt?: string; hinted: boolean }) {
+  // The ⌘ hint takes this spot while the user holds ⌘.
+  const hintShown = useContext(ShortcutHints) && hinted;
+  const text = waiting ? "approval" : replying ? "replying" : openedAt && formatClock(openedAt);
+  if (!text || hintShown) return null;
+  return (
+    <span className={`session-meta ${waiting ? "text-warn" : replying ? "text-accent" : ""}`}>
+      <span className="sr-only">, </span>
+      {text}
+    </span>
+  );
 }
 
 /** The Sessions view: the views, the open Sessions with the current one marked, and the model. Closed ones are in the Audit. */
@@ -143,6 +150,8 @@ export function SessionsPanel({
 }) {
   const [recordsOpen, setRecordsOpen] = useState(loadRecordsOpen);
   const recordsId = useId();
+  // An open Audit, Privacy Status or Erase keeps the group expanded, so its toggle stays in reach.
+  const recordsShown = recordsOpen || auditOpen || privacyOpen || eraseOpen;
 
   function toggleRecords() {
     setRecordsOpen(!recordsOpen);
@@ -167,12 +176,12 @@ export function SessionsPanel({
         <NavRow icon="mail" label="Mail" pressed={mailOpen} keys={{ key: "M", shift: true }} onClick={onToggleMail} />
         <NavRow icon="calendar" label="Calendar" pressed={calendarOpen} keys={{ key: "C", shift: true }} onClick={onToggleCalendar} />
         <NavRow icon="notebook" label="Notebook" pressed={notebookOpen} keys={{ key: "N", shift: true }} onClick={onToggleNotebook} />
-        <button type="button" aria-expanded={recordsOpen} aria-controls={recordsId} onClick={toggleRecords} className="nav-row">
+        <button type="button" aria-expanded={recordsShown} aria-controls={recordsId} onClick={toggleRecords} className="nav-row">
           <Icon name="records" />
           <span className="min-w-0 flex-1 truncate">Records</span>
-          <Icon name="chevron" className={`h-4 w-4 text-muted transition-transform ${recordsOpen ? "" : "-rotate-90"}`} />
+          <Icon name="chevron" className={`h-4 w-4 text-muted transition-transform ${recordsShown ? "" : "-rotate-90"}`} />
         </button>
-        {recordsOpen && (
+        {recordsShown && (
           <div id={recordsId} className="flex flex-col">
             <NavRow label="Audit" pressed={auditOpen} onClick={onToggleAudit} className="nav-row-sub" />
             <NavRow label="Privacy Status" pressed={privacyOpen} onClick={onTogglePrivacy} className="nav-row-sub" />
@@ -192,7 +201,7 @@ export function SessionsPanel({
         </span>
       </div>
       {/* The list scrolls on its own, so a long one never pushes the controls below out of reach. */}
-      <ul className="session-list m-0 flex min-h-0 shrink list-none flex-col gap-0.5 overflow-y-auto p-0">
+      <ul className="session-list m-0 flex list-none flex-col gap-0.5 p-0">
         {sessions.map(({ sessionId, label, current, openedAt }, index) => {
           const keys = rowKeys(index);
           const state = (
@@ -200,6 +209,7 @@ export function SessionsPanel({
               replying={sessionId !== undefined && sessionId === replyingSession}
               waiting={sessionId !== undefined && waitingSessions.has(sessionId)}
               openedAt={openedAt}
+              hinted={keys !== undefined}
             />
           );
           const hint = keys && <Hint keys={keysLabel(keys)} />;

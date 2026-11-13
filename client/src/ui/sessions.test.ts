@@ -22,7 +22,7 @@ describe("sessionList", () => {
   it("lists the open Sessions in the order the backend gave, and marks the current one", () => {
     expect(sessionList([bike, garden, closed], "s-1")).toEqual([
       { sessionId: "s-2", label: "Choosing a bike", current: false, openedAt: bike.openedAt },
-      { sessionId: "s-1", label: `Garden ${formatClock(garden.openedAt)}`, current: true, openedAt: garden.openedAt },
+      { sessionId: "s-1", label: `Garden ${formatClock(garden.openedAt)}`, current: true, openedAt: undefined },
     ]);
   });
 

@@ -828,9 +828,22 @@ body {
     animation: drawer-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
   }
 
+  .session-list {
+    min-height: 0;
+    flex-shrink: 1;
+    overflow-y: auto;
+  }
+
+  /* On a short phone the views leave the Session list no room, so the whole drawer scrolls instead of the list. */
   .drawer-left {
     left: 0;
     border-right-width: 1px;
+    overflow-y: auto;
+  }
+
+  .drawer-left .session-list {
+    flex-shrink: 0;
+    overflow-y: visible;
   }
 
   .drawer-right {
