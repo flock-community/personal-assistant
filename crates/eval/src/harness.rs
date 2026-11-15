@@ -296,6 +296,7 @@ impl Backend {
             assistant_name: Arc::new(store.clone()),
             harness: Arc::new(store.clone()),
             pages: Arc::new(store.clone()),
+            personal_data: Arc::new(store.clone()),
             model: model.clone(),
             streams: Arc::new(NoStreams),
             clock: clock.clone(),

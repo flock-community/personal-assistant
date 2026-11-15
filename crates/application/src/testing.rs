@@ -30,12 +30,12 @@ use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path}
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
-    ConnectorError, DisclosureStore, FactStore, HarnessStore, ListedSession, MailAssistStore, ModelError,
-    ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction,
-    RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels,
-    SessionRepository, SessionStateStore, StoreError, StreamedReply, TaskStore, ThreadStore,
-    ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText,
-    WrittenPage,
+    ConnectorError, DisclosureStore, ErasedData, FactStore, HarnessStore, ListedSession, MailAssistStore,
+    ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
+    PendingExtraction, PersonalDataStore, RelationRename, RelationStore, ReplyFailure, ReplyStats,
+    ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
+    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder,
+    VaultSettingStore, VaultText, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -318,6 +318,29 @@ impl FactStore for InMemoryStore {
             s.facts.retain(|f| f.id != id);
             Ok(())
         })
+    }
+}
+
+impl PersonalDataStore for InMemoryStore {
+    fn erase_personal_data(&self) -> Result<ErasedData, StoreError> {
+        Ok(self.with(|s| {
+            let erased = ErasedData {
+                sessions: s.sessions.len(),
+                messages: s.sessions.iter().map(|session| session.messages.len()).sum(),
+                facts: s.facts.len(),
+                relations: s.relations.len(),
+                disclosures: s.disclosures.len(),
+            };
+            s.standing.retain(|approval| approval.session_id.is_none());
+            *s = State {
+                harness: std::mem::take(&mut s.harness),
+                standing: std::mem::take(&mut s.standing),
+                assistant_name: s.assistant_name.take(),
+                vault: s.vault.take(),
+                ..State::default()
+            };
+            erased
+        }))
     }
 }
 
@@ -1303,12 +1326,27 @@ impl VaultFolder for InMemoryVault {
         notes.insert(path.clone(), (content.into(), at));
         Ok(path)
     }
+
+    fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
+        let path = format!("{}/{}", vault.writable_folder, note_to_write(note).map_err(refused)?.join("/"));
+        let mut notes = self.notes.lock().unwrap();
+        match notes.get(&path) {
+            None => Ok(WrittenNote::Gone),
+            Some((text, _)) if text != content => Ok(WrittenNote::Changed),
+            Some(_) => {
+                notes.remove(&path);
+                Ok(WrittenNote::Erased)
+            }
+        }
+    }
 }
 
 /// A folder in memory that keeps the contract of the Notebook folder: it writes over and deletes only owned files.
 #[derive(Default)]
 pub struct InMemoryFolder {
     files: Mutex<std::collections::BTreeMap<String, String>>,
+    /// A path whose delete fails, as a file the system refuses to remove.
+    undeletable: Mutex<Option<String>>,
 }
 
 impl InMemoryFolder {
@@ -1319,6 +1357,11 @@ impl InMemoryFolder {
 
     pub fn get(&self, path: &str) -> Option<String> {
         self.files.lock().unwrap().get(path).cloned()
+    }
+
+    /// Makes every delete of `path` fail until it is called with None.
+    pub fn refuse_delete(&self, path: Option<&str>) {
+        *self.undeletable.lock().unwrap() = path.map(str::to_string);
     }
 
     pub fn paths(&self) -> Vec<String> {
@@ -1342,6 +1385,9 @@ impl NotebookFolder for InMemoryFolder {
     }
 
     fn delete(&self, path: &str) -> Result<(), StoreError> {
+        if self.undeletable.lock().unwrap().as_deref() == Some(path) {
+            return Err(StoreError(format!("cannot delete {path}")));
+        }
         let mut files = self.files.lock().unwrap();
         if files.get(path).is_some_and(|e| is_owned(e)) {
             files.remove(path);
@@ -2063,6 +2109,7 @@ impl Fakes {
             assistant_name: self.store.clone(),
             harness: self.store.clone(),
             pages: self.store.clone(),
+            personal_data: self.store.clone(),
             model: self.model.clone(),
             streams: self.streams.clone(),
             clock: Arc::new(SteppingClock::starting_at(

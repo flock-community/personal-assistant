@@ -13,6 +13,7 @@ mod harness;
 mod mail_assist;
 mod migrations;
 mod pages;
+mod personal_data;
 mod relations;
 mod rounds;
 mod sessions;

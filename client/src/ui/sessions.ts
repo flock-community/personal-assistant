@@ -51,6 +51,15 @@ export function loadLastSession(): SessionId | undefined {
   }
 }
 
+/** After Erase Everything (ADR 0041): the Session it named is gone, so a cold open starts a new one. */
+export function forgetLastSession() {
+  try {
+    localStorage.removeItem(LAST_SESSION_KEY);
+  } catch {
+    // Storage throws in some private windows; nothing was kept there then.
+  }
+}
+
 export function saveLastSession(id: SessionId) {
   try {
     localStorage.setItem(LAST_SESSION_KEY, id);

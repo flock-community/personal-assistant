@@ -32,6 +32,8 @@ use crate::settings::{LiveSettings, Settings};
 /// order they were queued; batches of different Sessions run in parallel.
 pub struct ReplyService {
     core: Arc<Core>,
+    /// Each piece of queued work holds it to read while it runs; Erase Everything holds it to write (ADR 0041).
+    gate: Arc<tokio::sync::RwLock<()>>,
     queues: Mutex<HashMap<SessionId, mpsc::UnboundedSender<Job>>>,
 }
 
@@ -126,6 +128,7 @@ impl ReplyService {
                 turns: tokio::sync::watch::channel(0).0,
             }),
             queues: Mutex::new(HashMap::new()),
+            gate: Arc::new(tokio::sync::RwLock::new(())),
         }
     }
 
@@ -184,13 +187,26 @@ impl ReplyService {
         }
     }
 
+    /// Waits for the work under way in every Session and keeps the next from starting while the guard lives: no
+    /// reply, Extraction or resumed turn holds what Erase Everything destroys (ADR 0041). Work queued meanwhile runs
+    /// after, against the store as it is then.
+    pub async fn hold(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        self.gate.write().await
+    }
+
     /// Runs the Recall, reply and Extraction of the batch now, outside the Session's queue.
     pub async fn reply_now(&self, session_id: &SessionId, batch: &[UserMessage]) {
+        let _open = self.gate.read().await;
         self.core.run(session_id, &Job::Reply(batch.to_vec())).await;
     }
 
     pub fn todays_focus(&self) -> Result<Option<String>, StoreError> {
         self.core.todays_focus(self.core.ports.clock.now())
+    }
+
+    /// Where the user is, as the settings say now.
+    pub fn place(&self) -> pa_domain::context::Place {
+        self.core.settings().place
     }
 
     fn enqueue(&self, session_id: &SessionId, job: Job) {
@@ -208,9 +224,13 @@ impl ReplyService {
     fn spawn_worker(&self, session_id: SessionId) -> mpsc::UnboundedSender<Job> {
         let (sender, mut receiver) = mpsc::unbounded_channel::<Job>();
         let core = self.core.clone();
+        let gate = self.gate.clone();
         tokio::spawn(async move {
             while let Some(job) = receiver.recv().await {
-                core.run(&session_id, &job).await;
+                {
+                    let _open = gate.read().await;
+                    core.run(&session_id, &job).await;
+                }
                 if let Job::Barrier(done) = job {
                     let _ = done.send(());
                 }

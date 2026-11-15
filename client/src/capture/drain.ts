@@ -33,6 +33,14 @@ const inFlight = new WeakMap<CaptureBuffer, Run>();
  * actually sent, so a caller can learn a server-minted sessionId without a
  * second round trip.
  */
+/**
+ * Resolves when the drain under way, if any, has finished, without starting one or joining it: nothing more is sent
+ * because of this call. Erase Everything waits on it, so no capture already on its way lands after the erase.
+ */
+export async function settled(buffer: CaptureBuffer): Promise<void> {
+  await inFlight.get(buffer)?.result;
+}
+
 /** The part of the Transport a drain uses. */
 export type DrainTransport = Pick<Transport, "postMessages">;
 

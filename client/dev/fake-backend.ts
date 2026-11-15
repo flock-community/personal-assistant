@@ -9,7 +9,9 @@ import type {
   AssistantMessage,
   Disclosure,
   ErasableFact,
+  ErasedEverything,
   ErasedFacts,
+  EraseEverythingRequest,
   EraseFactsRequest,
   FindFactsRequest,
   HarnessSettings,
@@ -298,6 +300,36 @@ export function eraseFacts(store: Store, factIds: string[]): ErasedFacts {
   erased.forEach((id) => store.erasedFacts.add(id));
   store.links = store.links.filter((link) => !erased.includes(link.factId));
   return { erased };
+}
+
+/** Erase Everything (ADR 0041): the Sessions, Facts, people and Disclosures go; the tools always allowed stay. */
+export function eraseEverything(
+  store: Store,
+  confirmation: string,
+): { status: 200; body: ErasedEverything } | { status: 400; body: Problem } {
+  if (confirmation !== "ERASE") {
+    return { status: 400, body: { code: "not-confirmed", description: "Type ERASE to confirm. Nothing was erased" } };
+  }
+  const sessions = [...store.sessions.values()];
+  const erased: ErasedEverything = {
+    sessions: sessions.length,
+    messages: sessions.reduce((count, session) => count + session.messages.length, 0),
+    facts: heldFacts(store).length + store.links.length,
+    relations: store.people.length,
+    disclosures: store.disclosures.length,
+    notebookFiles: 0,
+    vaultNotes: 0,
+    vaultNotesKept: 0,
+  };
+  store.sessions.clear();
+  store.sessionIdByGroupRef.clear();
+  store.storedMessageIds.clear();
+  store.approvals.clear();
+  store.disclosures = [];
+  store.erasedFacts.clear();
+  store.people = [];
+  store.links = [];
+  return { status: 200, body: erased };
 }
 
 function heldFacts(store: Store): Message[] {
@@ -966,8 +998,9 @@ export function fakeBackend(): Plugin {
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
+        const isEraseEverythingRoute = url === "/personal-data/erase";
         const relationMatch = /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch && !isAssistantRoute) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch && !isAssistantRoute && !isEraseEverythingRoute) {
           next();
           return;
         }
@@ -985,6 +1018,15 @@ export function fakeBackend(): Plugin {
             if (url === "/facts/find") sendJson(res, 200, findFacts(store, (JSON.parse(body) as FindFactsRequest).request));
             else sendJson(res, 200, eraseFacts(store, (JSON.parse(body) as EraseFactsRequest).factIds));
             log({ method, path: url, status: 200 });
+          });
+          return;
+        }
+
+        if (method === "POST" && isEraseEverythingRoute) {
+          void readBody(req).then((body) => {
+            const result = eraseEverything(store, (JSON.parse(body) as EraseEverythingRequest).confirmation);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
           });
           return;
         }

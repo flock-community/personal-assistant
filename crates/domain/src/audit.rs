@@ -1,5 +1,6 @@
 //! The Audit Export: every Session, Thread and Subject as linked Markdown pages, rendered by templates on read. It
-//! hides nothing, so inferred and superseded Facts and the Thread summaries render. The first page is the index.
+//! hides nothing, so inferred and superseded Facts and the Thread summaries render, and so does what the assistant
+//! works out from them on read: the focus of each day and the whole session state. The first page is the index.
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -8,12 +9,12 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::connector::Disclosure;
-use crate::context::SessionState;
+use crate::context::{DayFocus, Place, SessionState, focus_by_day};
 use crate::format::{day, minute};
 use crate::mail::MailAssistEntry;
 use crate::model::{
-    ConnectorExchange, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, Session,
-    SessionId, Subject, Thread, ThreadId, ThreadSummary,
+    ConnectorExchange, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation, RelationId,
+    Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
 };
 use crate::round::RoundBrief;
 
@@ -21,6 +22,7 @@ const NO_THREAD: &str = "No thread";
 const DISCLOSURES: &str = "Disclosures";
 const MAIL_ASSIST: &str = "Mail assist";
 const DEVELOPMENTS: &str = "Latest developments";
+const FOCUS: &str = "Focus by day";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +47,8 @@ pub struct AuditRecords<'a> {
     pub mail_assist: &'a [MailAssistEntry],
     /// The Latest developments that Rounds wrote and that are still kept (ADR 0040).
     pub briefs: &'a [RoundBrief],
+    /// Where the user is: a day's focus is the check-in of that day in the user's zone.
+    pub place: &'a Place,
 }
 
 pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
@@ -53,6 +57,7 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.sessions.iter().map(|session| pages.session_page(session)));
     result.extend(pages.threads.iter().map(|thread| pages.thread_page(thread)));
     result.extend(pages.subjects.iter().map(|subject| pages.subject_page(*subject)));
+    result.extend(pages.focus_page());
     result.extend(pages.disclosures_page());
     result.extend(pages.mail_assist_page());
     result.extend(pages.developments_page());
@@ -68,6 +73,7 @@ struct Pages<'a> {
     summaries: &'a HashMap<ThreadId, ThreadSummary>,
     session_states: &'a HashMap<SessionId, SessionState>,
     disclosures: Vec<&'a Disclosure>,
+    focus: Vec<DayFocus<'a>>,
     exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     relations: &'a HashMap<RelationId, Relation>,
     mail_assist: Vec<&'a MailAssistEntry>,
@@ -117,6 +123,7 @@ impl<'a> Pages<'a> {
             summaries: records.summaries,
             session_states: records.session_states,
             disclosures,
+            focus: focus_by_day(records.sessions, records.place),
             exchanges: records.exchanges,
             relations: records.relations,
             mail_assist,
@@ -163,6 +170,9 @@ impl<'a> Pages<'a> {
             let count = self.facts.iter().filter(|fact| is_about(fact, *subject)).count();
             let _ = writeln!(body, "- {} · Facts: {count}", link(&self.subject_title(*subject)));
         }
+        if !self.focus.is_empty() {
+            let _ = write!(body, "\n## {FOCUS} ({})\n\n- {}\n", self.focus.len(), link(FOCUS));
+        }
         if !self.disclosures.is_empty() {
             let _ =
                 write!(body, "\n## Disclosures ({})\n\n- {}\n", self.disclosures.len(), link(DISCLOSURES));
@@ -187,8 +197,12 @@ impl<'a> Pages<'a> {
         if let Some(title) = &session.title {
             let _ = writeln!(body, "\nTitle: {title}");
         }
-        if let Some(intent) = self.session_states.get(&session.id).and_then(|state| state.intent.as_ref()) {
-            let _ = writeln!(body, "\nIntent: {intent}");
+        if let Some(state) = self.session_states.get(&session.id) {
+            session_state(&mut body, state);
+        }
+        if let Some(focus) = self.focus.iter().find(|focus| focus.session.id == session.id) {
+            let _ =
+                writeln!(body, "\nCheck-in: its answer is the focus of {}, in {}.", focus.day, link(FOCUS));
         }
         for message in &session.messages {
             // An erased result is blank: nothing of it is left to show.
@@ -303,6 +317,27 @@ impl<'a> Pages<'a> {
         }
     }
 
+    /// Each day's focus, as the assistant reminds the user of it on that day.
+    fn focus_page(&self) -> Option<AuditPage> {
+        if self.focus.is_empty() {
+            return None;
+        }
+        let mut body = String::new();
+        for (i, focus) in self.focus.iter().enumerate() {
+            if i > 0 {
+                body.push('\n');
+            }
+            let _ = write!(
+                body,
+                "## {}\n\n{}\n\nThe answer to the check-in: {}\n",
+                focus.day,
+                quote(focus.text),
+                self.message_link(focus.message)
+            );
+        }
+        Some(page(FOCUS.into(), format!("{FOCUS}.md"), body))
+    }
+
     fn disclosures_page(&self) -> Option<AuditPage> {
         if self.disclosures.is_empty() {
             return None;
@@ -396,8 +431,12 @@ impl<'a> Pages<'a> {
         } else {
             fact.provenance.name().to_string()
         };
+        let part = match fact.part {
+            None => String::new(),
+            Some(part) => format!("{} · ", part_name(part)),
+        };
         format!(
-            "{interval} · {provenance} · {} · {} · {}",
+            "{interval} · {provenance} · {part}{} · {} · {}",
             fact.statement,
             self.message_link(fact.message_id),
             self.thread_link(fact.thread_id)
@@ -420,6 +459,37 @@ impl<'a> Pages<'a> {
 
     fn thread_name(&self, id: Option<ThreadId>) -> &str {
         id.and_then(|id| self.thread_by_id.get(&id)).map_or(NO_THREAD, |t| t.name.as_str())
+    }
+}
+
+/// Part 6 of Context Assembly as the last Extraction of the Session wrote it (ADR 0012): only what it holds.
+fn session_state(body: &mut String, state: &SessionState) {
+    if let Some(intent) = &state.intent {
+        let _ = writeln!(body, "\nIntent: {intent}");
+    }
+    if let Some(language) = &state.language {
+        let _ = writeln!(body, "\nLanguage: {language}");
+    }
+    for (label, items) in [
+        ("Constraints", &state.constraints),
+        ("Removed constraints", &state.removed_constraints),
+        ("Decisions", &state.decisions),
+        ("Open questions", &state.open_questions),
+    ] {
+        if !items.is_empty() {
+            let _ = write!(body, "\n{label}:\n\n");
+            for item in items {
+                let _ = writeln!(body, "- {item}");
+            }
+        }
+    }
+}
+
+fn part_name(part: ModelPart) -> &'static str {
+    match part {
+        ModelPart::Preference => "Preference",
+        ModelPart::Backstory => "Backstory",
+        ModelPart::Term => "Term",
     }
 }
 

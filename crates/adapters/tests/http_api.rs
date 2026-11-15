@@ -378,6 +378,44 @@ mod erase {
         let (status, erased) = api.call("POST", "/facts/erase", Some(json!({ "factIds": [unknown] }))).await;
         assert_eq!((status, erased), (200, json!({ "erased": [] })));
     }
+
+    #[tokio::test]
+    async fn erase_everything_erases_nothing_without_the_typed_word_and_everything_with_it() {
+        let api = api();
+        api.fakes.model.extraction(Ok(ExtractionReply {
+            thread: "Family".into(),
+            statements: vec![ExtractedStatement::new(0, "Mary lives in Lisbon.")],
+            ..ExtractionReply::default()
+        }));
+        let (_, receipt) = api.send(None, "Mary moved to Lisbon").await;
+        api.services.replies.idle(&SessionId(receipt["sessionId"].as_str().unwrap().into())).await;
+
+        let (status, problem) =
+            api.call("POST", "/personal-data/erase", Some(json!({ "confirmation": "erase" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("not-confirmed")));
+        assert_eq!(api.fakes.store.facts().len(), 1);
+
+        let (status, erased) = api
+            .call(
+                "POST",
+                "/personal-data/erase",
+                Some(json!({ "confirmation": "ERASE", "vaultNotes": true })),
+            )
+            .await;
+        assert_eq!(
+            (status, erased),
+            (
+                200,
+                json!({
+                    "sessions": 1, "messages": 2, "facts": 1, "relations": 0, "disclosures": 0, "notebookFiles": 0,
+                    "vaultNotes": 0, "vaultNotesKept": 0
+                })
+            )
+        );
+        assert!(api.fakes.store.facts().is_empty());
+        let (_, sessions) = api.call("GET", "/sessions", None).await;
+        assert_eq!(sessions, json!([]));
+    }
 }
 
 mod relations {

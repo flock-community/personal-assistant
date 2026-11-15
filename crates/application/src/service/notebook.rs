@@ -37,6 +37,35 @@ impl NotebookService {
         Self { inner: Arc::new(Inner { ports, replies, writer: Mutex::new(()) }) }
     }
 
+    /// Erase Everything (ADR 0041): runs `erase` while no update runs, then deletes every file the assistant owns in
+    /// the Notebook folder, the index and the log included, and returns what `erase` returned. A file the user took
+    /// over by removing its owned-by line, and every other file of the folder, stays. A file that cannot be deleted
+    /// does not stop the others; the call then fails after trying them all. The files are found by their owned-by
+    /// line, not by the erased rows, so running it again deletes what was left.
+    pub async fn erase_all_pages<T>(
+        &self,
+        erase: impl FnOnce() -> Result<T, StoreError>,
+    ) -> Result<(T, usize), StoreError> {
+        let _writing = self.inner.writer.lock().await;
+        let erased = erase()?;
+        let mut files = 0;
+        let mut left = 0;
+        if let Some(folder) = &self.inner.ports.notebook {
+            for path in folder.owned()? {
+                match folder.delete(&path) {
+                    Ok(()) => files += 1,
+                    Err(_) => left += 1,
+                }
+            }
+        }
+        if left > 0 {
+            // A count only: the path names a page, which is Personal Data.
+            tracing::warn!(left, "erase everything left Notebook files it could not delete");
+            return Err(StoreError(format!("{left} Notebook files could not be deleted")));
+        }
+        Ok((erased, files))
+    }
+
     /// Queues an update and returns at once.
     pub fn update_in_background(&self) {
         let inner = self.inner.clone();

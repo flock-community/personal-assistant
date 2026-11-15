@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CaptureBuffer } from "./buffer";
-import { drain, type DrainTransport } from "./drain";
+import { drain, settled, type DrainTransport } from "./drain";
 import { BackendRejected, Unreachable, type Batch, type Receipt } from "./port";
 
 let counter = 0;
@@ -195,5 +195,36 @@ describe("drain", () => {
     await drain(buffer, transport);
 
     expect(attempts).toEqual([[capture.messageId], [capture.messageId]]);
+  });
+
+  it("settled waits for the drain under way and sends nothing itself", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    await buffer.capture("on its way", { now: fixedClock("2026-09-23T08:00:00Z"), sessionId: "s" });
+    let release!: () => void;
+    const transport: DrainTransport = {
+      postMessages: vi.fn(
+        (batch: Batch) =>
+          new Promise<Receipt>((resolve) => {
+            release = () => resolve({ sessionId: "s", accepted: batch.messages.map((m) => m.messageId) });
+          }),
+      ),
+    };
+    const running = drain(buffer, transport);
+    await vi.waitFor(() => expect(transport.postMessages).toHaveBeenCalledTimes(1));
+    await buffer.capture("made meanwhile", { now: fixedClock("2026-09-23T08:01:00Z"), sessionId: "s" });
+
+    let done = false;
+    const waiting = settled(buffer).then(() => {
+      done = true;
+    });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    release();
+    await waiting;
+    await running;
+
+    expect(transport.postMessages).toHaveBeenCalledTimes(1);
+    expect((await buffer.pending()).map((c) => c.text)).toEqual(["made meanwhile"]);
+    await settled(buffer);
   });
 });
