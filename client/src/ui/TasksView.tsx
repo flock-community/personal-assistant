@@ -167,7 +167,6 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     );
   }
 
-  const titles = new Map(projects?.map((project) => [project.projectId, project.title]));
   return (
     <article aria-label="Tasks" className="page hud-frame text-ink">
       <p aria-hidden="true" className="hud-label page-kicker">
@@ -197,14 +196,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
               onMove={(taskId, from, to) => void moveTask(tasks, taskId, from, to)}
               render={(task) => (
                 <>
-                  <Entry
-                    title={
-                      <>
-                        {task.title} {task.projectId && <span className="hud-chip ml-1 align-middle">{titles.get(task.projectId) ?? "…"}</span>}
-                      </>
-                    }
-                    description={task.description}
-                  />
+                  <Entry title={task.title} description={task.description} />
                   <ProjectPicker task={task} projects={projects ?? []} disabled={busy} onPick={assignTask} />
                 </>
               )}

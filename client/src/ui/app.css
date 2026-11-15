@@ -1643,8 +1643,13 @@ body {
     max-width: 10rem;
     padding: 0.125rem 0.375rem;
     font-size: 0.8125rem;
-    background: var(--color-panel);
+    background: var(--bevel), var(--color-panel);
     cursor: pointer;
+  }
+
+  .task-project option {
+    color: var(--color-ink);
+    background: var(--color-panel);
   }
 
   .ranked-grip {
