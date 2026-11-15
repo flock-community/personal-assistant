@@ -31,12 +31,38 @@ The user's first Session, in which the assistant says what it is, what it holds 
 _Avoid_: Setup, intake, registration, profile
 
 **Check-in**:
-The fixed first Message of the first Session the user opens on a day, asking what they most want to achieve that day. The user's answer is **today's focus**: the assistant suggests starting there, and later in the day reminds the user of it when a conversation drifts away. It is asked again in each new Session until the user answers. The answer enters Recall through Extraction like any other Message; nothing else stores it.
+The fixed first Message of the first Session the user opens on a day, asking what they most want to achieve that day. The user's answer is **today's focus**: the assistant suggests starting there, and later in the day reminds the user of it when a conversation drifts away. It is asked again in each new Session until the user answers. The answer enters Recall through Extraction like any other Message; nothing else stores it. A Round compares what changed with it.
 _Avoid_: Morning prompt, daily goal, standup
 
 **Context Assembly**:
 Choosing what the assistant knows at a given turn, and how it is worded. The same Fact included or omitted, attributed or stated plainly, changes what the assistant does with it.
 _Avoid_: Prompt building, context window management, RAG
+
+### Rounds and focus
+
+**Round**:
+A background pass the assistant makes while the user is idle: it reads what changed in the Vault and in Tasks since the last Round, compares it with today's focus, and may leave Suggestions. It runs outside any Session, no Extraction follows it and nothing it reads enters Recall. It never makes a Lookup the model asked for and never an Outward Act. It does not start while a turn runs and stops when one starts.
+_Avoid_: Heartbeat, cron job, background agent
+
+**Round brief**:
+The user's own instructions for what a Round looks for. A default ships with the assistant. It is not System Framing and not a Harness Setting.
+_Avoid_: Checklist, HEARTBEAT.md
+
+**Suggestion**:
+One next step a Round proposes, with its reason and references to the notes and Tasks it read. The user accepts it, dismisses it, with an optional why, or snoozes it. It is an Inference shown with its evidence and never acted on. It is Personal Data and is in the Audit Export.
+_Avoid_: Proposal, nudge, recommendation
+
+**Goal**:
+Something the user works towards over weeks, written by the user in the client. It is not a Fact, not part of Recall and not a Priority, and it is not in the System Framing of a turn.
+_Avoid_: OKR, Priority, objective
+
+**Task**:
+One open item the user wrote down for themself, which a Round reads and never changes. For now an unchecked `- [ ]` line in a Vault note.
+_Avoid_: Todo, Commitment, action item
+
+**Watermark**:
+For one source, the point up to which a Round has read it. The next Round reads only what came after.
+_Avoid_: Cursor, checkpoint, last sync
 
 ### Recall and the Notebook
 
@@ -223,7 +249,7 @@ _Avoid_: Voice note, recording
 One turn in a Session, in either direction. A Message from the user carries one Utterance; a Message from the assistant carries its reply. It is the unit the client sends, the unit a Session lists, and the unit the server stores. A Fact is extracted from a Message from the user, and the Audit Export pairs every Statement with the Message it was written from.
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, and the Suggestions of Rounds.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:
