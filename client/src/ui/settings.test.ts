@@ -72,7 +72,7 @@ describe("settings", () => {
       "rounds.lookback_hours",
       "rounds.max_round_seconds",
       "rounds.sources.vault",
-      "rounds.sources.tasks",
+      "rounds.sources.note_tasks",
       "rounds.sources.calendar",
       "rounds.sources.mail",
     ]);

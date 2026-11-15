@@ -130,7 +130,7 @@ fn the_round_settings_are_off_by_default_and_a_saved_value_reaches_the_live_sett
             .harness
             .save(&values(&[
                 ("rounds.enabled", "true"),
-                ("rounds.sources.tasks", "false"),
+                ("rounds.sources.note_tasks", "false"),
                 ("rounds.sources.mail", "true"),
             ]))
             .unwrap(),
@@ -138,7 +138,10 @@ fn the_round_settings_are_off_by_default_and_a_saved_value_reaches_the_live_sett
 
     let sources = view.saved.settings.rounds.sources;
     assert!(view.saved.settings.rounds.enabled);
-    assert_eq!((sources.vault, sources.tasks, sources.calendar, sources.mail), (true, false, true, true));
+    assert_eq!(
+        (sources.vault, sources.note_tasks, sources.calendar, sources.mail),
+        (true, false, true, true)
+    );
 }
 
 #[test]

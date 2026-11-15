@@ -2,7 +2,7 @@
 
 ## Context
 
-- The user wants the assistant to know what is going on in their notes, Tasks, calendar and mail without asking.
+- The user wants the assistant to know what is going on in their notes, calendar and mail without asking.
 - The user's first priority is zero cognitive load: the feature should be invisible, apart from a switch in the
   settings. A list of proposals to answer is more work, not less.
 - Today's focus is the answer to the Check-in. Recall holds it as an ordinary Message. A turn already reads it next to
@@ -21,8 +21,9 @@ when no turn runs, when the user sent no Message for a set number of minutes, wh
 when the interval since the last Round has passed. It stops when a turn starts: it cancels the model call in flight and
 stores nothing. A Round also stops after a set number of seconds.
 
-A Round reads a capped set of recent items: the Vault notes the user changed in the last day, the open `- [ ]` Tasks
-in them, the Calendar events of the next 24 hours, and, when its mail source is switched on, the newest inbox mails.
+A Round reads a capped set of recent items: the Vault notes the user changed in the last day, the note tasks in them
+(their open `- [ ]` lines), the Calendar events of the next 24 hours, and, when its mail source is switched on, the
+newest inbox mails.
 For a mail it reads the sender, the subject and the date, and the stored mail-assist summary or else the snippet, never
 the body. It reads the inbox with a fixed query through the mail Connector, with no Approval, like the prefetch (ADR
 0038); the mail source is off by default. Each source keeps a Watermark, and an item after it is marked new.
@@ -72,9 +73,9 @@ idle time and the quiet hours, but it still gives way to a turn.
 
 - The Latest developments are Personal Data. The Audit Export lists the kept briefs. They are deleted by the cap, not
   by an Erase.
-- The first Task source reads unchecked `- [ ]` lines in Vault notes. A Task module can take its place behind the same
-  port.
+- Note tasks are not the Tasks of the task list, which a Round does not read yet. Reading the top of the Rank is a
+  later step behind its own switch.
 - With the mail source on, a Round sends the fixed inbox query to Gmail in the background, without an Approval or a
   Disclosure.
-- The model reads the user's changed notes, Tasks and calendar in the background once the user switches Rounds on.
+- The model reads the user's changed notes, note tasks and calendar in the background once the user switches Rounds on.
 - Open this decision again when a Round should propose or do something, or when Priorities or Commitments exist.

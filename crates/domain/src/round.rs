@@ -17,8 +17,8 @@ const INSTRUCTION: &str = include_str!("../prompts/round-instruction.md");
 
 /// The Watermark of the Vault: the change time of the newest note a Round read.
 pub const VAULT_WATERMARK: &str = "vault";
-/// The Watermark of the Task source.
-pub const TASKS_WATERMARK: &str = "tasks";
+/// The Watermark of the note tasks.
+pub const NOTE_TASKS_WATERMARK: &str = "note_tasks";
 
 /// How many items of each source one Round reads at most.
 pub const MAX_NOTES: usize = 12;
@@ -111,10 +111,10 @@ impl RoundBrief {
     }
 }
 
-/// One open Task: its text, where it is written, the date it is due when it names one, and when its source last
-/// changed, which moves the Watermark of the Task source.
+/// One open note task, an unchecked `- [ ]` line in a Vault note, which is not a Task of the task list: its text, where
+/// it is written, the date it is due when it names one, and when its note last changed, which moves the Watermark.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Task {
+pub struct NoteTask {
     pub path: String,
     pub text: String,
     pub due: Option<NaiveDate>,
@@ -139,13 +139,13 @@ static DUE: LazyLock<Regex> =
 
 /// The unchecked `- [ ]` lines of a note, in order, with the date of a `📅 YYYY-MM-DD` or `due: YYYY-MM-DD` on the
 /// line. A checked, cancelled or empty item is not open.
-pub fn open_tasks(path: &str, changed: DateTime<Utc>, note: &str) -> Vec<Task> {
+pub fn open_tasks(path: &str, changed: DateTime<Utc>, note: &str) -> Vec<NoteTask> {
     note.lines()
         .filter_map(|line| OPEN_TASK.captures(line))
         .map(|found| {
             let text = found[1].to_string();
             let due = DUE.captures(&text).and_then(|due| NaiveDate::parse_from_str(&due[1], "%Y-%m-%d").ok());
-            Task { path: path.to_string(), text, due, changed }
+            NoteTask { path: path.to_string(), text, due, changed }
         })
         .collect()
 }
@@ -242,14 +242,14 @@ pub fn changed_notes<'a>(
     changed
 }
 
-/// What one Round tells the model. A note or Task changed after its Watermark is marked new.
+/// What one Round tells the model. A note or note task changed after its Watermark is marked new.
 pub struct RoundInput<'a> {
     pub now: DateTime<Utc>,
     pub place: &'a Place,
     pub focus: Option<&'a str>,
     pub notes: &'a [VaultNote],
     pub notes_mark: Option<DateTime<Utc>>,
-    pub tasks: &'a [Task],
+    pub tasks: &'a [NoteTask],
     pub tasks_mark: Option<DateTime<Utc>>,
     pub events: &'a [CalendarEvent],
     pub mails: &'a [RoundMail],
@@ -292,7 +292,7 @@ fn is_new(at: DateTime<Utc>, mark: Option<DateTime<Utc>>) -> bool {
     mark.is_none_or(|mark| at > mark)
 }
 
-/// Note text, Task lines and event text sit between markers they cannot close, and the mails are wrapped as
+/// Note text, note task lines and event text sit between markers they cannot close, and the mails are wrapped as
 /// Connector content, so the model reads all of it as data.
 pub fn round_prompt(input: &RoundInput<'_>) -> RoundPrompt {
     let instruction = INSTRUCTION.trim_end().replace("{words}", &BRIEF_WORDS.to_string());
@@ -416,8 +416,8 @@ mod tests {
         }
     }
 
-    fn task(text: &str, changed: &str) -> Task {
-        Task {
+    fn task(text: &str, changed: &str) -> NoteTask {
+        NoteTask {
             path: "Projects/House.md".into(),
             text: text.into(),
             due: NaiveDate::from_ymd_opt(2026, 11, 16),
@@ -427,7 +427,7 @@ mod tests {
 
     fn input<'a>(
         notes: &'a [VaultNote],
-        tasks: &'a [Task],
+        tasks: &'a [NoteTask],
         events: &'a [CalendarEvent],
         mails: &'a [RoundMail],
         place: &'a Place,

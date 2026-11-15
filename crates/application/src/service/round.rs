@@ -6,8 +6,8 @@ use pa_domain::calendar::CalendarEvent;
 use pa_domain::mail::MailAssistKind;
 use pa_domain::model::RoundId;
 use pa_domain::round::{
-    BriefReply, Gate, MAX_EVENTS, MAX_MAILS, MAX_TASKS, Round, RoundBrief, RoundInput, RoundMail,
-    RoundOutcome, RoundPrompt, Skip, TASKS_WATERMARK, Task, VAULT_WATERMARK, capped_brief, changed_notes,
+    BriefReply, Gate, MAX_EVENTS, MAX_MAILS, MAX_TASKS, NOTE_TASKS_WATERMARK, NoteTask, Round, RoundBrief,
+    RoundInput, RoundMail, RoundOutcome, RoundPrompt, Skip, VAULT_WATERMARK, capped_brief, changed_notes,
     gate, is_due, is_quiet, round_prompt,
 };
 use pa_domain::vault::VaultNote;
@@ -15,8 +15,8 @@ use tokio::sync::{Mutex, watch};
 
 use crate::port::inbound::{Mail, RoundRun, RoundStatus, Rounds};
 use crate::port::outbound::{
-    BriefStore, Calendar, Clock, MailAssistStore, ModelGateway, RoundStore, SessionRepository, StoreError,
-    TaskSource, Transactions, in_transaction,
+    BriefStore, Calendar, Clock, MailAssistStore, ModelGateway, NoteTaskSource, RoundStore,
+    SessionRepository, StoreError, Transactions, in_transaction,
 };
 use crate::service::background::until_turn;
 use crate::service::{MailService, MemoryWatch, Ports, ReplyService, VaultService, kind};
@@ -36,7 +36,7 @@ const CALENDAR_HOURS: i64 = 24;
 #[derive(Default)]
 struct Read {
     notes: Vec<VaultNote>,
-    tasks: Vec<Task>,
+    tasks: Vec<NoteTask>,
     events: Vec<CalendarEvent>,
     mails: Vec<RoundMail>,
 }
@@ -46,7 +46,7 @@ struct Read {
 /// asks for an Approval and never acts.
 pub struct RoundService {
     vault: Arc<VaultService>,
-    tasks: Arc<dyn TaskSource>,
+    tasks: Arc<dyn NoteTaskSource>,
     mail: Arc<MailService>,
     replies: Arc<ReplyService>,
     model: Arc<dyn ModelGateway>,
@@ -67,7 +67,7 @@ impl RoundService {
     pub fn new(
         ports: &Ports,
         vault: Arc<VaultService>,
-        tasks: Arc<dyn TaskSource>,
+        tasks: Arc<dyn NoteTaskSource>,
         mail: Arc<MailService>,
         replies: Arc<ReplyService>,
         settings: LiveSettings,
@@ -135,7 +135,7 @@ impl RoundService {
     }
 
     fn reads_tasks(&self, settings: &RoundSettings) -> bool {
-        settings.sources.tasks && self.tasks.available()
+        settings.sources.note_tasks && self.tasks.available()
     }
 
     fn reads_calendar(&self, settings: &RoundSettings) -> bool {
@@ -260,7 +260,7 @@ impl RoundService {
             notes: &read.notes,
             notes_mark: self.rounds.watermark(VAULT_WATERMARK)?,
             tasks: &read.tasks,
-            tasks_mark: self.rounds.watermark(TASKS_WATERMARK)?,
+            tasks_mark: self.rounds.watermark(NOTE_TASKS_WATERMARK)?,
             events: &read.events,
             mails: &read.mails,
         };
@@ -299,7 +299,7 @@ impl RoundService {
                 self.rounds.set_watermark(VAULT_WATERMARK, mark)?;
             }
             if let Some(mark) = tasks_mark {
-                self.rounds.set_watermark(TASKS_WATERMARK, mark)?;
+                self.rounds.set_watermark(NOTE_TASKS_WATERMARK, mark)?;
             }
             self.rounds.record(&round, ROUNDS_KEPT)
         })?;

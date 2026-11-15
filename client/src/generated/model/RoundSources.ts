@@ -4,7 +4,7 @@ import type {Wirespec} from '../Wirespec';
 
 export type RoundSources = {
   "vault": boolean | undefined,
-  "tasks": boolean | undefined,
+  "noteTasks": boolean | undefined,
   "calendar": boolean | undefined,
   "mail": boolean | undefined
 }

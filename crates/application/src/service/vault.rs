@@ -3,13 +3,13 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use pa_domain::connector::{ApprovalChoice, ConnectorTool, ToolKind};
-use pa_domain::round::{Task, changed_notes, open_tasks};
+use pa_domain::round::{NoteTask, changed_notes, open_tasks};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, text, writable_folder};
 use serde_json::Value;
 
 use crate::port::inbound::{VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView};
 use crate::port::outbound::{
-    Connector, ConnectorError, StoreError, TaskSource, VaultFolder, VaultSettingStore,
+    Connector, ConnectorError, NoteTaskSource, StoreError, VaultFolder, VaultSettingStore,
 };
 
 const NAME: &str = "vault";
@@ -300,10 +300,10 @@ impl Connector for VaultTools {
     }
 }
 
-/// How many recently changed notes the Task source looks through for open Tasks.
+/// How many recently changed notes the note task source looks through.
 const TASK_NOTES: usize = 50;
 
-/// The first Task source (ADR 0040): the unchecked `- [ ]` lines in the Vault notes the user changed. It reads, and
+/// The note task source (ADR 0040): the unchecked `- [ ]` lines in the Vault notes the user changed. It reads, and
 /// never changes, a note. The assistant's own folder is left out.
 pub struct VaultTasks {
     vault: Arc<VaultService>,
@@ -316,12 +316,12 @@ impl VaultTasks {
 }
 
 #[async_trait]
-impl TaskSource for VaultTasks {
+impl NoteTaskSource for VaultTasks {
     fn available(&self) -> bool {
         self.vault.in_use().is_some()
     }
 
-    async fn changed_since(&self, since: DateTime<Utc>, limit: usize) -> Vec<Task> {
+    async fn changed_since(&self, since: DateTime<Utc>, limit: usize) -> Vec<NoteTask> {
         let Some(vault) = self.vault.in_use() else { return Vec::new() };
         let Some(notes) = self.vault.recent(TASK_NOTES) else { return Vec::new() };
         let mut tasks = Vec::new();

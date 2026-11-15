@@ -116,20 +116,20 @@ impl Default for MailAssistConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct RoundSourcesConfig {
     pub vault: bool,
-    pub tasks: bool,
+    pub note_tasks: bool,
     pub calendar: bool,
     pub mail: bool,
 }
 
 impl From<RoundSources> for RoundSourcesConfig {
     fn from(s: RoundSources) -> Self {
-        Self { vault: s.vault, tasks: s.tasks, calendar: s.calendar, mail: s.mail }
+        Self { vault: s.vault, note_tasks: s.note_tasks, calendar: s.calendar, mail: s.mail }
     }
 }
 
 impl From<&RoundSourcesConfig> for RoundSources {
     fn from(s: &RoundSourcesConfig) -> Self {
-        Self { vault: s.vault, tasks: s.tasks, calendar: s.calendar, mail: s.mail }
+        Self { vault: s.vault, note_tasks: s.note_tasks, calendar: s.calendar, mail: s.mail }
     }
 }
 

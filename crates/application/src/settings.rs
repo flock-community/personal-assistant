@@ -55,7 +55,7 @@ pub struct MailAssistSettings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoundSources {
     pub vault: bool,
-    pub tasks: bool,
+    pub note_tasks: bool,
     pub calendar: bool,
     pub mail: bool,
 }
@@ -135,7 +135,7 @@ impl Default for Settings {
                 quiet_end: 8,
                 lookback_hours: 24,
                 max_round_seconds: 120,
-                sources: RoundSources { vault: true, tasks: true, calendar: true, mail: false },
+                sources: RoundSources { vault: true, note_tasks: true, calendar: true, mail: false },
             },
             assistant_name: pa_domain::context::DEFAULT_ASSISTANT_NAME.into(),
             vault: None,

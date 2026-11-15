@@ -57,15 +57,18 @@ fn rounds_are_off_by_default_with_the_defaults_of_the_decision() {
         (60, 5, 22, 8, 120, 24)
     );
     assert_eq!(
-        (r.sources.vault, r.sources.tasks, r.sources.calendar, r.sources.mail),
+        (r.sources.vault, r.sources.note_tasks, r.sources.calendar, r.sources.mail),
         (true, true, true, false)
     );
-    let on = Config::parse("[rounds]\nenabled = true\nsources = { tasks = false, mail = true }")
+    let on = Config::parse("[rounds]\nenabled = true\nsources = { note_tasks = false, mail = true }")
         .unwrap()
         .settings()
         .unwrap();
     let s = on.rounds.sources;
-    assert_eq!((on.rounds.enabled, s.vault, s.tasks, s.calendar, s.mail), (true, true, false, true, true));
+    assert_eq!(
+        (on.rounds.enabled, s.vault, s.note_tasks, s.calendar, s.mail),
+        (true, true, false, true, true)
+    );
 }
 
 #[test]

@@ -41,15 +41,15 @@ _Avoid_: Prompt building, context window management, RAG
 ### Rounds and focus
 
 **Round**:
-A background pass the assistant makes while the user is idle, to keep itself up to date: it reads the Vault notes the user changed, the Tasks in them, the next day of the Calendar and, when the user switches it on, the newest mail, and writes the Latest developments. It runs outside any Session, no Extraction follows it and nothing it reads enters Recall. It never makes a Lookup the model asked for and never an Outward Act, and it leaves the user nothing to answer. It does not start while a turn runs and stops when one starts.
+A background pass the assistant makes while the user is idle, to keep itself up to date: it reads the Vault notes the user changed, the note tasks in them, the next day of the Calendar and, when the user switches it on, the newest mail, and writes the Latest developments. It runs outside any Session, no Extraction follows it and nothing it reads enters Recall. It never makes a Lookup the model asked for and never an Outward Act, and it leaves the user nothing to answer. It does not start while a turn runs and stops when one starts.
 _Avoid_: Heartbeat, cron job, background agent
 
 **Latest developments**:
 A short brief a Round writes for the assistant itself: what is new and coming up, related to today's focus. Each new one replaces the last. A turn reads the current one next to today's focus, as the assistant's own summary of outside data, until the day ends. It is not a Fact, not part of Recall and not System Framing, and the user never has to read it. Older ones are kept, up to a cap, for the Audit Export.
 _Avoid_: Digest, daily summary, news, Round brief
 
-**Task**:
-One open item the user wrote down for themself, which a Round reads and never changes. For now an unchecked `- [ ]` line in a Vault note.
+**Note task**:
+An unchecked `- [ ]` line in a Vault note, which a Round reads and never changes. It is not a Task: the user wrote it in a note, not in the task list.
 _Avoid_: Todo, Commitment, action item
 
 **Watermark**:

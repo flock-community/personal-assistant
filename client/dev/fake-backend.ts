@@ -169,7 +169,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     quietEnd: 8,
     lookbackHours: 24,
     maxRoundSeconds: 120,
-    sources: { vault: true, tasks: true, calendar: true, mail: false },
+    sources: { vault: true, noteTasks: true, calendar: true, mail: false },
   },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };

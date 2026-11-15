@@ -303,7 +303,7 @@ type MailAssistSettings {
 /* mail is off by default: it sends a fixed inbox query to Gmail in the background. */
 type RoundSources {
   vault: Boolean?,
-  tasks: Boolean?,
+  noteTasks: Boolean?,
   calendar: Boolean?,
   mail: Boolean?
 }
@@ -496,7 +496,7 @@ endpoint ForgetVault DELETE /vault -> {
   200 -> VaultSetting
 }
 
-/* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open Tasks, the
+/* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open note tasks, the
    calendar of the next 24 hours and, when switched on, the newest inbox mails. It writes the Latest developments, a
    short brief the next turn reads next to today's focus. It never acts. */
 /* BRIEFED: the Round wrote new Latest developments. NOTHING: the model wrote an empty brief. YIELDED: a turn started

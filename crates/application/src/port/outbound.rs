@@ -20,7 +20,7 @@ use pa_domain::model::{
     MessageId, ProjectId, Relation, RelationId, Session, SessionId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
-use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt, Task as NoteTask};
+use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
 use pa_domain::tasks::{Project, Task};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
@@ -621,14 +621,13 @@ pub trait BriefStore: Send + Sync {
     fn briefs(&self) -> Result<Vec<RoundBrief>, StoreError>;
 }
 
-/// The open Tasks a Round reads. The first source reads unchecked lines in Vault notes; a Task module can take its
-/// place (ADR 0040).
+/// The open note tasks a Round reads (ADR 0040): unchecked `- [ ]` lines in Vault notes.
 #[async_trait]
-pub trait TaskSource: Send + Sync {
+pub trait NoteTaskSource: Send + Sync {
     /// Whether the source can be read now.
     fn available(&self) -> bool;
 
-    /// The open Tasks whose source changed after `since`, the most recently changed first, at most `limit`.
+    /// The open note tasks whose note changed after `since`, the most recently changed first, at most `limit`.
     async fn changed_since(&self, since: DateTime<Utc>, limit: usize) -> Vec<NoteTask>;
 }
 

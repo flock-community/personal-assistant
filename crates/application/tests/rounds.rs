@@ -13,7 +13,7 @@ use pa_domain::context::TokenCounter;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{MessageId, SessionId, UserMessage};
 use pa_domain::round::{
-    BriefReply, MAX_BRIEF_WORDS, RoundBrief, RoundOutcome, Skip, TASKS_WATERMARK, VAULT_WATERMARK,
+    BriefReply, MAX_BRIEF_WORDS, NOTE_TASKS_WATERMARK, RoundBrief, RoundOutcome, Skip, VAULT_WATERMARK,
 };
 use pa_domain::vault::VaultChoice;
 
@@ -165,7 +165,7 @@ async fn a_round_reads_the_changed_notes_and_their_tasks_and_keeps_the_brief() {
     assert_eq!(briefs[0].round_id, rounds[0].id);
     let mark = Some("2026-11-15T08:00:00Z".parse().unwrap());
     assert_eq!(round.fakes.store.watermark(VAULT_WATERMARK).unwrap(), mark);
-    assert_eq!(round.fakes.store.watermark(TASKS_WATERMARK).unwrap(), mark);
+    assert_eq!(round.fakes.store.watermark(NOTE_TASKS_WATERMARK).unwrap(), mark);
 }
 
 #[tokio::test]
