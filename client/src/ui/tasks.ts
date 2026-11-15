@@ -1,44 +1,54 @@
 /**
- * Projects and their Tasks as the user ranks them: the list of Projects in priority order, and the Tasks of the
- * opened Project in theirs. Pure, like relations.ts, so it is testable without a DOM.
+ * Projects and their Tasks as the user ranks them: the list of Projects in priority order, and every Task of every
+ * Project in one global rank, which a Project's backlog shows filtered to its own. Pure, like relations.ts, so it is
+ * testable without a DOM.
  */
 
 import type { Project, Task } from "../capture/port";
 
+export type TasksTab = "projects" | "all";
+
 export interface TasksState {
+  tab: TasksTab;
   /** Undefined until the list is read. */
   projects?: Project[];
-  /** The Project whose backlog is shown; undefined shows the list of Projects. */
-  opened?: string;
-  /** The Tasks of the opened Project; undefined until they are read. */
+  /** Every Task in the global rank; undefined until read. */
   tasks?: Task[];
+  /** The Project whose backlog is shown on the Projects tab; undefined shows the list of Projects. */
+  opened?: string;
   problem?: string;
 }
 
-export const initialTasksState: TasksState = {};
+export const initialTasksState: TasksState = { tab: "projects" };
 
 /** Closes the opened Project when it is no longer listed. */
 export function listedProjects(state: TasksState, projects: Project[]): TasksState {
   const kept = projects.some((p) => p.projectId === state.opened) ? state.opened : undefined;
-  return { ...state, projects, opened: kept, tasks: kept ? state.tasks : undefined, problem: undefined };
+  return { ...state, projects, opened: kept, problem: undefined };
+}
+
+export function listedTasks(state: TasksState, tasks: Task[]): TasksState {
+  return { ...state, tasks, problem: undefined };
+}
+
+export function showTab(state: TasksState, tab: TasksTab): TasksState {
+  return { ...state, tab, problem: undefined };
 }
 
 export function open(state: TasksState, projectId: string): TasksState {
-  return { ...state, opened: projectId, tasks: undefined, problem: undefined };
+  return { ...state, tab: "projects", opened: projectId, problem: undefined };
 }
 
 export function close(state: TasksState): TasksState {
-  return { ...state, opened: undefined, tasks: undefined, problem: undefined };
-}
-
-/** Tasks read for a Project the user has since left are dropped. */
-export function listedTasks(state: TasksState, projectId: string, tasks: Task[]): TasksState {
-  if (projectId !== state.opened) return state;
-  return { ...state, tasks, problem: undefined };
+  return { ...state, opened: undefined, problem: undefined };
 }
 
 export function failed(state: TasksState, problem: string): TasksState {
   return { ...state, problem };
+}
+
+export function tasksOf(tasks: Task[], projectId: string): Task[] {
+  return tasks.filter((task) => task.projectId === projectId);
 }
 
 /** The list with the item at `from` moved to `to`, the others shifting to close the gap: what the position routes do. */
@@ -47,6 +57,17 @@ export function moveTo<T>(items: T[], from: number, to: number): T[] {
   const next = items.slice();
   next.splice(to, 0, ...next.splice(from, 1));
   return next;
+}
+
+/** A backlog drag lands next to the Task now at `to` (after it moving down, before it moving up), so a move to the
+ * backlog's top goes just above the Project's first Task, not to the top of the global rank. */
+export function globalMove(tasks: Task[], projectId: string, from: number, to: number): { from: number; to: number } | undefined {
+  const own = tasksOf(tasks, projectId);
+  const moving = own[from];
+  const target = own[to];
+  if (from === to || !moving || !target) return undefined;
+  const neighbour = tasks.filter((task) => task !== moving).indexOf(target);
+  return { from: tasks.indexOf(moving), to: to > from ? neighbour + 1 : neighbour };
 }
 
 /** The Problem codes the Projects and Tasks routes answer with, in words. */

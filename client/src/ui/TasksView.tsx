@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   closestCenter,
   DndContext,
@@ -17,42 +17,59 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { close, failed, initialTasksState, listedProjects, listedTasks, moveTo, open, type TasksState } from "./tasks";
+import { close, failed, globalMove, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, tasksOf, type TasksState, type TasksTab } from "./tasks";
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
   onCreateProject: (title: string, description: string) => Promise<Outcome<Project>>;
   onMoveProject: (projectId: string, position: number) => Promise<Outcome<Project[]>>;
-  onListTasks: (projectId: string) => Promise<Outcome<Task[]>>;
+  onListTasks: () => Promise<Outcome<Task[]>>;
   onCreateTask: (projectId: string, title: string, description: string) => Promise<Outcome<Task>>;
   onMoveTask: (taskId: string, position: number) => Promise<Outcome<Task[]>>;
 }
 
-/** The user's Projects in priority order; an opened Project shows its backlog, its Tasks in theirs. */
+/** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. */
 export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  const returnTo = useRef<string | undefined>(undefined);
 
   async function readProjects() {
     const outcome = await onListProjects();
     setState((current) => (outcome.ok ? listedProjects(current, outcome.value) : failed(current, outcome.problem)));
   }
 
+  async function readTasks() {
+    const outcome = await onListTasks();
+    setState((current) => (outcome.ok ? listedTasks(current, outcome.value) : failed(current, outcome.problem)));
+  }
+
   useEffect(() => {
     void readProjects();
+    void readTasks();
   }, []);
 
-  async function openProject(projectId: string) {
+  useEffect(() => {
+    if (state.opened || !returnTo.current) return;
+    document.querySelector<HTMLElement>(`[data-project-id="${returnTo.current}"]`)?.focus();
+    returnTo.current = undefined;
+  }, [state.opened]);
+
+  function openProject(projectId: string) {
     setDrafting(false);
     setState((current) => open(current, projectId));
-    const outcome = await onListTasks(projectId);
-    setState((current) => (outcome.ok ? listedTasks(current, projectId, outcome.value) : failed(current, outcome.problem)));
   }
 
   function backToProjects() {
     setDrafting(false);
+    returnTo.current = state.opened;
     setState(close);
+  }
+
+  function switchTab(tab: TasksTab) {
+    setDrafting(false);
+    setState((current) => showTab(current, tab));
   }
 
   async function addProject(title: string, description: string) {
@@ -71,9 +88,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setBusy(true);
     const outcome = await onCreateTask(projectId, title, description);
     setBusy(false);
-    setState((current) =>
-      !outcome.ok ? failed(current, outcome.problem) : current.opened === projectId ? { ...current, tasks: [...(current.tasks ?? []), outcome.value] } : current,
-    );
+    setState((current) => (outcome.ok ? listedTasks(current, [...(current.tasks ?? []), outcome.value]) : failed(current, outcome.problem)));
     return outcome.ok;
   }
 
@@ -85,15 +100,16 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setState((current) => (outcome.ok ? listedProjects(current, outcome.value) : failed({ ...current, projects }, outcome.problem)));
   }
 
-  async function moveTask(projectId: string, tasks: Task[], taskId: string, from: number, to: number) {
+  async function moveTask(tasks: Task[], taskId: string, from: number, to: number) {
     setBusy(true);
-    setState((current) => listedTasks(current, projectId, moveTo(tasks, from, to)));
+    setState((current) => listedTasks(current, moveTo(tasks, from, to)));
     const outcome = await onMoveTask(taskId, to);
     setBusy(false);
-    setState((current) => (outcome.ok ? listedTasks(current, projectId, outcome.value) : failed(listedTasks(current, projectId, tasks), outcome.problem)));
+    setState((current) => (outcome.ok ? listedTasks(current, outcome.value) : failed(listedTasks(current, tasks), outcome.problem)));
   }
 
-  const opened = state.projects?.find((project) => project.projectId === state.opened);
+  const { projects, tasks } = state;
+  const opened = projects?.find((project) => project.projectId === state.opened);
   const problem = state.problem && (
     <p role="alert" className="m-0 mb-4 break-words text-danger">
       {state.problem}
@@ -101,7 +117,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   );
 
   if (opened) {
-    const tasks = state.tasks;
+    const own = tasks && tasksOf(tasks, opened.projectId);
     return (
       <article aria-label={`Project ${opened.title}`} className="page hud-frame text-ink">
         <p className="m-0 mb-4">
@@ -114,19 +130,22 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         {opened.description && <p className="m-0 mb-5 break-words whitespace-pre-wrap text-muted">{opened.description}</p>}
         {problem}
         <section aria-label="Backlog">
-          <ListHeader label="Backlog" count={tasks?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <ListHeader label="Backlog" count={own?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
           {drafting && (
             <DraftForm label="New task" busy={busy} onSubmit={(title, description) => addTask(opened.projectId, title, description)} onClose={() => setDrafting(false)} />
           )}
-          {tasks !== undefined && tasks.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
-          {tasks !== undefined && tasks.length > 0 && (
+          {own !== undefined && own.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
+          {tasks !== undefined && own !== undefined && own.length > 0 && (
             <RankedList
               label="Tasks by priority"
-              items={tasks}
+              items={own}
               idOf={(task) => task.taskId}
               titleOf={(task) => task.title}
               disabled={busy}
-              onMove={(taskId, from, to) => void moveTask(opened.projectId, tasks, taskId, from, to)}
+              onMove={(taskId, from, to) => {
+                const move = globalMove(tasks, opened.projectId, from, to);
+                if (move) void moveTask(tasks, taskId, move.from, move.to);
+              }}
               render={(task) => <Entry title={task.title} description={task.description} />}
             />
           )}
@@ -135,49 +154,89 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     );
   }
 
-  const projects = state.projects;
+  const titles = new Map(projects?.map((project) => [project.projectId, project.title]));
   return (
-    <article aria-label="Projects" className="page hud-frame text-ink">
+    <article aria-label="Tasks" className="page hud-frame text-ink">
       <p aria-hidden="true" className="hud-label page-kicker">
-        Tasks <span className="text-accent">//</span> projects by priority
+        Tasks <span className="text-accent">//</span> {state.tab === "all" ? "every task by priority" : "projects by priority"}
       </p>
+      <div role="group" aria-label="Show" className="mb-4 flex gap-2">
+        <button type="button" aria-pressed={state.tab === "projects"} onClick={() => switchTab("projects")} className="mail-chip">
+          Projects
+        </button>
+        <button type="button" aria-pressed={state.tab === "all"} onClick={() => switchTab("all")} className="mail-chip">
+          All tasks
+        </button>
+      </div>
       {problem}
-      <ListHeader label="Projects" count={projects?.length} noun="project" drafting={drafting} onDraft={() => setDrafting(true)} />
-      {drafting && <DraftForm label="New project" busy={busy} onSubmit={addProject} onClose={() => setDrafting(false)} />}
-      {projects !== undefined && projects.length === 0 && !drafting && <p className="m-0 text-muted">No projects yet.</p>}
-      {projects !== undefined && projects.length > 0 && (
-        <RankedList
-          label="Projects by priority"
-          items={projects}
-          idOf={(project) => project.projectId}
-          titleOf={(project) => project.title}
-          disabled={busy}
-          onMove={(projectId, from, to) => void moveProject(projects, projectId, from, to)}
-          render={(project) => (
-            <Entry
-              title={
-                <button type="button" onClick={() => void openProject(project.projectId)} className="task-open">
-                  {project.title}
-                </button>
-              }
-              description={project.description}
+      {state.tab === "all" ? (
+        <section aria-label="All tasks">
+          <div className="mb-3 flex items-center gap-3">
+            <h2 className="hud-label m-0 text-accent">All tasks</h2>
+            {tasks !== undefined && <span className="hud-label">{countOf(tasks.length, "task")}</span>}
+          </div>
+          {tasks !== undefined && tasks.length === 0 && <p className="m-0 text-muted">No tasks yet. Open a project to add one.</p>}
+          {tasks !== undefined && tasks.length > 0 && (
+            <RankedList
+              label="All tasks by priority"
+              items={tasks}
+              idOf={(task) => task.taskId}
+              titleOf={(task) => task.title}
+              disabled={busy}
+              onMove={(taskId, from, to) => void moveTask(tasks, taskId, from, to)}
+              render={(task) => (
+                <Entry
+                  title={
+                    <>
+                      {task.title} <span className="hud-chip ml-1 align-middle">{titles.get(task.projectId) ?? "…"}</span>
+                    </>
+                  }
+                  description={task.description}
+                />
+              )}
             />
           )}
-        />
+        </section>
+      ) : (
+        <section aria-label="Projects">
+          <ListHeader label="Projects" count={projects?.length} noun="project" drafting={drafting} onDraft={() => setDrafting(true)} />
+          {drafting && <DraftForm label="New project" busy={busy} onSubmit={addProject} onClose={() => setDrafting(false)} />}
+          {projects !== undefined && projects.length === 0 && !drafting && <p className="m-0 text-muted">No projects yet.</p>}
+          {projects !== undefined && projects.length > 0 && (
+            <RankedList
+              label="Projects by priority"
+              items={projects}
+              idOf={(project) => project.projectId}
+              titleOf={(project) => project.title}
+              disabled={busy}
+              onMove={(projectId, from, to) => void moveProject(projects, projectId, from, to)}
+              render={(project) => (
+                <Entry
+                  title={
+                    <button type="button" data-project-id={project.projectId} onClick={() => openProject(project.projectId)} className="task-open">
+                      {project.title}
+                    </button>
+                  }
+                  description={project.description}
+                />
+              )}
+            />
+          )}
+        </section>
       )}
     </article>
   );
+}
+
+function countOf(count: number, noun: string) {
+  return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
 function ListHeader({ label, count, noun, drafting, onDraft }: { label: string; count?: number; noun: string; drafting: boolean; onDraft: () => void }) {
   return (
     <div className="mb-3 flex items-center gap-3">
       <h2 className="hud-label m-0 text-accent">{label}</h2>
-      {count !== undefined && (
-        <span className="hud-label">
-          {count} {count === 1 ? noun : `${noun}s`}
-        </span>
-      )}
+      {count !== undefined && <span className="hud-label">{countOf(count, noun)}</span>}
       <button type="button" onClick={onDraft} disabled={drafting} className="hud-button ml-auto">
         <Icon name="plus" />
         New {noun}

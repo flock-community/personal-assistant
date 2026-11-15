@@ -1250,7 +1250,7 @@ export function App() {
                   onListProjects={() => taskCall(() => transportRef.current.listProjects())}
                   onCreateProject={(title, description) => taskCall(() => transportRef.current.createProject(title, description))}
                   onMoveProject={(projectId, position) => taskCall(() => transportRef.current.moveProject(projectId, position))}
-                  onListTasks={(projectId) => taskCall(() => transportRef.current.listTasks(projectId))}
+                  onListTasks={() => taskCall(() => transportRef.current.listTasks())}
                   onCreateTask={(projectId, title, description) => taskCall(() => transportRef.current.createTask(projectId, title, description))}
                   onMoveTask={(taskId, position) => taskCall(() => transportRef.current.moveTask(taskId, position))}
                 />

@@ -333,10 +333,8 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
-    async listTasks(projectId: string): Promise<Task[]> {
-      const response = await answered(() => api.ListTasks({ id: projectId }));
-      if (response.status === 200) return response.body;
-      throw new BackendRejected(response.body.code, response.body.description);
+    async listTasks(): Promise<Task[]> {
+      return (await answered(() => api.ListTasks())).body;
     },
 
     async createTask(projectId: string, title: string, description: string): Promise<Task> {

@@ -35,6 +35,7 @@ import {ListProjects} from "./endpoint/ListProjects"
 import {CreateProject} from "./endpoint/CreateProject"
 import {MoveProject} from "./endpoint/MoveProject"
 import {ListTasks} from "./endpoint/ListTasks"
+import {ListProjectTasks} from "./endpoint/ListProjectTasks"
 import {CreateTask} from "./endpoint/CreateTask"
 import {MoveTask} from "./endpoint/MoveTask"
 import {GetHarness} from "./endpoint/GetHarness"
@@ -319,11 +320,17 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return MoveProject.client(serialization).from(rawResponse)
   },
-  ListTasks: async (params: {"id": string}) => {
-    const req = ListTasks.request(params)
+  ListTasks: async () => {
+    const req = ListTasks.request()
     const rawRequest = ListTasks.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return ListTasks.client(serialization).from(rawResponse)
+  },
+  ListProjectTasks: async (params: {"id": string}) => {
+    const req = ListProjectTasks.request(params)
+    const rawRequest = ListProjectTasks.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListProjectTasks.client(serialization).from(rawResponse)
   },
   CreateTask: async (params: {"id": string, "body": TaskDraft}) => {
     const req = CreateTask.request(params)

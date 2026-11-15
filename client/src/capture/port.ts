@@ -215,14 +215,14 @@ export interface RelationSummary {
   links: RelationLink[];
 }
 
-/** A Project: a body of work the user ranks among the others, with its Tasks ranked within it. */
+/** A Project: a body of work the user ranks among the others. */
 export interface Project {
   projectId: string;
   title: string;
   description: string;
 }
 
-/** A Task of one Project. */
+/** A Task of one Project, ranked among every Task of every Project. */
 export interface Task {
   taskId: string;
   projectId: string;
@@ -388,11 +388,11 @@ export interface Transport {
   createProject(title: string, description: string): Promise<Project>;
   /** Moves the Project to `position`, 0 first. Resolves to every Project in the new order. */
   moveProject(projectId: string, position: number): Promise<Project[]>;
-  /** The Tasks of the Project, first priority first. Rejects with project-not-found. */
-  listTasks(projectId: string): Promise<Task[]>;
-  /** A new Task, last in its Project. Rejects with invalid-fields for a blank title. */
+  /** Every Task of every Project in the one global rank, first priority first. */
+  listTasks(): Promise<Task[]>;
+  /** A new Task, last in the global rank. Rejects with invalid-fields for a blank title. */
   createTask(projectId: string, title: string, description: string): Promise<Task>;
-  /** Moves the Task among the Tasks of its Project. Resolves to them in the new order. */
+  /** Moves the Task to `position` in the global rank. Resolves to every Task in the new order. */
   moveTask(taskId: string, position: number): Promise<Task[]>;
   /** The assistant's name (ADR 0035). */
   getAssistantName(): Promise<string>;

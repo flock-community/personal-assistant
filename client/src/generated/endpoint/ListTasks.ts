@@ -2,11 +2,8 @@
 import type {Wirespec} from '../Wirespec';
 
 import {type Task} from '../model'
-import {type Problem} from '../model'
 export namespace ListTasks {
-  type Path = {
-    "id": string,
-  }
+  type Path = {}
   type Queries = {}
   type Headers = {}
   export type Request = {
@@ -21,15 +18,10 @@ export namespace ListTasks {
     headers: {}
     body: Task[]
   }
-  export type Response404 = {
-    status: 404
-    headers: {}
-    body: Problem
-  }
-  export type Response = Response200 | Response404
-  export type RequestParams = {"id": string}
-  export const request = (params: RequestParams): Request => ({
-    path: {"id": params["id"]},
+  export type Response = Response200
+  export type RequestParams = {}
+  export const request = (): Request => ({
+    path: {},
     method: "GET",
     queries: {},
     headers: {},
@@ -41,19 +33,13 @@ export namespace ListTasks {
     headers: {},
     body: params.body,
   })
-  export type Response404Params = {"body": Problem}
-  export const response404 = (params: Response404Params): Response404 => ({
-    status: 404,
-    headers: {},
-    body: params.body,
-  })
   export type Handler = {
     listTasks: (request:Request) => Promise<Response>
   }
   export const client: Wirespec.Client<Request, Response> = (serialization: Wirespec.Serialization) => ({
     to: (it) => ({
       method: "GET",
-      path: ["projects", serialization.serialize(it.path["id"]), "tasks"],
+      path: ["tasks"],
       queries: {},
       headers: {},
       body: serialization.serialize(it.body)
@@ -66,12 +52,6 @@ export namespace ListTasks {
             headers: {},
             body: serialization.deserialize<Task[]>(it.body)
           };
-        case 404:
-          return {
-            status: 404,
-            headers: {},
-            body: serialization.deserialize<Problem>(it.body)
-          };
         default:
           throw new Error(`Cannot internalize response with status: ${it.status}`);
       }
@@ -82,7 +62,7 @@ export namespace ListTasks {
       return {
         method: "GET",
         path: {
-          "id": serialization.deserialize(it.path[1])
+      
         },
         queries: {
   
@@ -103,21 +83,13 @@ export namespace ListTasks {
             } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
-        case 404:
-          return {
-            status: 404,
-            headers: {
-      
-            } as Record<string, string>,
-            body: serialization.serialize(it.body),
-          };
       }
     }
   })
   export const api = {
     name: "listTasks",
     method: "GET",
-    path: "projects/:id/tasks",
+    path: "tasks",
     server,
     client
   } as const

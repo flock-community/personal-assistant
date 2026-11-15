@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Task } from "../capture/port";
-import { close, failed, initialTasksState, listedProjects, listedTasks, moveTo, open, taskProblem } from "./tasks";
+import { close, failed, globalMove, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
 
 const work: Project = { projectId: "p1", title: "Work", description: "" };
 const home: Project = { projectId: "p2", title: "Home", description: "Weekends" };
-const report: Task = { taskId: "t1", projectId: "p1", title: "Report", description: "" };
+const task = (taskId: string, projectId: string): Task => ({ taskId, projectId, title: taskId, description: "" });
 
 describe("the Projects list", () => {
   it("opens no Project by itself, also not after a reorder", () => {
@@ -14,25 +14,20 @@ describe("the Projects list", () => {
   });
 
   it("keeps the opened Project while it is listed, and closes it when it is gone", () => {
-    const onHome = listedTasks(open(listedProjects(initialTasksState, [work, home]), "p2"), "p2", []);
-    expect(listedProjects(onHome, [home, work])).toEqual({ projects: [home, work], opened: "p2", tasks: [], problem: undefined });
-    expect(listedProjects(onHome, [work])).toEqual({ projects: [work], opened: undefined, tasks: undefined, problem: undefined });
-  });
-
-  it("goes back to the list without the Tasks", () => {
-    const onWork = listedTasks(open(initialTasksState, "p1"), "p1", [report]);
-    expect(close(onWork)).toEqual({ opened: undefined, tasks: undefined, problem: undefined });
-  });
-
-  it("drops Tasks read for a Project the user left", () => {
     const onHome = open(listedProjects(initialTasksState, [work, home]), "p2");
-    expect(listedTasks(onHome, "p1", [report]).tasks).toBeUndefined();
-    expect(listedTasks(close(onHome), "p2", []).tasks).toBeUndefined();
-    expect(listedTasks(onHome, "p2", []).tasks).toEqual([]);
+    expect(listedProjects(onHome, [home, work]).opened).toBe("p2");
+    expect(listedProjects(onHome, [work]).opened).toBeUndefined();
+  });
+
+  it("opens a Project on the Projects tab and goes back to the list", () => {
+    const onWork = open(showTab(initialTasksState, "all"), "p1");
+    expect(onWork.tab).toBe("projects");
+    expect(close(onWork).opened).toBeUndefined();
   });
 
   it("clears the last problem when the list is read again", () => {
     expect(listedProjects(failed(initialTasksState, "x"), [work]).problem).toBeUndefined();
+    expect(listedTasks(failed(initialTasksState, "x"), []).problem).toBeUndefined();
   });
 });
 
@@ -54,5 +49,46 @@ describe("moving to a position", () => {
     expect(taskProblem("invalid-fields", "title")).toBe("Give it a title.");
     expect(taskProblem("project-not-found")).toContain("no longer there");
     expect(taskProblem("other", "described")).toBe("described");
+  });
+});
+
+describe("a move in a Project's backlog", () => {
+  const [a1, b1, a2, b2, a3] = [task("a1", "p1"), task("b1", "p2"), task("a2", "p1"), task("b2", "p2"), task("a3", "p1")];
+  const ranked = [b1, a1, b2, a2, a3];
+
+  function moved(tasks: Task[], projectId: string, from: number, to: number): string[] {
+    const move = globalMove(tasks, projectId, from, to);
+    if (!move) throw new Error("no move");
+    return moveTo(tasks, move.from, move.to).map((t) => t.taskId);
+  }
+
+  it("goes to the top of the Project, just above its first Task, not to the top of the global rank", () => {
+    expect(moved(ranked, "p1", 2, 0)).toEqual(["b1", "a3", "a1", "b2", "a2"]);
+  });
+
+  it("goes to the bottom of the Project, just below its last Task", () => {
+    expect(moved([a1, b1, a2, b2, a3], "p1", 0, 2)).toEqual(["b1", "a2", "b2", "a3", "a1"]);
+  });
+
+  it("lands next to the Task it is dropped on, after it moving down and before it moving up", () => {
+    expect(moved(ranked, "p1", 0, 1)).toEqual(["b1", "b2", "a2", "a1", "a3"]);
+    expect(moved(ranked, "p1", 2, 1)).toEqual(["b1", "a1", "b2", "a3", "a2"]);
+  });
+
+  it("orders the backlog as the same move in the backlog alone would", () => {
+    const own = tasksOf(ranked, "p1");
+    for (let from = 0; from < own.length; from++) {
+      for (let to = 0; to < own.length; to++) {
+        if (from === to) continue;
+        const move = globalMove(ranked, "p1", from, to)!;
+        expect(tasksOf(moveTo(ranked, move.from, move.to), "p1")).toEqual(moveTo(own, from, to));
+        expect(tasksOf(moveTo(ranked, move.from, move.to), "p2")).toEqual([b1, b2]);
+      }
+    }
+  });
+
+  it("is no move in place or out of range", () => {
+    expect(globalMove(ranked, "p1", 1, 1)).toBeUndefined();
+    expect(globalMove(ranked, "p1", 0, 3)).toBeUndefined();
   });
 });
