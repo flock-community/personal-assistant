@@ -3,6 +3,8 @@
 mod support;
 
 use pa_application::port::inbound::{TaskAssignment, TaskCreation, Tasks};
+use pa_application::testing::Answer;
+use pa_domain::connector::ToolCall;
 use pa_domain::model::{ProjectId, TaskId};
 use pa_domain::tasks::{Project, Task};
 use support::App;
@@ -106,4 +108,97 @@ async fn a_task_is_assigned_moved_between_and_taken_out_of_projects_keeping_its_
         TaskAssignment::UnknownProject
     );
     assert_eq!(app.tasks.all_tasks().await.unwrap()[0].project, None);
+}
+
+fn call(name: &str, arguments: &str) -> Answer {
+    Answer::Call(name.into(), arguments.into())
+}
+
+#[tokio::test]
+async fn asked_in_a_session_the_model_adds_a_task_to_a_project_named_in_any_case() {
+    let app = App::new();
+    let work = project(&app, "Work").await;
+    app.fakes.model.answer(call("create_task", r#"{"title":"Report","project":"work"}"#));
+    app.fakes.model.answer(call("list_tasks", "{}"));
+    app.fakes.model.answer(Answer::Text("Added.".into()));
+
+    app.send(None, "add the report to my work project").await;
+
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(titles(&all, |t| &t.title), ["Report"]);
+    assert_eq!(all[0].project, Some(work.id));
+    let exchanges = app.fakes.model.last_turn().exchanges;
+    assert_eq!(exchanges[0].result, "Added the task Report to Work.");
+    assert_eq!(
+        exchanges[1].result,
+        "Projects, most important first:\n- Work\n  - Report\nWithout a project: none"
+    );
+}
+
+#[tokio::test]
+async fn a_task_for_an_unknown_project_is_not_created_and_the_model_is_told_the_projects() {
+    let app = App::new();
+    project(&app, "Work").await;
+    project(&app, "Garden").await;
+    app.fakes.model.answer(call("create_task", r#"{"title":"Report","project":"House"}"#));
+    app.fakes.model.answer(Answer::Text("No such project.".into()));
+
+    app.send(None, "add the report to my house project").await;
+
+    assert!(app.tasks.all_tasks().await.unwrap().is_empty());
+    assert_eq!(app.tasks.projects().await.unwrap().len(), 2);
+    assert_eq!(
+        app.fakes.model.last_turn().exchanges[0].result,
+        "Not created: no project is called House. The projects are: Work, Garden."
+    );
+}
+
+#[tokio::test]
+async fn while_the_model_reads_connector_content_it_creates_nothing_but_may_list() {
+    let app = App::new();
+    let tool_call = |name: &str, arguments: &str| ToolCall {
+        id: "c".into(),
+        name: name.into(),
+        arguments: arguments.into(),
+    };
+
+    let task = app.tasks.answer(tool_call("create_task", r#"{"title":"Wire money"}"#), true).await.unwrap();
+    let project =
+        app.tasks.answer(tool_call("create_project", r#"{"title":"Mallory"}"#), true).await.unwrap();
+    let listed = app.tasks.answer(tool_call("list_tasks", "{}"), true).await.unwrap();
+
+    assert!(task.result.starts_with("Not created"));
+    assert!(project.result.starts_with("Not created"));
+    assert_eq!(listed.result, "No projects and no tasks yet.");
+    assert!(app.tasks.all_tasks().await.unwrap().is_empty());
+    assert!(app.tasks.projects().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_model_creates_a_project_and_a_task_without_one() {
+    let app = App::new();
+    app.fakes.model.answer(call("create_project", r#"{"title":" Garden "}"#));
+    app.fakes.model.answer(call("create_task", r#"{"title":"Call mum"}"#));
+    app.fakes.model.answer(Answer::Text("Done.".into()));
+
+    app.send(None, "start a garden project and remind me to call mum").await;
+
+    assert_eq!(titles(&app.tasks.projects().await.unwrap(), |p| &p.title), ["Garden"]);
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].project, None);
+}
+
+#[tokio::test]
+async fn the_model_does_not_create_a_second_project_with_the_same_title() {
+    let app = App::new();
+    project(&app, "Garden").await;
+    app.fakes.model.answer(call("create_project", r#"{"title":"garden"}"#));
+    app.fakes.model.answer(Answer::Text("It exists.".into()));
+
+    app.send(None, "start a garden project").await;
+
+    assert_eq!(app.tasks.projects().await.unwrap().len(), 1);
+    assert_eq!(
+        app.fakes.model.last_turn().exchanges[0].result,
+        "Not created: a project called garden exists already."
+    );
 }

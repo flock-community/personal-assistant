@@ -131,7 +131,18 @@ async fn a_call_without_an_approval_never_reaches_the_connector_the_stream_carri
     assert_eq!(app.messages(&id).await.len(), 1);
     assert!(app.fakes.model.extraction_prompts.lock().unwrap().is_empty());
     let offered: Vec<String> = app.fakes.model.last_turn().tools.into_iter().map(|t| t.name).collect();
-    assert_eq!(offered, ["stub_search", "stub_label", "stub_send", "rename_assistant"]);
+    assert_eq!(
+        offered,
+        [
+            "stub_search",
+            "stub_label",
+            "stub_send",
+            "rename_assistant",
+            "list_tasks",
+            "create_project",
+            "create_task"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -276,7 +287,7 @@ async fn without_a_connector_the_model_is_offered_only_the_rename_tool() {
 
     assert_eq!(app.messages(&id).await.len(), 2);
     let offered: Vec<String> = app.fakes.model.last_turn().tools.into_iter().map(|t| t.name).collect();
-    assert_eq!(offered, ["rename_assistant"]);
+    assert_eq!(offered, ["rename_assistant", "list_tasks", "create_project", "create_task"]);
 }
 
 #[tokio::test]

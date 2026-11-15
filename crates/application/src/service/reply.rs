@@ -21,7 +21,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
-use super::{AssistantService, ConsolidationService, MemoryWatch, Ports, VaultService, kind};
+use super::{AssistantService, ConsolidationService, MemoryWatch, Ports, TaskService, VaultService, kind};
 use crate::port::outbound::{
     ModelError, ModelTurn, PendingExtraction, ReplyFailure, ReplyStats, StoreError, StreamedReply,
     in_transaction,
@@ -55,6 +55,7 @@ struct Core {
     outbound: Arc<OutboundPort>,
     memory: Arc<MemoryWatch>,
     assistant: Arc<AssistantService>,
+    tasks: Arc<TaskService>,
     vault: Arc<VaultService>,
     facts_changed: OnceLock<Hook>,
     /// How many turns run now: replies, resumed turns and left-over Extractions (ADR 0038 lets background work yield).
@@ -107,6 +108,7 @@ impl ReplyService {
         outbound: Arc<OutboundPort>,
         memory: Arc<MemoryWatch>,
         assistant: Arc<AssistantService>,
+        tasks: Arc<TaskService>,
         vault: Arc<VaultService>,
     ) -> Self {
         Self {
@@ -118,6 +120,7 @@ impl ReplyService {
                 outbound,
                 memory,
                 assistant,
+                tasks,
                 vault,
                 facts_changed: OnceLock::new(),
                 turns: tokio::sync::watch::channel(0).0,
@@ -507,6 +510,7 @@ impl Core {
     ) -> Result<Conversation, Failure> {
         let mut tools = self.outbound.tools();
         tools.push(AssistantService::tool());
+        tools.extend(TaskService::tools());
         let mut exchanges = carried;
         loop {
             let offered = if exchanges.len() < MAX_CALLS_PER_TURN { tools.as_slice() } else { &[] };
@@ -520,9 +524,11 @@ impl Core {
                         exchanges: &exchanges,
                         context_tainted: turn.tainted,
                     };
+                    let tainted = turn.tainted || exchanges.iter().any(|e| e.connector_content);
                     let exchange = if call.name == RENAME_TOOL {
-                        let tainted = turn.tainted || exchanges.iter().any(|e| e.connector_content);
                         self.assistant.answer(call, tainted)?
+                    } else if TaskService::offers(&call.name) {
+                        self.tasks.answer(call, tainted).await?
                     } else {
                         match self.outbound.assess(&in_turn, &call)? {
                             Assessment::NeedsApproval(approval) => {
