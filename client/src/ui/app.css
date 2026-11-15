@@ -49,6 +49,9 @@
   --color-user-edge: var(--color-accent);
   --color-current: var(--color-accent); /* The open session. */
   --color-section: var(--color-accent); /* The mark above a telemetry section. */
+  --color-room: var(--color-accent); /* The light of the room: the glow above the HUD and the sweep. */
+  --color-room-edge: transparent; /* A second, faint glow at the room's lower right. */
+  --color-nav-icon: var(--color-muted); /* The icons of the Sessions view's rows. */
   --color-focus: var(--color-accent);
   --color-selection: var(--color-accent);
   --color-vignette: #000000cc; /* The darkened edges of the room, and a drawer's shadow. */
@@ -95,6 +98,7 @@
   --color-user-edge: #89b4fa; /* blue */
   --color-current: #f5c2e7; /* pink */
   --color-section: #94e2d5; /* teal */
+  --color-nav-icon: #cba6f7; /* mauve */
   --color-focus: #89dceb; /* sky */
   --color-selection: #89b4fa; /* blue */
   --color-user: #9399b214;
@@ -106,6 +110,17 @@
   --color-scrim: #0e0e1099;
   --color-shadow: #0e0e10b3;
   --color-scanline: #ffffff03;
+}
+
+/* On a desktop the pastel room reads washed out across the wide charcoal: a deeper violet sweep, a mauve grid, and a pink edge. Mobile keeps the room as above. */
+@media (min-width: 1024px) {
+  :root[data-theme="catppuccin-mocha"] {
+    --color-room: #a879f0; /* Mauve deepened past the palette. */
+    --color-room-edge: #f5c2e7; /* pink */
+    --color-line-soft: #cba6f726;
+    --room-glow: 26%;
+    --room-sweep: 24%;
+  }
 }
 
 /* Gilded: polished silver and white, with gold for the accent and the corner brackets. */
@@ -233,7 +248,8 @@ body {
   top: var(--vvt, 0px);
   height: var(--vvh, 100dvh);
   background:
-    radial-gradient(ellipse 80% 50% at 50% -8%, color-mix(in oklab, var(--color-accent) 13%, transparent), transparent 70%),
+    radial-gradient(ellipse 80% 50% at 50% -8%, color-mix(in oklab, var(--color-room) var(--room-glow, 13%), transparent), transparent 70%),
+    radial-gradient(ellipse 50% 35% at 85% 105%, color-mix(in oklab, var(--color-room-edge) 8%, transparent), transparent 70%),
     var(--color-page);
 }
 
@@ -259,7 +275,7 @@ body {
     inset-inline: 0;
     top: 0;
     height: 18%;
-    background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--color-accent) 9%, transparent), transparent);
+    background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--color-room) var(--room-sweep, 9%), transparent), transparent);
     animation: sweep 11s linear infinite;
     will-change: transform;
   }
@@ -881,7 +897,7 @@ body {
   }
 
   .nav-row > svg {
-    color: var(--color-muted);
+    color: var(--color-nav-icon);
   }
 
   .nav-row:enabled:hover {
