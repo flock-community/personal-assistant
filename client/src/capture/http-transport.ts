@@ -386,6 +386,12 @@ export function httpTransport(): Transport {
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async setTaskDone(taskId: string, done: boolean): Promise<Task> {
+      const response = await answered(() => api.SetTaskDone({ id: taskId, body: { done } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
     async getAssistantName(): Promise<string> {
       return (await answered(() => api.GetAssistant())).body.name;
     },

@@ -18,6 +18,7 @@ fn to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         project: row.get::<_, Option<Id>>(1)?.map(project_id),
         title: row.get(2)?,
         description: row.get(3)?,
+        done: row.get(4)?,
     })
 }
 
@@ -27,7 +28,7 @@ fn project_known(c: &Connection, id: ProjectId) -> rusqlite::Result<bool> {
         .map(|row| row.is_some())
 }
 
-const SELECT_TASK: &str = "SELECT id, project_id, title, description FROM tasks";
+const SELECT_TASK: &str = "SELECT id, project_id, title, description, done FROM tasks";
 
 fn select_tasks(c: &Connection) -> rusqlite::Result<Vec<Task>> {
     c.prepare(&format!("{SELECT_TASK} ORDER BY position"))?.query_map([], to_task)?.collect()
@@ -130,9 +131,15 @@ impl TaskStore for SqliteStore {
                 return Ok(false);
             }
             c.execute(
-                "INSERT INTO tasks (id, project_id, title, description, position)
-                 SELECT ?1, ?2, ?3, ?4, coalesce(max(position) + 1, 0) FROM tasks",
-                params![Id(task.id.0), task.project.map(|p| Id(p.0)), task.title, task.description],
+                "INSERT INTO tasks (id, project_id, title, description, done, position)
+                 SELECT ?1, ?2, ?3, ?4, ?5, coalesce(max(position) + 1, 0) FROM tasks",
+                params![
+                    Id(task.id.0),
+                    task.project.map(|p| Id(p.0)),
+                    task.title,
+                    task.description,
+                    task.done
+                ],
             )?;
             Ok(true)
         })
@@ -166,6 +173,13 @@ impl TaskStore for SqliteStore {
                 "UPDATE tasks SET title = ?1, description = ?2 WHERE id = ?3",
                 params![title, description, Id(id.0)],
             )?;
+            select_task(c, id)
+        })
+    }
+
+    fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError> {
+        self.atomic(|c| {
+            c.execute("UPDATE tasks SET done = ?1 WHERE id = ?2", params![done, Id(id.0)])?;
             select_task(c, id)
         })
     }

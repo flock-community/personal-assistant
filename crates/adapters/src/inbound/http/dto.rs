@@ -137,6 +137,11 @@ pub(super) struct AssignmentDto {
 }
 
 #[derive(Deserialize)]
+pub(super) struct DoneDto {
+    pub done: bool,
+}
+
+#[derive(Deserialize)]
 pub(super) struct PositionDto {
     pub position: usize,
 }
@@ -151,6 +156,7 @@ pub(super) fn task(task: &Task) -> Value {
         "projectId": task.project.map(|id| id.to_string()),
         "title": task.title,
         "description": task.description,
+        "done": task.done,
     })
 }
 

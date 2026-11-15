@@ -17,7 +17,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { close, failed, globalMove, initialTasksState, replaced, unassigned, listedProjects, listedTasks, moveTo, open, showTab, tasksOf, type TasksState, type TasksTab } from "./tasks";
+import { close, failed, globalMove, initialTasksState, replaced, unassigned, listedProjects, listedTasks, moveTo, open, showTab, tasksOf, visible, type TasksState, type TasksTab } from "./tasks";
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
@@ -31,15 +31,17 @@ export interface TasksActions {
   onDeleteProject: (projectId: string) => Promise<Outcome<void>>;
   onEditTask: (taskId: string, title: string, description: string) => Promise<Outcome<Task>>;
   onDeleteTask: (taskId: string) => Promise<Outcome<void>>;
+  onSetTaskDone: (taskId: string, done: boolean) => Promise<Outcome<Task>>;
 }
 
 /** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. */
-export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask }: TasksActions) {
+export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [editing, setEditing] = useState<string | undefined>(undefined);
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  const [showDone, setShowDone] = useState(false);
   const returnTo = useRef<string | undefined>(undefined);
 
   async function readProjects() {
@@ -152,13 +154,30 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setState((current) => (outcome.ok ? listedTasks(current, (current.tasks ?? []).filter((each) => each.taskId !== taskId)) : failed(current, outcome.problem)));
   }
 
+  async function setDone(taskId: string, done: boolean) {
+    setBusy(true);
+    const outcome = await onSetTaskDone(taskId, done);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedTasks(current, replaced(current.tasks ?? [], outcome.value)) : failed(current, outcome.problem)));
+  }
+
   function taskRow(task: Task) {
     if (editing === task.taskId) {
       return <DraftForm label={`Edit ${task.title}`} busy={busy} initial={task} onSubmit={(title, description) => editTask(task.taskId, title, description)} onClose={() => setEditing(undefined)} />;
     }
     return (
       <>
-        <Entry title={task.title} description={task.description}>
+        <input
+          type="checkbox"
+          aria-label={`Mark ${task.title} done`}
+          checked={task.done}
+          disabled={busy}
+          onChange={(event) => void setDone(task.taskId, event.target.checked)}
+          onPointerDown={keepFromRow}
+          onKeyDown={(event) => event.stopPropagation()}
+          className="task-done"
+        />
+        <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
           {confirming === task.taskId && (
             <ConfirmDelete question={`Delete ${task.title}?`} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
           )}
@@ -200,6 +219,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
 
   if (opened) {
     const own = tasks && tasksOf(tasks, opened.projectId);
+    const shown = own && visible(own, showDone);
     return (
       <article aria-label={`Project ${opened.title}`} className="page hud-frame text-ink">
         <p className="m-0 mb-4">
@@ -213,19 +233,20 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         {problem}
         <section aria-label="Backlog">
           <ListHeader label="Backlog" count={own?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <DoneToggle tasks={own} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
           {drafting && (
             <DraftForm label="New task" busy={busy} onSubmit={(title, description) => addTask(opened.projectId, title, description)} onClose={() => setDrafting(false)} />
           )}
           {own !== undefined && own.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
-          {tasks !== undefined && own !== undefined && own.length > 0 && (
+          {tasks !== undefined && shown !== undefined && shown.length > 0 && (
             <RankedList
               label="Tasks by priority"
-              items={own}
+              items={shown}
               idOf={(task) => task.taskId}
               titleOf={(task) => task.title}
               disabled={busy}
               onMove={(taskId, from, to) => {
-                const move = globalMove(tasks, opened.projectId, from, to);
+                const move = globalMove(tasks, shown, from, to);
                 if (move) void moveTask(tasks, taskId, move.from, move.to);
               }}
               render={taskRow}
@@ -253,16 +274,20 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
       {state.tab === "all" ? (
         <section aria-label="All tasks">
           <ListHeader label="All tasks" count={tasks?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <DoneToggle tasks={tasks} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
           {drafting && <DraftForm label="New task" busy={busy} projects={projects ?? []} onSubmit={(title, description, projectId) => addTask(projectId, title, description)} onClose={() => setDrafting(false)} />}
           {tasks !== undefined && tasks.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
-          {tasks !== undefined && tasks.length > 0 && (
+          {tasks !== undefined && visible(tasks, showDone).length > 0 && (
             <RankedList
               label="All tasks by priority"
-              items={tasks}
+              items={visible(tasks, showDone)}
               idOf={(task) => task.taskId}
               titleOf={(task) => task.title}
               disabled={busy}
-              onMove={(taskId, from, to) => void moveTask(tasks, taskId, from, to)}
+              onMove={(taskId, from, to) => {
+                const move = globalMove(tasks, visible(tasks, showDone), from, to);
+                if (move) void moveTask(tasks, taskId, move.from, move.to);
+              }}
               render={taskRow}
             />
           )}
@@ -337,6 +362,19 @@ function ListHeader({ label, count, noun, drafting, onDraft }: { label: string; 
         New {noun}
       </button>
     </div>
+  );
+}
+
+/** Done Tasks are hidden until the user asks for them; they keep their place in the rank. */
+function DoneToggle({ tasks, showDone, onToggle }: { tasks?: Task[]; showDone: boolean; onToggle: () => void }) {
+  const done = tasks?.filter((task) => task.done).length ?? 0;
+  if (done === 0) return null;
+  return (
+    <p className="m-0 mb-3">
+      <button type="button" aria-pressed={showDone} onClick={onToggle} className="mail-chip">
+        Show done ({done})
+      </button>
+    </p>
   );
 }
 

@@ -16,6 +16,8 @@ pub struct Task {
     pub project: Option<ProjectId>,
     pub title: String,
     pub description: String,
+    /// A done Task keeps its place in the global rank.
+    pub done: bool,
 }
 
 /// `order` with `id` moved to `position`, 0 first; a position past the end moves it last. None when `id` is not in

@@ -1266,6 +1266,7 @@ export function App() {
                   onDeleteProject={(projectId) => taskCall(() => transportRef.current.deleteProject(projectId))}
                   onEditTask={(taskId, title, description) => taskCall(() => transportRef.current.editTask(taskId, title, description))}
                   onDeleteTask={(taskId) => taskCall(() => transportRef.current.deleteTask(taskId))}
+                  onSetTaskDone={(taskId, done) => taskCall(() => transportRef.current.setTaskDone(taskId, done))}
                 />
               ) : calendarOpen ? (
                 <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>

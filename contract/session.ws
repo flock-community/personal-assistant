@@ -869,7 +869,8 @@ type Task {
   taskId: String,
   projectId: String?,
   title: String,
-  description: String
+  description: String,
+  done: Boolean
 }
 
 /* title must not be blank; both are trimmed. An edit of a Task takes it too. */
@@ -882,6 +883,10 @@ type TaskDraft {
   title: String,
   description: String,
   projectId: String?
+}
+
+type TaskDone {
+  done: Boolean
 }
 
 type TaskProject {
@@ -946,6 +951,12 @@ endpoint EditTask PUT ProjectDraft /tasks/{id: String} -> {
 
 /* Answers the deleted Task. */
 endpoint DeleteTask DELETE /tasks/{id: String} -> {
+  200 -> Task
+  404 -> Problem
+}
+
+/* Marks the Task done, or not done for false, keeping its place in the global rank. */
+endpoint SetTaskDone PUT TaskDone /tasks/{id: String}/done -> {
   200 -> Task
   404 -> Problem
 }

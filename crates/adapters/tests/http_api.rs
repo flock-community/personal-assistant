@@ -535,7 +535,13 @@ mod tasks {
         assert_eq!(titles(&listed), ["Dishes", "Call mum", "Report"]);
         assert_eq!(
             listed[2],
-            json!({ "taskId": report, "projectId": work, "title": "Report", "description": "" })
+            json!({
+                "taskId": report,
+                "projectId": work,
+                "title": "Report",
+                "description": "",
+                "done": false,
+            })
         );
         let (_, listed) = api.call("GET", "/projects", None).await;
         assert_eq!(titles(&listed), ["Home", "Work"]);
@@ -586,6 +592,7 @@ mod tasks {
             ("DELETE", format!("/projects/{unknown}"), Value::Null, "project-not-found"),
             ("PUT", format!("/tasks/{unknown}"), json!({ "title": "x" }), "task-not-found"),
             ("DELETE", format!("/tasks/{unknown}"), Value::Null, "task-not-found"),
+            ("PUT", format!("/tasks/{unknown}/done"), json!({ "done": true }), "task-not-found"),
         ] {
             let (status, problem) = api.call(method, &path, Some(body).filter(|b| !b.is_null())).await;
             assert_eq!(status, 404, "{method} {path}");
@@ -640,8 +647,29 @@ mod tasks {
         let (_, listed) = api.call("GET", "/tasks", None).await;
         assert_eq!(
             listed,
-            json!([{ "taskId": report, "projectId": null, "title": "Q3 report", "description": "" }])
+            json!([{
+                "taskId": report,
+                "projectId": null,
+                "title": "Q3 report",
+                "description": "",
+                "done": false,
+            }])
         );
+    }
+
+    #[tokio::test]
+    async fn a_task_is_marked_done_and_not_done_keeping_its_rank() {
+        let api = api();
+        let first = task(&api, "First", None).await;
+        task(&api, "Second", None).await;
+        let path = format!("/tasks/{first}/done");
+
+        let (status, done) = api.call("PUT", &path, Some(json!({ "done": true }))).await;
+        assert_eq!((status, &done["done"]), (200, &json!(true)));
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!((titles(&listed), &listed[0]["done"]), (vec!["First", "Second"], &json!(true)));
+        let (status, reopened) = api.call("PUT", &path, Some(json!({ "done": false }))).await;
+        assert_eq!((status, &reopened["done"]), (200, &json!(false)));
     }
 }
 

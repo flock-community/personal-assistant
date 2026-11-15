@@ -616,6 +616,14 @@ impl TaskStore for InMemoryStore {
         }))
     }
 
+    fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError> {
+        Ok(self.with(|s| {
+            let task = s.tasks.iter_mut().find(|t| t.id == id)?;
+            task.done = done;
+            Some(task.clone())
+        }))
+    }
+
     fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
         Ok(self.with(|s| {
             let at = s.tasks.iter().position(|t| t.id == id)?;

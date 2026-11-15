@@ -5,5 +5,6 @@ export type Task = {
   "taskId": string,
   "projectId": string | undefined,
   "title": string,
-  "description": string
+  "description": string,
+  "done": boolean
 }

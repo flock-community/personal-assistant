@@ -431,6 +431,7 @@ mod tasks {
             project: project.map(|p| p.id),
             title: title.into(),
             description: "why".into(),
+            done: false,
         };
         assert!(db.store.add_task(&task).unwrap());
         task
@@ -491,6 +492,7 @@ mod tasks {
             project: Some(ProjectId::mint()),
             title: "x".into(),
             description: String::new(),
+            done: false,
         };
 
         assert!(!db.store.add_task(&orphan).unwrap());
@@ -554,6 +556,32 @@ mod tasks {
         assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "A"]);
         assert!(db.store.move_task(one.id, 99).unwrap());
         assert_eq!(positions(&db, "tasks"), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_task_is_marked_done_and_not_done_keeping_its_position() {
+        let db = db();
+        let one = task(&db, None, "one");
+        task(&db, None, "two");
+
+        assert_eq!(db.store.set_task_done(one.id, true).unwrap(), Some(Task { done: true, ..one.clone() }));
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["one", "two"]);
+        assert!(db.store.all_tasks().unwrap()[0].done);
+        assert_eq!(db.store.set_task_done(one.id, false).unwrap(), Some(one.clone()));
+        assert_eq!(db.store.set_task_done(TaskId::mint(), true).unwrap(), None);
+    }
+
+    #[test]
+    fn a_task_stored_without_a_done_state_is_not_done() {
+        let db = db();
+        db.raw()
+            .execute(
+                "INSERT INTO tasks (id, title, description, position) VALUES (?1, 'old', '', 0)",
+                [TaskId::mint().to_string()],
+            )
+            .unwrap();
+
+        assert!(!db.store.all_tasks().unwrap()[0].done);
     }
 
     #[test]
@@ -1257,7 +1285,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 16);
+        assert_eq!(versions, 17);
     }
 
     #[test]

@@ -1694,6 +1694,14 @@ body {
     color: var(--color-danger);
   }
 
+  .task-done {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--color-accent);
+    cursor: pointer;
+  }
+
   .task-open {
     padding: 0;
     border: 0;

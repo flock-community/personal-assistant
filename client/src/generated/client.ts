@@ -44,6 +44,7 @@ import {EditProject} from "./endpoint/EditProject"
 import {DeleteProject} from "./endpoint/DeleteProject"
 import {EditTask} from "./endpoint/EditTask"
 import {DeleteTask} from "./endpoint/DeleteTask"
+import {SetTaskDone} from "./endpoint/SetTaskDone"
 import {GetHarness} from "./endpoint/GetHarness"
 import {SaveHarness} from "./endpoint/SaveHarness"
 import {ResetHarness} from "./endpoint/ResetHarness"
@@ -123,6 +124,7 @@ import {type Project} from "./model/Project"
 import {type ProjectDraft} from "./model/ProjectDraft"
 import {type Position} from "./model/Position"
 import {type Task} from "./model/Task"
+import {type TaskDone} from "./model/TaskDone"
 import {type TaskDraft} from "./model/TaskDraft"
 import {type TaskProject} from "./model/TaskProject"
 
@@ -374,6 +376,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = DeleteTask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return DeleteTask.client(serialization).from(rawResponse)
+  },
+  SetTaskDone: async (params: {"id": string, "body": TaskDone}) => {
+    const req = SetTaskDone.request(params)
+    const rawRequest = SetTaskDone.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SetTaskDone.client(serialization).from(rawResponse)
   },
   GetHarness: async () => {
     const req = GetHarness.request()

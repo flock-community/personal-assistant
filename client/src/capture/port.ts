@@ -229,6 +229,8 @@ export interface Task {
   projectId?: string | null;
   title: string;
   description: string;
+  /** A done Task keeps its place in the global rank. */
+  done: boolean;
 }
 
 /** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
@@ -438,6 +440,8 @@ export interface Transport {
   /** Rewrites the title and description. Rejects with invalid-fields for a blank title. */
   editTask(taskId: string, title: string, description: string): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
+  /** Marks the Task done or not done, keeping its place in the global rank. Resolves to the Task. */
+  setTaskDone(taskId: string, done: boolean): Promise<Task>;
   /** The assistant's name (ADR 0035). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */

@@ -309,6 +309,9 @@ pub trait TaskStore: Send + Sync {
     /// The Task with its new title and description. None for an unknown Task.
     fn edit_task(&self, id: TaskId, title: &str, description: &str) -> Result<Option<Task>, StoreError>;
 
+    /// The Task, done or not, at its position. None for an unknown Task.
+    fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;
+
     /// Deletes the Task, closing its gap in the global rank. None for an unknown Task.
     fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
 }

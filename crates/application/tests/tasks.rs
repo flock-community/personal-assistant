@@ -172,6 +172,22 @@ async fn a_deleted_task_leaves_the_rest_of_the_rank_in_order() {
     assert_eq!(titles(&moved, |t| &t.title), ["three", "one"]);
 }
 
+#[tokio::test]
+async fn a_done_task_keeps_its_rank_and_is_reopened() {
+    let app = App::new();
+    let one = task(&app, None, "one").await;
+    task(&app, None, "two").await;
+
+    assert_eq!(
+        app.tasks.set_task_done(one.id, true).await.unwrap(),
+        Some(Task { done: true, ..one.clone() })
+    );
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!((titles(&all, |t| &t.title), all[0].done), (vec!["one", "two"], true));
+    assert_eq!(app.tasks.set_task_done(one.id, false).await.unwrap(), Some(one.clone()));
+    assert_eq!(app.tasks.set_task_done(TaskId::mint(), true).await.unwrap(), None);
+}
+
 fn call(name: &str, arguments: &str) -> Answer {
     Answer::Call(name.into(), arguments.into())
 }

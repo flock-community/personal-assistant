@@ -202,8 +202,13 @@ impl Tasks for TaskService {
         if title.is_empty() {
             return Ok(TaskCreation::Blank);
         }
-        let task =
-            Task { id: TaskId::mint(), project, title: title.into(), description: description.trim().into() };
+        let task = Task {
+            id: TaskId::mint(),
+            project,
+            title: title.into(),
+            description: description.trim().into(),
+            done: false,
+        };
         Ok(if self.ports.tasks.add_task(&task)? {
             TaskCreation::Created(task)
         } else {
@@ -240,6 +245,10 @@ impl Tasks for TaskService {
             .tasks
             .edit_task(id, title, description.trim())?
             .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+    }
+
+    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError> {
+        self.ports.tasks.set_task_done(id, done)
     }
 
     async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {

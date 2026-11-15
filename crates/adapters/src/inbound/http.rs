@@ -25,8 +25,8 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, AssignmentDto, DraftDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto,
-    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskDraftDto, VaultChoiceDto,
+    ApprovalAnswerDto, AssignmentDto, DoneDto, DraftDto, EraseFactsDto, FindFactsDto, ModelChoiceDto,
+    NameDto, OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskDraftDto, VaultChoiceDto,
 };
 
 mod params {
@@ -62,6 +62,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(move_task)
         .route(assign_task)
         .route(edit_task)
+        .route(set_task_done)
         .route(delete_task)
         .route(reply_stream)
         .route(get_assistant)
@@ -458,6 +459,16 @@ async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonRe
         TaskEdit::Unknown => task_not_found(),
         TaskEdit::Blank => blank_title(),
     })
+}
+
+/// Keeps its place in the global rank.
+#[route(PUT "/tasks/{id}/done")]
+async fn set_task_done(cx: &Cx, JsonBody(body): JsonBody<DoneDto>) -> Result<JsonResponse> {
+    let done = match uuid_param(cx) {
+        Some(id) => inbound(cx).tasks.set_task_done(TaskId(id), body.done).await?,
+        None => None,
+    };
+    Ok(done.map_or_else(task_not_found, |task| ok(dto::task(&task))))
 }
 
 #[route(DELETE "/tasks/{id}")]

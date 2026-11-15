@@ -287,6 +287,9 @@ pub trait Tasks: Send + Sync {
         description: &str,
     ) -> Result<TaskEdit<Task>, StoreError>;
 
+    /// Marks the Task done or not done, keeping its place in the global rank. None for an unknown Task.
+    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;
+
     /// The deleted Task, or None for an unknown one.
     async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
 }

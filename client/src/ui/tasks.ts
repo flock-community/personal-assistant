@@ -69,12 +69,17 @@ export function moveTo<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
-/** A backlog drag lands next to the Task now at `to` (after it moving down, before it moving up), so a move to the
- * backlog's top goes just above the Project's first Task, not to the top of the global rank. */
-export function globalMove(tasks: Task[], projectId: string, from: number, to: number): { from: number; to: number } | undefined {
-  const own = tasksOf(tasks, projectId);
-  const moving = own[from];
-  const target = own[to];
+/** The Tasks a list shows: done ones only when asked for. */
+export function visible(tasks: Task[], showDone: boolean): Task[] {
+  return showDone ? tasks : tasks.filter((task) => !task.done);
+}
+
+/** A drag in a list that shows part of the global rank (a Project's backlog, or the Tasks not done) lands next to the
+ * Task now at `to` (after it moving down, before it moving up), so a move to the list's top goes just above its first
+ * Task, not to the top of the global rank. */
+export function globalMove(tasks: Task[], shown: Task[], from: number, to: number): { from: number; to: number } | undefined {
+  const moving = shown[from];
+  const target = shown[to];
   if (from === to || !moving || !target) return undefined;
   const neighbour = tasks.filter((task) => task !== moving).indexOf(target);
   return { from: tasks.indexOf(moving), to: to > from ? neighbour + 1 : neighbour };
