@@ -183,7 +183,15 @@ fn the_framing_lets_the_model_use_the_connector_tools_it_is_offered() {
     let framing = system_framing(&session(at(), vec![question()]), "Milo", &place(), LENGTH);
 
     assert!(!framing.contains("no internet or email"));
-    assert!(framing.contains("Use your tools for mail or the internet"));
+    assert!(framing.contains("Use your tools for mail, the internet"));
+}
+
+#[test]
+fn the_framing_tells_the_model_it_can_use_task_tools_and_cannot_erase_memories() {
+    let framing = system_framing(&session(at(), vec![question()]), "Milo", &place(), LENGTH);
+
+    assert!(framing.contains("tools for mail, the internet and the user's tasks"));
+    assert!(framing.contains("Only the user deletes what you remember, with /erase."));
 }
 
 #[test]

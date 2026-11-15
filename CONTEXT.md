@@ -279,11 +279,11 @@ _Avoid_: Debug mode, verbose logging
 ### Projects and tasks
 
 **Project**:
-A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates and orders Projects in the client; the model has no access to them. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
+A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates, orders, edits and deletes Projects in the client; deleting one leaves its Tasks in none, at their Rank. The assistant lists them, and creates, edits, completes and deletes Projects and Tasks named by title when the user asks, never while its turn holds Connector content. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
 _Avoid_: Epic, board, topic
 
 **Task**:
-One piece of work with a title and a description, in at most one Project. The user can put a Task in a Project, move it to another, or take it out of any, later; none of these change its Rank. Every Task has one Rank across all Tasks; a Project's backlog shows its own Tasks in that Rank. It has no status, assignee or due date.
+One piece of work with a title and a description, in at most one Project. The user can put a Task in a Project, move it to another, or take it out of any, later; none of these change its Rank. Every Task has one Rank across all Tasks; a Project's backlog shows its own Tasks in that Rank. A Task is done or not; a done Task keeps its Rank, and the client hides it until the user asks for done Tasks. A Task may have a due day, a date with no time; it is overdue once that day has passed and it is not done. It has no assignee.
 
 **Rank**:
 The single global order of priority over every Task, in a Project or not, first priority first. A new Task goes last. Moving a Task within a Project's backlog moves it in the global Rank, just before or after the Task of that Project it is dropped on.

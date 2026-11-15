@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Task } from "../capture/port";
-import { close, failed, globalMove, replaced, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
+import { close, failed, globalMove, overdue, today, visible, replaced, unassigned, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
 
 const work: Project = { projectId: "p1", title: "Work", description: "" };
 const home: Project = { projectId: "p2", title: "Home", description: "Weekends" };
-const task = (taskId: string, projectId?: string): Task => ({ taskId, projectId, title: taskId, description: "" });
+const task = (taskId: string, projectId?: string): Task => ({ taskId, projectId, title: taskId, description: "", done: false });
 
 describe("the Projects list", () => {
   it("opens no Project by itself, also not after a reorder", () => {
@@ -57,7 +57,7 @@ describe("a move in a Project's backlog", () => {
   const ranked = [b1, a1, b2, a2, a3];
 
   function moved(tasks: Task[], projectId: string, from: number, to: number): string[] {
-    const move = globalMove(tasks, projectId, from, to);
+    const move = globalMove(tasks, tasksOf(tasks, projectId), from, to);
     if (!move) throw new Error("no move");
     return moveTo(tasks, move.from, move.to).map((t) => t.taskId);
   }
@@ -80,7 +80,7 @@ describe("a move in a Project's backlog", () => {
     for (let from = 0; from < own.length; from++) {
       for (let to = 0; to < own.length; to++) {
         if (from === to) continue;
-        const move = globalMove(ranked, "p1", from, to)!;
+        const move = globalMove(ranked, tasksOf(ranked, "p1"), from, to)!;
         expect(tasksOf(moveTo(ranked, move.from, move.to), "p1")).toEqual(moveTo(own, from, to));
         expect(tasksOf(moveTo(ranked, move.from, move.to), "p2")).toEqual([b1, b2]);
       }
@@ -88,8 +88,41 @@ describe("a move in a Project's backlog", () => {
   });
 
   it("is no move in place or out of range", () => {
-    expect(globalMove(ranked, "p1", 1, 1)).toBeUndefined();
-    expect(globalMove(ranked, "p1", 0, 3)).toBeUndefined();
+    expect(globalMove(ranked, tasksOf(ranked, "p1"), 1, 1)).toBeUndefined();
+    expect(globalMove(ranked, tasksOf(ranked, "p1"), 0, 3)).toBeUndefined();
+  });
+});
+
+describe("done Tasks", () => {
+  const [a, b, c] = [task("a"), { ...task("b"), done: true }, task("c")];
+
+  it("are hidden until asked for, the others keeping their order", () => {
+    expect(visible([a, b, c], false)).toEqual([a, c]);
+    expect(visible([a, b, c], true)).toEqual([a, b, c]);
+  });
+
+  it("keep their place when a Task is moved past them in a list that hides them", () => {
+    const ranked = [a, b, c];
+    const move = globalMove(ranked, visible(ranked, false), 1, 0)!;
+    expect(moveTo(ranked, move.from, move.to).map((t) => t.taskId)).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("a due day", () => {
+  it("is today in local time as YYYY-MM-DD", () => {
+    expect(today(new Date(2026, 0, 5, 23, 30))).toBe("2026-01-05");
+  });
+
+  it("is overdue once passed, not on the day itself, and never for a done Task", () => {
+    const due = { ...task("rent"), due: "2026-11-20" };
+    expect(overdue(due, "2026-11-21")).toBe(true);
+    expect(overdue(due, "2026-11-20")).toBe(false);
+    expect(overdue({ ...due, done: true }, "2026-12-01")).toBe(false);
+    expect(overdue(task("loose"), "2026-12-01")).toBe(false);
+  });
+
+  it("malformed is put in words", () => {
+    expect(taskProblem("invalid-fields", "due")).toBe("Give the due date as a day.");
   });
 });
 
@@ -113,5 +146,12 @@ describe("putting a Task in a Project", () => {
 
   it("leaves the list as it is for an unknown Task", () => {
     expect(replaced([a, b], task("other", "p1"))).toEqual([a, b]);
+  });
+});
+
+describe("deleting a Project", () => {
+  it("leaves its Tasks in no Project at their places in the rank, and the others as they are", () => {
+    const tasks = [task("a", "p1"), task("b", "p2"), task("c", "p1"), task("d")];
+    expect(unassigned(tasks, "p1")).toEqual([task("a"), task("b", "p2"), task("c"), task("d")]);
   });
 });

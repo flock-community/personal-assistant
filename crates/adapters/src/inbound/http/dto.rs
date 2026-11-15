@@ -137,12 +137,26 @@ pub(super) struct TaskDraftDto {
     #[serde(default)]
     pub description: String,
     pub project_id: Option<String>,
+    pub due: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct TaskChangeDto {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub due: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AssignmentDto {
     pub project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct DoneDto {
+    pub done: bool,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +174,8 @@ pub(super) fn task(task: &Task) -> Value {
         "projectId": task.project.map(|id| id.to_string()),
         "title": task.title,
         "description": task.description,
+        "done": task.done,
+        "due": task.due.map(|day| day.to_string()),
     })
 }
 

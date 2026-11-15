@@ -56,6 +56,11 @@ export function replaced(tasks: Task[], task: Task): Task[] {
   return tasks.map((each) => (each.taskId === task.taskId ? task : each));
 }
 
+/** The Tasks after their Project is deleted: in none, each keeping its place in the global rank. */
+export function unassigned(tasks: Task[], projectId: string): Task[] {
+  return tasks.map((task) => (task.projectId === projectId ? { ...task, projectId: undefined } : task));
+}
+
 /** The list with the item at `from` moved to `to`, the others shifting to close the gap: what the position routes do. */
 export function moveTo<T>(items: T[], from: number, to: number): T[] {
   if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return items;
@@ -64,22 +69,38 @@ export function moveTo<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
-/** A backlog drag lands next to the Task now at `to` (after it moving down, before it moving up), so a move to the
- * backlog's top goes just above the Project's first Task, not to the top of the global rank. */
-export function globalMove(tasks: Task[], projectId: string, from: number, to: number): { from: number; to: number } | undefined {
-  const own = tasksOf(tasks, projectId);
-  const moving = own[from];
-  const target = own[to];
+/** The Tasks a list shows: done ones only when asked for. */
+export function visible(tasks: Task[], showDone: boolean): Task[] {
+  return showDone ? tasks : tasks.filter((task) => !task.done);
+}
+
+/** A drag in a list that shows part of the global rank (a Project's backlog, or the Tasks not done) lands next to the
+ * Task now at `to` (after it moving down, before it moving up), so a move to the list's top goes just above its first
+ * Task, not to the top of the global rank. */
+export function globalMove(tasks: Task[], shown: Task[], from: number, to: number): { from: number; to: number } | undefined {
+  const moving = shown[from];
+  const target = shown[to];
   if (from === to || !moving || !target) return undefined;
   const neighbour = tasks.filter((task) => task !== moving).indexOf(target);
   return { from: tasks.indexOf(moving), to: to > from ? neighbour + 1 : neighbour };
+}
+
+/** Today in the user's own time zone, as YYYY-MM-DD, the form of a due day. */
+export function today(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** A Task not done whose due day has passed; one due today is not overdue yet. */
+export function overdue(task: Task, on: string): boolean {
+  return !task.done && !!task.due && task.due < on;
 }
 
 /** The Problem codes the Projects and Tasks routes answer with, in words. */
 export function taskProblem(code: string, description?: string): string {
   switch (code) {
     case "invalid-fields":
-      return "Give it a title.";
+      return description === "due" ? "Give the due date as a day." : "Give it a title.";
     case "project-not-found":
       return "That project is no longer there.";
     case "task-not-found":

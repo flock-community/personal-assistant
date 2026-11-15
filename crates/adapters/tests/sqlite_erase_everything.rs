@@ -237,6 +237,8 @@ fn fill(store: &SqliteStore) -> SessionId {
             project: Some(project.id),
             title: format!("Pack {TOKEN}"),
             description: TOKEN.into(),
+            done: false,
+            due: Some(chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
         })
         .unwrap();
     session
