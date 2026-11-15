@@ -186,3 +186,19 @@ async fn the_model_creates_a_project_and_a_task_without_one() {
     assert_eq!(titles(&app.tasks.projects().await.unwrap(), |p| &p.title), ["Garden"]);
     assert_eq!(app.tasks.all_tasks().await.unwrap()[0].project, None);
 }
+
+#[tokio::test]
+async fn the_model_does_not_create_a_second_project_with_the_same_title() {
+    let app = App::new();
+    project(&app, "Garden").await;
+    app.fakes.model.answer(call("create_project", r#"{"title":"garden"}"#));
+    app.fakes.model.answer(Answer::Text("It exists.".into()));
+
+    app.send(None, "start a garden project").await;
+
+    assert_eq!(app.tasks.projects().await.unwrap().len(), 1);
+    assert_eq!(
+        app.fakes.model.last_turn().exchanges[0].result,
+        "Not created: a project called garden exists already."
+    );
+}

@@ -66,13 +66,22 @@ impl TaskService {
         let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
         let argument =
             |key: &str| arguments.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        let title = argument("title");
         let result = if call.name == CREATE_PROJECT_TOOL {
-            match self.create_project(&argument("title"), "").await? {
+            let taken =
+                self.ports.tasks.projects()?.iter().any(|p| p.title.to_lowercase() == title.to_lowercase());
+            if taken {
+                return Ok(ToolExchange::told(
+                    call,
+                    format!("Not created: a project called {title} exists already."),
+                ));
+            }
+            match self.create_project(&title, "").await? {
                 Some(project) => format!("Created the project {}.", project.title),
                 None => "Not created: a project needs a title.".into(),
             }
         } else {
-            self.create_task_named(&argument("title"), &argument("project")).await?
+            self.create_task_named(&title, &argument("project")).await?
         };
         Ok(ToolExchange::told(call, result))
     }
