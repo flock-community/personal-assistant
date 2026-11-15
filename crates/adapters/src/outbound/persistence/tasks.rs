@@ -3,6 +3,7 @@ use pa_application::port::inbound::TaskAssignment;
 use pa_application::port::outbound::{StoreError, TaskStore};
 use pa_domain::model::{ProjectId, TaskId};
 use pa_domain::tasks::{Project, Task, moved};
+use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
@@ -20,7 +21,11 @@ fn to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         title: row.get(2)?,
         description: row.get(3)?,
         done: row.get(4)?,
-        due: row.get::<_, Option<String>>(5)?.and_then(|day| day.parse().ok()),
+        due: row
+            .get::<_, Option<String>>(5)?
+            .map(|day| day.parse::<NaiveDate>())
+            .transpose()
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(5, Type::Text, Box::new(e)))?,
     })
 }
 

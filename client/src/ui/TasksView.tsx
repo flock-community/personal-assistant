@@ -211,6 +211,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   const { projects, tasks } = state;
+  const shownAll = tasks && visible(tasks, showDone);
   const opened = projects?.find((project) => project.projectId === state.opened);
   const problem = state.problem && (
     <p role="alert" className="m-0 mb-4 break-words text-danger">
@@ -239,6 +240,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
             <DraftForm label="New task" busy={busy} dated onSubmit={(draft) => addTask({ ...draft, projectId: opened.projectId })} onClose={() => setDrafting(false)} />
           )}
           {own !== undefined && own.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
+          {own !== undefined && own.length > 0 && shown?.length === 0 && <p className="m-0 text-muted">All done.</p>}
           {tasks !== undefined && shown !== undefined && shown.length > 0 && (
             <RankedList
               label="Tasks by priority"
@@ -278,15 +280,16 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           <DoneToggle tasks={tasks} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
           {drafting && <DraftForm label="New task" busy={busy} projects={projects ?? []} dated onSubmit={addTask} onClose={() => setDrafting(false)} />}
           {tasks !== undefined && tasks.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
-          {tasks !== undefined && visible(tasks, showDone).length > 0 && (
+          {tasks !== undefined && tasks.length > 0 && shownAll?.length === 0 && <p className="m-0 text-muted">All done.</p>}
+          {tasks !== undefined && shownAll !== undefined && shownAll.length > 0 && (
             <RankedList
               label="All tasks by priority"
-              items={visible(tasks, showDone)}
+              items={shownAll}
               idOf={(task) => task.taskId}
               titleOf={(task) => task.title}
               disabled={busy}
               onMove={(taskId, from, to) => {
-                const move = globalMove(tasks, visible(tasks, showDone), from, to);
+                const move = globalMove(tasks, shownAll, from, to);
                 if (move) void moveTask(tasks, taskId, move.from, move.to);
               }}
               render={taskRow}

@@ -31,16 +31,16 @@ pub const DELETE_TASK_TOOL: &str = "delete_task";
 pub const EDIT_PROJECT_TOOL: &str = "edit_project";
 pub const DELETE_PROJECT_TOOL: &str = "delete_project";
 
-const DUE_SCHEMA: &str = r#""due":{"type":"string","description":"The day it is due as YYYY-MM-DD"}"#;
-
-fn tool(name: &str, description: &str, properties: &str, required: &[&str]) -> ModelTool {
-    let properties: Value =
-        serde_json::from_str(&format!("{{{properties}}}")).expect("a tool's properties are JSON");
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> ModelTool {
     let mut schema = json!({ "type": "object", "properties": properties });
     if !required.is_empty() {
         schema["required"] = json!(required);
     }
     ModelTool { name: name.into(), description: description.into(), parameters_schema: schema.to_string() }
+}
+
+fn text_property(description: &str) -> Value {
+    json!({ "type": "string", "description": description })
 }
 
 /// The Task or Project whose title is `wanted` in any case. Err tells the model why there is not exactly one.
@@ -81,61 +81,62 @@ fn task_line(task: &Task) -> String {
 
 impl TaskService {
     pub fn tools() -> Vec<ModelTool> {
-        let task = r#""task":{"type":"string","description":"The current title of the task"}"#;
-        let project = r#""project":{"type":"string","description":"The current title of the project"}"#;
+        let task = || text_property("The current title of the task");
+        let project = || text_property("The current title of the project");
+        let due = || text_property("The day it is due as YYYY-MM-DD");
+        let new_title = || text_property("The new title");
+        let new_description = || text_property("The new description");
         vec![
             tool(
                 LIST_TASKS_TOOL,
                 "List the user's projects in order of priority with their tasks in rank order, and the tasks without a project, each with its due day and whether it is done.",
-                "",
+                json!({}),
                 &[],
             ),
             tool(
                 CREATE_PROJECT_TOOL,
                 "Create a project, only when the user asks for one.",
-                r#""title":{"type":"string","description":"The project's title"}"#,
+                json!({ "title": text_property("The project's title") }),
                 &["title"],
             ),
             tool(
                 CREATE_TASK_TOOL,
                 "Add a task to the user's list, only when the user asks for one. It goes last in the rank.",
-                &format!(
-                    r#""title":{{"type":"string","description":"The task's title"}},"project":{{"type":"string","description":"The title of an existing project to put it in; leave out for no project"}},{DUE_SCHEMA}"#
-                ),
+                json!({
+                    "title": text_property("The task's title"),
+                    "project": text_property("The title of an existing project to put it in; leave out for no project"),
+                    "due": due(),
+                }),
                 &["title"],
             ),
             tool(
                 EDIT_TASK_TOOL,
                 "Change a task's title, description or due day, only when the user asks. Leave out what stays the same; an empty due removes the due day.",
-                &format!(
-                    r#"{task},"title":{{"type":"string","description":"The new title"}},"description":{{"type":"string","description":"The new description"}},{DUE_SCHEMA}"#
-                ),
+                json!({ "task": task(), "title": new_title(), "description": new_description(), "due": due() }),
                 &["task"],
             ),
             tool(
                 MARK_TASK_DONE_TOOL,
                 "Mark a task done, or not done to reopen it, only when the user says so. It keeps its rank.",
-                &format!(r#"{task},"done":{{"type":"boolean","description":"false reopens the task"}}"#),
+                json!({ "task": task(), "done": { "type": "boolean", "description": "false reopens the task" } }),
                 &["task", "done"],
             ),
             tool(
                 DELETE_TASK_TOOL,
                 "Delete a task, only when the user asks for it to be deleted. It cannot be undone.",
-                task,
+                json!({ "task": task() }),
                 &["task"],
             ),
             tool(
                 EDIT_PROJECT_TOOL,
                 "Change a project's title or description, only when the user asks. Leave out what stays the same.",
-                &format!(
-                    r#"{project},"title":{{"type":"string","description":"The new title"}},"description":{{"type":"string","description":"The new description"}}"#
-                ),
+                json!({ "project": project(), "title": new_title(), "description": new_description() }),
                 &["project"],
             ),
             tool(
                 DELETE_PROJECT_TOOL,
                 "Delete a project, only when the user asks for it to be deleted. Its tasks stay, without a project. It cannot be undone.",
-                project,
+                json!({ "project": project() }),
                 &["project"],
             ),
         ]
@@ -187,15 +188,16 @@ impl TaskService {
                 let due = due_argument(&arguments);
                 self.edit_task_named(&argument("task"), text("title"), text("description"), due).await?
             }
-            MARK_TASK_DONE_TOOL => {
-                let done = arguments.get("done").and_then(Value::as_bool).unwrap_or(true);
-                self.mark_task_named(&argument("task"), done).await?
-            }
+            MARK_TASK_DONE_TOOL => match arguments.get("done").and_then(Value::as_bool) {
+                Some(done) => self.mark_task_named(&argument("task"), done).await?,
+                None => "Not changed: say done true or false.".into(),
+            },
             DELETE_TASK_TOOL => self.delete_task_named(&argument("task")).await?,
             EDIT_PROJECT_TOOL => {
                 self.edit_project_named(&argument("project"), text("title"), text("description")).await?
             }
-            _ => self.delete_project_named(&argument("project")).await?,
+            DELETE_PROJECT_TOOL => self.delete_project_named(&argument("project")).await?,
+            _ => "Not changed: there is no such task tool.".into(),
         };
         Ok(ToolExchange::told(call, result))
     }

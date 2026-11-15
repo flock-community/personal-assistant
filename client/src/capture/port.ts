@@ -439,7 +439,8 @@ export interface Transport {
   moveTask(taskId: string, position: number): Promise<Task[]>;
   /** Puts the Task in the Project, or in none, keeping its place in the global rank. Resolves to the Task. */
   assignTask(taskId: string, projectId: string | undefined): Promise<Task>;
-  /** Rewrites the title and description. Rejects with invalid-fields for a blank title. */
+  /** Replaces the title, description and due day: `due` undefined clears it. Rejects with invalid-fields for a blank
+   * title. */
   editTask(taskId: string, title: string, description: string, due?: string): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
   /** Marks the Task done or not done, keeping its place in the global rank. Resolves to the Task. */

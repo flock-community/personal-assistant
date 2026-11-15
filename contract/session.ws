@@ -874,13 +874,14 @@ type Task {
   due: String?
 }
 
-/* title must not be blank; both are trimmed. due is a day as YYYY-MM-DD, no time, or null for none; anything else is
-   400 with code invalid-fields and description due. */
+/* title must not be blank; both are trimmed. An edit of a Task takes TaskChange. */
 type ProjectDraft {
   title: String,
   description: String
 }
 
+/* due is a day as YYYY-MM-DD, no time, or null for none; anything else is 400 with code invalid-fields and
+   description due. */
 type TaskDraft {
   title: String,
   description: String,
@@ -888,6 +889,7 @@ type TaskDraft {
   due: String?
 }
 
+/* Replaces all three: a due left out or null clears the due day. */
 type TaskChange {
   title: String,
   description: String,

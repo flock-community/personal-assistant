@@ -364,6 +364,15 @@ async fn the_model_completes_and_reopens_a_task_and_deletes_one() {
         "Reopened the task Rent."
     );
     assert!(!app.tasks.all_tasks().await.unwrap()[0].done);
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Rent","done":"false"}"#).await,
+        "Not changed: say done true or false."
+    );
+    assert!(!app.tasks.all_tasks().await.unwrap()[0].done);
+    assert_eq!(
+        answered(&app, "delete_everything", r#"{"project":"Rent"}"#).await,
+        "Not changed: there is no such task tool."
+    );
     assert_eq!(answered(&app, "delete_task", r#"{"task":"gas"}"#).await, "Deleted the task Gas.");
     assert_eq!(titles(&app.tasks.all_tasks().await.unwrap(), |t| &t.title), ["Rent"]);
 }
