@@ -117,16 +117,30 @@ impl Default for MailAssistConfig {
 pub struct RoundSourcesConfig {
     pub vault: bool,
     pub tasks: bool,
+    pub calendar: bool,
+    pub mail: bool,
+}
+
+impl From<RoundSources> for RoundSourcesConfig {
+    fn from(s: RoundSources) -> Self {
+        Self { vault: s.vault, tasks: s.tasks, calendar: s.calendar, mail: s.mail }
+    }
+}
+
+impl From<&RoundSourcesConfig> for RoundSources {
+    fn from(s: &RoundSourcesConfig) -> Self {
+        Self { vault: s.vault, tasks: s.tasks, calendar: s.calendar, mail: s.mail }
+    }
 }
 
 impl Default for RoundSourcesConfig {
     fn default() -> Self {
-        let sources = Settings::default().rounds.sources;
-        Self { vault: sources.vault, tasks: sources.tasks }
+        Settings::default().rounds.sources.into()
     }
 }
 
-/// Rounds (ADR 0040): a background pass over what changed in the Vault, which may leave Suggestions. Off by default.
+/// Rounds (ADR 0040): a background pass, while the user is idle, that keeps the Latest developments up to date. Off
+/// by default, and so is its mail source.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct RoundsConfig {
@@ -136,8 +150,6 @@ pub struct RoundsConfig {
     pub quiet_start: u32,
     pub quiet_end: u32,
     pub lookback_hours: u32,
-    pub max_suggestions: u32,
-    pub max_open: u32,
     pub max_round_seconds: u32,
     pub sources: RoundSourcesConfig,
 }
@@ -151,10 +163,8 @@ impl From<RoundSettings> for RoundsConfig {
             quiet_start: r.quiet_start,
             quiet_end: r.quiet_end,
             lookback_hours: r.lookback_hours,
-            max_suggestions: r.max_suggestions,
-            max_open: r.max_open,
             max_round_seconds: r.max_round_seconds,
-            sources: RoundSourcesConfig { vault: r.sources.vault, tasks: r.sources.tasks },
+            sources: r.sources.into(),
         }
     }
 }
@@ -168,10 +178,8 @@ impl From<&RoundsConfig> for RoundSettings {
             quiet_start: r.quiet_start,
             quiet_end: r.quiet_end,
             lookback_hours: r.lookback_hours,
-            max_suggestions: r.max_suggestions,
-            max_open: r.max_open,
             max_round_seconds: r.max_round_seconds,
-            sources: RoundSources { vault: r.sources.vault, tasks: r.sources.tasks },
+            sources: (&r.sources).into(),
         }
     }
 }

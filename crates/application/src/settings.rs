@@ -50,15 +50,18 @@ pub struct MailAssistSettings {
     pub prefetch_max_mails: u32,
 }
 
-/// The sources a Round reads (ADR 0040).
+/// The sources a Round reads (ADR 0040). The mail source is off until the user switches it on: it sends a fixed
+/// inbox query to the mail provider in the background.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoundSources {
     pub vault: bool,
     pub tasks: bool,
+    pub calendar: bool,
+    pub mail: bool,
 }
 
-/// When a Round runs and how much it may leave (ADR 0040). Rounds are off until the user switches them on. The quiet
-/// hours run from `quiet_start` up to `quiet_end`, in the place's zone, and may cross midnight.
+/// When a Round runs (ADR 0040). Rounds are off until the user switches them on. The quiet hours run from
+/// `quiet_start` up to `quiet_end`, in the place's zone, and may cross midnight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoundSettings {
     pub enabled: bool,
@@ -67,8 +70,6 @@ pub struct RoundSettings {
     pub quiet_start: u32,
     pub quiet_end: u32,
     pub lookback_hours: u32,
-    pub max_suggestions: u32,
-    pub max_open: u32,
     pub max_round_seconds: u32,
     pub sources: RoundSources,
 }
@@ -133,10 +134,8 @@ impl Default for Settings {
                 quiet_start: 22,
                 quiet_end: 8,
                 lookback_hours: 24,
-                max_suggestions: 2,
-                max_open: 7,
                 max_round_seconds: 120,
-                sources: RoundSources { vault: true, tasks: true },
+                sources: RoundSources { vault: true, tasks: true, calendar: true, mail: false },
             },
             assistant_name: pa_domain::context::DEFAULT_ASSISTANT_NAME.into(),
             vault: None,

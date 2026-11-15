@@ -6,7 +6,7 @@ use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
 use pa_domain::context::{
     Budget, Context, ContextAssembler, MatchingThreads, SessionState, TokenCounter, Turn,
-    contains_connector_content, focus_line, system_framing, time_line, todays_focus,
+    contains_connector_content, developments_lines, focus_line, system_framing, time_line, todays_focus,
     with_connector_exchanges,
 };
 use pa_domain::extraction::{ChunkPosition, ExtractionInput, ExtractionPlan, extraction_prompt};
@@ -15,6 +15,7 @@ use pa_domain::model::{
     Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
 };
 use pa_domain::recall::{fuse, recall_queries};
+use pa_domain::round::RoundBrief;
 use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
 use tokio::sync::{mpsc, oneshot};
 
@@ -234,6 +235,18 @@ impl Core {
         budget
     }
 
+    /// The Latest developments a Round wrote (ADR 0040), while they are current, outside Onboarding.
+    fn developments(
+        &self,
+        session: &Session,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<RoundBrief>, StoreError> {
+        if session.is_onboarding() {
+            return Ok(None);
+        }
+        Ok(self.ports.briefs.latest_brief()?.filter(|brief| brief.is_current(now, &self.settings().place)))
+    }
+
     fn todays_focus(&self, now: chrono::DateTime<chrono::Utc>) -> Result<Option<String>, StoreError> {
         let zone = self.settings().place.zone;
         let today = now.with_timezone(&zone).date_naive();
@@ -350,6 +363,7 @@ impl Core {
         let now = ports.clock.now();
         let calendar = self.calendar_block(now).await;
         let vault = self.vault_block();
+        let developments = self.developments(&session, now)?;
         let context = self.assemble(
             &session,
             &history,
@@ -361,6 +375,7 @@ impl Core {
             now,
             calendar.as_deref(),
             vault.as_deref(),
+            developments.as_ref().map(|brief| brief.text.as_str()),
         )?;
         tracing::debug!(
             session = %session_id,
@@ -380,7 +395,9 @@ impl Core {
             let stats = meter.lock().expect("meter lock").on_piece();
             streams.delta(session_id, &answers, piece, stats);
         };
-        let tainted = contains_connector_content(&context);
+        // Latest developments written from mail carry Connector content into the Context (ADR 0040).
+        let tainted = contains_connector_content(&context)
+            || developments.as_ref().is_some_and(|brief| brief.from_mail);
         // Until the reply is stored, a failure voids what was streamed of it.
         let ended = async {
             // A restart that finds the turn under way continues after the calls it made, and sends none again.
@@ -471,6 +488,10 @@ impl Core {
             tokens_per_second = format!("{:.1}", stats.tokens_per_second),
             "model replied"
         );
+        let context = match &developments {
+            Some(brief) => without_developments(&context, &brief.text),
+            None => context,
+        };
         self.extract(&session, &reply, &context, &verbatim_turns, &known.shown, &recalled, batch, 0).await
     }
 
@@ -608,6 +629,7 @@ impl Core {
             reply.authored_at,
             None,
             None,
+            None,
         )?;
         self.extract(
             &as_of_reply,
@@ -656,6 +678,7 @@ impl Core {
         now: chrono::DateTime<chrono::Utc>,
         calendar: Option<&str>,
         vault: Option<&str>,
+        developments: Option<&str>,
     ) -> Result<Context, Failure> {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
         let framing = system_framing(
@@ -669,6 +692,9 @@ impl Core {
             && let Some(focus) = self.todays_focus(now)?
         {
             time = format!("{time}\n{}", focus_line(&focus));
+        }
+        if let Some(brief) = developments {
+            time = format!("{time}\n{}", developments_lines(brief));
         }
         let turn = Turn {
             framing: &framing,
@@ -1181,5 +1207,23 @@ impl ReplyMeter {
             window: self.window,
             tokens_per_second: rate,
         }
+    }
+}
+
+/// The Context without the Latest developments: Extraction writes no Facts from what a Round wrote (ADR 0040).
+fn without_developments(context: &Context, brief: &str) -> Context {
+    let framed = format!("\n{}", developments_lines(brief));
+    Context {
+        system: context.system.clone(),
+        messages: context
+            .messages
+            .iter()
+            .map(|message| match message {
+                Message::User(user) if user.text.contains(&framed) => {
+                    Message::User(UserMessage { text: user.text.replacen(&framed, "", 1), ..user.clone() })
+                }
+                other => other.clone(),
+            })
+            .collect(),
     }
 }

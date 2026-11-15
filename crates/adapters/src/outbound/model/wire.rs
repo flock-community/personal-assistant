@@ -4,7 +4,7 @@ use pa_application::port::outbound::ModelError;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::mail::VerdictReply;
-use pa_domain::round::{ProposedSuggestion, RoundReply, SuggestionKind};
+use pa_domain::round::BriefReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -167,25 +167,14 @@ pub(super) fn verdict_format() -> Value {
     })
 }
 
-/// The references and the reason come before the Suggestion they support: field order is generation order.
+/// One string: the Latest developments of a Round (ADR 0040). The domain cuts it to its cap.
 pub(super) fn round_format() -> Value {
-    let string = json!({ "type": "string" });
-    let kinds: Vec<&str> = SuggestionKind::ALL.iter().map(|k| k.name()).collect();
     json!({
         "type": "json_schema",
         "json_schema": {
-            "name": "round",
+            "name": "round_brief",
             "strict": true,
-            "schema": object(&[(
-                "suggestions",
-                array(object(&[
-                    ("refs", array(string.clone())),
-                    ("rationale", string.clone()),
-                    ("kind", json!({ "type": "string", "enum": kinds })),
-                    ("title", string.clone()),
-                    ("body", string),
-                ])),
-            )]),
+            "schema": object(&[("brief", json!({ "type": "string" }))]),
         },
     })
 }
@@ -513,38 +502,16 @@ pub(super) fn parse_verdict(content: &str) -> Result<VerdictReply, ModelError> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RoundDto {
-    suggestions: Vec<ProposedDto>,
+struct BriefDto {
+    brief: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProposedDto {
-    refs: Vec<String>,
-    rationale: String,
-    kind: String,
-    title: String,
-    body: String,
-}
-
-/// Every field is required and nothing may follow the object. The error text is fixed: the content is model output
-/// about the user's notes.
-pub(super) fn parse_round(content: &str) -> Result<RoundReply, ModelError> {
-    let dto: RoundDto = serde_json::from_str(content)
+/// The field is required and nothing may follow the object. The error text is fixed: the content is model output
+/// about the user's notes and mail.
+pub(super) fn parse_round(content: &str) -> Result<BriefReply, ModelError> {
+    let dto: BriefDto = serde_json::from_str(content)
         .map_err(|_| ModelError::Failed("the model's round reply does not parse".into()))?;
-    Ok(RoundReply {
-        suggestions: dto
-            .suggestions
-            .into_iter()
-            .map(|s| ProposedSuggestion {
-                refs: s.refs,
-                rationale: s.rationale,
-                kind: s.kind,
-                title: s.title,
-                body: s.body,
-            })
-            .collect(),
-    })
+    Ok(BriefReply { brief: dto.brief })
 }
 
 pub(super) fn parse_extraction(content: &str) -> Result<ExtractionReply, ModelError> {
@@ -605,11 +572,10 @@ mod tests {
     }
 
     #[test]
-    fn the_refs_and_the_reason_precede_the_suggestion_in_the_round_schema() {
+    fn the_round_schema_asks_for_one_brief() {
         let format = round_format();
-        let item = &format["json_schema"]["schema"]["properties"]["suggestions"]["items"];
-        assert_eq!(required(item), ["refs", "rationale", "kind", "title", "body"]);
-        assert_eq!(item["properties"]["kind"]["enum"].as_array().unwrap().len(), SuggestionKind::ALL.len());
+        assert_eq!(format["json_schema"]["name"], "round_brief");
+        assert_eq!(required(&format["json_schema"]["schema"]), ["brief"]);
     }
 
     #[test]

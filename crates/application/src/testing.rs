@@ -19,22 +19,23 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
-    MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId, Subject,
-    SuggestionId, TaskId, Thread, ThreadId, ThreadSummary,
+    MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId, Subject, TaskId,
+    Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
-use pa_domain::round::{Round, RoundPrompt, RoundReply, Suggestion, SuggestionStatus};
+use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
 use pa_domain::tasks::{Project, Task, moved};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError,
-    DisclosureStore, FactStore, HarnessStore, ListedSession, MailAssistStore, ModelError, ModelGateway,
-    ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, RelationRename,
-    RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository,
-    SessionStateStore, StoreError, StreamedReply, SuggestionStore, TaskStore, ThreadStore, ThreadSummaryStore,
-    Transactions, VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WrittenPage,
+    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
+    ConnectorError, DisclosureStore, FactStore, HarnessStore, ListedSession, MailAssistStore, ModelError,
+    ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction,
+    RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels,
+    SessionRepository, SessionStateStore, StoreError, StreamedReply, TaskStore, ThreadStore,
+    ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText,
+    WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -65,7 +66,7 @@ struct State {
     mail_assist_runs: HashMap<String, DateTime<Utc>>,
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
-    suggestions: Vec<Suggestion>,
+    briefs: Vec<RoundBrief>,
     pages: Vec<WrittenPage>,
     assistant_name: Option<String>,
     vault: Option<VaultChoice>,
@@ -1052,32 +1053,22 @@ impl RoundStore for InMemoryStore {
     }
 }
 
-impl SuggestionStore for InMemoryStore {
-    fn save(&self, suggestion: &Suggestion) -> Result<(), StoreError> {
-        self.with(|s| match s.suggestions.iter_mut().find(|row| row.id == suggestion.id) {
-            Some(row) => *row = suggestion.clone(),
-            None => s.suggestions.push(suggestion.clone()),
+impl BriefStore for InMemoryStore {
+    fn save_brief(&self, brief: &RoundBrief, keep: usize) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.briefs.push(brief.clone());
+            let over = s.briefs.len().saturating_sub(keep);
+            s.briefs.drain(..over);
         });
         Ok(())
     }
 
-    fn find(&self, id: SuggestionId) -> Result<Option<Suggestion>, StoreError> {
-        Ok(self.with(|s| s.suggestions.iter().find(|row| row.id == id).cloned()))
+    fn latest_brief(&self) -> Result<Option<RoundBrief>, StoreError> {
+        Ok(self.with(|s| s.briefs.last().cloned()))
     }
 
-    fn all(&self) -> Result<Vec<Suggestion>, StoreError> {
-        Ok(self.with(|s| s.suggestions.iter().rev().cloned().collect()))
-    }
-
-    fn unanswered(&self) -> Result<Vec<Suggestion>, StoreError> {
-        Ok(self.with(|s| {
-            s.suggestions
-                .iter()
-                .rev()
-                .filter(|row| matches!(row.status, SuggestionStatus::Open | SuggestionStatus::Snoozed))
-                .cloned()
-                .collect()
-        }))
+    fn briefs(&self) -> Result<Vec<RoundBrief>, StoreError> {
+        Ok(self.with(|s| s.briefs.iter().rev().cloned().collect()))
     }
 }
 
@@ -1566,7 +1557,7 @@ pub struct ScriptedModel {
     verdicts: Mutex<VecDeque<Result<VerdictReply, ModelError>>>,
     mail_summary_hold: Mutex<Option<PageHold>>,
     turn_hold: Mutex<Option<PageHold>>,
-    round_replies: Mutex<VecDeque<Result<RoundReply, ModelError>>>,
+    round_replies: Mutex<VecDeque<Result<BriefReply, ModelError>>>,
     round_hold: Mutex<Option<PageHold>>,
     /// Every prompt of a Round the model was given, in order.
     pub round_prompts: Mutex<Vec<RoundPrompt>>,
@@ -1629,8 +1620,8 @@ impl ScriptedModel {
         hold
     }
 
-    /// The next answer to a Round. Without one the model suggests nothing.
-    pub fn round_reply(&self, reply: Result<RoundReply, ModelError>) {
+    /// The next answer to a Round. Without one the model writes an empty brief.
+    pub fn round_reply(&self, reply: Result<BriefReply, ModelError>) {
         self.round_replies.lock().unwrap().push_back(reply);
     }
 
@@ -1783,14 +1774,14 @@ impl ModelGateway for ScriptedModel {
         })
     }
 
-    async fn suggest(&self, prompt: &RoundPrompt) -> Result<RoundReply, ModelError> {
+    async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
         self.round_prompts.lock().unwrap().push(prompt.clone());
         let hold = self.round_hold.lock().unwrap().take();
         if let Some(hold) = hold {
             hold.started.notify_one();
             hold.released.notified().await;
         }
-        self.round_replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(RoundReply::default()))
+        self.round_replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(BriefReply::default()))
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
@@ -2018,7 +2009,7 @@ impl Fakes {
             blocked: self.store.clone(),
             mail_assist: self.store.clone(),
             rounds: self.store.clone(),
-            suggestions: self.store.clone(),
+            briefs: self.store.clone(),
             assistant_name: self.store.clone(),
             harness: self.store.clone(),
             pages: self.store.clone(),

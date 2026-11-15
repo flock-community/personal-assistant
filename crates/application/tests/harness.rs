@@ -88,7 +88,7 @@ fn a_value_out_of_its_range_an_unknown_key_and_a_bad_zone_are_refused_by_key() {
         ("mail_assist.prefetch", "maybe"),
         ("rounds.interval_minutes", "14"),
         ("rounds.quiet_start", "24"),
-        ("rounds.max_suggestions", "6"),
+        ("rounds.sources.mail", "maybe"),
         ("rounds.max_round_seconds", "9"),
         ("rounds.enabled", "maybe"),
     ] {
@@ -122,17 +122,23 @@ fn the_mail_assist_settings_are_saved_as_overrides_and_reach_the_live_settings()
 fn the_round_settings_are_off_by_default_and_a_saved_value_reaches_the_live_settings() {
     let fakes = Fakes::new();
     let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
-    assert!(!services.harness.view().saved.settings.rounds.enabled);
+    let rounds = services.harness.view().saved.settings.rounds;
+    assert!(!rounds.enabled && !rounds.sources.mail);
 
     let view = saved(
         services
             .harness
-            .save(&values(&[("rounds.enabled", "true"), ("rounds.sources.tasks", "false")]))
+            .save(&values(&[
+                ("rounds.enabled", "true"),
+                ("rounds.sources.tasks", "false"),
+                ("rounds.sources.mail", "true"),
+            ]))
             .unwrap(),
     );
 
-    let rounds = view.saved.settings.rounds;
-    assert_eq!((rounds.enabled, rounds.sources.vault, rounds.sources.tasks), (true, true, false));
+    let sources = view.saved.settings.rounds.sources;
+    assert!(view.saved.settings.rounds.enabled);
+    assert_eq!((sources.vault, sources.tasks, sources.calendar, sources.mail), (true, false, true, true));
 }
 
 #[test]

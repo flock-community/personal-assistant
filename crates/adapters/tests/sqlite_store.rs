@@ -1092,12 +1092,9 @@ mod mail_assist {
 
 mod rounds {
     use chrono::Duration;
-    use pa_application::port::outbound::{RoundStore, SessionRepository, SuggestionStore};
-    use pa_domain::model::{RoundId, SuggestionId};
-    use pa_domain::round::{
-        KeptSuggestion, RefKind, Round, RoundOutcome, Suggestion, SuggestionKind, SuggestionRef,
-        SuggestionStatus,
-    };
+    use pa_application::port::outbound::{BriefStore, RoundStore, SessionRepository};
+    use pa_domain::model::RoundId;
+    use pa_domain::round::{Round, RoundBrief, RoundOutcome};
 
     use super::*;
 
@@ -1113,27 +1110,21 @@ mod rounds {
             outcome,
             notes: 2,
             tasks: 1,
-            suggestions: 0,
+            events: 3,
+            mails: 4,
             model: Some("m".into()),
         }
     }
 
-    fn suggestion(minute: i64, title: &str) -> Suggestion {
-        KeptSuggestion {
-            kind: SuggestionKind::NextStep,
-            title: title.into(),
-            body: "Ask whether Friday works.".into(),
-            rationale: "The offer is due.".into(),
-            refs: vec![
-                SuggestionRef { kind: RefKind::Note, path: "Projects/House.md".into(), text: None },
-                SuggestionRef {
-                    kind: RefKind::Task,
-                    path: "Projects/House.md".into(),
-                    text: Some("Call the notary 📅 2026-11-16".into()),
-                },
-            ],
+    fn brief(minute: i64, text: &str) -> RoundBrief {
+        RoundBrief {
+            round_id: RoundId::mint(),
+            written_at: at(minute),
+            text: text.into(),
+            fingerprint: format!("f{minute}"),
+            from_mail: minute % 2 == 0,
+            model: Some("m".into()),
         }
-        .into_suggestion(RoundId::mint(), at(minute))
     }
 
     #[test]
@@ -1142,14 +1133,14 @@ mod rounds {
         let store: &dyn RoundStore = &db.store;
         let first = round(1, RoundOutcome::Nothing);
         store.record(&first, 2).unwrap();
-        store.record(&round(2, RoundOutcome::Suggested), 2).unwrap();
+        store.record(&round(2, RoundOutcome::Briefed), 2).unwrap();
         let yielded = round(3, RoundOutcome::Yielded);
         store.record(&yielded, 2).unwrap();
 
         let latest = store.latest(10).unwrap();
         assert_eq!(latest.len(), 2);
         assert_eq!(latest[0], yielded);
-        assert_eq!(store.last_counted().unwrap().unwrap().outcome, RoundOutcome::Suggested);
+        assert_eq!(store.last_counted().unwrap().unwrap().outcome, RoundOutcome::Briefed);
         assert!(!latest.contains(&first));
     }
 
@@ -1166,32 +1157,21 @@ mod rounds {
     }
 
     #[test]
-    fn a_suggestion_round_trips_with_its_refs_and_an_answer_replaces_its_status() {
+    fn the_newest_brief_is_the_latest_and_only_the_newest_are_kept() {
         let db = db();
-        let store: &dyn SuggestionStore = &db.store;
-        let saved = suggestion(1, "Call the notary");
-        store.save(&saved).unwrap();
-        store.save(&suggestion(2, "Newer")).unwrap();
-        assert_eq!(store.find(saved.id).unwrap(), Some(saved.clone()));
-        assert_eq!(store.find(SuggestionId::mint()).unwrap(), None);
+        let store: &dyn BriefStore = &db.store;
+        assert_eq!(store.latest_brief().unwrap(), None);
+        let first = brief(1, "First.");
+        store.save_brief(&first, 2).unwrap();
+        let second = brief(2, "Second.");
+        store.save_brief(&second, 2).unwrap();
+        let third = brief(3, "Third.");
+        store.save_brief(&third, 2).unwrap();
 
-        let snoozed = Suggestion {
-            status: SuggestionStatus::Snoozed,
-            status_at: Some(at(3)),
-            snooze_until: Some(at(60)),
-            feedback: Some("Later".into()),
-            ..saved.clone()
-        };
-        store.save(&snoozed).unwrap();
-        let dismissed = Suggestion { status: SuggestionStatus::Dismissed, ..store.all().unwrap()[0].clone() };
-        store.save(&dismissed).unwrap();
-
-        assert_eq!(store.find(saved.id).unwrap(), Some(snoozed.clone()));
-        assert_eq!(
-            store.all().unwrap().iter().map(|s| s.title.as_str()).collect::<Vec<_>>(),
-            ["Newer", "Call the notary"]
-        );
-        assert_eq!(store.unanswered().unwrap(), [snoozed]);
+        assert_eq!(store.latest_brief().unwrap(), Some(third.clone()));
+        assert_eq!(store.briefs().unwrap(), [third, second]);
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(reopened.briefs().unwrap().len(), 2);
     }
 
     #[test]

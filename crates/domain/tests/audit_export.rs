@@ -8,9 +8,7 @@ use pa_domain::model::{
     AssistantMessage, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, RoundId, Session,
     SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
-use pa_domain::round::{
-    KeptSuggestion, RefKind, Suggestion, SuggestionKind, SuggestionRef, SuggestionStatus,
-};
+use pa_domain::round::RoundBrief;
 use regex::Regex;
 use uuid::Uuid;
 
@@ -136,7 +134,7 @@ fn render(records: &Records) -> Vec<AuditPage> {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
-        suggestions: &[],
+        briefs: &[],
     })
 }
 
@@ -293,7 +291,7 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
-        suggestions: &[],
+        briefs: &[],
     });
     assert!(
         page(&pages, "Thread House move 7a7a")
@@ -358,7 +356,7 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
-        suggestions: &[],
+        briefs: &[],
     });
 
     assert_eq!(
@@ -411,7 +409,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         exchanges: &exchanges,
         relations: &HashMap::new(),
         mail_assist: &[],
-        suggestions: &[],
+        briefs: &[],
     });
 
     let first = page(&pages, "Session 2026-09-16 aaaa");
@@ -447,7 +445,7 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         relations: &[(al.id, al.clone()), (alice.id, alice.clone())].into_iter().collect(),
 
         mail_assist: &[],
-        suggestions: &[],
+        briefs: &[],
     });
 
     for title in ["Relation Al a1a1", "Relation Alice a11c"] {
@@ -482,7 +480,7 @@ fn render_mail_assist(rows: &[MailAssistEntry]) -> Vec<AuditPage> {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: rows,
-        suggestions: &[],
+        briefs: &[],
     })
 }
 
@@ -513,7 +511,7 @@ fn without_mail_assist_rows_there_is_no_mail_assist_page() {
     assert!(!page(&pages, "Index").contains("Mail assist"));
 }
 
-fn render_suggestions(suggestions: &[Suggestion]) -> Vec<AuditPage> {
+fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
     audit_export(&AuditRecords {
         sessions: &[],
         facts: &[],
@@ -524,36 +522,29 @@ fn render_suggestions(suggestions: &[Suggestion]) -> Vec<AuditPage> {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
-        suggestions,
+        briefs,
     })
 }
 
 #[test]
-fn the_suggestions_page_lists_every_suggestion_with_its_status_refs_and_feedback() {
-    let mut dismissed = KeptSuggestion {
-        kind: SuggestionKind::NextStep,
-        title: "Call the notary".into(),
-        body: "Ask about Friday.".into(),
-        rationale: "The offer is due.".into(),
-        refs: vec![
-            SuggestionRef { kind: RefKind::Note, path: "House.md".into(), text: None },
-            SuggestionRef { kind: RefKind::Task, path: "House.md".into(), text: Some("Call".into()) },
-        ],
-    }
-    .into_suggestion(RoundId::mint(), at(16, 1));
-    dismissed.status = SuggestionStatus::Dismissed;
-    dismissed.status_at = Some(at(16, 5));
-    dismissed.feedback = Some("Done already".into());
+fn the_latest_developments_page_lists_every_kept_brief_oldest_first() {
+    let brief = |minute: u32, text: &str, from_mail: bool| RoundBrief {
+        round_id: RoundId::mint(),
+        written_at: at(16, minute),
+        text: text.into(),
+        fingerprint: "f".into(),
+        from_mail,
+        model: Some("test-model".into()),
+    };
 
-    let pages = render_suggestions(&[dismissed]);
+    let pages = render_briefs(&[brief(5, "The viewing moved.", true), brief(1, "Offer due Friday.", false)]);
 
     assert_eq!(
-        page(&pages, "Suggestions"),
-        "# Suggestions\n\n\
-         next_step · dismissed · created 2026-09-16 08:01 · answered 2026-09-16 08:05\n\n\
-         **Call the notary**\n\n> Ask about Friday.\n\nWhy: The offer is due.\n\
-         - note House.md\n- task House.md · Call\n\nFeedback:\n\n> Done already\n"
+        page(&pages, "Latest developments"),
+        "# Latest developments\n\n\
+         Written 2026-09-16 08:01 · test-model\n\n> Offer due Friday.\n\n\
+         Written 2026-09-16 08:05 · test-model · read mail\n\n> The viewing moved.\n"
     );
-    assert!(page(&pages, "Index").contains("## Suggestions (1)\n\n- [[Suggestions]]"));
-    assert!(render_suggestions(&[]).iter().all(|p| p.title != "Suggestions"));
+    assert!(page(&pages, "Index").contains("## Latest developments (2)\n\n- [[Latest developments]]"));
+    assert!(render_briefs(&[]).iter().all(|p| p.title != "Latest developments"));
 }

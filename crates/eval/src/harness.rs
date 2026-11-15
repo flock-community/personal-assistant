@@ -21,7 +21,7 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, SessionId, UserMessage};
 use pa_domain::notebook::PagePrompt;
-use pa_domain::round::{RoundPrompt, RoundReply};
+use pa_domain::round::{BriefReply, RoundPrompt};
 
 /// A run of the backend with the context parts it starts with. Comparing variants shows what a part contributes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -177,8 +177,8 @@ impl ModelGateway for RecordingModel {
         self.inner.check_mail(prompt).await
     }
 
-    async fn suggest(&self, prompt: &RoundPrompt) -> Result<RoundReply, ModelError> {
-        self.inner.suggest(prompt).await
+    async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
+        self.inner.summarize_round(prompt).await
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
@@ -292,7 +292,7 @@ impl Backend {
             blocked: Arc::new(store.clone()),
             mail_assist: Arc::new(store.clone()),
             rounds: Arc::new(store.clone()),
-            suggestions: Arc::new(store.clone()),
+            briefs: Arc::new(store.clone()),
             assistant_name: Arc::new(store.clone()),
             harness: Arc::new(store.clone()),
             pages: Arc::new(store.clone()),

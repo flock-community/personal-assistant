@@ -117,12 +117,13 @@ prefetch = false
 prefetch_every_hours = 1
 prefetch_max_mails = 25
 
-# Rounds (ADR 0040): while you are idle, the assistant reads the Vault notes you changed and the open `- [ ]` Tasks in
-# them, compares them with today's focus, and may leave Suggestions in the client. A Round never acts and offers the
-# model no tools. It waits interval_minutes between Rounds and idle_minutes after your last Message, skips the quiet
-# hours from quiet_start up to quiet_end (in place.zone; they may cross midnight), and stops when you start a turn or
-# after max_round_seconds. The first Round reads back lookback_hours. It leaves at most max_suggestions Suggestions and
-# starts none while max_open are open. Off until you switch it on.
+# Rounds (ADR 0040): while you are idle, the assistant reads the Vault notes you changed in the last lookback_hours,
+# the open `- [ ]` Tasks in them, the calendar events of the next 24 hours and, with sources.mail, the newest inbox
+# mails, and writes itself a short brief of the latest developments. The next turn reads that brief next to today's
+# focus while it is from today. A Round never acts and offers the model no tools. It waits interval_minutes between
+# Rounds and idle_minutes after your last Message, skips the quiet hours from quiet_start up to quiet_end (in
+# place.zone; they may cross midnight), and stops when you start a turn or after max_round_seconds. Off until you switch
+# it on. The mail source sends a fixed inbox query to Gmail in the background, so it is off until you switch it on too.
 [rounds]
 enabled = false
 interval_minutes = 60
@@ -130,10 +131,8 @@ idle_minutes = 5
 quiet_start = 22
 quiet_end = 8
 lookback_hours = 24
-max_suggestions = 2
-max_open = 7
 max_round_seconds = 120
-sources = { vault = true, tasks = true }
+sources = { vault = true, tasks = true, calendar = true, mail = false }
 
 # The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
 # credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the

@@ -11,9 +11,7 @@ use pa_application::port::inbound::{
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
-use pa_domain::model::{
-    ApprovalId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SuggestionId, TaskId,
-};
+use pa_domain::model::{ApprovalId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, TaskId};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -28,8 +26,7 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 use super::Inbound;
 use dto::{
     ApprovalAnswerDto, AssignmentDto, DraftDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto,
-    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, SuggestionAnswerDto, TaskDraftDto,
-    VaultChoiceDto,
+    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskDraftDto, VaultChoiceDto,
 };
 
 mod params {
@@ -78,8 +75,6 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(get_vault)
         .route(choose_vault)
         .route(forget_vault)
-        .route(list_suggestions)
-        .route(answer_suggestion)
         .route(get_rounds)
         .route(run_round)
         .route(answer_approval)
@@ -664,35 +659,7 @@ async fn forget_vault(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::vault(&inbound(cx).vault.forget().await?)))
 }
 
-#[derive(serde::Deserialize, Default)]
-struct SuggestionQuery {
-    #[serde(default)]
-    status: Option<String>,
-}
-
-/// The open Suggestions of Rounds, newest first (ADR 0040); every Suggestion with `status=all`.
-#[route(GET "/suggestions")]
-async fn list_suggestions(cx: &Cx) -> Result<JsonResponse> {
-    let query = topcoat::router::parse_query_params::<SuggestionQuery>(cx).unwrap_or_default();
-    let all = query.status.as_deref() == Some("all");
-    let suggestions = inbound(cx).rounds.suggestions(all).await?;
-    Ok(ok(Value::Array(suggestions.iter().map(dto::suggestion).collect())))
-}
-
-#[route(POST "/suggestions/{id}/answer")]
-async fn answer_suggestion(cx: &Cx, JsonBody(body): JsonBody<SuggestionAnswerDto>) -> Result<JsonResponse> {
-    let not_found = || problem(StatusCode::NOT_FOUND, "suggestion-not-found", None);
-    let Some(id) = uuid_param(cx).map(SuggestionId) else { return Ok(not_found()) };
-    let Some(answer) = body.into_answer() else {
-        return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("answer".into())));
-    };
-    Ok(match inbound(cx).rounds.answer(id, answer).await? {
-        Some(answered) => ok(dto::suggestion(&answered)),
-        None => not_found(),
-    })
-}
-
-/// Where Rounds stand (ADR 0040).
+/// Where Rounds stand, with the newest Latest developments (ADR 0040).
 #[route(GET "/rounds")]
 async fn get_rounds(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::round_status(&inbound(cx).rounds.status().await?)))

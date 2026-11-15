@@ -6,7 +6,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
     HarnessView, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, RoundRun, RoundStatus,
-    SendMessages, SessionListItem, SessionView, SuggestionAnswer, Upcoming, VaultSource, VaultView,
+    SendMessages, SessionListItem, SessionView, Upcoming, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
@@ -14,8 +14,8 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
     ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, Relation, SessionId, UserMessage,
 };
+use pa_domain::round::{Round, RoundBrief};
 use pa_domain::tasks::{Project, Task};
-use pa_domain::round::{Round, Suggestion};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -506,48 +506,8 @@ pub(super) fn vault(view: &VaultView) -> Value {
     })
 }
 
-/// The user's answer to a Suggestion (ADR 0040). `answer` is ACCEPT, DISMISS or SNOOZE; `snooze_hours` counts for
-/// SNOOZE only.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct SuggestionAnswerDto {
-    pub answer: String,
-    #[serde(default)]
-    pub feedback: Option<String>,
-    #[serde(default)]
-    pub snooze_hours: Option<u32>,
-}
-
-impl SuggestionAnswerDto {
-    pub fn into_answer(self) -> Option<SuggestionAnswer> {
-        let feedback = self.feedback;
-        Some(match self.answer.as_str() {
-            "ACCEPT" => SuggestionAnswer::Accept { feedback },
-            "DISMISS" => SuggestionAnswer::Dismiss { feedback },
-            "SNOOZE" => SuggestionAnswer::Snooze { hours: self.snooze_hours.unwrap_or(24), feedback },
-            _ => return None,
-        })
-    }
-}
-
 fn upper(name: &str) -> String {
     name.to_uppercase()
-}
-
-pub(super) fn suggestion(s: &Suggestion) -> Value {
-    json!({
-        "id": s.id.to_string(),
-        "createdAt": instant(s.created_at),
-        "kind": upper(s.kind.name()),
-        "title": s.title,
-        "body": s.body,
-        "rationale": s.rationale,
-        "refs": s.refs.iter().map(|r| json!({ "kind": upper(r.kind.name()), "path": r.path, "text": r.text })).collect::<Vec<_>>(),
-        "status": upper(s.status.name()),
-        "statusAt": s.status_at.map(instant),
-        "feedback": s.feedback,
-        "snoozeUntil": s.snooze_until.map(instant),
-    })
 }
 
 pub(super) fn round(r: &Round) -> Value {
@@ -558,8 +518,18 @@ pub(super) fn round(r: &Round) -> Value {
         "outcome": upper(r.outcome.name()),
         "notes": r.notes,
         "tasks": r.tasks,
-        "suggestions": r.suggestions,
+        "events": r.events,
+        "mails": r.mails,
         "model": r.model,
+    })
+}
+
+fn brief(b: &RoundBrief, current: bool) -> Value {
+    json!({
+        "writtenAt": instant(b.written_at),
+        "text": b.text,
+        "fromMail": b.from_mail,
+        "current": current,
     })
 }
 
@@ -569,7 +539,7 @@ pub(super) fn round_status(status: &RoundStatus) -> Value {
         "last": status.last.as_ref().map(round),
         "nextDueAt": status.next_due_at.map(instant),
         "quiet": status.quiet,
-        "openCount": status.open,
+        "brief": status.brief.as_ref().map(|b| brief(b, status.brief_current)),
     })
 }
 

@@ -47,9 +47,9 @@ use pa_domain::context::TokenCounter;
 
 use crate::harness::Harness;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore,
-    FactStore, HarnessStore, MailAssistStore, ModelGateway, NotebookFolder, PageSources, RelationStore,
-    ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SuggestionStore, TaskStore, ThreadStore,
+    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
+    DisclosureStore, FactStore, HarnessStore, MailAssistStore, ModelGateway, NotebookFolder, PageSources,
+    RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore, TaskStore, ThreadStore,
     ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
@@ -70,7 +70,7 @@ pub struct Ports {
     pub blocked: Arc<dyn BlockedCallLog>,
     pub mail_assist: Arc<dyn MailAssistStore>,
     pub rounds: Arc<dyn RoundStore>,
-    pub suggestions: Arc<dyn SuggestionStore>,
+    pub briefs: Arc<dyn BriefStore>,
     pub assistant_name: Arc<dyn AssistantNameStore>,
     pub harness: Arc<dyn HarnessStore>,
     pub pages: Arc<dyn PageSources>,
@@ -185,6 +185,7 @@ impl Services {
             &ports,
             vault.clone(),
             Arc::new(VaultTasks::new(vault.clone())),
+            mail.clone(),
             replies.clone(),
             settings.clone(),
             memory.clone(),

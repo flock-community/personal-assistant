@@ -15,12 +15,12 @@ use crate::model::{
     ConnectorExchange, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, Session,
     SessionId, Subject, Thread, ThreadId, ThreadSummary,
 };
-use crate::round::Suggestion;
+use crate::round::RoundBrief;
 
 const NO_THREAD: &str = "No thread";
 const DISCLOSURES: &str = "Disclosures";
 const MAIL_ASSIST: &str = "Mail assist";
-const SUGGESTIONS: &str = "Suggestions";
+const DEVELOPMENTS: &str = "Latest developments";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,8 +43,8 @@ pub struct AuditRecords<'a> {
     pub relations: &'a HashMap<RelationId, Relation>,
     /// What the assistant stored about the user's mail (ADR 0038).
     pub mail_assist: &'a [MailAssistEntry],
-    /// What Rounds suggested, in every status (ADR 0040).
-    pub suggestions: &'a [Suggestion],
+    /// The Latest developments that Rounds wrote and that are still kept (ADR 0040).
+    pub briefs: &'a [RoundBrief],
 }
 
 pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
@@ -55,7 +55,7 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.subjects.iter().map(|subject| pages.subject_page(*subject)));
     result.extend(pages.disclosures_page());
     result.extend(pages.mail_assist_page());
-    result.extend(pages.suggestions_page());
+    result.extend(pages.developments_page());
     result
 }
 
@@ -71,7 +71,7 @@ struct Pages<'a> {
     exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     relations: &'a HashMap<RelationId, Relation>,
     mail_assist: Vec<&'a MailAssistEntry>,
-    suggestions: Vec<&'a Suggestion>,
+    briefs: Vec<&'a RoundBrief>,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -106,8 +106,8 @@ impl<'a> Pages<'a> {
         mail_assist.sort_by(|a, b| {
             (a.updated_at, &a.mail_id, a.kind.name()).cmp(&(b.updated_at, &b.mail_id, b.kind.name()))
         });
-        let mut suggestions: Vec<&Suggestion> = records.suggestions.iter().collect();
-        suggestions.sort_by_key(|s| (s.created_at, s.id));
+        let mut briefs: Vec<&RoundBrief> = records.briefs.iter().collect();
+        briefs.sort_by_key(|b| (b.written_at, b.round_id));
         Self {
             sessions,
             facts,
@@ -120,7 +120,7 @@ impl<'a> Pages<'a> {
             exchanges: records.exchanges,
             relations: records.relations,
             mail_assist,
-            suggestions,
+            briefs,
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -171,9 +171,8 @@ impl<'a> Pages<'a> {
             let _ =
                 write!(body, "\n## {MAIL_ASSIST} ({})\n\n- {}\n", self.mail_assist.len(), link(MAIL_ASSIST));
         }
-        if !self.suggestions.is_empty() {
-            let _ =
-                write!(body, "\n## {SUGGESTIONS} ({})\n\n- {}\n", self.suggestions.len(), link(SUGGESTIONS));
+        if !self.briefs.is_empty() {
+            let _ = write!(body, "\n## {DEVELOPMENTS} ({})\n\n- {}\n", self.briefs.len(), link(DEVELOPMENTS));
         }
         page("Index".into(), "Index.md".into(), body)
     }
@@ -338,42 +337,25 @@ impl<'a> Pages<'a> {
         Some(page(MAIL_ASSIST.into(), format!("{MAIL_ASSIST}.md"), blocks.join("\n")))
     }
 
-    fn suggestions_page(&self) -> Option<AuditPage> {
-        if self.suggestions.is_empty() {
+    fn developments_page(&self) -> Option<AuditPage> {
+        if self.briefs.is_empty() {
             return None;
         }
         let blocks: Vec<String> = self
-            .suggestions
+            .briefs
             .iter()
-            .map(|s| {
-                let mut head =
-                    format!("{} · {} · created {}", s.kind.name(), s.status.name(), minute(s.created_at));
-                if let Some(at) = s.status_at {
-                    let _ = write!(head, " · answered {}", minute(at));
+            .map(|b| {
+                let mut head = format!("Written {}", minute(b.written_at));
+                if let Some(model) = &b.model {
+                    let _ = write!(head, " · {model}");
                 }
-                if let Some(until) = s.snooze_until {
-                    let _ = write!(head, " · snoozed until {}", minute(until));
+                if b.from_mail {
+                    head.push_str(" · read mail");
                 }
-                let refs: Vec<String> = s
-                    .refs
-                    .iter()
-                    .map(|r| match &r.text {
-                        Some(text) => format!("{} {} · {text}", r.kind.name(), r.path),
-                        None => format!("{} {}", r.kind.name(), r.path),
-                    })
-                    .collect();
-                let mut block =
-                    format!("{head}\n\n**{}**\n\n{}\n\nWhy: {}\n", s.title, quote(&s.body), s.rationale);
-                for reference in refs {
-                    let _ = writeln!(block, "- {reference}");
-                }
-                if let Some(feedback) = &s.feedback {
-                    let _ = write!(block, "\nFeedback:\n\n{}\n", quote(feedback));
-                }
-                block
+                format!("{head}\n\n{}\n", quote(&b.text))
             })
             .collect();
-        Some(page(SUGGESTIONS.into(), format!("{SUGGESTIONS}.md"), blocks.join("\n")))
+        Some(page(DEVELOPMENTS.into(), format!("{DEVELOPMENTS}.md"), blocks.join("\n")))
     }
 
     fn disclosure_line(&self, disclosure: &Disclosure) -> String {

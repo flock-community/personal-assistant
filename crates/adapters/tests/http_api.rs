@@ -8,7 +8,7 @@ use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::{Fakes, ScriptedTranscriber};
 use pa_domain::model::{MessageId, SessionId};
-use pa_domain::round::{ProposedSuggestion, RoundReply};
+use pa_domain::round::BriefReply;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use topcoat::router::{Body, Router};
@@ -1113,92 +1113,54 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
 }
 
 #[tokio::test]
-async fn a_round_run_from_the_client_leaves_suggestions_that_the_user_lists_and_answers() {
+async fn a_round_run_from_the_client_writes_the_latest_developments_that_the_status_shows() {
     let fakes = Fakes::new();
     fakes.vault.folder("/home/me/vault");
     fakes.vault.put("Projects/House.md", "Offer due Friday\n- [ ] Call the notary", "2026-09-24T09:00:00Z");
-    fakes.model.round_reply(Ok(RoundReply {
-        suggestions: vec![ProposedSuggestion {
-            refs: vec!["V1".into(), "T1".into()],
-            rationale: "The offer is due Friday.".into(),
-            kind: "next_step".into(),
-            title: "Call the notary".into(),
-            body: "Ask whether Friday works.".into(),
-        }],
+    fakes.model.round_reply(Ok(BriefReply {
+        brief: "The offer is due Friday; the notary waits for a call.".into(),
     }));
     let api = api_on(fakes);
     api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault" }))).await;
     let (_, before) = api.call("GET", "/rounds", None).await;
     assert_eq!(
         before,
-        json!({ "enabled": false, "last": null, "nextDueAt": null, "quiet": false, "openCount": 0 })
+        json!({ "enabled": false, "last": null, "nextDueAt": null, "quiet": false, "brief": null })
     );
 
     let (status, run) = api.call("POST", "/rounds/run", None).await;
 
     assert_eq!(status, 200);
-    assert_eq!((run["ran"].as_bool(), run["round"]["outcome"].as_str()), (Some(true), Some("SUGGESTED")));
-    assert_eq!((run["round"]["notes"].as_u64(), run["round"]["tasks"].as_u64()), (Some(1), Some(1)));
-    let (status, open) = api.call("GET", "/suggestions", None).await;
+    assert_eq!((run["ran"].as_bool(), run["round"]["outcome"].as_str()), (Some(true), Some("BRIEFED")));
+    assert_eq!(
+        (run["round"]["notes"].as_u64(), run["round"]["tasks"].as_u64(), run["round"]["mails"].as_u64()),
+        (Some(1), Some(1), Some(0))
+    );
+    let (status, after) = api.call("GET", "/rounds", None).await;
     assert_eq!(status, 200);
-    let suggestion = &open[0];
+    assert_eq!(after["last"]["outcome"], "BRIEFED");
+    assert_eq!(after["brief"]["text"], "The offer is due Friday; the notary waits for a call.");
     assert_eq!(
-        (suggestion["kind"].as_str(), suggestion["status"].as_str(), suggestion["title"].as_str()),
-        (Some("NEXT_STEP"), Some("OPEN"), Some("Call the notary"))
+        (after["brief"]["fromMail"].as_bool(), after["brief"]["current"].as_bool()),
+        (Some(false), Some(true))
     );
-    assert_eq!(
-        suggestion["refs"],
-        json!([
-            { "kind": "NOTE", "path": "Projects/House.md", "text": null },
-            { "kind": "TASK", "path": "Projects/House.md", "text": "Call the notary" },
-        ])
-    );
-    assert_eq!(api.call("GET", "/rounds", None).await.1["openCount"], 1);
-    let id = suggestion["id"].as_str().unwrap();
-
-    let (status, problem) =
-        api.call("POST", &format!("/suggestions/{id}/answer"), Some(json!({ "answer": "LATER" }))).await;
-    assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
-    let (status, _) = api
-        .call(
-            "POST",
-            &format!("/suggestions/{}/answer", MessageId::mint()),
-            Some(json!({ "answer": "ACCEPT" })),
-        )
-        .await;
-    assert_eq!(status, 404);
-    let (status, answered) = api
-        .call(
-            "POST",
-            &format!("/suggestions/{id}/answer"),
-            Some(json!({ "answer": "DISMISS", "feedback": "Done already" })),
-        )
-        .await;
-
-    assert_eq!(status, 200);
-    assert_eq!(
-        (answered["status"].as_str(), answered["feedback"].as_str()),
-        (Some("DISMISSED"), Some("Done already"))
-    );
-    assert_eq!(api.call("GET", "/suggestions", None).await.1, json!([]));
-    assert_eq!(api.call("GET", "/suggestions?status=all", None).await.1.as_array().unwrap().len(), 1);
+    assert!(after["brief"]["writtenAt"].is_string());
     let (_, again) = api.call("POST", "/rounds/run", None).await;
     assert_eq!(again["round"]["outcome"], "UNCHANGED");
+    assert_eq!(api.call("GET", "/suggestions", None).await.0, 404);
 }
 
 #[tokio::test]
-async fn a_page_from_another_origin_cannot_start_a_round_or_answer_a_suggestion() {
+async fn a_page_from_another_origin_cannot_start_a_round() {
     let api = trusting(&["http://localhost:[*]"]);
-    for path in ["/rounds/run", "/suggestions/00000000-0000-4000-8000-000000000000/answer"] {
-        let request = topcoat::router::request::Request::builder()
-            .method("POST")
-            .uri(path)
-            .header("origin", "https://evil.example")
-            .header("sec-fetch-site", "cross-site")
-            .header("content-type", "application/json")
-            .body(Body::from(json!({ "answer": "ACCEPT" }).to_string()))
-            .unwrap();
-        assert_eq!(api.router.handle(request).await.status().as_u16(), 403, "{path}");
-    }
+    let request = topcoat::router::request::Request::builder()
+        .method("POST")
+        .uri("/rounds/run")
+        .header("origin", "https://evil.example")
+        .header("sec-fetch-site", "cross-site")
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_eq!(api.router.handle(request).await.status().as_u16(), 403);
     assert!(api.fakes.model.round_prompts.lock().unwrap().is_empty());
 }
