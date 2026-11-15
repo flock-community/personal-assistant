@@ -1,7 +1,23 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  closestCenter,
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+  type Modifier,
+  type UniqueIdentifier,
+} from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import type { Project, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
-import { failed, initialTasksState, listedProjects, listedTasks, select, stepTo, type TasksState } from "./tasks";
+import { Icon } from "./Icon";
+import { close, failed, initialTasksState, listedProjects, listedTasks, moveTo, open, type TasksState } from "./tasks";
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
@@ -12,162 +28,277 @@ export interface TasksActions {
   onMoveTask: (taskId: string, position: number) => Promise<Outcome<Task[]>>;
 }
 
-/** The user's Projects in priority order, and the Tasks of the selected one in theirs. */
+/** The user's Projects in priority order; an opened Project shows its backlog, its Tasks in theirs. */
 export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
-
-  async function readTasks(projectId: string) {
-    const outcome = await onListTasks(projectId);
-    setState((current) => (outcome.ok ? listedTasks(current, projectId, outcome.value) : failed(current, outcome.problem)));
-  }
+  const [drafting, setDrafting] = useState(false);
 
   async function readProjects() {
     const outcome = await onListProjects();
-    if (!outcome.ok) {
-      setState((current) => failed(current, outcome.problem));
-      return;
-    }
-    const next = listedProjects(state, outcome.value);
-    setState(next);
-    if (next.selected) await readTasks(next.selected);
+    setState((current) => (outcome.ok ? listedProjects(current, outcome.value) : failed(current, outcome.problem)));
   }
 
   useEffect(() => {
     void readProjects();
   }, []);
 
-  async function run<T>(work: () => Promise<Outcome<T>>, apply: (current: TasksState, value: T) => TasksState): Promise<boolean> {
-    setBusy(true);
-    const outcome = await work();
-    setBusy(false);
-    setState((current) => (outcome.ok ? apply(current, outcome.value) : failed(current, outcome.problem)));
-    return outcome.ok;
+  async function openProject(projectId: string) {
+    setDrafting(false);
+    setState((current) => open(current, projectId));
+    const outcome = await onListTasks(projectId);
+    setState((current) => (outcome.ok ? listedTasks(current, projectId, outcome.value) : failed(current, outcome.problem)));
   }
 
-  function choose(projectId: string) {
-    if (projectId === state.selected) return;
-    setState((current) => select(current, projectId));
-    void readTasks(projectId);
+  function backToProjects() {
+    setDrafting(false);
+    setState(close);
   }
 
   async function addProject(title: string, description: string) {
-    const created = await run(() => onCreateProject(title, description), (current) => current);
-    if (created) await readProjects();
-    return created;
+    setBusy(true);
+    const outcome = await onCreateProject(title, description);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return false;
+    }
+    await readProjects();
+    return true;
   }
 
-  async function addTask(title: string, description: string) {
-    const projectId = state.selected;
-    if (!projectId) return false;
-    return run(
-      () => onCreateTask(projectId, title, description),
-      (current, task) => (current.selected === projectId ? { ...current, tasks: [...(current.tasks ?? []), task] } : current),
+  async function addTask(projectId: string, title: string, description: string) {
+    setBusy(true);
+    const outcome = await onCreateTask(projectId, title, description);
+    setBusy(false);
+    setState((current) =>
+      !outcome.ok ? failed(current, outcome.problem) : current.opened === projectId ? { ...current, tasks: [...(current.tasks ?? []), outcome.value] } : current,
+    );
+    return outcome.ok;
+  }
+
+  async function moveProject(projects: Project[], projectId: string, from: number, to: number) {
+    setBusy(true);
+    setState((current) => ({ ...current, projects: moveTo(projects, from, to) }));
+    const outcome = await onMoveProject(projectId, to);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedProjects(current, outcome.value) : failed({ ...current, projects }, outcome.problem)));
+  }
+
+  async function moveTask(projectId: string, tasks: Task[], taskId: string, from: number, to: number) {
+    setBusy(true);
+    setState((current) => listedTasks(current, projectId, moveTo(tasks, from, to)));
+    const outcome = await onMoveTask(taskId, to);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedTasks(current, projectId, outcome.value) : failed(listedTasks(current, projectId, tasks), outcome.problem)));
+  }
+
+  const opened = state.projects?.find((project) => project.projectId === state.opened);
+  const problem = state.problem && (
+    <p role="alert" className="m-0 mb-4 break-words text-danger">
+      {state.problem}
+    </p>
+  );
+
+  if (opened) {
+    const tasks = state.tasks;
+    return (
+      <article aria-label={`Project ${opened.title}`} className="page hud-frame text-ink">
+        <p className="m-0 mb-4">
+          <button type="button" onClick={backToProjects} className="hud-button">
+            <Icon name="chevron" className="h-4 w-4 rotate-90" />
+            Projects
+          </button>
+        </p>
+        <h2 className="page-heading break-words">{opened.title}</h2>
+        {opened.description && <p className="m-0 mb-5 break-words whitespace-pre-wrap text-muted">{opened.description}</p>}
+        {problem}
+        <section aria-label="Backlog">
+          <ListHeader label="Backlog" count={tasks?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
+          {drafting && (
+            <DraftForm label="New task" busy={busy} onSubmit={(title, description) => addTask(opened.projectId, title, description)} onClose={() => setDrafting(false)} />
+          )}
+          {tasks !== undefined && tasks.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
+          {tasks !== undefined && tasks.length > 0 && (
+            <RankedList
+              label="Tasks by priority"
+              items={tasks}
+              idOf={(task) => task.taskId}
+              titleOf={(task) => task.title}
+              disabled={busy}
+              onMove={(taskId, from, to) => void moveTask(opened.projectId, tasks, taskId, from, to)}
+              render={(task) => <Entry title={task.title} description={task.description} />}
+            />
+          )}
+        </section>
+      </article>
     );
   }
 
-  const selected = state.projects?.find((project) => project.projectId === state.selected);
+  const projects = state.projects;
   return (
-    <article aria-label="Tasks" className="page hud-frame text-ink">
+    <article aria-label="Projects" className="page hud-frame text-ink">
       <p aria-hidden="true" className="hud-label page-kicker">
         Tasks <span className="text-accent">//</span> projects by priority
       </p>
-      {state.problem && (
-        <p role="alert" className="m-0 mb-4 break-words text-danger">
-          {state.problem}
-        </p>
-      )}
-      <section aria-label="Projects" className="mb-6">
-        <h2 className="hud-label m-0 mb-2 text-accent">Projects</h2>
-        {state.projects !== undefined && state.projects.length === 0 && <p className="m-0 mb-2 text-muted">No projects yet.</p>}
-        {state.projects !== undefined && state.projects.length > 0 && (
-          <ol aria-label="Projects by priority" className="m-0 mb-3 list-none space-y-2 p-0">
-            {state.projects.map((project, index, all) => (
-              <Ranked
-                key={project.projectId}
-                title={project.title}
-                description={project.description}
-                up={stepTo(index, -1, all.length)}
-                down={stepTo(index, 1, all.length)}
-                busy={busy}
-                onMove={(position) => void run(() => onMoveProject(project.projectId, position), (current, projects) => listedProjects(current, projects))}
-              >
-                <button
-                  type="button"
-                  aria-pressed={project.projectId === state.selected}
-                  onClick={() => choose(project.projectId)}
-                  className="min-w-0 flex-1 cursor-pointer break-words border-0 bg-transparent p-0 text-left text-ink aria-pressed:text-accent"
-                >
+      {problem}
+      <ListHeader label="Projects" count={projects?.length} noun="project" drafting={drafting} onDraft={() => setDrafting(true)} />
+      {drafting && <DraftForm label="New project" busy={busy} onSubmit={addProject} onClose={() => setDrafting(false)} />}
+      {projects !== undefined && projects.length === 0 && !drafting && <p className="m-0 text-muted">No projects yet.</p>}
+      {projects !== undefined && projects.length > 0 && (
+        <RankedList
+          label="Projects by priority"
+          items={projects}
+          idOf={(project) => project.projectId}
+          titleOf={(project) => project.title}
+          disabled={busy}
+          onMove={(projectId, from, to) => void moveProject(projects, projectId, from, to)}
+          render={(project) => (
+            <Entry
+              title={
+                <button type="button" onClick={() => void openProject(project.projectId)} className="task-open">
                   {project.title}
                 </button>
-              </Ranked>
-            ))}
-          </ol>
-        )}
-        <DraftForm label="New project" busy={busy} onSubmit={addProject} />
-      </section>
-      {selected && (
-        <section aria-label={`Tasks of ${selected.title}`}>
-          <h2 className="hud-label m-0 mb-2 text-accent">Tasks of {selected.title}</h2>
-          {state.tasks !== undefined && state.tasks.length === 0 && <p className="m-0 mb-2 text-muted">No tasks yet.</p>}
-          {state.tasks !== undefined && state.tasks.length > 0 && (
-            <ol aria-label="Tasks by priority" className="m-0 mb-3 list-none space-y-2 p-0">
-              {state.tasks.map((task, index, all) => (
-                <Ranked
-                  key={task.taskId}
-                  title={task.title}
-                  description={task.description}
-                  up={stepTo(index, -1, all.length)}
-                  down={stepTo(index, 1, all.length)}
-                  busy={busy}
-                  onMove={(position) => void run(() => onMoveTask(task.taskId, position), (current, tasks) => listedTasks(current, task.projectId, tasks))}
-                >
-                  <span className="min-w-0 flex-1 break-words">{task.title}</span>
-                </Ranked>
-              ))}
-            </ol>
+              }
+              description={project.description}
+            />
           )}
-          <DraftForm key={selected.projectId} label="New task" busy={busy} onSubmit={addTask} />
-        </section>
+        />
       )}
     </article>
   );
 }
 
-function Ranked({
-  title,
-  description,
-  up,
-  down,
-  busy,
-  onMove,
-  children,
-}: {
-  title: string;
-  description: string;
-  up?: number;
-  down?: number;
-  busy: boolean;
-  onMove: (position: number) => void;
-  children: ReactNode;
-}) {
+function ListHeader({ label, count, noun, drafting, onDraft }: { label: string; count?: number; noun: string; drafting: boolean; onDraft: () => void }) {
   return (
-    <li className="record">
-      <div className="flex flex-wrap items-start gap-2">
-        {children}
-        <button type="button" aria-label={`Move ${title} up`} disabled={busy || up === undefined} onClick={() => up !== undefined && onMove(up)} className="hud-button">
-          ↑
-        </button>
-        <button type="button" aria-label={`Move ${title} down`} disabled={busy || down === undefined} onClick={() => down !== undefined && onMove(down)} className="hud-button">
-          ↓
-        </button>
-      </div>
+    <div className="mb-3 flex items-center gap-3">
+      <h2 className="hud-label m-0 text-accent">{label}</h2>
+      {count !== undefined && (
+        <span className="hud-label">
+          {count} {count === 1 ? noun : `${noun}s`}
+        </span>
+      )}
+      <button type="button" onClick={onDraft} disabled={drafting} className="hud-button ml-auto">
+        <Icon name="plus" />
+        New {noun}
+      </button>
+    </div>
+  );
+}
+
+function Entry({ title, description }: { title: ReactNode; description: string }) {
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="break-words">{title}</div>
       {description && <p className="m-0 mt-1 text-sm break-words whitespace-pre-wrap text-muted">{description}</p>}
+    </div>
+  );
+}
+
+const vertical: Modifier = ({ transform }) => ({ ...transform, x: 0 });
+
+/** A list ranked by dragging a row, or by keyboard: Space on a row's grip picks it up, arrows move it, Space drops. */
+function RankedList<T>({
+  label,
+  items,
+  idOf,
+  titleOf,
+  disabled,
+  onMove,
+  render,
+}: {
+  label: string;
+  items: T[];
+  idOf: (item: T) => string;
+  titleOf: (item: T) => string;
+  disabled: boolean;
+  onMove: (id: string, from: number, to: number) => void;
+  render: (item: T) => ReactNode;
+}) {
+  const [active, setActive] = useState<UniqueIdentifier | undefined>(undefined);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const ids = items.map(idOf);
+  const titles = new Map(items.map((item) => [idOf(item), titleOf(item)]));
+  const titled = (id: UniqueIdentifier) => titles.get(String(id)) ?? "";
+  const place = (id: UniqueIdentifier) => `position ${ids.indexOf(String(id)) + 1} of ${ids.length}`;
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${titled(active.id)}, ${place(active.id)}.`,
+    onDragOver: ({ active, over }) => (over ? `${titled(active.id)} moved to ${place(over.id)}.` : `${titled(active.id)} is outside the list.`),
+    onDragEnd: ({ active, over }) => (over ? `${titled(active.id)} dropped at ${place(over.id)}.` : `${titled(active.id)} put back.`),
+    onDragCancel: ({ active }) => `Moving ${titled(active.id)} cancelled, put back.`,
+  };
+
+  function drop({ active, over }: DragEndEvent) {
+    setActive(undefined);
+    if (!over) return;
+    const from = ids.indexOf(String(active.id));
+    const to = ids.indexOf(String(over.id));
+    if (from !== to) onMove(String(active.id), from, to);
+  }
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      modifiers={[vertical]}
+      accessibility={{ announcements }}
+      onDragStart={({ active }) => setActive(active.id)}
+      onDragEnd={drop}
+      onDragCancel={() => setActive(undefined)}
+    >
+      <SortableContext items={ids} strategy={verticalListSortingStrategy} disabled={disabled}>
+        <ol aria-label={label} className="m-0 list-none space-y-2 p-0">
+          {items.map((item) => (
+            <RankedRow key={idOf(item)} id={idOf(item)} title={titleOf(item)}>
+              {render(item)}
+            </RankedRow>
+          ))}
+        </ol>
+      </SortableContext>
+      <DragOverlay>
+        {items
+          .filter((item) => idOf(item) === active)
+          .map((item) => (
+            <div key={idOf(item)} className="record ranked-row ranked-row-lifted">
+              <span className="ranked-grip">
+                <Icon name="grip" />
+              </span>
+              {render(item)}
+            </div>
+          ))}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
+function RankedRow({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      {...listeners}
+      data-dragging={isDragging || undefined}
+      className="record ranked-row"
+    >
+      <button
+        type="button"
+        ref={setActivatorNodeRef}
+        {...attributes}
+        aria-label={`Reorder ${title}`}
+        className="ranked-grip"
+      >
+        <Icon name="grip" />
+      </button>
+      {children}
     </li>
   );
 }
 
-function DraftForm({ label, busy, onSubmit }: { label: string; busy: boolean; onSubmit: (title: string, description: string) => Promise<boolean> }) {
+function DraftForm({ label, busy, onSubmit, onClose }: { label: string; busy: boolean; onSubmit: (title: string, description: string) => Promise<boolean>; onClose: () => void }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
 
@@ -181,12 +312,20 @@ function DraftForm({ label, busy, onSubmit }: { label: string; busy: boolean; on
   }
 
   return (
-    <form aria-label={label} onSubmit={(event) => void submit(event)} className="flex flex-col gap-2">
-      <input aria-label="Title" placeholder={label} value={title} onChange={(event) => setTitle(event.target.value)} className="hud-input" autoComplete="off" />
+    <form
+      aria-label={label}
+      onSubmit={(event) => void submit(event)}
+      onKeyDown={(event) => event.key === "Escape" && onClose()}
+      className="record mb-3 flex flex-col gap-2"
+    >
+      <input aria-label="Title" placeholder={`${label} title`} value={title} onChange={(event) => setTitle(event.target.value)} className="hud-input" autoComplete="off" autoFocus />
       <textarea aria-label="Description" placeholder="Description (optional)" value={description} onChange={(event) => setDescription(event.target.value)} rows={2} className="hud-input" />
-      <div>
+      <div className="flex gap-2">
         <button type="submit" disabled={busy || !title.trim()} className="hud-button">
           Add
+        </button>
+        <button type="button" onClick={onClose} className="hud-button">
+          Done
         </button>
       </div>
     </form>
