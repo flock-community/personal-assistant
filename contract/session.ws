@@ -300,9 +300,12 @@ type MailAssistSettings {
   prefetchMaxMails: Integer?
 }
 
+/* mail is off by default: it sends a fixed inbox query to Gmail in the background. */
 type RoundSources {
   vault: Boolean?,
-  tasks: Boolean?
+  tasks: Boolean?,
+  calendar: Boolean?,
+  mail: Boolean?
 }
 
 /* Rounds (ADR 0040), off by default. The quiet hours run from quietStart up to quietEnd, hours in place.zone. */
@@ -313,8 +316,6 @@ type RoundSettings {
   quietStart: Integer?,
   quietEnd: Integer?,
   lookbackHours: Integer?,
-  maxSuggestions: Integer?,
-  maxOpen: Integer?,
   maxRoundSeconds: Integer?,
   sources: RoundSources?
 }
@@ -495,78 +496,14 @@ endpoint ForgetVault DELETE /vault -> {
   200 -> VaultSetting
 }
 
-/* Rounds (ADR 0040): a background pass over the Vault notes the user changed and the open Tasks in them, which may
-   leave Suggestions. A Suggestion is never acted on. refs name what it rests on: a NOTE by its path in the Vault, a
-   TASK by its note and its text. A SNOOZED Suggestion is listed as open again once snoozeUntil has passed. */
-enum SuggestionKind {
-  NEXT_STEP,
-  REPLY,
-  PREPARE,
-  UNBLOCK,
-  FOCUS
-}
-
-enum SuggestionStatus {
-  OPEN,
-  ACCEPTED,
-  DISMISSED,
-  SNOOZED
-}
-
-enum SuggestionRefKind {
-  NOTE,
-  TASK
-}
-
-type SuggestionRef {
-  kind: SuggestionRefKind,
-  path: String,
-  text: String?
-}
-
-type Suggestion {
-  id: String,
-  createdAt: Instant,
-  kind: SuggestionKind,
-  title: String,
-  body: String,
-  rationale: String,
-  refs: SuggestionRef[],
-  status: SuggestionStatus,
-  statusAt: Instant?,
-  feedback: String?,
-  snoozeUntil: Instant?
-}
-
-enum SuggestionAnswerChoice {
-  ACCEPT,
-  DISMISS,
-  SNOOZE
-}
-
-/* feedback is the user's optional why. snoozeHours counts for SNOOZE only; absent means 24. */
-type SuggestionAnswer {
-  answer: SuggestionAnswerChoice,
-  feedback: String?,
-  snoozeHours: Integer?
-}
-
-/* Absent status lists the open Suggestions, newest first; status=all lists every one. */
-endpoint ListSuggestions GET /suggestions ?{status: String?} -> {
-  200 -> Suggestion[]
-}
-
-/* 400 with code invalid-fields for an answer that is not one of the choices. */
-endpoint AnswerSuggestion POST SuggestionAnswer /suggestions/{id: String}/answer -> {
-  200 -> Suggestion
-  400 -> Problem
-  404 -> Problem
-}
-
-/* YIELDED: a turn started and the Round stored nothing; it does not count for the interval. UNCHANGED: nothing
-   changed since the last Round, so no model call was made. */
+/* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open Tasks, the
+   calendar of the next 24 hours and, when switched on, the newest inbox mails. It writes the Latest developments, a
+   short brief the next turn reads next to today's focus. It never acts. */
+/* BRIEFED: the Round wrote new Latest developments. NOTHING: the model wrote an empty brief. YIELDED: a turn started
+   and the Round stored nothing; it does not count for the interval. UNCHANGED: the Round read what the current brief
+   was written from, or nothing at all, so no model call was made. */
 enum RoundOutcome {
-  SUGGESTED,
+  BRIEFED,
   NOTHING,
   UNCHANGED,
   YIELDED,
@@ -581,8 +518,18 @@ type Round {
   outcome: RoundOutcome,
   notes: Integer,
   tasks: Integer,
-  suggestions: Integer,
+  events: Integer,
+  mails: Integer,
   model: String?
+}
+
+/* The newest Latest developments. current is false once they are from an earlier day or a day old: a turn then
+   leaves them out. fromMail is true when they were written from mail. */
+type RoundBrief {
+  writtenAt: Instant,
+  text: String,
+  fromMail: Boolean,
+  current: Boolean
 }
 
 /* nextDueAt is absent while Rounds are off. quiet is true in the quiet hours. */
@@ -591,10 +538,10 @@ type RoundStatus {
   last: Round?,
   nextDueAt: Instant?,
   quiet: Boolean,
-  openCount: Integer
+  brief: RoundBrief?
 }
 
-/* skipped says why no Round ran: turn, memory, no-source, full or running. */
+/* skipped says why no Round ran: turn, memory, no-source or running. */
 type RoundRunResult {
   ran: Boolean,
   round: Round?,

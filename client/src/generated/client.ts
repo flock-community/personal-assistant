@@ -17,8 +17,6 @@ import {GetMail} from "./endpoint/GetMail"
 import {GetVault} from "./endpoint/GetVault"
 import {ChooseVault} from "./endpoint/ChooseVault"
 import {ForgetVault} from "./endpoint/ForgetVault"
-import {ListSuggestions} from "./endpoint/ListSuggestions"
-import {AnswerSuggestion} from "./endpoint/AnswerSuggestion"
 import {GetRounds} from "./endpoint/GetRounds"
 import {RunRound} from "./endpoint/RunRound"
 import {AnswerApproval} from "./endpoint/AnswerApproval"
@@ -84,7 +82,6 @@ import {type MailList} from "./model/MailList"
 import {type MailMessage} from "./model/MailMessage"
 import {type VaultSource} from "./model/VaultSource"
 import {type VaultSetting} from "./model/VaultSetting"
-import {type SuggestionAnswer} from "./model/SuggestionAnswer"
 import {type VaultChoice} from "./model/VaultChoice"
 import {type ReplyEventKind} from "./model/ReplyEventKind"
 import {type ReplyStats} from "./model/ReplyStats"
@@ -379,18 +376,6 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = RenameAssistant.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return RenameAssistant.client(serialization).from(rawResponse)
-  },
-  ListSuggestions: async (params: {"status"?: string}) => {
-    const req = ListSuggestions.request(params)
-    const rawRequest = ListSuggestions.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return ListSuggestions.client(serialization).from(rawResponse)
-  },
-  AnswerSuggestion: async (params: {"id": string, "body": SuggestionAnswer}) => {
-    const req = AnswerSuggestion.request(params)
-    const rawRequest = AnswerSuggestion.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return AnswerSuggestion.client(serialization).from(rawResponse)
   },
   GetRounds: async () => {
     const req = GetRounds.request()

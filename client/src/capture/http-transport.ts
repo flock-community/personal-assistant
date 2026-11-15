@@ -18,7 +18,6 @@ import type {
   Session as WireSession,
   SessionSummary as WireSessionSummary,
   Round as WireRound,
-  Suggestion as WireSuggestion,
   UserMessage,
   VaultSetting,
 } from "../generated/model/index";
@@ -55,8 +54,6 @@ import {
   type RoundRunResult,
   type RoundStatus,
   type RoundSummary,
-  type Suggestion,
-  type SuggestionAnswer,
   type Transport,
   type VaultView,
 } from "./port";
@@ -139,23 +136,8 @@ export function nestHarness(values: HarnessValues): WireHarnessSettings {
   return root as WireHarnessSettings;
 }
 
-function toSuggestion(s: WireSuggestion): Suggestion {
-  return {
-    id: s.id,
-    createdAt: s.createdAt,
-    kind: s.kind,
-    title: s.title,
-    body: s.body,
-    rationale: s.rationale,
-    refs: s.refs.map((r) => ({ kind: r.kind, path: r.path, text: r.text ?? undefined })),
-    status: s.status,
-    feedback: s.feedback ?? undefined,
-    snoozeUntil: s.snoozeUntil ?? undefined,
-  };
-}
-
 function toRoundSummary(r: WireRound): RoundSummary {
-  return { outcome: r.outcome, endedAt: r.endedAt, notes: r.notes, tasks: r.tasks, suggestions: r.suggestions };
+  return { outcome: r.outcome, endedAt: r.endedAt, notes: r.notes, tasks: r.tasks, events: r.events, mails: r.mails };
 }
 
 function toVaultView(setting: VaultSetting): VaultView {
@@ -467,19 +449,6 @@ export function httpTransport(): Transport {
       return toVaultView((await answered(() => api.ForgetVault())).body);
     },
 
-    async listSuggestions(all = false): Promise<Suggestion[]> {
-      const { body } = await answered(() => api.ListSuggestions({ status: all ? "all" : undefined }));
-      return body.map(toSuggestion);
-    },
-
-    async answerSuggestion(id: string, answer: SuggestionAnswer, feedback?: string, snoozeHours?: number): Promise<Suggestion> {
-      const response = await answered(() =>
-        api.AnswerSuggestion({ id, body: { answer, feedback, snoozeHours: answer === "SNOOZE" ? snoozeHours : undefined } }),
-      );
-      if (response.status === 200) return toSuggestion(response.body);
-      throw new BackendRejected(response.body.code, response.body.description);
-    },
-
     async getRounds(): Promise<RoundStatus> {
       const { body } = await answered(() => api.GetRounds());
       return {
@@ -487,7 +456,7 @@ export function httpTransport(): Transport {
         last: body.last ? toRoundSummary(body.last) : undefined,
         nextDueAt: body.nextDueAt ?? undefined,
         quiet: body.quiet,
-        openCount: body.openCount,
+        brief: body.brief ? { writtenAt: body.brief.writtenAt, text: body.brief.text, fromMail: body.brief.fromMail, current: body.brief.current } : undefined,
       };
     },
 

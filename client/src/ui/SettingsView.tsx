@@ -3,6 +3,7 @@ import type { HarnessValues, HarnessView } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { NameControl } from "./NameControl";
 import { SECTIONS, changes, draftOf, formatValue, refusedKey, type Draft, type Field } from "./settings";
+import { RoundsLine, type RoundActions } from "./RoundsLine";
 import { VaultSection, type VaultActions } from "./VaultSection";
 
 const FIXED_LABELS: Record<string, string> = {
@@ -121,6 +122,7 @@ export function SettingsView({
   onReset,
   onRenameAssistant,
   vault,
+  rounds,
 }: {
   view?: HarnessView;
   loadError?: string;
@@ -129,6 +131,8 @@ export function SettingsView({
   /** The assistant's name has its own route and store (ADR 0035); the page edits it there. */
   onRenameAssistant?: (name: string) => Promise<unknown>;
   vault?: VaultActions;
+  /** The last Round and its brief, read-only, under the Rounds settings (ADR 0040). */
+  rounds?: RoundActions;
 }) {
   const [shown, setShown] = useState<HarnessView | undefined>(view);
   const [draft, setDraft] = useState<Draft>(() => (view ? draftOf(view.settings) : {}));
@@ -232,6 +236,7 @@ export function SettingsView({
                   onChange={edit}
                 />
               ))}
+            {section.id === "rounds" && rounds && <RoundsLine {...rounds} />}
           </fieldset>
         ))}
         {refused && !refused.key && (

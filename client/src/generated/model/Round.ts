@@ -10,6 +10,7 @@ export type Round = {
   "outcome": RoundOutcome,
   "notes": number,
   "tasks": number,
-  "suggestions": number,
+  "events": number,
+  "mails": number,
   "model": string | undefined
 }

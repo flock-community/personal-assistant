@@ -168,10 +168,8 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     quietStart: 22,
     quietEnd: 8,
     lookbackHours: 24,
-    maxSuggestions: 2,
-    maxOpen: 7,
     maxRoundSeconds: 120,
-    sources: { vault: true, tasks: true },
+    sources: { vault: true, tasks: true, calendar: true, mail: false },
   },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
@@ -904,13 +902,9 @@ export function fakeBackend(): Plugin {
           return;
         }
 
-        // Rounds (ADR 0040): the fake has no Vault to read, so it suggests nothing.
-        if (/^\/suggestions(\?.*)?$/.test(url) && method === "GET" && !asleep) {
-          sendJson(res, 200, []);
-          return;
-        }
+        // Rounds (ADR 0040): the fake has no Vault to read, so no Round runs and it has no brief.
         if (url === "/rounds" && method === "GET" && !asleep) {
-          sendJson(res, 200, { enabled: Boolean(store.harness.rounds?.enabled), last: null, nextDueAt: null, quiet: false, openCount: 0 });
+          sendJson(res, 200, { enabled: Boolean(store.harness.rounds?.enabled), last: null, nextDueAt: null, quiet: false, brief: null });
           return;
         }
         if (url === "/rounds/run" && method === "POST" && !asleep) {

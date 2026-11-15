@@ -327,31 +327,24 @@ export interface VaultView {
   available: boolean;
 }
 
-/**
- * A next step a Round proposed (ADR 0040), with its reason and what it rests on. The client shows it and never acts
- * on it. `refs` name a note by its path in the Vault, or a Task by its note and its text.
- */
-export interface Suggestion {
-  id: string;
-  createdAt: string;
-  kind: "NEXT_STEP" | "REPLY" | "PREPARE" | "UNBLOCK" | "FOCUS";
-  title: string;
-  body: string;
-  rationale: string;
-  refs: { kind: "NOTE" | "TASK"; path: string; text?: string }[];
-  status: "OPEN" | "ACCEPTED" | "DISMISSED" | "SNOOZED";
-  feedback?: string;
-  snoozeUntil?: string;
-}
-
-export type SuggestionAnswer = "ACCEPT" | "DISMISS" | "SNOOZE";
-
 export interface RoundSummary {
-  outcome: "SUGGESTED" | "NOTHING" | "UNCHANGED" | "YIELDED" | "EXPIRED" | "FAILED";
+  outcome: "BRIEFED" | "NOTHING" | "UNCHANGED" | "YIELDED" | "EXPIRED" | "FAILED";
   endedAt: string;
   notes: number;
   tasks: number;
-  suggestions: number;
+  events: number;
+  mails: number;
+}
+
+/**
+ * The newest Latest developments a Round wrote (ADR 0040): a short brief the assistant reads next to today's focus.
+ * `current` is false once it is from an earlier day or a day old; a turn then leaves it out.
+ */
+export interface RoundBrief {
+  writtenAt: string;
+  text: string;
+  fromMail: boolean;
+  current: boolean;
 }
 
 /** Where Rounds stand: `nextDueAt` is absent while they are off. */
@@ -360,10 +353,10 @@ export interface RoundStatus {
   last?: RoundSummary;
   nextDueAt?: string;
   quiet: boolean;
-  openCount: number;
+  brief?: RoundBrief;
 }
 
-/** What came of "Run now": the Round, or why none ran (turn, memory, no-source, full, running). */
+/** What came of "Run now": the Round, or why none ran (turn, memory, no-source, running). */
 export type RoundRunResult = { ran: true; round: RoundSummary } | { ran: false; skipped: string };
 
 /**
@@ -469,10 +462,7 @@ export interface Transport {
   chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
   /** Forgets the Vault chosen in the client: the configured one applies again. */
   forgetVault(): Promise<VaultView>;
-  /** The open Suggestions of Rounds, newest first (ADR 0040); every one when `all`. */
-  listSuggestions(all?: boolean): Promise<Suggestion[]>;
-  /** Rejects with BackendRejected "suggestion-not-found" for a Suggestion that is not there. */
-  answerSuggestion(id: string, answer: SuggestionAnswer, feedback?: string, snoozeHours?: number): Promise<Suggestion>;
+  /** Where Rounds stand, with the newest Latest developments (ADR 0040). */
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */
   runRound(): Promise<RoundRunResult>;

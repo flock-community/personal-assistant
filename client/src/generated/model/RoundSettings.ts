@@ -9,8 +9,6 @@ export type RoundSettings = {
   "quietStart": number | undefined,
   "quietEnd": number | undefined,
   "lookbackHours": number | undefined,
-  "maxSuggestions": number | undefined,
-  "maxOpen": number | undefined,
   "maxRoundSeconds": number | undefined,
   "sources": RoundSources | undefined
 }

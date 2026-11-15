@@ -3,10 +3,11 @@ import type {Wirespec} from '../Wirespec';
 
 import type {Round} from './Round';
 import type {Instant} from './Instant';
+import type {RoundBrief} from './RoundBrief';
 export type RoundStatus = {
   "enabled": boolean,
   "last": Round | undefined,
   "nextDueAt": Instant | undefined,
   "quiet": boolean,
-  "openCount": number
+  "brief": RoundBrief | undefined
 }

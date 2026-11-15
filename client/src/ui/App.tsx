@@ -23,7 +23,6 @@ import {
   type SessionId,
   type SessionSummary,
   type StandingApproval,
-  type SuggestionAnswer,
   type VaultView,
 } from "../capture/port";
 import { ApprovalCard } from "./ApprovalCard";
@@ -38,7 +37,6 @@ import { eraseCommand } from "./erase";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
 import { MailView } from "./MailView";
-import { SuggestionsView } from "./SuggestionsView";
 import { SettingsView } from "./SettingsView";
 import { Composer } from "./Composer";
 import { BootSequence } from "./BootSequence";
@@ -80,7 +78,6 @@ const APPROVAL_POLL_EVERY = 6;
 const SESSION_LIST_INTERVAL_MS = 15_000;
 // The model server's memory (ADR 0028): the header light follows it.
 const MODEL_HEALTH_INTERVAL_MS = 15_000;
-const SUGGESTIONS_INTERVAL_MS = 120_000;
 
 /** A reply that failed before it was stored, as the stream said it (ADR 0028). */
 interface FailedTurn {
@@ -134,8 +131,6 @@ export function App() {
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [mail, setMail] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
-  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
-  const [openSuggestions, setOpenSuggestions] = useState(0);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
@@ -571,7 +566,6 @@ export function App() {
     setErase(undefined);
     setMail(false);
     setTasksOpen(false);
-    setSuggestionsOpen(false);
     setCalendarOpen(false);
     setSettings(undefined);
     setViewError(undefined);
@@ -591,7 +585,6 @@ export function App() {
       setErase(undefined);
       setMail(false);
       setTasksOpen(false);
-    setSuggestionsOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
@@ -606,7 +599,6 @@ export function App() {
     if (mail) {
       setMail(false);
       setTasksOpen(false);
-    setSuggestionsOpen(false);
       setCalendarOpen(false);
       return;
     }
@@ -635,26 +627,7 @@ export function App() {
     setMail(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
-    setSuggestionsOpen(false);
     setTasksOpen(true);
-  }
-
-  function onToggleSuggestions() {
-    setViewError(undefined);
-    if (suggestionsOpen) {
-      setSuggestionsOpen(false);
-      return;
-    }
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setErase(undefined);
-    setSettings(undefined);
-    setMail(false);
-    setTasksOpen(false);
-    setCalendarOpen(false);
-    setSessionsOpen(false);
-    setSuggestionsOpen(true);
   }
 
   async function onToggleSettings() {
@@ -669,7 +642,6 @@ export function App() {
     setErase(undefined);
     setMail(false);
     setTasksOpen(false);
-    setSuggestionsOpen(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTelemetryOpen(false);
@@ -735,7 +707,6 @@ export function App() {
     setErase(undefined);
     setMail(false);
     setTasksOpen(false);
-    setSuggestionsOpen(false);
     setSettings(undefined);
     setSessionsOpen(false);
     setCalendarOpen(true);
@@ -754,11 +725,11 @@ export function App() {
   const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
   const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
   const onCalendarRange = useCallback((from: string, to: string) => mailCall(() => transportRef.current.getCalendar(from, to)), [mailCall]);
-  const listSuggestions = useCallback(() => mailCall(() => transportRef.current.listSuggestions()), [mailCall]);
-  const getRounds = useCallback(() => mailCall(() => transportRef.current.getRounds()), [mailCall]);
-  const runRound = useCallback(() => mailCall(() => transportRef.current.runRound()), [mailCall]);
-  const answerSuggestion = useCallback(
-    (id: string, answer: SuggestionAnswer, feedback?: string) => mailCall(() => transportRef.current.answerSuggestion(id, answer, feedback)),
+  const roundActions = useMemo(
+    () => ({
+      onStatus: () => mailCall(() => transportRef.current.getRounds()),
+      onRun: () => mailCall(() => transportRef.current.runRound()),
+    }),
     [mailCall],
   );
 
@@ -775,7 +746,6 @@ export function App() {
       setErase(undefined);
       setMail(false);
       setTasksOpen(false);
-    setSuggestionsOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
@@ -799,7 +769,6 @@ export function App() {
       setErase(undefined);
       setMail(false);
       setTasksOpen(false);
-    setSuggestionsOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
@@ -831,7 +800,6 @@ export function App() {
     setPrivacy(undefined);
     setMail(false);
     setTasksOpen(false);
-    setSuggestionsOpen(false);
     setCalendarOpen(false);
     setSettings(undefined);
     setViewError(undefined);
@@ -949,29 +917,6 @@ export function App() {
       if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
     }
   }
-
-  async function refreshSuggestions() {
-    try {
-      setOpenSuggestions((await transportRef.current.listSuggestions()).length);
-    } catch (error) {
-      // A backend without Rounds, or one that did not answer, has no suggestions to count.
-      if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
-    }
-  }
-
-  useEffect(() => {
-    void refreshSuggestions();
-    const handle = setInterval(() => {
-      if (document.visibilityState === "visible") void refreshSuggestions();
-    }, SUGGESTIONS_INTERVAL_MS);
-    const onFocus = () => void refreshSuggestions();
-    window.addEventListener("focus", onFocus);
-    return () => {
-      clearInterval(handle);
-      window.removeEventListener("focus", onFocus);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     void refreshHealth();
@@ -1125,9 +1070,6 @@ export function App() {
         mailOpen={mail}
         onToggleTasks={onToggleTasks}
         tasksOpen={tasksOpen}
-        onToggleSuggestions={onToggleSuggestions}
-        suggestionsOpen={suggestionsOpen}
-        openSuggestions={openSuggestions}
         onToggleCalendar={onToggleCalendar}
         calendarOpen={calendarOpen}
         onToggleNotebook={() => void onToggleNotebook()}
@@ -1206,7 +1148,6 @@ export function App() {
       { id: "onboarding", group: "Chat", label: "Start onboarding", run: () => void startSession(true) },
       { id: "mail", group: "Views", label: "Mail", shortcut: keysLabel("M", true), run: onToggleMail },
       { id: "tasks", group: "Views", label: "Tasks", run: onToggleTasks },
-      { id: "suggestions", group: "Views", label: "Suggestions", run: onToggleSuggestions },
       { id: "calendar", group: "Views", label: "Calendar", shortcut: keysLabel("C", true), run: onToggleCalendar },
       { id: "notebook", group: "Views", label: "Notebook", shortcut: keysLabel("N", true), run: () => void onToggleNotebook() },
       { id: "audit", group: "Views", label: "Audit", run: () => void onToggleAudit() },
@@ -1308,6 +1249,7 @@ export function App() {
                   onReset={() => harnessCall(() => transportRef.current.resetHarness())}
                   onRenameAssistant={renameAssistant}
                   vault={vaultActions}
+                  rounds={roundActions}
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
@@ -1320,14 +1262,6 @@ export function App() {
                   onCreateTask={(projectId, title, description) => taskCall(() => transportRef.current.createTask(projectId, title, description))}
                   onMoveTask={(taskId, position) => taskCall(() => transportRef.current.moveTask(taskId, position))}
                   onAssignTask={(taskId, projectId) => taskCall(() => transportRef.current.assignTask(taskId, projectId))}
-                />
-              ) : suggestionsOpen ? (
-                <SuggestionsView
-                  onList={listSuggestions}
-                  onStatus={getRounds}
-                  onAnswer={answerSuggestion}
-                  onRun={runRound}
-                  onCount={setOpenSuggestions}
                 />
               ) : calendarOpen ? (
                 <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>
