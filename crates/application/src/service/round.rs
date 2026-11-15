@@ -93,6 +93,12 @@ impl RoundService {
         }
     }
 
+    /// Waits for the Round under way and keeps the next from starting while the guard lives: a Round that read
+    /// today's focus or a mail summary before Erase Everything writes no Latest developments after it (ADR 0041).
+    pub async fn hold(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.running.lock().await
+    }
+
     /// One wake of the background task: a Round, when the gate lets one start.
     pub async fn wake(&self) {
         match self.round(false).await {

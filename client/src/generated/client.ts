@@ -29,6 +29,7 @@ import {GetModelHealth} from "./endpoint/GetModelHealth"
 import {RetryReply} from "./endpoint/RetryReply"
 import {FindFacts} from "./endpoint/FindFacts"
 import {EraseFacts} from "./endpoint/EraseFacts"
+import {EraseEverything} from "./endpoint/EraseEverything"
 import {ListRelations} from "./endpoint/ListRelations"
 import {RelationFacts} from "./endpoint/RelationFacts"
 import {EraseRelation} from "./endpoint/EraseRelation"
@@ -97,6 +98,8 @@ import {type ErasableFact} from "./model/ErasableFact"
 import {type FindFactsRequest} from "./model/FindFactsRequest"
 import {type EraseFactsRequest} from "./model/EraseFactsRequest"
 import {type ErasedFacts} from "./model/ErasedFacts"
+import {type EraseEverythingRequest} from "./model/EraseEverythingRequest"
+import {type ErasedEverything} from "./model/ErasedEverything"
 import {type RelationLink} from "./model/RelationLink"
 import {type RelationSummary} from "./model/RelationSummary"
 import {type RelationName} from "./model/RelationName"
@@ -280,6 +283,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = EraseFacts.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return EraseFacts.client(serialization).from(rawResponse)
+  },
+  EraseEverything: async (params: {"body": EraseEverythingRequest}) => {
+    const req = EraseEverything.request(params)
+    const rawRequest = EraseEverything.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return EraseEverything.client(serialization).from(rawResponse)
   },
   ListRelations: async () => {
     const req = ListRelations.request()

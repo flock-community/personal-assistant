@@ -17,7 +17,7 @@ use pa_domain::round::{Round, RoundBrief, Skip};
 use pa_domain::tasks::{Project, Task};
 
 use crate::harness::{Harness, InvalidSetting};
-use crate::port::outbound::{MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError};
+use crate::port::outbound::{ErasedData, MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError};
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
 /// for the batch; a client group ref maps every batch with that ref to one Session (ADR 0011).
@@ -164,6 +164,23 @@ pub trait Erase: Send + Sync {
     /// `shown` are the Facts the confirmation listed (ADR 0033): when the Relation holds a Fact outside them, nothing
     /// is erased.
     async fn erase_subject(&self, id: RelationId, shown: &[FactId]) -> Result<SubjectErasure, StoreError>;
+
+    /// Erase Everything (ADR 0041): destroys all Personal Data the assistant holds, and every page it owns in the
+    /// Notebook folder, so it starts again as for a new user. The Connectors, the Approvals that stand for every
+    /// Session and the settings stay. Only when `confirmation` is [`ERASE_EVERYTHING_CONFIRMATION`], as the user
+    /// typed it in the client; otherwise nothing is erased.
+    async fn erase_everything(&self, confirmation: &str) -> Result<EverythingErasure, StoreError>;
+}
+
+/// What the user types in the client to confirm Erase Everything.
+pub const ERASE_EVERYTHING_CONFIRMATION: &str = "ERASE";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EverythingErasure {
+    /// Everything is gone: this much from the store, and this many files from the Notebook folder.
+    Erased { data: ErasedData, notebook_files: usize },
+    /// The confirmation was not the one the client asks for. Nothing is erased.
+    NotConfirmed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

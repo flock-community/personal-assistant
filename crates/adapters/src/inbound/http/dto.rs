@@ -72,6 +72,12 @@ pub(super) struct FindFactsDto {
     pub request: String,
 }
 
+/// What the user typed to confirm Erase Everything (ADR 0041).
+#[derive(Deserialize)]
+pub(super) struct EraseEverythingDto {
+    pub confirmation: String,
+}
+
 /// The Facts the user confirmed in the client (ADR 0013).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

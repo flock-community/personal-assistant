@@ -190,6 +190,16 @@ export interface Disclosure {
   disclosedAt: string;
 }
 
+/** What Erase Everything destroyed (ADR 0041), counted. */
+export interface ErasedEverything {
+  sessions: number;
+  messages: number;
+  facts: number;
+  relations: number;
+  disclosures: number;
+  notebookFiles: number;
+}
+
 /** A Fact as the erase confirmation shows it (ADR 0013). `validTo` is set on a superseded Fact, still held. */
 export interface ErasableFact {
   factId: string;
@@ -407,6 +417,11 @@ export interface Transport {
   findFacts(request: string): Promise<ErasableFact[]>;
   /** Erases the Facts the user confirmed. Resolves to the ids that named a Fact, each destroyed. */
   eraseFacts(factIds: string[]): Promise<string[]>;
+  /**
+   * Erase Everything (ADR 0041): every Session, Fact, Relation, Disclosure, Notebook page, Task and stored mail result
+   * goes; the Connectors and settings stay. `confirmation` is what the user typed; anything but ERASE rejects with not-confirmed, erasing nothing.
+   */
+  eraseEverything(confirmation: string): Promise<ErasedEverything>;
   listRelations(): Promise<RelationSummary[]>;
   /** What erasing the Relation destroys: the Facts about it and the links that name it. It erases nothing. */
   relationFacts(relationId: string): Promise<ErasableFact[]>;

@@ -227,6 +227,10 @@ _Avoid_: Fix, edit, amend, rectify
 Destroying a memory and everything derived from it, so that the user is right to believe it is gone. Applied to a Relation it destroys what is held about that person, but never the user's own memories that merely mention them. Applied to a link it parts the two names again: a link that was wrong is Erased, not Superseded.
 _Avoid_: Delete, remove, forget
 
+**Erase Everything**:
+Erase applied to all Personal Data at once: every Session and Message, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Vault and the assistant's name. The user confirms it by typing a word, in a control the model cannot reach.
+_Avoid_: Reset, factory reset, wipe, delete account
+
 **Suppress**:
 Marking a memory so it never enters a conversation again and never renders in the Notebook, while keeping it stored and present in the Audit Export. The user's protection against untimely recall that does not cost them the memory. Applied to a Relation it reaches further than Erase does — every mention, not only what that person is the Subject of — because it destroys nothing. The Notebook gives no sign that a suppressed memory exists — a counter would be the same reminder wearing metadata.
 _Avoid_: Hide, mute, archive
@@ -241,7 +245,7 @@ _Avoid_: Voice note, recording
 One turn in a Session, in either direction. A Message from the user carries one Utterance; a Message from the assistant carries its reply. It is the unit the client sends, the unit a Session lists, and the unit the server stores. A Fact is extracted from a Message from the user, and the Audit Export pairs every Statement with the Message it was written from.
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, and the Latest developments that Rounds wrote.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. It also shows what the assistant works out on read and carries into a turn: the focus of each day and the whole session state. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, and the Latest developments that Rounds wrote.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:

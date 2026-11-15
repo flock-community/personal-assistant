@@ -631,6 +631,27 @@ pub trait NoteTaskSource: Send + Sync {
     async fn changed_since(&self, since: DateTime<Utc>, limit: usize) -> Vec<NoteTask>;
 }
 
+/// Erase Everything (ADR 0041): every artefact of Personal Data the store holds, destroyed in one transaction, so
+/// the assistant holds what a new user's would. What the user set up stays: the Approvals that stand for every Session,
+/// the Harness Settings, the Vault they chose and the assistant's name.
+pub trait PersonalDataStore: Send + Sync {
+    /// Destroys every Session with its Messages, session state and Connector exchanges, every Fact with its
+    /// full-text entry and embedding, every Thread, Thread summary and Relation, every request for an Approval and
+    /// every Approval for one Session, every Disclosure, every Notebook page record and every Blocked Call, every Project and Task, every mail summary,
+    /// verdict and draft, and every Round with its Watermarks and Latest developments.
+    fn erase_personal_data(&self) -> Result<ErasedData, StoreError>;
+}
+
+/// How much Erase Everything destroyed, for the user and the log; counts only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ErasedData {
+    pub sessions: usize,
+    pub messages: usize,
+    pub facts: usize,
+    pub relations: usize,
+    pub disclosures: usize,
+}
+
 /// The name the user gave the assistant (ADR 0035). None until they give one.
 pub trait AssistantNameStore: Send + Sync {
     fn assistant_name(&self) -> Result<Option<String>, StoreError>;

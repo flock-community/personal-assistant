@@ -34,6 +34,7 @@ import {
   type CalendarListing,
   type Disclosure,
   type ErasableFact,
+  type ErasedEverything,
   type HarnessValues,
   type HarnessView,
   type MailLabelListing,
@@ -302,6 +303,12 @@ export function httpTransport(): Transport {
     async eraseFacts(factIds: string[]): Promise<string[]> {
       const response = await answered(() => api.EraseFacts({ body: { factIds } }));
       if (response.status === 200) return response.body.erased;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async eraseEverything(confirmation: string): Promise<ErasedEverything> {
+      const response = await answered(() => api.EraseEverything({ body: { confirmation } }));
+      if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
     },
 

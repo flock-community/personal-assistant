@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -231,6 +231,26 @@ describe("erasing Facts", () => {
     expect(findFacts(store, "what I said about Mary").map((fact) => fact.factId)).toEqual(["m1"]);
     expect(eraseFacts(store, ["m1", "m1", "nope"])).toEqual({ erased: ["m1"] });
     expect(findFacts(store, "Mary")).toEqual([]);
+  });
+});
+
+describe("Erase Everything", () => {
+  it("erases nothing without ERASE, and with it every Session, Fact and person while the tools always allowed stay", () => {
+    const store = createStore();
+    const message = (id: string, text: string) => ({ role: "USER" as const, messageId: id, authoredAt: "2026-09-23T10:00:00Z", text, braindump: undefined });
+    postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages: [message("m1", "Mary lives in Lisbon")] });
+    const standing = [...store.standing];
+
+    expect(eraseEverything(store, "erase").status).toBe(400);
+    expect(listSessions(store)).toHaveLength(1);
+
+    const erased = eraseEverything(store, "ERASE");
+    expect(erased.status).toBe(200);
+    expect(erased.body).toMatchObject({ sessions: 1, messages: 1, relations: 2 });
+    expect(listSessions(store)).toEqual([]);
+    expect(findFacts(store, "Mary")).toEqual([]);
+    expect(listRelations(store)).toEqual([]);
+    expect(store.standing).toEqual(standing);
   });
 });
 

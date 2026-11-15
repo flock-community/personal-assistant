@@ -1,6 +1,8 @@
-import type { Disclosure, StandingApproval } from "../capture/port";
+import type { Disclosure, ErasedEverything, StandingApproval } from "../capture/port";
 import { useState } from "react";
 import { DisclosureEntry } from "./DisclosureList";
+import { EraseEverything } from "./EraseEverything";
+import type { Outcome } from "./EraseView";
 
 /** What has left the machine, and the "always" Approvals that let the next call go without asking. */
 export function PrivacyView({
@@ -9,12 +11,14 @@ export function PrivacyView({
   error,
   onRevoke,
   onErase,
+  onEraseEverything,
 }: {
   disclosures: Disclosure[];
   standing: StandingApproval[];
   error?: string;
   onRevoke: (standingId: string) => void;
   onErase: (disclosureId: string) => void;
+  onEraseEverything: (confirmation: string) => Promise<Outcome<ErasedEverything>>;
 }) {
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   return (
@@ -81,6 +85,7 @@ export function PrivacyView({
           ))}
         </ul>
       )}
+      <EraseEverything onErase={onEraseEverything} />
     </article>
   );
 }

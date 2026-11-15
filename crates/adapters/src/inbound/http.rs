@@ -6,8 +6,9 @@ mod dto;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
-    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, TaskAssignment,
-    TaskCreation, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, Rename, RetryOutcome,
+    SendOutcome, SubjectErasure, TaskAssignment, TaskCreation, VaultChange, VaultRefusal, VoiceNote,
+    VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
@@ -25,8 +26,9 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, AssignmentDto, DraftDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto,
-    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskDraftDto, VaultChoiceDto,
+    ApprovalAnswerDto, AssignmentDto, DraftDto, EraseEverythingDto, EraseFactsDto, FindFactsDto,
+    ModelChoiceDto, NameDto, OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskDraftDto,
+    VaultChoiceDto,
 };
 
 mod params {
@@ -85,6 +87,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(erase_disclosure)
         .route(list_blocked_calls)
         .route(erase_blocked_calls)
+        .route(erase_everything)
 }
 
 type JsonResponse = (StatusCode, Json<Value>);
@@ -748,4 +751,24 @@ async fn list_blocked_calls(cx: &Cx) -> Result<JsonResponse> {
 async fn erase_blocked_calls(cx: &Cx) -> Result<JsonResponse> {
     let erased = inbound(cx).approvals.erase_blocked_calls().await?;
     Ok(ok(json!({ "erased": erased })))
+}
+
+/// Erase Everything (ADR 0041), confirmed in the client by the typed word. No model tool reaches this route.
+#[route(POST "/personal-data/erase")]
+async fn erase_everything(cx: &Cx, JsonBody(body): JsonBody<EraseEverythingDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).erase.erase_everything(&body.confirmation).await? {
+        EverythingErasure::Erased { data, notebook_files } => ok(json!({
+            "sessions": data.sessions,
+            "messages": data.messages,
+            "facts": data.facts,
+            "relations": data.relations,
+            "disclosures": data.disclosures,
+            "notebookFiles": notebook_files,
+        })),
+        EverythingErasure::NotConfirmed => problem(
+            StatusCode::BAD_REQUEST,
+            "not-confirmed",
+            Some(format!("Type {ERASE_EVERYTHING_CONFIRMATION} to confirm. Nothing was erased")),
+        ),
+    })
 }

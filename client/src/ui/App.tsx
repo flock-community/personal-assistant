@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery } from "./motion";
 import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
-import { drain } from "../capture/drain";
+import { drain, settled } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
 import {
@@ -13,6 +13,7 @@ import {
   type CalendarListing,
   type Disclosure,
   type ErasableFact,
+  type ErasedEverything,
   type FailureReason,
   type HarnessView,
   type MemoryShortfall,
@@ -46,7 +47,7 @@ import { Markdown } from "./Markdown";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
-import { loadLastSession, saveLastSession, sessionLabel, sessionList, type SessionListItem } from "./sessions";
+import { forgetLastSession, loadLastSession, saveLastSession, sessionLabel, sessionList, type SessionListItem } from "./sessions";
 import { Telemetry } from "./Telemetry";
 import { loadTheme, saveTheme, THEME_LABELS, THEMES, type Theme } from "./theme";
 import { CommandPalette } from "./CommandPalette";
@@ -143,9 +144,14 @@ export function App() {
   const [approvals, setApprovals] = useState<ApprovalCardState[]>([]);
   const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
   const [privacy, setPrivacy] = useState<{ disclosures: Disclosure[]; standing: StandingApproval[]; error?: string } | undefined>(undefined);
+  /** Privacy Status as last rendered, for work that ends long after it started, such as Erase Everything. */
+  const privacyRef = useRef(privacy);
+  privacyRef.current = privacy;
   // key remounts the view, so each "/erase" line runs its own find step.
   const [erase, setErase] = useState<{ key: number; request: string } | undefined>(undefined);
   const eraseOpenings = useRef(0);
+  /** True while Erase Everything runs: no capture is sent then. */
+  const erasingRef = useRef(false);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
@@ -374,6 +380,8 @@ export function App() {
   }
 
   async function runDrain() {
+    // What is captured while Erase Everything runs stays here, and is dropped with the rest once it is done.
+    if (erasingRef.current) return;
     const buffer = await bufferReady;
     const { receipts, unreachable } = await drain(buffer, transportRef.current);
     // Reachable only on evidence: a drain with nothing to send proves nothing.
@@ -873,6 +881,48 @@ export function App() {
     }
   }
 
+  /**
+   * Erase Everything (ADR 0041). Once the backend erased it, nothing of it stays on this device either: the captures
+   * not yet sent, the Session last on screen, and what the client shows. A new Session opens as at a cold start.
+   */
+  async function eraseEverything(confirmation: string): Promise<Outcome<ErasedEverything>> {
+    erasingRef.current = true;
+    try {
+      const buffer = await bufferReady;
+      // A batch already on its way would land after the erase and be stored again.
+      await settled(buffer);
+      let erased: ErasedEverything;
+      try {
+        erased = await transportRef.current.eraseEverything(confirmation);
+      } catch (error) {
+        if (error instanceof Unreachable) {
+          // A server error or a dropped connection: the backend may have erased all of it, part of it or none.
+          setBackend({ kind: "unreachable" });
+          return {
+            ok: false,
+            problem: "The backend did not answer, so some or all of it may already be erased. Erasing again is safe.",
+          };
+        }
+        if (error instanceof BackendRejected) return { ok: false, problem: `The backend did not erase: ${error.message}` };
+        throw error;
+      }
+      await buffer.ack((await buffer.pending()).map((capture) => capture.messageId));
+      forgetLastSession();
+      // As the page is now, not as it was when the erase started: the user may have left it or revoked an Approval.
+      const privacyOpen = privacyRef.current;
+      clearSession();
+      setSessions([]);
+      setApprovals([]);
+      setDisclosures([]);
+      // A page still open stays on its result: the lists it showed are empty now, the tools always allowed are not.
+      if (privacyOpen) setPrivacy({ ...privacyOpen, disclosures: [], error: undefined });
+      void openSession(false);
+      return { ok: true, value: erased };
+    } finally {
+      erasingRef.current = false;
+    }
+  }
+
   async function onRevokeStanding(standingId: string) {
     try {
       await transportRef.current.revokeStandingApproval(standingId);
@@ -1280,7 +1330,7 @@ export function App() {
                   />
                 </>
               ) : privacy !== undefined ? (
-                <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
+                <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} onEraseEverything={eraseEverything} />
               ) : audit !== undefined ? (
                 <AuditView pages={audit} />
               ) : notebook !== undefined ? (

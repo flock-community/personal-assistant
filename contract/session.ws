@@ -762,6 +762,33 @@ endpoint EraseFacts POST EraseFactsRequest /facts/erase -> {
   400 -> Problem
 }
 
+/* Erase Everything (ADR 0041): confirmation is the word the user typed in the client, ERASE. */
+type EraseEverythingRequest {
+  confirmation: String
+}
+
+/* What Erase Everything destroyed, counted: Sessions, Messages, Facts, Relations and Disclosures from the store, and
+   the files the assistant owned in the Notebook folder. */
+type ErasedEverything {
+  sessions: Integer,
+  messages: Integer,
+  facts: Integer,
+  relations: Integer,
+  disclosures: Integer,
+  notebookFiles: Integer
+}
+
+/* Destroys every Session with its Messages, session state and Connector exchanges, every Fact, Thread, Thread summary
+   and Relation, every request for an Approval and every Approval for one Session, every Disclosure, every Blocked Call
+   and every page the assistant owns in the Notebook folder, so the assistant starts again as for a new user. It
+   waits for the reply or Extraction under way and cannot be undone. The Connectors, the Approvals that stand for every
+   Session, the Harness Settings, the Vault and the assistant's name stay. No model tool reaches it.
+   400 with code not-confirmed: confirmation is not ERASE; nothing is erased. */
+endpoint EraseEverything POST EraseEverythingRequest /personal-data/erase -> {
+  200 -> ErasedEverything
+  400 -> Problem
+}
+
 /* Blocked Calls (ADR 0031): attempts to reach outside the machine that nothing the user allowed covers, stopped before
    anything was sent. TOOL: the model asked for a tool that is not on offer; target is the tool name, arguments what the
    model gave it, sessionId the Session it asked in. HOST: a request or redirect to an origin outside the Egress

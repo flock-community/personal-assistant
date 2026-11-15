@@ -5,8 +5,10 @@ use async_trait::async_trait;
 use pa_domain::model::{Fact, FactId, RelationId};
 use pa_domain::recall::fuse;
 
-use super::{ConsolidationService, NotebookService, Ports, kind};
-use crate::port::inbound::{Consolidation, Erase, Notebook, SubjectErasure};
+use super::{ConsolidationService, NotebookService, Ports, ReplyService, RoundService, kind};
+use crate::port::inbound::{
+    Consolidation, ERASE_EVERYTHING_CONFIRMATION, Erase, EverythingErasure, Notebook, SubjectErasure,
+};
 use crate::port::outbound::{StoreError, in_transaction};
 use crate::settings::{LiveSettings, RecallSettings};
 
@@ -14,6 +16,8 @@ pub struct EraseService {
     ports: Ports,
     consolidation: ConsolidationService,
     notebook: Arc<NotebookService>,
+    replies: Arc<ReplyService>,
+    rounds: Arc<RoundService>,
     settings: LiveSettings,
 }
 
@@ -22,9 +26,11 @@ impl EraseService {
         ports: Ports,
         consolidation: ConsolidationService,
         notebook: Arc<NotebookService>,
+        replies: Arc<ReplyService>,
+        rounds: Arc<RoundService>,
         settings: LiveSettings,
     ) -> Self {
-        Self { ports, consolidation, notebook, settings }
+        Self { ports, consolidation, notebook, replies, rounds, settings }
     }
 }
 
@@ -110,6 +116,32 @@ impl Erase for EraseService {
             (SubjectErasure::Unknown, _) => {}
         }
         Ok(outcome.0)
+    }
+
+    /// ADR 0041: the store and the Notebook folder are emptied while nothing else writes to them. The reply queues
+    /// are held before the summary and Notebook writers, because queued work may wait on those but never the other way
+    /// round. A Round waits on none of them, and is held before the replies so a turn can still make it yield.
+    async fn erase_everything(&self, confirmation: &str) -> Result<EverythingErasure, StoreError> {
+        if confirmation != ERASE_EVERYTHING_CONFIRMATION {
+            return Ok(EverythingErasure::NotConfirmed);
+        }
+        // The Round first: it yields only to a turn that starts, and none can start once the replies are held.
+        let _round = self.rounds.hold().await;
+        let _replies = self.replies.hold().await;
+        let _summaries = self.consolidation.hold().await;
+        let (data, notebook_files) =
+            self.notebook.erase_all_pages(|| self.ports.personal_data.erase_personal_data()).await?;
+        // Counts only: what was erased is not named, not even by id.
+        tracing::info!(
+            sessions = data.sessions,
+            messages = data.messages,
+            facts = data.facts,
+            relations = data.relations,
+            disclosures = data.disclosures,
+            notebook_files,
+            "erased everything"
+        );
+        Ok(EverythingErasure::Erased { data, notebook_files })
     }
 }
 

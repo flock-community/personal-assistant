@@ -357,6 +357,21 @@ describe("httpTransport", () => {
     await expect(httpTransport().eraseFacts(["nope"])).rejects.toMatchObject({ code: "invalid-fields" });
   });
 
+  it("erases everything with POST /personal-data/erase and the typed word, and rejects with not-confirmed", async () => {
+    const erased = { sessions: 2, messages: 9, facts: 4, relations: 1, disclosures: 0, notebookFiles: 3 };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(erased), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().eraseEverything("ERASE")).toEqual(erased);
+    expect(fetchMock.mock.calls[0]).toEqual([
+      "/personal-data/erase",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ confirmation: "ERASE" }) }),
+    ]);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "not-confirmed" }), { status: 400 })));
+    await expect(httpTransport().eraseEverything("erase")).rejects.toMatchObject({ code: "not-confirmed" });
+  });
+
   it("lists Relations with GET /relations", async () => {
     const alice = { relationId: "r1", name: "Alice", facts: 2, links: [{ factId: "f9", statement: "Al is Alice.", relationId: "r2", name: "Al" }] };
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([alice]), { status: 200 }));

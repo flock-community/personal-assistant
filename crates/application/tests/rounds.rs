@@ -487,3 +487,65 @@ async fn the_status_tells_when_the_next_round_is_due() {
     assert_eq!(status.next_due_at, Some(round.clock.now() + Duration::minutes(60)));
     assert!(status.brief.is_none());
 }
+
+#[tokio::test]
+async fn erase_everything_waits_for_the_round_under_way_and_no_brief_is_kept_after_it() {
+    use pa_application::port::inbound::Erase as _;
+    let round = Round::new();
+    round.fakes.model.round_reply(brief("The offer on the flat is due."));
+    let hold = round.fakes.model.hold_next_round();
+    let services = round.services.clone();
+    let running = tokio::spawn(async move { services.rounds.wake().await });
+    hold.started.notified().await;
+
+    let erase = round.services.erase.clone();
+    let erasing = tokio::spawn(async move { erase.erase_everything("ERASE").await.unwrap() });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!erasing.is_finished(), "the erase waits for the Round");
+    hold.released.notify_one();
+    running.await.unwrap();
+    erasing.await.unwrap();
+
+    assert!(round.briefs().is_empty());
+    assert!(round.rounds().is_empty());
+    assert_eq!(round.fakes.store.watermark(VAULT_WATERMARK).unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_turn_sent_while_erase_everything_waits_for_a_round_still_makes_the_round_yield() {
+    use pa_application::port::inbound::Erase as _;
+    let round = Round::new();
+    round.clock.advance(-10);
+    round.fakes.model.round_reply(brief("Never kept."));
+    // Never released: only a turn ends the Round's model call.
+    let call = round.fakes.model.hold_next_round();
+    let running = tokio::spawn({
+        let services = round.services.clone();
+        async move { services.rounds.wake().await }
+    });
+    call.started.notified().await;
+    let erase = round.services.erase.clone();
+    let erasing = tokio::spawn(async move { erase.erase_everything("ERASE").await.unwrap() });
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+    let turn = round.fakes.model.hold_next_turn();
+    let session = round.send(None, "hi").await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), turn.started.notified())
+        .await
+        .expect("the turn starts while the erase waits for the Round");
+    running.await.unwrap();
+    turn.released.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), erasing)
+        .await
+        .expect("the erase does not wait for the whole Round")
+        .unwrap();
+
+    assert!(round.briefs().is_empty());
+    assert!(round.rounds().is_empty(), "the yielded Round is recorded before the erase");
+    assert!(
+        pa_application::port::outbound::SessionRepository::find(round.fakes.store.as_ref(), &session)
+            .unwrap()
+            .is_none(),
+        "the turn ran before the erase, and went with it"
+    );
+}

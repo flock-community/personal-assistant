@@ -49,8 +49,8 @@ use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
     DisclosureStore, FactStore, HarnessStore, MailAssistStore, ModelGateway, NotebookFolder, PageSources,
-    RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore, TaskStore, ThreadStore,
-    ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
+    PersonalDataStore, RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore,
+    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -74,6 +74,8 @@ pub struct Ports {
     pub assistant_name: Arc<dyn AssistantNameStore>,
     pub harness: Arc<dyn HarnessStore>,
     pub pages: Arc<dyn PageSources>,
+    /// Erase Everything (ADR 0041).
+    pub personal_data: Arc<dyn PersonalDataStore>,
     pub model: Arc<dyn ModelGateway>,
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
@@ -225,6 +227,8 @@ impl Services {
                 ports.clone(),
                 consolidation.clone(),
                 notebook.clone(),
+                replies.clone(),
+                rounds.clone(),
                 settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),

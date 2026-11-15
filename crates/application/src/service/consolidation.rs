@@ -30,6 +30,12 @@ impl ConsolidationService {
         Self { inner: Arc::new(Inner { ports, writer: Mutex::new(()) }) }
     }
 
+    /// Waits for a summary write under way and keeps the next one from starting while the guard lives, so Erase
+    /// Everything leaves no summary written from what it destroyed (ADR 0041).
+    pub async fn hold(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.writer.lock().await
+    }
+
     /// Queues the write of every pending summary and returns at once.
     pub fn write_pending_in_background(&self) {
         let inner = self.inner.clone();
