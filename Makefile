@@ -421,6 +421,7 @@ release: ## Build the workspace with optimisations
 	cargo build --workspace --release
 
 test: ## Run the workspace's tests
+	cargo build --bin connector-gmail
 	cargo test --workspace
 
 lint: ## Run clippy with warnings as errors
