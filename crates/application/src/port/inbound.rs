@@ -200,6 +200,13 @@ pub enum Rename {
     Blank,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskAssignment {
+    Assigned(Task),
+    UnknownTask,
+    UnknownProject,
+}
+
 /// The people in the user's life as the user manages them in the client (ADR 0033).
 #[async_trait]
 pub trait Relations: Send + Sync {
@@ -237,19 +244,20 @@ pub trait Tasks: Send + Sync {
     /// Every Task of every Project in the one global rank, first priority first.
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
 
-    /// The Tasks of the Project in the global rank. None for an unknown Project.
-    async fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError>;
-
-    /// A new Task, last in the global rank.
+    /// A new Task, last in the global rank, in the Project or in none.
     async fn create_task(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         title: &str,
         description: &str,
     ) -> Result<TaskCreation, StoreError>;
 
     /// Every Task in the global rank after the move. None for an unknown Task.
     async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, StoreError>;
+
+    /// Puts the Task in the Project, or in none, keeping its place in the global rank.
+    async fn assign_task(&self, id: TaskId, project: Option<ProjectId>)
+    -> Result<TaskAssignment, StoreError>;
 }
 
 #[async_trait]

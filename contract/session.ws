@@ -774,7 +774,7 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
 }
 
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
-   priority first. */
+   priority first. A Task is in at most one Project: projectId null is none. */
 type Project {
   projectId: String,
   title: String,
@@ -783,7 +783,7 @@ type Project {
 
 type Task {
   taskId: String,
-  projectId: String,
+  projectId: String?,
   title: String,
   description: String
 }
@@ -796,7 +796,12 @@ type ProjectDraft {
 
 type TaskDraft {
   title: String,
-  description: String
+  description: String,
+  projectId: String?
+}
+
+type TaskProject {
+  projectId: String?
 }
 
 /* The place to move to in the order, 0 first. A position past the end moves it last. */
@@ -820,19 +825,14 @@ endpoint MoveProject PUT Position /projects/{id: String}/position -> {
   404 -> Problem
 }
 
-/* Every Task of every Project in the global rank. */
+/* Every Task in the global rank. */
 endpoint ListTasks GET /tasks -> {
   200 -> Task[]
 }
 
-/* The Tasks of the Project in the global rank. */
-endpoint ListProjectTasks GET /projects/{id: String}/tasks -> {
-  200 -> Task[]
-  404 -> Problem
-}
-
-/* A new Task, last in the global rank. 400 with code invalid-fields: the title is blank. */
-endpoint CreateTask POST TaskDraft /projects/{id: String}/tasks -> {
+/* A new Task, last in the global rank, in the Project or in none. 400 with code invalid-fields: the title is blank.
+   404: the Project is unknown. */
+endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
   404 -> Problem
@@ -841,5 +841,12 @@ endpoint CreateTask POST TaskDraft /projects/{id: String}/tasks -> {
 /* Moves the Task to the position in the global rank. Answers every Task in the order after the move. */
 endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
   200 -> Task[]
+  404 -> Problem
+}
+
+/* Puts the Task in the Project, or in none for null, keeping its place in the global rank. 404 with code
+   task-not-found or project-not-found. */
+endpoint AssignTask PUT TaskProject /tasks/{id: String}/project -> {
+  200 -> Task
   404 -> Problem
 }

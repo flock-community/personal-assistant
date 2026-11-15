@@ -6,8 +6,8 @@ mod dto;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
-    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, TaskCreation, VaultChange,
-    VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, TaskAssignment,
+    TaskCreation, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
@@ -25,8 +25,8 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, DraftDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto, OpenSessionRequest,
-    PositionDto, RetryReplyDto, SendMessagesDto, VaultChoiceDto,
+    ApprovalAnswerDto, AssignmentDto, DraftDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto,
+    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskDraftDto, VaultChoiceDto,
 };
 
 mod params {
@@ -56,9 +56,9 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(create_project)
         .route(move_project)
         .route(list_all_tasks)
-        .route(list_tasks)
         .route(create_task)
         .route(move_task)
+        .route(assign_task)
         .route(reply_stream)
         .route(get_assistant)
         .route(rename_assistant)
@@ -382,19 +382,22 @@ async fn list_all_tasks(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(Value::Array(tasks.iter().map(dto::task).collect())))
 }
 
-#[route(GET "/projects/{id}/tasks")]
-async fn list_tasks(cx: &Cx) -> Result<JsonResponse> {
-    let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
-    Ok(match inbound(cx).tasks.tasks(id).await? {
-        Some(tasks) => ok(Value::Array(tasks.iter().map(dto::task).collect())),
-        None => project_not_found(),
-    })
+fn task_not_found() -> JsonResponse {
+    problem(StatusCode::NOT_FOUND, "task-not-found", None)
 }
 
-#[route(POST "/projects/{id}/tasks")]
-async fn create_task(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
-    let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
-    Ok(match inbound(cx).tasks.create_task(id, &body.title, &body.description).await? {
+/// `Some(None)` for no Project; None for an id that cannot name one.
+fn project_choice(id: Option<String>) -> Option<Option<ProjectId>> {
+    match id {
+        None => Some(None),
+        Some(id) => id.parse().ok().map(|id| Some(ProjectId(id))),
+    }
+}
+
+#[route(POST "/tasks")]
+async fn create_task(cx: &Cx, JsonBody(body): JsonBody<TaskDraftDto>) -> Result<JsonResponse> {
+    let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.create_task(project, &body.title, &body.description).await? {
         TaskCreation::Created(task) => ok(dto::task(&task)),
         TaskCreation::UnknownProject => project_not_found(),
         TaskCreation::Blank => blank_title(),
@@ -403,11 +406,21 @@ async fn create_task(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<Json
 
 #[route(PUT "/tasks/{id}/position")]
 async fn move_task(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
-    let not_found = || problem(StatusCode::NOT_FOUND, "task-not-found", None);
-    let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(not_found()) };
+    let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
     Ok(match inbound(cx).tasks.move_task(id, body.position).await? {
         Some(tasks) => ok(Value::Array(tasks.iter().map(dto::task).collect())),
-        None => not_found(),
+        None => task_not_found(),
+    })
+}
+
+#[route(PUT "/tasks/{id}/project")]
+async fn assign_task(cx: &Cx, JsonBody(body): JsonBody<AssignmentDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
+    let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.assign_task(id, project).await? {
+        TaskAssignment::Assigned(task) => ok(dto::task(&task)),
+        TaskAssignment::UnknownTask => task_not_found(),
+        TaskAssignment::UnknownProject => project_not_found(),
     })
 }
 

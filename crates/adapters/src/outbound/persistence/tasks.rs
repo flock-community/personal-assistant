@@ -1,3 +1,4 @@
+use pa_application::port::inbound::TaskAssignment;
 use pa_application::port::outbound::{StoreError, TaskStore};
 use pa_domain::model::{ProjectId, TaskId};
 use pa_domain::tasks::{Project, Task, moved};
@@ -14,7 +15,7 @@ fn to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
 fn to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
         id: task_id(row.get(0)?),
-        project: project_id(row.get(1)?),
+        project: row.get::<_, Option<Id>>(1)?.map(project_id),
         title: row.get(2)?,
         description: row.get(3)?,
     })
@@ -26,10 +27,14 @@ fn project_known(c: &Connection, id: ProjectId) -> rusqlite::Result<bool> {
         .map(|row| row.is_some())
 }
 
+const SELECT_TASK: &str = "SELECT id, project_id, title, description FROM tasks";
+
 fn select_tasks(c: &Connection) -> rusqlite::Result<Vec<Task>> {
-    c.prepare("SELECT id, project_id, title, description FROM tasks ORDER BY position")?
-        .query_map([], to_task)?
-        .collect()
+    c.prepare(&format!("{SELECT_TASK} ORDER BY position"))?.query_map([], to_task)?.collect()
+}
+
+fn known(c: &Connection, project: Option<ProjectId>) -> rusqlite::Result<bool> {
+    project.map_or(Ok(true), |id| project_known(c, id))
 }
 
 /// Writes positions 0, 1, 2 and so on in the order of `ids`.
@@ -77,24 +82,15 @@ impl TaskStore for SqliteStore {
         self.with(|c| select_tasks(c))
     }
 
-    fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError> {
-        self.atomic(|c| {
-            if !project_known(c, project)? {
-                return Ok(None);
-            }
-            Ok(Some(select_tasks(c)?.into_iter().filter(|t| t.project == project).collect()))
-        })
-    }
-
     fn add_task(&self, task: &Task) -> Result<bool, StoreError> {
         self.atomic(|c| {
-            if !project_known(c, task.project)? {
+            if !known(c, task.project)? {
                 return Ok(false);
             }
             c.execute(
                 "INSERT INTO tasks (id, project_id, title, description, position)
                  SELECT ?1, ?2, ?3, ?4, coalesce(max(position) + 1, 0) FROM tasks",
-                params![Id(task.id.0), Id(task.project.0), task.title, task.description],
+                params![Id(task.id.0), task.project.map(|p| Id(p.0)), task.title, task.description],
             )?;
             Ok(true)
         })
@@ -106,6 +102,21 @@ impl TaskStore for SqliteStore {
             let Some(order) = moved(&ids, id.0, position) else { return Ok(false) };
             number(c, "UPDATE tasks SET position = ?1 WHERE id = ?2", &order)?;
             Ok(true)
+        })
+    }
+
+    fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, StoreError> {
+        self.atomic(|c| {
+            if !known(c, project)? {
+                return Ok(TaskAssignment::UnknownProject);
+            }
+            c.execute(
+                "UPDATE tasks SET project_id = ?1 WHERE id = ?2",
+                params![project.map(|p| Id(p.0)), Id(id.0)],
+            )?;
+            let task =
+                c.query_row(&format!("{SELECT_TASK} WHERE id = ?1"), [Id(id.0)], to_task).optional()?;
+            Ok(task.map_or(TaskAssignment::UnknownTask, TaskAssignment::Assigned))
         })
     }
 }

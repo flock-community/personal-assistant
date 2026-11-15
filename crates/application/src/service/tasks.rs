@@ -3,7 +3,7 @@ use pa_domain::model::{ProjectId, TaskId};
 use pa_domain::tasks::{Project, Task};
 
 use super::Ports;
-use crate::port::inbound::{TaskCreation, Tasks};
+use crate::port::inbound::{TaskAssignment, TaskCreation, Tasks};
 use crate::port::outbound::StoreError;
 
 /// The user's Projects in their order of priority, and every Task in one global rank across Projects.
@@ -45,13 +45,9 @@ impl Tasks for TaskService {
         self.ports.tasks.all_tasks()
     }
 
-    async fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError> {
-        self.ports.tasks.tasks(project)
-    }
-
     async fn create_task(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         title: &str,
         description: &str,
     ) -> Result<TaskCreation, StoreError> {
@@ -73,5 +69,13 @@ impl Tasks for TaskService {
             return Ok(None);
         }
         self.ports.tasks.all_tasks().map(Some)
+    }
+
+    async fn assign_task(
+        &self,
+        id: TaskId,
+        project: Option<ProjectId>,
+    ) -> Result<TaskAssignment, StoreError> {
+        self.ports.tasks.assign_task(id, project)
     }
 }

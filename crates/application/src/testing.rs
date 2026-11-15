@@ -26,6 +26,7 @@ use pa_domain::notebook::{PagePrompt, is_owned};
 use pa_domain::tasks::{Project, Task, moved};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
+use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError,
     DisclosureStore, FactStore, HarnessStore, ListedSession, MailAssistStore, ModelError, ModelGateway,
@@ -541,18 +542,9 @@ impl TaskStore for InMemoryStore {
         Ok(self.with(|s| s.tasks.clone()))
     }
 
-    fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError> {
-        Ok(self.with(|s| {
-            s.projects
-                .iter()
-                .any(|p| p.id == project)
-                .then(|| s.tasks.iter().filter(|t| t.project == project).cloned().collect())
-        }))
-    }
-
     fn add_task(&self, task: &Task) -> Result<bool, StoreError> {
         Ok(self.with(|s| {
-            let known = s.projects.iter().any(|p| p.id == task.project);
+            let known = task.project.is_none_or(|id| s.projects.iter().any(|p| p.id == id));
             if known {
                 s.tasks.push(task.clone());
             }
@@ -566,6 +558,21 @@ impl TaskStore for InMemoryStore {
             let Some(order) = moved(&ids, id, position) else { return false };
             s.tasks.sort_by_key(|t| order.iter().position(|id| *id == t.id));
             true
+        }))
+    }
+
+    fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, StoreError> {
+        Ok(self.with(|s| {
+            if project.is_some_and(|id| !s.projects.iter().any(|p| p.id == id)) {
+                return TaskAssignment::UnknownProject;
+            }
+            match s.tasks.iter_mut().find(|t| t.id == id) {
+                Some(task) => {
+                    task.project = project;
+                    TaskAssignment::Assigned(task.clone())
+                }
+                None => TaskAssignment::UnknownTask,
+            }
         }))
     }
 }

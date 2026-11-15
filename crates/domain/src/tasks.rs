@@ -1,4 +1,5 @@
-//! Projects and the Tasks in them: Projects in the order of priority the user gives them, Tasks in one global rank.
+//! Projects and Tasks: Projects in the order of priority the user gives them, Tasks in one global rank, each in at most one
+//! Project.
 
 use crate::model::{ProjectId, TaskId};
 
@@ -12,7 +13,7 @@ pub struct Project {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {
     pub id: TaskId,
-    pub project: ProjectId,
+    pub project: Option<ProjectId>,
     pub title: String,
     pub description: String,
 }

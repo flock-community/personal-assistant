@@ -23,7 +23,7 @@ use pa_domain::notebook::PagePrompt;
 use pa_domain::tasks::{Project, Task};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
-use super::inbound::{MailAssistUnavailable, MailMessage};
+use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
 #[derive(Debug, thiserror::Error)]
@@ -282,14 +282,14 @@ pub trait TaskStore: Send + Sync {
     /// Every Task of every Project in the one global rank, first priority first.
     fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
 
-    /// The Tasks of the Project in the global rank. None for an unknown Project.
-    fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError>;
-
     /// Stores the Task last in the global rank. False, storing nothing, for an unknown Project.
     fn add_task(&self, task: &Task) -> Result<bool, StoreError>;
 
     /// Moves the Task to `position` in the global rank, as `move_project` does. False for an unknown Task.
     fn move_task(&self, id: TaskId, position: usize) -> Result<bool, StoreError>;
+
+    /// Puts the Task in the Project, or in none, keeping its position.
+    fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, StoreError>;
 }
 
 pub trait ThreadSummaryStore: Send + Sync {

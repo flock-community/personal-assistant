@@ -1,8 +1,8 @@
-//! Projects and their Tasks, each in the order of priority the user gives it.
+//! Projects and Tasks, each in the order of priority the user gives it, a Task in at most one Project.
 
 mod support;
 
-use pa_application::port::inbound::{TaskCreation, Tasks};
+use pa_application::port::inbound::{TaskAssignment, TaskCreation, Tasks};
 use pa_domain::model::{ProjectId, TaskId};
 use pa_domain::tasks::{Project, Task};
 use support::App;
@@ -11,8 +11,8 @@ async fn project(app: &App, title: &str) -> Project {
     app.tasks.create_project(title, "").await.unwrap().expect("a titled Project is created")
 }
 
-async fn task(app: &App, project: &Project, title: &str) -> Task {
-    match app.tasks.create_task(project.id, title, "").await.unwrap() {
+async fn task(app: &App, project: Option<&Project>, title: &str) -> Task {
+    match app.tasks.create_task(project.map(|p| p.id), title, "").await.unwrap() {
         TaskCreation::Created(task) => task,
         other => panic!("{title} was not created: {other:?}"),
     }
@@ -48,42 +48,62 @@ async fn the_user_moves_a_project_up_and_down_the_priority_list() {
 }
 
 #[tokio::test]
-async fn a_task_is_created_last_in_the_global_rank_and_listed_with_its_own_project() {
+async fn a_task_is_created_last_in_the_global_rank_in_a_project_or_in_none() {
     let app = App::new();
-    let (work, home) = (project(&app, "Work").await, project(&app, "Home").await);
-    task(&app, &work, "Report").await;
-    task(&app, &home, "Dishes").await;
+    let work = project(&app, "Work").await;
+    task(&app, Some(&work), "Report").await;
 
-    let review = task(&app, &work, "Review").await;
+    let loose = task(&app, None, "Call mum").await;
 
-    assert_eq!(review.project, work.id);
-    assert_eq!(titles(&app.tasks.all_tasks().await.unwrap(), |t| &t.title), ["Report", "Dishes", "Review"]);
-    assert_eq!(titles(&app.tasks.tasks(work.id).await.unwrap().unwrap(), |t| &t.title), ["Report", "Review"]);
-    assert_eq!(titles(&app.tasks.tasks(home.id).await.unwrap().unwrap(), |t| &t.title), ["Dishes"]);
-    assert_eq!(app.tasks.create_task(work.id, "", "x").await.unwrap(), TaskCreation::Blank);
+    assert_eq!(loose.project, None);
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(titles(&all, |t| &t.title), ["Report", "Call mum"]);
+    assert_eq!(all[0].project, Some(work.id));
+    assert_eq!(app.tasks.create_task(Some(work.id), "", "x").await.unwrap(), TaskCreation::Blank);
     assert_eq!(
-        app.tasks.create_task(ProjectId::mint(), "x", "").await.unwrap(),
+        app.tasks.create_task(Some(ProjectId::mint()), "x", "").await.unwrap(),
         TaskCreation::UnknownProject
     );
-    assert_eq!(app.tasks.tasks(ProjectId::mint()).await.unwrap(), None);
+    assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 2);
 }
 
 #[tokio::test]
-async fn the_user_moves_a_task_in_the_global_rank_and_each_project_lists_its_tasks_in_that_rank() {
+async fn the_user_moves_a_task_in_the_global_rank() {
     let app = App::new();
     let (work, home) = (project(&app, "Work").await, project(&app, "Home").await);
-    task(&app, &work, "one").await;
-    task(&app, &home, "dishes").await;
-    let laundry = task(&app, &home, "laundry").await;
-    task(&app, &work, "two").await;
+    task(&app, Some(&work), "one").await;
+    task(&app, Some(&home), "dishes").await;
+    let laundry = task(&app, None, "laundry").await;
 
     let moved = app.tasks.move_task(laundry.id, 0).await.unwrap().unwrap();
 
-    assert_eq!(titles(&moved, |t| &t.title), ["laundry", "one", "dishes", "two"]);
-    assert_eq!(
-        titles(&app.tasks.tasks(home.id).await.unwrap().unwrap(), |t| &t.title),
-        ["laundry", "dishes"]
-    );
-    assert_eq!(titles(&app.tasks.tasks(work.id).await.unwrap().unwrap(), |t| &t.title), ["one", "two"]);
+    assert_eq!(titles(&moved, |t| &t.title), ["laundry", "one", "dishes"]);
     assert_eq!(app.tasks.move_task(TaskId::mint(), 0).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_task_is_assigned_moved_between_and_taken_out_of_projects_keeping_its_rank() {
+    let app = App::new();
+    let (work, home) = (project(&app, "Work").await, project(&app, "Home").await);
+    let first = task(&app, None, "first").await;
+    task(&app, Some(&home), "second").await;
+
+    let assigned = app.tasks.assign_task(first.id, Some(work.id)).await.unwrap();
+    assert_eq!(assigned, TaskAssignment::Assigned(Task { project: Some(work.id), ..first.clone() }));
+    app.tasks.assign_task(first.id, Some(home.id)).await.unwrap();
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].project, Some(home.id));
+    app.tasks.assign_task(first.id, None).await.unwrap();
+
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(titles(&all, |t| &t.title), ["first", "second"]);
+    assert_eq!(all[0].project, None);
+    assert_eq!(
+        app.tasks.assign_task(TaskId::mint(), Some(work.id)).await.unwrap(),
+        TaskAssignment::UnknownTask
+    );
+    assert_eq!(
+        app.tasks.assign_task(first.id, Some(ProjectId::mint())).await.unwrap(),
+        TaskAssignment::UnknownProject
+    );
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].project, None);
 }

@@ -413,6 +413,7 @@ mod facts {
 }
 
 mod tasks {
+    use pa_application::port::inbound::TaskAssignment;
     use pa_domain::model::{ProjectId, TaskId};
     use pa_domain::tasks::{Project, Task};
 
@@ -424,9 +425,13 @@ mod tasks {
         project
     }
 
-    fn task(db: &Db, project: &Project, title: &str) -> Task {
-        let task =
-            Task { id: TaskId::mint(), project: project.id, title: title.into(), description: "why".into() };
+    fn task(db: &Db, project: Option<&Project>, title: &str) -> Task {
+        let task = Task {
+            id: TaskId::mint(),
+            project: project.map(|p| p.id),
+            title: title.into(),
+            description: "why".into(),
+        };
         assert!(db.store.add_task(&task).unwrap());
         task
     }
@@ -459,20 +464,19 @@ mod tasks {
     fn tasks_share_one_global_rank_across_projects_with_no_gap_in_the_positions() {
         let db = db();
         let (work, home) = (project(&db, "Work"), project(&db, "Home"));
-        let one = task(&db, &work, "one");
-        task(&db, &home, "dishes");
-        let three = task(&db, &work, "three");
+        let one = task(&db, Some(&work), "one");
+        task(&db, Some(&home), "dishes");
+        let three = task(&db, None, "three");
 
         assert!(db.store.move_task(three.id, 0).unwrap());
         assert!(db.store.move_task(one.id, 99).unwrap());
         assert!(!db.store.move_task(TaskId::mint(), 0).unwrap());
         let all = db.store.all_tasks().unwrap();
         assert_eq!(titles(&all, |t| &t.title), ["three", "dishes", "one"]);
-        assert_eq!(all[0].description, "why");
-        assert_eq!(titles(&db.store.tasks(work.id).unwrap().unwrap(), |t| &t.title), ["three", "one"]);
-        assert_eq!(titles(&db.store.tasks(home.id).unwrap().unwrap(), |t| &t.title), ["dishes"]);
+        assert_eq!((all[0].description.as_str(), all[0].project), ("why", None));
+        assert_eq!(all[2].project, Some(work.id));
         assert_eq!(positions(&db, "tasks"), [0, 1, 2]);
-        task(&db, &home, "laundry");
+        task(&db, Some(&home), "laundry");
         assert_eq!(
             titles(&db.store.all_tasks().unwrap(), |t| &t.title),
             ["three", "dishes", "one", "laundry"]
@@ -484,13 +488,34 @@ mod tasks {
         let db = db();
         let orphan = Task {
             id: TaskId::mint(),
-            project: ProjectId::mint(),
+            project: Some(ProjectId::mint()),
             title: "x".into(),
             description: String::new(),
         };
 
         assert!(!db.store.add_task(&orphan).unwrap());
-        assert_eq!(db.store.tasks(orphan.project).unwrap(), None);
+        assert!(db.store.all_tasks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_task_is_put_in_a_project_and_out_again_keeping_its_position() {
+        let db = db();
+        let (work, home) = (project(&db, "Work"), project(&db, "Home"));
+        let loose = task(&db, None, "loose");
+        task(&db, Some(&home), "dishes");
+
+        let assigned = db.store.assign_task(loose.id, Some(work.id)).unwrap();
+        assert_eq!(assigned, TaskAssignment::Assigned(Task { project: Some(work.id), ..loose.clone() }));
+        db.store.assign_task(loose.id, Some(home.id)).unwrap();
+        assert_eq!(db.store.all_tasks().unwrap()[0].project, Some(home.id));
+        assert_eq!(db.store.assign_task(loose.id, None).unwrap(), TaskAssignment::Assigned(loose.clone()));
+        assert_eq!(db.store.assign_task(TaskId::mint(), None).unwrap(), TaskAssignment::UnknownTask);
+        assert_eq!(
+            db.store.assign_task(loose.id, Some(ProjectId::mint())).unwrap(),
+            TaskAssignment::UnknownProject
+        );
+        assert_eq!(db.store.all_tasks().unwrap()[0], loose);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
     }
 }
 

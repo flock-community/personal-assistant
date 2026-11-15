@@ -121,6 +121,21 @@ pub(super) struct DraftDto {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TaskDraftDto {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AssignmentDto {
+    pub project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
 pub(super) struct PositionDto {
     pub position: usize,
 }
@@ -132,7 +147,7 @@ pub(super) fn project(project: &Project) -> Value {
 pub(super) fn task(task: &Task) -> Value {
     json!({
         "taskId": task.id.to_string(),
-        "projectId": task.project.to_string(),
+        "projectId": task.project.map(|id| id.to_string()),
         "title": task.title,
         "description": task.description,
     })
