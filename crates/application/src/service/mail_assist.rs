@@ -15,6 +15,7 @@ use crate::port::inbound::{Mail, MailAssistError, MailAssistUnavailable, MailMes
 use crate::port::outbound::{
     Clock, MailAssistStore, MailDetector, ModelGateway, StoreError, Transactions, in_transaction,
 };
+use crate::service::background::until_turn;
 use crate::service::{MailService, MemoryWatch, Ports, kind};
 use crate::settings::{LiveSettings, MailAssistSettings};
 
@@ -99,18 +100,6 @@ fn parse_verdict(body: &str) -> Option<MailVerdict> {
 enum Prefetched {
     Done,
     Stopped,
-}
-
-/// Runs `call` unless a turn is running or starts first. None: the turn won, and `call` was dropped.
-async fn until_turn<T>(turns: &mut watch::Receiver<usize>, call: impl Future<Output = T>) -> Option<T> {
-    let turn_started = async {
-        // The guard of `wait_for` is dropped here, so nothing is held across the await of the call.
-        let _ = turns.wait_for(|running| *running > 0).await;
-    };
-    tokio::select! {
-        out = call => Some(out),
-        () = turn_started => None,
-    }
 }
 
 /// What the assistant writes about the user's mail, once, and keeps (ADR 0038). It reaches the mailbox through
