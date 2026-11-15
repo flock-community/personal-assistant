@@ -222,10 +222,11 @@ export interface Project {
   description: string;
 }
 
-/** A Task of one Project, ranked among every Task of every Project. */
+/** A Task, in at most one Project, ranked among every Task. */
 export interface Task {
   taskId: string;
-  projectId: string;
+  /** Absent (or null on the wire) when the Task is in no Project. */
+  projectId?: string | null;
   title: string;
   description: string;
 }
@@ -390,10 +391,12 @@ export interface Transport {
   moveProject(projectId: string, position: number): Promise<Project[]>;
   /** Every Task of every Project in the one global rank, first priority first. */
   listTasks(): Promise<Task[]>;
-  /** A new Task, last in the global rank. Rejects with invalid-fields for a blank title. */
-  createTask(projectId: string, title: string, description: string): Promise<Task>;
+  /** A new Task, last in the global rank, in the Project or in none. Rejects with invalid-fields for a blank title. */
+  createTask(projectId: string | undefined, title: string, description: string): Promise<Task>;
   /** Moves the Task to `position` in the global rank. Resolves to every Task in the new order. */
   moveTask(taskId: string, position: number): Promise<Task[]>;
+  /** Puts the Task in the Project, or in none, keeping its place in the global rank. Resolves to the Task. */
+  assignTask(taskId: string, projectId: string | undefined): Promise<Task>;
   /** The assistant's name (ADR 0035). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */

@@ -5,9 +5,7 @@ import {type TaskDraft} from '../model'
 import {type Task} from '../model'
 import {type Problem} from '../model'
 export namespace CreateTask {
-  type Path = {
-    "id": string,
-  }
+  type Path = {}
   type Queries = {}
   type Headers = {}
   export type Request = {
@@ -33,9 +31,9 @@ export namespace CreateTask {
     body: Problem
   }
   export type Response = Response200 | Response400 | Response404
-  export type RequestParams = {"id": string, "body": TaskDraft}
+  export type RequestParams = {"body": TaskDraft}
   export const request = (params: RequestParams): Request => ({
-    path: {"id": params["id"]},
+    path: {},
     method: "POST",
     queries: {},
     headers: {},
@@ -65,7 +63,7 @@ export namespace CreateTask {
   export const client: Wirespec.Client<Request, Response> = (serialization: Wirespec.Serialization) => ({
     to: (it) => ({
       method: "POST",
-      path: ["projects", serialization.serialize(it.path["id"]), "tasks"],
+      path: ["tasks"],
       queries: {},
       headers: {},
       body: serialization.serialize(it.body)
@@ -100,7 +98,7 @@ export namespace CreateTask {
       return {
         method: "POST",
         path: {
-          "id": serialization.deserialize(it.path[1])
+      
         },
         queries: {
   
@@ -143,7 +141,7 @@ export namespace CreateTask {
   export const api = {
     name: "createTask",
     method: "POST",
-    path: "projects/:id/tasks",
+    path: "tasks",
     server,
     client
   } as const

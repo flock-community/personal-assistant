@@ -337,14 +337,20 @@ export function httpTransport(): Transport {
       return (await answered(() => api.ListTasks())).body;
     },
 
-    async createTask(projectId: string, title: string, description: string): Promise<Task> {
-      const response = await answered(() => api.CreateTask({ id: projectId, body: { title, description } }));
+    async createTask(projectId: string | undefined, title: string, description: string): Promise<Task> {
+      const response = await answered(() => api.CreateTask({ body: { title, description, projectId } }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async moveTask(taskId: string, position: number): Promise<Task[]> {
       const response = await answered(() => api.MoveTask({ id: taskId, body: { position } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async assignTask(taskId: string, projectId: string | undefined): Promise<Task> {
+      const response = await answered(() => api.AssignTask({ id: taskId, body: { projectId } }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
     },

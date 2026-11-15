@@ -1253,6 +1253,7 @@ export function App() {
                   onListTasks={() => taskCall(() => transportRef.current.listTasks())}
                   onCreateTask={(projectId, title, description) => taskCall(() => transportRef.current.createTask(projectId, title, description))}
                   onMoveTask={(taskId, position) => taskCall(() => transportRef.current.moveTask(taskId, position))}
+                  onAssignTask={(taskId, projectId) => taskCall(() => transportRef.current.assignTask(taskId, projectId))}
                 />
               ) : calendarOpen ? (
                 <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>

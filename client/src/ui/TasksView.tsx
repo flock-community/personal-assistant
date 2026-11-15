@@ -17,19 +17,20 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { close, failed, globalMove, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, tasksOf, type TasksState, type TasksTab } from "./tasks";
+import { close, failed, globalMove, initialTasksState, replaced, listedProjects, listedTasks, moveTo, open, showTab, tasksOf, type TasksState, type TasksTab } from "./tasks";
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
   onCreateProject: (title: string, description: string) => Promise<Outcome<Project>>;
   onMoveProject: (projectId: string, position: number) => Promise<Outcome<Project[]>>;
   onListTasks: () => Promise<Outcome<Task[]>>;
-  onCreateTask: (projectId: string, title: string, description: string) => Promise<Outcome<Task>>;
+  onCreateTask: (projectId: string | undefined, title: string, description: string) => Promise<Outcome<Task>>;
   onMoveTask: (taskId: string, position: number) => Promise<Outcome<Task[]>>;
+  onAssignTask: (taskId: string, projectId: string | undefined) => Promise<Outcome<Task>>;
 }
 
 /** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. */
-export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask }: TasksActions) {
+export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask, onAssignTask }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
@@ -84,12 +85,19 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     return true;
   }
 
-  async function addTask(projectId: string, title: string, description: string) {
+  async function addTask(projectId: string | undefined, title: string, description: string) {
     setBusy(true);
     const outcome = await onCreateTask(projectId, title, description);
     setBusy(false);
     setState((current) => (outcome.ok ? listedTasks(current, [...(current.tasks ?? []), outcome.value]) : failed(current, outcome.problem)));
     return outcome.ok;
+  }
+
+  async function assignTask(taskId: string, projectId: string | undefined) {
+    setBusy(true);
+    const outcome = await onAssignTask(taskId, projectId);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedTasks(current, replaced(current.tasks ?? [], outcome.value)) : failed(current, outcome.problem)));
   }
 
   async function moveProject(projects: Project[], projectId: string, from: number, to: number) {
@@ -146,7 +154,12 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                 const move = globalMove(tasks, opened.projectId, from, to);
                 if (move) void moveTask(tasks, taskId, move.from, move.to);
               }}
-              render={(task) => <Entry title={task.title} description={task.description} />}
+              render={(task) => (
+                <>
+                  <Entry title={task.title} description={task.description} />
+                  <ProjectPicker task={task} projects={projects ?? []} disabled={busy} onPick={assignTask} />
+                </>
+              )}
             />
           )}
         </section>
@@ -171,11 +184,9 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
       {problem}
       {state.tab === "all" ? (
         <section aria-label="All tasks">
-          <div className="mb-3 flex items-center gap-3">
-            <h2 className="hud-label m-0 text-accent">All tasks</h2>
-            {tasks !== undefined && <span className="hud-label">{countOf(tasks.length, "task")}</span>}
-          </div>
-          {tasks !== undefined && tasks.length === 0 && <p className="m-0 text-muted">No tasks yet. Open a project to add one.</p>}
+          <ListHeader label="All tasks" count={tasks?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
+          {drafting && <DraftForm label="New task" busy={busy} projects={projects ?? []} onSubmit={(title, description, projectId) => addTask(projectId, title, description)} onClose={() => setDrafting(false)} />}
+          {tasks !== undefined && tasks.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
           {tasks !== undefined && tasks.length > 0 && (
             <RankedList
               label="All tasks by priority"
@@ -185,14 +196,17 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
               disabled={busy}
               onMove={(taskId, from, to) => void moveTask(tasks, taskId, from, to)}
               render={(task) => (
-                <Entry
-                  title={
-                    <>
-                      {task.title} <span className="hud-chip ml-1 align-middle">{titles.get(task.projectId) ?? "…"}</span>
-                    </>
-                  }
-                  description={task.description}
-                />
+                <>
+                  <Entry
+                    title={
+                      <>
+                        {task.title} {task.projectId && <span className="hud-chip ml-1 align-middle">{titles.get(task.projectId) ?? "…"}</span>}
+                      </>
+                    }
+                    description={task.description}
+                  />
+                  <ProjectPicker task={task} projects={projects ?? []} disabled={busy} onPick={assignTask} />
+                </>
               )}
             />
           )}
@@ -357,14 +371,58 @@ function RankedRow({ id, title, children }: { id: string; title: string; childre
   );
 }
 
-function DraftForm({ label, busy, onSubmit, onClose }: { label: string; busy: boolean; onSubmit: (title: string, description: string) => Promise<boolean>; onClose: () => void }) {
+/** The Project of a Task, picked on its row. Its pointer and key events stay off the row, so picking never starts a drag. */
+function ProjectPicker({ task, projects, disabled, onPick }: { task: Task; projects: Project[]; disabled: boolean; onPick: (taskId: string, projectId: string | undefined) => void }) {
+  return (
+    <select
+      aria-label={`Project of ${task.title}`}
+      value={task.projectId ?? ""}
+      disabled={disabled}
+      onChange={(event) => onPick(task.taskId, event.target.value || undefined)}
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      className="hud-input task-project"
+    >
+      <ProjectOptions projects={projects} />
+    </select>
+  );
+}
+
+function ProjectOptions({ projects }: { projects: Project[] }) {
+  return (
+    <>
+      <option value="">No project</option>
+      {projects.map((project) => (
+        <option key={project.projectId} value={project.projectId}>
+          {project.title}
+        </option>
+      ))}
+    </>
+  );
+}
+
+/** With `projects`, it also asks for the Project of the new Task, none by default. */
+function DraftForm({
+  label,
+  busy,
+  projects,
+  onSubmit,
+  onClose,
+}: {
+  label: string;
+  busy: boolean;
+  projects?: Project[];
+  onSubmit: (title: string, description: string, projectId?: string) => Promise<boolean>;
+  onClose: () => void;
+}) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [projectId, setProjectId] = useState("");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!title.trim()) return;
-    if (await onSubmit(title.trim(), description.trim())) {
+    if (await onSubmit(title.trim(), description.trim(), projectId || undefined)) {
       setTitle("");
       setDescription("");
     }
@@ -379,6 +437,11 @@ function DraftForm({ label, busy, onSubmit, onClose }: { label: string; busy: bo
     >
       <input aria-label="Title" placeholder={`${label} title`} value={title} onChange={(event) => setTitle(event.target.value)} className="hud-input" autoComplete="off" autoFocus />
       <textarea aria-label="Description" placeholder="Description (optional)" value={description} onChange={(event) => setDescription(event.target.value)} rows={2} className="hud-input" />
+      {projects && (
+        <select aria-label="Project" value={projectId} onChange={(event) => setProjectId(event.target.value)} className="hud-input">
+          <ProjectOptions projects={projects} />
+        </select>
+      )}
       <div className="flex gap-2">
         <button type="submit" disabled={busy || !title.trim()} className="hud-button">
           Add

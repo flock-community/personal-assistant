@@ -1,6 +1,6 @@
 /**
- * Projects and their Tasks as the user ranks them: the list of Projects in priority order, and every Task of every
- * Project in one global rank, which a Project's backlog shows filtered to its own. Pure, like relations.ts, so it is
+ * Projects and Tasks as the user ranks them: the list of Projects in priority order, and every Task in one global rank,
+ * which a Project's backlog shows filtered to its own. A Task is in at most one Project. Pure, like relations.ts, so it is
  * testable without a DOM.
  */
 
@@ -49,6 +49,11 @@ export function failed(state: TasksState, problem: string): TasksState {
 
 export function tasksOf(tasks: Task[], projectId: string): Task[] {
   return tasks.filter((task) => task.projectId === projectId);
+}
+
+/** The Tasks with `task` in place of the one with its id, as an assignment to a Project leaves the rank. */
+export function replaced(tasks: Task[], task: Task): Task[] {
+  return tasks.map((each) => (each.taskId === task.taskId ? task : each));
 }
 
 /** The list with the item at `from` moved to `to`, the others shifting to close the gap: what the position routes do. */

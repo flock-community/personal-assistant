@@ -35,9 +35,9 @@ import {ListProjects} from "./endpoint/ListProjects"
 import {CreateProject} from "./endpoint/CreateProject"
 import {MoveProject} from "./endpoint/MoveProject"
 import {ListTasks} from "./endpoint/ListTasks"
-import {ListProjectTasks} from "./endpoint/ListProjectTasks"
 import {CreateTask} from "./endpoint/CreateTask"
 import {MoveTask} from "./endpoint/MoveTask"
+import {AssignTask} from "./endpoint/AssignTask"
 import {GetHarness} from "./endpoint/GetHarness"
 import {SaveHarness} from "./endpoint/SaveHarness"
 import {ResetHarness} from "./endpoint/ResetHarness"
@@ -118,6 +118,7 @@ import {type ProjectDraft} from "./model/ProjectDraft"
 import {type Position} from "./model/Position"
 import {type Task} from "./model/Task"
 import {type TaskDraft} from "./model/TaskDraft"
+import {type TaskProject} from "./model/TaskProject"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -326,13 +327,7 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return ListTasks.client(serialization).from(rawResponse)
   },
-  ListProjectTasks: async (params: {"id": string}) => {
-    const req = ListProjectTasks.request(params)
-    const rawRequest = ListProjectTasks.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return ListProjectTasks.client(serialization).from(rawResponse)
-  },
-  CreateTask: async (params: {"id": string, "body": TaskDraft}) => {
+  CreateTask: async (params: {"body": TaskDraft}) => {
     const req = CreateTask.request(params)
     const rawRequest = CreateTask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
@@ -343,6 +338,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = MoveTask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return MoveTask.client(serialization).from(rawResponse)
+  },
+  AssignTask: async (params: {"id": string, "body": TaskProject}) => {
+    const req = AssignTask.request(params)
+    const rawRequest = AssignTask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return AssignTask.client(serialization).from(rawResponse)
   },
   GetHarness: async () => {
     const req = GetHarness.request()

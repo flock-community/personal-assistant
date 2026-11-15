@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Task } from "../capture/port";
-import { close, failed, globalMove, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
+import { close, failed, globalMove, replaced, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
 
 const work: Project = { projectId: "p1", title: "Work", description: "" };
 const home: Project = { projectId: "p2", title: "Home", description: "Weekends" };
-const task = (taskId: string, projectId: string): Task => ({ taskId, projectId, title: taskId, description: "" });
+const task = (taskId: string, projectId?: string): Task => ({ taskId, projectId, title: taskId, description: "" });
 
 describe("the Projects list", () => {
   it("opens no Project by itself, also not after a reorder", () => {
@@ -90,5 +90,28 @@ describe("a move in a Project's backlog", () => {
   it("is no move in place or out of range", () => {
     expect(globalMove(ranked, "p1", 1, 1)).toBeUndefined();
     expect(globalMove(ranked, "p1", 0, 3)).toBeUndefined();
+  });
+});
+
+describe("putting a Task in a Project", () => {
+  const [a, loose, b] = [task("a", "p1"), task("loose"), task("b", "p2")];
+
+  it("keeps its place in the global rank", () => {
+    expect(replaced([a, loose, b], { ...loose, projectId: "p1" }).map((t) => [t.taskId, t.projectId])).toEqual([
+      ["a", "p1"],
+      ["loose", "p1"],
+      ["b", "p2"],
+    ]);
+  });
+
+  it("adds it to the new Project's backlog and takes it out of the old one's", () => {
+    const moved = replaced([a, loose, b], { ...b, projectId: "p1" });
+    expect(tasksOf(moved, "p1").map((t) => t.taskId)).toEqual(["a", "b"]);
+    expect(tasksOf(moved, "p2")).toEqual([]);
+    expect(tasksOf(replaced(moved, { ...a, projectId: null }), "p1").map((t) => t.taskId)).toEqual(["b"]);
+  });
+
+  it("leaves the list as it is for an unknown Task", () => {
+    expect(replaced([a, b], task("other", "p1"))).toEqual([a, b]);
   });
 });
