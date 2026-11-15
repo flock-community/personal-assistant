@@ -355,7 +355,11 @@ COMPOSE ?= docker compose
 # $(call web_search,key): a shell command that prints key of [connectors.web_search] in $$conf, quotes removed.
 web_search = awk '/^\[/ { s = ($$0 =="[connectors.web_search]") } s && /^$(1)[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); gsub(/"/, ""); print; exit }' "$$conf" 2>/dev/null
 
+RUNTIME := $(firstword $(COMPOSE))
+runtime_down = echo "$(RUNTIME) is not installed or not running. Start Docker Desktop, OrbStack or colima, or use Podman: make searxng COMPOSE=\"podman compose\""
+
 searxng: ## Run SearXNG for web search on :8888 in Docker (COMPOSE="podman compose" for Podman)
+	@$(RUNTIME) info >/dev/null 2>&1 || { $(runtime_down); exit 1; }
 	$(COMPOSE) up -d --wait searxng
 
 # ADR 0034: the Android app that records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
@@ -387,7 +391,7 @@ else
 ASSISTANT_ENCRYPTION ?= key-file
 endif
 
-assistant: ## Run your own assistant on :18080, its encrypted database in ~/.local/share/personal-assistant; starts SearXNG when web search is on
+assistant: ## Run your own assistant on :18080, its encrypted database in ~/.local/share/personal-assistant; starts SearXNG for web search
 	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
 	mkdir -p "$(ASSISTANT_DATA)"; \
 	if [ ! -e "$(ASSISTANT_DB)" ]; then \
@@ -407,8 +411,13 @@ assistant: ## Run your own assistant on :18080, its encrypted database in ~/.loc
 	conf="$${PA_CONFIG:-config.toml}"; \
 	search="$${PA_WEB_SEARCH_ENABLED:-$$($(call web_search,enabled))}"; \
 	url="$${PA_SEARXNG_URL:-$$($(call web_search,url))}"; \
-	if [ "$$search" = true ] && [ "$${url:-http://127.0.0.1:8888}" = http://127.0.0.1:8888 ]; then \
+	if [ "$${url:-http://127.0.0.1:8888}" != http://127.0.0.1:8888 ]; then :; \
+	elif [ "$$search" = true ]; then \
 	  $(COMPOSE) up -d --wait searxng || echo "warning: SearXNG did not start, so web search fails until 'make searxng' works"; \
+	elif $(RUNTIME) info >/dev/null 2>&1; then \
+	  $(COMPOSE) start searxng >/dev/null 2>&1 || true; \
+	elif command -v $(RUNTIME) >/dev/null; then \
+	  echo "note: $(RUNTIME) is not running. Web search switched on in Settings needs it: start it, then 'make searxng'."; \
 	fi; \
 	cargo build --release --bin connector-gmail --bin personal-assistant; \
 	$(BACKEND_ENV) PA_PORT=18080 PA_DB_PATH="$(ASSISTANT_DB)" PA_DB_ENCRYPTION=$(ASSISTANT_ENCRYPTION) \
