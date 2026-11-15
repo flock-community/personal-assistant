@@ -17,6 +17,7 @@ import type {
   ModelList as WireModelList,
   Session as WireSession,
   SessionSummary as WireSessionSummary,
+  Round as WireRound,
   UserMessage,
   VaultSetting,
 } from "../generated/model/index";
@@ -50,6 +51,9 @@ import {
   type SessionView,
   type Message,
   type Task,
+  type RoundRunResult,
+  type RoundStatus,
+  type RoundSummary,
   type Transport,
   type VaultView,
 } from "./port";
@@ -130,6 +134,10 @@ export function nestHarness(values: HarnessValues): WireHarnessSettings {
     node[path[path.length - 1]!] = value;
   }
   return root as WireHarnessSettings;
+}
+
+function toRoundSummary(r: WireRound): RoundSummary {
+  return { outcome: r.outcome, endedAt: r.endedAt, notes: r.notes, tasks: r.tasks, events: r.events, mails: r.mails };
 }
 
 function toVaultView(setting: VaultSetting): VaultView {
@@ -439,6 +447,22 @@ export function httpTransport(): Transport {
 
     async forgetVault(): Promise<VaultView> {
       return toVaultView((await answered(() => api.ForgetVault())).body);
+    },
+
+    async getRounds(): Promise<RoundStatus> {
+      const { body } = await answered(() => api.GetRounds());
+      return {
+        enabled: body.enabled,
+        last: body.last ? toRoundSummary(body.last) : undefined,
+        nextDueAt: body.nextDueAt ?? undefined,
+        quiet: body.quiet,
+        brief: body.brief ? { writtenAt: body.brief.writtenAt, text: body.brief.text, fromMail: body.brief.fromMail, current: body.brief.current } : undefined,
+      };
+    },
+
+    async runRound(): Promise<RoundRunResult> {
+      const { body } = await answered(() => api.RunRound());
+      return body.ran && body.round ? { ran: true, round: toRoundSummary(body.round) } : { ran: false, skipped: body.skipped ?? "unknown" };
     },
   };
 }

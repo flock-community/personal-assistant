@@ -8,6 +8,7 @@ use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::{Fakes, ScriptedTranscriber};
 use pa_domain::model::{MessageId, SessionId};
+use pa_domain::round::BriefReply;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use topcoat::router::{Body, Router};
@@ -1109,4 +1110,57 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
     let (status, forgotten) = api.call("DELETE", "/vault", None).await;
     assert_eq!(status, 200);
     assert_eq!(forgotten["source"], "NONE");
+}
+
+#[tokio::test]
+async fn a_round_run_from_the_client_writes_the_latest_developments_that_the_status_shows() {
+    let fakes = Fakes::new();
+    fakes.vault.folder("/home/me/vault");
+    fakes.vault.put("Projects/House.md", "Offer due Friday\n- [ ] Call the notary", "2026-09-24T09:00:00Z");
+    fakes.model.round_reply(Ok(BriefReply {
+        brief: "The offer is due Friday; the notary waits for a call.".into(),
+    }));
+    let api = api_on(fakes);
+    api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault" }))).await;
+    let (_, before) = api.call("GET", "/rounds", None).await;
+    assert_eq!(
+        before,
+        json!({ "enabled": false, "last": null, "nextDueAt": null, "quiet": false, "brief": null })
+    );
+
+    let (status, run) = api.call("POST", "/rounds/run", None).await;
+
+    assert_eq!(status, 200);
+    assert_eq!((run["ran"].as_bool(), run["round"]["outcome"].as_str()), (Some(true), Some("BRIEFED")));
+    assert_eq!(
+        (run["round"]["notes"].as_u64(), run["round"]["tasks"].as_u64(), run["round"]["mails"].as_u64()),
+        (Some(1), Some(1), Some(0))
+    );
+    let (status, after) = api.call("GET", "/rounds", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(after["last"]["outcome"], "BRIEFED");
+    assert_eq!(after["brief"]["text"], "The offer is due Friday; the notary waits for a call.");
+    assert_eq!(
+        (after["brief"]["fromMail"].as_bool(), after["brief"]["current"].as_bool()),
+        (Some(false), Some(true))
+    );
+    assert!(after["brief"]["writtenAt"].is_string());
+    let (_, again) = api.call("POST", "/rounds/run", None).await;
+    assert_eq!(again["round"]["outcome"], "UNCHANGED");
+    assert_eq!(api.call("GET", "/suggestions", None).await.0, 404);
+}
+
+#[tokio::test]
+async fn a_page_from_another_origin_cannot_start_a_round() {
+    let api = trusting(&["http://localhost:[*]"]);
+    let request = topcoat::router::request::Request::builder()
+        .method("POST")
+        .uri("/rounds/run")
+        .header("origin", "https://evil.example")
+        .header("sec-fetch-site", "cross-site")
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_eq!(api.router.handle(request).await.status().as_u16(), 403);
+    assert!(api.fakes.model.round_prompts.lock().unwrap().is_empty());
 }

@@ -5,8 +5,8 @@ use std::sync::LazyLock;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    HarnessView, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, SendMessages,
-    SessionListItem, SessionView, Upcoming, VaultSource, VaultView,
+    HarnessView, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, RoundRun, RoundStatus,
+    SendMessages, SessionListItem, SessionView, Upcoming, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
@@ -14,6 +14,7 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
     ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, Relation, SessionId, UserMessage,
 };
+use pa_domain::round::{Round, RoundBrief};
 use pa_domain::tasks::{Project, Task};
 use regex::Regex;
 use serde::Deserialize;
@@ -503,4 +504,48 @@ pub(super) fn vault(view: &VaultView) -> Value {
         "source": source,
         "available": view.available,
     })
+}
+
+fn upper(name: &str) -> String {
+    name.to_uppercase()
+}
+
+pub(super) fn round(r: &Round) -> Value {
+    json!({
+        "id": r.id.to_string(),
+        "startedAt": instant(r.started_at),
+        "endedAt": instant(r.ended_at),
+        "outcome": upper(r.outcome.name()),
+        "notes": r.notes,
+        "tasks": r.tasks,
+        "events": r.events,
+        "mails": r.mails,
+        "model": r.model,
+    })
+}
+
+fn brief(b: &RoundBrief, current: bool) -> Value {
+    json!({
+        "writtenAt": instant(b.written_at),
+        "text": b.text,
+        "fromMail": b.from_mail,
+        "current": current,
+    })
+}
+
+pub(super) fn round_status(status: &RoundStatus) -> Value {
+    json!({
+        "enabled": status.enabled,
+        "last": status.last.as_ref().map(round),
+        "nextDueAt": status.next_due_at.map(instant),
+        "quiet": status.quiet,
+        "brief": status.brief.as_ref().map(|b| brief(b, status.brief_current)),
+    })
+}
+
+pub(super) fn round_run(run: &RoundRun) -> Value {
+    match run {
+        RoundRun::Ran(r) => json!({ "ran": true, "round": round(r), "skipped": null }),
+        RoundRun::Skipped(skip) => json!({ "ran": false, "round": null, "skipped": skip.name() }),
+    }
 }

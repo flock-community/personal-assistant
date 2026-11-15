@@ -14,6 +14,7 @@ mod mail_assist;
 mod migrations;
 mod pages;
 mod relations;
+mod rounds;
 mod sessions;
 mod summaries;
 mod tasks;

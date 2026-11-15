@@ -92,6 +92,8 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         disclosures: Arc::new(store.clone()),
         blocked: Arc::new(store.clone()),
         mail_assist: Arc::new(store.clone()),
+        rounds: Arc::new(store.clone()),
+        briefs: Arc::new(store.clone()),
         assistant_name: Arc::new(store.clone()),
         harness: Arc::new(store.clone()),
         pages: Arc::new(store.clone()),
@@ -165,6 +167,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     tracing::info!(pending, "queued pending extractions");
     let services_for_watch = services.clone();
     let services_for_mail = services.clone();
+    let services_for_rounds = services.clone();
     let services = services.clone();
     tokio::spawn(async move {
         services.consolidation.write_pending_summaries().await;
@@ -176,6 +179,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     if services_for_mail.mail.configured() {
         watch_mail(services_for_mail);
     }
+    watch_rounds(services_for_rounds);
     Ok(())
 }
 
@@ -191,6 +195,23 @@ fn watch_mail(services: Arc<Services>) {
             let minutes = u64::from(services.mail_assist.wake_minutes());
             tokio::time::sleep(std::time::Duration::from_secs(60 * minutes)).await;
             services.mail_assist.wake().await;
+        }
+    });
+}
+
+/// How often the Round task looks whether a Round may start (ADR 0040), and how long it waits after the start, so
+/// it does not compete with the start-up work.
+const ROUND_TICK: std::time::Duration = std::time::Duration::from_secs(60);
+const ROUND_FIRST_WAKE: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// The Round task (ADR 0040). Each wake checks the gate, so a switch saved in the client applies at the next tick.
+fn watch_rounds(services: Arc<Services>) {
+    tokio::spawn(async move {
+        tokio::time::sleep(ROUND_FIRST_WAKE).await;
+        let mut tick = tokio::time::interval(ROUND_TICK);
+        loop {
+            tick.tick().await;
+            services.rounds.wake().await;
         }
     });
 }

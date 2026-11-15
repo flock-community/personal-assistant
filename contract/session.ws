@@ -300,6 +300,26 @@ type MailAssistSettings {
   prefetchMaxMails: Integer?
 }
 
+/* mail is off by default: it sends a fixed inbox query to Gmail in the background. */
+type RoundSources {
+  vault: Boolean?,
+  noteTasks: Boolean?,
+  calendar: Boolean?,
+  mail: Boolean?
+}
+
+/* Rounds (ADR 0040), off by default. The quiet hours run from quietStart up to quietEnd, hours in place.zone. */
+type RoundSettings {
+  enabled: Boolean?,
+  intervalMinutes: Integer?,
+  idleMinutes: Integer?,
+  quietStart: Integer?,
+  quietEnd: Integer?,
+  lookbackHours: Integer?,
+  maxRoundSeconds: Integer?,
+  sources: RoundSources?
+}
+
 type ConnectorSwitch {
   enabled: Boolean?
 }
@@ -316,6 +336,7 @@ type HarnessSettings {
   context: ContextSettings?,
   calendar: CalendarSettings?,
   mailAssist: MailAssistSettings?,
+  rounds: RoundSettings?,
   connectors: ConnectorSettings?
 }
 
@@ -473,6 +494,67 @@ endpoint ChooseVault PUT VaultChoice /vault -> {
 /* Forgets the Vault chosen here, so the configured one is used again. */
 endpoint ForgetVault DELETE /vault -> {
   200 -> VaultSetting
+}
+
+/* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open note tasks, the
+   calendar of the next 24 hours and, when switched on, the newest inbox mails. It writes the Latest developments, a
+   short brief the next turn reads next to today's focus. It never acts. */
+/* BRIEFED: the Round wrote new Latest developments. NOTHING: the model wrote an empty brief. YIELDED: a turn started
+   and the Round stored nothing; it does not count for the interval. UNCHANGED: the Round read what the current brief
+   was written from, or nothing at all, so no model call was made. */
+enum RoundOutcome {
+  BRIEFED,
+  NOTHING,
+  UNCHANGED,
+  YIELDED,
+  EXPIRED,
+  FAILED
+}
+
+type Round {
+  id: String,
+  startedAt: Instant,
+  endedAt: Instant,
+  outcome: RoundOutcome,
+  notes: Integer,
+  tasks: Integer,
+  events: Integer,
+  mails: Integer,
+  model: String?
+}
+
+/* The newest Latest developments. current is false once they are from an earlier day or a day old: a turn then
+   leaves them out. fromMail is true when they were written from mail. */
+type RoundBrief {
+  writtenAt: Instant,
+  text: String,
+  fromMail: Boolean,
+  current: Boolean
+}
+
+/* nextDueAt is absent while Rounds are off. quiet is true in the quiet hours. */
+type RoundStatus {
+  enabled: Boolean,
+  last: Round?,
+  nextDueAt: Instant?,
+  quiet: Boolean,
+  brief: RoundBrief?
+}
+
+/* skipped says why no Round ran: turn, memory, no-source or running. */
+type RoundRunResult {
+  ran: Boolean,
+  round: Round?,
+  skipped: String?
+}
+
+endpoint GetRounds GET /rounds -> {
+  200 -> RoundStatus
+}
+
+/* Runs a Round now, also while Rounds are off or in the quiet hours. It gives way to a turn. */
+endpoint RunRound POST /rounds/run -> {
+  200 -> RoundRunResult
 }
 
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next

@@ -13,6 +13,7 @@ use pa_domain::model::{
     ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation, RelationId,
     Session, SessionId, TaskId, UserMessage,
 };
+use pa_domain::round::{Round, RoundBrief, Skip};
 use pa_domain::tasks::{Project, Task};
 
 use crate::harness::{Harness, InvalidSetting};
@@ -532,4 +533,33 @@ pub trait VaultSettings: Send + Sync {
 
     /// Forgets the saved choice, so the configuration's Vault is used again.
     async fn forget(&self) -> Result<VaultView, StoreError>;
+}
+
+/// Where Rounds stand (ADR 0040): whether they are on, the last Round, when the next is due, whether it is the quiet
+/// hours now, and the newest Latest developments, with whether they are still current.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoundStatus {
+    pub enabled: bool,
+    pub last: Option<Round>,
+    pub next_due_at: Option<DateTime<Utc>>,
+    pub quiet: bool,
+    pub brief: Option<RoundBrief>,
+    pub brief_current: bool,
+}
+
+/// What came of a request to run a Round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoundRun {
+    Ran(Round),
+    Skipped(Skip),
+}
+
+/// Rounds, for the client (ADR 0040).
+#[async_trait]
+pub trait Rounds: Send + Sync {
+    async fn status(&self) -> Result<RoundStatus, StoreError>;
+
+    /// Runs a Round now. It ignores the switch, the interval, the idle time and the quiet hours, and still gives way
+    /// to a turn.
+    async fn run(&self) -> Result<RoundRun, StoreError>;
 }

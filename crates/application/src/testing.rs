@@ -23,17 +23,19 @@ use pa_domain::model::{
     Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
+use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
 use pa_domain::tasks::{Project, Task, moved};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError,
-    DisclosureStore, FactStore, HarnessStore, ListedSession, MailAssistStore, ModelError, ModelGateway,
-    ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, RelationRename,
-    RelationStore, ReplyFailure, ReplyStats, ReplyStreams, ServedModels, SessionRepository,
-    SessionStateStore, StoreError, StreamedReply, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
-    VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WrittenPage,
+    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
+    ConnectorError, DisclosureStore, FactStore, HarnessStore, ListedSession, MailAssistStore, ModelError,
+    ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction,
+    RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels,
+    SessionRepository, SessionStateStore, StoreError, StreamedReply, TaskStore, ThreadStore,
+    ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText,
+    WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -62,6 +64,9 @@ struct State {
     blocked: Vec<BlockedCall>,
     mail_assist: Vec<MailAssistEntry>,
     mail_assist_runs: HashMap<String, DateTime<Utc>>,
+    rounds: Vec<Round>,
+    watermarks: HashMap<String, DateTime<Utc>>,
+    briefs: Vec<RoundBrief>,
     pages: Vec<WrittenPage>,
     assistant_name: Option<String>,
     vault: Option<VaultChoice>,
@@ -479,6 +484,12 @@ impl SessionRepository for InMemoryStore {
     fn extraction_done(&self, reply_id: MessageId) -> Result<(), StoreError> {
         self.with(|s| s.pending_extractions.retain(|(id, _)| *id != reply_id));
         Ok(())
+    }
+
+    fn last_user_message_at(&self) -> Result<Option<DateTime<Utc>>, StoreError> {
+        Ok(self.with(|s| {
+            s.sessions.iter().flat_map(|session| session.user_messages().map(|m| m.authored_at)).max()
+        }))
     }
 }
 
@@ -1014,6 +1025,53 @@ impl MailAssistStore for InMemoryStore {
     }
 }
 
+impl RoundStore for InMemoryStore {
+    fn record(&self, round: &Round, keep: usize) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.rounds.push(round.clone());
+            let over = s.rounds.len().saturating_sub(keep);
+            s.rounds.drain(..over);
+        });
+        Ok(())
+    }
+
+    fn latest(&self, limit: usize) -> Result<Vec<Round>, StoreError> {
+        Ok(self.with(|s| s.rounds.iter().rev().take(limit).cloned().collect()))
+    }
+
+    fn last_counted(&self) -> Result<Option<Round>, StoreError> {
+        Ok(self.with(|s| s.rounds.iter().rev().find(|r| r.outcome.counts()).cloned()))
+    }
+
+    fn watermark(&self, source: &str) -> Result<Option<DateTime<Utc>>, StoreError> {
+        Ok(self.with(|s| s.watermarks.get(source).copied()))
+    }
+
+    fn set_watermark(&self, source: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
+        self.with(|s| s.watermarks.insert(source.into(), at));
+        Ok(())
+    }
+}
+
+impl BriefStore for InMemoryStore {
+    fn save_brief(&self, brief: &RoundBrief, keep: usize) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.briefs.push(brief.clone());
+            let over = s.briefs.len().saturating_sub(keep);
+            s.briefs.drain(..over);
+        });
+        Ok(())
+    }
+
+    fn latest_brief(&self) -> Result<Option<RoundBrief>, StoreError> {
+        Ok(self.with(|s| s.briefs.last().cloned()))
+    }
+
+    fn briefs(&self) -> Result<Vec<RoundBrief>, StoreError> {
+        Ok(self.with(|s| s.briefs.iter().rev().cloned().collect()))
+    }
+}
+
 impl AssistantNameStore for InMemoryStore {
     fn assistant_name(&self) -> Result<Option<String>, StoreError> {
         Ok(self.with(|s| s.assistant_name.clone()))
@@ -1499,6 +1557,10 @@ pub struct ScriptedModel {
     verdicts: Mutex<VecDeque<Result<VerdictReply, ModelError>>>,
     mail_summary_hold: Mutex<Option<PageHold>>,
     turn_hold: Mutex<Option<PageHold>>,
+    round_replies: Mutex<VecDeque<Result<BriefReply, ModelError>>>,
+    round_hold: Mutex<Option<PageHold>>,
+    /// Every prompt of a Round the model was given, in order.
+    pub round_prompts: Mutex<Vec<RoundPrompt>>,
     /// Every prompt the model was given about a mail, summary or verdict, in order.
     pub mail_prompts: Mutex<Vec<MailPrompt>>,
     summaries_in_flight: std::sync::atomic::AtomicUsize,
@@ -1555,6 +1617,18 @@ impl ScriptedModel {
     pub fn hold_next_mail_summary(&self) -> PageHold {
         let hold = PageHold::default();
         *self.mail_summary_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    /// The next answer to a Round. Without one the model writes an empty brief.
+    pub fn round_reply(&self, reply: Result<BriefReply, ModelError>) {
+        self.round_replies.lock().unwrap().push_back(reply);
+    }
+
+    /// The next Round's model call waits until the hold is released.
+    pub fn hold_next_round(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.round_hold.lock().unwrap() = Some(hold.clone());
         hold
     }
 
@@ -1698,6 +1772,16 @@ impl ModelGateway for ScriptedModel {
         self.verdicts.lock().unwrap().pop_front().unwrap_or_else(|| {
             Ok(VerdictReply { spam_or_phishing: false, assistant_instructions: false, reason: "ok".into() })
         })
+    }
+
+    async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
+        self.round_prompts.lock().unwrap().push(prompt.clone());
+        let hold = self.round_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.started.notify_one();
+            hold.released.notified().await;
+        }
+        self.round_replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(BriefReply::default()))
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
@@ -1924,6 +2008,8 @@ impl Fakes {
             disclosures: self.store.clone(),
             blocked: self.store.clone(),
             mail_assist: self.store.clone(),
+            rounds: self.store.clone(),
+            briefs: self.store.clone(),
             assistant_name: self.store.clone(),
             harness: self.store.clone(),
             pages: self.store.clone(),

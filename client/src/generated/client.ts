@@ -17,6 +17,8 @@ import {GetMail} from "./endpoint/GetMail"
 import {GetVault} from "./endpoint/GetVault"
 import {ChooseVault} from "./endpoint/ChooseVault"
 import {ForgetVault} from "./endpoint/ForgetVault"
+import {GetRounds} from "./endpoint/GetRounds"
+import {RunRound} from "./endpoint/RunRound"
 import {AnswerApproval} from "./endpoint/AnswerApproval"
 import {ListPendingApprovals} from "./endpoint/ListPendingApprovals"
 import {ListStandingApprovals} from "./endpoint/ListStandingApprovals"
@@ -374,5 +376,17 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = RenameAssistant.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return RenameAssistant.client(serialization).from(rawResponse)
+  },
+  GetRounds: async () => {
+    const req = GetRounds.request()
+    const rawRequest = GetRounds.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetRounds.client(serialization).from(rawResponse)
+  },
+  RunRound: async () => {
+    const req = RunRound.request()
+    const rawRequest = RunRound.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RunRound.client(serialization).from(rawResponse)
   },
 })

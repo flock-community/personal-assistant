@@ -75,6 +75,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(get_vault)
         .route(choose_vault)
         .route(forget_vault)
+        .route(get_rounds)
+        .route(run_round)
         .route(answer_approval)
         .route(pending_approvals)
         .route(standing_approvals)
@@ -655,6 +657,18 @@ async fn choose_vault(cx: &Cx, JsonBody(body): JsonBody<VaultChoiceDto>) -> Resu
 #[route(DELETE "/vault")]
 async fn forget_vault(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::vault(&inbound(cx).vault.forget().await?)))
+}
+
+/// Where Rounds stand, with the newest Latest developments (ADR 0040).
+#[route(GET "/rounds")]
+async fn get_rounds(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::round_status(&inbound(cx).rounds.status().await?)))
+}
+
+/// Runs a Round now. It ignores the switch, the interval and the quiet hours, and gives way to a turn.
+#[route(POST "/rounds/run")]
+async fn run_round(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::round_run(&inbound(cx).rounds.run().await?)))
 }
 
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.

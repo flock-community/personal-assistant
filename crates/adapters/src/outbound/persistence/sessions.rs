@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{
     ListedSession, PendingExtraction, SessionRepository, SessionStateStore, StoreError,
 };
@@ -304,6 +305,13 @@ impl SessionRepository for SqliteStore {
     fn extraction_done(&self, reply_id: MessageId) -> Result<(), StoreError> {
         self.with(|c| c.execute("DELETE FROM pending_extractions WHERE reply_id = ?1", [Id(reply_id.0)]))
             .map(drop)
+    }
+
+    fn last_user_message_at(&self) -> Result<Option<DateTime<Utc>>, StoreError> {
+        self.with(|c| {
+            c.query_row("SELECT max(authored_at) FROM messages WHERE role = 'USER'", [], |r| r.get(0))
+        })
+        .map(|micros: Option<i64>| micros.map(decode_instant))
     }
 }
 

@@ -86,6 +86,11 @@ fn a_value_out_of_its_range_an_unknown_key_and_a_bad_zone_are_refused_by_key() {
         ("mail_assist.prefetch_max_mails", "201"),
         ("mail_assist.prefetch_max_mails", "0"),
         ("mail_assist.prefetch", "maybe"),
+        ("rounds.interval_minutes", "14"),
+        ("rounds.quiet_start", "24"),
+        ("rounds.sources.mail", "maybe"),
+        ("rounds.max_round_seconds", "9"),
+        ("rounds.enabled", "maybe"),
     ] {
         let outcome = services.harness.save(&values(&[(key, value)])).unwrap();
         let HarnessSave::Invalid(invalid) = outcome else { panic!("{key} saved") };
@@ -111,6 +116,32 @@ fn the_mail_assist_settings_are_saved_as_overrides_and_reach_the_live_settings()
     );
     let mail_assist = view.saved.settings.mail_assist;
     assert_eq!((mail_assist.summary.cap, mail_assist.summary.ttl_days, mail_assist.prefetch), (10, 14, true));
+}
+
+#[test]
+fn the_round_settings_are_off_by_default_and_a_saved_value_reaches_the_live_settings() {
+    let fakes = Fakes::new();
+    let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
+    let rounds = services.harness.view().saved.settings.rounds;
+    assert!(!rounds.enabled && !rounds.sources.mail);
+
+    let view = saved(
+        services
+            .harness
+            .save(&values(&[
+                ("rounds.enabled", "true"),
+                ("rounds.sources.note_tasks", "false"),
+                ("rounds.sources.mail", "true"),
+            ]))
+            .unwrap(),
+    );
+
+    let sources = view.saved.settings.rounds.sources;
+    assert!(view.saved.settings.rounds.enabled);
+    assert_eq!(
+        (sources.vault, sources.note_tasks, sources.calendar, sources.mail),
+        (true, false, true, true)
+    );
 }
 
 #[test]

@@ -15,10 +15,12 @@ use crate::model::{
     ConnectorExchange, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, Session,
     SessionId, Subject, Thread, ThreadId, ThreadSummary,
 };
+use crate::round::RoundBrief;
 
 const NO_THREAD: &str = "No thread";
 const DISCLOSURES: &str = "Disclosures";
 const MAIL_ASSIST: &str = "Mail assist";
+const DEVELOPMENTS: &str = "Latest developments";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +43,8 @@ pub struct AuditRecords<'a> {
     pub relations: &'a HashMap<RelationId, Relation>,
     /// What the assistant stored about the user's mail (ADR 0038).
     pub mail_assist: &'a [MailAssistEntry],
+    /// The Latest developments that Rounds wrote and that are still kept (ADR 0040).
+    pub briefs: &'a [RoundBrief],
 }
 
 pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
@@ -51,6 +55,7 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.subjects.iter().map(|subject| pages.subject_page(*subject)));
     result.extend(pages.disclosures_page());
     result.extend(pages.mail_assist_page());
+    result.extend(pages.developments_page());
     result
 }
 
@@ -66,6 +71,7 @@ struct Pages<'a> {
     exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     relations: &'a HashMap<RelationId, Relation>,
     mail_assist: Vec<&'a MailAssistEntry>,
+    briefs: Vec<&'a RoundBrief>,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -100,6 +106,8 @@ impl<'a> Pages<'a> {
         mail_assist.sort_by(|a, b| {
             (a.updated_at, &a.mail_id, a.kind.name()).cmp(&(b.updated_at, &b.mail_id, b.kind.name()))
         });
+        let mut briefs: Vec<&RoundBrief> = records.briefs.iter().collect();
+        briefs.sort_by_key(|b| (b.written_at, b.round_id));
         Self {
             sessions,
             facts,
@@ -112,6 +120,7 @@ impl<'a> Pages<'a> {
             exchanges: records.exchanges,
             relations: records.relations,
             mail_assist,
+            briefs,
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -161,6 +170,9 @@ impl<'a> Pages<'a> {
         if !self.mail_assist.is_empty() {
             let _ =
                 write!(body, "\n## {MAIL_ASSIST} ({})\n\n- {}\n", self.mail_assist.len(), link(MAIL_ASSIST));
+        }
+        if !self.briefs.is_empty() {
+            let _ = write!(body, "\n## {DEVELOPMENTS} ({})\n\n- {}\n", self.briefs.len(), link(DEVELOPMENTS));
         }
         page("Index".into(), "Index.md".into(), body)
     }
@@ -323,6 +335,27 @@ impl<'a> Pages<'a> {
             })
             .collect();
         Some(page(MAIL_ASSIST.into(), format!("{MAIL_ASSIST}.md"), blocks.join("\n")))
+    }
+
+    fn developments_page(&self) -> Option<AuditPage> {
+        if self.briefs.is_empty() {
+            return None;
+        }
+        let blocks: Vec<String> = self
+            .briefs
+            .iter()
+            .map(|b| {
+                let mut head = format!("Written {}", minute(b.written_at));
+                if let Some(model) = &b.model {
+                    let _ = write!(head, " · {model}");
+                }
+                if b.from_mail {
+                    head.push_str(" · read mail");
+                }
+                format!("{head}\n\n{}\n", quote(&b.text))
+            })
+            .collect();
+        Some(page(DEVELOPMENTS.into(), format!("{DEVELOPMENTS}.md"), blocks.join("\n")))
     }
 
     fn disclosure_line(&self, disclosure: &Disclosure) -> String {

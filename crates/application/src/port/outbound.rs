@@ -20,6 +20,7 @@ use pa_domain::model::{
     MessageId, ProjectId, Relation, RelationId, Session, SessionId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
+use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
 use pa_domain::tasks::{Project, Task};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
@@ -224,6 +225,9 @@ pub trait SessionRepository: Send + Sync {
 
     /// Records that the Extraction of the reply ran.
     fn extraction_done(&self, reply_id: MessageId) -> Result<(), StoreError>;
+
+    /// When the user's newest Message was written, in any Session. A Round waits for the user to be idle (ADR 0040).
+    fn last_user_message_at(&self) -> Result<Option<DateTime<Utc>>, StoreError>;
 }
 
 pub trait SessionStateStore: Send + Sync {
@@ -406,6 +410,9 @@ pub trait ModelGateway: Send + Sync {
     /// The verdict on one mail; the engine enforces the reply schema during sampling (ADR 0005).
     async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError>;
 
+    /// The Latest developments of one Round, with no tools on offer; the engine enforces the reply schema (ADR 0040).
+    async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError>;
+
     /// The chat models the model server serves, and the one the calls use (ADR 0024).
     async fn models(&self) -> Result<ServedModels, ModelError>;
 
@@ -585,6 +592,43 @@ pub trait MailAssistStore: Send + Sync {
     fn last_run(&self, task: &str) -> Result<Option<DateTime<Utc>>, StoreError>;
 
     fn record_run(&self, task: &str, at: DateTime<Utc>) -> Result<(), StoreError>;
+}
+
+/// The Rounds that ran and the Watermark of each source (ADR 0040).
+pub trait RoundStore: Send + Sync {
+    /// Stores the Round and keeps only the newest `keep`.
+    fn record(&self, round: &Round, keep: usize) -> Result<(), StoreError>;
+
+    /// The newest Rounds, newest first, at most `limit`.
+    fn latest(&self, limit: usize) -> Result<Vec<Round>, StoreError>;
+
+    /// The newest Round that counts for the interval: any but one that gave way to a turn.
+    fn last_counted(&self) -> Result<Option<Round>, StoreError>;
+
+    fn watermark(&self, source: &str) -> Result<Option<DateTime<Utc>>, StoreError>;
+
+    fn set_watermark(&self, source: &str, at: DateTime<Utc>) -> Result<(), StoreError>;
+}
+
+/// The Latest developments that Rounds wrote (ADR 0040). The newest is the current one.
+pub trait BriefStore: Send + Sync {
+    /// Stores the brief and keeps only the newest `keep`.
+    fn save_brief(&self, brief: &RoundBrief, keep: usize) -> Result<(), StoreError>;
+
+    fn latest_brief(&self) -> Result<Option<RoundBrief>, StoreError>;
+
+    /// Every kept brief, newest first.
+    fn briefs(&self) -> Result<Vec<RoundBrief>, StoreError>;
+}
+
+/// The open note tasks a Round reads (ADR 0040): unchecked `- [ ]` lines in Vault notes.
+#[async_trait]
+pub trait NoteTaskSource: Send + Sync {
+    /// Whether the source can be read now.
+    fn available(&self) -> bool;
+
+    /// The open note tasks whose note changed after `since`, the most recently changed first, at most `limit`.
+    async fn changed_since(&self, since: DateTime<Utc>, limit: usize) -> Vec<NoteTask>;
 }
 
 /// The name the user gave the assistant (ADR 0035). None until they give one.

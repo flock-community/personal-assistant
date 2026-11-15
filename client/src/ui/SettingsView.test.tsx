@@ -74,3 +74,16 @@ describe("SettingsView", () => {
     expect(render()).toContain("Loading settings.");
   });
 });
+
+describe("SettingsView with Rounds", () => {
+  it("puts one read-only line with the brief and Run now under the Rounds settings only", () => {
+    const rounds = { onStatus: async () => ({ enabled: false, quiet: false }), onRun: async () => ({ ran: false as const, skipped: "no-source" }) };
+    const shown: HarnessView = { ...view, settings: { ...view.settings, "rounds.enabled": false, "rounds.sources.mail": false } };
+
+    const html = renderToStaticMarkup(<SettingsView view={shown} onSave={noop} onReset={noop} rounds={rounds} />);
+
+    expect(html).toMatch(/<legend class="page-heading">Rounds<\/legend>[\s\S]*data-key="rounds.sources.mail"[\s\S]*aria-label="Last round"[\s\S]*View brief[\s\S]*Run now[\s\S]*<legend class="page-heading">Connectors<\/legend>/);
+    expect(html).toMatch(/aria-expanded="false"/);
+    expect(renderToStaticMarkup(<SettingsView view={shown} onSave={noop} onReset={noop} />)).not.toContain("Run now");
+  });
+});

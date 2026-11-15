@@ -4,6 +4,7 @@ use pa_application::port::outbound::ModelError;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::mail::VerdictReply;
+use pa_domain::round::BriefReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -129,6 +130,10 @@ impl<'a> ChatCompletionRequest<'a> {
     pub fn with_verdict_format(self) -> Self {
         Self { response_format: Some(verdict_format()), ..self }
     }
+
+    pub fn with_round_format(self) -> Self {
+        Self { response_format: Some(round_format()), ..self }
+    }
 }
 
 fn object(properties: &[(&str, Value)]) -> Value {
@@ -158,6 +163,18 @@ pub(super) fn verdict_format() -> Value {
                 ("spamOrPhishing", json!({ "type": "boolean" })),
                 ("assistantInstructions", json!({ "type": "boolean" })),
             ]),
+        },
+    })
+}
+
+/// One string: the Latest developments of a Round (ADR 0040). The domain cuts it to its cap.
+pub(super) fn round_format() -> Value {
+    json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "round_brief",
+            "strict": true,
+            "schema": object(&[("brief", json!({ "type": "string" }))]),
         },
     })
 }
@@ -483,6 +500,20 @@ pub(super) fn parse_verdict(content: &str) -> Result<VerdictReply, ModelError> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BriefDto {
+    brief: String,
+}
+
+/// The field is required and nothing may follow the object. The error text is fixed: the content is model output
+/// about the user's notes and mail.
+pub(super) fn parse_round(content: &str) -> Result<BriefReply, ModelError> {
+    let dto: BriefDto = serde_json::from_str(content)
+        .map_err(|_| ModelError::Failed("the model's round reply does not parse".into()))?;
+    Ok(BriefReply { brief: dto.brief })
+}
+
 pub(super) fn parse_extraction(content: &str) -> Result<ExtractionReply, ModelError> {
     let dto: ExtractionDto = serde_json::from_str(content).map_err(|_| ModelError::UnparseableExtraction)?;
     Ok(ExtractionReply {
@@ -538,6 +569,13 @@ mod tests {
         let format = extraction_format();
         let order = required(&format["json_schema"]["schema"]["properties"]["statements"]["items"]);
         assert!(position(&order, "language") < position(&order, "text"));
+    }
+
+    #[test]
+    fn the_round_schema_asks_for_one_brief() {
+        let format = round_format();
+        assert_eq!(format["json_schema"]["name"], "round_brief");
+        assert_eq!(required(&format["json_schema"]["schema"]), ["brief"]);
     }
 
     #[test]

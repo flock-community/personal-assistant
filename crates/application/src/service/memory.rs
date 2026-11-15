@@ -14,6 +14,7 @@ use pa_domain::context::Context;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::notebook::PagePrompt;
+use pa_domain::round::{BriefReply, RoundPrompt};
 
 use super::{ConsolidationService, EmbeddingBackfill, NotebookService, ReplyService, kind};
 use crate::port::inbound::{Consolidation, Notebook};
@@ -185,6 +186,10 @@ impl ModelGateway for MemoryWatch {
 
     async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError> {
         self.observe(self.inner.check_mail(prompt).await, true)
+    }
+
+    async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
+        self.observe(self.inner.summarize_round(prompt).await, true)
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {

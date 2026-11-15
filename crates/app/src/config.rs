@@ -7,7 +7,9 @@ use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
-use pa_application::settings::{ContextParts, KindLimit, MailAssistSettings, RecallSettings, Settings};
+use pa_application::settings::{
+    ContextParts, KindLimit, MailAssistSettings, RecallSettings, RoundSettings, RoundSources, Settings,
+};
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
 use pa_domain::vault::{DEFAULT_WRITABLE_FOLDER, VaultChoice};
 use serde::Deserialize;
@@ -26,6 +28,7 @@ pub struct Config {
     pub notebook: NotebookConfig,
     pub calendar: CalendarConfig,
     pub mail_assist: MailAssistConfig,
+    pub rounds: RoundsConfig,
     pub connectors: ConnectorsConfig,
     pub vault: VaultConfig,
 }
@@ -105,6 +108,85 @@ impl From<MailAssistSettings> for MailAssistConfig {
 impl Default for MailAssistConfig {
     fn default() -> Self {
         Settings::default().mail_assist.into()
+    }
+}
+
+/// The sources a Round reads (ADR 0040).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoundSourcesConfig {
+    pub vault: bool,
+    pub note_tasks: bool,
+    pub calendar: bool,
+    pub mail: bool,
+}
+
+impl From<RoundSources> for RoundSourcesConfig {
+    fn from(s: RoundSources) -> Self {
+        Self { vault: s.vault, note_tasks: s.note_tasks, calendar: s.calendar, mail: s.mail }
+    }
+}
+
+impl From<&RoundSourcesConfig> for RoundSources {
+    fn from(s: &RoundSourcesConfig) -> Self {
+        Self { vault: s.vault, note_tasks: s.note_tasks, calendar: s.calendar, mail: s.mail }
+    }
+}
+
+impl Default for RoundSourcesConfig {
+    fn default() -> Self {
+        Settings::default().rounds.sources.into()
+    }
+}
+
+/// Rounds (ADR 0040): a background pass, while the user is idle, that keeps the Latest developments up to date. Off
+/// by default, and so is its mail source.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoundsConfig {
+    pub enabled: bool,
+    pub interval_minutes: u32,
+    pub idle_minutes: u32,
+    pub quiet_start: u32,
+    pub quiet_end: u32,
+    pub lookback_hours: u32,
+    pub max_round_seconds: u32,
+    pub sources: RoundSourcesConfig,
+}
+
+impl From<RoundSettings> for RoundsConfig {
+    fn from(r: RoundSettings) -> Self {
+        Self {
+            enabled: r.enabled,
+            interval_minutes: r.interval_minutes,
+            idle_minutes: r.idle_minutes,
+            quiet_start: r.quiet_start,
+            quiet_end: r.quiet_end,
+            lookback_hours: r.lookback_hours,
+            max_round_seconds: r.max_round_seconds,
+            sources: r.sources.into(),
+        }
+    }
+}
+
+impl From<&RoundsConfig> for RoundSettings {
+    fn from(r: &RoundsConfig) -> Self {
+        Self {
+            enabled: r.enabled,
+            interval_minutes: r.interval_minutes,
+            idle_minutes: r.idle_minutes,
+            quiet_start: r.quiet_start,
+            quiet_end: r.quiet_end,
+            lookback_hours: r.lookback_hours,
+            max_round_seconds: r.max_round_seconds,
+            sources: (&r.sources).into(),
+        }
+    }
+}
+
+impl Default for RoundsConfig {
+    fn default() -> Self {
+        Settings::default().rounds.into()
     }
 }
 
@@ -603,6 +685,7 @@ impl Config {
                     prefetch_max_mails: m.prefetch_max_mails,
                 }
             },
+            rounds: (&self.rounds).into(),
             assistant_name: assistant_name(&self.assistant.name)
                 .context("assistant.name must be 1 to 40 characters on one line")?,
             vault: self.vault_choice(),
@@ -656,6 +739,7 @@ impl Config {
         config.place = PlaceConfig { location: s.place.location.clone(), zone: s.place.zone.name().into() };
         config.calendar.days = s.calendar_days;
         config.mail_assist = s.mail_assist.into();
+        config.rounds = s.rounds.into();
         config.inference.enable_thinking = harness.enable_thinking;
         config.connectors.gmail.enabled = harness.connectors.gmail;
         config.connectors.web_search.enabled = harness.connectors.web_search;

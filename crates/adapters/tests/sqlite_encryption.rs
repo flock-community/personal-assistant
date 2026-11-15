@@ -203,3 +203,28 @@ fn a_key_round_trips_as_hex_and_never_prints() {
     assert!(!format!("{key:?}").contains(&key.to_hex()));
     assert!(DatabaseKey::from_hex("zz").is_err());
 }
+
+#[test]
+fn the_latest_developments_in_an_encrypted_database_leave_no_plain_text() {
+    use pa_application::port::outbound::BriefStore;
+    use pa_domain::model::RoundId;
+    use pa_domain::round::RoundBrief;
+
+    let place = Place::new();
+    let saved = RoundBrief {
+        round_id: RoundId::mint(),
+        written_at: "2026-01-01T00:00:00Z".parse().unwrap(),
+        text: "The spare key is still under the flowerpot.".into(),
+        fingerprint: "f".into(),
+        from_mail: true,
+        model: None,
+    };
+    {
+        let store = SqliteStore::open_encrypted(&place.database_in_dir(), &place.keys()).unwrap();
+        store.save_brief(&saved, 20).unwrap();
+    }
+
+    assert!(!contains(&place.bytes(), b"lowerpot"));
+    let store = SqliteStore::open_encrypted(&place.database(), &place.keys()).unwrap();
+    assert_eq!(store.latest_brief().unwrap(), Some(saved));
+}

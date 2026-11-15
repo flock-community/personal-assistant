@@ -64,7 +64,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 42] = [
+pub const SPECS: [Spec; 53] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -105,6 +105,17 @@ pub const SPECS: [Spec; 42] = [
     switch("mail_assist.prefetch", Applies::Live),
     spec("mail_assist.prefetch_every_hours", Kind::Count, 1.0, 168.0, Applies::Live),
     spec("mail_assist.prefetch_max_mails", Kind::Count, 1.0, 200.0, Applies::Live),
+    switch("rounds.enabled", Applies::Live),
+    spec("rounds.interval_minutes", Kind::Count, 15.0, 1_440.0, Applies::Live),
+    spec("rounds.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
+    spec("rounds.quiet_start", Kind::Count, 0.0, 23.0, Applies::Live),
+    spec("rounds.quiet_end", Kind::Count, 0.0, 23.0, Applies::Live),
+    spec("rounds.lookback_hours", Kind::Count, 1.0, 720.0, Applies::Live),
+    spec("rounds.max_round_seconds", Kind::Count, 10.0, 1_800.0, Applies::Live),
+    switch("rounds.sources.vault", Applies::Live),
+    switch("rounds.sources.note_tasks", Applies::Live),
+    switch("rounds.sources.calendar", Applies::Live),
+    switch("rounds.sources.mail", Applies::Live),
     switch("connectors.gmail.enabled", Applies::AtRestart),
     switch("connectors.web_search.enabled", Applies::AtRestart),
 ];
@@ -194,6 +205,17 @@ impl Harness {
             "mail_assist.prefetch" => Slot::Switch(&mut s.mail_assist.prefetch),
             "mail_assist.prefetch_every_hours" => Slot::Small(&mut s.mail_assist.prefetch_every_hours),
             "mail_assist.prefetch_max_mails" => Slot::Small(&mut s.mail_assist.prefetch_max_mails),
+            "rounds.enabled" => Slot::Switch(&mut s.rounds.enabled),
+            "rounds.interval_minutes" => Slot::Small(&mut s.rounds.interval_minutes),
+            "rounds.idle_minutes" => Slot::Small(&mut s.rounds.idle_minutes),
+            "rounds.quiet_start" => Slot::Small(&mut s.rounds.quiet_start),
+            "rounds.quiet_end" => Slot::Small(&mut s.rounds.quiet_end),
+            "rounds.lookback_hours" => Slot::Small(&mut s.rounds.lookback_hours),
+            "rounds.max_round_seconds" => Slot::Small(&mut s.rounds.max_round_seconds),
+            "rounds.sources.vault" => Slot::Switch(&mut s.rounds.sources.vault),
+            "rounds.sources.note_tasks" => Slot::Switch(&mut s.rounds.sources.note_tasks),
+            "rounds.sources.calendar" => Slot::Switch(&mut s.rounds.sources.calendar),
+            "rounds.sources.mail" => Slot::Switch(&mut s.rounds.sources.mail),
             "connectors.gmail.enabled" => Slot::Switch(&mut self.connectors.gmail),
             "connectors.web_search.enabled" => Slot::Switch(&mut self.connectors.web_search),
             _ => return None,

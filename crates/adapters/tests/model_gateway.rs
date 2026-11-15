@@ -10,6 +10,7 @@ use pa_domain::context::Context;
 use pa_domain::extraction::ExtractionPrompt;
 use pa_domain::mail::MailPrompt;
 use pa_domain::model::{AssistantMessage, Message, MessageId, UserMessage};
+use pa_domain::round::RoundPrompt;
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -334,6 +335,50 @@ async fn a_verdict_that_is_off_schema_partial_or_not_json_is_a_failure_and_never
 
         let Err(ModelError::Failed(reason)) = result else { panic!("not a failure: {answer}") };
         assert_eq!(reason, "the model's verdict does not parse");
+    }
+}
+
+fn round_prompt() -> RoundPrompt {
+    RoundPrompt { instruction: "Keep a brief.".into(), input: "Projects/House.md · Offer due Friday".into() }
+}
+
+#[tokio::test]
+async fn a_round_is_asked_under_the_brief_schema_with_no_tools_and_thinking_off() {
+    let (mock, gateway) = llama().await;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(whole(r#"{"brief":"The offer is due Friday."}"#))
+        .mount(&mock)
+        .await;
+
+    let reply = gateway.summarize_round(&round_prompt()).await.unwrap();
+
+    assert_eq!(reply.brief, "The offer is due Friday.");
+    let request = body(&mock.received_requests().await.unwrap()[0]);
+    let prompt = round_prompt();
+    assert_eq!(roles(&request), [("system".into(), prompt.instruction), ("user".into(), prompt.input)]);
+    assert_eq!(request["response_format"]["json_schema"]["name"], "round_brief");
+    assert_eq!(request["response_format"]["json_schema"]["strict"], true);
+    assert_eq!(request["response_format"]["json_schema"]["schema"]["required"], json!(["brief"]));
+    assert_eq!(request["chat_template_kwargs"]["enable_thinking"], false);
+    assert!(request.get("tools").is_none());
+}
+
+#[tokio::test]
+async fn a_round_reply_that_is_off_schema_or_not_json_is_a_failure() {
+    for answer in [
+        "not json",
+        r#"{"summary":"x"}"#,
+        r#"{"brief":"x","extra":1}"#,
+        r#"{"brief":"x"} and more"#,
+        r#"{"brief":3}"#,
+    ] {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions")).respond_with(whole(answer)).mount(&mock).await;
+
+        let Err(ModelError::Failed(reason)) = gateway.summarize_round(&round_prompt()).await else {
+            panic!("not a failure: {answer}")
+        };
+        assert_eq!(reason, "the model's round reply does not parse");
     }
 }
 

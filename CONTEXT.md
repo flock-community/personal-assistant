@@ -31,12 +31,30 @@ The user's first Session, in which the assistant says what it is, what it holds 
 _Avoid_: Setup, intake, registration, profile
 
 **Check-in**:
-The fixed first Message of the first Session the user opens on a day, asking what they most want to achieve that day. The user's answer is **today's focus**: the assistant suggests starting there, and later in the day reminds the user of it when a conversation drifts away. It is asked again in each new Session until the user answers. The answer enters Recall through Extraction like any other Message; nothing else stores it.
+The fixed first Message of the first Session the user opens on a day, asking what they most want to achieve that day. The user's answer is **today's focus**: the assistant suggests starting there, and later in the day reminds the user of it when a conversation drifts away. It is asked again in each new Session until the user answers. The answer enters Recall through Extraction like any other Message; nothing else stores it. A Round relates the Latest developments to it.
 _Avoid_: Morning prompt, daily goal, standup
 
 **Context Assembly**:
 Choosing what the assistant knows at a given turn, and how it is worded. The same Fact included or omitted, attributed or stated plainly, changes what the assistant does with it.
 _Avoid_: Prompt building, context window management, RAG
+
+### Rounds and focus
+
+**Round**:
+A background pass the assistant makes while the user is idle, to keep itself up to date: it reads the Vault notes the user changed, the note tasks in them, the next day of the Calendar and, when the user switches it on, the newest mail, and writes the Latest developments. It runs outside any Session, no Extraction follows it and nothing it reads enters Recall. It never makes a Lookup the model asked for and never an Outward Act, and it leaves the user nothing to answer. It does not start while a turn runs and stops when one starts.
+_Avoid_: Heartbeat, cron job, background agent
+
+**Latest developments**:
+A short brief a Round writes for the assistant itself: what is new and coming up, related to today's focus. Each new one replaces the last. A turn reads the current one next to today's focus, as the assistant's own summary of outside data, until the day ends. It is not a Fact, not part of Recall and not System Framing, and the user never has to read it. Older ones are kept, up to a cap, for the Audit Export.
+_Avoid_: Digest, daily summary, news, Round brief
+
+**Note task**:
+An unchecked `- [ ]` line in a Vault note, which a Round reads and never changes. It is not a Task: the user wrote it in a note, not in the task list.
+_Avoid_: Todo, Commitment, action item
+
+**Watermark**:
+For one source, the point up to which a Round has read it. The next Round marks what came after as new.
+_Avoid_: Cursor, checkpoint, last sync
 
 ### Recall and the Notebook
 
@@ -223,7 +241,7 @@ _Avoid_: Voice note, recording
 One turn in a Session, in either direction. A Message from the user carries one Utterance; a Message from the assistant carries its reply. It is the unit the client sends, the unit a Session lists, and the unit the server stores. A Fact is extracted from a Message from the user, and the Audit Export pairs every Statement with the Message it was written from.
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, and the Latest developments that Rounds wrote.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:

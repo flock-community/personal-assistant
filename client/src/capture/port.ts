@@ -327,6 +327,38 @@ export interface VaultView {
   available: boolean;
 }
 
+export interface RoundSummary {
+  outcome: "BRIEFED" | "NOTHING" | "UNCHANGED" | "YIELDED" | "EXPIRED" | "FAILED";
+  endedAt: string;
+  notes: number;
+  tasks: number;
+  events: number;
+  mails: number;
+}
+
+/**
+ * The newest Latest developments a Round wrote (ADR 0040): a short brief the assistant reads next to today's focus.
+ * `current` is false once it is from an earlier day or a day old; a turn then leaves it out.
+ */
+export interface RoundBrief {
+  writtenAt: string;
+  text: string;
+  fromMail: boolean;
+  current: boolean;
+}
+
+/** Where Rounds stand: `nextDueAt` is absent while they are off. */
+export interface RoundStatus {
+  enabled: boolean;
+  last?: RoundSummary;
+  nextDueAt?: string;
+  quiet: boolean;
+  brief?: RoundBrief;
+}
+
+/** What came of "Run now": the Round, or why none ran (turn, memory, no-source, running). */
+export type RoundRunResult = { ran: true; round: RoundSummary } | { ran: false; skipped: string };
+
 /**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
@@ -430,4 +462,8 @@ export interface Transport {
   chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
   /** Forgets the Vault chosen in the client: the configured one applies again. */
   forgetVault(): Promise<VaultView>;
+  /** Where Rounds stand, with the newest Latest developments (ADR 0040). */
+  getRounds(): Promise<RoundStatus>;
+  /** Runs a Round now, also while Rounds are off. It gives way to a turn. */
+  runRound(): Promise<RoundRunResult>;
 }

@@ -725,6 +725,13 @@ export function App() {
   const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
   const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
   const onCalendarRange = useCallback((from: string, to: string) => mailCall(() => transportRef.current.getCalendar(from, to)), [mailCall]);
+  const roundActions = useMemo(
+    () => ({
+      onStatus: () => mailCall(() => transportRef.current.getRounds()),
+      onRun: () => mailCall(() => transportRef.current.runRound()),
+    }),
+    [mailCall],
+  );
 
   async function onToggleAudit() {
     setViewError(undefined);
@@ -1242,6 +1249,7 @@ export function App() {
                   onReset={() => harnessCall(() => transportRef.current.resetHarness())}
                   onRenameAssistant={renameAssistant}
                   vault={vaultActions}
+                  rounds={roundActions}
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />

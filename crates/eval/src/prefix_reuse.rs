@@ -23,6 +23,7 @@ use pa_domain::extraction::{ExtractedStatement, ExtractionPrompt, ExtractionRepl
 use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::model::{Message, MessageId, SessionId};
 use pa_domain::notebook::PagePrompt;
+use pa_domain::round::{BriefReply, RoundPrompt};
 use regex::Regex;
 
 use crate::harness::{Backend, RecordingModel, Variant, batch, tokens};
@@ -176,6 +177,10 @@ impl ModelGateway for StubModel {
 
     async fn check_mail(&self, _: &MailPrompt) -> Result<VerdictReply, ModelError> {
         Err(ModelError::Failed("no mail assist".into()))
+    }
+
+    async fn summarize_round(&self, _: &RoundPrompt) -> Result<BriefReply, ModelError> {
+        Err(ModelError::Failed("no rounds".into()))
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
