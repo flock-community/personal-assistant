@@ -14,6 +14,7 @@ pub mod outbound;
 mod relations;
 mod reply;
 mod sessions;
+mod tasks;
 mod vault;
 mod voice_notes;
 
@@ -33,6 +34,7 @@ pub use outbound::OutboundPort;
 pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use sessions::SessionService;
+pub use tasks::TaskService;
 pub use vault::{VaultService, VaultTools};
 pub use voice_notes::VoiceNoteService;
 
@@ -44,8 +46,8 @@ use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore,
     FactStore, HarnessStore, MailAssistStore, ModelGateway, NotebookFolder, PageSources, RelationStore,
-    ReplyStreams, SessionRepository, SessionStateStore, ThreadStore, ThreadSummaryStore, Transactions,
-    Transcriber, VaultFolder, VaultSettingStore,
+    ReplyStreams, SessionRepository, SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore,
+    Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -57,6 +59,7 @@ pub struct Ports {
     pub facts: Arc<dyn FactStore>,
     pub threads: Arc<dyn ThreadStore>,
     pub relations: Arc<dyn RelationStore>,
+    pub tasks: Arc<dyn TaskStore>,
     pub summaries: Arc<dyn ThreadSummaryStore>,
     pub transactions: Arc<dyn Transactions>,
     pub approvals: Arc<dyn ApprovalStore>,
@@ -94,6 +97,7 @@ pub struct Services {
     pub consolidation: ConsolidationService,
     pub erase: Arc<EraseService>,
     pub relations: Arc<RelationService>,
+    pub tasks: Arc<TaskService>,
     pub backfill: EmbeddingBackfill,
     pub approvals: Arc<ApprovalService>,
     pub assistant: Arc<AssistantService>,
@@ -202,6 +206,7 @@ impl Services {
                 settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
+            tasks: Arc::new(TaskService::new(ports.clone())),
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,

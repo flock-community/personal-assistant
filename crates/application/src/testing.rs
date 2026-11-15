@@ -19,19 +19,21 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
-    MessageId, ModelPart, Provenance, Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId,
-    ThreadSummary,
+    MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId, Subject, TaskId,
+    Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
+use pa_domain::tasks::{Project, Task, moved};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
+use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError,
     DisclosureStore, FactStore, HarnessStore, ListedSession, MailAssistStore, ModelError, ModelGateway,
     ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, RelationRename,
     RelationStore, ReplyFailure, ReplyStats, ReplyStreams, ServedModels, SessionRepository,
-    SessionStateStore, StoreError, StreamedReply, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry,
-    VaultError, VaultFolder, VaultSettingStore, VaultText, WrittenPage,
+    SessionStateStore, StoreError, StreamedReply, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
+    VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -48,6 +50,8 @@ struct State {
     states: HashMap<SessionId, SessionState>,
     threads: Vec<Thread>,
     relations: Vec<Relation>,
+    projects: Vec<Project>,
+    tasks: Vec<Task>,
     summaries: HashMap<ThreadId, ThreadSummary>,
     pending_consolidations: Vec<ThreadId>,
     exchanges: Vec<(SessionId, MessageId, ConnectorExchange)>,
@@ -511,6 +515,65 @@ impl ThreadStore for InMemoryStore {
             }
         });
         Ok(())
+    }
+}
+
+// The Vecs hold the order: a Task's position is its place in the global rank.
+impl TaskStore for InMemoryStore {
+    fn projects(&self) -> Result<Vec<Project>, StoreError> {
+        Ok(self.with(|s| s.projects.clone()))
+    }
+
+    fn add_project(&self, project: &Project) -> Result<(), StoreError> {
+        self.with(|s| s.projects.push(project.clone()));
+        Ok(())
+    }
+
+    fn move_project(&self, id: ProjectId, position: usize) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let ids: Vec<ProjectId> = s.projects.iter().map(|p| p.id).collect();
+            let Some(order) = moved(&ids, id, position) else { return false };
+            s.projects.sort_by_key(|p| order.iter().position(|id| *id == p.id));
+            true
+        }))
+    }
+
+    fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
+        Ok(self.with(|s| s.tasks.clone()))
+    }
+
+    fn add_task(&self, task: &Task) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let known = task.project.is_none_or(|id| s.projects.iter().any(|p| p.id == id));
+            if known {
+                s.tasks.push(task.clone());
+            }
+            known
+        }))
+    }
+
+    fn move_task(&self, id: TaskId, position: usize) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let ids: Vec<TaskId> = s.tasks.iter().map(|t| t.id).collect();
+            let Some(order) = moved(&ids, id, position) else { return false };
+            s.tasks.sort_by_key(|t| order.iter().position(|id| *id == t.id));
+            true
+        }))
+    }
+
+    fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, StoreError> {
+        Ok(self.with(|s| {
+            if project.is_some_and(|id| !s.projects.iter().any(|p| p.id == id)) {
+                return TaskAssignment::UnknownProject;
+            }
+            match s.tasks.iter_mut().find(|t| t.id == id) {
+                Some(task) => {
+                    task.project = project;
+                    TaskAssignment::Assigned(task.clone())
+                }
+                None => TaskAssignment::UnknownTask,
+            }
+        }))
     }
 }
 
@@ -1854,6 +1917,7 @@ impl Fakes {
             facts: self.store.clone(),
             threads: self.store.clone(),
             relations: self.store.clone(),
+            tasks: self.store.clone(),
             summaries: self.store.clone(),
             transactions: self.store.clone(),
             approvals: self.store.clone(),

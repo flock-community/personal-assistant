@@ -14,6 +14,7 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
     ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, Relation, SessionId, UserMessage,
 };
+use pa_domain::tasks::{Project, Task};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -110,6 +111,46 @@ pub(super) struct NameDto {
 
 pub(super) fn relation(relation: &Relation) -> Value {
     json!({ "relationId": relation.id.to_string(), "name": relation.name })
+}
+
+#[derive(Deserialize)]
+pub(super) struct DraftDto {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TaskDraftDto {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AssignmentDto {
+    pub project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct PositionDto {
+    pub position: usize,
+}
+
+pub(super) fn project(project: &Project) -> Value {
+    json!({ "projectId": project.id.to_string(), "title": project.title, "description": project.description })
+}
+
+pub(super) fn task(task: &Task) -> Value {
+    json!({
+        "taskId": task.id.to_string(),
+        "projectId": task.project.map(|id| id.to_string()),
+        "title": task.title,
+        "description": task.description,
+    })
 }
 
 /// A Relation as the client lists it (ADR 0033). `facts` counts the Facts about it that are not links.

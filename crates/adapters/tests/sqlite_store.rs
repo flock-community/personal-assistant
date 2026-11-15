@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, ThreadStore,
-    ThreadSummaryStore, Transactions, in_transaction,
+    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, TaskStore,
+    ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
@@ -409,6 +409,113 @@ mod facts {
         db.store.set_embedding(missing.id, &[0.5, 0.5, 0.0]).unwrap();
         assert_eq!(db.store.find_by_id(missing.id).unwrap().unwrap().embedding, Some(vec![0.5, 0.5, 0.0]));
         assert!(db.store.find_current_without_embedding(10).unwrap().is_empty());
+    }
+}
+
+mod tasks {
+    use pa_application::port::inbound::TaskAssignment;
+    use pa_domain::model::{ProjectId, TaskId};
+    use pa_domain::tasks::{Project, Task};
+
+    use super::*;
+
+    fn project(db: &Db, title: &str) -> Project {
+        let project = Project { id: ProjectId::mint(), title: title.into(), description: String::new() };
+        db.store.add_project(&project).unwrap();
+        project
+    }
+
+    fn task(db: &Db, project: Option<&Project>, title: &str) -> Task {
+        let task = Task {
+            id: TaskId::mint(),
+            project: project.map(|p| p.id),
+            title: title.into(),
+            description: "why".into(),
+        };
+        assert!(db.store.add_task(&task).unwrap());
+        task
+    }
+
+    fn titles<T>(items: &[T], title: impl Fn(&T) -> &str) -> Vec<String> {
+        items.iter().map(|item| title(item).to_string()).collect()
+    }
+
+    fn positions(db: &Db, table: &str) -> Vec<i64> {
+        let raw = db.raw();
+        let mut statement = raw.prepare(&format!("SELECT position FROM {table} ORDER BY position")).unwrap();
+        statement.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn projects_keep_the_order_they_are_moved_to_with_no_gap_in_the_positions() {
+        let db = db();
+        let (a, _, c) = (project(&db, "A"), project(&db, "B"), project(&db, "C"));
+
+        assert!(db.store.move_project(c.id, 0).unwrap());
+        assert!(db.store.move_project(a.id, 99).unwrap());
+        assert!(!db.store.move_project(ProjectId::mint(), 0).unwrap());
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "B", "A"]);
+        assert_eq!(positions(&db, "projects"), [0, 1, 2]);
+        project(&db, "D");
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "B", "A", "D"]);
+    }
+
+    #[test]
+    fn tasks_share_one_global_rank_across_projects_with_no_gap_in_the_positions() {
+        let db = db();
+        let (work, home) = (project(&db, "Work"), project(&db, "Home"));
+        let one = task(&db, Some(&work), "one");
+        task(&db, Some(&home), "dishes");
+        let three = task(&db, None, "three");
+
+        assert!(db.store.move_task(three.id, 0).unwrap());
+        assert!(db.store.move_task(one.id, 99).unwrap());
+        assert!(!db.store.move_task(TaskId::mint(), 0).unwrap());
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["three", "dishes", "one"]);
+        assert_eq!((all[0].description.as_str(), all[0].project), ("why", None));
+        assert_eq!(all[2].project, Some(work.id));
+        assert_eq!(positions(&db, "tasks"), [0, 1, 2]);
+        task(&db, Some(&home), "laundry");
+        assert_eq!(
+            titles(&db.store.all_tasks().unwrap(), |t| &t.title),
+            ["three", "dishes", "one", "laundry"]
+        );
+    }
+
+    #[test]
+    fn a_task_of_an_unknown_project_is_not_stored() {
+        let db = db();
+        let orphan = Task {
+            id: TaskId::mint(),
+            project: Some(ProjectId::mint()),
+            title: "x".into(),
+            description: String::new(),
+        };
+
+        assert!(!db.store.add_task(&orphan).unwrap());
+        assert!(db.store.all_tasks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_task_is_put_in_a_project_and_out_again_keeping_its_position() {
+        let db = db();
+        let (work, home) = (project(&db, "Work"), project(&db, "Home"));
+        let loose = task(&db, None, "loose");
+        task(&db, Some(&home), "dishes");
+
+        let assigned = db.store.assign_task(loose.id, Some(work.id)).unwrap();
+        assert_eq!(assigned, TaskAssignment::Assigned(Task { project: Some(work.id), ..loose.clone() }));
+        db.store.assign_task(loose.id, Some(home.id)).unwrap();
+        assert_eq!(db.store.all_tasks().unwrap()[0].project, Some(home.id));
+        assert_eq!(db.store.assign_task(loose.id, None).unwrap(), TaskAssignment::Assigned(loose.clone()));
+        assert_eq!(db.store.assign_task(TaskId::mint(), None).unwrap(), TaskAssignment::UnknownTask);
+        assert_eq!(
+            db.store.assign_task(loose.id, Some(ProjectId::mint())).unwrap(),
+            TaskAssignment::UnknownProject
+        );
+        assert_eq!(db.store.all_tasks().unwrap()[0], loose);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
     }
 }
 
@@ -996,7 +1103,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 14);
+        assert_eq!(versions, 15);
     }
 
     #[test]

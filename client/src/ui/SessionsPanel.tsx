@@ -99,6 +99,8 @@ export function SessionsPanel({
   onCloseSession,
   onToggleMail,
   mailOpen,
+  onToggleTasks,
+  tasksOpen,
   onToggleCalendar,
   calendarOpen,
   onToggleNotebook,
@@ -130,6 +132,8 @@ export function SessionsPanel({
   onCloseSession?: () => void;
   onToggleMail: () => void;
   mailOpen: boolean;
+  onToggleTasks: () => void;
+  tasksOpen: boolean;
   onToggleCalendar: () => void;
   calendarOpen: boolean;
   onToggleNotebook: () => void;
@@ -174,6 +178,7 @@ export function SessionsPanel({
         </button>
         <NavRow icon="search" label="Search" keys={{ key: "K" }} onClick={onOpenPalette} />
         <NavRow icon="mail" label="Mail" pressed={mailOpen} keys={{ key: "M", shift: true }} onClick={onToggleMail} />
+        <NavRow icon="tasks" label="Tasks" pressed={tasksOpen} onClick={onToggleTasks} />
         <NavRow icon="calendar" label="Calendar" pressed={calendarOpen} keys={{ key: "C", shift: true }} onClick={onToggleCalendar} />
         <NavRow icon="notebook" label="Notebook" pressed={notebookOpen} keys={{ key: "N", shift: true }} onClick={onToggleNotebook} />
         <button type="button" aria-expanded={recordsShown} aria-controls={recordsId} onClick={toggleRecords} className="nav-row">

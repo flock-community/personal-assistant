@@ -6,12 +6,12 @@ mod dto;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
-    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, VaultChange, VaultRefusal,
-    VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, TaskAssignment,
+    TaskCreation, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
-use pa_domain::model::{ApprovalId, DisclosureId, MessageId, RelationId, SessionId};
+use pa_domain::model::{ApprovalId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, TaskId};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -25,8 +25,8 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto, OpenSessionRequest,
-    RetryReplyDto, SendMessagesDto, VaultChoiceDto,
+    ApprovalAnswerDto, AssignmentDto, DraftDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto,
+    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskDraftDto, VaultChoiceDto,
 };
 
 mod params {
@@ -52,6 +52,13 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(relation_facts)
         .route(erase_relation)
         .route(rename_relation)
+        .route(list_projects)
+        .route(create_project)
+        .route(move_project)
+        .route(list_all_tasks)
+        .route(create_task)
+        .route(move_task)
+        .route(assign_task)
         .route(reply_stream)
         .route(get_assistant)
         .route(rename_assistant)
@@ -333,6 +340,87 @@ async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<J
                 other.name
             )),
         ),
+    })
+}
+
+fn project_not_found() -> JsonResponse {
+    problem(StatusCode::NOT_FOUND, "project-not-found", None)
+}
+
+fn blank_title() -> JsonResponse {
+    problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("title".into()))
+}
+
+/// Every Project, first priority first.
+#[route(GET "/projects")]
+async fn list_projects(cx: &Cx) -> Result<JsonResponse> {
+    let projects = inbound(cx).tasks.projects().await?;
+    Ok(ok(Value::Array(projects.iter().map(dto::project).collect())))
+}
+
+#[route(POST "/projects")]
+async fn create_project(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).tasks.create_project(&body.title, &body.description).await? {
+        Some(project) => ok(dto::project(&project)),
+        None => blank_title(),
+    })
+}
+
+#[route(PUT "/projects/{id}/position")]
+async fn move_project(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.move_project(id, body.position).await? {
+        Some(projects) => ok(Value::Array(projects.iter().map(dto::project).collect())),
+        None => project_not_found(),
+    })
+}
+
+/// Every Task of every Project in the one global rank, first priority first.
+#[route(GET "/tasks")]
+async fn list_all_tasks(cx: &Cx) -> Result<JsonResponse> {
+    let tasks = inbound(cx).tasks.all_tasks().await?;
+    Ok(ok(Value::Array(tasks.iter().map(dto::task).collect())))
+}
+
+fn task_not_found() -> JsonResponse {
+    problem(StatusCode::NOT_FOUND, "task-not-found", None)
+}
+
+/// `Some(None)` for no Project; None for an id that cannot name one.
+fn project_choice(id: Option<String>) -> Option<Option<ProjectId>> {
+    match id {
+        None => Some(None),
+        Some(id) => id.parse().ok().map(|id| Some(ProjectId(id))),
+    }
+}
+
+#[route(POST "/tasks")]
+async fn create_task(cx: &Cx, JsonBody(body): JsonBody<TaskDraftDto>) -> Result<JsonResponse> {
+    let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.create_task(project, &body.title, &body.description).await? {
+        TaskCreation::Created(task) => ok(dto::task(&task)),
+        TaskCreation::UnknownProject => project_not_found(),
+        TaskCreation::Blank => blank_title(),
+    })
+}
+
+#[route(PUT "/tasks/{id}/position")]
+async fn move_task(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
+    Ok(match inbound(cx).tasks.move_task(id, body.position).await? {
+        Some(tasks) => ok(Value::Array(tasks.iter().map(dto::task).collect())),
+        None => task_not_found(),
+    })
+}
+
+#[route(PUT "/tasks/{id}/project")]
+async fn assign_task(cx: &Cx, JsonBody(body): JsonBody<AssignmentDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
+    let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.assign_task(id, project).await? {
+        TaskAssignment::Assigned(task) => ok(dto::task(&task)),
+        TaskAssignment::UnknownTask => task_not_found(),
+        TaskAssignment::UnknownProject => project_not_found(),
     })
 }
 

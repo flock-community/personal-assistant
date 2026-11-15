@@ -253,3 +253,17 @@ _Avoid_: Preference, option, config
 **Diagnostic Session**:
 A time-boxed, user-initiated, visible window in which content-bearing traces may be recorded. The traces are Personal Data and are subject to Erase.
 _Avoid_: Debug mode, verbose logging
+
+### Projects and tasks
+
+**Project**:
+A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates and orders Projects in the client; the model has no access to them. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
+_Avoid_: Epic, board, topic
+
+**Task**:
+One piece of work with a title and a description, in at most one Project. The user can put a Task in a Project, move it to another, or take it out of any, later; none of these change its Rank. Every Task has one Rank across all Tasks; a Project's backlog shows its own Tasks in that Rank. It has no status, assignee or due date.
+
+**Rank**:
+The single global order of priority over every Task, in a Project or not, first priority first. A new Task goes last. Moving a Task within a Project's backlog moves it in the global Rank, just before or after the Task of that Project it is dropped on.
+_Avoid_: Position, per-project order, priority number
+_Avoid_: Todo, ticket, issue

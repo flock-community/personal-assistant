@@ -492,6 +492,107 @@ mod relations {
     }
 }
 
+mod tasks {
+    use super::*;
+
+    async fn post(api: &Api, path: &str, body: Value, id: &str) -> String {
+        let (status, created) = api.call("POST", path, Some(body)).await;
+        assert_eq!(status, 200, "{created}");
+        created[id].as_str().unwrap().into()
+    }
+
+    async fn project(api: &Api, title: &str) -> String {
+        post(api, "/projects", json!({ "title": title, "description": "" }), "projectId").await
+    }
+
+    async fn task(api: &Api, title: &str, project: Option<&str>) -> String {
+        post(api, "/tasks", json!({ "title": title, "description": "", "projectId": project }), "taskId")
+            .await
+    }
+
+    fn titles(listed: &Value) -> Vec<&str> {
+        listed.as_array().unwrap().iter().map(|item| item["title"].as_str().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn projects_and_the_global_rank_of_tasks_are_listed_in_the_order_the_user_moves_them_to() {
+        let api = api();
+        let work = project(&api, "Work").await;
+        let home = project(&api, "Home").await;
+        let report = task(&api, "Report", Some(&work)).await;
+        task(&api, "Dishes", Some(&home)).await;
+        let (status, loose) = api.call("POST", "/tasks", Some(json!({ "title": "Call mum" }))).await;
+        assert_eq!((status, &loose["projectId"]), (200, &Value::Null));
+
+        let (status, moved) =
+            api.call("PUT", &format!("/projects/{home}/position"), Some(json!({ "position": 0 }))).await;
+        assert_eq!((status, titles(&moved)), (200, vec!["Home", "Work"]));
+        let (status, moved) =
+            api.call("PUT", &format!("/tasks/{report}/position"), Some(json!({ "position": 2 }))).await;
+        assert_eq!((status, titles(&moved)), (200, vec!["Dishes", "Call mum", "Report"]));
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&listed), ["Dishes", "Call mum", "Report"]);
+        assert_eq!(
+            listed[2],
+            json!({ "taskId": report, "projectId": work, "title": "Report", "description": "" })
+        );
+        let (_, listed) = api.call("GET", "/projects", None).await;
+        assert_eq!(titles(&listed), ["Home", "Work"]);
+    }
+
+    #[tokio::test]
+    async fn a_task_is_put_in_a_project_moved_to_another_and_taken_out_keeping_its_rank() {
+        let api = api();
+        let (work, home) = (project(&api, "Work").await, project(&api, "Home").await);
+        let loose = task(&api, "Loose", None).await;
+        task(&api, "Dishes", Some(&home)).await;
+        let path = format!("/tasks/{loose}/project");
+
+        let (status, assigned) = api.call("PUT", &path, Some(json!({ "projectId": work }))).await;
+        assert_eq!((status, &assigned["projectId"]), (200, &json!(work)));
+        let (_, moved) = api.call("PUT", &path, Some(json!({ "projectId": home }))).await;
+        assert_eq!(moved["projectId"], json!(home));
+        let (status, unassigned) = api.call("PUT", &path, Some(json!({ "projectId": null }))).await;
+        assert_eq!((status, &unassigned["projectId"]), (200, &Value::Null));
+
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&listed), ["Loose", "Dishes"]);
+    }
+
+    #[tokio::test]
+    async fn a_blank_title_is_refused_and_an_unknown_project_or_task_is_not_found() {
+        let api = api();
+        let (status, problem) = api.call("POST", "/projects", Some(json!({ "title": " " }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        let (status, problem) = api.call("POST", "/tasks", Some(json!({ "title": " " }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        let known = task(&api, "Known", None).await;
+        let unknown = MessageId::mint().to_string();
+        for (method, path, body, code) in [
+            (
+                "POST",
+                "/tasks".to_string(),
+                json!({ "title": "x", "projectId": unknown }),
+                "project-not-found",
+            ),
+            ("POST", "/tasks".to_string(), json!({ "title": "x", "projectId": "nope" }), "project-not-found"),
+            ("PUT", format!("/projects/{unknown}/position"), json!({ "position": 0 }), "project-not-found"),
+            ("PUT", format!("/tasks/{unknown}/position"), json!({ "position": 0 }), "task-not-found"),
+            ("PUT", format!("/tasks/{unknown}/project"), json!({ "projectId": null }), "task-not-found"),
+            ("PUT", format!("/tasks/{known}/project"), json!({ "projectId": unknown }), "project-not-found"),
+            ("GET", format!("/projects/{unknown}/tasks"), Value::Null, ""),
+        ] {
+            let (status, problem) = api.call(method, &path, Some(body).filter(|b| !b.is_null())).await;
+            assert_eq!(status, 404, "{method} {path}");
+            if !code.is_empty() {
+                assert_eq!(problem["code"].as_str(), Some(code), "{method} {path}");
+            }
+        }
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&listed), ["Known"]);
+    }
+}
+
 #[tokio::test]
 async fn the_assistant_goes_by_the_configured_name_until_renamed_and_a_blank_name_is_refused() {
     let api = api();

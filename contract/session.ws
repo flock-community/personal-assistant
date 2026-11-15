@@ -772,3 +772,81 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
   404 -> Problem
   409 -> Problem
 }
+
+/* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
+   priority first. A Task is in at most one Project: projectId null is none. */
+type Project {
+  projectId: String,
+  title: String,
+  description: String
+}
+
+type Task {
+  taskId: String,
+  projectId: String?,
+  title: String,
+  description: String
+}
+
+/* title must not be blank; both are trimmed. */
+type ProjectDraft {
+  title: String,
+  description: String
+}
+
+type TaskDraft {
+  title: String,
+  description: String,
+  projectId: String?
+}
+
+type TaskProject {
+  projectId: String?
+}
+
+/* The place to move to in the order, 0 first. A position past the end moves it last. */
+type Position {
+  position: Integer
+}
+
+endpoint ListProjects GET /projects -> {
+  200 -> Project[]
+}
+
+/* A new Project, last in the order. 400 with code invalid-fields: the title is blank. */
+endpoint CreateProject POST ProjectDraft /projects -> {
+  200 -> Project
+  400 -> Problem
+}
+
+/* Answers every Project in the order after the move. */
+endpoint MoveProject PUT Position /projects/{id: String}/position -> {
+  200 -> Project[]
+  404 -> Problem
+}
+
+/* Every Task in the global rank. */
+endpoint ListTasks GET /tasks -> {
+  200 -> Task[]
+}
+
+/* A new Task, last in the global rank, in the Project or in none. 400 with code invalid-fields: the title is blank.
+   404: the Project is unknown. */
+endpoint CreateTask POST TaskDraft /tasks -> {
+  200 -> Task
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Moves the Task to the position in the global rank. Answers every Task in the order after the move. */
+endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
+  200 -> Task[]
+  404 -> Problem
+}
+
+/* Puts the Task in the Project, or in none for null, keeping its place in the global rank. 404 with code
+   task-not-found or project-not-found. */
+endpoint AssignTask PUT TaskProject /tasks/{id: String}/project -> {
+  200 -> Task
+  404 -> Problem
+}

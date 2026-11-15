@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pa_application::port::inbound::{
     Approvals, Assistant, CalendarEvents, Erase, HarnessSettings, Mail, Models, Notebook, Relations,
-    Sessions, VaultSettings, VoiceNotes,
+    Sessions, Tasks, VaultSettings, VoiceNotes,
 };
 
 pub use stream::ReplyStreamHub;
@@ -20,6 +20,7 @@ pub struct Inbound {
     pub assistant: Arc<dyn Assistant>,
     pub erase: Arc<dyn Erase>,
     pub relations: Arc<dyn Relations>,
+    pub tasks: Arc<dyn Tasks>,
     pub models: Arc<dyn Models>,
     pub notebook: Arc<dyn Notebook>,
     pub calendar: Arc<dyn CalendarEvents>,
@@ -39,6 +40,7 @@ impl Inbound {
             assistant: services.assistant.clone(),
             erase: services.erase.clone(),
             relations: services.relations.clone(),
+            tasks: services.tasks.clone(),
             models: services.models.clone(),
             notebook: services.notebook.clone(),
             calendar: services.calendar.clone(),

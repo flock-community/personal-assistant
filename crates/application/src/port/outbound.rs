@@ -17,12 +17,13 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, MailVerdict, VerdictReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
-    MessageId, Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
+    MessageId, ProjectId, Relation, RelationId, Session, SessionId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
+use pa_domain::tasks::{Project, Task};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
-use super::inbound::{MailAssistUnavailable, MailMessage};
+use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
 #[derive(Debug, thiserror::Error)]
@@ -264,6 +265,31 @@ pub enum RelationRename {
     Unknown,
     /// Another Relation has the name, ignoring case.
     Taken(Relation),
+}
+
+/// The user's Projects in their order of priority, and every Task in one global rank across Projects. A move rewrites the
+/// positions of the whole list in one transaction, so they stay 0, 1, 2 and so on.
+pub trait TaskStore: Send + Sync {
+    /// Every Project, first priority first.
+    fn projects(&self) -> Result<Vec<Project>, StoreError>;
+
+    /// Stores the Project last in the order.
+    fn add_project(&self, project: &Project) -> Result<(), StoreError>;
+
+    /// Moves the Project to `position`, 0 first; past the end moves it last. False for an unknown Project.
+    fn move_project(&self, id: ProjectId, position: usize) -> Result<bool, StoreError>;
+
+    /// Every Task of every Project in the one global rank, first priority first.
+    fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
+
+    /// Stores the Task last in the global rank. False, storing nothing, for an unknown Project.
+    fn add_task(&self, task: &Task) -> Result<bool, StoreError>;
+
+    /// Moves the Task to `position` in the global rank, as `move_project` does. False for an unknown Task.
+    fn move_task(&self, id: TaskId, position: usize) -> Result<bool, StoreError>;
+
+    /// Puts the Task in the Project, or in none, keeping its position.
+    fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, StoreError>;
 }
 
 pub trait ThreadSummaryStore: Send + Sync {
