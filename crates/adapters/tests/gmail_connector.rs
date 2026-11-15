@@ -14,12 +14,14 @@ use tempfile::TempDir;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// The Connector program cargo builds next to this test's own directory of binaries.
+/// The Connector program cargo builds in an ancestor of this test's binary: `target/debug/deps/` on older cargo,
+/// `target/debug/build/<pkg>/<hash>/out/` since the build-dir layout changed.
 fn connector_program() -> PathBuf {
     let here = std::env::current_exe().unwrap();
-    let program = here.parent().and_then(|deps| deps.parent()).unwrap().join("connector-gmail");
-    assert!(program.is_file(), "build the Connector first: cargo build --bin connector-gmail");
-    program
+    here.ancestors()
+        .map(|dir| dir.join("connector-gmail"))
+        .find(|program| program.is_file())
+        .expect("build the Connector first: cargo build --bin connector-gmail")
 }
 
 struct Gmail {
