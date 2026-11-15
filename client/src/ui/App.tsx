@@ -31,6 +31,8 @@ import { EraseView, type Outcome } from "./EraseView";
 import type { VaultActions, VaultOutcome } from "./VaultSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
+import { TasksView } from "./TasksView";
+import { taskProblem } from "./tasks";
 import { eraseCommand } from "./erase";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
@@ -128,6 +130,7 @@ export function App() {
   const [assistantName, setAssistantName] = useState("Milo");
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [mail, setMail] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
@@ -167,7 +170,7 @@ export function App() {
   const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
   const replyActive =
     replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
-  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || calendarOpen || settings !== undefined;
+  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || tasksOpen || calendarOpen || settings !== undefined;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
@@ -562,6 +565,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setMail(false);
+    setTasksOpen(false);
     setCalendarOpen(false);
     setSettings(undefined);
     setViewError(undefined);
@@ -580,6 +584,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
@@ -593,6 +598,7 @@ export function App() {
     setViewError(undefined);
     if (mail) {
       setMail(false);
+      setTasksOpen(false);
       setCalendarOpen(false);
       return;
     }
@@ -603,7 +609,25 @@ export function App() {
     setSettings(undefined);
     setCalendarOpen(false);
     setSessionsOpen(false);
+    setTasksOpen(false);
     setMail(true);
+  }
+
+  function onToggleTasks() {
+    setViewError(undefined);
+    if (tasksOpen) {
+      setTasksOpen(false);
+      return;
+    }
+    setNotebook(undefined);
+    setAudit(undefined);
+    setPrivacy(undefined);
+    setErase(undefined);
+    setSettings(undefined);
+    setMail(false);
+    setCalendarOpen(false);
+    setSessionsOpen(false);
+    setTasksOpen(true);
   }
 
   async function onToggleSettings() {
@@ -617,6 +641,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setMail(false);
+    setTasksOpen(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTelemetryOpen(false);
@@ -681,6 +706,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setMail(false);
+    setTasksOpen(false);
     setSettings(undefined);
     setSessionsOpen(false);
     setCalendarOpen(true);
@@ -712,6 +738,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
@@ -734,6 +761,7 @@ export function App() {
       setAudit(undefined);
       setErase(undefined);
       setMail(false);
+      setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
@@ -764,6 +792,7 @@ export function App() {
     setAudit(undefined);
     setPrivacy(undefined);
     setMail(false);
+    setTasksOpen(false);
     setCalendarOpen(false);
     setSettings(undefined);
     setViewError(undefined);
@@ -819,6 +848,20 @@ export function App() {
         return { ok: false, problem: "Backend unreachable. Nothing was changed that the list does not show." };
       }
       if (error instanceof BackendRejected) return { ok: false, problem: relationProblem(error.code, error.message) };
+      throw error;
+    }
+  }
+
+  /** A call of the Tasks view, its failure in words. Unreachable marks the backend so for the whole client. */
+  async function taskCall<T>(work: () => Promise<T>): Promise<Outcome<T>> {
+    try {
+      return { ok: true, value: await work() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was changed that the list does not show." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: taskProblem(error.code, error.message) };
       throw error;
     }
   }
@@ -1018,6 +1061,8 @@ export function App() {
         onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
         onToggleMail={onToggleMail}
         mailOpen={mail}
+        onToggleTasks={onToggleTasks}
+        tasksOpen={tasksOpen}
         onToggleCalendar={onToggleCalendar}
         calendarOpen={calendarOpen}
         onToggleNotebook={() => void onToggleNotebook()}
@@ -1095,6 +1140,7 @@ export function App() {
       { id: "close-session", group: "Chat", label: "Close session", disabled: !sessionIdRef.current || pendingCount > 0, run: () => void onCloseSession() },
       { id: "onboarding", group: "Chat", label: "Start onboarding", run: () => void startSession(true) },
       { id: "mail", group: "Views", label: "Mail", shortcut: keysLabel("M", true), run: onToggleMail },
+      { id: "tasks", group: "Views", label: "Tasks", run: onToggleTasks },
       { id: "calendar", group: "Views", label: "Calendar", shortcut: keysLabel("C", true), run: onToggleCalendar },
       { id: "notebook", group: "Views", label: "Notebook", shortcut: keysLabel("N", true), run: () => void onToggleNotebook() },
       { id: "audit", group: "Views", label: "Audit", run: () => void onToggleAudit() },
@@ -1199,6 +1245,15 @@ export function App() {
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
+              ) : tasksOpen ? (
+                <TasksView
+                  onListProjects={() => taskCall(() => transportRef.current.listProjects())}
+                  onCreateProject={(title, description) => taskCall(() => transportRef.current.createProject(title, description))}
+                  onMoveProject={(projectId, position) => taskCall(() => transportRef.current.moveProject(projectId, position))}
+                  onListTasks={(projectId) => taskCall(() => transportRef.current.listTasks(projectId))}
+                  onCreateTask={(projectId, title, description) => taskCall(() => transportRef.current.createTask(projectId, title, description))}
+                  onMoveTask={(taskId, position) => taskCall(() => transportRef.current.moveTask(taskId, position))}
+                />
               ) : calendarOpen ? (
                 <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>
                   <CalendarView onRange={onCalendarRange} />

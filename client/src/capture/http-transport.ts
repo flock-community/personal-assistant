@@ -41,6 +41,7 @@ import {
   type MessageId,
   type ModelHealth,
   type ModelList,
+  type Project,
   type RelationSummary,
   type StandingApproval,
   type Receipt,
@@ -48,6 +49,7 @@ import {
   type SessionSummary,
   type SessionView,
   type Message,
+  type Task,
   type Transport,
   type VaultView,
 } from "./port";
@@ -313,6 +315,40 @@ export function httpTransport(): Transport {
     async renameRelation(relationId: string, name: string): Promise<void> {
       const response = await answered(() => api.RenameRelation({ id: relationId, body: { name } }));
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listProjects(): Promise<Project[]> {
+      return (await answered(() => api.ListProjects())).body;
+    },
+
+    async createProject(title: string, description: string): Promise<Project> {
+      const response = await answered(() => api.CreateProject({ body: { title, description } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async moveProject(projectId: string, position: number): Promise<Project[]> {
+      const response = await answered(() => api.MoveProject({ id: projectId, body: { position } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listTasks(projectId: string): Promise<Task[]> {
+      const response = await answered(() => api.ListTasks({ id: projectId }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async createTask(projectId: string, title: string, description: string): Promise<Task> {
+      const response = await answered(() => api.CreateTask({ id: projectId, body: { title, description } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async moveTask(taskId: string, position: number): Promise<Task[]> {
+      const response = await answered(() => api.MoveTask({ id: taskId, body: { position } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getAssistantName(): Promise<string> {

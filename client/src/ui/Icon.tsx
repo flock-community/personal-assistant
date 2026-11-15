@@ -8,6 +8,7 @@ const PATHS = {
     </>
   ),
   mail: <path d="M1.75 3.5h12.5v9H1.75zM2 4l6 4.5L14 4" />,
+  tasks: <path d="M6.5 3.5h7.5M6.5 8h7.5M6.5 12.5h7.5M2 3.5l1 1 1.75-2M2 8l1 1 1.75-2M2 12.5l1 1 1.75-2" />,
   calendar: <path d="M2 3.5h12v10.5H2zM2 6.75h12M5 1.5v3M11 1.5v3" />,
   notebook: <path d="M2.5 2h8.5v12H2.5zM11 4h2.5v10H5M5 5h3.5M5 7.5h3.5" />,
   records: <path d="M1.75 2.5h12.5v3H1.75zM2.75 5.5v8h10.5v-8M6 8.5h4" />,

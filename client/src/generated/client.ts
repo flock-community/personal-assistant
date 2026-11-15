@@ -31,6 +31,12 @@ import {ListRelations} from "./endpoint/ListRelations"
 import {RelationFacts} from "./endpoint/RelationFacts"
 import {EraseRelation} from "./endpoint/EraseRelation"
 import {RenameRelation} from "./endpoint/RenameRelation"
+import {ListProjects} from "./endpoint/ListProjects"
+import {CreateProject} from "./endpoint/CreateProject"
+import {MoveProject} from "./endpoint/MoveProject"
+import {ListTasks} from "./endpoint/ListTasks"
+import {CreateTask} from "./endpoint/CreateTask"
+import {MoveTask} from "./endpoint/MoveTask"
 import {GetHarness} from "./endpoint/GetHarness"
 import {SaveHarness} from "./endpoint/SaveHarness"
 import {ResetHarness} from "./endpoint/ResetHarness"
@@ -106,6 +112,11 @@ import {type FixedSetting} from "./model/FixedSetting"
 import {type SecretStatus} from "./model/SecretStatus"
 import {type HarnessView} from "./model/HarnessView"
 import {type AssistantName} from "./model/AssistantName"
+import {type Project} from "./model/Project"
+import {type ProjectDraft} from "./model/ProjectDraft"
+import {type Position} from "./model/Position"
+import {type Task} from "./model/Task"
+import {type TaskDraft} from "./model/TaskDraft"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -289,6 +300,42 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = RenameRelation.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return RenameRelation.client(serialization).from(rawResponse)
+  },
+  ListProjects: async () => {
+    const req = ListProjects.request()
+    const rawRequest = ListProjects.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListProjects.client(serialization).from(rawResponse)
+  },
+  CreateProject: async (params: {"body": ProjectDraft}) => {
+    const req = CreateProject.request(params)
+    const rawRequest = CreateProject.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return CreateProject.client(serialization).from(rawResponse)
+  },
+  MoveProject: async (params: {"id": string, "body": Position}) => {
+    const req = MoveProject.request(params)
+    const rawRequest = MoveProject.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return MoveProject.client(serialization).from(rawResponse)
+  },
+  ListTasks: async (params: {"id": string}) => {
+    const req = ListTasks.request(params)
+    const rawRequest = ListTasks.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListTasks.client(serialization).from(rawResponse)
+  },
+  CreateTask: async (params: {"id": string, "body": TaskDraft}) => {
+    const req = CreateTask.request(params)
+    const rawRequest = CreateTask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return CreateTask.client(serialization).from(rawResponse)
+  },
+  MoveTask: async (params: {"id": string, "body": Position}) => {
+    const req = MoveTask.request(params)
+    const rawRequest = MoveTask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return MoveTask.client(serialization).from(rawResponse)
   },
   GetHarness: async () => {
     const req = GetHarness.request()

@@ -215,6 +215,21 @@ export interface RelationSummary {
   links: RelationLink[];
 }
 
+/** A Project: a body of work the user ranks among the others, with its Tasks ranked within it. */
+export interface Project {
+  projectId: string;
+  title: string;
+  description: string;
+}
+
+/** A Task of one Project. */
+export interface Task {
+  taskId: string;
+  projectId: string;
+  title: string;
+  description: string;
+}
+
 /** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
  * is exclusive. */
 export interface CalendarEvent {
@@ -367,6 +382,18 @@ export interface Transport {
   eraseRelation(relationId: string, factIds: string[]): Promise<string[]>;
   /** Rewrites a misheard name in place; the Facts stay. Rejects with name-taken for the name of another Relation. */
   renameRelation(relationId: string, name: string): Promise<void>;
+  /** Every Project, first priority first. */
+  listProjects(): Promise<Project[]>;
+  /** Rejects with invalid-fields for a blank title. */
+  createProject(title: string, description: string): Promise<Project>;
+  /** Moves the Project to `position`, 0 first. Resolves to every Project in the new order. */
+  moveProject(projectId: string, position: number): Promise<Project[]>;
+  /** The Tasks of the Project, first priority first. Rejects with project-not-found. */
+  listTasks(projectId: string): Promise<Task[]>;
+  /** A new Task, last in its Project. Rejects with invalid-fields for a blank title. */
+  createTask(projectId: string, title: string, description: string): Promise<Task>;
+  /** Moves the Task among the Tasks of its Project. Resolves to them in the new order. */
+  moveTask(taskId: string, position: number): Promise<Task[]>;
   /** The assistant's name (ADR 0035). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */

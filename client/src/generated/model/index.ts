@@ -70,3 +70,8 @@ export type {FixedSetting} from './FixedSetting';
 export type {SecretStatus} from './SecretStatus';
 export type {HarnessView} from './HarnessView';
 export type {AssistantName} from './AssistantName';
+export type {Project} from './Project';
+export type {ProjectDraft} from './ProjectDraft';
+export type {Position} from './Position';
+export type {Task} from './Task';
+export type {TaskDraft} from './TaskDraft';
