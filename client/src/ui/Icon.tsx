@@ -11,6 +11,7 @@ const PATHS = {
   tasks: <path d="M6.5 3.5h7.5M6.5 8h7.5M6.5 12.5h7.5M2 3.5l1 1 1.75-2M2 8l1 1 1.75-2M2 12.5l1 1 1.75-2" />,
   calendar: <path d="M2 3.5h12v10.5H2zM2 6.75h12M5 1.5v3M11 1.5v3" />,
   notebook: <path d="M2.5 2h8.5v12H2.5zM11 4h2.5v10H5M5 5h3.5M5 7.5h3.5" />,
+  spark: <path d="M8 1.5v3.5M8 11v3.5M1.5 8H5M11 8h3.5M3.5 3.5l2 2M10.5 10.5l2 2M12.5 3.5l-2 2M5.5 10.5l-2 2" />,
   records: <path d="M1.75 2.5h12.5v3H1.75zM2.75 5.5v8h10.5v-8M6 8.5h4" />,
   chevron: <path d="M4 6l4 4 4-4" />,
   close: <path d="M4 4l8 8M12 4l-8 8" />,

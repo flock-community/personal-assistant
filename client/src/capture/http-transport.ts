@@ -17,6 +17,8 @@ import type {
   ModelList as WireModelList,
   Session as WireSession,
   SessionSummary as WireSessionSummary,
+  Round as WireRound,
+  Suggestion as WireSuggestion,
   UserMessage,
   VaultSetting,
 } from "../generated/model/index";
@@ -50,6 +52,11 @@ import {
   type SessionView,
   type Message,
   type Task,
+  type RoundRunResult,
+  type RoundStatus,
+  type RoundSummary,
+  type Suggestion,
+  type SuggestionAnswer,
   type Transport,
   type VaultView,
 } from "./port";
@@ -130,6 +137,25 @@ export function nestHarness(values: HarnessValues): WireHarnessSettings {
     node[path[path.length - 1]!] = value;
   }
   return root as WireHarnessSettings;
+}
+
+function toSuggestion(s: WireSuggestion): Suggestion {
+  return {
+    id: s.id,
+    createdAt: s.createdAt,
+    kind: s.kind,
+    title: s.title,
+    body: s.body,
+    rationale: s.rationale,
+    refs: s.refs.map((r) => ({ kind: r.kind, path: r.path, text: r.text ?? undefined })),
+    status: s.status,
+    feedback: s.feedback ?? undefined,
+    snoozeUntil: s.snoozeUntil ?? undefined,
+  };
+}
+
+function toRoundSummary(r: WireRound): RoundSummary {
+  return { outcome: r.outcome, endedAt: r.endedAt, notes: r.notes, tasks: r.tasks, suggestions: r.suggestions };
 }
 
 function toVaultView(setting: VaultSetting): VaultView {
@@ -439,6 +465,35 @@ export function httpTransport(): Transport {
 
     async forgetVault(): Promise<VaultView> {
       return toVaultView((await answered(() => api.ForgetVault())).body);
+    },
+
+    async listSuggestions(all = false): Promise<Suggestion[]> {
+      const { body } = await answered(() => api.ListSuggestions({ status: all ? "all" : undefined }));
+      return body.map(toSuggestion);
+    },
+
+    async answerSuggestion(id: string, answer: SuggestionAnswer, feedback?: string, snoozeHours?: number): Promise<Suggestion> {
+      const response = await answered(() =>
+        api.AnswerSuggestion({ id, body: { answer, feedback, snoozeHours: answer === "SNOOZE" ? snoozeHours : undefined } }),
+      );
+      if (response.status === 200) return toSuggestion(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async getRounds(): Promise<RoundStatus> {
+      const { body } = await answered(() => api.GetRounds());
+      return {
+        enabled: body.enabled,
+        last: body.last ? toRoundSummary(body.last) : undefined,
+        nextDueAt: body.nextDueAt ?? undefined,
+        quiet: body.quiet,
+        openCount: body.openCount,
+      };
+    },
+
+    async runRound(): Promise<RoundRunResult> {
+      const { body } = await answered(() => api.RunRound());
+      return body.ran && body.round ? { ran: true, round: toRoundSummary(body.round) } : { ran: false, skipped: body.skipped ?? "unknown" };
     },
   };
 }

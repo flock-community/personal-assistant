@@ -15,8 +15,10 @@ export const apiPrefixes = [
   "/notebook",
   "/projects",
   "/relations",
+  "/rounds",
   "/sessions",
   "/tasks",
+  "/suggestions",
   "/vault",
   "/voice-notes",
 ] as const;

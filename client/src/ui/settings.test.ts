@@ -60,6 +60,30 @@ describe("settings", () => {
     expect(parseField(field("mail_assist.wake_minutes"), "1441")).toEqual({ problem: expect.any(String) });
   });
 
+  it("the rounds section has the backend's keys, off by default in the backend, with its ranges", () => {
+    const section = SECTIONS.find((s) => s.id === "rounds")!;
+
+    expect(section.fields.map((f) => f.key)).toEqual([
+      "rounds.enabled",
+      "rounds.interval_minutes",
+      "rounds.idle_minutes",
+      "rounds.quiet_start",
+      "rounds.quiet_end",
+      "rounds.lookback_hours",
+      "rounds.max_suggestions",
+      "rounds.max_open",
+      "rounds.max_round_seconds",
+      "rounds.sources.vault",
+      "rounds.sources.tasks",
+    ]);
+    const field = (key: string) => FIELDS.find((f) => f.key === key)!;
+    expect(parseField(field("rounds.interval_minutes"), "14")).toEqual({ problem: expect.any(String) });
+    expect(parseField(field("rounds.quiet_start"), "24")).toEqual({ problem: expect.any(String) });
+    expect(parseField(field("rounds.max_suggestions"), "6")).toEqual({ problem: expect.any(String) });
+    expect(parseField(field("rounds.idle_minutes"), "0")).toEqual({ value: 0 });
+    expect(field("rounds.interval_minutes").shownWhen).toBe("rounds.enabled");
+  });
+
   describe("a field that is shown only while a switch is on", () => {
     const stored = { "mail_assist.prefetch": false, "mail_assist.prefetch_every_hours": 1, "mail_assist.prefetch_max_mails": 25 };
 

@@ -328,6 +328,45 @@ export interface VaultView {
 }
 
 /**
+ * A next step a Round proposed (ADR 0040), with its reason and what it rests on. The client shows it and never acts
+ * on it. `refs` name a note by its path in the Vault, or a Task by its note and its text.
+ */
+export interface Suggestion {
+  id: string;
+  createdAt: string;
+  kind: "NEXT_STEP" | "REPLY" | "PREPARE" | "UNBLOCK" | "FOCUS";
+  title: string;
+  body: string;
+  rationale: string;
+  refs: { kind: "NOTE" | "TASK"; path: string; text?: string }[];
+  status: "OPEN" | "ACCEPTED" | "DISMISSED" | "SNOOZED";
+  feedback?: string;
+  snoozeUntil?: string;
+}
+
+export type SuggestionAnswer = "ACCEPT" | "DISMISS" | "SNOOZE";
+
+export interface RoundSummary {
+  outcome: "SUGGESTED" | "NOTHING" | "UNCHANGED" | "YIELDED" | "EXPIRED" | "FAILED";
+  endedAt: string;
+  notes: number;
+  tasks: number;
+  suggestions: number;
+}
+
+/** Where Rounds stand: `nextDueAt` is absent while they are off. */
+export interface RoundStatus {
+  enabled: boolean;
+  last?: RoundSummary;
+  nextDueAt?: string;
+  quiet: boolean;
+  openCount: number;
+}
+
+/** What came of "Run now": the Round, or why none ran (turn, memory, no-source, full, running). */
+export type RoundRunResult = { ran: true; round: RoundSummary } | { ran: false; skipped: string };
+
+/**
  * Thrown when the backend could not be reached. The client knows the request
  * failed, never why: a sleeping laptop, Tailscale down and airplane mode are
  * indistinguishable from here, and the surface must not claim otherwise.
@@ -430,4 +469,11 @@ export interface Transport {
   chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
   /** Forgets the Vault chosen in the client: the configured one applies again. */
   forgetVault(): Promise<VaultView>;
+  /** The open Suggestions of Rounds, newest first (ADR 0040); every one when `all`. */
+  listSuggestions(all?: boolean): Promise<Suggestion[]>;
+  /** Rejects with BackendRejected "suggestion-not-found" for a Suggestion that is not there. */
+  answerSuggestion(id: string, answer: SuggestionAnswer, feedback?: string, snoozeHours?: number): Promise<Suggestion>;
+  getRounds(): Promise<RoundStatus>;
+  /** Runs a Round now, also while Rounds are off. It gives way to a turn. */
+  runRound(): Promise<RoundRunResult>;
 }

@@ -3,6 +3,7 @@ import type { ModelList, SessionId } from "../capture/port";
 import { Icon, type IconName } from "./Icon";
 import { ModelControl } from "./ModelControl";
 import { formatClock } from "./Transcript";
+import { badgeLabel } from "./suggestions";
 import type { SessionListItem } from "./sessions";
 import { ariaKeys, keysLabel, ShortcutHints } from "./shortcuts";
 
@@ -45,6 +46,7 @@ function NavRow({
   label,
   pressed,
   keys,
+  badge,
   onClick,
   className = "",
 }: {
@@ -52,6 +54,8 @@ function NavRow({
   label: string;
   pressed?: boolean;
   keys?: { key: string; shift?: boolean };
+  /** A count after the label, such as the open Suggestions. */
+  badge?: string;
   onClick: () => void;
   className?: string;
 }) {
@@ -65,6 +69,11 @@ function NavRow({
     >
       {icon && <Icon name={icon} />}
       <span className="min-w-0 flex-1 truncate">{label}</span>
+      {badge && (
+        <span className="nav-badge" aria-label={`${badge} open`}>
+          {badge}
+        </span>
+      )}
       {keys && <Hint keys={keysLabel(keys.key, keys.shift)} />}
     </button>
   );
@@ -101,6 +110,9 @@ export function SessionsPanel({
   mailOpen,
   onToggleTasks,
   tasksOpen,
+  onToggleSuggestions,
+  suggestionsOpen,
+  openSuggestions,
   onToggleCalendar,
   calendarOpen,
   onToggleNotebook,
@@ -134,6 +146,10 @@ export function SessionsPanel({
   mailOpen: boolean;
   onToggleTasks: () => void;
   tasksOpen: boolean;
+  onToggleSuggestions: () => void;
+  suggestionsOpen: boolean;
+  /** The open Suggestions of Rounds, for the badge. */
+  openSuggestions: number;
   onToggleCalendar: () => void;
   calendarOpen: boolean;
   onToggleNotebook: () => void;
@@ -179,6 +195,7 @@ export function SessionsPanel({
         <NavRow icon="search" label="Search" keys={{ key: "K" }} onClick={onOpenPalette} />
         <NavRow icon="mail" label="Mail" pressed={mailOpen} keys={{ key: "M", shift: true }} onClick={onToggleMail} />
         <NavRow icon="tasks" label="Tasks" pressed={tasksOpen} onClick={onToggleTasks} />
+        <NavRow icon="spark" label="Suggestions" pressed={suggestionsOpen} badge={badgeLabel(openSuggestions)} onClick={onToggleSuggestions} />
         <NavRow icon="calendar" label="Calendar" pressed={calendarOpen} keys={{ key: "C", shift: true }} onClick={onToggleCalendar} />
         <NavRow icon="notebook" label="Notebook" pressed={notebookOpen} keys={{ key: "N", shift: true }} onClick={onToggleNotebook} />
         <button type="button" aria-expanded={recordsShown} aria-controls={recordsId} onClick={toggleRecords} className="nav-row">

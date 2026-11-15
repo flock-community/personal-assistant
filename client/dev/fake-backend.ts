@@ -161,6 +161,18 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     prefetchEveryHours: 1,
     prefetchMaxMails: 25,
   },
+  rounds: {
+    enabled: false,
+    intervalMinutes: 60,
+    idleMinutes: 5,
+    quietStart: 22,
+    quietEnd: 8,
+    lookbackHours: 24,
+    maxSuggestions: 2,
+    maxOpen: 7,
+    maxRoundSeconds: 120,
+    sources: { vault: true, tasks: true },
+  },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
 
@@ -889,6 +901,20 @@ export function fakeBackend(): Plugin {
         }
         if (isApprovalRoute) {
           req.socket.destroy();
+          return;
+        }
+
+        // Rounds (ADR 0040): the fake has no Vault to read, so it suggests nothing.
+        if (/^\/suggestions(\?.*)?$/.test(url) && method === "GET" && !asleep) {
+          sendJson(res, 200, []);
+          return;
+        }
+        if (url === "/rounds" && method === "GET" && !asleep) {
+          sendJson(res, 200, { enabled: Boolean(store.harness.rounds?.enabled), last: null, nextDueAt: null, quiet: false, openCount: 0 });
+          return;
+        }
+        if (url === "/rounds/run" && method === "POST" && !asleep) {
+          sendJson(res, 200, { ran: false, round: null, skipped: "no-source" });
           return;
         }
 
