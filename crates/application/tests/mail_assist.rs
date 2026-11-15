@@ -189,9 +189,9 @@ fn services_on(fakes: &Fakes, clock: &Arc<TestClock>) -> Services {
     Services::new(ports, Settings::default(), tokens).expect("valid Connectors")
 }
 
-fn save_settings(services: &Services, pairs: &[(&str, &str)]) {
+async fn save_settings(services: &Services, pairs: &[(&str, &str)]) {
     let values: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    assert!(matches!(services.harness.save(&values).unwrap(), HarnessSave::Saved(_)));
+    assert!(matches!(services.harness.save(&values).await.unwrap(), HarnessSave::Saved(_)));
 }
 
 fn row(mail: &str, kind: MailAssistKind, updated: DateTime<Utc>) -> MailAssistEntry {
@@ -254,7 +254,7 @@ async fn the_sweeper_deletes_the_oldest_summaries_and_verdicts_over_their_cap() 
     let fakes = Fakes::new().with_gmail_mails(0);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.summary.cap", "2"), ("mail_assist.verdict.cap", "1")]);
+    save_settings(&services, &[("mail_assist.summary.cap", "2"), ("mail_assist.verdict.cap", "1")]).await;
     let now = clock.now();
     for (mail, hours) in [("a", 3), ("b", 1), ("c", 2), ("d", 4)] {
         fakes.store.save(&row(mail, MailAssistKind::Summary, now - Duration::hours(hours))).unwrap();
@@ -277,7 +277,7 @@ async fn the_sweeper_never_deletes_a_draft_for_the_cap_also_after_the_cap_is_low
     for mail in ["a", "b", "c"] {
         services.mail_assist.save_draft(mail, &format!("t-{mail}"), "Dear Anna").unwrap();
     }
-    save_settings(&services, &[("mail_assist.draft.cap", "1")]);
+    save_settings(&services, &[("mail_assist.draft.cap", "1")]).await;
 
     services.mail_assist.wake().await;
     clock.advance(7);
@@ -304,7 +304,7 @@ async fn a_new_draft_at_the_cap_is_refused_and_an_existing_one_is_replaced() {
     let fakes = Fakes::new().with_gmail_mails(0);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.draft.cap", "1")]);
+    save_settings(&services, &[("mail_assist.draft.cap", "1")]).await;
 
     services.mail_assist.save_draft("m1", "t-m1", "first").unwrap();
     let refused = services.mail_assist.save_draft("m2", "t-m2", "second");
@@ -341,7 +341,8 @@ async fn the_prefetch_handles_only_inbox_mails_without_a_summary_or_verdict_and_
     let fakes = Fakes::new().with_gmail_mails(40);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "3")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "3")])
+        .await;
     let now = clock.now();
     fakes.store.save(&row("m1", MailAssistKind::Summary, now)).unwrap();
     fakes.store.save(&MailAssistEntry {
@@ -374,7 +375,8 @@ async fn a_prefetch_inside_its_gate_does_nothing() {
     let fakes = Fakes::new().with_gmail_mails(40);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "1")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "1")])
+        .await;
     services.mail_assist.wake().await;
     clock.advance(0);
 
@@ -391,7 +393,7 @@ async fn the_prefetch_yields_to_a_turn_that_starts_mid_run_and_stores_nothing_fr
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = Arc::new(services_on(&fakes, &clock));
-    save_settings(&services, &[("mail_assist.prefetch", "true")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
     let summary = fakes.model.hold_next_mail_summary();
     let wake = tokio::spawn({
         let services = services.clone();
@@ -418,7 +420,7 @@ async fn the_prefetch_does_not_start_while_a_turn_runs() {
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch", "true")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
     let turn = fakes.model.hold_next_turn();
     let session = send(&services, "hi").await;
     turn.started.notified().await;
@@ -436,7 +438,7 @@ async fn the_prefetch_is_skipped_while_the_model_server_has_no_memory() {
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch", "true")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
     fakes.model.reply(Err(ModelError::OutOfMemory { model: None, model_gb: None, ceiling_gb: None }));
     let session = send(&services, "hi").await;
     services.replies.idle(&session).await;
@@ -452,7 +454,7 @@ async fn a_prefetch_the_model_server_refuses_for_memory_on_its_last_mail_does_no
     let fakes = Fakes::new().with_gmail_mails(1);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch", "true")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
     fakes.model.mail_summary(Err(ModelError::OutOfMemory { model: None, model_gb: None, ceiling_gb: None }));
 
     services.mail_assist.wake().await;
@@ -482,12 +484,13 @@ async fn a_prefetch_switched_on_by_a_saved_setting_runs_at_the_next_wake_and_off
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "1")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "1")])
+        .await;
 
     services.mail_assist.wake().await;
     assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1"]);
 
-    save_settings(&services, &[("mail_assist.prefetch", "false")]);
+    save_settings(&services, &[("mail_assist.prefetch", "false")]).await;
     clock.advance(2);
     services.mail_assist.wake().await;
     assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1"]);
@@ -498,7 +501,8 @@ async fn a_saved_setting_applies_at_the_next_wake() {
     let fakes = Fakes::new().with_gmail_mails(5);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "1")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", "1")])
+        .await;
 
     services.mail_assist.wake().await;
 
@@ -510,7 +514,7 @@ async fn a_mail_that_fails_is_skipped_and_the_run_goes_on() {
     let fakes = Fakes::new().with_gmail_mails(3);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch", "true")]);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
     fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
 
     services.mail_assist.wake().await;

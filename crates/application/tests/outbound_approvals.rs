@@ -259,6 +259,19 @@ async fn an_outward_act_that_failed_may_have_been_made_and_a_retry_under_a_sessi
 }
 
 #[tokio::test]
+async fn a_lookup_that_failed_tells_the_model_why() {
+    let app = gmail_app();
+    let id = app.open().await;
+    app.connector().fail("search_messages");
+    app.fakes.model.call("gmail_search_messages", r#"{"query":"invoice"}"#);
+    app.send(Some(&id), "find the invoice").await;
+
+    app.answer_pending(ApprovalChoice::Once).await;
+
+    assert_eq!(app.fakes.model.last_told(), "The call failed: stub failure");
+}
+
+#[tokio::test]
 async fn a_label_call_writes_its_disclosure_before_it_is_made_and_a_denied_one_is_not_made() {
     let app = gmail_app();
     let id = app.open().await;

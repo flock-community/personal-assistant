@@ -520,7 +520,7 @@ async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Resu
 /// restart, the fixed configuration, and whether each secret is set. No secret value is in it.
 #[route(GET "/harness")]
 async fn get_harness(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(dto::harness_view(&inbound(cx).harness.view())))
+    Ok(ok(dto::harness_view(&inbound(cx).harness.view().await)))
 }
 
 /// Saves the values of the body over what is saved, all or none. 400 with code invalid-setting names the key that
@@ -531,7 +531,7 @@ async fn save_harness(cx: &Cx, JsonBody(body): JsonBody<Value>) -> Result<JsonRe
         Ok(values) => values,
         Err(invalid) => return Ok(invalid_setting(&invalid)),
     };
-    Ok(match inbound(cx).harness.save(&values)? {
+    Ok(match inbound(cx).harness.save(&values).await? {
         HarnessSave::Saved(view) => ok(dto::harness_view(&view)),
         HarnessSave::Invalid(invalid) => invalid_setting(&invalid),
     })
@@ -540,7 +540,7 @@ async fn save_harness(cx: &Cx, JsonBody(body): JsonBody<Value>) -> Result<JsonRe
 /// Removes every saved value: the configuration applies again.
 #[route(DELETE "/harness")]
 async fn reset_harness(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(dto::harness_view(&inbound(cx).harness.reset()?)))
+    Ok(ok(dto::harness_view(&inbound(cx).harness.reset().await?)))
 }
 
 fn invalid_setting(invalid: &InvalidSetting) -> JsonResponse {

@@ -201,6 +201,7 @@ export function harnessView(store: Store): HarnessView {
       { name: "Model server API key", source: "OMLX_API_KEY", set: true },
       { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
     ],
+    unreachable: [],
   };
 }
 

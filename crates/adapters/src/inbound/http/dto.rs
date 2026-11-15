@@ -452,6 +452,7 @@ pub(super) fn harness_view(view: &HarnessView) -> Value {
             .collect::<Vec<_>>(),
         "fixed": view.fixed.iter().map(|(key, value)| json!({ "key": key, "value": value })).collect::<Vec<_>>(),
         "secrets": view.secrets.iter().map(|secret| json!({ "name": secret.name, "source": secret.source, "set": secret.set })).collect::<Vec<_>>(),
+        "unreachable": view.unreachable,
     })
 }
 

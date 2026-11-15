@@ -104,3 +104,31 @@ async fn the_number_of_hits_is_clamped_and_a_query_of_200_characters_is_sent() {
 fn an_address_without_a_scheme_is_refused_at_start() {
     assert!(WebSearchConnector::new("localhost:8888", Arc::new(Unrecorded)).is_err());
 }
+
+#[tokio::test]
+async fn a_service_that_does_not_answer_is_reported_as_not_reachable_and_a_search_says_so() {
+    let address = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let search = WebSearchConnector::new(&format!("http://{address}"), Arc::new(Unrecorded)).unwrap();
+
+    let problem = search.unreachable().await.expect("not reachable");
+    assert_eq!(
+        problem,
+        format!(
+            "SearXNG is not reachable at {address}. Run `make searxng` (needs Docker or Podman running)."
+        )
+    );
+    let failed = search.call("search", r#"{"query":"rust"}"#).await.unwrap_err();
+    assert_eq!(failed.0, "The search service is not reachable, so web search is unavailable now");
+}
+
+#[tokio::test]
+async fn a_service_that_answers_its_health_check_is_reachable() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/healthz"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("OK"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(search(&server).await.unreachable().await, None);
+}

@@ -663,6 +663,12 @@ pub trait Connector: Send + Sync {
         false
     }
 
+    /// Why the service behind the Connector does not answer now, as a sentence for the user. None when it answers or
+    /// when the Connector has nothing to check.
+    async fn unreachable(&self) -> Option<String> {
+        None
+    }
+
     /// Sends one call of `tool` with the JSON `arguments` and returns the text the service answered with.
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError>;
 }

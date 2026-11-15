@@ -313,6 +313,8 @@ export interface HarnessView {
   restartPending: string[];
   fixed: { key: string; value?: string }[];
   secrets: SecretStatus[];
+  /** Why a running Connector's service does not answer now, one sentence each. */
+  unreachable: string[];
 }
 
 /**

@@ -47,5 +47,11 @@ SearXNG instance at `connectors.web_search.url` (default `http://127.0.0.1:8888`
   machine, and the engines are not. The Disclosure records the query.
 - **Setup.** The user runs SearXNG with `json` in `search.formats` and sets `connectors.web_search.enabled`. A 403 from
   the instance means that `json` is missing.
+- **Reachability.** While the Connector runs, the settings page asks SearXNG at `/healthz` through the same client.
+  When it does not answer, the page says so and names `make searxng`, which needs Docker or Podman running.
+  `make assistant` starts a SearXNG container that `make searxng` created before, because the switch in the client
+  is in the encrypted database, which `make` cannot read.
+- **A failed search.** The model receives the Connector's failure text, such as that the search service is not
+  reachable. These texts are fixed sentences in the Connector; no text of the answer reaches them.
 - **Evaluation.** The setting that gives Connector tools to the model (ADR 0021) stays off until the evaluation
   passes.

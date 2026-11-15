@@ -128,7 +128,7 @@ describe("settings", () => {
   });
 
   it("saves with PUT /harness and rejects with the backend's problem", async () => {
-    const view = { settings: { calendar: { days: 3 } }, defaults: { calendar: { days: 7 } }, overridden: ["calendar.days"], atRestart: [], restartPending: [], fixed: [], secrets: [{ name: "Calendar address", source: "CALENDAR_ICS_URL", set: true }] };
+    const view = { settings: { calendar: { days: 3 } }, defaults: { calendar: { days: 7 } }, overridden: ["calendar.days"], atRestart: [], restartPending: [], fixed: [], secrets: [{ name: "Calendar address", source: "CALENDAR_ICS_URL", set: true }], unreachable: [] };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(view), { status: 200 }))

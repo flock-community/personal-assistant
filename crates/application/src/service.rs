@@ -137,7 +137,12 @@ impl Services {
         tokens: Arc<dyn TokenCounter>,
     ) -> Result<Self, outbound::ConnectorSetupError> {
         let settings = LiveSettings::new(start.running.settings.clone());
-        let harness = Arc::new(HarnessService::new(start, settings.clone(), ports.harness.clone()));
+        let harness = Arc::new(HarnessService::new(
+            start,
+            settings.clone(),
+            ports.harness.clone(),
+            ports.connectors.clone(),
+        ));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
         let ports = Ports { model: memory.clone(), ..ports };
         let vault = Arc::new(VaultService::new(

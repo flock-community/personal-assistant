@@ -11,5 +11,6 @@ export type HarnessView = {
   "atRestart": string[],
   "restartPending": string[],
   "fixed": FixedSetting[],
-  "secrets": SecretStatus[]
+  "secrets": SecretStatus[],
+  "unreachable": string[]
 }
