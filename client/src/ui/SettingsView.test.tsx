@@ -14,6 +14,7 @@ const view: HarnessView = {
     { name: "Model server API key", source: "OMLX_API_KEY", set: true },
     { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
   ],
+  unreachable: [],
 };
 
 const noop = async () => ({ ok: false as const, problem: "unused" });
@@ -33,6 +34,13 @@ describe("SettingsView", () => {
     expect(html).toMatch(/data-key="place.zone"[\s\S]*?settings-badge-restart/);
     expect(html).toContain("Saved; applies when the backend restarts.");
     expect(html).toContain("Default Off.");
+  });
+
+  it("says when a running Connector's service does not answer", () => {
+    const problem = "SearXNG is not reachable at 127.0.0.1:8888. Run `make searxng` (needs Docker or Podman running).";
+    const html = render({ ...view, unreachable: [problem] });
+
+    expect(html).toMatch(/<legend class="page-heading">Connectors<\/legend>[\s\S]*?role="alert"[^>]*>SearXNG is not reachable at 127.0.0.1:8888/);
   });
 
   it("leaves out a setting the backend does not send, and shows the fixed configuration read-only", () => {

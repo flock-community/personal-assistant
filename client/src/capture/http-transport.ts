@@ -158,6 +158,7 @@ function toHarnessView(view: WireHarnessView): HarnessView {
     restartPending: view.restartPending,
     fixed: view.fixed.map((fixed) => ({ key: fixed.key, value: fixed.value ?? undefined })),
     secrets: view.secrets.map(({ name, source, set }) => ({ name, source, set })),
+    unreachable: view.unreachable,
   };
 }
 

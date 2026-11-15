@@ -357,7 +357,8 @@ type SecretStatus {
 /* settings: what the user saved over defaults (config.toml and its PA_* overrides). overridden: the keys whose saved
    value differs from the default. atRestart: the keys that apply at the next start of the backend; every other key
    applies from the next reply. restartPending: the keys of atRestart whose saved value is not what runs now. Keys are
-   as in config.toml, such as context.recall.max_distance. */
+   as in config.toml, such as context.recall.max_distance. unreachable: why a running Connector's service does not
+   answer now, one sentence each, such as SearXNG that is not running. */
 type HarnessView {
   settings: HarnessSettings,
   defaults: HarnessSettings,
@@ -365,7 +366,8 @@ type HarnessView {
   atRestart: String[],
   restartPending: String[],
   fixed: FixedSetting[],
-  secrets: SecretStatus[]
+  secrets: SecretStatus[],
+  unreachable: String[]
 }
 
 endpoint GetHarness GET /harness -> {

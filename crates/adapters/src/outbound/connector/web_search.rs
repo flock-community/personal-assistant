@@ -16,7 +16,7 @@ const MAX_BODY_BYTES: u64 = 2_000_000;
 /// out, so it is a Lookup that offers Once only: text injected through a result cannot send a query unseen.
 pub struct WebSearchConnector {
     client: GuardedClient,
-    url: String,
+    base: String,
 }
 
 impl WebSearchConnector {
@@ -29,7 +29,7 @@ impl WebSearchConnector {
                 builder.connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(15))
             })
             .map_err(|_| "could not build the HTTP client".to_string())?;
-        Ok(Self { client, url: format!("{}/search", base_url.trim_end_matches('/')) })
+        Ok(Self { client, base: base_url.trim_end_matches('/').into() })
     }
 }
 
@@ -53,6 +53,21 @@ impl Connector for WebSearchConnector {
         }]
     }
 
+    async fn unreachable(&self) -> Option<String> {
+        let answered = match self.client.get(format!("{}/healthz", self.base)) {
+            Ok(request) => {
+                request.timeout(Duration::from_secs(3)).send().await.is_ok_and(|r| r.status().is_success())
+            }
+            Err(_) => false,
+        };
+        let address = self.base.split_once("://").map_or(self.base.as_str(), |(_, rest)| rest);
+        (!answered).then(|| {
+            format!(
+                "SearXNG is not reachable at {address}. Run `make searxng` (needs Docker or Podman running)."
+            )
+        })
+    }
+
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError> {
         if tool != "search" {
             return Err(failed("That is not a tool of this Connector"));
@@ -67,8 +82,8 @@ impl Connector for WebSearchConnector {
             return Err(failed("The query is longer than 200 characters"));
         }
         let count = arguments["max_results"].as_u64().unwrap_or(5).clamp(1, MAX_RESULTS);
-        let mut url =
-            reqwest::Url::parse(&self.url).map_err(|_| failed("The search address is not valid"))?;
+        let mut url = reqwest::Url::parse(&format!("{}/search", self.base))
+            .map_err(|_| failed("The search address is not valid"))?;
         url.query_pairs_mut().append_pair("q", query).append_pair("format", "json");
         let response = self
             .client
@@ -77,7 +92,15 @@ impl Connector for WebSearchConnector {
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|e| failed(if e.is_timeout() { "The search timed out" } else { "The search failed" }))?;
+            .map_err(|e| {
+                failed(if e.is_timeout() {
+                    "The search timed out"
+                } else if e.is_connect() {
+                    "The search service is not reachable, so web search is unavailable now"
+                } else {
+                    "The search failed"
+                })
+            })?;
         if !response.status().is_success() {
             tracing::debug!(connector = "web", status = response.status().as_u16(), "connector call failed");
             return Err(failed(

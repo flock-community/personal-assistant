@@ -224,6 +224,12 @@ export function SettingsView({
           <fieldset key={section.id} className="settings-section">
             <legend className="page-heading">{section.title}</legend>
             {section.hint && <p className="m-0 mb-2 text-sm text-muted">{section.hint}</p>}
+            {section.id === "connectors" &&
+              shown.unreachable.map((problem) => (
+                <p key={problem} role="alert" className="m-0 mb-2 text-sm text-warn">
+                  {problem}
+                </p>
+              ))}
             {section.fields
               .filter((field) => field.key in shown.settings && (!field.shownWhen || draft[field.shownWhen] === true))
               .map((field) => (

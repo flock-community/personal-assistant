@@ -38,6 +38,7 @@ async fn a_saved_place_reaches_the_next_reply_and_only_the_difference_from_the_c
         services
             .harness
             .save(&values(&[("place.location", "Utrecht"), ("context.window", "16000")]))
+            .await
             .unwrap(),
     );
 
@@ -54,22 +55,25 @@ async fn a_saved_place_reaches_the_next_reply_and_only_the_difference_from_the_c
     assert!(fakes.model.last_context().system.contains("Utrecht"));
 }
 
-#[test]
-fn a_budget_that_leaves_no_room_for_the_current_message_is_refused_and_nothing_is_saved() {
+#[tokio::test]
+async fn a_budget_that_leaves_no_room_for_the_current_message_is_refused_and_nothing_is_saved() {
     let fakes = Fakes::new();
     let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
 
-    let outcome =
-        services.harness.save(&values(&[("place.location", "Utrecht"), ("context.window", "4000")])).unwrap();
+    let outcome = services
+        .harness
+        .save(&values(&[("place.location", "Utrecht"), ("context.window", "4000")]))
+        .await
+        .unwrap();
 
     let HarnessSave::Invalid(invalid) = outcome else { panic!("saved") };
     assert_eq!(invalid.key, "context.window");
     assert!(fakes.store.overrides().unwrap().is_empty());
-    assert_eq!(services.harness.view().saved.settings.place.location, "Mykonos");
+    assert_eq!(services.harness.view().await.saved.settings.place.location, "Mykonos");
 }
 
-#[test]
-fn a_value_out_of_its_range_an_unknown_key_and_a_bad_zone_are_refused_by_key() {
+#[tokio::test]
+async fn a_value_out_of_its_range_an_unknown_key_and_a_bad_zone_are_refused_by_key() {
     let fakes = Fakes::new();
     let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
     for (key, value) in [
@@ -92,14 +96,14 @@ fn a_value_out_of_its_range_an_unknown_key_and_a_bad_zone_are_refused_by_key() {
         ("rounds.max_round_seconds", "9"),
         ("rounds.enabled", "maybe"),
     ] {
-        let outcome = services.harness.save(&values(&[(key, value)])).unwrap();
+        let outcome = services.harness.save(&values(&[(key, value)])).await.unwrap();
         let HarnessSave::Invalid(invalid) = outcome else { panic!("{key} saved") };
         assert_eq!(invalid.key, key);
     }
 }
 
-#[test]
-fn the_mail_assist_settings_are_saved_as_overrides_and_reach_the_live_settings() {
+#[tokio::test]
+async fn the_mail_assist_settings_are_saved_as_overrides_and_reach_the_live_settings() {
     let fakes = Fakes::new();
     let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
 
@@ -107,6 +111,7 @@ fn the_mail_assist_settings_are_saved_as_overrides_and_reach_the_live_settings()
         services
             .harness
             .save(&values(&[("mail_assist.summary.cap", "10"), ("mail_assist.prefetch", "true")]))
+            .await
             .unwrap(),
     );
 
@@ -118,11 +123,11 @@ fn the_mail_assist_settings_are_saved_as_overrides_and_reach_the_live_settings()
     assert_eq!((mail_assist.summary.cap, mail_assist.summary.ttl_days, mail_assist.prefetch), (10, 14, true));
 }
 
-#[test]
-fn the_round_settings_are_off_by_default_and_a_saved_value_reaches_the_live_settings() {
+#[tokio::test]
+async fn the_round_settings_are_off_by_default_and_a_saved_value_reaches_the_live_settings() {
     let fakes = Fakes::new();
     let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
-    let rounds = services.harness.view().saved.settings.rounds;
+    let rounds = services.harness.view().await.saved.settings.rounds;
     assert!(!rounds.enabled && !rounds.sources.mail);
 
     let view = saved(
@@ -133,6 +138,7 @@ fn the_round_settings_are_off_by_default_and_a_saved_value_reaches_the_live_sett
                 ("rounds.sources.note_tasks", "false"),
                 ("rounds.sources.mail", "true"),
             ]))
+            .await
             .unwrap(),
     );
 
@@ -144,8 +150,9 @@ fn the_round_settings_are_off_by_default_and_a_saved_value_reaches_the_live_sett
     );
 }
 
-#[test]
-fn a_value_that_applies_at_a_restart_is_saved_and_pending_while_the_live_ones_apply_and_thinking_is_told() {
+#[tokio::test]
+async fn a_value_that_applies_at_a_restart_is_saved_and_pending_while_the_live_ones_apply_and_thinking_is_told()
+ {
     let fakes = Fakes::new();
     let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
     let thinking = Arc::new(AtomicBool::new(false));
@@ -160,6 +167,7 @@ fn a_value_that_applies_at_a_restart_is_saved_and_pending_while_the_live_ones_ap
                 ("place.zone", "Europe/Amsterdam"),
                 ("inference.enable_thinking", "true"),
             ]))
+            .await
             .unwrap(),
     );
 
@@ -168,21 +176,21 @@ fn a_value_that_applies_at_a_restart_is_saved_and_pending_while_the_live_ones_ap
     assert!(view.saved.connectors.web_search);
 }
 
-#[test]
-fn a_reset_removes_every_override() {
+#[tokio::test]
+async fn a_reset_removes_every_override() {
     let fakes = Fakes::new();
     let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
-    saved(services.harness.save(&values(&[("calendar.days", "3")])).unwrap());
+    saved(services.harness.save(&values(&[("calendar.days", "3")])).await.unwrap());
 
-    let view = services.harness.reset().unwrap();
+    let view = services.harness.reset().await.unwrap();
 
     assert!(view.overridden.is_empty());
     assert!(fakes.store.overrides().unwrap().is_empty());
     assert_eq!(view.saved.settings.calendar_days, 7);
 }
 
-#[test]
-fn stored_overrides_lie_over_the_defaults_and_one_this_version_does_not_know_is_left_out() {
+#[tokio::test]
+async fn stored_overrides_lie_over_the_defaults_and_one_this_version_does_not_know_is_left_out() {
     let defaults = Harness::over(Settings::default());
 
     let harness = Harness::with_overrides(

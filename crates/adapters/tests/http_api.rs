@@ -1042,6 +1042,7 @@ async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_appl
     assert_eq!(view["settings"]["connectors"]["webSearch"]["enabled"], false);
     assert_eq!(view["settings"]["mailAssist"]["summary"]["ttlDays"], 14);
     assert_eq!(view["settings"]["mailAssist"]["prefetch"], false);
+    assert_eq!(view["unreachable"], json!([]));
     assert_eq!(
         view["atRestart"],
         json!(["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"])

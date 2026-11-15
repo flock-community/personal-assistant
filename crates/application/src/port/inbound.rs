@@ -337,7 +337,8 @@ pub trait Models: Send + Sync {
 /// configuration and its environment overrides. `overridden`: the keys whose saved value differs from the default.
 /// `restart_pending`: the keys of values that apply at a restart and differ from what runs now. `fixed`: values of the
 /// configuration the client shows and never changes; no secret is among them. `secrets`: whether each secret is set,
-/// and where it comes from; never a value or any part of one.
+/// and where it comes from; never a value or any part of one. `unreachable`: why a running Connector's service does
+/// not answer now, one sentence each.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HarnessView {
     pub saved: Harness,
@@ -346,6 +347,7 @@ pub struct HarnessView {
     pub restart_pending: Vec<&'static str>,
     pub fixed: Vec<(&'static str, Option<String>)>,
     pub secrets: Vec<SecretStatus>,
+    pub unreachable: Vec<String>,
 }
 
 /// A secret the backend reads from outside the configuration file, as the client may see it: its name, where it comes
@@ -365,14 +367,15 @@ pub enum HarnessSave {
 }
 
 /// The settings page of the client (ADR 0036).
+#[async_trait]
 pub trait HarnessSettings: Send + Sync {
-    fn view(&self) -> HarnessView;
+    async fn view(&self) -> HarnessView;
 
     /// Sets each key to its value over what is saved, all or none.
-    fn save(&self, values: &[(String, String)]) -> Result<HarnessSave, StoreError>;
+    async fn save(&self, values: &[(String, String)]) -> Result<HarnessSave, StoreError>;
 
     /// Removes every override: the configuration applies again.
-    fn reset(&self) -> Result<HarnessView, StoreError>;
+    async fn reset(&self) -> Result<HarnessView, StoreError>;
 }
 
 /// The Notebook (ADR 0025).
