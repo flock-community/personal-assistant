@@ -541,6 +541,7 @@ mod tasks {
                 "title": "Report",
                 "description": "",
                 "done": false,
+                "due": null,
             })
         );
         let (_, listed) = api.call("GET", "/projects", None).await;
@@ -653,8 +654,38 @@ mod tasks {
                 "title": "Q3 report",
                 "description": "",
                 "done": false,
+                "due": null,
             }])
         );
+    }
+
+    #[tokio::test]
+    async fn a_task_has_a_due_day_set_on_create_and_edit_and_a_malformed_day_is_refused() {
+        let api = api();
+        let (status, created) =
+            api.call("POST", "/tasks", Some(json!({ "title": "Rent", "due": "2026-11-20" }))).await;
+        assert_eq!((status, &created["due"]), (200, &json!("2026-11-20")));
+        let rent = created["taskId"].as_str().unwrap();
+        let path = format!("/tasks/{rent}");
+
+        let (status, edited) =
+            api.call("PUT", &path, Some(json!({ "title": "Rent", "due": "2026-12-01" }))).await;
+        assert_eq!((status, &edited["due"]), (200, &json!("2026-12-01")));
+        let (_, cleared) = api.call("PUT", &path, Some(json!({ "title": "Rent", "due": null }))).await;
+        assert_eq!(cleared["due"], Value::Null);
+        for due in ["2026-13-01", "20-11-2026", "2026-11-20T10:00", ""] {
+            for (method, path) in [("POST", "/tasks"), ("PUT", path.as_str())] {
+                let (status, problem) =
+                    api.call(method, path, Some(json!({ "title": "x", "due": due }))).await;
+                assert_eq!(
+                    (status, problem["code"].as_str(), problem["description"].as_str()),
+                    (400, Some("invalid-fields"), Some("due")),
+                    "{method} {due}"
+                );
+            }
+        }
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!((titles(&listed), &listed[0]["due"]), (vec!["Rent"], &Value::Null));
     }
 
     #[tokio::test]

@@ -231,6 +231,8 @@ export interface Task {
   description: string;
   /** A done Task keeps its place in the global rank. */
   done: boolean;
+  /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
+  due?: string | null;
 }
 
 /** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
@@ -432,13 +434,13 @@ export interface Transport {
   /** Every Task of every Project in the one global rank, first priority first. */
   listTasks(): Promise<Task[]>;
   /** A new Task, last in the global rank, in the Project or in none. Rejects with invalid-fields for a blank title. */
-  createTask(projectId: string | undefined, title: string, description: string): Promise<Task>;
+  createTask(projectId: string | undefined, title: string, description: string, due?: string): Promise<Task>;
   /** Moves the Task to `position` in the global rank. Resolves to every Task in the new order. */
   moveTask(taskId: string, position: number): Promise<Task[]>;
   /** Puts the Task in the Project, or in none, keeping its place in the global rank. Resolves to the Task. */
   assignTask(taskId: string, projectId: string | undefined): Promise<Task>;
   /** Rewrites the title and description. Rejects with invalid-fields for a blank title. */
-  editTask(taskId: string, title: string, description: string): Promise<Task>;
+  editTask(taskId: string, title: string, description: string, due?: string): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
   /** Marks the Task done or not done, keeping its place in the global rank. Resolves to the Task. */
   setTaskDone(taskId: string, done: boolean): Promise<Task>;

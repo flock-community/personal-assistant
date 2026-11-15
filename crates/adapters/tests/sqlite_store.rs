@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, TaskStore,
@@ -432,6 +432,7 @@ mod tasks {
             title: title.into(),
             description: "why".into(),
             done: false,
+            due: None,
         };
         assert!(db.store.add_task(&task).unwrap());
         task
@@ -493,6 +494,7 @@ mod tasks {
             title: "x".into(),
             description: String::new(),
             done: false,
+            due: None,
         };
 
         assert!(!db.store.add_task(&orphan).unwrap());
@@ -528,10 +530,10 @@ mod tasks {
 
         let edited = db.store.edit_project(work.id, "Job", "pays").unwrap();
         assert_eq!(edited, Some(Project { title: "Job".into(), description: "pays".into(), ..work.clone() }));
-        let edited = db.store.edit_task(report.id, "Q3", "").unwrap();
+        let edited = db.store.edit_task(report.id, "Q3", "", None).unwrap();
         assert_eq!(edited, Some(Task { title: "Q3".into(), description: String::new(), ..report.clone() }));
         assert_eq!(db.store.edit_project(ProjectId::mint(), "x", "").unwrap(), None);
-        assert_eq!(db.store.edit_task(TaskId::mint(), "x", "").unwrap(), None);
+        assert_eq!(db.store.edit_task(TaskId::mint(), "x", "", None).unwrap(), None);
         assert_eq!(db.store.projects().unwrap()[0].title, "Job");
         assert_eq!(db.store.all_tasks().unwrap()[0].title, "Q3");
     }
@@ -569,6 +571,27 @@ mod tasks {
         assert!(db.store.all_tasks().unwrap()[0].done);
         assert_eq!(db.store.set_task_done(one.id, false).unwrap(), Some(one.clone()));
         assert_eq!(db.store.set_task_done(TaskId::mint(), true).unwrap(), None);
+    }
+
+    #[test]
+    fn a_due_day_is_stored_and_changed_and_cleared() {
+        let db = db();
+        let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        let dated = Task {
+            id: TaskId::mint(),
+            project: None,
+            title: "rent".into(),
+            description: String::new(),
+            done: false,
+            due: Some(day),
+        };
+        assert!(db.store.add_task(&dated).unwrap());
+        assert_eq!(db.store.all_tasks().unwrap()[0], dated);
+
+        let later = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        let edited = db.store.edit_task(dated.id, "x", "", Some(later)).unwrap().unwrap();
+        assert_eq!(edited.due, Some(later));
+        assert_eq!(db.store.edit_task(dated.id, "x", "", None).unwrap().unwrap().due, None);
     }
 
     #[test]
@@ -1285,7 +1308,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 17);
+        assert_eq!(versions, 18);
     }
 
     #[test]

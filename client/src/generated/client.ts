@@ -124,6 +124,7 @@ import {type Project} from "./model/Project"
 import {type ProjectDraft} from "./model/ProjectDraft"
 import {type Position} from "./model/Position"
 import {type Task} from "./model/Task"
+import {type TaskChange} from "./model/TaskChange"
 import {type TaskDone} from "./model/TaskDone"
 import {type TaskDraft} from "./model/TaskDraft"
 import {type TaskProject} from "./model/TaskProject"
@@ -365,7 +366,7 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return DeleteProject.client(serialization).from(rawResponse)
   },
-  EditTask: async (params: {"id": string, "body": ProjectDraft}) => {
+  EditTask: async (params: {"id": string, "body": TaskChange}) => {
     const req = EditTask.request(params)
     const rawRequest = EditTask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)

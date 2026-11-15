@@ -17,19 +17,19 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { close, failed, globalMove, initialTasksState, replaced, unassigned, listedProjects, listedTasks, moveTo, open, showTab, tasksOf, visible, type TasksState, type TasksTab } from "./tasks";
+import { close, failed, globalMove, initialTasksState, replaced, unassigned, listedProjects, listedTasks, moveTo, open, showTab, overdue, tasksOf, today, visible, type TasksState, type TasksTab } from "./tasks";
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
   onCreateProject: (title: string, description: string) => Promise<Outcome<Project>>;
   onMoveProject: (projectId: string, position: number) => Promise<Outcome<Project[]>>;
   onListTasks: () => Promise<Outcome<Task[]>>;
-  onCreateTask: (projectId: string | undefined, title: string, description: string) => Promise<Outcome<Task>>;
+  onCreateTask: (projectId: string | undefined, title: string, description: string, due?: string) => Promise<Outcome<Task>>;
   onMoveTask: (taskId: string, position: number) => Promise<Outcome<Task[]>>;
   onAssignTask: (taskId: string, projectId: string | undefined) => Promise<Outcome<Task>>;
   onEditProject: (projectId: string, title: string, description: string) => Promise<Outcome<Project>>;
   onDeleteProject: (projectId: string) => Promise<Outcome<void>>;
-  onEditTask: (taskId: string, title: string, description: string) => Promise<Outcome<Task>>;
+  onEditTask: (taskId: string, title: string, description: string, due?: string) => Promise<Outcome<Task>>;
   onDeleteTask: (taskId: string) => Promise<Outcome<void>>;
   onSetTaskDone: (taskId: string, done: boolean) => Promise<Outcome<Task>>;
 }
@@ -81,7 +81,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setState((current) => showTab(current, tab));
   }
 
-  async function addProject(title: string, description: string) {
+  async function addProject({ title, description }: Draft) {
     setBusy(true);
     const outcome = await onCreateProject(title, description);
     setBusy(false);
@@ -93,9 +93,9 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     return true;
   }
 
-  async function addTask(projectId: string | undefined, title: string, description: string) {
+  async function addTask({ title, description, projectId, due }: Draft) {
     setBusy(true);
-    const outcome = await onCreateTask(projectId, title, description);
+    const outcome = await onCreateTask(projectId, title, description, due);
     setBusy(false);
     setState((current) => (outcome.ok ? listedTasks(current, [...(current.tasks ?? []), outcome.value]) : failed(current, outcome.problem)));
     return outcome.ok;
@@ -108,7 +108,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setState((current) => (outcome.ok ? listedTasks(current, replaced(current.tasks ?? [], outcome.value)) : failed(current, outcome.problem)));
   }
 
-  async function editProject(projectId: string, title: string, description: string) {
+  async function editProject(projectId: string, { title, description }: Draft) {
     setBusy(true);
     const outcome = await onEditProject(projectId, title, description);
     setBusy(false);
@@ -133,9 +133,9 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setState((current) => listedTasks(listedProjects(current, (current.projects ?? []).filter((each) => each.projectId !== projectId)), unassigned(current.tasks ?? [], projectId)));
   }
 
-  async function editTask(taskId: string, title: string, description: string) {
+  async function editTask(taskId: string, { title, description, due }: Draft) {
     setBusy(true);
-    const outcome = await onEditTask(taskId, title, description);
+    const outcome = await onEditTask(taskId, title, description, due);
     setBusy(false);
     if (!outcome.ok) {
       setState((current) => failed(current, outcome.problem));
@@ -163,7 +163,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
 
   function taskRow(task: Task) {
     if (editing === task.taskId) {
-      return <DraftForm label={`Edit ${task.title}`} busy={busy} initial={task} onSubmit={(title, description) => editTask(task.taskId, title, description)} onClose={() => setEditing(undefined)} />;
+      return <DraftForm label={`Edit ${task.title}`} busy={busy} initial={task} dated onSubmit={(draft) => editTask(task.taskId, draft)} onClose={() => setEditing(undefined)} />;
     }
     return (
       <>
@@ -178,6 +178,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           className="task-done"
         />
         <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
+          {task.due && <DueDay task={task} />}
           {confirming === task.taskId && (
             <ConfirmDelete question={`Delete ${task.title}?`} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
           )}
@@ -235,7 +236,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           <ListHeader label="Backlog" count={own?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
           <DoneToggle tasks={own} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
           {drafting && (
-            <DraftForm label="New task" busy={busy} onSubmit={(title, description) => addTask(opened.projectId, title, description)} onClose={() => setDrafting(false)} />
+            <DraftForm label="New task" busy={busy} dated onSubmit={(draft) => addTask({ ...draft, projectId: opened.projectId })} onClose={() => setDrafting(false)} />
           )}
           {own !== undefined && own.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
           {tasks !== undefined && shown !== undefined && shown.length > 0 && (
@@ -275,7 +276,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         <section aria-label="All tasks">
           <ListHeader label="All tasks" count={tasks?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
           <DoneToggle tasks={tasks} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
-          {drafting && <DraftForm label="New task" busy={busy} projects={projects ?? []} onSubmit={(title, description, projectId) => addTask(projectId, title, description)} onClose={() => setDrafting(false)} />}
+          {drafting && <DraftForm label="New task" busy={busy} projects={projects ?? []} dated onSubmit={addTask} onClose={() => setDrafting(false)} />}
           {tasks !== undefined && tasks.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
           {tasks !== undefined && visible(tasks, showDone).length > 0 && (
             <RankedList
@@ -312,7 +313,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                       label={`Edit ${project.title}`}
                       busy={busy}
                       initial={project}
-                      onSubmit={(title, description) => editProject(project.projectId, title, description)}
+                      onSubmit={(draft) => editProject(project.projectId, draft)}
                       onClose={() => setEditing(undefined)}
                     />
                   );
@@ -559,12 +560,32 @@ function ProjectOptions({ projects }: { projects: Project[] }) {
   );
 }
 
-/** With `projects`, it also asks for the Project of the new Task, none by default. With `initial`, it edits that title and
- * description in place. */
+/** The due day of a Task on its row, marked when it has passed and the Task is not done. */
+function DueDay({ task }: { task: Task }) {
+  const late = overdue(task, today());
+  const shown = new Date(`${task.due}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return (
+    <p className={`m-0 mt-1 text-sm ${late ? "text-danger" : "text-muted"}`}>
+      Due <time dateTime={task.due ?? undefined}>{shown}</time>
+      {late && " (overdue)"}
+    </p>
+  );
+}
+
+interface Draft {
+  title: string;
+  description: string;
+  projectId?: string;
+  due?: string;
+}
+
+/** With `projects`, it also asks for the Project of the new Task, none by default; with `dated`, for its due day. With
+ * `initial`, it edits those fields in place. */
 function DraftForm({
   label,
   busy,
   projects,
+  dated,
   initial,
   onSubmit,
   onClose,
@@ -572,20 +593,23 @@ function DraftForm({
   label: string;
   busy: boolean;
   projects?: Project[];
-  initial?: { title: string; description: string };
-  onSubmit: (title: string, description: string, projectId?: string) => Promise<boolean>;
+  dated?: boolean;
+  initial?: { title: string; description: string; due?: string | null };
+  onSubmit: (draft: Draft) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [title, setTitle] = useState(initial?.title ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [projectId, setProjectId] = useState("");
+  const [due, setDue] = useState(initial?.due ?? "");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!title.trim()) return;
-    if ((await onSubmit(title.trim(), description.trim(), projectId || undefined)) && !initial) {
+    if ((await onSubmit({ title: title.trim(), description: description.trim(), projectId: projectId || undefined, due: due || undefined })) && !initial) {
       setTitle("");
       setDescription("");
+      setDue("");
     }
   }
 
@@ -599,6 +623,7 @@ function DraftForm({
     >
       <input aria-label="Title" placeholder={`${label} title`} value={title} onChange={(event) => setTitle(event.target.value)} className="hud-input" autoComplete="off" autoFocus />
       <textarea aria-label="Description" placeholder="Description (optional)" value={description} onChange={(event) => setDescription(event.target.value)} rows={2} className="hud-input" />
+      {dated && <input type="date" aria-label="Due date" value={due} onChange={(event) => setDue(event.target.value)} className="hud-input" />}
       {projects && (
         <select aria-label="Project" value={projectId} onChange={(event) => setProjectId(event.target.value)} className="hud-input">
           <ProjectOptions projects={projects} />

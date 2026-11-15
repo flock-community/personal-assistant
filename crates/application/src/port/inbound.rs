@@ -264,12 +264,13 @@ pub trait Tasks: Send + Sync {
     /// Every Task of every Project in the one global rank, first priority first.
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
 
-    /// A new Task, last in the global rank, in the Project or in none.
+    /// A new Task, last in the global rank, in the Project or in none, not done.
     async fn create_task(
         &self,
         project: Option<ProjectId>,
         title: &str,
         description: &str,
+        due: Option<NaiveDate>,
     ) -> Result<TaskCreation, StoreError>;
 
     /// Every Task in the global rank after the move. None for an unknown Task.
@@ -279,12 +280,14 @@ pub trait Tasks: Send + Sync {
     async fn assign_task(&self, id: TaskId, project: Option<ProjectId>)
     -> Result<TaskAssignment, StoreError>;
 
-    /// Rewrites the title and description, trimmed, keeping the Task's Project and place in the global rank.
+    /// Rewrites the title and description, trimmed, and the due day, keeping the Task's Project, done state and place in
+    /// the global rank.
     async fn edit_task(
         &self,
         id: TaskId,
         title: &str,
         description: &str,
+        due: Option<NaiveDate>,
     ) -> Result<TaskEdit<Task>, StoreError>;
 
     /// Marks the Task done or not done, keeping its place in the global rank. None for an unknown Task.

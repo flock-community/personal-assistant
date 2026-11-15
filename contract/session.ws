@@ -870,10 +870,12 @@ type Task {
   projectId: String?,
   title: String,
   description: String,
-  done: Boolean
+  done: Boolean,
+  due: String?
 }
 
-/* title must not be blank; both are trimmed. An edit of a Task takes it too. */
+/* title must not be blank; both are trimmed. due is a day as YYYY-MM-DD, no time, or null for none; anything else is
+   400 with code invalid-fields and description due. */
 type ProjectDraft {
   title: String,
   description: String
@@ -882,7 +884,14 @@ type ProjectDraft {
 type TaskDraft {
   title: String,
   description: String,
-  projectId: String?
+  projectId: String?,
+  due: String?
+}
+
+type TaskChange {
+  title: String,
+  description: String,
+  due: String?
 }
 
 type TaskDone {
@@ -941,9 +950,9 @@ endpoint CreateTask POST TaskDraft /tasks -> {
   404 -> Problem
 }
 
-/* Rewrites the title and description, keeping its Project and its place in the global rank. 400 with code
-   invalid-fields: the title is blank. */
-endpoint EditTask PUT ProjectDraft /tasks/{id: String} -> {
+/* Rewrites the title, description and due day, keeping its Project, done state and place in the global rank. 400 with
+   code invalid-fields: the title is blank or the due day malformed. */
+endpoint EditTask PUT TaskChange /tasks/{id: String} -> {
   200 -> Task
   400 -> Problem
   404 -> Problem

@@ -85,11 +85,22 @@ export function globalMove(tasks: Task[], shown: Task[], from: number, to: numbe
   return { from: tasks.indexOf(moving), to: to > from ? neighbour + 1 : neighbour };
 }
 
+/** Today in the user's own time zone, as YYYY-MM-DD, the form of a due day. */
+export function today(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** A Task not done whose due day has passed; one due today is not overdue yet. */
+export function overdue(task: Task, on: string): boolean {
+  return !task.done && !!task.due && task.due < on;
+}
+
 /** The Problem codes the Projects and Tasks routes answer with, in words. */
 export function taskProblem(code: string, description?: string): string {
   switch (code) {
     case "invalid-fields":
-      return "Give it a title.";
+      return description === "due" ? "Give the due date as a day." : "Give it a title.";
     case "project-not-found":
       return "That project is no longer there.";
     case "task-not-found":

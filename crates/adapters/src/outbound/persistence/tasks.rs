@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use pa_application::port::inbound::TaskAssignment;
 use pa_application::port::outbound::{StoreError, TaskStore};
 use pa_domain::model::{ProjectId, TaskId};
@@ -19,6 +20,7 @@ fn to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         title: row.get(2)?,
         description: row.get(3)?,
         done: row.get(4)?,
+        due: row.get::<_, Option<String>>(5)?.and_then(|day| day.parse().ok()),
     })
 }
 
@@ -28,7 +30,7 @@ fn project_known(c: &Connection, id: ProjectId) -> rusqlite::Result<bool> {
         .map(|row| row.is_some())
 }
 
-const SELECT_TASK: &str = "SELECT id, project_id, title, description, done FROM tasks";
+const SELECT_TASK: &str = "SELECT id, project_id, title, description, done, due FROM tasks";
 
 fn select_tasks(c: &Connection) -> rusqlite::Result<Vec<Task>> {
     c.prepare(&format!("{SELECT_TASK} ORDER BY position"))?.query_map([], to_task)?.collect()
@@ -131,14 +133,15 @@ impl TaskStore for SqliteStore {
                 return Ok(false);
             }
             c.execute(
-                "INSERT INTO tasks (id, project_id, title, description, done, position)
-                 SELECT ?1, ?2, ?3, ?4, ?5, coalesce(max(position) + 1, 0) FROM tasks",
+                "INSERT INTO tasks (id, project_id, title, description, done, due, position)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, coalesce(max(position) + 1, 0) FROM tasks",
                 params![
                     Id(task.id.0),
                     task.project.map(|p| Id(p.0)),
                     task.title,
                     task.description,
-                    task.done
+                    task.done,
+                    task.due.map(|day| day.to_string())
                 ],
             )?;
             Ok(true)
@@ -167,11 +170,17 @@ impl TaskStore for SqliteStore {
         })
     }
 
-    fn edit_task(&self, id: TaskId, title: &str, description: &str) -> Result<Option<Task>, StoreError> {
+    fn edit_task(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<Option<Task>, StoreError> {
         self.atomic(|c| {
             c.execute(
-                "UPDATE tasks SET title = ?1, description = ?2 WHERE id = ?3",
-                params![title, description, Id(id.0)],
+                "UPDATE tasks SET title = ?1, description = ?2, due = ?3 WHERE id = ?4",
+                params![title, description, due.map(|day| day.to_string()), Id(id.0)],
             )?;
             select_task(c, id)
         })

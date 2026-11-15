@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval,
@@ -608,10 +608,16 @@ impl TaskStore for InMemoryStore {
         }))
     }
 
-    fn edit_task(&self, id: TaskId, title: &str, description: &str) -> Result<Option<Task>, StoreError> {
+    fn edit_task(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<Option<Task>, StoreError> {
         Ok(self.with(|s| {
             let task = s.tasks.iter_mut().find(|t| t.id == id)?;
-            (task.title, task.description) = (title.into(), description.into());
+            (task.title, task.description, task.due) = (title.into(), description.into(), due);
             Some(task.clone())
         }))
     }

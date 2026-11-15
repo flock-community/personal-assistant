@@ -3,6 +3,7 @@
 
 mod dto;
 
+use chrono::NaiveDate;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
@@ -26,7 +27,8 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 use super::Inbound;
 use dto::{
     ApprovalAnswerDto, AssignmentDto, DoneDto, DraftDto, EraseFactsDto, FindFactsDto, ModelChoiceDto,
-    NameDto, OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskDraftDto, VaultChoiceDto,
+    NameDto, OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskChangeDto, TaskDraftDto,
+    VaultChoiceDto,
 };
 
 mod params {
@@ -421,10 +423,21 @@ fn project_choice(id: Option<String>) -> Option<Option<ProjectId>> {
     }
 }
 
+/// A due day as `YYYY-MM-DD`, or none for null. Err, answering invalid-fields, for anything else.
+fn due_day(due: Option<String>) -> std::result::Result<Option<NaiveDate>, JsonResponse> {
+    due.map(|day| NaiveDate::parse_from_str(&day, "%Y-%m-%d"))
+        .transpose()
+        .map_err(|_| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("due".into())))
+}
+
 #[route(POST "/tasks")]
 async fn create_task(cx: &Cx, JsonBody(body): JsonBody<TaskDraftDto>) -> Result<JsonResponse> {
+    let due = match due_day(body.due) {
+        Ok(due) => due,
+        Err(invalid) => return Ok(invalid),
+    };
     let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
-    Ok(match inbound(cx).tasks.create_task(project, &body.title, &body.description).await? {
+    Ok(match inbound(cx).tasks.create_task(project, &body.title, &body.description, due).await? {
         TaskCreation::Created(task) => ok(dto::task(&task)),
         TaskCreation::UnknownProject => project_not_found(),
         TaskCreation::Blank => blank_title(),
@@ -452,9 +465,13 @@ async fn assign_task(cx: &Cx, JsonBody(body): JsonBody<AssignmentDto>) -> Result
 }
 
 #[route(PUT "/tasks/{id}")]
-async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
+async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<JsonResponse> {
+    let due = match due_day(body.due) {
+        Ok(due) => due,
+        Err(invalid) => return Ok(invalid),
+    };
     let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
-    Ok(match inbound(cx).tasks.edit_task(id, &body.title, &body.description).await? {
+    Ok(match inbound(cx).tasks.edit_task(id, &body.title, &body.description, due).await? {
         TaskEdit::Edited(task) => ok(dto::task(&task)),
         TaskEdit::Unknown => task_not_found(),
         TaskEdit::Blank => blank_title(),

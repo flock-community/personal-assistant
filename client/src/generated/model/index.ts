@@ -74,6 +74,7 @@ export type {Project} from './Project';
 export type {ProjectDraft} from './ProjectDraft';
 export type {Position} from './Position';
 export type {Task} from './Task';
+export type {TaskChange} from './TaskChange';
 export type {TaskDone} from './TaskDone';
 export type {TaskDraft} from './TaskDraft';
 export type {TaskProject} from './TaskProject';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Task } from "../capture/port";
-import { close, failed, globalMove, visible, replaced, unassigned, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
+import { close, failed, globalMove, overdue, today, visible, replaced, unassigned, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
 
 const work: Project = { projectId: "p1", title: "Work", description: "" };
 const home: Project = { projectId: "p2", title: "Home", description: "Weekends" };
@@ -105,6 +105,24 @@ describe("done Tasks", () => {
     const ranked = [a, b, c];
     const move = globalMove(ranked, visible(ranked, false), 1, 0)!;
     expect(moveTo(ranked, move.from, move.to).map((t) => t.taskId)).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("a due day", () => {
+  it("is today in local time as YYYY-MM-DD", () => {
+    expect(today(new Date(2026, 0, 5, 23, 30))).toBe("2026-01-05");
+  });
+
+  it("is overdue once passed, not on the day itself, and never for a done Task", () => {
+    const due = { ...task("rent"), due: "2026-11-20" };
+    expect(overdue(due, "2026-11-21")).toBe(true);
+    expect(overdue(due, "2026-11-20")).toBe(false);
+    expect(overdue({ ...due, done: true }, "2026-12-01")).toBe(false);
+    expect(overdue(task("loose"), "2026-12-01")).toBe(false);
+  });
+
+  it("malformed is put in words", () => {
+    expect(taskProblem("invalid-fields", "due")).toBe("Give the due date as a day.");
   });
 });
 

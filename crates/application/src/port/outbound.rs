@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{
     ApprovalChoice, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval, ToolCall,
@@ -306,8 +306,14 @@ pub trait TaskStore: Send + Sync {
     /// Puts the Task in the Project, or in none, keeping its position.
     fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, StoreError>;
 
-    /// The Task with its new title and description. None for an unknown Task.
-    fn edit_task(&self, id: TaskId, title: &str, description: &str) -> Result<Option<Task>, StoreError>;
+    /// The Task with its new title, description and due day. None for an unknown Task.
+    fn edit_task(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<Option<Task>, StoreError>;
 
     /// The Task, done or not, at its position. None for an unknown Task.
     fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;

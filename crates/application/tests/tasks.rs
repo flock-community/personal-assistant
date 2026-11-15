@@ -2,6 +2,7 @@
 
 mod support;
 
+use chrono::NaiveDate;
 use pa_application::port::inbound::{TaskAssignment, TaskCreation, TaskEdit, Tasks};
 use pa_application::testing::Answer;
 use pa_domain::connector::ToolCall;
@@ -14,7 +15,7 @@ async fn project(app: &App, title: &str) -> Project {
 }
 
 async fn task(app: &App, project: Option<&Project>, title: &str) -> Task {
-    match app.tasks.create_task(project.map(|p| p.id), title, "").await.unwrap() {
+    match app.tasks.create_task(project.map(|p| p.id), title, "", None).await.unwrap() {
         TaskCreation::Created(task) => task,
         other => panic!("{title} was not created: {other:?}"),
     }
@@ -61,9 +62,9 @@ async fn a_task_is_created_last_in_the_global_rank_in_a_project_or_in_none() {
     let all = app.tasks.all_tasks().await.unwrap();
     assert_eq!(titles(&all, |t| &t.title), ["Report", "Call mum"]);
     assert_eq!(all[0].project, Some(work.id));
-    assert_eq!(app.tasks.create_task(Some(work.id), "", "x").await.unwrap(), TaskCreation::Blank);
+    assert_eq!(app.tasks.create_task(Some(work.id), "", "x", None).await.unwrap(), TaskCreation::Blank);
     assert_eq!(
-        app.tasks.create_task(Some(ProjectId::mint()), "x", "").await.unwrap(),
+        app.tasks.create_task(Some(ProjectId::mint()), "x", "", None).await.unwrap(),
         TaskCreation::UnknownProject
     );
     assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 2);
@@ -121,7 +122,7 @@ async fn the_user_edits_a_project_and_a_task_trimmed_and_a_blank_title_is_refuse
         edited,
         TaskEdit::Edited(Project { title: "Job".into(), description: "pays".into(), ..work.clone() })
     );
-    let edited = app.tasks.edit_task(report.id, "Q3 report", " due Friday ").await.unwrap();
+    let edited = app.tasks.edit_task(report.id, "Q3 report", " due Friday ", None).await.unwrap();
     assert_eq!(
         edited,
         TaskEdit::Edited(Task {
@@ -131,9 +132,9 @@ async fn the_user_edits_a_project_and_a_task_trimmed_and_a_blank_title_is_refuse
         })
     );
     assert_eq!(app.tasks.edit_project(work.id, " ", "x").await.unwrap(), TaskEdit::Blank);
-    assert_eq!(app.tasks.edit_task(report.id, "", "x").await.unwrap(), TaskEdit::Blank);
+    assert_eq!(app.tasks.edit_task(report.id, "", "x", None).await.unwrap(), TaskEdit::Blank);
     assert_eq!(app.tasks.edit_project(ProjectId::mint(), "x", "").await.unwrap(), TaskEdit::Unknown);
-    assert_eq!(app.tasks.edit_task(TaskId::mint(), "x", "").await.unwrap(), TaskEdit::Unknown);
+    assert_eq!(app.tasks.edit_task(TaskId::mint(), "x", "", None).await.unwrap(), TaskEdit::Unknown);
     assert_eq!(app.tasks.projects().await.unwrap()[0].title, "Job");
     assert_eq!(app.tasks.all_tasks().await.unwrap()[0].title, "Q3 report");
 }
@@ -186,6 +187,26 @@ async fn a_done_task_keeps_its_rank_and_is_reopened() {
     assert_eq!((titles(&all, |t| &t.title), all[0].done), (vec!["one", "two"], true));
     assert_eq!(app.tasks.set_task_done(one.id, false).await.unwrap(), Some(one.clone()));
     assert_eq!(app.tasks.set_task_done(TaskId::mint(), true).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_task_is_created_and_edited_with_a_due_day_and_the_day_is_cleared() {
+    let app = App::new();
+    let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+
+    let TaskCreation::Created(dated) = app.tasks.create_task(None, "Rent", "", Some(day)).await.unwrap()
+    else {
+        panic!("Rent was not created");
+    };
+    assert_eq!((dated.due, dated.done), (Some(day), false));
+    let later = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    let TaskEdit::Edited(edited) = app.tasks.edit_task(dated.id, "Rent", "", Some(later)).await.unwrap()
+    else {
+        panic!("Rent was not edited");
+    };
+    assert_eq!(edited.due, Some(later));
+    app.tasks.edit_task(dated.id, "Rent", "", None).await.unwrap();
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].due, None);
 }
 
 fn call(name: &str, arguments: &str) -> Answer {

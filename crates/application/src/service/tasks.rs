@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use chrono::NaiveDate;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::model::{ProjectId, TaskId};
 use pa_domain::tasks::{Project, Task};
@@ -105,7 +106,7 @@ impl TaskService {
                 }
             }
         };
-        Ok(match self.create_task(found.map(|p| p.id), title, "").await? {
+        Ok(match self.create_task(found.map(|p| p.id), title, "", None).await? {
             TaskCreation::Created(task) => match found {
                 Some(project) => format!("Added the task {} to {}.", task.title, project.title),
                 None => format!("Added the task {} without a project.", task.title),
@@ -197,6 +198,7 @@ impl Tasks for TaskService {
         project: Option<ProjectId>,
         title: &str,
         description: &str,
+        due: Option<NaiveDate>,
     ) -> Result<TaskCreation, StoreError> {
         let title = title.trim();
         if title.is_empty() {
@@ -208,6 +210,7 @@ impl Tasks for TaskService {
             title: title.into(),
             description: description.trim().into(),
             done: false,
+            due,
         };
         Ok(if self.ports.tasks.add_task(&task)? {
             TaskCreation::Created(task)
@@ -235,6 +238,7 @@ impl Tasks for TaskService {
         id: TaskId,
         title: &str,
         description: &str,
+        due: Option<NaiveDate>,
     ) -> Result<TaskEdit<Task>, StoreError> {
         let title = title.trim();
         if title.is_empty() {
@@ -243,7 +247,7 @@ impl Tasks for TaskService {
         Ok(self
             .ports
             .tasks
-            .edit_task(id, title, description.trim())?
+            .edit_task(id, title, description.trim(), due)?
             .map_or(TaskEdit::Unknown, TaskEdit::Edited))
     }
 
