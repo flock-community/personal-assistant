@@ -507,20 +507,24 @@ mod tasks {
     }
 
     #[tokio::test]
-    async fn projects_and_their_tasks_are_listed_in_the_order_the_user_moves_them_to() {
+    async fn projects_and_the_global_rank_of_tasks_are_listed_in_the_order_the_user_moves_them_to() {
         let api = api();
         let work = post(&api, "/projects", "Work", "projectId").await;
         let home = post(&api, "/projects", "Home", "projectId").await;
         let report = post(&api, &format!("/projects/{work}/tasks"), "Report", "taskId").await;
+        post(&api, &format!("/projects/{home}/tasks"), "Dishes", "taskId").await;
         post(&api, &format!("/projects/{work}/tasks"), "Review", "taskId").await;
 
         let (status, moved) =
             api.call("PUT", &format!("/projects/{home}/position"), Some(json!({ "position": 0 }))).await;
         assert_eq!((status, titles(&moved)), (200, vec!["Home", "Work"]));
         let (status, moved) =
-            api.call("PUT", &format!("/tasks/{report}/position"), Some(json!({ "position": 1 }))).await;
-        assert_eq!((status, titles(&moved)), (200, vec!["Review", "Report"]));
+            api.call("PUT", &format!("/tasks/{report}/position"), Some(json!({ "position": 2 }))).await;
+        assert_eq!((status, titles(&moved)), (200, vec!["Dishes", "Review", "Report"]));
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&listed), ["Dishes", "Review", "Report"]);
         let (_, listed) = api.call("GET", &format!("/projects/{work}/tasks"), None).await;
+        assert_eq!(titles(&listed), ["Review", "Report"]);
         assert_eq!(
             listed[1],
             json!({ "taskId": report, "projectId": work, "title": "Report", "description": "" })

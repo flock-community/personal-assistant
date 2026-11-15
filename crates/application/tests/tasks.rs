@@ -48,7 +48,7 @@ async fn the_user_moves_a_project_up_and_down_the_priority_list() {
 }
 
 #[tokio::test]
-async fn a_task_is_created_last_in_its_own_project() {
+async fn a_task_is_created_last_in_the_global_rank_and_listed_with_its_own_project() {
     let app = App::new();
     let (work, home) = (project(&app, "Work").await, project(&app, "Home").await);
     task(&app, &work, "Report").await;
@@ -57,6 +57,7 @@ async fn a_task_is_created_last_in_its_own_project() {
     let review = task(&app, &work, "Review").await;
 
     assert_eq!(review.project, work.id);
+    assert_eq!(titles(&app.tasks.all_tasks().await.unwrap(), |t| &t.title), ["Report", "Dishes", "Review"]);
     assert_eq!(titles(&app.tasks.tasks(work.id).await.unwrap().unwrap(), |t| &t.title), ["Report", "Review"]);
     assert_eq!(titles(&app.tasks.tasks(home.id).await.unwrap().unwrap(), |t| &t.title), ["Dishes"]);
     assert_eq!(app.tasks.create_task(work.id, "", "x").await.unwrap(), TaskCreation::Blank);
@@ -68,20 +69,21 @@ async fn a_task_is_created_last_in_its_own_project() {
 }
 
 #[tokio::test]
-async fn the_user_moves_a_task_within_its_project_and_the_other_projects_keep_their_order() {
+async fn the_user_moves_a_task_in_the_global_rank_and_each_project_lists_its_tasks_in_that_rank() {
     let app = App::new();
     let (work, home) = (project(&app, "Work").await, project(&app, "Home").await);
-    let one = task(&app, &work, "one").await;
+    task(&app, &work, "one").await;
     task(&app, &home, "dishes").await;
-    task(&app, &home, "laundry").await;
+    let laundry = task(&app, &home, "laundry").await;
     task(&app, &work, "two").await;
 
-    let moved = app.tasks.move_task(one.id, 1).await.unwrap().unwrap();
+    let moved = app.tasks.move_task(laundry.id, 0).await.unwrap().unwrap();
 
-    assert_eq!(titles(&moved, |t| &t.title), ["two", "one"]);
+    assert_eq!(titles(&moved, |t| &t.title), ["laundry", "one", "dishes", "two"]);
     assert_eq!(
         titles(&app.tasks.tasks(home.id).await.unwrap().unwrap(), |t| &t.title),
-        ["dishes", "laundry"]
+        ["laundry", "dishes"]
     );
+    assert_eq!(titles(&app.tasks.tasks(work.id).await.unwrap().unwrap(), |t| &t.title), ["one", "two"]);
     assert_eq!(app.tasks.move_task(TaskId::mint(), 0).await.unwrap(), None);
 }

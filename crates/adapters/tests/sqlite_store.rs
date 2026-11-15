@@ -456,21 +456,27 @@ mod tasks {
     }
 
     #[test]
-    fn a_task_moves_among_the_tasks_of_its_own_project_only() {
+    fn tasks_share_one_global_rank_across_projects_with_no_gap_in_the_positions() {
         let db = db();
         let (work, home) = (project(&db, "Work"), project(&db, "Home"));
-        let (one, _) = (task(&db, &work, "one"), task(&db, &work, "two"));
-        let three = task(&db, &work, "three");
+        let one = task(&db, &work, "one");
         task(&db, &home, "dishes");
+        let three = task(&db, &work, "three");
 
-        assert_eq!(db.store.move_task(three.id, 0).unwrap(), Some(work.id));
-        assert_eq!(db.store.move_task(one.id, 1).unwrap(), Some(work.id));
-        assert_eq!(db.store.move_task(TaskId::mint(), 0).unwrap(), None);
-        let tasks = db.store.tasks(work.id).unwrap().unwrap();
-        assert_eq!(titles(&tasks, |t| &t.title), ["three", "one", "two"]);
-        assert_eq!(tasks[0].description, "why");
+        assert!(db.store.move_task(three.id, 0).unwrap());
+        assert!(db.store.move_task(one.id, 99).unwrap());
+        assert!(!db.store.move_task(TaskId::mint(), 0).unwrap());
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["three", "dishes", "one"]);
+        assert_eq!(all[0].description, "why");
+        assert_eq!(titles(&db.store.tasks(work.id).unwrap().unwrap(), |t| &t.title), ["three", "one"]);
         assert_eq!(titles(&db.store.tasks(home.id).unwrap().unwrap(), |t| &t.title), ["dishes"]);
-        assert_eq!(positions(&db, "tasks"), [0, 0, 1, 2]);
+        assert_eq!(positions(&db, "tasks"), [0, 1, 2]);
+        task(&db, &home, "laundry");
+        assert_eq!(
+            titles(&db.store.all_tasks().unwrap(), |t| &t.title),
+            ["three", "dishes", "one", "laundry"]
+        );
     }
 
     #[test]

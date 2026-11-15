@@ -517,7 +517,7 @@ impl ThreadStore for InMemoryStore {
     }
 }
 
-// The Vecs hold the order: a Task's position is its place among the Tasks of its Project.
+// The Vecs hold the order: a Task's position is its place in the global rank.
 impl TaskStore for InMemoryStore {
     fn projects(&self) -> Result<Vec<Project>, StoreError> {
         Ok(self.with(|s| s.projects.clone()))
@@ -535,6 +535,10 @@ impl TaskStore for InMemoryStore {
             s.projects.sort_by_key(|p| order.iter().position(|id| *id == p.id));
             true
         }))
+    }
+
+    fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
+        Ok(self.with(|s| s.tasks.clone()))
     }
 
     fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError> {
@@ -556,13 +560,12 @@ impl TaskStore for InMemoryStore {
         }))
     }
 
-    fn move_task(&self, id: TaskId, position: usize) -> Result<Option<ProjectId>, StoreError> {
+    fn move_task(&self, id: TaskId, position: usize) -> Result<bool, StoreError> {
         Ok(self.with(|s| {
-            let project = s.tasks.iter().find(|t| t.id == id)?.project;
-            let ids: Vec<TaskId> = s.tasks.iter().filter(|t| t.project == project).map(|t| t.id).collect();
-            let order = moved(&ids, id, position)?;
+            let ids: Vec<TaskId> = s.tasks.iter().map(|t| t.id).collect();
+            let Some(order) = moved(&ids, id, position) else { return false };
             s.tasks.sort_by_key(|t| order.iter().position(|id| *id == t.id));
-            Some(project)
+            true
         }))
     }
 }

@@ -55,6 +55,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(list_projects)
         .route(create_project)
         .route(move_project)
+        .route(list_all_tasks)
         .route(list_tasks)
         .route(create_task)
         .route(move_task)
@@ -372,6 +373,13 @@ async fn move_project(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<
         Some(projects) => ok(Value::Array(projects.iter().map(dto::project).collect())),
         None => project_not_found(),
     })
+}
+
+/// Every Task of every Project in the one global rank, first priority first.
+#[route(GET "/tasks")]
+async fn list_all_tasks(cx: &Cx) -> Result<JsonResponse> {
+    let tasks = inbound(cx).tasks.all_tasks().await?;
+    Ok(ok(Value::Array(tasks.iter().map(dto::task).collect())))
 }
 
 #[route(GET "/projects/{id}/tasks")]

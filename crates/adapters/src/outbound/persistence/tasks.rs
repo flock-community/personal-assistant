@@ -26,9 +26,9 @@ fn project_known(c: &Connection, id: ProjectId) -> rusqlite::Result<bool> {
         .map(|row| row.is_some())
 }
 
-fn select_tasks(c: &Connection, project: ProjectId) -> rusqlite::Result<Vec<Task>> {
-    c.prepare("SELECT id, project_id, title, description FROM tasks WHERE project_id = ?1 ORDER BY position")?
-        .query_map([Id(project.0)], to_task)?
+fn select_tasks(c: &Connection) -> rusqlite::Result<Vec<Task>> {
+    c.prepare("SELECT id, project_id, title, description FROM tasks ORDER BY position")?
+        .query_map([], to_task)?
         .collect()
 }
 
@@ -73,10 +73,17 @@ impl TaskStore for SqliteStore {
         })
     }
 
+    fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
+        self.with(|c| select_tasks(c))
+    }
+
     fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError> {
-        self.atomic(
-            |c| if project_known(c, project)? { select_tasks(c, project).map(Some) } else { Ok(None) },
-        )
+        self.atomic(|c| {
+            if !project_known(c, project)? {
+                return Ok(None);
+            }
+            Ok(Some(select_tasks(c)?.into_iter().filter(|t| t.project == project).collect()))
+        })
     }
 
     fn add_task(&self, task: &Task) -> Result<bool, StoreError> {
@@ -86,28 +93,19 @@ impl TaskStore for SqliteStore {
             }
             c.execute(
                 "INSERT INTO tasks (id, project_id, title, description, position)
-                 SELECT ?1, ?2, ?3, ?4, coalesce(max(position) + 1, 0) FROM tasks WHERE project_id = ?2",
+                 SELECT ?1, ?2, ?3, ?4, coalesce(max(position) + 1, 0) FROM tasks",
                 params![Id(task.id.0), Id(task.project.0), task.title, task.description],
             )?;
             Ok(true)
         })
     }
 
-    fn move_task(&self, id: TaskId, position: usize) -> Result<Option<ProjectId>, StoreError> {
+    fn move_task(&self, id: TaskId, position: usize) -> Result<bool, StoreError> {
         self.atomic(|c| {
-            let Some(project) = c
-                .query_row("SELECT project_id FROM tasks WHERE id = ?1", [Id(id.0)], |row| {
-                    row.get(0).map(project_id)
-                })
-                .optional()?
-            else {
-                return Ok(None);
-            };
-            let ids: Vec<Uuid> = select_tasks(c, project)?.iter().map(|t| t.id.0).collect();
-            if let Some(order) = moved(&ids, id.0, position) {
-                number(c, "UPDATE tasks SET position = ?1 WHERE id = ?2", &order)?;
-            }
-            Ok(Some(project))
+            let ids: Vec<Uuid> = select_tasks(c)?.iter().map(|t| t.id.0).collect();
+            let Some(order) = moved(&ids, id.0, position) else { return Ok(false) };
+            number(c, "UPDATE tasks SET position = ?1 WHERE id = ?2", &order)?;
+            Ok(true)
         })
     }
 }

@@ -1,4 +1,4 @@
-//! Projects and the Tasks in them, each kept in the order of priority the user gives it.
+//! Projects and the Tasks in them: Projects in the order of priority the user gives them, Tasks in one global rank.
 
 use crate::model::{ProjectId, TaskId};
 

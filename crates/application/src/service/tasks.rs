@@ -6,7 +6,7 @@ use super::Ports;
 use crate::port::inbound::{TaskCreation, Tasks};
 use crate::port::outbound::StoreError;
 
-/// The user's Projects and their Tasks, each in the order of priority the user gives it.
+/// The user's Projects in their order of priority, and every Task in one global rank across Projects.
 pub struct TaskService {
     ports: Ports,
 }
@@ -41,6 +41,10 @@ impl Tasks for TaskService {
         self.ports.tasks.projects().map(Some)
     }
 
+    async fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
+        self.ports.tasks.all_tasks()
+    }
+
     async fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError> {
         self.ports.tasks.tasks(project)
     }
@@ -65,9 +69,9 @@ impl Tasks for TaskService {
     }
 
     async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, StoreError> {
-        match self.ports.tasks.move_task(id, position)? {
-            Some(project) => self.ports.tasks.tasks(project),
-            None => Ok(None),
+        if !self.ports.tasks.move_task(id, position)? {
+            return Ok(None);
         }
+        self.ports.tasks.all_tasks().map(Some)
     }
 }

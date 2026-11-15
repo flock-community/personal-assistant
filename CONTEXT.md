@@ -261,5 +261,9 @@ A body of work the user keeps a list of Tasks for, with a title and a descriptio
 _Avoid_: Epic, board, topic
 
 **Task**:
-One piece of work in exactly one Project, with a title and a description, ranked by the user among the Tasks of that Project. It has no status, assignee or due date.
+One piece of work in exactly one Project, with a title and a description. Every Task has one Rank across all Projects; a Project's backlog shows its own Tasks in that Rank. It has no status, assignee or due date.
+
+**Rank**:
+The single global order of priority over every Task of every Project, first priority first. A new Task goes last. Moving a Task within a Project's backlog moves it in the global Rank, just before or after the Task of that Project it is dropped on.
+_Avoid_: Position, per-project order, priority number
 _Avoid_: Todo, ticket, issue

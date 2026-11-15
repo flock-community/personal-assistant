@@ -773,7 +773,8 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
   409 -> Problem
 }
 
-/* Projects and their Tasks, each in the order of priority the user gives it, first priority first. */
+/* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
+   priority first. */
 type Project {
   projectId: String,
   title: String,
@@ -819,19 +820,25 @@ endpoint MoveProject PUT Position /projects/{id: String}/position -> {
   404 -> Problem
 }
 
-endpoint ListTasks GET /projects/{id: String}/tasks -> {
+/* Every Task of every Project in the global rank. */
+endpoint ListTasks GET /tasks -> {
+  200 -> Task[]
+}
+
+/* The Tasks of the Project in the global rank. */
+endpoint ListProjectTasks GET /projects/{id: String}/tasks -> {
   200 -> Task[]
   404 -> Problem
 }
 
-/* A new Task, last in its Project. 400 with code invalid-fields: the title is blank. */
+/* A new Task, last in the global rank. 400 with code invalid-fields: the title is blank. */
 endpoint CreateTask POST TaskDraft /projects/{id: String}/tasks -> {
   200 -> Task
   400 -> Problem
   404 -> Problem
 }
 
-/* Moves the Task among the Tasks of its Project. Answers them in the order after the move. */
+/* Moves the Task to the position in the global rank. Answers every Task in the order after the move. */
 endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
   200 -> Task[]
   404 -> Problem

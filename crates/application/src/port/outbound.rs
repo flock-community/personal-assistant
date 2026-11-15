@@ -267,7 +267,7 @@ pub enum RelationRename {
     Taken(Relation),
 }
 
-/// The user's Projects and their Tasks, each in the order of priority the user gives it. A move rewrites the
+/// The user's Projects in their order of priority, and every Task in one global rank across Projects. A move rewrites the
 /// positions of the whole list in one transaction, so they stay 0, 1, 2 and so on.
 pub trait TaskStore: Send + Sync {
     /// Every Project, first priority first.
@@ -279,15 +279,17 @@ pub trait TaskStore: Send + Sync {
     /// Moves the Project to `position`, 0 first; past the end moves it last. False for an unknown Project.
     fn move_project(&self, id: ProjectId, position: usize) -> Result<bool, StoreError>;
 
-    /// The Tasks of the Project, first priority first. None for an unknown Project.
+    /// Every Task of every Project in the one global rank, first priority first.
+    fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
+
+    /// The Tasks of the Project in the global rank. None for an unknown Project.
     fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError>;
 
-    /// Stores the Task last in its Project. False, storing nothing, for an unknown Project.
+    /// Stores the Task last in the global rank. False, storing nothing, for an unknown Project.
     fn add_task(&self, task: &Task) -> Result<bool, StoreError>;
 
-    /// Moves the Task to `position` among the Tasks of its Project, as `move_project` does. Its Project, or None for
-    /// an unknown Task.
-    fn move_task(&self, id: TaskId, position: usize) -> Result<Option<ProjectId>, StoreError>;
+    /// Moves the Task to `position` in the global rank, as `move_project` does. False for an unknown Task.
+    fn move_task(&self, id: TaskId, position: usize) -> Result<bool, StoreError>;
 }
 
 pub trait ThreadSummaryStore: Send + Sync {
