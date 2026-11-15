@@ -499,7 +499,7 @@ async fn erase_everything_waits_for_the_round_under_way_and_no_brief_is_kept_aft
     hold.started.notified().await;
 
     let erase = round.services.erase.clone();
-    let erasing = tokio::spawn(async move { erase.erase_everything("ERASE").await.unwrap() });
+    let erasing = tokio::spawn(async move { erase.erase_everything("ERASE", false).await.unwrap() });
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(!erasing.is_finished(), "the erase waits for the Round");
     hold.released.notify_one();
@@ -525,7 +525,7 @@ async fn a_turn_sent_while_erase_everything_waits_for_a_round_still_makes_the_ro
     });
     call.started.notified().await;
     let erase = round.services.erase.clone();
-    let erasing = tokio::spawn(async move { erase.erase_everything("ERASE").await.unwrap() });
+    let erasing = tokio::spawn(async move { erase.erase_everything("ERASE", false).await.unwrap() });
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
     let turn = round.fakes.model.hold_next_turn();

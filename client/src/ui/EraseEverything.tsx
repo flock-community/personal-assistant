@@ -18,18 +18,29 @@ export function erasedEverythingText(erased: ErasedEverything): string {
     counted(erased.disclosures, "Disclosure", "Disclosures"),
     counted(erased.notebookFiles, "Notebook file", "Notebook files"),
   ];
-  return `Erased ${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}. The assistant starts again as for a new user.`;
+  if (erased.vaultNotes > 0) parts.push(counted(erased.vaultNotes, "Vault note", "Vault notes"));
+  const kept =
+    erased.vaultNotesKept > 0
+      ? ` ${counted(erased.vaultNotesKept, "note", "notes")} the assistant wrote in the Vault stayed, because ${erased.vaultNotesKept === 1 ? "it was" : "they were"} changed since or could not be removed.`
+      : "";
+  return `Erased ${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}.${kept} The assistant starts again as for a new user.`;
 }
 
 /**
  * Erase Everything (ADR 0041). Nothing is erased until the user types the word, and the button is one the model has no
  * way to press. The lists say exactly what goes and what stays.
  */
-export function EraseEverything({ onErase }: { onErase: (confirmation: string) => Promise<Outcome<ErasedEverything>> }) {
+export function EraseEverything({
+  onErase,
+}: {
+  onErase: (confirmation: string, vaultNotes: boolean) => Promise<Outcome<ErasedEverything>>;
+}) {
   const [typed, setTyped] = useState("");
+  const [vaultNotes, setVaultNotes] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Outcome<ErasedEverything> | undefined>(undefined);
   const fieldId = useId();
+  const vaultNotesId = useId();
   const confirmed = typed === ERASE_EVERYTHING_WORD;
 
   async function onSubmit(event: FormEvent) {
@@ -38,7 +49,7 @@ export function EraseEverything({ onErase }: { onErase: (confirmation: string) =
     setBusy(true);
     let outcome: Outcome<ErasedEverything>;
     try {
-      outcome = await onErase(typed);
+      outcome = await onErase(typed, vaultNotes);
     } catch {
       // The backend may have answered before this device failed, so say neither that it erased nor that it did not.
       outcome = { ok: false, problem: "Something went wrong on this device. Reload the page to see what is left; erasing again is safe." };
@@ -46,7 +57,10 @@ export function EraseEverything({ onErase }: { onErase: (confirmation: string) =
       setBusy(false);
     }
     setResult(outcome);
-    if (outcome.ok) setTyped("");
+    if (outcome.ok) {
+      setTyped("");
+      setVaultNotes(false);
+    }
   }
 
   return (
@@ -76,10 +90,21 @@ export function EraseEverything({ onErase }: { onErase: (confirmation: string) =
             <li>The tools you always allow</li>
             <li>The Harness Settings, the Vault and the assistant’s name</li>
             <li>Your own notes, in the Vault and in the Notebook folder</li>
+            <li>The notes the assistant wrote in the Vault, unless you tick the box below</li>
           </ul>
         </div>
       </div>
       <form aria-label="Confirm erase everything" onSubmit={(event) => void onSubmit(event)} className="flex flex-wrap items-end gap-2">
+        <label htmlFor={vaultNotesId} className="flex w-full items-start gap-2 text-sm">
+          <input
+            id={vaultNotesId}
+            type="checkbox"
+            checked={vaultNotes}
+            onChange={(event) => setVaultNotes(event.target.checked)}
+            className="mt-1"
+          />
+          <span>Also erase the notes the assistant wrote in the Vault. A note changed since it wrote it stays.</span>
+        </label>
         <label htmlFor={fieldId} className="w-full text-sm text-muted">
           Type {ERASE_EVERYTHING_WORD} to confirm.
         </label>

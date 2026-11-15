@@ -251,6 +251,10 @@ describe("Erase Everything", () => {
     expect(findFacts(store, "Mary")).toEqual([]);
     expect(listRelations(store)).toEqual([]);
     expect(store.standing).toEqual(standing);
+
+    // The Message is gone, so the same id is a new Message, as on the real backend.
+    postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages: [message("m1", "Mary lives in Lisbon")] });
+    expect(listSessions(store)).toHaveLength(1);
   });
 });
 

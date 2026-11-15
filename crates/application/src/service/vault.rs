@@ -2,14 +2,15 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use pa_domain::connector::{ApprovalChoice, ConnectorTool, ToolKind};
+use pa_domain::connector::{ApprovalChoice, ConnectorTool, Disclosure, ToolKind};
 use pa_domain::round::{NoteTask, changed_notes, open_tasks};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, text, writable_folder};
 use serde_json::Value;
 
 use crate::port::inbound::{VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView};
 use crate::port::outbound::{
-    Connector, ConnectorError, NoteTaskSource, StoreError, VaultFolder, VaultSettingStore,
+    Connector, ConnectorError, ErasedVaultNotes, NoteTaskSource, StoreError, VaultFolder, VaultSettingStore,
+    WrittenNote,
 };
 
 const NAME: &str = "vault";
@@ -64,6 +65,32 @@ impl VaultService {
     pub fn read(&self, note: &str) -> Option<String> {
         let vault = self.in_use()?;
         self.folder.read(&vault, note).ok().map(|read| read.text)
+    }
+
+    /// Erase Everything with the Vault notes (ADR 0041): deletes each note the `write` Disclosures say the assistant
+    /// wrote, while its text is still what it wrote. A note the user changed, or one that cannot be removed, stays.
+    /// Runs before the Disclosures are erased: they are the only record of which notes the assistant wrote.
+    pub fn erase_written(&self, disclosures: &[Disclosure]) -> ErasedVaultNotes {
+        let mut erased = ErasedVaultNotes::default();
+        let Some(vault) = self.in_use() else { return erased };
+        for disclosure in disclosures.iter().filter(|d| d.connector == NAME && d.tool == "write") {
+            let Ok(arguments) = serde_json::from_str::<Value>(&disclosure.arguments) else { continue };
+            let (Some(path), Some(content)) = (arguments["path"].as_str(), arguments["content"].as_str())
+            else {
+                continue;
+            };
+            match self.folder.erase_written(&vault, path, content) {
+                Ok(WrittenNote::Erased) => erased.erased += 1,
+                Ok(WrittenNote::Changed) => erased.kept += 1,
+                Ok(WrittenNote::Gone) => {}
+                Err(e) => {
+                    // Only the kind of failure: a path is Personal Data.
+                    tracing::warn!(error = %e, "could not erase a note the assistant wrote in the vault");
+                    erased.kept += 1;
+                }
+            }
+        }
+        erased
     }
 
     fn choice(&self) -> Result<(Option<VaultChoice>, VaultSource), StoreError> {

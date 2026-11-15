@@ -12,12 +12,20 @@ describe("EraseEverything", () => {
     expect(html).toMatch(/aria-label="Erased"[\s\S]*the focus of each day/);
     expect(html).toMatch(/aria-label="Erased"[\s\S]*Every Project and Task[\s\S]*Latest developments/);
     expect(html).toMatch(/aria-label="Kept"[\s\S]*Gmail and the calendar/);
+    expect(html).toMatch(/aria-label="Kept"[\s\S]*notes the assistant wrote in the Vault, unless you tick the box/);
+    expect(html).toMatch(/<input[^>]*type="checkbox"(?![^>]*checked)[^>]*>[\s\S]*Also erase the notes the assistant wrote in the Vault/);
     expect(html).toMatch(/<button type="submit" disabled=""[^>]*>Erase everything<\/button>/);
   });
 
   it("counts what was erased in words", () => {
-    expect(erasedEverythingText({ sessions: 1, messages: 12, facts: 0, relations: 1, disclosures: 2, notebookFiles: 1 })).toBe(
+    expect(erasedEverythingText({ sessions: 1, messages: 12, facts: 0, relations: 1, disclosures: 2, notebookFiles: 1, vaultNotes: 0, vaultNotesKept: 0 })).toBe(
       "Erased 1 Session, 12 Messages, 0 Facts, 1 person, 2 Disclosures and 1 Notebook file. The assistant starts again as for a new user.",
+    );
+  });
+
+  it("counts the Vault notes it erased and says how many stayed", () => {
+    expect(erasedEverythingText({ sessions: 1, messages: 2, facts: 0, relations: 0, disclosures: 3, notebookFiles: 0, vaultNotes: 2, vaultNotesKept: 1 })).toBe(
+      "Erased 1 Session, 2 Messages, 0 Facts, 0 people, 3 Disclosures, 0 Notebook files and 2 Vault notes. 1 note the assistant wrote in the Vault stayed, because it was changed since or could not be removed. The assistant starts again as for a new user.",
     );
   });
 });

@@ -18,7 +18,7 @@ export function PrivacyView({
   error?: string;
   onRevoke: (standingId: string) => void;
   onErase: (disclosureId: string) => void;
-  onEraseEverything: (confirmation: string) => Promise<Outcome<ErasedEverything>>;
+  onEraseEverything: (confirmation: string, vaultNotes: boolean) => Promise<Outcome<ErasedEverything>>;
 }) {
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   return (

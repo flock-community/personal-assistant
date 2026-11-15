@@ -61,11 +61,15 @@ Erase Everything does not reach, so a summary it stores after is what a new user
 
 - Erase Everything has no effect on exports or backups that the user already made, or on what a Connector already
   received (ADR 0001, ADR 0020).
-- The notes the assistant wrote in the Vault's writable folder (ADR 0037) stay. They are in the user's Vault.
+- The notes the assistant wrote in the Vault's writable folder (ADR 0037) stay, unless the user ticks the box to erase
+  them too (`vaultNotes`). Then, before the store is emptied, each note a `write` Disclosure names is deleted while its
+  text is still exactly what the assistant wrote. A note the user changed stays, and the answer counts it. The
+  Disclosures are the only record of which notes the assistant wrote, so a later Erase Everything no longer finds them.
 - A Page edit not yet read back is lost with its page.
 - A voice note still on the phone (ADR 0034) arrives after it as a new Session.
-- The next Round reads the Vault as if for the first time, and the mail prefetch, when switched on, runs at its next
-  wake: neither has a Watermark or a last run left.
+- The next Round reads the Vault as if for the first time: it has no Watermark left. The mail prefetch, when switched
+  on, runs at its next wake, because it has no last run left, unless a prefetch ended while the erase ran. That one
+  may leave its last-run time, a timestamp without mail content, and the next prefetch then runs at its usual interval.
 - A new table of Personal Data must be added to the statements of `persistence/personal_data.rs`. The adapter test
   fills every table and fails when one is not emptied.
 - The Audit Export shows the focus of each day, the whole session state and the part of each Fact, so the user can see

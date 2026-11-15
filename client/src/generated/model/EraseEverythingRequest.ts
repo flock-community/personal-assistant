@@ -3,5 +3,6 @@ import type {Wirespec} from '../Wirespec';
 
 
 export type EraseEverythingRequest = {
-  "confirmation": string
+  "confirmation": string,
+  "vaultNotes": boolean | undefined
 }

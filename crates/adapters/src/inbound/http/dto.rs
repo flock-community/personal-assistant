@@ -76,6 +76,9 @@ pub(super) struct FindFactsDto {
 #[derive(Deserialize)]
 pub(super) struct EraseEverythingDto {
     pub confirmation: String,
+    /// Also the notes the assistant wrote in the Vault. Off when left out.
+    #[serde(default, rename = "vaultNotes")]
+    pub vault_notes: Option<bool>,
 }
 
 /// The Facts the user confirmed in the client (ADR 0013).

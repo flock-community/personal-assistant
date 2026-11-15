@@ -4,12 +4,14 @@ mod support;
 
 use std::time::Duration;
 
-use pa_application::port::inbound::{Erase, EverythingErasure, Notebook, Sessions};
+use pa_application::port::inbound::{Approvals, Erase, EverythingErasure, Notebook, Sessions};
 use pa_application::port::outbound::{
-    ApprovalStore, AssistantNameStore, ErasedData, HarnessStore, SessionRepository, ThreadStore,
-    ThreadSummaryStore, VaultSettingStore,
+    ApprovalStore, AssistantNameStore, ErasedData, ErasedVaultNotes, HarnessStore, SessionRepository,
+    ThreadStore, ThreadSummaryStore, VaultSettingStore,
 };
+use pa_application::settings::Settings;
 use pa_application::testing::{Fakes, InMemoryFolder};
+use pa_domain::connector::ApprovalChoice;
 use pa_domain::connector::StandingApproval;
 use pa_domain::model::ApprovalId;
 use pa_domain::vault::VaultChoice;
@@ -25,7 +27,7 @@ impl App {
     }
 
     async fn erase_everything(&self) -> EverythingErasure {
-        self.erase.erase_everything("ERASE").await.unwrap()
+        self.erase.erase_everything("ERASE", false).await.unwrap()
     }
 
     fn sessions_held(&self) -> usize {
@@ -50,7 +52,7 @@ async fn without_the_typed_confirmation_nothing_is_erased() {
     app.send(None, "about Mary").await;
 
     for typed in ["", "erase", "ERASE ", "yes"] {
-        assert_eq!(app.erase.erase_everything(typed).await.unwrap(), EverythingErasure::NotConfirmed);
+        assert_eq!(app.erase.erase_everything(typed, false).await.unwrap(), EverythingErasure::NotConfirmed);
     }
 
     assert_eq!(app.statements(), ["Mary lives in Lisbon."]);
@@ -78,7 +80,7 @@ async fn everything_the_assistant_holds_goes_and_what_the_user_set_up_stays() {
     assert!(ThreadSummaryStore::find(store, thread).unwrap().is_some());
     assert!(app.folder().paths().len() > 1);
 
-    let EverythingErasure::Erased { data, notebook_files } = app.erase_everything().await else {
+    let EverythingErasure::Erased { data, notebook_files, .. } = app.erase_everything().await else {
         panic!("confirmed")
     };
 
@@ -144,7 +146,7 @@ async fn a_notebook_page_being_written_is_waited_for_and_deleted_with_the_rest()
     hold.started.notified().await;
 
     let erase = app.erase.clone();
-    let erasing = tokio::spawn(async move { erase.erase_everything("ERASE").await.unwrap() });
+    let erasing = tokio::spawn(async move { erase.erase_everything("ERASE", false).await.unwrap() });
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(!erasing.is_finished(), "the erase waits for the page");
     hold.released.notify_one();
@@ -163,7 +165,7 @@ async fn a_notebook_file_that_cannot_be_deleted_does_not_keep_the_others_and_a_s
     app.folder().put("C.md", page);
     app.folder().refuse_delete(Some("B.md"));
 
-    assert!(app.erase.erase_everything("ERASE").await.is_err(), "the erase says it did not finish");
+    assert!(app.erase.erase_everything("ERASE", false).await.is_err(), "the erase says it did not finish");
     assert_eq!(app.folder().paths(), ["B.md"], "every other file is deleted");
 
     app.folder().refuse_delete(None);
@@ -173,4 +175,62 @@ async fn a_notebook_file_that_cannot_be_deleted_does_not_keep_the_others_and_a_s
 
     assert_eq!(notebook_files, 1);
     assert!(app.folder().paths().is_empty());
+}
+
+const VAULT: &str = "/home/me/vault";
+
+/// An app with a Vault in which the assistant wrote `notes`, each approved Once, as paths in its writable folder.
+async fn wrote_in_the_vault(notes: &[(&str, &str)]) -> App {
+    let fakes = Fakes::new();
+    fakes.vault.folder(VAULT);
+    fakes.vault.put("Journal/2026-09-20.md", "Written by the user.", "2026-09-20T21:00:00Z");
+    let app = App::on(fakes, Settings { vault: Some(VaultChoice::new(VAULT, None)), ..settings() });
+    for (path, content) in notes {
+        let arguments = serde_json::json!({ "path": path, "content": content }).to_string();
+        app.fakes.model.call("vault_write", &arguments);
+        app.send(None, "write it down").await;
+        let request = app.approvals.pending().await.unwrap().remove(0);
+        app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+        app.replies.all_idle().await;
+    }
+    app
+}
+
+#[tokio::test]
+async fn the_vault_notes_the_assistant_wrote_stay_unless_the_user_asks_for_them_too() {
+    let app = wrote_in_the_vault(&[("Research/Heat pumps", "# Heat pumps")]).await;
+
+    let EverythingErasure::Erased { vault_notes, .. } = app.erase_everything().await else {
+        panic!("confirmed")
+    };
+
+    assert_eq!(vault_notes, ErasedVaultNotes::default());
+    assert_eq!(app.fakes.vault.get("Assistant/Research/Heat pumps.md").as_deref(), Some("# Heat pumps"));
+}
+
+#[tokio::test]
+async fn asked_for_the_vault_notes_too_it_erases_those_the_user_left_as_written_and_keeps_the_changed_ones() {
+    let app = wrote_in_the_vault(&[("Research/Heat pumps", "# Heat pumps"), ("Plan", "# Plan")]).await;
+    app.fakes.vault.put("Assistant/Plan.md", "# Plan\n\nMy own edit.", "2026-09-25T09:00:00Z");
+
+    let EverythingErasure::Erased { data, vault_notes, .. } =
+        app.erase.erase_everything("ERASE", true).await.unwrap()
+    else {
+        panic!("confirmed")
+    };
+
+    assert_eq!(data.disclosures, 2);
+    assert_eq!(vault_notes, ErasedVaultNotes { erased: 1, kept: 1 });
+    assert_eq!(app.fakes.vault.get("Assistant/Research/Heat pumps.md"), None);
+    assert_eq!(app.fakes.vault.get("Assistant/Plan.md").as_deref(), Some("# Plan\n\nMy own edit."));
+    assert_eq!(app.fakes.vault.get("Journal/2026-09-20.md").as_deref(), Some("Written by the user."));
+}
+
+#[tokio::test]
+async fn without_the_typed_confirmation_no_vault_note_is_erased() {
+    let app = wrote_in_the_vault(&[("Research/Heat pumps", "# Heat pumps")]).await;
+
+    assert_eq!(app.erase.erase_everything("erase", true).await.unwrap(), EverythingErasure::NotConfirmed);
+
+    assert_eq!(app.fakes.vault.get("Assistant/Research/Heat pumps.md").as_deref(), Some("# Heat pumps"));
 }

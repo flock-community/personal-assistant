@@ -885,15 +885,16 @@ export function App() {
    * Erase Everything (ADR 0041). Once the backend erased it, nothing of it stays on this device either: the captures
    * not yet sent, the Session last on screen, and what the client shows. A new Session opens as at a cold start.
    */
-  async function eraseEverything(confirmation: string): Promise<Outcome<ErasedEverything>> {
+  async function eraseEverything(confirmation: string, vaultNotes: boolean): Promise<Outcome<ErasedEverything>> {
     erasingRef.current = true;
+    let erasedAll = false;
     try {
       const buffer = await bufferReady;
       // A batch already on its way would land after the erase and be stored again.
       await settled(buffer);
       let erased: ErasedEverything;
       try {
-        erased = await transportRef.current.eraseEverything(confirmation);
+        erased = await transportRef.current.eraseEverything(confirmation, vaultNotes);
       } catch (error) {
         if (error instanceof Unreachable) {
           // A server error or a dropped connection: the backend may have erased all of it, part of it or none.
@@ -917,9 +918,12 @@ export function App() {
       // A page still open stays on its result: the lists it showed are empty now, the tools always allowed are not.
       if (privacyOpen) setPrivacy({ ...privacyOpen, disclosures: [], error: undefined });
       void openSession(false);
+      erasedAll = true;
       return { ok: true, value: erased };
     } finally {
       erasingRef.current = false;
+      // The captures held back while it ran are still here when it did not finish: send them now, not at the next one.
+      if (!erasedAll) void runDrain();
     }
   }
 

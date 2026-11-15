@@ -8,5 +8,7 @@ export type ErasedEverything = {
   "facts": number,
   "relations": number,
   "disclosures": number,
-  "notebookFiles": number
+  "notebookFiles": number,
+  "vaultNotes": number,
+  "vaultNotesKept": number
 }

@@ -756,14 +756,17 @@ async fn erase_blocked_calls(cx: &Cx) -> Result<JsonResponse> {
 /// Erase Everything (ADR 0041), confirmed in the client by the typed word. No model tool reaches this route.
 #[route(POST "/personal-data/erase")]
 async fn erase_everything(cx: &Cx, JsonBody(body): JsonBody<EraseEverythingDto>) -> Result<JsonResponse> {
-    Ok(match inbound(cx).erase.erase_everything(&body.confirmation).await? {
-        EverythingErasure::Erased { data, notebook_files } => ok(json!({
+    let vault_notes = body.vault_notes.unwrap_or(false);
+    Ok(match inbound(cx).erase.erase_everything(&body.confirmation, vault_notes).await? {
+        EverythingErasure::Erased { data, notebook_files, vault_notes } => ok(json!({
             "sessions": data.sessions,
             "messages": data.messages,
             "facts": data.facts,
             "relations": data.relations,
             "disclosures": data.disclosures,
             "notebookFiles": notebook_files,
+            "vaultNotes": vault_notes.erased,
+            "vaultNotesKept": vault_notes.kept,
         })),
         EverythingErasure::NotConfirmed => problem(
             StatusCode::BAD_REQUEST,

@@ -198,6 +198,10 @@ export interface ErasedEverything {
   relations: number;
   disclosures: number;
   notebookFiles: number;
+  /** The notes the assistant wrote in the Vault that were erased; 0 unless asked. */
+  vaultNotes: number;
+  /** The notes it wrote there that stayed, because they were changed since or could not be removed. */
+  vaultNotesKept: number;
 }
 
 /** A Fact as the erase confirmation shows it (ADR 0013). `validTo` is set on a superseded Fact, still held. */
@@ -420,8 +424,9 @@ export interface Transport {
   /**
    * Erase Everything (ADR 0041): every Session, Fact, Relation, Disclosure, Notebook page, Task and stored mail result
    * goes; the Connectors and settings stay. `confirmation` is what the user typed; anything but ERASE rejects with not-confirmed, erasing nothing.
+   * With `vaultNotes`, also the notes the assistant wrote in the Vault whose text is still what it wrote.
    */
-  eraseEverything(confirmation: string): Promise<ErasedEverything>;
+  eraseEverything(confirmation: string, vaultNotes?: boolean): Promise<ErasedEverything>;
   listRelations(): Promise<RelationSummary[]>;
   /** What erasing the Relation destroys: the Facts about it and the links that name it. It erases nothing. */
   relationFacts(relationId: string): Promise<ErasableFact[]>;

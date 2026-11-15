@@ -5,11 +5,11 @@ use async_trait::async_trait;
 use pa_domain::model::{Fact, FactId, RelationId};
 use pa_domain::recall::fuse;
 
-use super::{ConsolidationService, NotebookService, Ports, ReplyService, RoundService, kind};
+use super::{ConsolidationService, NotebookService, Ports, ReplyService, RoundService, VaultService, kind};
 use crate::port::inbound::{
     Consolidation, ERASE_EVERYTHING_CONFIRMATION, Erase, EverythingErasure, Notebook, SubjectErasure,
 };
-use crate::port::outbound::{StoreError, in_transaction};
+use crate::port::outbound::{ErasedVaultNotes, StoreError, in_transaction};
 use crate::settings::{LiveSettings, RecallSettings};
 
 pub struct EraseService {
@@ -18,6 +18,7 @@ pub struct EraseService {
     notebook: Arc<NotebookService>,
     replies: Arc<ReplyService>,
     rounds: Arc<RoundService>,
+    vault: Arc<VaultService>,
     settings: LiveSettings,
 }
 
@@ -28,9 +29,10 @@ impl EraseService {
         notebook: Arc<NotebookService>,
         replies: Arc<ReplyService>,
         rounds: Arc<RoundService>,
+        vault: Arc<VaultService>,
         settings: LiveSettings,
     ) -> Self {
-        Self { ports, consolidation, notebook, replies, rounds, settings }
+        Self { ports, consolidation, notebook, replies, rounds, vault, settings }
     }
 }
 
@@ -121,7 +123,11 @@ impl Erase for EraseService {
     /// ADR 0041: the store and the Notebook folder are emptied while nothing else writes to them. The reply queues
     /// are held before the summary and Notebook writers, because queued work may wait on those but never the other way
     /// round. A Round waits on none of them, and is held before the replies so a turn can still make it yield.
-    async fn erase_everything(&self, confirmation: &str) -> Result<EverythingErasure, StoreError> {
+    async fn erase_everything(
+        &self,
+        confirmation: &str,
+        vault_notes: bool,
+    ) -> Result<EverythingErasure, StoreError> {
         if confirmation != ERASE_EVERYTHING_CONFIRMATION {
             return Ok(EverythingErasure::NotConfirmed);
         }
@@ -129,6 +135,13 @@ impl Erase for EraseService {
         let _round = self.rounds.hold().await;
         let _replies = self.replies.hold().await;
         let _summaries = self.consolidation.hold().await;
+        // Before the store: the Disclosures are the only record of which Vault notes the assistant wrote, and a note
+        // deleted before a failed erase is simply gone when the user erases again.
+        let vault_notes = if vault_notes {
+            self.vault.erase_written(&self.ports.disclosures.all()?)
+        } else {
+            ErasedVaultNotes::default()
+        };
         let (data, notebook_files) =
             self.notebook.erase_all_pages(|| self.ports.personal_data.erase_personal_data()).await?;
         // Counts only: what was erased is not named, not even by id.
@@ -139,9 +152,11 @@ impl Erase for EraseService {
             relations = data.relations,
             disclosures = data.disclosures,
             notebook_files,
+            vault_notes = vault_notes.erased,
+            vault_notes_kept = vault_notes.kept,
             "erased everything"
         );
-        Ok(EverythingErasure::Erased { data, notebook_files })
+        Ok(EverythingErasure::Erased { data, notebook_files, vault_notes })
     }
 }
 

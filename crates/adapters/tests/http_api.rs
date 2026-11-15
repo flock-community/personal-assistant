@@ -395,13 +395,21 @@ mod erase {
         assert_eq!((status, problem["code"].as_str()), (400, Some("not-confirmed")));
         assert_eq!(api.fakes.store.facts().len(), 1);
 
-        let (status, erased) =
-            api.call("POST", "/personal-data/erase", Some(json!({ "confirmation": "ERASE" }))).await;
+        let (status, erased) = api
+            .call(
+                "POST",
+                "/personal-data/erase",
+                Some(json!({ "confirmation": "ERASE", "vaultNotes": true })),
+            )
+            .await;
         assert_eq!(
             (status, erased),
             (
                 200,
-                json!({ "sessions": 1, "messages": 2, "facts": 1, "relations": 0, "disclosures": 0, "notebookFiles": 0 })
+                json!({
+                    "sessions": 1, "messages": 2, "facts": 1, "relations": 0, "disclosures": 0, "notebookFiles": 0,
+                    "vaultNotes": 0, "vaultNotesKept": 0
+                })
             )
         );
         assert!(api.fakes.store.facts().is_empty());

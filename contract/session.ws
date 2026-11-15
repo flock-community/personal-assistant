@@ -763,19 +763,25 @@ endpoint EraseFacts POST EraseFactsRequest /facts/erase -> {
 }
 
 /* Erase Everything (ADR 0041): confirmation is the word the user typed in the client, ERASE. */
+/* vaultNotes: also erase the notes the assistant wrote in the Vault, those whose text is still what it wrote. Off when
+   left out. */
 type EraseEverythingRequest {
-  confirmation: String
+  confirmation: String,
+  vaultNotes: Boolean?
 }
 
-/* What Erase Everything destroyed, counted: Sessions, Messages, Facts, Relations and Disclosures from the store, and
-   the files the assistant owned in the Notebook folder. */
+/* What Erase Everything destroyed, counted: Sessions, Messages, Facts, Relations and Disclosures from the store, the
+   files the assistant owned in the Notebook folder and, when asked, the notes it wrote in the Vault. vaultNotesKept:
+   notes it wrote that stayed, because the user changed them or they could not be removed. */
 type ErasedEverything {
   sessions: Integer,
   messages: Integer,
   facts: Integer,
   relations: Integer,
   disclosures: Integer,
-  notebookFiles: Integer
+  notebookFiles: Integer,
+  vaultNotes: Integer,
+  vaultNotesKept: Integer
 }
 
 /* Destroys every Session with its Messages, session state and Connector exchanges, every Fact, Thread, Thread summary

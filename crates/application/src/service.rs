@@ -229,6 +229,7 @@ impl Services {
                 notebook.clone(),
                 replies.clone(),
                 rounds.clone(),
+                vault.clone(),
                 settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),

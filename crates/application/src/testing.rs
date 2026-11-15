@@ -35,7 +35,7 @@ use crate::port::outbound::{
     PendingExtraction, PersonalDataStore, RelationRename, RelationStore, ReplyFailure, ReplyStats,
     ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
     TaskStore, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder,
-    VaultSettingStore, VaultText, WrittenPage,
+    VaultSettingStore, VaultText, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -1275,6 +1275,19 @@ impl VaultFolder for InMemoryVault {
         let at = "2026-09-24T10:00:00Z".parse().expect("valid instant");
         notes.insert(path.clone(), (content.into(), at));
         Ok(path)
+    }
+
+    fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
+        let path = format!("{}/{}", vault.writable_folder, note_to_write(note).map_err(refused)?.join("/"));
+        let mut notes = self.notes.lock().unwrap();
+        match notes.get(&path) {
+            None => Ok(WrittenNote::Gone),
+            Some((text, _)) if text != content => Ok(WrittenNote::Changed),
+            Some(_) => {
+                notes.remove(&path);
+                Ok(WrittenNote::Erased)
+            }
+        }
     }
 }
 

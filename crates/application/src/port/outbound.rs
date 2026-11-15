@@ -652,6 +652,14 @@ pub struct ErasedData {
     pub disclosures: usize,
 }
 
+/// How the notes the assistant wrote in the Vault fared in Erase Everything; counts only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ErasedVaultNotes {
+    pub erased: usize,
+    /// Notes the user changed since, or that could not be removed. They stay.
+    pub kept: usize,
+}
+
 /// The name the user gave the assistant (ADR 0035). None until they give one.
 pub trait AssistantNameStore: Send + Sync {
     fn assistant_name(&self) -> Result<Option<String>, StoreError>;
@@ -824,6 +832,21 @@ pub trait VaultFolder: Send + Sync {
     /// Writes a new note at `note`, relative to the writable folder, and returns its path relative to the Vault.
     /// Never writes over a file, and never outside the writable folder.
     fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError>;
+
+    /// Erase Everything with the Vault notes (ADR 0041): deletes the note the assistant wrote at `note`, relative to
+    /// the writable folder, only while its text is still exactly `content`. A note the user changed stays. Follows
+    /// no link.
+    fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError>;
+}
+
+/// What became of a note the assistant wrote when Erase Everything was asked to take it too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrittenNote {
+    Erased,
+    /// Its text is not what the assistant wrote, so it stays.
+    Changed,
+    /// No note is there any more.
+    Gone,
 }
 
 /// No Vault can be used, as in the evaluations.
@@ -852,6 +875,10 @@ impl VaultFolder for NoVault {
 
     fn create(&self, _: &Vault, _: &str, _: &str) -> Result<String, VaultError> {
         Err(VaultError("no vault can be used here".into()))
+    }
+
+    fn erase_written(&self, _: &Vault, _: &str, _: &str) -> Result<WrittenNote, VaultError> {
+        Ok(WrittenNote::Gone)
     }
 }
 

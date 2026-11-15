@@ -318,9 +318,12 @@ export function eraseEverything(
     relations: store.people.length,
     disclosures: store.disclosures.length,
     notebookFiles: 0,
+    vaultNotes: 0,
+    vaultNotesKept: 0,
   };
   store.sessions.clear();
   store.sessionIdByGroupRef.clear();
+  store.storedMessageIds.clear();
   store.approvals.clear();
   store.disclosures = [];
   store.erasedFacts.clear();

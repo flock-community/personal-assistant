@@ -193,7 +193,13 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
   // proxy in front of a sleeping laptop answers 502. The contract declares
   // no 5xx, so the generated client would throw a plain Error on one.
   if (response.status >= 500) throw new Unreachable();
-  const body = await response.text();
+  let body: string;
+  try {
+    body = await response.text();
+  } catch {
+    // The answer was cut off: we cannot tell what the backend did.
+    throw new Unreachable();
+  }
   return { status: response.status, headers: {}, body };
 }
 
@@ -306,8 +312,8 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
-    async eraseEverything(confirmation: string): Promise<ErasedEverything> {
-      const response = await answered(() => api.EraseEverything({ body: { confirmation } }));
+    async eraseEverything(confirmation: string, vaultNotes = false): Promise<ErasedEverything> {
+      const response = await answered(() => api.EraseEverything({ body: { confirmation, vaultNotes } }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
     },
