@@ -140,7 +140,12 @@ async fn a_call_without_an_approval_never_reaches_the_connector_the_stream_carri
             "rename_assistant",
             "list_tasks",
             "create_project",
-            "create_task"
+            "create_task",
+            "edit_task",
+            "mark_task_done",
+            "delete_task",
+            "edit_project",
+            "delete_project"
         ]
     );
 }
@@ -300,7 +305,20 @@ async fn without_a_connector_the_model_is_offered_only_the_rename_tool() {
 
     assert_eq!(app.messages(&id).await.len(), 2);
     let offered: Vec<String> = app.fakes.model.last_turn().tools.into_iter().map(|t| t.name).collect();
-    assert_eq!(offered, ["rename_assistant", "list_tasks", "create_project", "create_task"]);
+    assert_eq!(
+        offered,
+        [
+            "rename_assistant",
+            "list_tasks",
+            "create_project",
+            "create_task",
+            "edit_task",
+            "mark_task_done",
+            "delete_task",
+            "edit_project",
+            "delete_project"
+        ]
+    );
 }
 
 #[tokio::test]

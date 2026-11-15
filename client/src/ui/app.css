@@ -1671,6 +1671,37 @@ body {
     color: var(--color-accent);
   }
 
+  .task-action {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+
+  .task-action:enabled:hover,
+  .task-action:focus-visible {
+    color: var(--color-accent);
+  }
+
+  .task-action-danger:enabled:hover,
+  .task-action-danger:focus-visible {
+    color: var(--color-danger);
+  }
+
+  .task-done {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--color-accent);
+    cursor: pointer;
+  }
+
   .task-open {
     padding: 0;
     border: 0;

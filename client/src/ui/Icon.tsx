@@ -14,6 +14,8 @@ const PATHS = {
   records: <path d="M1.75 2.5h12.5v3H1.75zM2.75 5.5v8h10.5v-8M6 8.5h4" />,
   chevron: <path d="M4 6l4 4 4-4" />,
   close: <path d="M4 4l8 8M12 4l-8 8" />,
+  pencil: <path d="M2.5 13.5l.75-3 7.5-7.5 2.25 2.25-7.5 7.5zM9.5 4.25l2.25 2.25" />,
+  trash: <path d="M2.5 4h11M6 4V2.5h4V4M3.75 4l.75 9.5h7l.75-9.5M6.5 6.5v4.5M9.5 6.5v4.5" />,
   grip: <path d="M6 3.5h.01M10 3.5h.01M6 8h.01M10 8h.01M6 12.5h.01M10 12.5h.01" />,
 };
 

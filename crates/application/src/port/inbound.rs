@@ -224,6 +224,13 @@ pub trait Relations: Send + Sync {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskEdit<T> {
+    Edited(T),
+    Unknown,
+    Blank,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskCreation {
     Created(Task),
     UnknownProject,
@@ -242,15 +249,28 @@ pub trait Tasks: Send + Sync {
     /// Every Project in the order after the move. None for an unknown Project.
     async fn move_project(&self, id: ProjectId, position: usize) -> Result<Option<Vec<Project>>, StoreError>;
 
+    /// Rewrites the title and description, trimmed; the title must not be blank.
+    async fn edit_project(
+        &self,
+        id: ProjectId,
+        title: &str,
+        description: &str,
+    ) -> Result<TaskEdit<Project>, StoreError>;
+
+    /// Deletes the Project and leaves its Tasks in none, keeping their places in the global rank. The deleted Project,
+    /// or None for an unknown one.
+    async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError>;
+
     /// Every Task of every Project in the one global rank, first priority first.
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
 
-    /// A new Task, last in the global rank, in the Project or in none.
+    /// A new Task, last in the global rank, in the Project or in none, not done.
     async fn create_task(
         &self,
         project: Option<ProjectId>,
         title: &str,
         description: &str,
+        due: Option<NaiveDate>,
     ) -> Result<TaskCreation, StoreError>;
 
     /// Every Task in the global rank after the move. None for an unknown Task.
@@ -259,6 +279,22 @@ pub trait Tasks: Send + Sync {
     /// Puts the Task in the Project, or in none, keeping its place in the global rank.
     async fn assign_task(&self, id: TaskId, project: Option<ProjectId>)
     -> Result<TaskAssignment, StoreError>;
+
+    /// Rewrites the title and description, trimmed, and the due day, keeping the Task's Project, done state and place in
+    /// the global rank.
+    async fn edit_task(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<TaskEdit<Task>, StoreError>;
+
+    /// Marks the Task done or not done, keeping its place in the global rank. None for an unknown Task.
+    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;
+
+    /// The deleted Task, or None for an unknown one.
+    async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
 }
 
 #[async_trait]

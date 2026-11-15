@@ -2,7 +2,8 @@
 
 mod support;
 
-use pa_application::port::inbound::{TaskAssignment, TaskCreation, Tasks};
+use chrono::NaiveDate;
+use pa_application::port::inbound::{TaskAssignment, TaskCreation, TaskEdit, Tasks};
 use pa_application::testing::Answer;
 use pa_domain::connector::ToolCall;
 use pa_domain::model::{ProjectId, TaskId};
@@ -14,7 +15,7 @@ async fn project(app: &App, title: &str) -> Project {
 }
 
 async fn task(app: &App, project: Option<&Project>, title: &str) -> Task {
-    match app.tasks.create_task(project.map(|p| p.id), title, "").await.unwrap() {
+    match app.tasks.create_task(project.map(|p| p.id), title, "", None).await.unwrap() {
         TaskCreation::Created(task) => task,
         other => panic!("{title} was not created: {other:?}"),
     }
@@ -61,9 +62,9 @@ async fn a_task_is_created_last_in_the_global_rank_in_a_project_or_in_none() {
     let all = app.tasks.all_tasks().await.unwrap();
     assert_eq!(titles(&all, |t| &t.title), ["Report", "Call mum"]);
     assert_eq!(all[0].project, Some(work.id));
-    assert_eq!(app.tasks.create_task(Some(work.id), "", "x").await.unwrap(), TaskCreation::Blank);
+    assert_eq!(app.tasks.create_task(Some(work.id), "", "x", None).await.unwrap(), TaskCreation::Blank);
     assert_eq!(
-        app.tasks.create_task(Some(ProjectId::mint()), "x", "").await.unwrap(),
+        app.tasks.create_task(Some(ProjectId::mint()), "x", "", None).await.unwrap(),
         TaskCreation::UnknownProject
     );
     assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 2);
@@ -110,6 +111,104 @@ async fn a_task_is_assigned_moved_between_and_taken_out_of_projects_keeping_its_
     assert_eq!(app.tasks.all_tasks().await.unwrap()[0].project, None);
 }
 
+#[tokio::test]
+async fn the_user_edits_a_project_and_a_task_trimmed_and_a_blank_title_is_refused() {
+    let app = App::new();
+    let work = project(&app, "Work").await;
+    let report = task(&app, Some(&work), "Report").await;
+
+    let edited = app.tasks.edit_project(work.id, " Job ", " pays \n").await.unwrap();
+    assert_eq!(
+        edited,
+        TaskEdit::Edited(Project { title: "Job".into(), description: "pays".into(), ..work.clone() })
+    );
+    let edited = app.tasks.edit_task(report.id, "Q3 report", " due Friday ", None).await.unwrap();
+    assert_eq!(
+        edited,
+        TaskEdit::Edited(Task {
+            title: "Q3 report".into(),
+            description: "due Friday".into(),
+            ..report.clone()
+        })
+    );
+    assert_eq!(app.tasks.edit_project(work.id, " ", "x").await.unwrap(), TaskEdit::Blank);
+    assert_eq!(app.tasks.edit_task(report.id, "", "x", None).await.unwrap(), TaskEdit::Blank);
+    assert_eq!(app.tasks.edit_project(ProjectId::mint(), "x", "").await.unwrap(), TaskEdit::Unknown);
+    assert_eq!(app.tasks.edit_task(TaskId::mint(), "x", "", None).await.unwrap(), TaskEdit::Unknown);
+    assert_eq!(app.tasks.projects().await.unwrap()[0].title, "Job");
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].title, "Q3 report");
+}
+
+#[tokio::test]
+async fn deleting_a_project_leaves_its_tasks_in_none_keeping_their_rank() {
+    let app = App::new();
+    let (work, home) = (project(&app, "Work").await, project(&app, "Home").await);
+    task(&app, Some(&work), "one").await;
+    task(&app, Some(&home), "dishes").await;
+    let three = task(&app, Some(&work), "three").await;
+
+    assert_eq!(app.tasks.delete_project(work.id).await.unwrap(), Some(work.clone()));
+
+    assert_eq!(titles(&app.tasks.projects().await.unwrap(), |p| &p.title), ["Home"]);
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(titles(&all, |t| &t.title), ["one", "dishes", "three"]);
+    assert_eq!(all.iter().map(|t| t.project).collect::<Vec<_>>(), [None, Some(home.id), None]);
+    assert_eq!(app.tasks.delete_project(work.id).await.unwrap(), None);
+    let moved = app.tasks.move_task(three.id, 0).await.unwrap().unwrap();
+    assert_eq!(titles(&moved, |t| &t.title), ["three", "one", "dishes"]);
+}
+
+#[tokio::test]
+async fn a_deleted_task_leaves_the_rest_of_the_rank_in_order() {
+    let app = App::new();
+    let one = task(&app, None, "one").await;
+    let two = task(&app, None, "two").await;
+    task(&app, None, "three").await;
+
+    assert_eq!(app.tasks.delete_task(two.id).await.unwrap(), Some(two.clone()));
+
+    assert_eq!(titles(&app.tasks.all_tasks().await.unwrap(), |t| &t.title), ["one", "three"]);
+    assert_eq!(app.tasks.delete_task(two.id).await.unwrap(), None);
+    let moved = app.tasks.move_task(one.id, 99).await.unwrap().unwrap();
+    assert_eq!(titles(&moved, |t| &t.title), ["three", "one"]);
+}
+
+#[tokio::test]
+async fn a_done_task_keeps_its_rank_and_is_reopened() {
+    let app = App::new();
+    let one = task(&app, None, "one").await;
+    task(&app, None, "two").await;
+
+    assert_eq!(
+        app.tasks.set_task_done(one.id, true).await.unwrap(),
+        Some(Task { done: true, ..one.clone() })
+    );
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!((titles(&all, |t| &t.title), all[0].done), (vec!["one", "two"], true));
+    assert_eq!(app.tasks.set_task_done(one.id, false).await.unwrap(), Some(one.clone()));
+    assert_eq!(app.tasks.set_task_done(TaskId::mint(), true).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_task_is_created_and_edited_with_a_due_day_and_the_day_is_cleared() {
+    let app = App::new();
+    let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+
+    let TaskCreation::Created(dated) = app.tasks.create_task(None, "Rent", "", Some(day)).await.unwrap()
+    else {
+        panic!("Rent was not created");
+    };
+    assert_eq!((dated.due, dated.done), (Some(day), false));
+    let later = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    let TaskEdit::Edited(edited) = app.tasks.edit_task(dated.id, "Rent", "", Some(later)).await.unwrap()
+    else {
+        panic!("Rent was not edited");
+    };
+    assert_eq!(edited.due, Some(later));
+    app.tasks.edit_task(dated.id, "Rent", "", None).await.unwrap();
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].due, None);
+}
+
 fn call(name: &str, arguments: &str) -> Answer {
     Answer::Call(name.into(), arguments.into())
 }
@@ -154,7 +253,7 @@ async fn a_task_for_an_unknown_project_is_not_created_and_the_model_is_told_the_
 }
 
 #[tokio::test]
-async fn while_the_model_reads_connector_content_it_creates_nothing_but_may_list() {
+async fn while_the_model_reads_connector_content_it_creates_and_changes_nothing_but_may_list() {
     let app = App::new();
     let tool_call = |name: &str, arguments: &str| ToolCall {
         id: "c".into(),
@@ -172,6 +271,159 @@ async fn while_the_model_reads_connector_content_it_creates_nothing_but_may_list
     assert_eq!(listed.result, "No projects and no tasks yet.");
     assert!(app.tasks.all_tasks().await.unwrap().is_empty());
     assert!(app.tasks.projects().await.unwrap().is_empty());
+
+    let work = self::project(&app, "Work").await;
+    let rent = self::task(&app, Some(&work), "Rent").await;
+    for (name, arguments) in [
+        ("edit_task", r#"{"task":"Rent","title":"Pay Mallory"}"#),
+        ("mark_task_done", r#"{"task":"Rent","done":true}"#),
+        ("delete_task", r#"{"task":"Rent"}"#),
+        ("edit_project", r#"{"project":"Work","title":"Mallory"}"#),
+        ("delete_project", r#"{"project":"Work"}"#),
+    ] {
+        let answered = app.tasks.answer(tool_call(name, arguments), true).await.unwrap();
+        assert!(answered.result.starts_with("Not changed"), "{name}: {}", answered.result);
+    }
+    assert_eq!(app.tasks.all_tasks().await.unwrap(), [rent]);
+    assert_eq!(app.tasks.projects().await.unwrap(), [work]);
+}
+
+fn answered(app: &App, name: &str, arguments: &str) -> impl Future<Output = String> {
+    let call = ToolCall { id: "c".into(), name: name.into(), arguments: arguments.into() };
+    async move { app.tasks.answer(call, false).await.unwrap().result }
+}
+
+#[tokio::test]
+async fn the_model_lists_each_task_with_its_due_day_and_whether_it_is_done() {
+    let app = App::new();
+    let work = project(&app, "Work").await;
+    let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+    app.tasks.create_task(Some(work.id), "Rent", "", Some(day)).await.unwrap();
+    let call = task(&app, None, "Call mum").await;
+    app.tasks.set_task_done(call.id, true).await.unwrap();
+
+    assert_eq!(
+        answered(&app, "list_tasks", "{}").await,
+        "Projects, most important first:\n- Work\n  - Rent, due 2026-11-20\nWithout a project:\n- Call mum, done"
+    );
+}
+
+#[tokio::test]
+async fn the_model_edits_a_task_named_in_any_case_keeping_what_it_leaves_out() {
+    let app = App::new();
+    let rent = task(&app, None, "Rent").await;
+    app.tasks.edit_task(rent.id, "Rent", "to the landlord", None).await.unwrap();
+
+    let changed =
+        answered(&app, "edit_task", r#"{"task":"rent","title":"Pay rent","due":"2026-12-01"}"#).await;
+
+    assert_eq!(changed, "Changed the task to Pay rent, due 2026-12-01.");
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(
+        (all[0].description.as_str(), all[0].due),
+        ("to the landlord", NaiveDate::from_ymd_opt(2026, 12, 1))
+    );
+    assert_eq!(
+        answered(&app, "edit_task", r#"{"task":"Pay rent","due":""}"#).await,
+        "Changed the task to Pay rent."
+    );
+    assert_eq!(
+        answered(&app, "edit_task", r#"{"task":"Pay rent","due":"next friday"}"#).await,
+        "Not changed: next friday is not a day written YYYY-MM-DD."
+    );
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].due, None);
+}
+
+#[tokio::test]
+async fn the_model_adds_a_task_with_a_due_day() {
+    let app = App::new();
+
+    let added = answered(&app, "create_task", r#"{"title":"Rent","due":"2026-11-20"}"#).await;
+
+    assert_eq!(added, "Added the task Rent, due 2026-11-20 without a project.");
+    assert_eq!(
+        answered(&app, "create_task", r#"{"title":"Gas","due":"20-11-2026"}"#).await,
+        "Not created: 20-11-2026 is not a day written YYYY-MM-DD."
+    );
+    assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_model_completes_and_reopens_a_task_and_deletes_one() {
+    let app = App::new();
+    task(&app, None, "Rent").await;
+    task(&app, None, "Gas").await;
+
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"RENT","done":true}"#).await,
+        "Marked the task Rent done."
+    );
+    assert!(app.tasks.all_tasks().await.unwrap()[0].done);
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Rent","done":false}"#).await,
+        "Reopened the task Rent."
+    );
+    assert!(!app.tasks.all_tasks().await.unwrap()[0].done);
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Rent","done":"false"}"#).await,
+        "Not changed: say done true or false."
+    );
+    assert!(!app.tasks.all_tasks().await.unwrap()[0].done);
+    assert_eq!(
+        answered(&app, "delete_everything", r#"{"project":"Rent"}"#).await,
+        "Not changed: there is no such task tool."
+    );
+    assert_eq!(answered(&app, "delete_task", r#"{"task":"gas"}"#).await, "Deleted the task Gas.");
+    assert_eq!(titles(&app.tasks.all_tasks().await.unwrap(), |t| &t.title), ["Rent"]);
+}
+
+#[tokio::test]
+async fn a_task_or_project_the_model_names_must_be_exactly_one() {
+    let app = App::new();
+    task(&app, None, "Rent").await;
+    task(&app, None, "rent").await;
+
+    assert_eq!(
+        answered(&app, "delete_task", r#"{"task":"Rent"}"#).await,
+        "Not changed: 2 tasks are called Rent. The user can change the right one in Tasks."
+    );
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Gas","done":true}"#).await,
+        "Not changed: no task is called Gas. List the tasks to see the titles."
+    );
+    assert_eq!(
+        answered(&app, "delete_project", r#"{"project":"Work"}"#).await,
+        "Not changed: no project is called Work. List the tasks to see the titles."
+    );
+    assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn the_model_edits_a_project_unless_the_title_is_taken_and_deletes_one_leaving_its_tasks() {
+    let app = App::new();
+    let work = project(&app, "Work").await;
+    project(&app, "Home").await;
+    task(&app, Some(&work), "Report").await;
+
+    assert_eq!(
+        answered(&app, "edit_project", r#"{"project":"work","title":"home"}"#).await,
+        "Not changed: a project called home exists already."
+    );
+    assert_eq!(
+        answered(&app, "edit_project", r#"{"project":"work","description":"pays"}"#).await,
+        "Changed the project to Work."
+    );
+    assert_eq!(app.tasks.projects().await.unwrap()[0].description, "pays");
+    assert_eq!(
+        answered(&app, "edit_project", r#"{"project":"Work","title":"Job"}"#).await,
+        "Changed the project to Job."
+    );
+    assert_eq!(
+        answered(&app, "delete_project", r#"{"project":"job"}"#).await,
+        "Deleted the project Job; its tasks stay, without a project."
+    );
+    assert_eq!(titles(&app.tasks.projects().await.unwrap(), |p| &p.title), ["Home"]);
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].project, None);
 }
 
 #[tokio::test]

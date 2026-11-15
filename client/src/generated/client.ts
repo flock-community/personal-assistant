@@ -40,6 +40,11 @@ import {ListTasks} from "./endpoint/ListTasks"
 import {CreateTask} from "./endpoint/CreateTask"
 import {MoveTask} from "./endpoint/MoveTask"
 import {AssignTask} from "./endpoint/AssignTask"
+import {EditProject} from "./endpoint/EditProject"
+import {DeleteProject} from "./endpoint/DeleteProject"
+import {EditTask} from "./endpoint/EditTask"
+import {DeleteTask} from "./endpoint/DeleteTask"
+import {SetTaskDone} from "./endpoint/SetTaskDone"
 import {GetHarness} from "./endpoint/GetHarness"
 import {SaveHarness} from "./endpoint/SaveHarness"
 import {ResetHarness} from "./endpoint/ResetHarness"
@@ -119,6 +124,8 @@ import {type Project} from "./model/Project"
 import {type ProjectDraft} from "./model/ProjectDraft"
 import {type Position} from "./model/Position"
 import {type Task} from "./model/Task"
+import {type TaskChange} from "./model/TaskChange"
+import {type TaskDone} from "./model/TaskDone"
 import {type TaskDraft} from "./model/TaskDraft"
 import {type TaskProject} from "./model/TaskProject"
 
@@ -346,6 +353,36 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = AssignTask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return AssignTask.client(serialization).from(rawResponse)
+  },
+  EditProject: async (params: {"id": string, "body": ProjectDraft}) => {
+    const req = EditProject.request(params)
+    const rawRequest = EditProject.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return EditProject.client(serialization).from(rawResponse)
+  },
+  DeleteProject: async (params: {"id": string}) => {
+    const req = DeleteProject.request(params)
+    const rawRequest = DeleteProject.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DeleteProject.client(serialization).from(rawResponse)
+  },
+  EditTask: async (params: {"id": string, "body": TaskChange}) => {
+    const req = EditTask.request(params)
+    const rawRequest = EditTask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return EditTask.client(serialization).from(rawResponse)
+  },
+  DeleteTask: async (params: {"id": string}) => {
+    const req = DeleteTask.request(params)
+    const rawRequest = DeleteTask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DeleteTask.client(serialization).from(rawResponse)
+  },
+  SetTaskDone: async (params: {"id": string, "body": TaskDone}) => {
+    const req = SetTaskDone.request(params)
+    const rawRequest = SetTaskDone.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SetTaskDone.client(serialization).from(rawResponse)
   },
   GetHarness: async () => {
     const req = GetHarness.request()

@@ -229,6 +229,10 @@ export interface Task {
   projectId?: string | null;
   title: string;
   description: string;
+  /** A done Task keeps its place in the global rank. */
+  done: boolean;
+  /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
+  due?: string | null;
 }
 
 /** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
@@ -421,16 +425,26 @@ export interface Transport {
   listProjects(): Promise<Project[]>;
   /** Rejects with invalid-fields for a blank title. */
   createProject(title: string, description: string): Promise<Project>;
+  /** Rewrites the title and description. Rejects with invalid-fields for a blank title. */
+  editProject(projectId: string, title: string, description: string): Promise<Project>;
+  /** Deletes the Project; its Tasks stay, in no Project, keeping their place in the global rank. */
+  deleteProject(projectId: string): Promise<void>;
   /** Moves the Project to `position`, 0 first. Resolves to every Project in the new order. */
   moveProject(projectId: string, position: number): Promise<Project[]>;
   /** Every Task of every Project in the one global rank, first priority first. */
   listTasks(): Promise<Task[]>;
   /** A new Task, last in the global rank, in the Project or in none. Rejects with invalid-fields for a blank title. */
-  createTask(projectId: string | undefined, title: string, description: string): Promise<Task>;
+  createTask(projectId: string | undefined, title: string, description: string, due?: string): Promise<Task>;
   /** Moves the Task to `position` in the global rank. Resolves to every Task in the new order. */
   moveTask(taskId: string, position: number): Promise<Task[]>;
   /** Puts the Task in the Project, or in none, keeping its place in the global rank. Resolves to the Task. */
   assignTask(taskId: string, projectId: string | undefined): Promise<Task>;
+  /** Replaces the title, description and due day: `due` undefined clears it. Rejects with invalid-fields for a blank
+   * title. */
+  editTask(taskId: string, title: string, description: string, due?: string): Promise<Task>;
+  deleteTask(taskId: string): Promise<void>;
+  /** Marks the Task done or not done, keeping its place in the global rank. Resolves to the Task. */
+  setTaskDone(taskId: string, done: boolean): Promise<Task>;
   /** The assistant's name (ADR 0035). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */

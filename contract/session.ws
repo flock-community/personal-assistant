@@ -869,19 +869,35 @@ type Task {
   taskId: String,
   projectId: String?,
   title: String,
-  description: String
+  description: String,
+  done: Boolean,
+  due: String?
 }
 
-/* title must not be blank; both are trimmed. */
+/* title must not be blank; both are trimmed. An edit of a Task takes TaskChange. */
 type ProjectDraft {
   title: String,
   description: String
 }
 
+/* due is a day as YYYY-MM-DD, no time, or null for none; anything else is 400 with code invalid-fields and
+   description due. */
 type TaskDraft {
   title: String,
   description: String,
-  projectId: String?
+  projectId: String?,
+  due: String?
+}
+
+/* Replaces all three: a due left out or null clears the due day. */
+type TaskChange {
+  title: String,
+  description: String,
+  due: String?
+}
+
+type TaskDone {
+  done: Boolean
 }
 
 type TaskProject {
@@ -903,6 +919,20 @@ endpoint CreateProject POST ProjectDraft /projects -> {
   400 -> Problem
 }
 
+/* Rewrites the title and description. 400 with code invalid-fields: the title is blank. */
+endpoint EditProject PUT ProjectDraft /projects/{id: String} -> {
+  200 -> Project
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Deletes the Project, not its Tasks: they are in none after, keeping their place in the global rank. Answers the
+   deleted Project. */
+endpoint DeleteProject DELETE /projects/{id: String} -> {
+  200 -> Project
+  404 -> Problem
+}
+
 /* Answers every Project in the order after the move. */
 endpoint MoveProject PUT Position /projects/{id: String}/position -> {
   200 -> Project[]
@@ -919,6 +949,26 @@ endpoint ListTasks GET /tasks -> {
 endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
+  404 -> Problem
+}
+
+/* Rewrites the title, description and due day, keeping its Project, done state and place in the global rank. 400 with
+   code invalid-fields: the title is blank or the due day malformed. */
+endpoint EditTask PUT TaskChange /tasks/{id: String} -> {
+  200 -> Task
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Answers the deleted Task. */
+endpoint DeleteTask DELETE /tasks/{id: String} -> {
+  200 -> Task
+  404 -> Problem
+}
+
+/* Marks the Task done, or not done for false, keeping its place in the global rank. */
+endpoint SetTaskDone PUT TaskDone /tasks/{id: String}/done -> {
+  200 -> Task
   404 -> Problem
 }
 

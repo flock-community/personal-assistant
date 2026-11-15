@@ -1259,9 +1259,14 @@ export function App() {
                   onCreateProject={(title, description) => taskCall(() => transportRef.current.createProject(title, description))}
                   onMoveProject={(projectId, position) => taskCall(() => transportRef.current.moveProject(projectId, position))}
                   onListTasks={() => taskCall(() => transportRef.current.listTasks())}
-                  onCreateTask={(projectId, title, description) => taskCall(() => transportRef.current.createTask(projectId, title, description))}
+                  onCreateTask={(projectId, title, description, due) => taskCall(() => transportRef.current.createTask(projectId, title, description, due))}
                   onMoveTask={(taskId, position) => taskCall(() => transportRef.current.moveTask(taskId, position))}
                   onAssignTask={(taskId, projectId) => taskCall(() => transportRef.current.assignTask(taskId, projectId))}
+                  onEditProject={(projectId, title, description) => taskCall(() => transportRef.current.editProject(projectId, title, description))}
+                  onDeleteProject={(projectId) => taskCall(() => transportRef.current.deleteProject(projectId))}
+                  onEditTask={(taskId, title, description, due) => taskCall(() => transportRef.current.editTask(taskId, title, description, due))}
+                  onDeleteTask={(taskId) => taskCall(() => transportRef.current.deleteTask(taskId))}
+                  onSetTaskDone={(taskId, done) => taskCall(() => transportRef.current.setTaskDone(taskId, done))}
                 />
               ) : calendarOpen ? (
                 <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>
