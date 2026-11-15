@@ -4,7 +4,7 @@ use pa_domain::model::{ProjectId, TaskId};
 use pa_domain::tasks::{Project, Task};
 
 use super::Ports;
-use crate::port::inbound::{TaskAssignment, TaskCreation, Tasks};
+use crate::port::inbound::{TaskAssignment, TaskCreation, TaskEdit, Tasks};
 use crate::port::outbound::StoreError;
 use serde_json::Value;
 
@@ -167,6 +167,27 @@ impl Tasks for TaskService {
         self.ports.tasks.projects().map(Some)
     }
 
+    async fn edit_project(
+        &self,
+        id: ProjectId,
+        title: &str,
+        description: &str,
+    ) -> Result<TaskEdit<Project>, StoreError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(TaskEdit::Blank);
+        }
+        Ok(self
+            .ports
+            .tasks
+            .edit_project(id, title, description.trim())?
+            .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+    }
+
+    async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError> {
+        self.ports.tasks.delete_project(id)
+    }
+
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
         self.ports.tasks.all_tasks()
     }
@@ -203,5 +224,25 @@ impl Tasks for TaskService {
         project: Option<ProjectId>,
     ) -> Result<TaskAssignment, StoreError> {
         self.ports.tasks.assign_task(id, project)
+    }
+    async fn edit_task(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+    ) -> Result<TaskEdit<Task>, StoreError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(TaskEdit::Blank);
+        }
+        Ok(self
+            .ports
+            .tasks
+            .edit_task(id, title, description.trim())?
+            .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+    }
+
+    async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
+        self.ports.tasks.delete_task(id)
     }
 }

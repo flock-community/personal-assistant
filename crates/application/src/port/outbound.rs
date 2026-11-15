@@ -283,6 +283,17 @@ pub trait TaskStore: Send + Sync {
     /// Moves the Project to `position`, 0 first; past the end moves it last. False for an unknown Project.
     fn move_project(&self, id: ProjectId, position: usize) -> Result<bool, StoreError>;
 
+    /// The Project with its new title and description. None for an unknown Project.
+    fn edit_project(
+        &self,
+        id: ProjectId,
+        title: &str,
+        description: &str,
+    ) -> Result<Option<Project>, StoreError>;
+
+    /// Deletes the Project, closing its gap in the order, and leaves its Tasks in none. None for an unknown Project.
+    fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError>;
+
     /// Every Task of every Project in the one global rank, first priority first.
     fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
 
@@ -294,6 +305,12 @@ pub trait TaskStore: Send + Sync {
 
     /// Puts the Task in the Project, or in none, keeping its position.
     fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, StoreError>;
+
+    /// The Task with its new title and description. None for an unknown Task.
+    fn edit_task(&self, id: TaskId, title: &str, description: &str) -> Result<Option<Task>, StoreError>;
+
+    /// Deletes the Task, closing its gap in the global rank. None for an unknown Task.
+    fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
 }
 
 pub trait ThreadSummaryStore: Send + Sync {

@@ -2,7 +2,7 @@
 
 mod support;
 
-use pa_application::port::inbound::{TaskAssignment, TaskCreation, Tasks};
+use pa_application::port::inbound::{TaskAssignment, TaskCreation, TaskEdit, Tasks};
 use pa_application::testing::Answer;
 use pa_domain::connector::ToolCall;
 use pa_domain::model::{ProjectId, TaskId};
@@ -108,6 +108,68 @@ async fn a_task_is_assigned_moved_between_and_taken_out_of_projects_keeping_its_
         TaskAssignment::UnknownProject
     );
     assert_eq!(app.tasks.all_tasks().await.unwrap()[0].project, None);
+}
+
+#[tokio::test]
+async fn the_user_edits_a_project_and_a_task_trimmed_and_a_blank_title_is_refused() {
+    let app = App::new();
+    let work = project(&app, "Work").await;
+    let report = task(&app, Some(&work), "Report").await;
+
+    let edited = app.tasks.edit_project(work.id, " Job ", " pays \n").await.unwrap();
+    assert_eq!(
+        edited,
+        TaskEdit::Edited(Project { title: "Job".into(), description: "pays".into(), ..work.clone() })
+    );
+    let edited = app.tasks.edit_task(report.id, "Q3 report", " due Friday ").await.unwrap();
+    assert_eq!(
+        edited,
+        TaskEdit::Edited(Task {
+            title: "Q3 report".into(),
+            description: "due Friday".into(),
+            ..report.clone()
+        })
+    );
+    assert_eq!(app.tasks.edit_project(work.id, " ", "x").await.unwrap(), TaskEdit::Blank);
+    assert_eq!(app.tasks.edit_task(report.id, "", "x").await.unwrap(), TaskEdit::Blank);
+    assert_eq!(app.tasks.edit_project(ProjectId::mint(), "x", "").await.unwrap(), TaskEdit::Unknown);
+    assert_eq!(app.tasks.edit_task(TaskId::mint(), "x", "").await.unwrap(), TaskEdit::Unknown);
+    assert_eq!(app.tasks.projects().await.unwrap()[0].title, "Job");
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].title, "Q3 report");
+}
+
+#[tokio::test]
+async fn deleting_a_project_leaves_its_tasks_in_none_keeping_their_rank() {
+    let app = App::new();
+    let (work, home) = (project(&app, "Work").await, project(&app, "Home").await);
+    task(&app, Some(&work), "one").await;
+    task(&app, Some(&home), "dishes").await;
+    let three = task(&app, Some(&work), "three").await;
+
+    assert_eq!(app.tasks.delete_project(work.id).await.unwrap(), Some(work.clone()));
+
+    assert_eq!(titles(&app.tasks.projects().await.unwrap(), |p| &p.title), ["Home"]);
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(titles(&all, |t| &t.title), ["one", "dishes", "three"]);
+    assert_eq!(all.iter().map(|t| t.project).collect::<Vec<_>>(), [None, Some(home.id), None]);
+    assert_eq!(app.tasks.delete_project(work.id).await.unwrap(), None);
+    let moved = app.tasks.move_task(three.id, 0).await.unwrap().unwrap();
+    assert_eq!(titles(&moved, |t| &t.title), ["three", "one", "dishes"]);
+}
+
+#[tokio::test]
+async fn a_deleted_task_leaves_the_rest_of_the_rank_in_order() {
+    let app = App::new();
+    let one = task(&app, None, "one").await;
+    let two = task(&app, None, "two").await;
+    task(&app, None, "three").await;
+
+    assert_eq!(app.tasks.delete_task(two.id).await.unwrap(), Some(two.clone()));
+
+    assert_eq!(titles(&app.tasks.all_tasks().await.unwrap(), |t| &t.title), ["one", "three"]);
+    assert_eq!(app.tasks.delete_task(two.id).await.unwrap(), None);
+    let moved = app.tasks.move_task(one.id, 99).await.unwrap().unwrap();
+    assert_eq!(titles(&moved, |t| &t.title), ["three", "one"]);
 }
 
 fn call(name: &str, arguments: &str) -> Answer {

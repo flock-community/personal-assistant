@@ -517,6 +517,61 @@ mod tasks {
         assert_eq!(db.store.all_tasks().unwrap()[0], loose);
         assert_eq!(positions(&db, "tasks"), [0, 1]);
     }
+
+    #[test]
+    fn a_project_and_a_task_are_edited_in_place() {
+        let db = db();
+        let work = project(&db, "Work");
+        let report = task(&db, Some(&work), "report");
+
+        let edited = db.store.edit_project(work.id, "Job", "pays").unwrap();
+        assert_eq!(edited, Some(Project { title: "Job".into(), description: "pays".into(), ..work.clone() }));
+        let edited = db.store.edit_task(report.id, "Q3", "").unwrap();
+        assert_eq!(edited, Some(Task { title: "Q3".into(), description: String::new(), ..report.clone() }));
+        assert_eq!(db.store.edit_project(ProjectId::mint(), "x", "").unwrap(), None);
+        assert_eq!(db.store.edit_task(TaskId::mint(), "x", "").unwrap(), None);
+        assert_eq!(db.store.projects().unwrap()[0].title, "Job");
+        assert_eq!(db.store.all_tasks().unwrap()[0].title, "Q3");
+    }
+
+    #[test]
+    fn deleting_a_project_leaves_its_tasks_in_none_and_closes_the_gap_in_the_positions() {
+        let db = db();
+        let (a, work, c) = (project(&db, "A"), project(&db, "Work"), project(&db, "C"));
+        let one = task(&db, Some(&work), "one");
+        task(&db, Some(&a), "two");
+        task(&db, Some(&work), "three");
+
+        assert_eq!(db.store.delete_project(work.id).unwrap(), Some(work.clone()));
+        assert_eq!(db.store.delete_project(work.id).unwrap(), None);
+
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["A", "C"]);
+        assert_eq!(positions(&db, "projects"), [0, 1]);
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["one", "two", "three"]);
+        assert_eq!(all.iter().map(|t| t.project).collect::<Vec<_>>(), [None, Some(a.id), None]);
+        assert!(db.store.move_project(c.id, 0).unwrap());
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "A"]);
+        assert!(db.store.move_task(one.id, 99).unwrap());
+        assert_eq!(positions(&db, "tasks"), [0, 1, 2]);
+    }
+
+    #[test]
+    fn deleting_a_task_closes_the_gap_in_the_positions() {
+        let db = db();
+        let one = task(&db, None, "one");
+        let two = task(&db, None, "two");
+        task(&db, None, "three");
+
+        assert_eq!(db.store.delete_task(two.id).unwrap(), Some(two.clone()));
+        assert_eq!(db.store.delete_task(two.id).unwrap(), None);
+
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["one", "three"]);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+        task(&db, None, "four");
+        assert!(db.store.move_task(one.id, 99).unwrap());
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["three", "four", "one"]);
+    }
 }
 
 mod relations {

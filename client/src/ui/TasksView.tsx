@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from "react";
 import {
   closestCenter,
   DndContext,
@@ -17,7 +17,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { close, failed, globalMove, initialTasksState, replaced, listedProjects, listedTasks, moveTo, open, showTab, tasksOf, type TasksState, type TasksTab } from "./tasks";
+import { close, failed, globalMove, initialTasksState, replaced, unassigned, listedProjects, listedTasks, moveTo, open, showTab, tasksOf, type TasksState, type TasksTab } from "./tasks";
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
@@ -27,13 +27,19 @@ export interface TasksActions {
   onCreateTask: (projectId: string | undefined, title: string, description: string) => Promise<Outcome<Task>>;
   onMoveTask: (taskId: string, position: number) => Promise<Outcome<Task[]>>;
   onAssignTask: (taskId: string, projectId: string | undefined) => Promise<Outcome<Task>>;
+  onEditProject: (projectId: string, title: string, description: string) => Promise<Outcome<Project>>;
+  onDeleteProject: (projectId: string) => Promise<Outcome<void>>;
+  onEditTask: (taskId: string, title: string, description: string) => Promise<Outcome<Task>>;
+  onDeleteTask: (taskId: string) => Promise<Outcome<void>>;
 }
 
 /** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. */
-export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask, onAssignTask }: TasksActions) {
+export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  const [editing, setEditing] = useState<string | undefined>(undefined);
+  const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const returnTo = useRef<string | undefined>(undefined);
 
   async function readProjects() {
@@ -100,6 +106,74 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setState((current) => (outcome.ok ? listedTasks(current, replaced(current.tasks ?? [], outcome.value)) : failed(current, outcome.problem)));
   }
 
+  async function editProject(projectId: string, title: string, description: string) {
+    setBusy(true);
+    const outcome = await onEditProject(projectId, title, description);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return false;
+    }
+    setEditing(undefined);
+    setState((current) => listedProjects(current, (current.projects ?? []).map((each) => (each.projectId === projectId ? outcome.value : each))));
+    return true;
+  }
+
+  async function deleteProject(projectId: string) {
+    setConfirming(undefined);
+    setBusy(true);
+    const outcome = await onDeleteProject(projectId);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return;
+    }
+    setState((current) => listedTasks(listedProjects(current, (current.projects ?? []).filter((each) => each.projectId !== projectId)), unassigned(current.tasks ?? [], projectId)));
+  }
+
+  async function editTask(taskId: string, title: string, description: string) {
+    setBusy(true);
+    const outcome = await onEditTask(taskId, title, description);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return false;
+    }
+    setEditing(undefined);
+    setState((current) => listedTasks(current, replaced(current.tasks ?? [], outcome.value)));
+    return true;
+  }
+
+  async function deleteTask(taskId: string) {
+    setConfirming(undefined);
+    setBusy(true);
+    const outcome = await onDeleteTask(taskId);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedTasks(current, (current.tasks ?? []).filter((each) => each.taskId !== taskId)) : failed(current, outcome.problem)));
+  }
+
+  function taskRow(task: Task) {
+    if (editing === task.taskId) {
+      return <DraftForm label={`Edit ${task.title}`} busy={busy} initial={task} onSubmit={(title, description) => editTask(task.taskId, title, description)} onClose={() => setEditing(undefined)} />;
+    }
+    return (
+      <>
+        <Entry title={task.title} description={task.description}>
+          {confirming === task.taskId && (
+            <ConfirmDelete question={`Delete ${task.title}?`} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
+          )}
+        </Entry>
+        <ProjectPicker task={task} projects={projects ?? []} disabled={busy} onPick={assignTask} />
+        <RowActions title={task.title} disabled={busy} onEdit={() => startEditing(task.taskId)} onDelete={() => setConfirming(task.taskId)} />
+      </>
+    );
+  }
+
+  function startEditing(id: string) {
+    setConfirming(undefined);
+    setEditing(id);
+  }
+
   async function moveProject(projects: Project[], projectId: string, from: number, to: number) {
     setBusy(true);
     setState((current) => ({ ...current, projects: moveTo(projects, from, to) }));
@@ -154,12 +228,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                 const move = globalMove(tasks, opened.projectId, from, to);
                 if (move) void moveTask(tasks, taskId, move.from, move.to);
               }}
-              render={(task) => (
-                <>
-                  <Entry title={task.title} description={task.description} />
-                  <ProjectPicker task={task} projects={projects ?? []} disabled={busy} onPick={assignTask} />
-                </>
-              )}
+              render={taskRow}
             />
           )}
         </section>
@@ -194,12 +263,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
               titleOf={(task) => task.title}
               disabled={busy}
               onMove={(taskId, from, to) => void moveTask(tasks, taskId, from, to)}
-              render={(task) => (
-                <>
-                  <Entry title={task.title} description={task.description} />
-                  <ProjectPicker task={task} projects={projects ?? []} disabled={busy} onPick={assignTask} />
-                </>
-              )}
+              render={taskRow}
             />
           )}
         </section>
@@ -216,16 +280,41 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
               titleOf={(project) => project.title}
               disabled={busy}
               onMove={(projectId, from, to) => void moveProject(projects, projectId, from, to)}
-              render={(project) => (
-                <Entry
-                  title={
-                    <button type="button" data-project-id={project.projectId} onClick={() => openProject(project.projectId)} className="task-open">
-                      {project.title}
-                    </button>
-                  }
-                  description={project.description}
-                />
-              )}
+              render={(project) => {
+                if (editing === project.projectId) {
+                  return (
+                    <DraftForm
+                      label={`Edit ${project.title}`}
+                      busy={busy}
+                      initial={project}
+                      onSubmit={(title, description) => editProject(project.projectId, title, description)}
+                      onClose={() => setEditing(undefined)}
+                    />
+                  );
+                }
+                const owned = tasks && tasksOf(tasks, project.projectId).length;
+                return (
+                  <>
+                    <Entry
+                      title={
+                        <button type="button" data-project-id={project.projectId} onClick={() => openProject(project.projectId)} className="task-open">
+                          {project.title}
+                        </button>
+                      }
+                      description={project.description}
+                    >
+                      {confirming === project.projectId && (
+                        <ConfirmDelete
+                          question={`Delete ${project.title}? ${owned ? `Its ${countOf(owned, "task")} stay, without a project.` : "It has no tasks."}`}
+                          onDelete={() => void deleteProject(project.projectId)}
+                          onCancel={() => setConfirming(undefined)}
+                        />
+                      )}
+                    </Entry>
+                    <RowActions title={project.title} disabled={busy} onEdit={() => startEditing(project.projectId)} onDelete={() => setConfirming(project.projectId)} />
+                  </>
+                );
+              }}
             />
           )}
         </section>
@@ -251,11 +340,50 @@ function ListHeader({ label, count, noun, drafting, onDraft }: { label: string; 
   );
 }
 
-function Entry({ title, description }: { title: ReactNode; description: string }) {
+function Entry({ title, description, children }: { title: ReactNode; description: string; children?: ReactNode }) {
   return (
     <div className="min-w-0 flex-1">
       <div className="break-words">{title}</div>
       {description && <p className="m-0 mt-1 text-sm break-words whitespace-pre-wrap text-muted">{description}</p>}
+      {children}
+    </div>
+  );
+}
+
+/** Keeps a pointer on a row's own controls from starting a drag of the row. */
+function keepFromRow(event: PointerEvent) {
+  event.stopPropagation();
+}
+
+function RowActions({ title, disabled, onEdit, onDelete }: { title: string; disabled: boolean; onEdit: () => void; onDelete: () => void }) {
+  return (
+    <div className="flex flex-none gap-1" onPointerDown={keepFromRow}>
+      <button type="button" aria-label={`Edit ${title}`} title="Edit" disabled={disabled} onClick={onEdit} className="task-action">
+        <Icon name="pencil" />
+      </button>
+      <button type="button" aria-label={`Delete ${title}`} title="Delete" disabled={disabled} onClick={onDelete} className="task-action task-action-danger">
+        <Icon name="trash" />
+      </button>
+    </div>
+  );
+}
+
+function ConfirmDelete({ question, onDelete, onCancel }: { question: string; onDelete: () => void; onCancel: () => void }) {
+  return (
+    <div
+      role="group"
+      aria-label="Confirm delete"
+      onPointerDown={keepFromRow}
+      onKeyDown={(event) => event.key === "Escape" && onCancel()}
+      className="danger-zone mt-2 flex flex-wrap items-center gap-2 text-ink"
+    >
+      <span>{question}</span>
+      <button type="button" onClick={onDelete} className="hud-button hud-button-danger">
+        Delete
+      </button>
+      <button type="button" onClick={onCancel} className="hud-button" autoFocus>
+        Cancel
+      </button>
     </div>
   );
 }
@@ -393,28 +521,31 @@ function ProjectOptions({ projects }: { projects: Project[] }) {
   );
 }
 
-/** With `projects`, it also asks for the Project of the new Task, none by default. */
+/** With `projects`, it also asks for the Project of the new Task, none by default. With `initial`, it edits that title and
+ * description in place. */
 function DraftForm({
   label,
   busy,
   projects,
+  initial,
   onSubmit,
   onClose,
 }: {
   label: string;
   busy: boolean;
   projects?: Project[];
+  initial?: { title: string; description: string };
   onSubmit: (title: string, description: string, projectId?: string) => Promise<boolean>;
   onClose: () => void;
 }) {
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
   const [projectId, setProjectId] = useState("");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!title.trim()) return;
-    if (await onSubmit(title.trim(), description.trim(), projectId || undefined)) {
+    if ((await onSubmit(title.trim(), description.trim(), projectId || undefined)) && !initial) {
       setTitle("");
       setDescription("");
     }
@@ -425,7 +556,8 @@ function DraftForm({
       aria-label={label}
       onSubmit={(event) => void submit(event)}
       onKeyDown={(event) => event.key === "Escape" && onClose()}
-      className="record mb-3 flex flex-col gap-2"
+      onPointerDown={keepFromRow}
+      className={initial ? "flex min-w-0 flex-1 flex-col gap-2" : "record mb-3 flex flex-col gap-2"}
     >
       <input aria-label="Title" placeholder={`${label} title`} value={title} onChange={(event) => setTitle(event.target.value)} className="hud-input" autoComplete="off" autoFocus />
       <textarea aria-label="Description" placeholder="Description (optional)" value={description} onChange={(event) => setDescription(event.target.value)} rows={2} className="hud-input" />
@@ -436,10 +568,10 @@ function DraftForm({
       )}
       <div className="flex gap-2">
         <button type="submit" disabled={busy || !title.trim()} className="hud-button">
-          Add
+          {initial ? "Save" : "Add"}
         </button>
         <button type="button" onClick={onClose} className="hud-button">
-          Done
+          {initial ? "Cancel" : "Done"}
         </button>
       </div>
     </form>

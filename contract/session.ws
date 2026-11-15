@@ -872,7 +872,7 @@ type Task {
   description: String
 }
 
-/* title must not be blank; both are trimmed. */
+/* title must not be blank; both are trimmed. An edit of a Task takes it too. */
 type ProjectDraft {
   title: String,
   description: String
@@ -903,6 +903,20 @@ endpoint CreateProject POST ProjectDraft /projects -> {
   400 -> Problem
 }
 
+/* Rewrites the title and description. 400 with code invalid-fields: the title is blank. */
+endpoint EditProject PUT ProjectDraft /projects/{id: String} -> {
+  200 -> Project
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Deletes the Project, not its Tasks: they are in none after, keeping their place in the global rank. Answers the
+   deleted Project. */
+endpoint DeleteProject DELETE /projects/{id: String} -> {
+  200 -> Project
+  404 -> Problem
+}
+
 /* Answers every Project in the order after the move. */
 endpoint MoveProject PUT Position /projects/{id: String}/position -> {
   200 -> Project[]
@@ -919,6 +933,20 @@ endpoint ListTasks GET /tasks -> {
 endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
+  404 -> Problem
+}
+
+/* Rewrites the title and description, keeping its Project and its place in the global rank. 400 with code
+   invalid-fields: the title is blank. */
+endpoint EditTask PUT ProjectDraft /tasks/{id: String} -> {
+  200 -> Task
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Answers the deleted Task. */
+endpoint DeleteTask DELETE /tasks/{id: String} -> {
+  200 -> Task
   404 -> Problem
 }
 

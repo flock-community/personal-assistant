@@ -56,6 +56,11 @@ export function replaced(tasks: Task[], task: Task): Task[] {
   return tasks.map((each) => (each.taskId === task.taskId ? task : each));
 }
 
+/** The Tasks after their Project is deleted: in none, each keeping its place in the global rank. */
+export function unassigned(tasks: Task[], projectId: string): Task[] {
+  return tasks.map((task) => (task.projectId === projectId ? { ...task, projectId: undefined } : task));
+}
+
 /** The list with the item at `from` moved to `to`, the others shifting to close the gap: what the position routes do. */
 export function moveTo<T>(items: T[], from: number, to: number): T[] {
   if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return items;

@@ -421,6 +421,10 @@ export interface Transport {
   listProjects(): Promise<Project[]>;
   /** Rejects with invalid-fields for a blank title. */
   createProject(title: string, description: string): Promise<Project>;
+  /** Rewrites the title and description. Rejects with invalid-fields for a blank title. */
+  editProject(projectId: string, title: string, description: string): Promise<Project>;
+  /** Deletes the Project; its Tasks stay, in no Project, keeping their place in the global rank. */
+  deleteProject(projectId: string): Promise<void>;
   /** Moves the Project to `position`, 0 first. Resolves to every Project in the new order. */
   moveProject(projectId: string, position: number): Promise<Project[]>;
   /** Every Task of every Project in the one global rank, first priority first. */
@@ -431,6 +435,9 @@ export interface Transport {
   moveTask(taskId: string, position: number): Promise<Task[]>;
   /** Puts the Task in the Project, or in none, keeping its place in the global rank. Resolves to the Task. */
   assignTask(taskId: string, projectId: string | undefined): Promise<Task>;
+  /** Rewrites the title and description. Rejects with invalid-fields for a blank title. */
+  editTask(taskId: string, title: string, description: string): Promise<Task>;
+  deleteTask(taskId: string): Promise<void>;
   /** The assistant's name (ADR 0035). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */

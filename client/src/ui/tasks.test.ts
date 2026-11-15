@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Task } from "../capture/port";
-import { close, failed, globalMove, replaced, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
+import { close, failed, globalMove, replaced, unassigned, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
 
 const work: Project = { projectId: "p1", title: "Work", description: "" };
 const home: Project = { projectId: "p2", title: "Home", description: "Weekends" };
@@ -113,5 +113,12 @@ describe("putting a Task in a Project", () => {
 
   it("leaves the list as it is for an unknown Task", () => {
     expect(replaced([a, b], task("other", "p1"))).toEqual([a, b]);
+  });
+});
+
+describe("deleting a Project", () => {
+  it("leaves its Tasks in no Project at their places in the rank, and the others as they are", () => {
+    const tasks = [task("a", "p1"), task("b", "p2"), task("c", "p1"), task("d")];
+    expect(unassigned(tasks, "p1")).toEqual([task("a"), task("b", "p2"), task("c"), task("d")]);
   });
 });

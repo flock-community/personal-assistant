@@ -549,6 +549,27 @@ impl TaskStore for InMemoryStore {
         }))
     }
 
+    fn edit_project(
+        &self,
+        id: ProjectId,
+        title: &str,
+        description: &str,
+    ) -> Result<Option<Project>, StoreError> {
+        Ok(self.with(|s| {
+            let project = s.projects.iter_mut().find(|p| p.id == id)?;
+            (project.title, project.description) = (title.into(), description.into());
+            Some(project.clone())
+        }))
+    }
+
+    fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError> {
+        Ok(self.with(|s| {
+            let at = s.projects.iter().position(|p| p.id == id)?;
+            s.tasks.iter_mut().filter(|t| t.project == Some(id)).for_each(|t| t.project = None);
+            Some(s.projects.remove(at))
+        }))
+    }
+
     fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
         Ok(self.with(|s| s.tasks.clone()))
     }
@@ -584,6 +605,21 @@ impl TaskStore for InMemoryStore {
                 }
                 None => TaskAssignment::UnknownTask,
             }
+        }))
+    }
+
+    fn edit_task(&self, id: TaskId, title: &str, description: &str) -> Result<Option<Task>, StoreError> {
+        Ok(self.with(|s| {
+            let task = s.tasks.iter_mut().find(|t| t.id == id)?;
+            (task.title, task.description) = (title.into(), description.into());
+            Some(task.clone())
+        }))
+    }
+
+    fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
+        Ok(self.with(|s| {
+            let at = s.tasks.iter().position(|t| t.id == id)?;
+            Some(s.tasks.remove(at))
         }))
     }
 }

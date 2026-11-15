@@ -336,6 +336,17 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async editProject(projectId: string, title: string, description: string): Promise<Project> {
+      const response = await answered(() => api.EditProject({ id: projectId, body: { title, description } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async deleteProject(projectId: string): Promise<void> {
+      const response = await answered(() => api.DeleteProject({ id: projectId }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
     async moveProject(projectId: string, position: number): Promise<Project[]> {
       const response = await answered(() => api.MoveProject({ id: projectId, body: { position } }));
       if (response.status === 200) return response.body;
@@ -362,6 +373,17 @@ export function httpTransport(): Transport {
       const response = await answered(() => api.AssignTask({ id: taskId, body: { projectId } }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async editTask(taskId: string, title: string, description: string): Promise<Task> {
+      const response = await answered(() => api.EditTask({ id: taskId, body: { title, description } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async deleteTask(taskId: string): Promise<void> {
+      const response = await answered(() => api.DeleteTask({ id: taskId }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getAssistantName(): Promise<string> {

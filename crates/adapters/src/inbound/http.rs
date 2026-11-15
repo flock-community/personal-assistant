@@ -7,7 +7,7 @@ pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
     AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, TaskAssignment,
-    TaskCreation, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    TaskCreation, TaskEdit, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
@@ -55,10 +55,14 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(list_projects)
         .route(create_project)
         .route(move_project)
+        .route(edit_project)
+        .route(delete_project)
         .route(list_all_tasks)
         .route(create_task)
         .route(move_task)
         .route(assign_task)
+        .route(edit_task)
+        .route(delete_task)
         .route(reply_stream)
         .route(get_assistant)
         .route(rename_assistant)
@@ -377,6 +381,26 @@ async fn move_project(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<
     })
 }
 
+#[route(PUT "/projects/{id}")]
+async fn edit_project(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.edit_project(id, &body.title, &body.description).await? {
+        TaskEdit::Edited(project) => ok(dto::project(&project)),
+        TaskEdit::Unknown => project_not_found(),
+        TaskEdit::Blank => blank_title(),
+    })
+}
+
+/// Its Tasks stay, in no Project.
+#[route(DELETE "/projects/{id}")]
+async fn delete_project(cx: &Cx) -> Result<JsonResponse> {
+    let deleted = match uuid_param(cx) {
+        Some(id) => inbound(cx).tasks.delete_project(ProjectId(id)).await?,
+        None => None,
+    };
+    Ok(deleted.map_or_else(project_not_found, |project| ok(dto::project(&project))))
+}
+
 /// Every Task of every Project in the one global rank, first priority first.
 #[route(GET "/tasks")]
 async fn list_all_tasks(cx: &Cx) -> Result<JsonResponse> {
@@ -424,6 +448,25 @@ async fn assign_task(cx: &Cx, JsonBody(body): JsonBody<AssignmentDto>) -> Result
         TaskAssignment::UnknownTask => task_not_found(),
         TaskAssignment::UnknownProject => project_not_found(),
     })
+}
+
+#[route(PUT "/tasks/{id}")]
+async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
+    Ok(match inbound(cx).tasks.edit_task(id, &body.title, &body.description).await? {
+        TaskEdit::Edited(task) => ok(dto::task(&task)),
+        TaskEdit::Unknown => task_not_found(),
+        TaskEdit::Blank => blank_title(),
+    })
+}
+
+#[route(DELETE "/tasks/{id}")]
+async fn delete_task(cx: &Cx) -> Result<JsonResponse> {
+    let deleted = match uuid_param(cx) {
+        Some(id) => inbound(cx).tasks.delete_task(TaskId(id)).await?,
+        None => None,
+    };
+    Ok(deleted.map_or_else(task_not_found, |task| ok(dto::task(&task))))
 }
 
 /// The ReplyStream channel. A client that connects mid-reply gets a SNAPSHOT first; one that falls behind is closed

@@ -582,6 +582,10 @@ mod tasks {
             ("PUT", format!("/tasks/{unknown}/project"), json!({ "projectId": null }), "task-not-found"),
             ("PUT", format!("/tasks/{known}/project"), json!({ "projectId": unknown }), "project-not-found"),
             ("GET", format!("/projects/{unknown}/tasks"), Value::Null, ""),
+            ("PUT", format!("/projects/{unknown}"), json!({ "title": "x" }), "project-not-found"),
+            ("DELETE", format!("/projects/{unknown}"), Value::Null, "project-not-found"),
+            ("PUT", format!("/tasks/{unknown}"), json!({ "title": "x" }), "task-not-found"),
+            ("DELETE", format!("/tasks/{unknown}"), Value::Null, "task-not-found"),
         ] {
             let (status, problem) = api.call(method, &path, Some(body).filter(|b| !b.is_null())).await;
             assert_eq!(status, 404, "{method} {path}");
@@ -591,6 +595,53 @@ mod tasks {
         }
         let (_, listed) = api.call("GET", "/tasks", None).await;
         assert_eq!(titles(&listed), ["Known"]);
+    }
+
+    #[tokio::test]
+    async fn projects_and_tasks_are_edited_and_deleted_and_a_deleted_projects_tasks_stay_in_none() {
+        let api = api();
+        let (work, home) = (project(&api, "Work").await, project(&api, "Home").await);
+        let report = task(&api, "Report", Some(&work)).await;
+        let dishes = task(&api, "Dishes", Some(&home)).await;
+
+        let (status, edited) = api
+            .call(
+                "PUT",
+                &format!("/projects/{work}"),
+                Some(json!({ "title": " Job ", "description": "pays" })),
+            )
+            .await;
+        assert_eq!(
+            (status, edited),
+            (200, json!({ "projectId": work, "title": "Job", "description": "pays" }))
+        );
+        let (status, edited) = api
+            .call(
+                "PUT",
+                &format!("/tasks/{report}"),
+                Some(json!({ "title": "Q3 report", "description": "" })),
+            )
+            .await;
+        assert_eq!(
+            (status, &edited["title"], &edited["projectId"]),
+            (200, &json!("Q3 report"), &json!(work))
+        );
+        let (status, problem) =
+            api.call("PUT", &format!("/tasks/{report}"), Some(json!({ "title": " " }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+
+        let (status, deleted) = api.call("DELETE", &format!("/projects/{work}"), None).await;
+        assert_eq!((status, &deleted["title"]), (200, &json!("Job")));
+        let (status, deleted) = api.call("DELETE", &format!("/tasks/{dishes}"), None).await;
+        assert_eq!((status, &deleted["title"]), (200, &json!("Dishes")));
+
+        let (_, listed) = api.call("GET", "/projects", None).await;
+        assert_eq!(titles(&listed), ["Home"]);
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!(
+            listed,
+            json!([{ "taskId": report, "projectId": null, "title": "Q3 report", "description": "" }])
+        );
     }
 }
 
