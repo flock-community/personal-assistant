@@ -11,8 +11,9 @@ use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, Standing
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
     ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation, RelationId,
-    Session, SessionId, TaskId, UserMessage,
+    Session, SessionId, SuggestionId, TaskId, UserMessage,
 };
+use pa_domain::round::{Round, Skip, Suggestion};
 use pa_domain::tasks::{Project, Task};
 
 use crate::harness::{Harness, InvalidSetting};
@@ -532,4 +533,50 @@ pub trait VaultSettings: Send + Sync {
 
     /// Forgets the saved choice, so the configuration's Vault is used again.
     async fn forget(&self) -> Result<VaultView, StoreError>;
+}
+
+/// Where Rounds stand (ADR 0040): whether they are on, the last Round, when the next is due, whether it is the quiet
+/// hours now, and how many Suggestions are open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoundStatus {
+    pub enabled: bool,
+    pub last: Option<Round>,
+    pub next_due_at: Option<DateTime<Utc>>,
+    pub quiet: bool,
+    pub open: usize,
+}
+
+/// What came of a request to run a Round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoundRun {
+    Ran(Round),
+    Skipped(Skip),
+}
+
+/// The user's answer to a Suggestion. `feedback` is the optional why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SuggestionAnswer {
+    Accept { feedback: Option<String> },
+    Dismiss { feedback: Option<String> },
+    Snooze { hours: u32, feedback: Option<String> },
+}
+
+/// Rounds and their Suggestions, for the client (ADR 0040).
+#[async_trait]
+pub trait Rounds: Send + Sync {
+    async fn status(&self) -> Result<RoundStatus, StoreError>;
+
+    /// Runs a Round now. It ignores the switch, the interval, the idle time and the quiet hours, and still gives way
+    /// to a turn.
+    async fn run(&self) -> Result<RoundRun, StoreError>;
+
+    /// The open Suggestions, newest first; every Suggestion when `all`.
+    async fn suggestions(&self, all: bool) -> Result<Vec<Suggestion>, StoreError>;
+
+    /// None: no such Suggestion.
+    async fn answer(
+        &self,
+        id: SuggestionId,
+        answer: SuggestionAnswer,
+    ) -> Result<Option<Suggestion>, StoreError>;
 }

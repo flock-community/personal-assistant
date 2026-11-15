@@ -1,7 +1,7 @@
 mod approvals;
 mod assistant;
-mod background;
 mod backfill;
+mod background;
 mod calendar;
 mod consolidation;
 mod erase;
@@ -14,6 +14,7 @@ mod notebook;
 pub mod outbound;
 mod relations;
 mod reply;
+mod round;
 mod sessions;
 mod tasks;
 mod vault;
@@ -34,9 +35,10 @@ pub use notebook::NotebookService;
 pub use outbound::OutboundPort;
 pub use relations::RelationService;
 pub use reply::ReplyService;
+pub use round::RoundService;
 pub use sessions::SessionService;
 pub use tasks::TaskService;
-pub use vault::{VaultService, VaultTools};
+pub use vault::{VaultService, VaultTasks, VaultTools};
 pub use voice_notes::VoiceNoteService;
 
 use std::sync::Arc;
@@ -47,8 +49,8 @@ use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, DisclosureStore,
     FactStore, HarnessStore, MailAssistStore, ModelGateway, NotebookFolder, PageSources, RelationStore,
-    ReplyStreams, SessionRepository, SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore,
-    Transactions, Transcriber, VaultFolder, VaultSettingStore,
+    ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SuggestionStore, TaskStore, ThreadStore,
+    ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -67,6 +69,8 @@ pub struct Ports {
     pub disclosures: Arc<dyn DisclosureStore>,
     pub blocked: Arc<dyn BlockedCallLog>,
     pub mail_assist: Arc<dyn MailAssistStore>,
+    pub rounds: Arc<dyn RoundStore>,
+    pub suggestions: Arc<dyn SuggestionStore>,
     pub assistant_name: Arc<dyn AssistantNameStore>,
     pub harness: Arc<dyn HarnessStore>,
     pub pages: Arc<dyn PageSources>,
@@ -112,6 +116,7 @@ pub struct Services {
     pub voice_notes: Arc<VoiceNoteService>,
     pub mail: Arc<MailService>,
     pub mail_assist: Arc<MailAssistService>,
+    pub rounds: Arc<RoundService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
 }
@@ -176,6 +181,14 @@ impl Services {
             memory.clone(),
             replies.turns(),
         ));
+        let rounds = Arc::new(RoundService::new(
+            &ports,
+            vault.clone(),
+            Arc::new(VaultTasks::new(vault.clone())),
+            replies.clone(),
+            settings.clone(),
+            memory.clone(),
+        ));
         let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
         replies.on_facts_changed(Arc::new(move || {
@@ -213,6 +226,7 @@ impl Services {
             calendar,
             mail,
             mail_assist,
+            rounds,
             harness,
             assistant,
             vault,

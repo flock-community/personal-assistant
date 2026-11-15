@@ -92,6 +92,45 @@ async fn a_message_is_answered_by_the_model_server_and_its_facts_are_stored_in_s
 }
 
 #[tokio::test]
+async fn a_round_the_client_starts_reads_the_vault_asks_the_model_server_and_its_suggestion_is_listed() {
+    let model = MockServer::start().await;
+    let round = r#"{"suggestions":[{"refs":["T1"],"rationale":"The offer is due Friday.","kind":"next_step","title":"Call the notary","body":"Ask whether Friday works."}]}"#;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(body["response_format"]["json_schema"]["name"], "round");
+            assert!(body.get("tools").is_none());
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "choices": [{ "message": { "content": round } }] }))
+        })
+        .mount(&model)
+        .await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join("Projects")).unwrap();
+    std::fs::write(vault.join("Projects/House.md"), "Offer due Friday\n- [ ] Call the notary\n").unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.inference.base_url = model.uri();
+    config.inference.embedding_base_url = model.uri();
+    config.notebook.path = String::new();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    call(&app.router, "PUT", "/vault", Some(json!({ "path": vault.to_string_lossy() }))).await;
+
+    let run = call(&app.router, "POST", "/rounds/run", None).await;
+
+    assert_eq!(run["round"]["outcome"], "SUGGESTED");
+    let suggestions = call(&app.router, "GET", "/suggestions", None).await;
+    assert_eq!(suggestions[0]["title"], "Call the notary");
+    assert_eq!(
+        suggestions[0]["refs"][0],
+        json!({ "kind": "TASK", "path": "Projects/House.md", "text": "Call the notary" })
+    );
+    let audit = call(&app.router, "GET", "/audit", None).await;
+    assert!(audit.to_string().contains("Call the notary"));
+}
+
+#[tokio::test]
 async fn by_default_the_dev_server_on_any_port_and_the_tailnet_name_may_post_and_another_site_may_not() {
     let dir = tempfile::TempDir::new().unwrap();
     let mut config = Config::default();

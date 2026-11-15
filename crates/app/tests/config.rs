@@ -42,6 +42,23 @@ fn the_mail_assist_defaults_are_the_ones_of_the_decision() {
 }
 
 #[test]
+fn rounds_are_off_by_default_with_the_defaults_of_the_decision() {
+    let r = Config::parse(EXAMPLE).unwrap().settings().unwrap().rounds;
+    assert!(!r.enabled);
+    assert_eq!(
+        (r.interval_minutes, r.idle_minutes, r.quiet_start, r.quiet_end, r.max_suggestions, r.max_open),
+        (60, 5, 22, 8, 2, 7)
+    );
+    assert_eq!(
+        (r.max_round_seconds, r.lookback_hours, r.sources.vault, r.sources.tasks),
+        (120, 24, true, true)
+    );
+    let on =
+        Config::parse("[rounds]\nenabled = true\nsources = { tasks = false }").unwrap().settings().unwrap();
+    assert_eq!((on.rounds.enabled, on.rounds.sources.vault, on.rounds.sources.tasks), (true, true, false));
+}
+
+#[test]
 fn the_backend_listens_on_loopback_by_default() {
     assert!(Config::default().server.host.is_loopback());
 }

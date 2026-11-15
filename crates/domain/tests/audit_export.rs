@@ -5,8 +5,11 @@ use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::SessionState;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{
-    AssistantMessage, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, Session, SessionId,
-    Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    AssistantMessage, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, RoundId, Session,
+    SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+};
+use pa_domain::round::{
+    KeptSuggestion, RefKind, Suggestion, SuggestionKind, SuggestionRef, SuggestionStatus,
 };
 use regex::Regex;
 use uuid::Uuid;
@@ -133,6 +136,7 @@ fn render(records: &Records) -> Vec<AuditPage> {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
+        suggestions: &[],
     })
 }
 
@@ -289,6 +293,7 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
+        suggestions: &[],
     });
     assert!(
         page(&pages, "Thread House move 7a7a")
@@ -353,6 +358,7 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
+        suggestions: &[],
     });
 
     assert_eq!(
@@ -405,6 +411,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         exchanges: &exchanges,
         relations: &HashMap::new(),
         mail_assist: &[],
+        suggestions: &[],
     });
 
     let first = page(&pages, "Session 2026-09-16 aaaa");
@@ -440,6 +447,7 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         relations: &[(al.id, al.clone()), (alice.id, alice.clone())].into_iter().collect(),
 
         mail_assist: &[],
+        suggestions: &[],
     });
 
     for title in ["Relation Al a1a1", "Relation Alice a11c"] {
@@ -474,6 +482,7 @@ fn render_mail_assist(rows: &[MailAssistEntry]) -> Vec<AuditPage> {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: rows,
+        suggestions: &[],
     })
 }
 
@@ -502,4 +511,49 @@ fn without_mail_assist_rows_there_is_no_mail_assist_page() {
 
     assert!(pages.iter().all(|p| p.title != "Mail assist"));
     assert!(!page(&pages, "Index").contains("Mail assist"));
+}
+
+fn render_suggestions(suggestions: &[Suggestion]) -> Vec<AuditPage> {
+    audit_export(&AuditRecords {
+        sessions: &[],
+        facts: &[],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        mail_assist: &[],
+        suggestions,
+    })
+}
+
+#[test]
+fn the_suggestions_page_lists_every_suggestion_with_its_status_refs_and_feedback() {
+    let mut dismissed = KeptSuggestion {
+        kind: SuggestionKind::NextStep,
+        title: "Call the notary".into(),
+        body: "Ask about Friday.".into(),
+        rationale: "The offer is due.".into(),
+        refs: vec![
+            SuggestionRef { kind: RefKind::Note, path: "House.md".into(), text: None },
+            SuggestionRef { kind: RefKind::Task, path: "House.md".into(), text: Some("Call".into()) },
+        ],
+    }
+    .into_suggestion(RoundId::mint(), at(16, 1));
+    dismissed.status = SuggestionStatus::Dismissed;
+    dismissed.status_at = Some(at(16, 5));
+    dismissed.feedback = Some("Done already".into());
+
+    let pages = render_suggestions(&[dismissed]);
+
+    assert_eq!(
+        page(&pages, "Suggestions"),
+        "# Suggestions\n\n\
+         next_step · dismissed · created 2026-09-16 08:01 · answered 2026-09-16 08:05\n\n\
+         **Call the notary**\n\n> Ask about Friday.\n\nWhy: The offer is due.\n\
+         - note House.md\n- task House.md · Call\n\nFeedback:\n\n> Done already\n"
+    );
+    assert!(page(&pages, "Index").contains("## Suggestions (1)\n\n- [[Suggestions]]"));
+    assert!(render_suggestions(&[]).iter().all(|p| p.title != "Suggestions"));
 }

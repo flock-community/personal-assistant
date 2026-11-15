@@ -7,7 +7,9 @@ use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
-use pa_application::settings::{ContextParts, KindLimit, MailAssistSettings, RecallSettings, Settings};
+use pa_application::settings::{
+    ContextParts, KindLimit, MailAssistSettings, RecallSettings, RoundSettings, RoundSources, Settings,
+};
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
 use pa_domain::vault::{DEFAULT_WRITABLE_FOLDER, VaultChoice};
 use serde::Deserialize;
@@ -26,6 +28,7 @@ pub struct Config {
     pub notebook: NotebookConfig,
     pub calendar: CalendarConfig,
     pub mail_assist: MailAssistConfig,
+    pub rounds: RoundsConfig,
     pub connectors: ConnectorsConfig,
     pub vault: VaultConfig,
 }
@@ -105,6 +108,77 @@ impl From<MailAssistSettings> for MailAssistConfig {
 impl Default for MailAssistConfig {
     fn default() -> Self {
         Settings::default().mail_assist.into()
+    }
+}
+
+/// The sources a Round reads (ADR 0040).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoundSourcesConfig {
+    pub vault: bool,
+    pub tasks: bool,
+}
+
+impl Default for RoundSourcesConfig {
+    fn default() -> Self {
+        let sources = Settings::default().rounds.sources;
+        Self { vault: sources.vault, tasks: sources.tasks }
+    }
+}
+
+/// Rounds (ADR 0040): a background pass over what changed in the Vault, which may leave Suggestions. Off by default.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoundsConfig {
+    pub enabled: bool,
+    pub interval_minutes: u32,
+    pub idle_minutes: u32,
+    pub quiet_start: u32,
+    pub quiet_end: u32,
+    pub lookback_hours: u32,
+    pub max_suggestions: u32,
+    pub max_open: u32,
+    pub max_round_seconds: u32,
+    pub sources: RoundSourcesConfig,
+}
+
+impl From<RoundSettings> for RoundsConfig {
+    fn from(r: RoundSettings) -> Self {
+        Self {
+            enabled: r.enabled,
+            interval_minutes: r.interval_minutes,
+            idle_minutes: r.idle_minutes,
+            quiet_start: r.quiet_start,
+            quiet_end: r.quiet_end,
+            lookback_hours: r.lookback_hours,
+            max_suggestions: r.max_suggestions,
+            max_open: r.max_open,
+            max_round_seconds: r.max_round_seconds,
+            sources: RoundSourcesConfig { vault: r.sources.vault, tasks: r.sources.tasks },
+        }
+    }
+}
+
+impl From<&RoundsConfig> for RoundSettings {
+    fn from(r: &RoundsConfig) -> Self {
+        Self {
+            enabled: r.enabled,
+            interval_minutes: r.interval_minutes,
+            idle_minutes: r.idle_minutes,
+            quiet_start: r.quiet_start,
+            quiet_end: r.quiet_end,
+            lookback_hours: r.lookback_hours,
+            max_suggestions: r.max_suggestions,
+            max_open: r.max_open,
+            max_round_seconds: r.max_round_seconds,
+            sources: RoundSources { vault: r.sources.vault, tasks: r.sources.tasks },
+        }
+    }
+}
+
+impl Default for RoundsConfig {
+    fn default() -> Self {
+        Settings::default().rounds.into()
     }
 }
 
@@ -603,6 +677,7 @@ impl Config {
                     prefetch_max_mails: m.prefetch_max_mails,
                 }
             },
+            rounds: (&self.rounds).into(),
             assistant_name: assistant_name(&self.assistant.name)
                 .context("assistant.name must be 1 to 40 characters on one line")?,
             vault: self.vault_choice(),
@@ -656,6 +731,7 @@ impl Config {
         config.place = PlaceConfig { location: s.place.location.clone(), zone: s.place.zone.name().into() };
         config.calendar.days = s.calendar_days;
         config.mail_assist = s.mail_assist.into();
+        config.rounds = s.rounds.into();
         config.inference.enable_thinking = harness.enable_thinking;
         config.connectors.gmail.enabled = harness.connectors.gmail;
         config.connectors.web_search.enabled = harness.connectors.web_search;

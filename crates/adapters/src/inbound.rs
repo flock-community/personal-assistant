@@ -7,7 +7,7 @@ pub mod stream;
 use std::sync::Arc;
 
 use pa_application::port::inbound::{
-    Approvals, Assistant, CalendarEvents, Erase, HarnessSettings, Mail, Models, Notebook, Relations,
+    Approvals, Assistant, CalendarEvents, Erase, HarnessSettings, Mail, Models, Notebook, Relations, Rounds,
     Sessions, Tasks, VaultSettings, VoiceNotes,
 };
 
@@ -28,6 +28,7 @@ pub struct Inbound {
     pub mail: Arc<dyn Mail>,
     pub harness: Arc<dyn HarnessSettings>,
     pub vault: Arc<dyn VaultSettings>,
+    pub rounds: Arc<dyn Rounds>,
     pub streams: Arc<ReplyStreamHub>,
 }
 
@@ -48,6 +49,7 @@ impl Inbound {
             mail: services.mail.clone(),
             harness: services.harness.clone(),
             vault: services.vault.clone(),
+            rounds: services.rounds.clone(),
             streams,
         }
     }

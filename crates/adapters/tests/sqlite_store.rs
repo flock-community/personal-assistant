@@ -1090,6 +1090,125 @@ mod mail_assist {
     }
 }
 
+mod rounds {
+    use chrono::Duration;
+    use pa_application::port::outbound::{RoundStore, SessionRepository, SuggestionStore};
+    use pa_domain::model::{RoundId, SuggestionId};
+    use pa_domain::round::{
+        KeptSuggestion, RefKind, Round, RoundOutcome, Suggestion, SuggestionKind, SuggestionRef,
+        SuggestionStatus,
+    };
+
+    use super::*;
+
+    fn at(minutes: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap() + Duration::minutes(minutes)
+    }
+
+    fn round(minute: i64, outcome: RoundOutcome) -> Round {
+        Round {
+            id: RoundId::mint(),
+            started_at: at(minute),
+            ended_at: at(minute + 1),
+            outcome,
+            notes: 2,
+            tasks: 1,
+            suggestions: 0,
+            model: Some("m".into()),
+        }
+    }
+
+    fn suggestion(minute: i64, title: &str) -> Suggestion {
+        KeptSuggestion {
+            kind: SuggestionKind::NextStep,
+            title: title.into(),
+            body: "Ask whether Friday works.".into(),
+            rationale: "The offer is due.".into(),
+            refs: vec![
+                SuggestionRef { kind: RefKind::Note, path: "Projects/House.md".into(), text: None },
+                SuggestionRef {
+                    kind: RefKind::Task,
+                    path: "Projects/House.md".into(),
+                    text: Some("Call the notary 📅 2026-11-16".into()),
+                },
+            ],
+        }
+        .into_suggestion(RoundId::mint(), at(minute))
+    }
+
+    #[test]
+    fn rounds_are_kept_up_to_the_limit_newest_first_and_a_yielded_one_does_not_count() {
+        let db = db();
+        let store: &dyn RoundStore = &db.store;
+        let first = round(1, RoundOutcome::Nothing);
+        store.record(&first, 2).unwrap();
+        store.record(&round(2, RoundOutcome::Suggested), 2).unwrap();
+        let yielded = round(3, RoundOutcome::Yielded);
+        store.record(&yielded, 2).unwrap();
+
+        let latest = store.latest(10).unwrap();
+        assert_eq!(latest.len(), 2);
+        assert_eq!(latest[0], yielded);
+        assert_eq!(store.last_counted().unwrap().unwrap().outcome, RoundOutcome::Suggested);
+        assert!(!latest.contains(&first));
+    }
+
+    #[test]
+    fn a_watermark_survives_a_reopen_and_moves() {
+        let db = db();
+        assert_eq!(RoundStore::watermark(&db.store, "vault").unwrap(), None);
+        db.store.set_watermark("vault", at(1)).unwrap();
+        db.store.set_watermark("vault", at(5)).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(reopened.watermark("vault").unwrap(), Some(at(5)));
+        assert_eq!(reopened.watermark("tasks").unwrap(), None);
+    }
+
+    #[test]
+    fn a_suggestion_round_trips_with_its_refs_and_an_answer_replaces_its_status() {
+        let db = db();
+        let store: &dyn SuggestionStore = &db.store;
+        let saved = suggestion(1, "Call the notary");
+        store.save(&saved).unwrap();
+        store.save(&suggestion(2, "Newer")).unwrap();
+        assert_eq!(store.find(saved.id).unwrap(), Some(saved.clone()));
+        assert_eq!(store.find(SuggestionId::mint()).unwrap(), None);
+
+        let snoozed = Suggestion {
+            status: SuggestionStatus::Snoozed,
+            status_at: Some(at(3)),
+            snooze_until: Some(at(60)),
+            feedback: Some("Later".into()),
+            ..saved.clone()
+        };
+        store.save(&snoozed).unwrap();
+        let dismissed = Suggestion { status: SuggestionStatus::Dismissed, ..store.all().unwrap()[0].clone() };
+        store.save(&dismissed).unwrap();
+
+        assert_eq!(store.find(saved.id).unwrap(), Some(snoozed.clone()));
+        assert_eq!(
+            store.all().unwrap().iter().map(|s| s.title.as_str()).collect::<Vec<_>>(),
+            ["Newer", "Call the notary"]
+        );
+        assert_eq!(store.unanswered().unwrap(), [snoozed]);
+    }
+
+    #[test]
+    fn the_last_user_message_is_the_newest_message_from_the_user_in_any_session() {
+        let db = db();
+        assert_eq!(db.store.last_user_message_at().unwrap(), None);
+        for minute in [5, 2] {
+            let session = Session::new(SessionId::mint(), at(0), None);
+            let id = db.store.open(&session).unwrap();
+            let message = UserMessage::new(MessageId::mint(), at(minute), "hi");
+            SessionRepository::append(&db.store, &id, &[Message::User(message)]).unwrap();
+        }
+
+        assert_eq!(db.store.last_user_message_at().unwrap(), Some(at(5)));
+    }
+}
+
 mod migrations {
     use super::*;
 
@@ -1103,7 +1222,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 15);
+        assert_eq!(versions, 16);
     }
 
     #[test]

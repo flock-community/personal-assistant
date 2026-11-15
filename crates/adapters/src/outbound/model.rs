@@ -21,6 +21,7 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::model::Message;
 use pa_domain::notebook::PagePrompt;
+use pa_domain::round::{RoundPrompt, RoundReply};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WARNING};
 use reqwest::{Response, StatusCode};
 
@@ -454,6 +455,13 @@ impl ModelGateway for ModelServerGateway {
             vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.mail)];
         let body = self.request(messages, false).with_verdict_format();
         wire::parse_verdict(&self.complete(&body, "mail verdict").await?)
+    }
+
+    async fn suggest(&self, prompt: &RoundPrompt) -> Result<RoundReply, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];
+        let body = self.request(messages, false).with_round_format();
+        wire::parse_round(&self.complete(&body, "round").await?)
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {

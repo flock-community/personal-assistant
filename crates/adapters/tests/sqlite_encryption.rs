@@ -203,3 +203,28 @@ fn a_key_round_trips_as_hex_and_never_prints() {
     assert!(!format!("{key:?}").contains(&key.to_hex()));
     assert!(DatabaseKey::from_hex("zz").is_err());
 }
+
+#[test]
+fn a_suggestion_in_an_encrypted_database_leaves_no_plain_text() {
+    use pa_application::port::outbound::SuggestionStore;
+    use pa_domain::model::RoundId;
+    use pa_domain::round::{KeptSuggestion, RefKind, SuggestionKind, SuggestionRef};
+
+    let place = Place::new();
+    let saved = KeptSuggestion {
+        kind: SuggestionKind::NextStep,
+        title: "Move the spare key from the flowerpot".into(),
+        body: "Somewhere safer.".into(),
+        rationale: "The note says it is under the flowerpot.".into(),
+        refs: vec![SuggestionRef { kind: RefKind::Note, path: "Home/Flowerpot.md".into(), text: None }],
+    }
+    .into_suggestion(RoundId::mint(), "2026-01-01T00:00:00Z".parse().unwrap());
+    {
+        let store = SqliteStore::open_encrypted(&place.database_in_dir(), &place.keys()).unwrap();
+        SuggestionStore::save(&store, &saved).unwrap();
+    }
+
+    assert!(!contains(&place.bytes(), b"lowerpot"));
+    let store = SqliteStore::open_encrypted(&place.database(), &place.keys()).unwrap();
+    assert_eq!(SuggestionStore::find(&store, saved.id).unwrap(), Some(saved));
+}

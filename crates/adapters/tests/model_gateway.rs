@@ -10,6 +10,7 @@ use pa_domain::context::Context;
 use pa_domain::extraction::ExtractionPrompt;
 use pa_domain::mail::MailPrompt;
 use pa_domain::model::{AssistantMessage, Message, MessageId, UserMessage};
+use pa_domain::round::RoundPrompt;
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -334,6 +335,55 @@ async fn a_verdict_that_is_off_schema_partial_or_not_json_is_a_failure_and_never
 
         let Err(ModelError::Failed(reason)) = result else { panic!("not a failure: {answer}") };
         assert_eq!(reason, "the model's verdict does not parse");
+    }
+}
+
+fn round_prompt() -> RoundPrompt {
+    RoundPrompt {
+        instruction: "Suggest the next step.".into(),
+        input: "V1 · Projects/House.md".into(),
+        handles: vec![],
+        max_suggestions: 2,
+    }
+}
+
+#[tokio::test]
+async fn a_round_is_asked_under_the_round_schema_with_no_tools_and_thinking_off() {
+    let (mock, gateway) = llama().await;
+    let answer = r#"{"suggestions":[{"refs":["V1"],"rationale":"Due Friday.","kind":"next_step","title":"Call","body":"Ask."}]}"#;
+    Mock::given(path("/v1/chat/completions")).respond_with(whole(answer)).mount(&mock).await;
+
+    let reply = gateway.suggest(&round_prompt()).await.unwrap();
+
+    assert_eq!(reply.suggestions.len(), 1);
+    assert_eq!(
+        (reply.suggestions[0].refs.as_slice(), reply.suggestions[0].kind.as_str()),
+        (["V1".to_string()].as_slice(), "next_step")
+    );
+    let request = body(&mock.received_requests().await.unwrap()[0]);
+    let prompt = round_prompt();
+    assert_eq!(roles(&request), [("system".into(), prompt.instruction), ("user".into(), prompt.input)]);
+    assert_eq!(request["response_format"]["json_schema"]["name"], "round");
+    assert_eq!(request["response_format"]["json_schema"]["strict"], true);
+    assert_eq!(request["chat_template_kwargs"]["enable_thinking"], false);
+    assert!(request.get("tools").is_none());
+}
+
+#[tokio::test]
+async fn a_round_reply_that_is_off_schema_or_not_json_is_a_failure() {
+    for answer in [
+        "not json",
+        r#"{"suggestions":[{"refs":["V1"],"kind":"next_step","title":"Call","body":"Ask."}]}"#,
+        r#"{"suggestions":[],"extra":1}"#,
+        r#"{"suggestions":[]} and more"#,
+    ] {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions")).respond_with(whole(answer)).mount(&mock).await;
+
+        let Err(ModelError::Failed(reason)) = gateway.suggest(&round_prompt()).await else {
+            panic!("not a failure: {answer}")
+        };
+        assert_eq!(reason, "the model's round reply does not parse");
     }
 }
 

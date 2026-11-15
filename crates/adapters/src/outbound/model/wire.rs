@@ -4,6 +4,7 @@ use pa_application::port::outbound::ModelError;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::mail::VerdictReply;
+use pa_domain::round::{ProposedSuggestion, RoundReply, SuggestionKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -129,6 +130,10 @@ impl<'a> ChatCompletionRequest<'a> {
     pub fn with_verdict_format(self) -> Self {
         Self { response_format: Some(verdict_format()), ..self }
     }
+
+    pub fn with_round_format(self) -> Self {
+        Self { response_format: Some(round_format()), ..self }
+    }
 }
 
 fn object(properties: &[(&str, Value)]) -> Value {
@@ -158,6 +163,29 @@ pub(super) fn verdict_format() -> Value {
                 ("spamOrPhishing", json!({ "type": "boolean" })),
                 ("assistantInstructions", json!({ "type": "boolean" })),
             ]),
+        },
+    })
+}
+
+/// The references and the reason come before the Suggestion they support: field order is generation order.
+pub(super) fn round_format() -> Value {
+    let string = json!({ "type": "string" });
+    let kinds: Vec<&str> = SuggestionKind::ALL.iter().map(|k| k.name()).collect();
+    json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "round",
+            "strict": true,
+            "schema": object(&[(
+                "suggestions",
+                array(object(&[
+                    ("refs", array(string.clone())),
+                    ("rationale", string.clone()),
+                    ("kind", json!({ "type": "string", "enum": kinds })),
+                    ("title", string.clone()),
+                    ("body", string),
+                ])),
+            )]),
         },
     })
 }
@@ -483,6 +511,42 @@ pub(super) fn parse_verdict(content: &str) -> Result<VerdictReply, ModelError> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoundDto {
+    suggestions: Vec<ProposedDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProposedDto {
+    refs: Vec<String>,
+    rationale: String,
+    kind: String,
+    title: String,
+    body: String,
+}
+
+/// Every field is required and nothing may follow the object. The error text is fixed: the content is model output
+/// about the user's notes.
+pub(super) fn parse_round(content: &str) -> Result<RoundReply, ModelError> {
+    let dto: RoundDto = serde_json::from_str(content)
+        .map_err(|_| ModelError::Failed("the model's round reply does not parse".into()))?;
+    Ok(RoundReply {
+        suggestions: dto
+            .suggestions
+            .into_iter()
+            .map(|s| ProposedSuggestion {
+                refs: s.refs,
+                rationale: s.rationale,
+                kind: s.kind,
+                title: s.title,
+                body: s.body,
+            })
+            .collect(),
+    })
+}
+
 pub(super) fn parse_extraction(content: &str) -> Result<ExtractionReply, ModelError> {
     let dto: ExtractionDto = serde_json::from_str(content).map_err(|_| ModelError::UnparseableExtraction)?;
     Ok(ExtractionReply {
@@ -538,6 +602,14 @@ mod tests {
         let format = extraction_format();
         let order = required(&format["json_schema"]["schema"]["properties"]["statements"]["items"]);
         assert!(position(&order, "language") < position(&order, "text"));
+    }
+
+    #[test]
+    fn the_refs_and_the_reason_precede_the_suggestion_in_the_round_schema() {
+        let format = round_format();
+        let item = &format["json_schema"]["schema"]["properties"]["suggestions"]["items"];
+        assert_eq!(required(item), ["refs", "rationale", "kind", "title", "body"]);
+        assert_eq!(item["properties"]["kind"]["enum"].as_array().unwrap().len(), SuggestionKind::ALL.len());
     }
 
     #[test]

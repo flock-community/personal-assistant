@@ -50,6 +50,29 @@ pub struct MailAssistSettings {
     pub prefetch_max_mails: u32,
 }
 
+/// The sources a Round reads (ADR 0040).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundSources {
+    pub vault: bool,
+    pub tasks: bool,
+}
+
+/// When a Round runs and how much it may leave (ADR 0040). Rounds are off until the user switches them on. The quiet
+/// hours run from `quiet_start` up to `quiet_end`, in the place's zone, and may cross midnight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundSettings {
+    pub enabled: bool,
+    pub interval_minutes: u32,
+    pub idle_minutes: u32,
+    pub quiet_start: u32,
+    pub quiet_end: u32,
+    pub lookback_hours: u32,
+    pub max_suggestions: u32,
+    pub max_open: u32,
+    pub max_round_seconds: u32,
+    pub sources: RoundSources,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub budget: Budget,
@@ -60,6 +83,7 @@ pub struct Settings {
     /// How many days ahead the calendar block reads (ADR 0023).
     pub calendar_days: u32,
     pub mail_assist: MailAssistSettings,
+    pub rounds: RoundSettings,
     /// The assistant's name until the user gives another (ADR 0035).
     pub assistant_name: String,
     /// The Vault the configuration names (ADR 0037); one the user saves in the client takes its place.
@@ -101,6 +125,18 @@ impl Default for Settings {
                 prefetch: false,
                 prefetch_every_hours: 1,
                 prefetch_max_mails: 25,
+            },
+            rounds: RoundSettings {
+                enabled: false,
+                interval_minutes: 60,
+                idle_minutes: 5,
+                quiet_start: 22,
+                quiet_end: 8,
+                lookback_hours: 24,
+                max_suggestions: 2,
+                max_open: 7,
+                max_round_seconds: 120,
+                sources: RoundSources { vault: true, tasks: true },
             },
             assistant_name: pa_domain::context::DEFAULT_ASSISTANT_NAME.into(),
             vault: None,
