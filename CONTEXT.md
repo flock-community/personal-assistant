@@ -275,7 +275,7 @@ _Avoid_: Debug mode, verbose logging
 ### Projects and tasks
 
 **Project**:
-A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates, orders, edits and deletes Projects in the client; deleting one leaves its Tasks in none, at their Rank. The model has no access to them. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
+A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates, orders, edits and deletes Projects in the client; deleting one leaves its Tasks in none, at their Rank. The assistant lists them, and creates, edits, completes and deletes Projects and Tasks named by title when the user asks, never while its turn holds Connector content. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
 _Avoid_: Epic, board, topic
 
 **Task**:
