@@ -253,3 +253,13 @@ _Avoid_: Preference, option, config
 **Diagnostic Session**:
 A time-boxed, user-initiated, visible window in which content-bearing traces may be recorded. The traces are Personal Data and are subject to Erase.
 _Avoid_: Debug mode, verbose logging
+
+### Projects and tasks
+
+**Project**:
+A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates and orders Projects in the client; the model has no access to them. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
+_Avoid_: Epic, board, topic
+
+**Task**:
+One piece of work in exactly one Project, with a title and a description, ranked by the user among the Tasks of that Project. It has no status, assignee or due date.
+_Avoid_: Todo, ticket, issue

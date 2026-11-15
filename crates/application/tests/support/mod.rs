@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView, Sessions};
 use pa_application::service::{
     ApprovalService, AssistantService, ConsolidationService, EraseService, ModelService, NotebookService,
-    RelationService, ReplyService, Services, SessionService, VaultService,
+    RelationService, ReplyService, Services, SessionService, TaskService, VaultService,
 };
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
@@ -29,6 +29,7 @@ pub struct App {
     pub consolidation: ConsolidationService,
     pub erase: Arc<EraseService>,
     pub relations: Arc<RelationService>,
+    pub tasks: Arc<TaskService>,
     pub approvals: Arc<ApprovalService>,
     pub assistant: Arc<AssistantService>,
     pub notebook: Arc<NotebookService>,
@@ -62,6 +63,7 @@ impl App {
             consolidation: services.consolidation,
             erase: services.erase,
             relations: services.relations,
+            tasks: services.tasks,
             approvals: services.approvals,
             assistant: services.assistant,
             notebook: services.notebook,

@@ -17,9 +17,10 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, MailVerdict, VerdictReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
-    MessageId, Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
+    MessageId, ProjectId, Relation, RelationId, Session, SessionId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
+use pa_domain::tasks::{Project, Task};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
 use super::inbound::{MailAssistUnavailable, MailMessage};
@@ -264,6 +265,29 @@ pub enum RelationRename {
     Unknown,
     /// Another Relation has the name, ignoring case.
     Taken(Relation),
+}
+
+/// The user's Projects and their Tasks, each in the order of priority the user gives it. A move rewrites the
+/// positions of the whole list in one transaction, so they stay 0, 1, 2 and so on.
+pub trait TaskStore: Send + Sync {
+    /// Every Project, first priority first.
+    fn projects(&self) -> Result<Vec<Project>, StoreError>;
+
+    /// Stores the Project last in the order.
+    fn add_project(&self, project: &Project) -> Result<(), StoreError>;
+
+    /// Moves the Project to `position`, 0 first; past the end moves it last. False for an unknown Project.
+    fn move_project(&self, id: ProjectId, position: usize) -> Result<bool, StoreError>;
+
+    /// The Tasks of the Project, first priority first. None for an unknown Project.
+    fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError>;
+
+    /// Stores the Task last in its Project. False, storing nothing, for an unknown Project.
+    fn add_task(&self, task: &Task) -> Result<bool, StoreError>;
+
+    /// Moves the Task to `position` among the Tasks of its Project, as `move_project` does. Its Project, or None for
+    /// an unknown Task.
+    fn move_task(&self, id: TaskId, position: usize) -> Result<Option<ProjectId>, StoreError>;
 }
 
 pub trait ThreadSummaryStore: Send + Sync {

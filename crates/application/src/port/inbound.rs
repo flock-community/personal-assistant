@@ -10,9 +10,10 @@ use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
-    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, Relation, RelationId, Session,
-    SessionId, UserMessage,
+    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation, RelationId,
+    Session, SessionId, TaskId, UserMessage,
 };
+use pa_domain::tasks::{Project, Task};
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError};
@@ -212,6 +213,40 @@ pub trait Relations: Send + Sync {
     /// Correct applied to a Relation's name: a misheard name is rewritten in place, and no copy of it is kept. The
     /// Facts and links stay; their Statements are Corrected one by one.
     async fn rename(&self, id: RelationId, name: &str) -> Result<Rename, StoreError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskCreation {
+    Created(Task),
+    UnknownProject,
+    Blank,
+}
+
+/// The user's Projects and the Tasks in them, each in the order of priority the user gives it.
+#[async_trait]
+pub trait Tasks: Send + Sync {
+    /// Every Project, first priority first.
+    async fn projects(&self) -> Result<Vec<Project>, StoreError>;
+
+    /// A new Project, last in the order. None, storing nothing, when the title is blank.
+    async fn create_project(&self, title: &str, description: &str) -> Result<Option<Project>, StoreError>;
+
+    /// Every Project in the order after the move. None for an unknown Project.
+    async fn move_project(&self, id: ProjectId, position: usize) -> Result<Option<Vec<Project>>, StoreError>;
+
+    /// The Tasks of the Project, first priority first. None for an unknown Project.
+    async fn tasks(&self, project: ProjectId) -> Result<Option<Vec<Task>>, StoreError>;
+
+    /// A new Task, last in its Project.
+    async fn create_task(
+        &self,
+        project: ProjectId,
+        title: &str,
+        description: &str,
+    ) -> Result<TaskCreation, StoreError>;
+
+    /// The Tasks of the moved Task's Project, in the order after the move. None for an unknown Task.
+    async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, StoreError>;
 }
 
 #[async_trait]

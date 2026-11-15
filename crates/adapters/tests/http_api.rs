@@ -492,6 +492,72 @@ mod relations {
     }
 }
 
+mod tasks {
+    use super::*;
+
+    async fn post(api: &Api, path: &str, title: &str, id: &str) -> String {
+        let (status, created) =
+            api.call("POST", path, Some(json!({ "title": title, "description": "" }))).await;
+        assert_eq!(status, 200, "{created}");
+        created[id].as_str().unwrap().into()
+    }
+
+    fn titles(listed: &Value) -> Vec<&str> {
+        listed.as_array().unwrap().iter().map(|item| item["title"].as_str().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn projects_and_their_tasks_are_listed_in_the_order_the_user_moves_them_to() {
+        let api = api();
+        let work = post(&api, "/projects", "Work", "projectId").await;
+        let home = post(&api, "/projects", "Home", "projectId").await;
+        let report = post(&api, &format!("/projects/{work}/tasks"), "Report", "taskId").await;
+        post(&api, &format!("/projects/{work}/tasks"), "Review", "taskId").await;
+
+        let (status, moved) =
+            api.call("PUT", &format!("/projects/{home}/position"), Some(json!({ "position": 0 }))).await;
+        assert_eq!((status, titles(&moved)), (200, vec!["Home", "Work"]));
+        let (status, moved) =
+            api.call("PUT", &format!("/tasks/{report}/position"), Some(json!({ "position": 1 }))).await;
+        assert_eq!((status, titles(&moved)), (200, vec!["Review", "Report"]));
+        let (_, listed) = api.call("GET", &format!("/projects/{work}/tasks"), None).await;
+        assert_eq!(
+            listed[1],
+            json!({ "taskId": report, "projectId": work, "title": "Report", "description": "" })
+        );
+        let (_, listed) = api.call("GET", "/projects", None).await;
+        assert_eq!(titles(&listed), ["Home", "Work"]);
+    }
+
+    #[tokio::test]
+    async fn a_blank_title_is_refused_and_an_unknown_project_or_task_is_not_found() {
+        let api = api();
+        let (status, problem) = api.call("POST", "/projects", Some(json!({ "title": " " }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        let unknown = MessageId::mint().to_string();
+        for (method, path, body, code) in [
+            ("GET", format!("/projects/{unknown}/tasks"), None, "project-not-found"),
+            (
+                "POST",
+                format!("/projects/{unknown}/tasks"),
+                Some(json!({ "title": "x" })),
+                "project-not-found",
+            ),
+            (
+                "PUT",
+                format!("/projects/{unknown}/position"),
+                Some(json!({ "position": 0 })),
+                "project-not-found",
+            ),
+            ("PUT", format!("/tasks/{unknown}/position"), Some(json!({ "position": 0 })), "task-not-found"),
+            ("GET", "/projects/nope/tasks".to_string(), None, "project-not-found"),
+        ] {
+            let (status, problem) = api.call(method, &path, body).await;
+            assert_eq!((status, problem["code"].as_str()), (404, Some(code)), "{method} {path}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_assistant_goes_by_the_configured_name_until_renamed_and_a_blank_name_is_refused() {
     let api = api();

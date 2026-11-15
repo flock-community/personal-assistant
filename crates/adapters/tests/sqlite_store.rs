@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, ThreadStore,
-    ThreadSummaryStore, Transactions, in_transaction,
+    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, TaskStore,
+    ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
@@ -409,6 +409,82 @@ mod facts {
         db.store.set_embedding(missing.id, &[0.5, 0.5, 0.0]).unwrap();
         assert_eq!(db.store.find_by_id(missing.id).unwrap().unwrap().embedding, Some(vec![0.5, 0.5, 0.0]));
         assert!(db.store.find_current_without_embedding(10).unwrap().is_empty());
+    }
+}
+
+mod tasks {
+    use pa_domain::model::{ProjectId, TaskId};
+    use pa_domain::tasks::{Project, Task};
+
+    use super::*;
+
+    fn project(db: &Db, title: &str) -> Project {
+        let project = Project { id: ProjectId::mint(), title: title.into(), description: String::new() };
+        db.store.add_project(&project).unwrap();
+        project
+    }
+
+    fn task(db: &Db, project: &Project, title: &str) -> Task {
+        let task =
+            Task { id: TaskId::mint(), project: project.id, title: title.into(), description: "why".into() };
+        assert!(db.store.add_task(&task).unwrap());
+        task
+    }
+
+    fn titles<T>(items: &[T], title: impl Fn(&T) -> &str) -> Vec<String> {
+        items.iter().map(|item| title(item).to_string()).collect()
+    }
+
+    fn positions(db: &Db, table: &str) -> Vec<i64> {
+        let raw = db.raw();
+        let mut statement = raw.prepare(&format!("SELECT position FROM {table} ORDER BY position")).unwrap();
+        statement.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn projects_keep_the_order_they_are_moved_to_with_no_gap_in_the_positions() {
+        let db = db();
+        let (a, _, c) = (project(&db, "A"), project(&db, "B"), project(&db, "C"));
+
+        assert!(db.store.move_project(c.id, 0).unwrap());
+        assert!(db.store.move_project(a.id, 99).unwrap());
+        assert!(!db.store.move_project(ProjectId::mint(), 0).unwrap());
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "B", "A"]);
+        assert_eq!(positions(&db, "projects"), [0, 1, 2]);
+        project(&db, "D");
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "B", "A", "D"]);
+    }
+
+    #[test]
+    fn a_task_moves_among_the_tasks_of_its_own_project_only() {
+        let db = db();
+        let (work, home) = (project(&db, "Work"), project(&db, "Home"));
+        let (one, _) = (task(&db, &work, "one"), task(&db, &work, "two"));
+        let three = task(&db, &work, "three");
+        task(&db, &home, "dishes");
+
+        assert_eq!(db.store.move_task(three.id, 0).unwrap(), Some(work.id));
+        assert_eq!(db.store.move_task(one.id, 1).unwrap(), Some(work.id));
+        assert_eq!(db.store.move_task(TaskId::mint(), 0).unwrap(), None);
+        let tasks = db.store.tasks(work.id).unwrap().unwrap();
+        assert_eq!(titles(&tasks, |t| &t.title), ["three", "one", "two"]);
+        assert_eq!(tasks[0].description, "why");
+        assert_eq!(titles(&db.store.tasks(home.id).unwrap().unwrap(), |t| &t.title), ["dishes"]);
+        assert_eq!(positions(&db, "tasks"), [0, 0, 1, 2]);
+    }
+
+    #[test]
+    fn a_task_of_an_unknown_project_is_not_stored() {
+        let db = db();
+        let orphan = Task {
+            id: TaskId::mint(),
+            project: ProjectId::mint(),
+            title: "x".into(),
+            description: String::new(),
+        };
+
+        assert!(!db.store.add_task(&orphan).unwrap());
+        assert_eq!(db.store.tasks(orphan.project).unwrap(), None);
     }
 }
 
@@ -996,7 +1072,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 14);
+        assert_eq!(versions, 15);
     }
 
     #[test]

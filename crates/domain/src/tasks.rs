@@ -1,0 +1,28 @@
+//! Projects and the Tasks in them, each kept in the order of priority the user gives it.
+
+use crate::model::{ProjectId, TaskId};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Project {
+    pub id: ProjectId,
+    pub title: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Task {
+    pub id: TaskId,
+    pub project: ProjectId,
+    pub title: String,
+    pub description: String,
+}
+
+/// `order` with `id` moved to `position`, 0 first; a position past the end moves it last. None when `id` is not in
+/// `order`.
+pub fn moved<T: Copy + PartialEq>(order: &[T], id: T, position: usize) -> Option<Vec<T>> {
+    let from = order.iter().position(|each| *each == id)?;
+    let mut moved = order.to_vec();
+    moved.remove(from);
+    moved.insert(position.min(moved.len()), id);
+    Some(moved)
+}

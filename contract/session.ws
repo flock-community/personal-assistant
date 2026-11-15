@@ -772,3 +772,67 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
   404 -> Problem
   409 -> Problem
 }
+
+/* Projects and their Tasks, each in the order of priority the user gives it, first priority first. */
+type Project {
+  projectId: String,
+  title: String,
+  description: String
+}
+
+type Task {
+  taskId: String,
+  projectId: String,
+  title: String,
+  description: String
+}
+
+/* title must not be blank; both are trimmed. */
+type ProjectDraft {
+  title: String,
+  description: String
+}
+
+type TaskDraft {
+  title: String,
+  description: String
+}
+
+/* The place to move to in the order, 0 first. A position past the end moves it last. */
+type Position {
+  position: Integer
+}
+
+endpoint ListProjects GET /projects -> {
+  200 -> Project[]
+}
+
+/* A new Project, last in the order. 400 with code invalid-fields: the title is blank. */
+endpoint CreateProject POST ProjectDraft /projects -> {
+  200 -> Project
+  400 -> Problem
+}
+
+/* Answers every Project in the order after the move. */
+endpoint MoveProject PUT Position /projects/{id: String}/position -> {
+  200 -> Project[]
+  404 -> Problem
+}
+
+endpoint ListTasks GET /projects/{id: String}/tasks -> {
+  200 -> Task[]
+  404 -> Problem
+}
+
+/* A new Task, last in its Project. 400 with code invalid-fields: the title is blank. */
+endpoint CreateTask POST TaskDraft /projects/{id: String}/tasks -> {
+  200 -> Task
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Moves the Task among the Tasks of its Project. Answers them in the order after the move. */
+endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
+  200 -> Task[]
+  404 -> Problem
+}

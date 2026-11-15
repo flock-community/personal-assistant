@@ -16,6 +16,7 @@ mod pages;
 mod relations;
 mod sessions;
 mod summaries;
+mod tasks;
 mod threads;
 mod vault;
 
