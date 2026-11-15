@@ -156,6 +156,7 @@ impl Services {
             settings.get().assistant_name.clone(),
         ));
         let consolidation = ConsolidationService::new(ports.clone());
+        let tasks = Arc::new(TaskService::new(ports.clone()));
         let replies = Arc::new(ReplyService::new(
             ports.clone(),
             settings.clone(),
@@ -164,6 +165,7 @@ impl Services {
             outbound,
             memory.clone(),
             assistant.clone(),
+            tasks.clone(),
             vault.clone(),
         ));
         let mail_assist = Arc::new(MailAssistService::new(
@@ -206,7 +208,7 @@ impl Services {
                 settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
-            tasks: Arc::new(TaskService::new(ports.clone())),
+            tasks,
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
