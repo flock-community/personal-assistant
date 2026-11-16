@@ -125,12 +125,13 @@ run and every turn whose Approval was answered is queued before the server takes
 
 | Path | What |
 | --- | --- |
-| `POST /messages`, `POST /sessions`, `GET /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit` | The Session API of `contract/session.ws`; a user Message carries `braindump`. |
+| `POST /messages`, `POST /sessions`, `GET /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit` | The Session API of `contract/session.ws`; a user Message carries its `mode` (ADR 0042). |
+| `GET /modes`, `PUT /modes` | The Modes (ADR 0043): every Mode in menu order and the Modes a new Session and a Voice note start in, stored in `modes` and `mode_defaults`; a save is all or none, and a refusal is 400 `invalid-fields` naming the field. |
 | `GET /models`, `PUT /models/current` | The model switcher (ADR 0024). |
 | `GET /harness`, `PUT /harness`, `DELETE /harness` | The Harness Settings (ADR 0036): the user's values over `config.toml`, stored in `harness_overrides`, with the fixed configuration and whether each secret is set (never a value). |
 | `POST /approvals/{id}/answer`, `GET /approvals/pending`, `GET /approvals/standing`, `DELETE /approvals/standing/{id}`, `GET /disclosures`, `DELETE /disclosures/{id}` | Approvals and Disclosures (ADR 0020). |
 | `POST /facts/find`, `POST /facts/erase` | Erase (ADR 0013): the find step, which destroys nothing, and the erase of the Facts the user confirmed in the client. |
-| `POST /personal-data/erase` | Erase Everything (ADR 0041): with `{"confirmation":"ERASE"}`, destroys all Personal Data and every page the assistant owns in the Notebook folder, after the work under way; the ALWAYS Approvals, the Harness Settings, the Vault and the assistant's name stay. |
+| `POST /personal-data/erase` | Erase Everything (ADR 0041): with `{"confirmation":"ERASE"}`, destroys all Personal Data and every page the assistant owns in the Notebook folder, after the work under way; the ALWAYS Approvals, the Harness Settings, the Modes, the Vault and the assistant's name stay. |
 | `GET /relations`, `GET /relations/{id}/facts`, `POST /relations/{id}/erase`, `PUT /relations/{id}/name` | Relations (ADR 0033): the list with Fact counts and current links, what Erase of a Relation destroys, the erase of exactly those Facts and the Relation, and the rename of a misheard name. A link is undone with `POST /facts/erase`. |
 | `GET /vault`, `PUT /vault`, `DELETE /vault` | The user's Vault (ADR 0037): the folder in use, where it comes from and whether it exists; saving a choice (a blank path turns it off); forgetting it, so the configured one is used again. |
 | `GET /sessions/{id}/stream` | The ReplyStream channel over a WebSocket: SNAPSHOT for a client that connects mid-reply, then DELTA, DONE, FAILED or APPROVAL_NEEDED (with the request in `approval`). Pages of other origins are refused unless a pattern of `server.trusted_origins` matches them. |

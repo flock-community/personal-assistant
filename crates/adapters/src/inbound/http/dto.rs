@@ -43,7 +43,7 @@ struct UserMessageDto {
     message_id: String,
     authored_at: String,
     text: String,
-    /// Absent means Sparring (ADR 0042).
+    /// Absent, or a Mode the catalog does not know, means the default for a new Session; never refused (ADR 0042).
     mode: Option<String>,
 }
 

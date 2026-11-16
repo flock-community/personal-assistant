@@ -10,7 +10,6 @@ export type MessageId = string;
 export type SessionId = string;
 export type ClientGroupRef = string;
 
-/** How the assistant answers a Message from the user (ADR 0042). Absent on the wire means SPARRING. */
 /** A Mode's id (ADR 0043): a built-in code such as "PLAN", or the id the client minted for a Mode the user added. */
 export type Mode = string;
 
@@ -54,7 +53,7 @@ export interface Capture {
   /** When the user produced it on the device, not when it was sent. */
   authoredAt: string;
   text: string;
-  /** The Mode the user sent this utterance in; absent means Sparring. */
+  /** The Mode the user sent this utterance in; absent means the default for a new Session (ADR 0042). */
   mode?: Mode;
   /**
    * A capture buffered before Modes existed (ADR 0042) carries this instead of mode. Read only, when the drain sends
