@@ -126,7 +126,7 @@ export function DesktopUpdate() {
         <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-none">
           <path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 13.5h11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
         </svg>
-        <span className="sr-only sm:not-sr-only">Update</span>
+        <span className="sr-only sm:not-sr-only">{running === "updating" ? "Updating…" : "Update"}</span>
       </button>
       <span id="desktop-update-outcome" role="status" className="sr-only">
         {outcome ? outcomeText[outcome] : ""}
