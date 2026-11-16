@@ -6,13 +6,33 @@ A private, at-hand personal assistant: voice and text capture, a sparring conver
 
 ### Sparring and sessions
 
+**Mode**:
+How the assistant answers a Message from the user: the Stance the System Framing holds while a Session is in it. The assistant comes with Sparring, Braindump, Answer, Plan, Decide and Reflect; on the settings page the user changes any Mode's name, symbol, command and prompt, adds Modes of their own, and retires the ones they do not use. A Mode is never deleted, because Messages name it. Every Message from the user carries the Mode it was sent in. A Session's Mode is the Mode of its last Message from the user, unless that Mode is retired; a new Session starts in the Mode the user chose for it, Sparring at first, and the Session of a Voice note in the Mode chosen for Voice notes, Braindump at first. The user switches it in the client, and the switch holds for the Session until the user switches again. The Mode changes only the reply: every Message enters Recall through Extraction the same way.
+_Avoid_: Style, persona, tone
+
 **Sparring**:
-The assistant's primary mode: questioning, pushing back, and holding a thread while the user thinks something through. Its value is the user reaching a better conclusion, not the assistant supplying one.
+The assistant's primary Mode: questioning, pushing back, and holding a thread while the user thinks something through. Its value is the user reaching a better conclusion, not the assistant supplying one.
 _Avoid_: Chat, brainstorming, consultation
 
 **Braindump**:
-The mode in which the assistant records the user's loose thoughts instead of Sparring about them: it lists back what it understood, structured, and adds nothing. The assistant infers it from a Message, or the user switches it on for a Message in the client. The thoughts enter Recall as Facts through Extraction, like any other Message.
+The Mode in which the assistant records the user's loose thoughts instead of Sparring about them: it lists back what it understood, structured, and adds nothing. The user switches it on in the client, and the Sparring Stance tells the assistant to list loose thoughts back the same way when the user sends them in Sparring.
 _Avoid_: Brain dump, note mode, dictation
+
+**Answer**:
+The Mode in which the assistant answers the question directly and briefly, without pushing back or asking a question back unless the question cannot be answered without one.
+_Avoid_: Q&A, search mode, Lookup (a Lookup is a Connector call, not a Mode)
+
+**Plan**:
+The Mode in which the assistant turns a goal the user names into ordered, concrete steps with a first next action. It asks only what the plan cannot be made without.
+_Avoid_: Roadmap, to-do mode
+
+**Decide**:
+The Mode in which the assistant sets out the options the user is weighing and what each costs, then asks the user to commit to one. It does not choose for the user.
+_Avoid_: Recommendation, advice
+
+**Reflect**:
+The Mode in which the assistant mostly listens: it mirrors back what it heard and asks gentle, open questions, without challenging or solving.
+_Avoid_: Therapy, venting mode, journaling
 
 **Session**:
 One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Only the user closes one; after a period without a Message from the user, the assistant processes it as if closed, and again after any later activity. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
@@ -228,7 +248,7 @@ Destroying a memory and everything derived from it, so that the user is right to
 _Avoid_: Delete, remove, forget
 
 **Erase Everything**:
-Erase applied to all Personal Data at once: every Session and Message, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Vault and the assistant's name. The user confirms it by typing a word, in a control the model cannot reach.
+Erase applied to all Personal Data at once: every Session and Message, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault and the assistant's name. The user confirms it by typing a word, in a control the model cannot reach.
 _Avoid_: Reset, factory reset, wipe, delete account
 
 **Suppress**:
@@ -253,7 +273,7 @@ A Notebook page scoped to one topic or project: a selective read shaped by the u
 _Avoid_: Summary, report, export
 
 **Voice note**:
-A recording of the user speaking a Braindump, made by the Android app from the phone's side button. It exists only until the backend has transcribed it: the transcript is stored as a Message in Braindump mode, in a Session of its own, and the audio is destroyed on the phone and never stored on the laptop. A voice note is a capture whose utterance is still audio.
+A recording of the user speaking a Braindump, made by the Android app from the phone's side button. It exists only until the backend has transcribed it: the transcript is stored as a Message in the Mode the user chose for Voice notes, Braindump at first, in a Session of its own that stays in that Mode until the user switches it, and the audio is destroyed on the phone and never stored on the laptop. A voice note is a capture whose utterance is still audio.
 _Avoid_: Voice memo, audio message, recording (for the thing the assistant holds), dictation
 
 **Transcription**:

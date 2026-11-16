@@ -85,7 +85,7 @@ export namespace GetMail {
           "id": serialization.deserialize(it.path[1])
         },
         queries: {
-
+  
         },
         headers: {
   
@@ -98,13 +98,17 @@ export namespace GetMail {
         case 200:
           return {
             status: 200,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
         case 404:
           return {
             status: 404,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
       }

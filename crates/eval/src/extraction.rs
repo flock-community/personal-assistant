@@ -9,7 +9,9 @@ use chrono::{DateTime, Duration, Utc};
 use pa_application::port::outbound::{ModelGateway, RelationStore, SessionStateStore};
 use pa_application::settings::Settings;
 use pa_domain::context::{DEFAULT_ASSISTANT_NAME, SessionState, opening_message};
-use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, ModelPart, Relation, Session, Subject};
+use pa_domain::model::{
+    AssistantMessage, Fact, Message, MessageId, Mode, ModelPart, Relation, Session, Subject,
+};
 use serde::Deserialize;
 
 use crate::harness::{Backend, RecordingModel, batch, matches};
@@ -232,7 +234,7 @@ pub async fn run_case(
     }
     for (turn, texts) in case.turns.iter().enumerate() {
         let at = start + Duration::seconds(600 * turn as i64);
-        backend.send(&id, batch(at, texts, false)).await?;
+        backend.send(&id, batch(at, texts, Mode::Sparring)).await?;
     }
     let session = backend.session(&id)?;
     let stored = backend.facts_of(&[&id])?;

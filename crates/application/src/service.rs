@@ -10,6 +10,7 @@ mod mail;
 mod mail_assist;
 mod memory;
 mod models;
+mod modes;
 mod notebook;
 pub mod outbound;
 mod relations;
@@ -31,6 +32,7 @@ pub use mail::MailService;
 pub use mail_assist::{ChatModelDetector, MailAssistService};
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
+pub use modes::ModeService;
 pub use notebook::NotebookService;
 pub use outbound::OutboundPort;
 pub use relations::RelationService;
@@ -48,9 +50,10 @@ use pa_domain::context::TokenCounter;
 use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
-    DisclosureStore, FactStore, HarnessStore, MailAssistStore, ModelGateway, NotebookFolder, PageSources,
-    PersonalDataStore, RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore,
-    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
+    DisclosureStore, FactStore, HarnessStore, MailAssistStore, ModeStore, ModelGateway, NotebookFolder,
+    PageSources, PersonalDataStore, RelationStore, ReplyStreams, RoundStore, SessionRepository,
+    SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder,
+    VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -72,6 +75,8 @@ pub struct Ports {
     pub rounds: Arc<dyn RoundStore>,
     pub briefs: Arc<dyn BriefStore>,
     pub assistant_name: Arc<dyn AssistantNameStore>,
+    /// The Modes as the user set them up (ADR 0043).
+    pub modes: Arc<dyn ModeStore>,
     pub harness: Arc<dyn HarnessStore>,
     pub pages: Arc<dyn PageSources>,
     /// Erase Everything (ADR 0041).
@@ -108,6 +113,7 @@ pub struct Services {
     pub backfill: EmbeddingBackfill,
     pub approvals: Arc<ApprovalService>,
     pub assistant: Arc<AssistantService>,
+    pub modes: Arc<ModeService>,
     pub notebook: Arc<NotebookService>,
     pub models: Arc<ModelService>,
     /// Every service's model port: the model server's, watched for refusals for memory (ADR 0028).
@@ -168,6 +174,12 @@ impl Services {
             ports.assistant_name.clone(),
             settings.get().assistant_name.clone(),
         ));
+        let modes = Arc::new(ModeService::new(
+            ports.modes.clone(),
+            assistant.clone(),
+            settings.clone(),
+            tokens.clone(),
+        ));
         let consolidation = ConsolidationService::new(ports.clone());
         let tasks = Arc::new(TaskService::new(ports.clone()));
         let replies = Arc::new(ReplyService::new(
@@ -180,6 +192,7 @@ impl Services {
             assistant.clone(),
             tasks.clone(),
             vault.clone(),
+            modes.clone(),
         ));
         let mail_assist = Arc::new(MailAssistService::new(
             mail.clone(),
@@ -219,9 +232,15 @@ impl Services {
             consolidation.clone(),
             notebook.clone(),
             assistant.clone(),
+            modes.clone(),
         ));
         Ok(Self {
-            voice_notes: Arc::new(VoiceNoteService::new(ports.transcriber.clone(), sessions.clone())),
+            voice_notes: Arc::new(VoiceNoteService::new(
+                ports.transcriber.clone(),
+                sessions.clone(),
+                modes.clone(),
+            )),
+            modes,
             sessions,
             erase: Arc::new(EraseService::new(
                 ports.clone(),

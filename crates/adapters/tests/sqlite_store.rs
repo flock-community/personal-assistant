@@ -8,8 +8,8 @@ use pa_application::port::outbound::{
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
-    AssistantMessage, ClientGroupRef, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation,
-    RelationId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    AssistantMessage, ClientGroupRef, Fact, FactId, Message, MessageId, Mode, ModeId, ModelPart, Provenance,
+    Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -759,7 +759,12 @@ mod sessions {
     use super::*;
 
     fn user(text: &str, at: &str) -> UserMessage {
-        UserMessage { id: MessageId::mint(), authored_at: instant(at), text: text.into(), braindump: false }
+        UserMessage {
+            id: MessageId::mint(),
+            authored_at: instant(at),
+            text: text.into(),
+            mode: Mode::Sparring.id(),
+        }
     }
 
     fn session(at: &str) -> Session {
@@ -1295,6 +1300,41 @@ mod rounds {
     }
 }
 
+mod modes {
+    use super::*;
+    use pa_application::port::outbound::ModeStore;
+    use pa_domain::modes::{ModeCatalog, ModeDefinition};
+
+    #[test]
+    fn the_catalog_is_none_until_saved_and_reads_back_in_order_with_its_defaults() {
+        let db = db();
+        assert_eq!(db.store.mode_catalog().unwrap(), None);
+
+        let mut catalog = ModeCatalog::default();
+        catalog.modes.insert(
+            0,
+            ModeDefinition {
+                id: ModeId("a1b2".into()),
+                name: "Coach".into(),
+                symbol: "!".into(),
+                description: String::new(),
+                command: "coach".into(),
+                prompt: "You coach.\nBriefly.".into(),
+                retired: false,
+            },
+        );
+        catalog.modes[3].retired = true;
+        catalog.session_default = ModeId("a1b2".into());
+        db.store.save_mode_catalog(&catalog).unwrap();
+        assert_eq!(db.store.mode_catalog().unwrap(), Some(catalog.clone()));
+
+        catalog.modes.swap(0, 1);
+        db.store.save_mode_catalog(&catalog).unwrap();
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(reopened.mode_catalog().unwrap(), Some(catalog));
+    }
+}
+
 mod migrations {
     use super::*;
 
@@ -1308,7 +1348,44 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 18);
+        assert_eq!(versions, 20);
+    }
+
+    #[test]
+    fn v19_gives_a_message_stored_with_braindump_on_the_braindump_mode_and_every_other_message_sparring() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for version in 1..=18 {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{version}__"))
+                })
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [version])
+                .unwrap();
+        }
+        raw.execute_batch(
+            "INSERT INTO sessions (id, opened_at) VALUES ('s1', 0);
+             INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled, braindump) VALUES
+                 ('00000000-0000-4000-8000-000000000001', 's1', 'USER', 0, 'groceries', NULL, NULL, 1),
+                 ('00000000-0000-4000-8000-000000000002', 's1', 'USER', 1, 'why though', NULL, NULL, 0);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+        let session = SessionRepository::find(&store, &SessionId("s1".into())).unwrap().unwrap();
+        let modes: Vec<ModeId> = session.user_messages().map(|m| m.mode.clone()).collect();
+        assert_eq!(modes, [Mode::Braindump.id(), Mode::Sparring.id()]);
     }
 
     #[test]

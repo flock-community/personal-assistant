@@ -28,8 +28,8 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 use super::Inbound;
 use dto::{
     ApprovalAnswerDto, AssignmentDto, DoneDto, DraftDto, EraseEverythingDto, EraseFactsDto, FindFactsDto,
-    ModelChoiceDto, NameDto, OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskChangeDto,
-    TaskDraftDto, VaultChoiceDto,
+    ModeCatalogDto, ModelChoiceDto, NameDto, OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto,
+    TaskChangeDto, TaskDraftDto, VaultChoiceDto,
 };
 
 mod params {
@@ -70,6 +70,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(reply_stream)
         .route(get_assistant)
         .route(rename_assistant)
+        .route(get_modes)
+        .route(save_modes)
         .route(list_models)
         .route(switch_model)
         .route(model_health)
@@ -559,6 +561,21 @@ async fn rename_assistant(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<
     Ok(match inbound(cx).assistant.rename(&body.name).await? {
         Some(name) => ok(json!({ "name": name })),
         None => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("name".into())),
+    })
+}
+
+/// The Modes the user manages (ADR 0043).
+#[route(GET "/modes")]
+async fn get_modes(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::mode_catalog(&inbound(cx).modes.catalog().await?)))
+}
+
+/// Saves every Mode at once, or none. 400 with code invalid-fields names the field that is out of range.
+#[route(PUT "/modes")]
+async fn save_modes(cx: &Cx, JsonBody(body): JsonBody<ModeCatalogDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).modes.save(body.into_catalog()).await? {
+        Ok(catalog) => ok(dto::mode_catalog(&catalog)),
+        Err(invalid) => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(invalid.field)),
     })
 }
 

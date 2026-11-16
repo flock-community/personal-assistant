@@ -5,6 +5,7 @@ import { NameControl } from "./NameControl";
 import { SECTIONS, changes, draftOf, formatValue, refusedKey, type Draft, type Field } from "./settings";
 import { RoundsLine, type RoundActions } from "./RoundsLine";
 import { VaultSection, type VaultActions } from "./VaultSection";
+import { ModesSection, type ModeActions } from "./ModesSection";
 
 const FIXED_LABELS: Record<string, string> = {
   "inference.engine": "Inference engine",
@@ -121,6 +122,7 @@ export function SettingsView({
   onSave,
   onReset,
   onRenameAssistant,
+  modes,
   vault,
   rounds,
 }: {
@@ -130,6 +132,8 @@ export function SettingsView({
   onReset: () => Promise<Outcome<HarnessView>>;
   /** The assistant's name has its own route and store (ADR 0035); the page edits it there. */
   onRenameAssistant?: (name: string) => Promise<unknown>;
+  /** The Modes have their own route and store (ADR 0043). */
+  modes?: ModeActions;
   vault?: VaultActions;
   /** The last Round and its brief, read-only, under the Rounds settings (ADR 0040). */
   rounds?: RoundActions;
@@ -290,6 +294,11 @@ export function SettingsView({
           </span>
         </div>
       </form>
+      {modes && (
+        <div className="mt-8">
+          <ModesSection {...modes} />
+        </div>
+      )}
       {vault && (
         <div className="mt-8">
           <VaultSection {...vault} />

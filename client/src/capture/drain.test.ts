@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { openDB } from "idb";
 import { CaptureBuffer } from "./buffer";
 import { drain, settled, type DrainTransport } from "./drain";
 import { BackendRejected, Unreachable, type Batch, type Receipt } from "./port";
@@ -37,9 +38,10 @@ describe("drain", () => {
     expect(groupB?.messages.map((m) => m.text)).toEqual(["b1"]);
   });
 
-  it("sends a capture made with braindump on as a braindump message", async () => {
+  it("sends each capture in the mode it was made in", async () => {
     const buffer = await CaptureBuffer.open(dbName());
-    await buffer.capture("passport, dentist, tyres", { now: fixedClock("2026-09-23T08:00:00Z"), braindump: true });
+    await buffer.capture("passport, dentist, tyres", { now: fixedClock("2026-09-23T08:00:00Z"), mode: "BRAINDUMP" });
+    await buffer.capture("move by june", { now: fixedClock("2026-09-23T08:00:30Z"), mode: "PLAN" });
     await buffer.capture("what do you think?", { now: fixedClock("2026-09-23T08:01:00Z") });
 
     const seen: Batch[] = [];
@@ -50,10 +52,32 @@ describe("drain", () => {
       },
     });
 
-    expect(seen.flatMap((b) => b.messages).map((m) => [m.text, m.braindump])).toEqual([
-      ["passport, dentist, tyres", true],
+    expect(seen.flatMap((b) => b.messages).map((m) => [m.text, m.mode])).toEqual([
+      ["passport, dentist, tyres", "BRAINDUMP"],
+      ["move by june", "PLAN"],
       ["what do you think?", undefined],
     ]);
+  });
+
+  it("sends a capture buffered with the old braindump flag as a braindump message", async () => {
+    const name = dbName();
+    const buffer = await CaptureBuffer.open(name);
+    const old = await buffer.capture("tyres", { now: fixedClock("2026-09-23T08:00:00Z") });
+    // A capture written before Modes existed (ADR 0042): it has the flag and no mode.
+    const raw = await openDB(name, 1);
+    await raw.put("pending", { ...old, braindump: true });
+    raw.close();
+
+    const seen: Batch[] = [];
+    await drain(buffer, {
+      postMessages: async (batch: Batch): Promise<Receipt> => {
+        seen.push(batch);
+        return { sessionId: "minted-session", accepted: batch.messages.map((m) => m.messageId) };
+      },
+    });
+
+    expect(seen[0]?.messages[0]).toMatchObject({ text: "tyres", mode: "BRAINDUMP" });
+    expect(seen[0]?.messages[0]).not.toHaveProperty("braindump");
   });
 
   it("on receipt, acks the group and rewrites its remaining entries with the returned sessionId", async () => {

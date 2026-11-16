@@ -12,6 +12,7 @@ mod fts;
 mod harness;
 mod mail_assist;
 mod migrations;
+mod modes;
 mod pages;
 mod personal_data;
 mod relations;

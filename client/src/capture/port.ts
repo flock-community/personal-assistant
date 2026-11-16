@@ -10,13 +10,56 @@ export type MessageId = string;
 export type SessionId = string;
 export type ClientGroupRef = string;
 
+/** How the assistant answers a Message from the user (ADR 0042). Absent on the wire means SPARRING. */
+/** A Mode's id (ADR 0043): a built-in code such as "PLAN", or the id the client minted for a Mode the user added. */
+export type Mode = string;
+
+/** What a built-in Mode comes with, so the settings can reset it. */
+export interface BuiltInMode {
+  name: string;
+  symbol: string;
+  description: string;
+  command: string;
+  prompt: string;
+}
+
+/** One Mode as the user set it up (ADR 0043). */
+export interface ModeInfo {
+  id: Mode;
+  name: string;
+  /** Replaces the prompt symbol in the composer. */
+  symbol: string;
+  /** What the assistant does in it, for the menu. */
+  description: string;
+  /** The slash command that switches to it, without the slash. */
+  command: string;
+  /** The Stance the System Framing holds while a Session is in it. */
+  prompt: string;
+  /** Out of the menu, kept because Messages name it. */
+  retired: boolean;
+  /** Absent for a Mode the user added. */
+  builtIn?: BuiltInMode;
+}
+
+/** Every Mode in menu order, and the Modes a new Session and a Voice note start in. */
+export interface ModeCatalog {
+  modes: ModeInfo[];
+  sessionDefault: Mode;
+  voiceNoteDefault: Mode;
+}
+
 /** An utterance the backend has not yet acknowledged. */
 export interface Capture {
   messageId: MessageId;
   /** When the user produced it on the device, not when it was sent. */
   authoredAt: string;
   text: string;
-  /** The user switched braindump mode on for this utterance. */
+  /** The Mode the user sent this utterance in; absent means Sparring. */
+  mode?: Mode;
+  /**
+   * A capture buffered before Modes existed (ADR 0042) carries this instead of mode. Read only, when the drain sends
+   * it: true is Braindump.
+   */
   braindump?: boolean;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
@@ -25,7 +68,7 @@ export interface Capture {
 export interface Batch {
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
-  messages: { messageId: MessageId; authoredAt: string; text: string; braindump?: boolean }[];
+  messages: { messageId: MessageId; authoredAt: string; text: string; mode?: Mode }[];
 }
 
 export interface Receipt {
@@ -38,6 +81,8 @@ export interface Message {
   authoredAt: string;
   text: string;
   role: "user" | "assistant";
+  /** On a user message: the Mode it was sent in. */
+  mode?: Mode;
   /** Present on an assistant message: the user messages it answers. */
   answers?: MessageId[];
   /** Present on an assistant message: the earlier Facts the reply was given. */
@@ -469,6 +514,11 @@ export interface Transport {
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */
   renameAssistant(name: string): Promise<string>;
+  /** The Modes (ADR 0043). */
+  getModes(): Promise<ModeCatalog>;
+  /** Saves every Mode at once, or none. Rejects with BackendRejected "invalid-fields", whose message names the field,
+   * such as "modes[2].command". */
+  saveModes(catalog: ModeCatalog): Promise<ModeCatalog>;
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;

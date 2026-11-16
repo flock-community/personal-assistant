@@ -12,6 +12,7 @@ export const apiPrefixes = [
   "/mail",
   "/messages",
   "/models",
+  "/modes",
   "/notebook",
   "/projects",
   "/personal-data",

@@ -5,7 +5,7 @@
  */
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { Capture, ClientGroupRef, MessageId, SessionId } from "./port";
+import type { Capture, ClientGroupRef, MessageId, Mode, SessionId } from "./port";
 
 interface Schema extends DBSchema {
   pending: {
@@ -26,7 +26,7 @@ export class BufferFull extends Error {}
 export interface CaptureOptions {
   /** Injected so authoredAt is testable without a real clock. */
   now: () => string;
-  braindump?: boolean;
+  mode?: Mode;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
 }
@@ -49,7 +49,7 @@ export class CaptureBuffer {
       messageId: crypto.randomUUID(),
       authoredAt: options.now(),
       text,
-      braindump: options.braindump,
+      mode: options.mode,
       sessionId: options.sessionId,
       clientGroupRef: options.clientGroupRef,
     };

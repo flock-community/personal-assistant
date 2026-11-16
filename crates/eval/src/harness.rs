@@ -19,7 +19,7 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState, TokenCounter};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, VerdictReply};
-use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, SessionId, UserMessage};
+use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Mode, Session, SessionId, UserMessage};
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, RoundPrompt};
 
@@ -294,6 +294,7 @@ impl Backend {
             rounds: Arc::new(store.clone()),
             briefs: Arc::new(store.clone()),
             assistant_name: Arc::new(store.clone()),
+            modes: Arc::new(store.clone()),
             harness: Arc::new(store.clone()),
             pages: Arc::new(store.clone()),
             personal_data: Arc::new(store.clone()),
@@ -390,7 +391,7 @@ pub async fn served_model(model: &dyn ModelGateway) -> String {
 }
 
 /// User Messages authored `at`, ten seconds apart.
-pub fn batch(at: DateTime<Utc>, texts: &[String], braindump: bool) -> Vec<UserMessage> {
+pub fn batch(at: DateTime<Utc>, texts: &[String], mode: Mode) -> Vec<UserMessage> {
     texts
         .iter()
         .enumerate()
@@ -398,7 +399,7 @@ pub fn batch(at: DateTime<Utc>, texts: &[String], braindump: bool) -> Vec<UserMe
             id: MessageId::mint(),
             authored_at: at + chrono::Duration::seconds(10 * index as i64),
             text: text.clone(),
-            braindump,
+            mode: mode.into(),
         })
         .collect()
 }
