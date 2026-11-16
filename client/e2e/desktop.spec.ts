@@ -108,8 +108,9 @@ test("Update runs the update and shows the outline while the app is busy", async
   await update.click();
   await expect.poll(() => fake.calls).toContain("update");
   expect(fake.calls).not.toContain("check");
-  await expect(update.locator(".progress-edge")).toHaveCount(1);
-  await expect(update).toHaveAttribute("title", /Pulling the latest sources/);
+  const updating = page.getByRole("banner").getByRole("button", { name: "Updating…" });
+  await expect(updating.locator(".progress-edge")).toHaveCount(1);
+  await expect(updating).toHaveAttribute("title", /Pulling the latest sources/);
 });
 
 test("the client reloads once an update it started is over", async ({ page }) => {
@@ -117,7 +118,7 @@ test("the client reloads once an update it started is over", async ({ page }) =>
   await page.goto("/");
   await page.getByRole("banner").getByRole("button", { name: "Update" }).click();
   await expect.poll(() => fake.calls).toContain("update");
-  await expect(page.getByRole("banner").getByRole("button", { name: "Update" })).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByRole("banner").getByRole("button", { name: "Updating…" })).toHaveAttribute("aria-busy", "true");
   const reloaded = page.waitForEvent("load");
   fake.busy = null;
   fake.updateAvailable = false;

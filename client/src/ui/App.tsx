@@ -328,10 +328,20 @@ export function App() {
     }
   }
 
-  function clearSession() {
-    stopPolling();
+  function closeViews() {
+    setNotebook(undefined);
+    setAudit(undefined);
     setPrivacy(undefined);
     setErase(undefined);
+    setMail(false);
+    setTasksOpen(false);
+    setCalendarOpen(false);
+    setSettings(undefined);
+  }
+
+  function clearSession() {
+    stopPolling();
+    closeViews();
     setSessionId(undefined);
     setDraft(undefined);
     setStats(undefined);
@@ -340,8 +350,6 @@ export function App() {
     setMessages([]);
     setThread(undefined);
     setTitle(undefined);
-    setNotebook(undefined);
-    setAudit(undefined);
   }
 
   // The user's action is the only Onboarding trigger. The new Session replaces the one on screen, which stays open;
@@ -568,14 +576,7 @@ export function App() {
   }
 
   function onShowSession() {
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setErase(undefined);
-    setMail(false);
-    setTasksOpen(false);
-    setCalendarOpen(false);
-    setSettings(undefined);
+    closeViews();
     setViewError(undefined);
     setSessionsOpen(false);
   }

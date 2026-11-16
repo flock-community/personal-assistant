@@ -68,3 +68,17 @@ test("a pending capture keeps the user in its Session", async ({ page }) => {
     await page.request.post("/__dev/backend/reachable");
   }
 });
+
+test("a new Session closes the open view", async ({ page }) => {
+  await page.goto("/");
+  const sessions = page.getByRole("navigation", { name: "Sessions" });
+  await send(page, "Water the plants");
+  await expect(page.getByText("Stored.")).toHaveCount(1);
+  await sessions.getByRole("button", { name: "Tasks" }).click();
+  await expect(page.getByRole("article", { name: "Tasks" })).toBeVisible();
+
+  await sessions.getByRole("button", { name: "New session", exact: true }).first().click();
+
+  await expect(page.getByRole("article", { name: "Tasks" })).toHaveCount(0);
+  await expect(sessions.getByRole("button", { name: "Tasks" })).toHaveAttribute("aria-pressed", "false");
+});
