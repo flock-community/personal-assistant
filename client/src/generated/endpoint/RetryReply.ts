@@ -134,25 +134,33 @@ export namespace RetryReply {
         case 200:
           return {
             status: 200,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
         case 400:
           return {
             status: 400,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
         case 404:
           return {
             status: 404,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
         case 409:
           return {
             status: 409,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
       }

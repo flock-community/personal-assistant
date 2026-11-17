@@ -693,6 +693,13 @@ pub trait AssistantNameStore: Send + Sync {
     fn set_assistant_name(&self, name: &str) -> Result<(), StoreError>;
 }
 
+/// The Modes as the user set them up (ADR 0043). None until they first save.
+pub trait ModeStore: Send + Sync {
+    fn mode_catalog(&self) -> Result<Option<pa_domain::modes::ModeCatalog>, StoreError>;
+
+    fn save_mode_catalog(&self, catalog: &pa_domain::modes::ModeCatalog) -> Result<(), StoreError>;
+}
+
 /// A Connector call failed. The text is fixed: what the Connector or the service said can be Personal Data.
 #[derive(Debug, thiserror::Error)]
 #[error("connector: {0}")]

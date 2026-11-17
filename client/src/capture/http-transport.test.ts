@@ -64,13 +64,13 @@ describe("httpTransport", () => {
     await expect(httpTransport().getNotebook()).rejects.toBeInstanceOf(BackendRejected);
   });
 
-  it("sends braindump on a message the user sent with braindump mode on", async () => {
+  it("sends the mode the user sent a message in", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ sessionId: "s1", accepted: ["a"] }), { status: 200 }));
     vi.stubGlobal("fetch", fetch);
 
-    await httpTransport().postMessages({ messages: [{ ...batch.messages[0]!, braindump: true }] });
+    await httpTransport().postMessages({ messages: [{ ...batch.messages[0]!, mode: "DECIDE" }] });
 
-    expect(JSON.parse(fetch.mock.calls[0]![1].body).messages[0].braindump).toBe(true);
+    expect(JSON.parse(fetch.mock.calls[0]![1].body).messages[0].mode).toBe("DECIDE");
   });
 
   it("maps a 200 receipt to the port's Receipt shape", async () => {
@@ -99,7 +99,7 @@ describe("httpTransport", () => {
             sessionId: "s1",
             openedAt: "2026-09-23T09:00:00Z",
             messages: [
-              { role: "USER", messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi" },
+              { role: "USER", messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi", mode: "PLAN" },
               {
                 role: "ASSISTANT",
                 messageId: "b",
@@ -117,7 +117,7 @@ describe("httpTransport", () => {
     const session = await httpTransport().getSession("s1");
 
     expect(session.messages).toEqual([
-      { messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user" },
+      { messageId: "a", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user", mode: "PLAN" },
       {
         messageId: "b",
         authoredAt: "2026-09-23T09:00:05Z",

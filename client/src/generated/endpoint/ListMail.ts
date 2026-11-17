@@ -5,8 +5,8 @@ import {type MailList} from '../model'
 export namespace ListMail {
   type Path = {}
   type Queries = {
-    "q"?: string,
-    "after"?: string,
+    "q": string | undefined,
+    "after": string | undefined,
   }
   type Headers = {}
   export type Request = {
@@ -68,7 +68,7 @@ export namespace ListMail {
       return {
         method: "GET",
         path: {
-
+      
         },
         queries: {
           "q": it.queries["q"] === undefined ? undefined : serialization.deserialize(it.queries["q"]),
@@ -85,7 +85,9 @@ export namespace ListMail {
         case 200:
           return {
             status: 200,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
       }

@@ -26,6 +26,7 @@ import type {
   MailList,
   MailMessage,
   Message,
+  ModeCatalog,
   ModelChoice,
   ModelHealth,
   ModelList,
@@ -68,6 +69,8 @@ export interface Store {
   nextApprovalSeq: number;
   models: ModelList;
   assistantName: string;
+  /** The Modes (ADR 0043), as GET /modes reports them. */
+  modes: ModeCatalog;
   /** Set over POST /__dev/backend/fail-next: the next reply the fake would write fails for lack of memory instead. */
   failNext?: MemoryShortfall;
   /** The standing refusal for memory, as GET /models/health reports it. A reply written ends it. */
@@ -117,6 +120,7 @@ export function createStore(): Store {
     nextApprovalSeq: 1,
     models: { current: "Qwen3.8-27B-4bit", available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"] },
     assistantName: "Milo",
+    modes: builtInModes(),
     erasedFacts: new Set(),
     people: [
       { relationId: "r-al", name: "Al", facts: [heldFact("rf-1", "Al plays chess.")] },
@@ -440,7 +444,8 @@ export function postMessages(store: Store, body: SendMessages): PostMessagesResu
       messageId: message.messageId,
       authoredAt: message.authoredAt,
       text: message.text,
-      braindump: message.braindump,
+      // As the backend: a Mode the catalog does not know, or none, is the default for a new Session (ADR 0043).
+      mode: store.modes.modes.some((mode) => mode.id === message.mode) ? message.mode : store.modes.sessionDefault,
     };
     session.messages.push(stored);
   }
@@ -691,6 +696,68 @@ export function calendar(now: Date): Calendar {
   };
 }
 
+const BUILT_IN_MODES: [string, string, string, string, string, string][] = [
+  ["SPARRING", "Sparring", "›", "Questions and pushes back", "spar", "You spar: you ask questions, push back, and keep hold of the thread while the user thinks."],
+  ["BRAINDUMP", "Braindump", "≡", "Lists your thoughts back, adds nothing", "dump", "You record: list the user's loose thoughts back, structured, and add nothing."],
+  ["ANSWER", "Answer", "?", "Answers directly, no pushback", "answer", "You answer directly and briefly."],
+  ["PLAN", "Plan", "→", "Turns a goal into steps", "plan", "You plan: turn the goal into short, ordered steps."],
+  ["DECIDE", "Decide", "⇆", "Weighs options, you pick one", "decide", "You help the user decide; do not choose for them."],
+  ["REFLECT", "Reflect", "~", "Listens and mirrors back", "reflect", "You reflect: mostly listen and mirror back."],
+];
+
+export function builtInModes(): ModeCatalog {
+  return {
+    modes: BUILT_IN_MODES.map(([id, name, symbol, description, command, prompt]) => ({
+      id,
+      name,
+      symbol,
+      description,
+      command,
+      prompt,
+      retired: false,
+      builtIn: { name, symbol, description, command, prompt },
+    })),
+    sessionDefault: "SPARRING",
+    voiceNoteDefault: "BRAINDUMP",
+  };
+}
+
+/** As the backend, in short: every Mode kept, each field in range, the defaults in the menu (ADR 0043). */
+export function saveModes(store: Store, change: ModeCatalog): RelationResult<ModeCatalog> {
+  const refuse = (description: string) => ({ status: 400, body: { code: "invalid-fields", description } }) as const;
+  const commands = new Set<string>();
+  const names = new Set<string>();
+  for (const [index, mode] of change.modes.entries()) {
+    const name = mode.name.trim();
+    if (!name || [...name].length > 24 || names.has(name.toLowerCase())) return refuse(`modes[${index}].name`);
+    names.add(name.toLowerCase());
+    if (!mode.symbol.trim() || [...mode.symbol.trim()].length > 2) return refuse(`modes[${index}].symbol`);
+    if (!/^[a-z]{1,20}$/.test(mode.command) || mode.command === "erase" || (!mode.retired && commands.has(mode.command))) {
+      return refuse(`modes[${index}].command`);
+    }
+    if (!mode.retired) commands.add(mode.command);
+    if (!mode.prompt.trim() || mode.prompt.length > 2000) return refuse(`modes[${index}].prompt`);
+  }
+  const gone = store.modes.modes.findIndex((mode) => !change.modes.some((kept) => kept.id === mode.id));
+  if (gone >= 0) return refuse(`modes[${gone}].id`);
+  const usable = (id: string) => change.modes.some((mode) => mode.id === id && !mode.retired);
+  if (!usable(change.sessionDefault)) return refuse("sessionDefault");
+  if (!usable(change.voiceNoteDefault)) return refuse("voiceNoteDefault");
+  const builtIn = new Map(builtInModes().modes.map((mode) => [mode.id, mode.builtIn]));
+  store.modes = {
+    ...change,
+    modes: change.modes.map((mode) => ({
+      ...mode,
+      name: mode.name.trim(),
+      symbol: mode.symbol.trim(),
+      description: mode.description.trim(),
+      prompt: mode.prompt.trim(),
+      builtIn: builtIn.get(mode.id),
+    })),
+  };
+  return { status: 200, body: store.modes };
+}
+
 /** As the backend: trimmed, 1 to 40 characters on one line (ADR 0035). */
 export function renameAssistant(store: Store, name: string): RelationResult<{ name: string }> {
   const wanted = name.trim();
@@ -887,6 +954,12 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
+        if (method === "POST" && url === "/__dev/backend/modes-reset") {
+          store.modes = builtInModes();
+          log({ method, path: url });
+          sendJson(res, 200, {});
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/people-reset") {
           const fresh = createStore();
           store.people = fresh.people;
@@ -994,7 +1067,7 @@ export function fakeBackend(): Plugin {
         const isSessionsRoute = url === "/sessions";
         const isModelsRoute = url === "/models" || url === "/models/current" || url === "/models/health";
         const isCalendarRoute = /^\/calendar(\?.*)?$/.test(url);
-        const isAssistantRoute = url === "/assistant" || url === "/assistant/name";
+        const isAssistantRoute = url === "/assistant" || url === "/assistant/name" || url === "/modes";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
@@ -1082,6 +1155,19 @@ export function fakeBackend(): Plugin {
         if (method === "GET" && isAuditRoute) {
           sendJson(res, 200, { pages: auditPages(store) });
           log({ method, path: url, status: 200 });
+          return;
+        }
+        if (method === "GET" && url === "/modes") {
+          sendJson(res, 200, store.modes);
+          log({ method, path: url, status: 200, count: store.modes.modes.length });
+          return;
+        }
+        if (method === "PUT" && url === "/modes") {
+          void readBody(req).then((body) => {
+            const result = saveModes(store, JSON.parse(body) as ModeCatalog);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          });
           return;
         }
         if (method === "GET" && url === "/assistant") {

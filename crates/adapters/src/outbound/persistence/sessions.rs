@@ -7,8 +7,8 @@ use pa_application::port::outbound::{
 use pa_domain::connector::{ToolCall, ToolExchange};
 use pa_domain::context::SessionState;
 use pa_domain::model::{
-    AssistantMessage, ClientGroupRef, ConnectorExchange, FactId, Message, MessageId, Session, SessionId,
-    UserMessage,
+    AssistantMessage, ClientGroupRef, ConnectorExchange, FactId, Message, MessageId, Mode, ModeId, Session,
+    SessionId, UserMessage,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -35,7 +35,11 @@ fn to_message(row: &Row<'_>) -> rusqlite::Result<Message> {
     let text: String = row.get(3)?;
     let role: String = row.get(1)?;
     match role.as_str() {
-        "USER" => Ok(Message::User(UserMessage { id, authored_at, text, braindump: row.get(6)? })),
+        "USER" => {
+            // Any Mode the catalog ever held, retired or not (ADR 0043).
+            let mode = ModeId(row.get(6)?);
+            Ok(Message::User(UserMessage { id, authored_at, text, mode }))
+        }
         "ASSISTANT" => Ok(Message::Assistant(AssistantMessage {
             id,
             authored_at,
@@ -60,7 +64,7 @@ fn find_session(c: &Connection, id: &SessionId) -> rusqlite::Result<Option<Sessi
     };
     // The rowid keeps the order in which Messages were appended.
     session.messages = c
-        .prepare("SELECT id, role, authored_at, text, answers, recalled, braindump FROM messages WHERE session_id = ?1 ORDER BY rowid")?
+        .prepare("SELECT id, role, authored_at, text, answers, recalled, mode FROM messages WHERE session_id = ?1 ORDER BY rowid")?
         .query_map([&id.0], to_message)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(Some(session))
@@ -75,15 +79,18 @@ fn append(c: &Connection, id: &SessionId, messages: &[Message]) -> rusqlite::Res
     let mut appended = Vec::new();
     for message in messages {
         // A Connector exchange is stored with its reply, not as a Message.
-        let (role, answers, recalled, braindump) = match message {
-            Message::User(user) => ("USER", None, None, user.braindump),
-            Message::Assistant(reply) => {
-                ("ASSISTANT", Some(join_ids(&reply.answers)), Some(join_ids(&reply.recalled)), false)
-            }
+        let (role, answers, recalled, mode) = match message {
+            Message::User(user) => ("USER", None, None, user.mode.0.as_str()),
+            Message::Assistant(reply) => (
+                "ASSISTANT",
+                Some(join_ids(&reply.answers)),
+                Some(join_ids(&reply.recalled)),
+                Mode::Sparring.code(),
+            ),
             Message::Exchange(_) => continue,
         };
         let inserted = c.execute(
-            "INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled, braindump)
+            "INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled, mode)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (id) DO NOTHING",
             params![
                 Id(message.id().0),
@@ -93,7 +100,7 @@ fn append(c: &Connection, id: &SessionId, messages: &[Message]) -> rusqlite::Res
                 message.text(),
                 answers,
                 recalled,
-                braindump
+                mode
             ],
         )?;
         if inserted == 1 {

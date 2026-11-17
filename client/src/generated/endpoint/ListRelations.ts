@@ -62,7 +62,7 @@ export namespace ListRelations {
       return {
         method: "GET",
         path: {
-  
+      
         },
         queries: {
   
@@ -78,7 +78,9 @@ export namespace ListRelations {
         case 200:
           return {
             status: 200,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
       }

@@ -62,13 +62,13 @@ export namespace ForgetVault {
       return {
         method: "DELETE",
         path: {
-
+      
         },
         queries: {
-
+  
         },
         headers: {
-
+  
         },
         body: serialization.deserialize(it.body)
       }
@@ -78,7 +78,9 @@ export namespace ForgetVault {
         case 200:
           return {
             status: 200,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
       }

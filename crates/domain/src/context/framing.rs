@@ -18,14 +18,12 @@ pub fn assistant_name(raw: &str) -> Option<String> {
         .then(|| name.to_string())
 }
 
-/// Leads a current Message the user sent with Braindump mode on. The framing says what it means.
-pub const BRAINDUMP_LINE: &str = "Braindump mode: on";
-
 const STANDING: &str = include_str!("../../framing/system-framing.md");
 const ONBOARDING_INSTRUCTIONS: &str = include_str!("../../framing/onboarding-instructions.md");
-const BRAINDUMP_INSTRUCTIONS: &str = include_str!("../../framing/braindump-instructions.md");
 const OPENING_MESSAGE: &str = include_str!("../../framing/opening-message.md");
 const FOCUS_INSTRUCTIONS: &str = include_str!("../../framing/focus-instructions.md");
+/// The Stance of the Onboarding Session, whatever its Mode.
+pub const ONBOARDING_STANCE: &str = "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one.";
 const CHECK_IN_MESSAGE: &str = include_str!("../../framing/check-in-message.md");
 
 /// The soft length of an Onboarding Session: after either, the assistant opens no new topics.
@@ -50,15 +48,26 @@ impl Place {
     }
 }
 
-/// Part 1 of ADR 0012, with the Onboarding instructions in the Onboarding Session and the Braindump and focus
-/// instructions in every other Session. The framing holds no value that changes between turns, so it stays the same between turns
-/// (ADR 0018); the current time goes at the start of the first current Message, from [`time_line`].
-pub fn system_framing(session: &Session, name: &str, place: &Place, length: OnboardingLength) -> String {
-    let framing = STANDING.replace("{assistant name}", name).replace("{location}", &place.location);
-    // Onboarding leaves no room under the framing cap for the Braindump instructions.
+/// Part 1 of ADR 0012: the standing framing with `stance`, the Stance of the Session's Mode (ADR 0043), and the
+/// Onboarding instructions in the Onboarding Session or the focus instructions in every other Session. The
+/// Onboarding Session always holds the Sparring Stance without its Braindump sentence: its instructions leave no
+/// room under the framing cap for a longer one. The framing holds no value that changes between turns, so it stays the same between turns while
+/// the Mode stays (ADR 0018); the current time goes at the start of the first current Message, from [`time_line`].
+pub fn system_framing(
+    session: &Session,
+    name: &str,
+    place: &Place,
+    length: OnboardingLength,
+    stance: &str,
+) -> String {
+    let stance = if session.is_onboarding() { ONBOARDING_STANCE } else { stance.trim() };
+    // The Stance goes in first, so a name or place in it is filled in like the rest.
+    let framing = STANDING
+        .replace("{stance}", stance)
+        .replace("{assistant name}", name)
+        .replace("{location}", &place.location);
     if !session.is_onboarding() {
-        let braindump = BRAINDUMP_INSTRUCTIONS.replace("{braindump line}", BRAINDUMP_LINE);
-        return format!("{framing}\n{braindump}{FOCUS_INSTRUCTIONS}");
+        return format!("{framing}\n{FOCUS_INSTRUCTIONS}");
     }
     let instructions = ONBOARDING_INSTRUCTIONS
         .replace("{started}", &clock(session.opened_at, place))

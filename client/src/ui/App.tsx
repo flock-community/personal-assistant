@@ -18,6 +18,8 @@ import {
   type HarnessView,
   type MemoryShortfall,
   type MessageId,
+  type Mode,
+  type ModeCatalog,
   type ModelHealth,
   type ModelList,
   type ReplyStats,
@@ -35,6 +37,8 @@ import { relationProblem } from "./relations";
 import { TasksView } from "./TasksView";
 import { taskProblem } from "./tasks";
 import { eraseCommand } from "./erase";
+import { composerMode, heldMode, hold, loadCachedCatalog, loadHeldModes, menuModes, modeChanges, modeCommand, release, saveCachedCatalog, saveHeldModes, sessionMode, type HoldKeys } from "./modes";
+import type { ModeActions, ModesOutcome } from "./ModesSection";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
 import { MailView } from "./MailView";
@@ -113,6 +117,10 @@ export function App() {
 
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [composerHasText, setComposerHasText] = useState(false);
+  // Mode switches the user made before writing, per Session, until the next Message carries them (ADR 0042).
+  const [heldModes, setHeldModes] = useState<Record<string, Mode>>(loadHeldModes);
+  // The Modes the user set up (ADR 0043): the cached catalog until the backend answers.
+  const [modeCatalog, setModeCatalog] = useState<ModeCatalog>(loadCachedCatalog);
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
   const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
   const [bufferFull, setBufferFull] = useState(false);
@@ -511,10 +519,35 @@ export function App() {
   }, []);
 
   /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
-  async function onCapture(text: string, braindump: boolean): Promise<boolean> {
+  /** Where the composer's Mode switch is held for the Session on screen. */
+  function currentHoldKeys(): HoldKeys {
+    return { sessionId: sessionIdRef.current, clientGroupRef: clientGroupRef.current };
+  }
+
+  function updateHeldModes(update: (held: Record<string, Mode>) => Record<string, Mode>) {
+    setHeldModes((current) => {
+      const next = update(current);
+      if (next !== current) saveHeldModes(next);
+      return next;
+    });
+  }
+
+  /** The user switched the Mode for the Session on screen. A switch back to the Session's own Mode holds nothing. */
+  function onModeChange(mode: Mode) {
+    const keys = currentHoldKeys();
+    updateHeldModes((held) => hold(held, keys, mode, sessionMode(messages, modeCatalog)));
+  }
+
+  /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
+  async function onCapture(text: string, mode: Mode): Promise<boolean> {
     const eraseRequest = eraseCommand(text);
     if (eraseRequest !== undefined) {
       openErase(eraseRequest);
+      return true;
+    }
+    const switchTo = modeCommand(text, modeCatalog);
+    if (switchTo !== undefined) {
+      onModeChange(switchTo);
       return true;
     }
     if (!askedToPersist.current) {
@@ -527,7 +560,7 @@ export function App() {
       const buffer = await bufferReady;
       capture = await buffer.capture(text, {
         now: () => new Date().toISOString(),
-        braindump: braindump || undefined,
+        mode,
         sessionId: sessionIdRef.current,
         clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
       });
@@ -536,6 +569,9 @@ export function App() {
       return false;
     }
     setBufferFull(false);
+    // The Message carries the Mode now; the Session takes it from there.
+    const sentFrom = currentHoldKeys();
+    updateHeldModes((held) => release(held, sentFrom));
     // A new Message from the user withdraws what the Session was waiting on.
     const withdrawnIn = sessionIdRef.current;
     if (withdrawnIn) {
@@ -553,7 +589,7 @@ export function App() {
     // it is never suppressed or delayed.
     setMessages((current) => [
       ...current,
-      toLocalMessage({ messageId: capture.messageId, authoredAt: capture.authoredAt, text, role: "user" }, "pending"),
+      toLocalMessage({ messageId: capture.messageId, authoredAt: capture.authoredAt, text, role: "user", mode }, "pending"),
     ]);
 
     void runDrain();
@@ -695,6 +731,29 @@ export function App() {
       throw error;
     }
   }, []);
+  const modeCall = useCallback(async (work: () => Promise<ModeCatalog>): Promise<ModesOutcome> => {
+    try {
+      return { ok: true, value: await work() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: error.message, code: error.code };
+      throw error;
+    }
+  }, []);
+  const modeActions = useMemo<ModeActions>(
+    () => ({
+      onLoad: () => modeCall(() => transportRef.current.getModes()),
+      onSave: (catalog) => modeCall(() => transportRef.current.saveModes(catalog)),
+      onSaved: (catalog) => {
+        setModeCatalog(catalog);
+        saveCachedCatalog(catalog);
+      },
+    }),
+    [modeCall],
+  );
   const vaultActions = useMemo<VaultActions>(
     () => ({
       onLoad: () => vaultCall(() => transportRef.current.getVault()),
@@ -944,6 +1003,16 @@ export function App() {
     setCalendar(await transportRef.current.getCalendar());
   }
 
+  async function refreshModes() {
+    try {
+      const catalog = await transportRef.current.getModes();
+      setModeCatalog(catalog);
+      saveCachedCatalog(catalog);
+    } catch (error) {
+      if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
+    }
+  }
+
   async function refreshAssistantName() {
     try {
       setAssistantName(await transportRef.current.getAssistantName());
@@ -1021,6 +1090,7 @@ export function App() {
   useEffect(() => {
     listModels().catch(() => undefined);
     void refreshAssistantName();
+    void refreshModes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1068,6 +1138,8 @@ export function App() {
   const sentByReply = disclosuresByReply(disclosures);
   const askedElsewhere = waitingElsewhere(approvals, streamedSession);
   const byId = new Map(messages.map((message) => [message.messageId, message]));
+  const mode = composerMode(heldMode(heldModes, currentHoldKeys()), messages, modeCatalog);
+  const modeSwitched = modeChanges(messages, modeCatalog);
   const lastReply = [...messages].reverse().find((message) => message.role === "assistant");
   const streaming = showsDraft(draft, messages) && !draft.done;
   const reactor = deriveReactorState({
@@ -1201,6 +1273,14 @@ export function App() {
       { id: "new-session", group: "Chat", label: "New session", shortcut: keysLabel("N"), disabled: pendingCount > 0, run: () => void startSession(false) },
       { id: "close-session", group: "Chat", label: "Close session", disabled: !sessionIdRef.current || pendingCount > 0, run: () => void onCloseSession() },
       { id: "onboarding", group: "Chat", label: "Start onboarding", run: () => void startSession(true) },
+      ...menuModes(modeCatalog).map((info) => ({
+        id: `mode-${info.id}`,
+        group: "Mode",
+        label: `Mode: ${info.name}`,
+        shortcut: `/${info.command}`,
+        disabled: info.id === mode,
+        run: () => onModeChange(info.id),
+      })),
       { id: "mail", group: "Views", label: "Mail", shortcut: keysLabel("M", true), run: onToggleMail },
       { id: "tasks", group: "Views", label: "Tasks", run: onToggleTasks },
       { id: "calendar", group: "Views", label: "Calendar", shortcut: keysLabel("C", true), run: onToggleCalendar },
@@ -1303,6 +1383,7 @@ export function App() {
                   onSave={(values) => harnessCall(() => transportRef.current.saveHarness(values))}
                   onReset={() => harnessCall(() => transportRef.current.resetHarness())}
                   onRenameAssistant={renameAssistant}
+                  modes={modeActions}
                   vault={vaultActions}
                   rounds={roundActions}
                 />
@@ -1365,7 +1446,7 @@ export function App() {
                         disclosures={sentByReply.get(message.messageId)}
                       />
                     ) : (
-                      <Utterance key={message.messageId} message={message} />
+                      <Utterance key={message.messageId} message={message} showMode={modeSwitched.has(message.messageId)} catalog={modeCatalog} />
                     ),
                   )}
                   {approvals
@@ -1424,7 +1505,7 @@ export function App() {
               </div>
               {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
               <div hidden={pageOpen}>
-                <Composer onCapture={onCapture} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+                <Composer onCapture={onCapture} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
               </div>
             </div>
             {/*

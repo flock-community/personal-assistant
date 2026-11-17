@@ -88,7 +88,7 @@ export function EraseEverything({
           <ul aria-label="Kept" className="m-0 list-disc pl-5">
             <li>The Connectors, such as Gmail and the calendar, and their credentials</li>
             <li>The tools you always allow</li>
-            <li>The Harness Settings, the Vault and the assistant’s name</li>
+            <li>The Harness Settings, the Modes, the Vault and the assistant’s name</li>
             <li>Your own notes, in the Vault and in the Notebook folder</li>
             <li>The notes the assistant wrote in the Vault, unless you tick the box below</li>
           </ul>

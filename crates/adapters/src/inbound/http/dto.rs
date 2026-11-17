@@ -12,7 +12,7 @@ use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
-    ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, Relation, SessionId, UserMessage,
+    ClientGroupRef, Fact, FactId, Message, MessageId, ModeId, Provenance, Relation, SessionId, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief};
 use pa_domain::tasks::{Project, Task};
@@ -43,7 +43,8 @@ struct UserMessageDto {
     message_id: String,
     authored_at: String,
     text: String,
-    braindump: Option<bool>,
+    /// Absent, or a Mode the catalog does not know, means the default for a new Session; never refused (ADR 0042).
+    mode: Option<String>,
 }
 
 /// The user Messages a failed reply answered, to answer again (ADR 0028).
@@ -224,7 +225,8 @@ impl SendMessagesDto {
                     id: MessageId(id),
                     authored_at,
                     text: m.text,
-                    braindump: m.braindump == Some(true),
+                    // An unknown Mode is stored in the default, never refused: the capture must not be lost (ADR 0043).
+                    mode: m.mode.map_or_else(ModeId::unspecified, ModeId),
                 })
             })
             .collect::<Result<_, _>>()?;
@@ -260,7 +262,7 @@ fn message(message: &Message, view: &SessionView) -> Option<Value> {
             "messageId": m.id.to_string(),
             "authoredAt": instant(m.authored_at),
             "text": m.text,
-            "braindump": m.braindump,
+            "mode": m.mode.0,
         }),
         Message::Exchange(_) => return None,
         Message::Assistant(m) => json!({
@@ -574,4 +576,84 @@ pub(super) fn round_run(run: &RoundRun) -> Value {
         RoundRun::Ran(r) => json!({ "ran": true, "round": round(r), "skipped": null }),
         RoundRun::Skipped(skip) => json!({ "ran": false, "round": null, "skipped": skip.name() }),
     }
+}
+
+/// One Mode as the client sends it (ADR 0043).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ModeDto {
+    pub id: String,
+    pub name: String,
+    pub symbol: String,
+    #[serde(default)]
+    pub description: String,
+    pub command: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub retired: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ModeCatalogDto {
+    pub modes: Vec<ModeDto>,
+    pub session_default: String,
+    pub voice_note_default: String,
+}
+
+impl ModeCatalogDto {
+    pub fn into_catalog(self) -> pa_domain::modes::ModeCatalog {
+        pa_domain::modes::ModeCatalog {
+            modes: self
+                .modes
+                .into_iter()
+                .map(|m| pa_domain::modes::ModeDefinition {
+                    id: ModeId(m.id),
+                    name: m.name,
+                    symbol: m.symbol,
+                    description: m.description,
+                    command: m.command,
+                    prompt: m.prompt,
+                    retired: m.retired,
+                })
+                .collect(),
+            session_default: ModeId(self.session_default),
+            voice_note_default: ModeId(self.voice_note_default),
+        }
+    }
+}
+
+/// The catalog with, for a built-in Mode, what it comes with, so the client can reset it.
+pub(super) fn mode_catalog(catalog: &pa_domain::modes::ModeCatalog) -> Value {
+    let modes: Vec<Value> = catalog
+        .modes
+        .iter()
+        .map(|mode| {
+            let defaults = mode.built_in().map(|built_in| {
+                let d = built_in.definition();
+                json!({
+                    "name": d.name,
+                    "symbol": d.symbol,
+                    "description": d.description,
+                    "command": d.command,
+                    "prompt": d.prompt,
+                })
+            });
+            json!({
+                "id": mode.id.0,
+                "name": mode.name,
+                "symbol": mode.symbol,
+                "description": mode.description,
+                "command": mode.command,
+                "prompt": mode.prompt,
+                "retired": mode.retired,
+                "builtIn": defaults,
+            })
+        })
+        .collect();
+    json!({
+        "modes": modes,
+        "sessionDefault": catalog.session_default.0,
+        "voiceNoteDefault": catalog.voice_note_default.0,
+    })
 }

@@ -27,8 +27,15 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 
 /// The tables that hold what the user set up, not Personal Data, and the schema's own.
-const KEPT: &[&str] =
-    &["standing_approvals", "harness_overrides", "vault_setting", "assistant_name", "schema_history"];
+const KEPT: &[&str] = &[
+    "standing_approvals",
+    "harness_overrides",
+    "vault_setting",
+    "assistant_name",
+    "modes",
+    "mode_defaults",
+    "schema_history",
+];
 
 /// A word that appears in nothing but the Personal Data, so the file can be searched for it.
 const TOKEN: &str = "zzqwombatrix";

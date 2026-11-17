@@ -9,7 +9,7 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
 use pa_domain::extraction::ExtractionPrompt;
 use pa_domain::mail::MailPrompt;
-use pa_domain::model::{AssistantMessage, Message, MessageId, UserMessage};
+use pa_domain::model::{AssistantMessage, Message, MessageId, Mode, UserMessage};
 use pa_domain::round::RoundPrompt;
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path};
@@ -46,7 +46,7 @@ fn context() -> Context {
                 id: MessageId::mint(),
                 authored_at: at,
                 text: "one".into(),
-                braindump: false,
+                mode: Mode::Sparring.id(),
             }),
             Message::Assistant(AssistantMessage {
                 id: MessageId::mint(),
@@ -59,7 +59,7 @@ fn context() -> Context {
                 id: MessageId::mint(),
                 authored_at: at,
                 text: "two".into(),
-                braindump: false,
+                mode: Mode::Sparring.id(),
             }),
         ],
     }

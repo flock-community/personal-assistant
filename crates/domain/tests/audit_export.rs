@@ -5,8 +5,8 @@ use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::{Place, SessionState};
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{
-    AssistantMessage, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, RoundId, Session,
-    SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    AssistantMessage, Fact, FactId, Message, MessageId, Mode, Provenance, Relation, RelationId, RoundId,
+    Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
 use pa_domain::round::RoundBrief;
 use regex::Regex;
@@ -62,7 +62,7 @@ fn records() -> Records {
         id: MessageId(uuid("11111111")),
         authored_at: at(16, 0),
         text: "we move in march".into(),
-        braindump: false,
+        mode: Mode::Sparring.id(),
     };
     let march_fact = fact(
         "The move is planned for March.",
@@ -83,7 +83,7 @@ fn records() -> Records {
         id: MessageId(uuid("33333333")),
         authored_at: at(23, 0),
         text: "it's april now, and I dread it".into(),
-        braindump: false,
+        mode: Mode::Sparring.id(),
     };
     let april_fact = fact(
         "The move is planned for April.",
@@ -573,7 +573,7 @@ fn check_in(id: &str, opened_at: DateTime<Utc>, answer: Option<(&str, &str)>) ->
             id: MessageId(uuid(message_id)),
             authored_at: opened_at + chrono::Duration::minutes(1),
             text: text.into(),
-            braindump: false,
+            mode: Mode::Sparring.id(),
         }));
     }
     Session { messages, ..Session::new(SessionId(uuid(id).to_string()), opened_at, None) }

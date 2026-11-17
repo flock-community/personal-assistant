@@ -6,7 +6,8 @@ use pa_domain::context::{
     TokenCounter, Turn,
 };
 use pa_domain::model::{
-    AssistantMessage, Fact, FactId, Message, MessageId, Provenance, Subject, Thread, ThreadId, UserMessage,
+    AssistantMessage, Fact, FactId, Message, MessageId, Mode, Provenance, Subject, Thread, ThreadId,
+    UserMessage,
 };
 
 // One character is one token, so budgets can be read off the test data.
@@ -46,7 +47,7 @@ fn at() -> DateTime<Utc> {
 }
 
 fn user(text: &str) -> UserMessage {
-    UserMessage { id: MessageId::mint(), authored_at: at(), text: text.into(), braindump: false }
+    UserMessage { id: MessageId::mint(), authored_at: at(), text: text.into(), mode: Mode::Sparring.id() }
 }
 
 fn thread(name: &str) -> Thread {
@@ -866,20 +867,15 @@ mod the_calendar_block_and_braindump {
     }
 
     #[test]
-    fn a_message_sent_with_braindump_on_leads_with_the_braindump_line_in_part_7_only() {
-        let earlier = UserMessage { braindump: true, ..user("old dump") };
+    fn a_message_carries_no_mode_line_whatever_its_mode_the_stance_is_in_the_framing() {
         let context = Assembly {
-            history: vec![Message::User(earlier)],
-            current: vec![UserMessage { braindump: true, ..user("groceries, call mum") }],
-            time: Some("Current time: 16:40".into()),
+            history: vec![Message::User(UserMessage { mode: Mode::Braindump.id(), ..user("old dump") })],
+            current: vec![user("first"), UserMessage { mode: Mode::Reflect.id(), ..user("rough day") }],
             ..Assembly::default()
         }
         .assemble();
+        let texts: Vec<&str> = context.messages.iter().map(|m| m.text()).collect();
 
-        assert_eq!(context.messages[0].text(), "old dump");
-        assert_eq!(
-            context.messages[1].text(),
-            "Current time: 16:40\n\nBraindump mode: on\n\ngroceries, call mum"
-        );
+        assert_eq!(texts, ["old dump", "first", "rough day"]);
     }
 }

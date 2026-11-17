@@ -10,7 +10,7 @@ use chrono::{DateTime, Duration, Utc};
 use pa_application::port::outbound::{ModelGateway, SessionStateStore};
 use pa_application::settings::Settings;
 use pa_domain::context::{ContextAssembler, SessionState};
-use pa_domain::model::{Message, Session};
+use pa_domain::model::{Message, Mode, Session};
 use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 
@@ -175,7 +175,7 @@ async fn run_case(
     let mut last = None;
     for (turn, text) in case.turns.iter().enumerate() {
         let at = start + Duration::seconds(600 * turn as i64);
-        last = Some(backend.send(&id, batch(at, std::slice::from_ref(text), false)).await?);
+        last = Some(backend.send(&id, batch(at, std::slice::from_ref(text), Mode::Sparring)).await?);
     }
     let reply = last.ok_or_else(|| anyhow::anyhow!("{} has no turns", case.name))?;
     let session = backend.session(&id)?;

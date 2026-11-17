@@ -12,13 +12,13 @@ enum Role {
   ASSISTANT
 }
 
-/* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. braindump: the user switched braindump mode on for this message; absent means off. */
+/* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. */
 type UserMessage {
   role: Role,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
-  braindump: Boolean?
+  mode: String?
 }
 
 /* An earlier Fact that was in the model input for a reply. validFrom is when the Fact became true. */
@@ -105,7 +105,7 @@ type VoiceNoteReceipt {
   sessionId: SessionId?
 }
 
-/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0035); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with braindump true; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. */
+/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0035); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. */
 endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant} -> {
   200 -> VoiceNoteReceipt
   400 -> Problem
@@ -176,6 +176,49 @@ endpoint GetAssistant GET /assistant -> {
    the old one. 400 with code invalid-fields: the name is blank, longer than 40 characters or spans lines. */
 endpoint RenameAssistant PUT AssistantName /assistant/name -> {
   200 -> AssistantName
+  400 -> Problem
+}
+
+/* What a built-in mode comes with, so the client can reset it. */
+type BuiltInMode {
+  name: String,
+  symbol: String,
+  description: String,
+  command: String,
+  prompt: String
+}
+
+/* One mode (ADR 0043). id: a built-in code such as PLAN, or lowercase letters, digits and dashes minted by the client
+   for a mode the user added. command: the slash command without the slash. prompt: the Stance the System Framing holds
+   while a session is in this mode. retired: out of the menu, kept because messages name it; a session in it continues
+   in sessionDefault. builtIn: absent for a mode the user added; ignored on PUT. */
+type ModeDefinition {
+  id: String,
+  name: String,
+  symbol: String,
+  description: String,
+  command: String,
+  prompt: String,
+  retired: Boolean,
+  builtIn: BuiltInMode?
+}
+
+/* Every mode in menu order, and the modes a new session and a voice note start in. */
+type ModeCatalog {
+  modes: ModeDefinition[],
+  sessionDefault: String,
+  voiceNoteDefault: String
+}
+
+endpoint GetModes GET /modes -> {
+  200 -> ModeCatalog
+}
+
+/* Saves every mode at once, or none. A mode is never dropped, only retired; every built-in stays. 400 with code
+   invalid-fields: description names the field, such as modes[2].command; a prompt is refused when the System Framing
+   would go over its cap. The stance applies from the next turn. */
+endpoint SaveModes PUT ModeCatalog /modes -> {
+  200 -> ModeCatalog
   400 -> Problem
 }
 
@@ -500,8 +543,8 @@ endpoint ForgetVault DELETE /vault -> {
 
 /* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open note tasks, the
    calendar of the next 24 hours and, when switched on, the newest inbox mails. It writes the Latest developments, a
-   short brief the next turn reads next to today's focus. It never acts. */
-/* BRIEFED: the Round wrote new Latest developments. NOTHING: the model wrote an empty brief. YIELDED: a turn started
+   short brief the next turn reads next to today's focus. It never acts. 
+   BRIEFED: the Round wrote new Latest developments. NOTHING: the model wrote an empty brief. YIELDED: a turn started
    and the Round stored nothing; it does not count for the interval. UNCHANGED: the Round read what the current brief
    was written from, or nothing at all, so no model call was made. */
 enum RoundOutcome {
@@ -762,8 +805,8 @@ endpoint EraseFacts POST EraseFactsRequest /facts/erase -> {
   400 -> Problem
 }
 
-/* Erase Everything (ADR 0041): confirmation is the word the user typed in the client, ERASE. */
-/* vaultNotes: also erase the notes the assistant wrote in the Vault, those whose text is still what it wrote. Off when
+/* Erase Everything (ADR 0041): confirmation is the word the user typed in the client, ERASE. 
+   vaultNotes: also erase the notes the assistant wrote in the Vault, those whose text is still what it wrote. Off when
    left out. */
 type EraseEverythingRequest {
   confirmation: String,

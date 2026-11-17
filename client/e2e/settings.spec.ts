@@ -19,7 +19,7 @@ test("opens the settings with the gear, saves a change and keeps it after a relo
   await settings.getByRole("switch", { name: "Backstory" }).uncheck();
   await settings.getByRole("button", { name: "Save 2 changes" }).click();
 
-  await expect(settings.getByRole("status")).toHaveText("Saved. They apply from the next reply.");
+  await expect(settings.getByRole("form", { name: "Harness Settings" }).getByRole("status")).toHaveText("Saved. They apply from the next reply.");
   await expect(settings.getByRole("button", { name: "Use the default for Window" })).toBeVisible();
   await expect(settings.getByLabel("Secrets")).toContainText("OMLX_API_KEY");
 
@@ -40,7 +40,7 @@ test("a value the backend refuses is named next to its field and nothing is save
       ? route.fulfill({ status: 400, body: JSON.stringify({ code: "invalid-setting", description: "context.recall.max_distance: must be from 0 to 2" }) })
       : route.continue(),
   );
-  await settings.getByRole("button", { name: "Save" }).click();
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(settings.getByRole("alert")).toHaveText("must be from 0 to 2");
   expect((await (await page.request.get("/harness")).json()).overridden).toEqual([]);
@@ -52,7 +52,7 @@ test("a setting that applies at a restart says so, and the gear closes the page"
   const settings = page.getByRole("article", { name: "Settings" });
 
   await settings.getByRole("switch", { name: "Web search" }).check();
-  await settings.getByRole("button", { name: "Save" }).click();
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(settings.getByText("Saved; applies when the backend restarts.")).toBeVisible();
   await page.getByRole("button", { name: "Settings" }).click();

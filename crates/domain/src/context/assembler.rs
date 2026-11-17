@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use super::{BRAINDUMP_LINE, TokenCounter, split};
+use super::{TokenCounter, split};
 use crate::format::day;
 use crate::model::{ConnectorExchange, Fact, Message, MessageId, Thread, ThreadId, UserMessage};
 
@@ -204,16 +204,6 @@ impl<'t> ContextAssembler<'t> {
 
         let part5 = self.verbatim_turns(turn.history, turn.session_state, turn.current, turn.read_back);
         let (_, part7) = self.split_current(turn.current);
-        let part7: Vec<UserMessage> = part7
-            .into_iter()
-            .map(|message| {
-                if message.braindump {
-                    UserMessage { text: format!("{BRAINDUMP_LINE}\n\n{}", message.text), ..message }
-                } else {
-                    message
-                }
-            })
-            .collect();
         let matching_threads = self.render_threads(turn.threads, budget.thread as i64);
         let recalled = self.section(RECALLED, &records(turn.recalled), budget.recalled);
         let state = turn.session_state.and_then(|state| self.render_state(state, turn.read_back));

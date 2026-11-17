@@ -21,7 +21,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
-use super::{AssistantService, ConsolidationService, MemoryWatch, Ports, TaskService, VaultService, kind};
+use super::{
+    AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, VaultService, kind,
+};
 use crate::port::outbound::{
     ModelError, ModelTurn, PendingExtraction, ReplyFailure, ReplyStats, StoreError, StreamedReply,
     in_transaction,
@@ -59,6 +61,7 @@ struct Core {
     assistant: Arc<AssistantService>,
     tasks: Arc<TaskService>,
     vault: Arc<VaultService>,
+    modes: Arc<ModeService>,
     facts_changed: OnceLock<Hook>,
     /// How many turns run now: replies, resumed turns and left-over Extractions (ADR 0038 lets background work yield).
     turns: tokio::sync::watch::Sender<usize>,
@@ -112,6 +115,7 @@ impl ReplyService {
         assistant: Arc<AssistantService>,
         tasks: Arc<TaskService>,
         vault: Arc<VaultService>,
+        modes: Arc<ModeService>,
     ) -> Self {
         Self {
             core: Arc::new(Core {
@@ -124,6 +128,7 @@ impl ReplyService {
                 assistant,
                 tasks,
                 vault,
+                modes,
                 facts_changed: OnceLock::new(),
                 turns: tokio::sync::watch::channel(0).0,
             }),
@@ -707,11 +712,16 @@ impl Core {
         developments: Option<&str>,
     ) -> Result<Context, Failure> {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
+        // The Stance is the one of the Mode the batch was sent in (ADR 0043): that of its last Message.
+        let catalog = self.modes.current()?;
+        let mode =
+            batch.last().map_or_else(|| catalog.of_session(session), |message| catalog.in_use(&message.mode));
         let framing = system_framing(
             session,
             &self.assistant.current()?,
             &self.settings().place,
             self.settings().onboarding,
+            &self.modes.stance(session, mode)?,
         );
         let mut time = time_line(now, &self.settings().place);
         if !session.is_onboarding()

@@ -1,5 +1,5 @@
 //! The server-rendered client: the session list, a Session's conversation with its streamed reply, the Approval
-//! prompts and the Disclosures under each reply (ADR 0020), the Braindump switch, the Notebook, the Audit Export, and
+//! prompts and the Disclosures under each reply (ADR 0020), the Mode select (ADR 0042), the Notebook, the Audit Export, and
 //! the settings with the model switcher (ADR 0024), the Always Approvals and every Disclosure. Rendered by topcoat
 //! over the same inbound ports the JSON API uses.
 
@@ -11,7 +11,8 @@ use pa_adapters::inbound::Inbound;
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView};
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, ToolKind};
-use pa_domain::model::{ApprovalId, DisclosureId, Message, MessageId, SessionId, UserMessage};
+use pa_domain::model::{ApprovalId, DisclosureId, Message, MessageId, Mode, ModeId, SessionId, UserMessage};
+use pa_domain::modes::ModeCatalog;
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
@@ -151,7 +152,8 @@ async fn conversation(cx: &Cx) -> Result<impl View> {
     let message_count = view.session.messages.len();
     let approval_count = approvals.len();
     let closed = view.session.is_closed();
-    let entries = transcript(&view);
+    let catalog = inbound(cx).modes.catalog().await?;
+    let entries = transcript(&view, &catalog);
     let heading = view.session.title.clone().unwrap_or_else(|| "Untitled session".into());
     let meta = format!(
         "Opened {}{}{}",
@@ -160,6 +162,13 @@ async fn conversation(cx: &Cx) -> Result<impl View> {
         view.session.closed_at.map(|at| format!(" · closed {}", day(at))).unwrap_or_default(),
     );
     let url = conversation_url(&id);
+    let current_mode = catalog.of_session(&view.session).id.clone();
+    let menu: Vec<(String, String)> = catalog
+        .modes
+        .iter()
+        .filter(|mode| !mode.retired)
+        .map(|mode| (mode.id.0.clone(), mode.name.clone()))
+        .collect();
     Ok(view! {
         <section class="conversation">
             <header class="session-header">
@@ -237,9 +246,17 @@ async fn conversation(cx: &Cx) -> Result<impl View> {
                 <form class="composer" method="post" action=(format!("{url}/messages"))>
                     <textarea name="text" rows="3" required="" placeholder="Say something" autofocus=""></textarea>
                     <div class="send">
-                        <label class="braindump" title="Record loose thoughts: the assistant lists them back and adds nothing">
-                            <input type="checkbox" name="braindump" value="true">
-                            " Braindump"
+                        <label class="mode" title="How the assistant answers; the session keeps it until you switch">
+                            "Mode "
+                            <select name="mode">
+                                for (id, name) in menu {
+                                    if id == current_mode.0 {
+                                        <option value=(id) selected="">(name)</option>
+                                    } else {
+                                        <option value=(id)>(name)</option>
+                                    }
+                                }
+                            </select>
                         </label>
                         <button type="submit">"Send"</button>
                     </div>
@@ -312,17 +329,24 @@ impl ApprovalCard {
     }
 }
 
-fn transcript(view: &SessionView) -> Vec<Entry> {
+fn transcript(view: &SessionView, catalog: &ModeCatalog) -> Vec<Entry> {
+    let mut previous: Option<ModeId> = None;
     view.session
         .messages
         .iter()
         .filter_map(|message| match message {
             Message::Exchange(_) => None,
             Message::User(m) => Some(Entry {
-                class: if m.braindump { "message user braindump" } else { "message user" },
+                class: if m.mode == Mode::Braindump.id() { "message user braindump" } else { "message user" },
                 text: m.text.clone(),
-                at: if m.braindump {
-                    format!("{} · braindump", day(m.authored_at))
+                // The Mode shows where it changed (ADR 0042), by the name the catalog gives it.
+                at: if m.mode
+                    != previous
+                        .replace(m.mode.clone())
+                        .unwrap_or_else(|| catalog.session_default().id.clone())
+                {
+                    let name = catalog.find(&m.mode).map_or(m.mode.0.as_str(), |mode| mode.name.as_str());
+                    format!("{} · {}", day(m.authored_at), name.to_lowercase())
                 } else {
                     day(m.authored_at)
                 },
@@ -394,7 +418,7 @@ async fn open_session(cx: &Cx, Form(form): Form<OpenForm>) -> Result<SeeOther> {
 struct ComposeForm {
     text: String,
     #[serde(default)]
-    braindump: Option<String>,
+    mode: Option<String>,
 }
 
 /// One Utterance from the composer, sent as a Message. The reply streams in on the conversation page.
@@ -408,7 +432,7 @@ async fn send_message(cx: &Cx, Form(form): Form<ComposeForm>) -> Result<SeeOther
             id: MessageId::mint(),
             authored_at: DateTime::from_timestamp_micros(now.timestamp_micros()).unwrap_or(now),
             text: text.to_string(),
-            braindump: form.braindump.as_deref() == Some("true"),
+            mode: form.mode.map_or_else(ModeId::unspecified, ModeId),
         };
         let command =
             SendMessages { session_id: Some(id.clone()), client_group_ref: None, messages: vec![message] };

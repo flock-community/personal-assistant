@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use pa_domain::model::{ClientGroupRef, MessageId, SessionId, UserMessage};
 
-use super::SessionService;
+use super::{ModeService, SessionService};
 use crate::port::inbound::{
     SendMessages, SendOutcome, Sessions, VoiceNote, VoiceNoteContent, VoiceNoteOutcome, VoiceNotes,
 };
@@ -14,11 +14,16 @@ use crate::port::outbound::{StoreError, Transcriber, TranscriptionError};
 pub struct VoiceNoteService {
     transcriber: Arc<dyn Transcriber>,
     sessions: Arc<SessionService>,
+    modes: Arc<ModeService>,
 }
 
 impl VoiceNoteService {
-    pub fn new(transcriber: Arc<dyn Transcriber>, sessions: Arc<SessionService>) -> Self {
-        Self { transcriber, sessions }
+    pub fn new(
+        transcriber: Arc<dyn Transcriber>,
+        sessions: Arc<SessionService>,
+        modes: Arc<ModeService>,
+    ) -> Self {
+        Self { transcriber, sessions, modes }
     }
 
     /// The Session that already holds this voice note's Message, if one does.
@@ -74,8 +79,10 @@ impl VoiceNotes for VoiceNoteService {
         if text.is_empty() {
             return Ok(VoiceNoteOutcome::Silent);
         }
-        let message =
-            UserMessage { braindump: true, ..UserMessage::new(note.message_id, note.authored_at, text) };
+        let message = UserMessage {
+            mode: self.modes.current()?.voice_note_default,
+            ..UserMessage::new(note.message_id, note.authored_at, text)
+        };
         let command =
             SendMessages { session_id: None, client_group_ref: Some(group.clone()), messages: vec![message] };
         match self.sessions.send(command).await? {

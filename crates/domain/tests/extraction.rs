@@ -1,14 +1,14 @@
 use chrono::{DateTime, Utc};
 use pa_domain::context::SessionState;
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
-use pa_domain::model::{Fact, FactId, MessageId, Provenance, Subject, UserMessage};
+use pa_domain::model::{Fact, FactId, MessageId, Mode, Provenance, Subject, UserMessage};
 
 fn at() -> DateTime<Utc> {
     "2026-09-25T08:00:00Z".parse().unwrap()
 }
 
 fn message(text: &str) -> UserMessage {
-    UserMessage { id: MessageId::mint(), authored_at: at(), text: text.into(), braindump: false }
+    UserMessage { id: MessageId::mint(), authored_at: at(), text: text.into(), mode: Mode::Sparring.id() }
 }
 
 fn fact(statement: &str) -> Fact {

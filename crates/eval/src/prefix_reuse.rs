@@ -21,7 +21,7 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, TokenCounter};
 use pa_domain::extraction::{ExtractedStatement, ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, VerdictReply};
-use pa_domain::model::{Message, MessageId, SessionId};
+use pa_domain::model::{Message, MessageId, Mode, SessionId};
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, RoundPrompt};
 use regex::Regex;
@@ -208,7 +208,7 @@ async fn converse(
     let id = backend.open_session(opened)?;
     let mut prompts: Vec<Context> = Vec::new();
     for (turn, texts) in batches.iter().enumerate() {
-        backend.send(&id, batch(opened + Duration::minutes(2 * turn as i64), texts, false)).await?;
+        backend.send(&id, batch(opened + Duration::minutes(2 * turn as i64), texts, Mode::Sparring)).await?;
         prompts.extend(backend.model.last_context());
     }
     let tokens = tokens();
