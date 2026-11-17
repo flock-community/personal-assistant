@@ -246,7 +246,7 @@ impl ModeCatalog {
             let prompt = mode.prompt.trim();
             if prompt.is_empty()
                 || prompt.chars().count() > MAX_PROMPT_CHARS
-                || prompt.chars().any(|c| c.is_control() && c != '\n')
+                || prompt.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
             {
                 return refuse(field("prompt"));
             }

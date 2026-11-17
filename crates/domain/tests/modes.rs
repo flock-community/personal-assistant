@@ -110,7 +110,12 @@ fn each_field_out_of_range_is_refused_by_name() {
     assert_eq!(refused(&with(&|m| m.prompt = "  ".into()), &previous), "modes[2].prompt");
     assert_eq!(refused(&with(&|m| m.prompt = "x".repeat(2001)), &previous), "modes[2].prompt");
     assert_eq!(refused(&with(&|m| m.id = ModeId("Not An Id".into())), &previous), "modes[2].id");
+    assert_eq!(refused(&with(&|m| m.prompt = "A bell\u{7}".into()), &previous), "modes[2].prompt");
     assert_eq!(with(&|m| m.prompt = "Two\nlines".into()).validate(&previous), Ok(()));
+    assert_eq!(
+        with(&|m| m.prompt = "A list:\r\n\t1. pasted\r\n\t2. indented".into()).validate(&previous),
+        Ok(())
+    );
 }
 
 #[test]

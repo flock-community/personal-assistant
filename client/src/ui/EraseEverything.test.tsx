@@ -12,6 +12,7 @@ describe("EraseEverything", () => {
     expect(html).toMatch(/aria-label="Erased"[\s\S]*the focus of each day/);
     expect(html).toMatch(/aria-label="Erased"[\s\S]*Every Project and Task[\s\S]*Latest developments/);
     expect(html).toMatch(/aria-label="Kept"[\s\S]*Gmail and the calendar/);
+    expect(html).toMatch(/aria-label="Kept"[\s\S]*the Modes/);
     expect(html).toMatch(/aria-label="Kept"[\s\S]*notes the assistant wrote in the Vault, unless you tick the box/);
     expect(html).toMatch(/<input[^>]*type="checkbox"(?![^>]*checked)[^>]*>[\s\S]*Also erase the notes the assistant wrote in the Vault/);
     expect(html).toMatch(/<button type="submit" disabled=""[^>]*>Erase everything<\/button>/);
