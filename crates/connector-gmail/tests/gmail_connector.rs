@@ -133,6 +133,22 @@ async fn get_message_returns_the_headers_and_prefers_the_text_plain_part() {
 }
 
 #[tokio::test]
+async fn get_message_returns_the_thread_id_and_every_authentication_results_header_in_order() {
+    let (_google, mut connector) = started().await;
+
+    let message = connector.call("get_message", json!({ "id": "m-plain" })).await.json();
+    assert_eq!(message["thread_id"], "t-m-plain");
+    assert_eq!(
+        message["authentication_results"],
+        json!(["mx.google.com; dmarc=pass header.from=example.invalid", "evil.example; dmarc=fail"])
+    );
+
+    let html = connector.call("get_message", json!({ "id": "m-html" })).await.json();
+    assert_eq!(html["authentication_results"], json!([]));
+    connector.close().await;
+}
+
+#[tokio::test]
 async fn get_message_falls_back_to_stripped_html() {
     let (_google, mut connector) = started().await;
 

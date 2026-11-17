@@ -1,7 +1,7 @@
 package community.flock.personalassistant
 
 /**
- * The settings of this phone as the web client reads them over the bridge (ADR 0038), for the This phone section of
+ * The settings of this phone as the web client reads them over the bridge (ADR 0044), for the This phone section of
  * its Settings page. One JSON object: the address, where a voice note becomes text, the language and its speech pack,
  * and the counts of the voice notes the phone holds.
  */

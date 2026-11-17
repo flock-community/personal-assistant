@@ -8,9 +8,12 @@ pub mod consolidation;
 pub mod context;
 pub mod egress;
 pub mod extraction;
+pub mod mail;
 pub mod model;
 pub mod notebook;
 pub mod recall;
+pub mod round;
+pub mod tasks;
 pub mod vault;
 
 mod format;

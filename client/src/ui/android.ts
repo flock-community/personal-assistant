@@ -1,5 +1,5 @@
 /**
- * The bridge of the Android app (ADR 0038), which shows this client in its Assistant tab and puts
+ * The bridge of the Android app (ADR 0044), which shows this client in its Assistant tab and puts
  * `window.PersonalAssistantAndroid` on pages of the assistant's origin. Absent in a browser and in the desktop app.
  */
 export interface AndroidApp {

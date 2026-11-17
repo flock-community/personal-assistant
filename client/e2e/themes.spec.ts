@@ -151,7 +151,7 @@ test("the Sessions view marks the current session by its title and says closed o
   await page.getByRole("banner").getByRole("button", { name: "Sessions" }).click();
 
   const sessions = page.getByRole("navigation", { name: "Sessions" }).last();
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("first capture");
+  await expect(sessions.locator("[aria-current=true]")).toContainText("first capture");
   await expect(sessions.getByText("Closed sessions are in the Audit.", { exact: false })).toBeVisible();
 });
 

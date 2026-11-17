@@ -9,13 +9,17 @@ function render(onRecordVoiceNote?: () => void): string {
   return renderToStaticMarkup(
     <SessionsPanel
       sessions={[]}
+      waitingSessions={new Set()}
       onShowSession={noop}
       onNewSession={noop}
       onRecordVoiceNote={onRecordVoiceNote}
+      onOpenPalette={noop}
       onToggleMail={noop}
       mailOpen={false}
       onToggleCalendar={noop}
       calendarOpen={false}
+      onToggleTasks={noop}
+      tasksOpen={false}
       onToggleNotebook={noop}
       notebookOpen={false}
       onToggleAudit={noop}
@@ -25,18 +29,15 @@ function render(onRecordVoiceNote?: () => void): string {
       onToggleErase={noop}
       eraseOpen={false}
       onStartOnboarding={noop}
-      persistence="app"
-      pendingCount={0}
       onListModels={async}
       onSwitchModel={async}
-      onRenameAssistant={async}
     />,
   );
 }
 
 describe("SessionsPanel", () => {
   it("puts the voice note button next to New session in the Android app", () => {
-    expect(render(noop)).toMatch(/New session<\/button><button[^>]*aria-label="New session from a voice note"/);
+    expect(render(noop)).toMatch(/New session<\/span>(<kbd[^>]*>[^<]*<\/kbd>)?<\/button><button[^>]*aria-label="New session from a voice note"/);
   });
 
   it("has no voice note button elsewhere", () => {

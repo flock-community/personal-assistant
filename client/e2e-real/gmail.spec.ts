@@ -26,6 +26,7 @@ test("a question about mail asks for an Approval in the UI, and the allowed Look
   await expect(disclosures).toContainText("Allowed once");
   await expect(disclosures).toContainText('"query": "invoice"');
 
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Privacy Status" }).click();
   const privacy = page.getByRole("article", { name: "Privacy Status" });
   await expect(privacy.getByRole("list", { name: "All Disclosures" })).toContainText("gmail · search_messages");

@@ -1,0 +1,645 @@
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  closestCenter,
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+  type Modifier,
+  type UniqueIdentifier,
+} from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import type { Project, Task } from "../capture/port";
+import type { Outcome } from "./EraseView";
+import { Icon } from "./Icon";
+import { close, failed, globalMove, initialTasksState, replaced, unassigned, listedProjects, listedTasks, moveTo, open, showTab, overdue, tasksOf, today, visible, type TasksState, type TasksTab } from "./tasks";
+
+export interface TasksActions {
+  onListProjects: () => Promise<Outcome<Project[]>>;
+  onCreateProject: (title: string, description: string) => Promise<Outcome<Project>>;
+  onMoveProject: (projectId: string, position: number) => Promise<Outcome<Project[]>>;
+  onListTasks: () => Promise<Outcome<Task[]>>;
+  onCreateTask: (projectId: string | undefined, title: string, description: string, due?: string) => Promise<Outcome<Task>>;
+  onMoveTask: (taskId: string, position: number) => Promise<Outcome<Task[]>>;
+  onAssignTask: (taskId: string, projectId: string | undefined) => Promise<Outcome<Task>>;
+  onEditProject: (projectId: string, title: string, description: string) => Promise<Outcome<Project>>;
+  onDeleteProject: (projectId: string) => Promise<Outcome<void>>;
+  onEditTask: (taskId: string, title: string, description: string, due?: string) => Promise<Outcome<Task>>;
+  onDeleteTask: (taskId: string) => Promise<Outcome<void>>;
+  onSetTaskDone: (taskId: string, done: boolean) => Promise<Outcome<Task>>;
+}
+
+/** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. */
+export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone }: TasksActions) {
+  const [state, setState] = useState<TasksState>(initialTasksState);
+  const [busy, setBusy] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [editing, setEditing] = useState<string | undefined>(undefined);
+  const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  const [showDone, setShowDone] = useState(false);
+  const returnTo = useRef<string | undefined>(undefined);
+
+  async function readProjects() {
+    const outcome = await onListProjects();
+    setState((current) => (outcome.ok ? listedProjects(current, outcome.value) : failed(current, outcome.problem)));
+  }
+
+  async function readTasks() {
+    const outcome = await onListTasks();
+    setState((current) => (outcome.ok ? listedTasks(current, outcome.value) : failed(current, outcome.problem)));
+  }
+
+  useEffect(() => {
+    void readProjects();
+    void readTasks();
+  }, []);
+
+  useEffect(() => {
+    if (state.opened || !returnTo.current) return;
+    document.querySelector<HTMLElement>(`[data-project-id="${returnTo.current}"]`)?.focus();
+    returnTo.current = undefined;
+  }, [state.opened]);
+
+  function openProject(projectId: string) {
+    setDrafting(false);
+    setState((current) => open(current, projectId));
+  }
+
+  function backToProjects() {
+    setDrafting(false);
+    returnTo.current = state.opened;
+    setState(close);
+  }
+
+  function switchTab(tab: TasksTab) {
+    setDrafting(false);
+    setState((current) => showTab(current, tab));
+  }
+
+  async function addProject({ title, description }: Draft) {
+    setBusy(true);
+    const outcome = await onCreateProject(title, description);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return false;
+    }
+    await readProjects();
+    return true;
+  }
+
+  async function addTask({ title, description, projectId, due }: Draft) {
+    setBusy(true);
+    const outcome = await onCreateTask(projectId, title, description, due);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedTasks(current, [...(current.tasks ?? []), outcome.value]) : failed(current, outcome.problem)));
+    return outcome.ok;
+  }
+
+  async function assignTask(taskId: string, projectId: string | undefined) {
+    setBusy(true);
+    const outcome = await onAssignTask(taskId, projectId);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedTasks(current, replaced(current.tasks ?? [], outcome.value)) : failed(current, outcome.problem)));
+  }
+
+  async function editProject(projectId: string, { title, description }: Draft) {
+    setBusy(true);
+    const outcome = await onEditProject(projectId, title, description);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return false;
+    }
+    setEditing(undefined);
+    setState((current) => listedProjects(current, (current.projects ?? []).map((each) => (each.projectId === projectId ? outcome.value : each))));
+    return true;
+  }
+
+  async function deleteProject(projectId: string) {
+    setConfirming(undefined);
+    setBusy(true);
+    const outcome = await onDeleteProject(projectId);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return;
+    }
+    setState((current) => listedTasks(listedProjects(current, (current.projects ?? []).filter((each) => each.projectId !== projectId)), unassigned(current.tasks ?? [], projectId)));
+  }
+
+  async function editTask(taskId: string, { title, description, due }: Draft) {
+    setBusy(true);
+    const outcome = await onEditTask(taskId, title, description, due);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return false;
+    }
+    setEditing(undefined);
+    setState((current) => listedTasks(current, replaced(current.tasks ?? [], outcome.value)));
+    return true;
+  }
+
+  async function deleteTask(taskId: string) {
+    setConfirming(undefined);
+    setBusy(true);
+    const outcome = await onDeleteTask(taskId);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedTasks(current, (current.tasks ?? []).filter((each) => each.taskId !== taskId)) : failed(current, outcome.problem)));
+  }
+
+  async function setDone(taskId: string, done: boolean) {
+    setBusy(true);
+    const outcome = await onSetTaskDone(taskId, done);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedTasks(current, replaced(current.tasks ?? [], outcome.value)) : failed(current, outcome.problem)));
+  }
+
+  function taskRow(task: Task) {
+    if (editing === task.taskId) {
+      return <DraftForm label={`Edit ${task.title}`} busy={busy} initial={task} dated onSubmit={(draft) => editTask(task.taskId, draft)} onClose={() => setEditing(undefined)} />;
+    }
+    return (
+      <>
+        <input
+          type="checkbox"
+          aria-label={`Mark ${task.title} done`}
+          checked={task.done}
+          disabled={busy}
+          onChange={(event) => void setDone(task.taskId, event.target.checked)}
+          onPointerDown={keepFromRow}
+          onKeyDown={(event) => event.stopPropagation()}
+          className="task-done"
+        />
+        <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
+          {task.due && <DueDay task={task} />}
+          {confirming === task.taskId && (
+            <ConfirmDelete question={`Delete ${task.title}?`} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
+          )}
+        </Entry>
+        <ProjectPicker task={task} projects={projects ?? []} disabled={busy} onPick={assignTask} />
+        <RowActions title={task.title} disabled={busy} onEdit={() => startEditing(task.taskId)} onDelete={() => setConfirming(task.taskId)} />
+      </>
+    );
+  }
+
+  function startEditing(id: string) {
+    setConfirming(undefined);
+    setEditing(id);
+  }
+
+  async function moveProject(projects: Project[], projectId: string, from: number, to: number) {
+    setBusy(true);
+    setState((current) => ({ ...current, projects: moveTo(projects, from, to) }));
+    const outcome = await onMoveProject(projectId, to);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedProjects(current, outcome.value) : failed({ ...current, projects }, outcome.problem)));
+  }
+
+  async function moveTask(tasks: Task[], taskId: string, from: number, to: number) {
+    setBusy(true);
+    setState((current) => listedTasks(current, moveTo(tasks, from, to)));
+    const outcome = await onMoveTask(taskId, to);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedTasks(current, outcome.value) : failed(listedTasks(current, tasks), outcome.problem)));
+  }
+
+  const { projects, tasks } = state;
+  const shownAll = tasks && visible(tasks, showDone);
+  const opened = projects?.find((project) => project.projectId === state.opened);
+  const problem = state.problem && (
+    <p role="alert" className="m-0 mb-4 break-words text-danger">
+      {state.problem}
+    </p>
+  );
+
+  if (opened) {
+    const own = tasks && tasksOf(tasks, opened.projectId);
+    const shown = own && visible(own, showDone);
+    return (
+      <article aria-label={`Project ${opened.title}`} className="page hud-frame text-ink">
+        <p className="m-0 mb-4">
+          <button type="button" onClick={backToProjects} className="hud-button">
+            <Icon name="chevron" className="h-4 w-4 rotate-90" />
+            Projects
+          </button>
+        </p>
+        <h2 className="page-heading break-words">{opened.title}</h2>
+        {opened.description && <p className="m-0 mb-5 break-words whitespace-pre-wrap text-muted">{opened.description}</p>}
+        {problem}
+        <section aria-label="Backlog">
+          <ListHeader label="Backlog" count={own?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <DoneToggle tasks={own} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
+          {drafting && (
+            <DraftForm label="New task" busy={busy} dated onSubmit={(draft) => addTask({ ...draft, projectId: opened.projectId })} onClose={() => setDrafting(false)} />
+          )}
+          {own !== undefined && own.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
+          {own !== undefined && own.length > 0 && shown?.length === 0 && <p className="m-0 text-muted">All done.</p>}
+          {tasks !== undefined && shown !== undefined && shown.length > 0 && (
+            <RankedList
+              label="Tasks by priority"
+              items={shown}
+              idOf={(task) => task.taskId}
+              titleOf={(task) => task.title}
+              disabled={busy}
+              onMove={(taskId, from, to) => {
+                const move = globalMove(tasks, shown, from, to);
+                if (move) void moveTask(tasks, taskId, move.from, move.to);
+              }}
+              render={taskRow}
+            />
+          )}
+        </section>
+      </article>
+    );
+  }
+
+  return (
+    <article aria-label="Tasks" className="page hud-frame text-ink">
+      <p aria-hidden="true" className="hud-label page-kicker">
+        Tasks <span className="text-accent">//</span> {state.tab === "all" ? "every task by priority" : "projects by priority"}
+      </p>
+      <div role="group" aria-label="Show" className="mb-4 flex gap-2">
+        <button type="button" aria-pressed={state.tab === "projects"} onClick={() => switchTab("projects")} className="mail-chip">
+          Projects
+        </button>
+        <button type="button" aria-pressed={state.tab === "all"} onClick={() => switchTab("all")} className="mail-chip">
+          All tasks
+        </button>
+      </div>
+      {problem}
+      {state.tab === "all" ? (
+        <section aria-label="All tasks">
+          <ListHeader label="All tasks" count={tasks?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <DoneToggle tasks={tasks} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
+          {drafting && <DraftForm label="New task" busy={busy} projects={projects ?? []} dated onSubmit={addTask} onClose={() => setDrafting(false)} />}
+          {tasks !== undefined && tasks.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
+          {tasks !== undefined && tasks.length > 0 && shownAll?.length === 0 && <p className="m-0 text-muted">All done.</p>}
+          {tasks !== undefined && shownAll !== undefined && shownAll.length > 0 && (
+            <RankedList
+              label="All tasks by priority"
+              items={shownAll}
+              idOf={(task) => task.taskId}
+              titleOf={(task) => task.title}
+              disabled={busy}
+              onMove={(taskId, from, to) => {
+                const move = globalMove(tasks, shownAll, from, to);
+                if (move) void moveTask(tasks, taskId, move.from, move.to);
+              }}
+              render={taskRow}
+            />
+          )}
+        </section>
+      ) : (
+        <section aria-label="Projects">
+          <ListHeader label="Projects" count={projects?.length} noun="project" drafting={drafting} onDraft={() => setDrafting(true)} />
+          {drafting && <DraftForm label="New project" busy={busy} onSubmit={addProject} onClose={() => setDrafting(false)} />}
+          {projects !== undefined && projects.length === 0 && !drafting && <p className="m-0 text-muted">No projects yet.</p>}
+          {projects !== undefined && projects.length > 0 && (
+            <RankedList
+              label="Projects by priority"
+              items={projects}
+              idOf={(project) => project.projectId}
+              titleOf={(project) => project.title}
+              disabled={busy}
+              onMove={(projectId, from, to) => void moveProject(projects, projectId, from, to)}
+              render={(project) => {
+                if (editing === project.projectId) {
+                  return (
+                    <DraftForm
+                      label={`Edit ${project.title}`}
+                      busy={busy}
+                      initial={project}
+                      onSubmit={(draft) => editProject(project.projectId, draft)}
+                      onClose={() => setEditing(undefined)}
+                    />
+                  );
+                }
+                const owned = tasks && tasksOf(tasks, project.projectId).length;
+                return (
+                  <>
+                    <Entry
+                      title={
+                        <button type="button" data-project-id={project.projectId} onClick={() => openProject(project.projectId)} className="task-open">
+                          {project.title}
+                        </button>
+                      }
+                      description={project.description}
+                    >
+                      {confirming === project.projectId && (
+                        <ConfirmDelete
+                          question={`Delete ${project.title}? ${owned ? `Its ${countOf(owned, "task")} stay, without a project.` : "It has no tasks."}`}
+                          onDelete={() => void deleteProject(project.projectId)}
+                          onCancel={() => setConfirming(undefined)}
+                        />
+                      )}
+                    </Entry>
+                    <RowActions title={project.title} disabled={busy} onEdit={() => startEditing(project.projectId)} onDelete={() => setConfirming(project.projectId)} />
+                  </>
+                );
+              }}
+            />
+          )}
+        </section>
+      )}
+    </article>
+  );
+}
+
+function countOf(count: number, noun: string) {
+  return `${count} ${count === 1 ? noun : `${noun}s`}`;
+}
+
+function ListHeader({ label, count, noun, drafting, onDraft }: { label: string; count?: number; noun: string; drafting: boolean; onDraft: () => void }) {
+  return (
+    <div className="mb-3 flex items-center gap-3">
+      <h2 className="hud-label m-0 text-accent">{label}</h2>
+      {count !== undefined && <span className="hud-label">{countOf(count, noun)}</span>}
+      <button type="button" onClick={onDraft} disabled={drafting} className="hud-button ml-auto">
+        <Icon name="plus" />
+        New {noun}
+      </button>
+    </div>
+  );
+}
+
+/** Done Tasks are hidden until the user asks for them; they keep their place in the rank. */
+function DoneToggle({ tasks, showDone, onToggle }: { tasks?: Task[]; showDone: boolean; onToggle: () => void }) {
+  const done = tasks?.filter((task) => task.done).length ?? 0;
+  if (done === 0) return null;
+  return (
+    <p className="m-0 mb-3">
+      <button type="button" aria-pressed={showDone} onClick={onToggle} className="mail-chip">
+        Show done ({done})
+      </button>
+    </p>
+  );
+}
+
+function Entry({ title, description, children }: { title: ReactNode; description: string; children?: ReactNode }) {
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="break-words">{title}</div>
+      {description && <p className="m-0 mt-1 text-sm break-words whitespace-pre-wrap text-muted">{description}</p>}
+      {children}
+    </div>
+  );
+}
+
+/** Keeps a pointer on a row's own controls from starting a drag of the row. */
+function keepFromRow(event: PointerEvent) {
+  event.stopPropagation();
+}
+
+function RowActions({ title, disabled, onEdit, onDelete }: { title: string; disabled: boolean; onEdit: () => void; onDelete: () => void }) {
+  return (
+    <div className="flex flex-none gap-1" onPointerDown={keepFromRow}>
+      <button type="button" aria-label={`Edit ${title}`} title="Edit" disabled={disabled} onClick={onEdit} className="task-action">
+        <Icon name="pencil" />
+      </button>
+      <button type="button" aria-label={`Delete ${title}`} title="Delete" disabled={disabled} onClick={onDelete} className="task-action task-action-danger">
+        <Icon name="trash" />
+      </button>
+    </div>
+  );
+}
+
+function ConfirmDelete({ question, onDelete, onCancel }: { question: string; onDelete: () => void; onCancel: () => void }) {
+  return (
+    <div
+      role="group"
+      aria-label="Confirm delete"
+      onPointerDown={keepFromRow}
+      onKeyDown={(event) => event.key === "Escape" && onCancel()}
+      className="danger-zone mt-2 flex flex-wrap items-center gap-2 text-ink"
+    >
+      <span>{question}</span>
+      <button type="button" onClick={onDelete} className="hud-button hud-button-danger">
+        Delete
+      </button>
+      <button type="button" onClick={onCancel} className="hud-button" autoFocus>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+const vertical: Modifier = ({ transform }) => ({ ...transform, x: 0 });
+
+/** A list ranked by dragging a row, or by keyboard: Space on a row's grip picks it up, arrows move it, Space drops. */
+function RankedList<T>({
+  label,
+  items,
+  idOf,
+  titleOf,
+  disabled,
+  onMove,
+  render,
+}: {
+  label: string;
+  items: T[];
+  idOf: (item: T) => string;
+  titleOf: (item: T) => string;
+  disabled: boolean;
+  onMove: (id: string, from: number, to: number) => void;
+  render: (item: T) => ReactNode;
+}) {
+  const [active, setActive] = useState<UniqueIdentifier | undefined>(undefined);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const ids = items.map(idOf);
+  const titles = new Map(items.map((item) => [idOf(item), titleOf(item)]));
+  const titled = (id: UniqueIdentifier) => titles.get(String(id)) ?? "";
+  const place = (id: UniqueIdentifier) => `position ${ids.indexOf(String(id)) + 1} of ${ids.length}`;
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${titled(active.id)}, ${place(active.id)}.`,
+    onDragOver: ({ active, over }) => (over ? `${titled(active.id)} moved to ${place(over.id)}.` : `${titled(active.id)} is outside the list.`),
+    onDragEnd: ({ active, over }) => (over ? `${titled(active.id)} dropped at ${place(over.id)}.` : `${titled(active.id)} put back.`),
+    onDragCancel: ({ active }) => `Moving ${titled(active.id)} cancelled, put back.`,
+  };
+
+  function drop({ active, over }: DragEndEvent) {
+    setActive(undefined);
+    if (!over) return;
+    const from = ids.indexOf(String(active.id));
+    const to = ids.indexOf(String(over.id));
+    if (from !== to) onMove(String(active.id), from, to);
+  }
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      modifiers={[vertical]}
+      accessibility={{ announcements }}
+      onDragStart={({ active }) => setActive(active.id)}
+      onDragEnd={drop}
+      onDragCancel={() => setActive(undefined)}
+    >
+      <SortableContext items={ids} strategy={verticalListSortingStrategy} disabled={disabled}>
+        <ol aria-label={label} className="m-0 list-none space-y-2 p-0">
+          {items.map((item) => (
+            <RankedRow key={idOf(item)} id={idOf(item)} title={titleOf(item)}>
+              {render(item)}
+            </RankedRow>
+          ))}
+        </ol>
+      </SortableContext>
+      <DragOverlay>
+        {items
+          .filter((item) => idOf(item) === active)
+          .map((item) => (
+            <div key={idOf(item)} className="record ranked-row ranked-row-lifted">
+              <span className="ranked-grip">
+                <Icon name="grip" />
+              </span>
+              {render(item)}
+            </div>
+          ))}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
+function RankedRow({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      {...listeners}
+      data-dragging={isDragging || undefined}
+      className="record ranked-row"
+    >
+      <button
+        type="button"
+        ref={setActivatorNodeRef}
+        {...attributes}
+        aria-label={`Reorder ${title}`}
+        className="ranked-grip"
+      >
+        <Icon name="grip" />
+      </button>
+      {children}
+    </li>
+  );
+}
+
+/** The Project of a Task, picked on its row. Its pointer and key events stay off the row, so picking never starts a drag. */
+function ProjectPicker({ task, projects, disabled, onPick }: { task: Task; projects: Project[]; disabled: boolean; onPick: (taskId: string, projectId: string | undefined) => void }) {
+  return (
+    <select
+      aria-label={`Project of ${task.title}`}
+      value={task.projectId ?? ""}
+      disabled={disabled}
+      onChange={(event) => onPick(task.taskId, event.target.value || undefined)}
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      className="hud-input task-project"
+    >
+      <ProjectOptions projects={projects} />
+    </select>
+  );
+}
+
+function ProjectOptions({ projects }: { projects: Project[] }) {
+  return (
+    <>
+      <option value="">No project</option>
+      {projects.map((project) => (
+        <option key={project.projectId} value={project.projectId}>
+          {project.title}
+        </option>
+      ))}
+    </>
+  );
+}
+
+/** The due day of a Task on its row, marked when it has passed and the Task is not done. */
+function DueDay({ task }: { task: Task }) {
+  const late = overdue(task, today());
+  const shown = new Date(`${task.due}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return (
+    <p className={`m-0 mt-1 text-sm ${late ? "text-danger" : "text-muted"}`}>
+      Due <time dateTime={task.due ?? undefined}>{shown}</time>
+      {late && " (overdue)"}
+    </p>
+  );
+}
+
+interface Draft {
+  title: string;
+  description: string;
+  projectId?: string;
+  due?: string;
+}
+
+/** With `projects`, it also asks for the Project of the new Task, none by default; with `dated`, for its due day. With
+ * `initial`, it edits those fields in place. */
+function DraftForm({
+  label,
+  busy,
+  projects,
+  dated,
+  initial,
+  onSubmit,
+  onClose,
+}: {
+  label: string;
+  busy: boolean;
+  projects?: Project[];
+  dated?: boolean;
+  initial?: { title: string; description: string; due?: string | null };
+  onSubmit: (draft: Draft) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [projectId, setProjectId] = useState("");
+  const [due, setDue] = useState(initial?.due ?? "");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!title.trim()) return;
+    if ((await onSubmit({ title: title.trim(), description: description.trim(), projectId: projectId || undefined, due: due || undefined })) && !initial) {
+      setTitle("");
+      setDescription("");
+      setDue("");
+    }
+  }
+
+  return (
+    <form
+      aria-label={label}
+      onSubmit={(event) => void submit(event)}
+      onKeyDown={(event) => event.key === "Escape" && onClose()}
+      onPointerDown={keepFromRow}
+      className={initial ? "flex min-w-0 flex-1 flex-col gap-2" : "record mb-3 flex flex-col gap-2"}
+    >
+      <input aria-label="Title" placeholder={`${label} title`} value={title} onChange={(event) => setTitle(event.target.value)} className="hud-input" autoComplete="off" autoFocus />
+      <textarea aria-label="Description" placeholder="Description (optional)" value={description} onChange={(event) => setDescription(event.target.value)} rows={2} className="hud-input" />
+      {dated && <input type="date" aria-label="Due date" value={due} onChange={(event) => setDue(event.target.value)} className="hud-input" />}
+      {projects && (
+        <select aria-label="Project" value={projectId} onChange={(event) => setProjectId(event.target.value)} className="hud-input">
+          <ProjectOptions projects={projects} />
+        </select>
+      )}
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy || !title.trim()} className="hud-button">
+          {initial ? "Save" : "Add"}
+        </button>
+        <button type="button" onClick={onClose} className="hud-button">
+          {initial ? "Cancel" : "Done"}
+        </button>
+      </div>
+    </form>
+  );
+}

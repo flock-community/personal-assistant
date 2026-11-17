@@ -2,16 +2,22 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, TimeZone, Utc};
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
-use pa_domain::context::SessionState;
+use pa_domain::context::{Place, SessionState};
+use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{
-    AssistantMessage, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, Session, SessionId,
-    Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    AssistantMessage, Fact, FactId, Message, MessageId, Provenance, Relation, RelationId, RoundId, Session,
+    SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
+use pa_domain::round::RoundBrief;
 use regex::Regex;
 use uuid::Uuid;
 
 fn at(day: u32, minute: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 9, day, 8, minute, 0).unwrap()
+}
+
+fn place() -> Place {
+    Place::new("Amsterdam", "Europe/Amsterdam").unwrap()
 }
 
 fn uuid(prefix: &str) -> Uuid {
@@ -131,6 +137,9 @@ fn render(records: &Records) -> Vec<AuditPage> {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        mail_assist: &[],
+        briefs: &[],
+        place: &place(),
     })
 }
 
@@ -286,6 +295,9 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        mail_assist: &[],
+        briefs: &[],
+        place: &place(),
     });
     assert!(
         page(&pages, "Thread House move 7a7a")
@@ -349,6 +361,9 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        mail_assist: &[],
+        briefs: &[],
+        place: &place(),
     });
 
     assert_eq!(
@@ -400,6 +415,9 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         disclosures: std::slice::from_ref(&disclosure),
         exchanges: &exchanges,
         relations: &HashMap::new(),
+        mail_assist: &[],
+        briefs: &[],
+        place: &place(),
     });
 
     let first = page(&pages, "Session 2026-09-16 aaaa");
@@ -433,6 +451,9 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &[(al.id, al.clone()), (alice.id, alice.clone())].into_iter().collect(),
+        mail_assist: &[],
+        briefs: &[],
+        place: &place(),
     });
 
     for title in ["Relation Al a1a1", "Relation Alice a11c"] {
@@ -442,4 +463,234 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         page(&pages, "Index")
             .contains("- [[Relation Al a1a1]] · Facts: 1\n- [[Relation Alice a11c]] · Facts: 1\n")
     );
+}
+
+fn mail_assist_row(mail: &str, kind: MailAssistKind, model: Option<&str>, body: &str) -> MailAssistEntry {
+    MailAssistEntry {
+        mail_id: mail.into(),
+        thread_id: format!("t-{mail}"),
+        kind,
+        body: body.into(),
+        model: model.map(str::to_string),
+        created_at: at(16, 1),
+        updated_at: at(16, 5),
+    }
+}
+
+fn render_mail_assist(rows: &[MailAssistEntry]) -> Vec<AuditPage> {
+    audit_export(&AuditRecords {
+        sessions: &[],
+        facts: &[],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        mail_assist: rows,
+        briefs: &[],
+        place: &place(),
+    })
+}
+
+#[test]
+fn the_mail_assist_page_lists_every_row_with_its_mail_thread_kind_model_dates_and_body() {
+    let pages = render_mail_assist(&[
+        mail_assist_row("m1", MailAssistKind::Summary, Some("test-model"), "Anna asks\nfor a viewing."),
+        mail_assist_row("m2", MailAssistKind::Draft, None, "Dear Anna"),
+    ]);
+
+    assert_eq!(
+        page(&pages, "Mail assist"),
+        "# Mail assist\n\n\
+         m1 · thread t-m1 · summary · test-model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         > Anna asks\n> for a viewing.\n\n\
+         m2 · thread t-m2 · draft · no model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         > Dear Anna\n"
+    );
+    assert_eq!(pages.iter().find(|p| p.title == "Mail assist").unwrap().path, "Mail assist.md");
+    assert!(page(&pages, "Index").contains("## Mail assist (2)\n\n- [[Mail assist]]"));
+}
+
+#[test]
+fn without_mail_assist_rows_there_is_no_mail_assist_page() {
+    let pages = render_mail_assist(&[]);
+
+    assert!(pages.iter().all(|p| p.title != "Mail assist"));
+    assert!(!page(&pages, "Index").contains("Mail assist"));
+}
+
+fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
+    audit_export(&AuditRecords {
+        sessions: &[],
+        facts: &[],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        mail_assist: &[],
+        briefs,
+        place: &place(),
+    })
+}
+
+#[test]
+fn the_latest_developments_page_lists_every_kept_brief_oldest_first() {
+    let brief = |minute: u32, text: &str, from_mail: bool| RoundBrief {
+        round_id: RoundId::mint(),
+        written_at: at(16, minute),
+        text: text.into(),
+        fingerprint: "f".into(),
+        from_mail,
+        model: Some("test-model".into()),
+    };
+
+    let pages = render_briefs(&[brief(5, "The viewing moved.", true), brief(1, "Offer due Friday.", false)]);
+
+    assert_eq!(
+        page(&pages, "Latest developments"),
+        "# Latest developments\n\n\
+         Written 2026-09-16 08:01 · test-model\n\n> Offer due Friday.\n\n\
+         Written 2026-09-16 08:05 · test-model · read mail\n\n> The viewing moved.\n"
+    );
+    assert!(page(&pages, "Index").contains("## Latest developments (2)\n\n- [[Latest developments]]"));
+    assert!(render_briefs(&[]).iter().all(|p| p.title != "Latest developments"));
+}
+
+fn check_in(id: &str, opened_at: DateTime<Utc>, answer: Option<(&str, &str)>) -> Session {
+    let question = AssistantMessage {
+        id: MessageId::mint(),
+        authored_at: opened_at,
+        text: pa_domain::context::check_in_message().into(),
+        answers: vec![],
+        recalled: vec![],
+    };
+    let mut messages = vec![Message::Assistant(question)];
+    if let Some((message_id, text)) = answer {
+        messages.push(Message::User(UserMessage {
+            id: MessageId(uuid(message_id)),
+            authored_at: opened_at + chrono::Duration::minutes(1),
+            text: text.into(),
+            braindump: false,
+        }));
+    }
+    Session { messages, ..Session::new(SessionId(uuid(id).to_string()), opened_at, None) }
+}
+
+fn render_sessions(
+    sessions: &[Session],
+    facts: &[Fact],
+    states: &HashMap<SessionId, SessionState>,
+) -> Vec<AuditPage> {
+    audit_export(&AuditRecords {
+        sessions,
+        facts,
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: states,
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        mail_assist: &[],
+        briefs: &[],
+        place: &place(),
+    })
+}
+
+#[test]
+fn the_focus_of_each_day_is_the_answer_to_its_earliest_answered_check_in_where_the_user_is() {
+    // 23:30 UTC on the 16th is the 17th in Amsterdam.
+    let late = check_in(
+        "cccc0000",
+        Utc.with_ymd_and_hms(2026, 9, 16, 23, 30, 0).unwrap(),
+        Some(("55555555", "Finish the tax return")),
+    );
+    let unanswered = check_in("dddd0000", at(16, 0), None);
+    let first = check_in("eeee0000", at(16, 5), Some(("66666666", "Call the movers")));
+    let second = check_in("ffff0000", at(16, 40), Some(("77777777", "Something else")));
+    let pages = render_sessions(&[second, late, unanswered, first], &[], &HashMap::new());
+
+    assert_eq!(
+        page(&pages, "Focus by day"),
+        "# Focus by day
+
+## 2026-09-16
+
+> Call the movers
+
+The answer to the check-in: [[Session 2026-09-16 eeee#User · 66666666]]
+
+## 2026-09-17
+
+> Finish the tax return
+
+The answer to the check-in: [[Session 2026-09-16 cccc#User · 55555555]]
+"
+    );
+    assert!(page(&pages, "Index").contains("\n## Focus by day (2)\n\n- [[Focus by day]]\n"));
+    assert!(
+        page(&pages, "Session 2026-09-16 eeee")
+            .contains("\nCheck-in: its answer is the focus of 2026-09-16, in [[Focus by day]].\n")
+    );
+    assert!(!page(&pages, "Session 2026-09-16 ffff").contains("Check-in:"));
+}
+
+#[test]
+fn without_an_answered_check_in_there_is_no_focus_page() {
+    let pages = render_sessions(&[check_in("dddd0000", at(16, 0), None)], &[], &HashMap::new());
+
+    assert!(pages.iter().all(|page| page.title != "Focus by day"));
+    assert!(!page(&pages, "Index").contains("Focus"));
+}
+
+#[test]
+fn a_session_page_shows_the_whole_session_state() {
+    let records = records();
+    let state = SessionState {
+        intent: Some("Plan the move.".into()),
+        language: Some("Dutch".into()),
+        constraints: vec!["No moving on a weekday.".into()],
+        removed_constraints: vec!["Before February.".into()],
+        decisions: vec!["Hire movers.".into()],
+        open_questions: vec!["Which movers?".into()],
+    };
+    let states = HashMap::from([(records.first.id.clone(), state)]);
+    let pages = render_sessions(std::slice::from_ref(&records.first), &[], &states);
+
+    assert!(page(&pages, "Session 2026-09-16 aaaa").contains(
+        "\nIntent: Plan the move.
+
+Language: Dutch
+
+Constraints:
+
+- No moving on a weekday.
+
+Removed constraints:
+
+- Before February.
+
+Decisions:
+
+- Hire movers.
+
+Open questions:
+
+- Which movers?
+"
+    ));
+}
+
+#[test]
+fn a_fact_line_names_the_part_of_the_model_it_belongs_to() {
+    let records = records();
+    let backstory = Fact {
+        part: Some(pa_domain::model::ModelPart::Backstory),
+        ..fact("I live in Utrecht.", Provenance::Asserted, at(16, 0), None, None, records.march.id)
+    };
+    let pages = render_sessions(std::slice::from_ref(&records.first), &[backstory], &HashMap::new());
+
+    assert!(page(&pages, "The user").contains(" · asserted · Backstory · I live in Utrecht. · "));
 }

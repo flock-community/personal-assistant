@@ -33,7 +33,7 @@ fn app() -> App {
     App::on(fakes(), configured())
 }
 
-/// The Vault's tools offered on the last turn; `rename_assistant` is always on offer besides them.
+/// The Vault's tools offered on the last turn; the in-process tools are always on offer besides them.
 fn offered(app: &App) -> Vec<String> {
     app.fakes
         .model

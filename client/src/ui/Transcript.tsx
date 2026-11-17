@@ -1,5 +1,4 @@
 import { useId, useState } from "react";
-import { persistenceKept, persistenceLabel, type PersistenceState } from "../capture/buffer";
 import type { Disclosure, RecalledFact } from "../capture/port";
 import { useAssistantName } from "./assistantName";
 import { DisclosureDot, DisclosureList } from "./DisclosureList";
@@ -161,12 +160,10 @@ export function RecalledList({ id, facts, hidden, label = "Earlier facts used" }
 export function ColdOpen({
   reactor,
   backend,
-  persistence,
   pendingCount,
 }: {
   reactor: ReactorState;
   backend: BackendStatus;
-  persistence: PersistenceState;
   pendingCount: number;
 }) {
   const name = useAssistantName();
@@ -186,10 +183,6 @@ export function ColdOpen({
         <div>
           <dt>Backend</dt>
           <dd className={backend.kind === "unreachable" ? "text-danger" : ""}>{link}</dd>
-        </div>
-        <div>
-          <dt>Storage</dt>
-          <dd className={persistenceKept(persistence) ? "" : "text-pending"}>{persistenceLabel(persistence)}</dd>
         </div>
         <div>
           <dt>Queue</dt>

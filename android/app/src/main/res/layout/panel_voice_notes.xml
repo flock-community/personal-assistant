@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Voice notes view (ADR 0038), and all there is over the lock screen: the reactor says what the recorder does, and
+<!-- The Voice notes view (ADR 0044), and all there is over the lock screen: the reactor says what the recorder does, and
      the frame below holds what only an unlocked phone may see. Backgrounds of the controls are bevelled in code (Hud). -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/voice_notes"

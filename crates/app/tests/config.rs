@@ -30,6 +30,48 @@ fn the_example_file_is_the_defaults() {
 }
 
 #[test]
+fn the_mail_assist_defaults_are_the_ones_of_the_decision() {
+    let m = Config::parse(EXAMPLE).unwrap().settings().unwrap().mail_assist;
+    assert_eq!((m.summary.cap, m.summary.ttl_days), (500, 14));
+    assert_eq!((m.verdict.cap, m.verdict.ttl_days), (2000, 30));
+    assert_eq!((m.draft.cap, m.draft.ttl_days), (100, 60));
+    assert_eq!(
+        (m.prefetch, m.wake_minutes, m.sweep_every_hours, m.prefetch_every_hours, m.prefetch_max_mails),
+        (false, 15, 6, 1, 25)
+    );
+}
+
+#[test]
+fn rounds_are_off_by_default_with_the_defaults_of_the_decision() {
+    let r = Config::parse(EXAMPLE).unwrap().settings().unwrap().rounds;
+    assert!(!r.enabled);
+    assert_eq!(
+        (
+            r.interval_minutes,
+            r.idle_minutes,
+            r.quiet_start,
+            r.quiet_end,
+            r.max_round_seconds,
+            r.lookback_hours
+        ),
+        (60, 5, 22, 8, 120, 24)
+    );
+    assert_eq!(
+        (r.sources.vault, r.sources.note_tasks, r.sources.calendar, r.sources.mail),
+        (true, true, true, false)
+    );
+    let on = Config::parse("[rounds]\nenabled = true\nsources = { note_tasks = false, mail = true }")
+        .unwrap()
+        .settings()
+        .unwrap();
+    let s = on.rounds.sources;
+    assert_eq!(
+        (on.rounds.enabled, s.vault, s.note_tasks, s.calendar, s.mail),
+        (true, true, false, true, true)
+    );
+}
+
+#[test]
 fn the_backend_listens_on_loopback_by_default() {
     assert!(Config::default().server.host.is_loopback());
 }

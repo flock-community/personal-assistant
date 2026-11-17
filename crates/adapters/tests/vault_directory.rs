@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use pa_adapters::outbound::vault::VaultDirectory;
-use pa_application::port::outbound::VaultFolder;
+use pa_application::port::outbound::{VaultFolder, WrittenNote};
 use pa_domain::vault::Vault;
 use tempfile::TempDir;
 
@@ -40,8 +40,8 @@ fn setup() -> Setup {
     note(&root, "attachment.png", "not a note", 0);
     note(&root, ".obsidian/workspace.md", "hidden settings", 0);
     note(&root, ".trash/old.md", "thrown away", 0);
-    note(&root, "assistant/Threads/House.md", "the Notebook's own page", 0);
-    let folder = VaultDirectory::new([root.join("assistant")], Some(base.clone()));
+    note(&root, "assistant-pages/Threads/House.md", "the Notebook's own page", 0);
+    let folder = VaultDirectory::new([root.join("assistant-pages")], Some(base.clone()));
     let vault =
         Vault { root: folder.resolve(root.to_str().unwrap()).unwrap(), writable_folder: "Assistant".into() };
     Setup { _dir: dir, outside, vault, folder }
@@ -87,7 +87,7 @@ fn a_path_out_of_the_vault_into_a_hidden_folder_the_notebook_or_a_file_that_is_n
         outside.to_str().unwrap(),
         ".obsidian/workspace.md",
         ".trash/old.md",
-        "assistant/Threads/House.md",
+        "assistant-pages/Threads/House.md",
         "attachment.png",
         "Projects",
         "Projects/Missing.md",
@@ -173,9 +173,9 @@ fn a_write_through_a_link_or_into_the_notebook_is_refused_and_leaves_nothing_out
     assert!(s.folder.create(&s.vault, "x.md", "leak").is_err());
     assert!(!s.outside.join("x.md").exists());
 
-    let into_notebook = Vault { writable_folder: "assistant".into(), ..s.vault.clone() };
+    let into_notebook = Vault { writable_folder: "assistant-pages".into(), ..s.vault.clone() };
     assert!(s.folder.create(&into_notebook, "Threads/New.md", "x").is_err());
-    assert!(!s.vault.root.join("assistant/Threads/New.md").exists());
+    assert!(!s.vault.root.join("assistant-pages/Threads/New.md").exists());
 
     fs::remove_file(s.vault.root.join("Assistant")).unwrap();
     fs::create_dir(s.vault.root.join("Assistant")).unwrap();
@@ -193,4 +193,44 @@ fn a_long_note_is_cut_at_the_read_limit() {
     let read = s.folder.read(&s.vault, "Long.md").unwrap();
     assert!(read.truncated);
     assert_eq!(read.text.len(), 24_000);
+}
+
+#[test]
+fn erase_written_deletes_a_note_only_while_it_holds_what_the_assistant_wrote() {
+    let s = setup();
+    s.folder.create(&s.vault, "Research/Heat pumps", "# Heat pumps").unwrap();
+    s.folder.create(&s.vault, "Plan", "# Plan").unwrap();
+    fs::write(s.vault.root.join("Assistant/Plan.md"), "# Plan\n\nMy own edit.").unwrap();
+
+    assert_eq!(
+        s.folder.erase_written(&s.vault, "Research/Heat pumps", "# Heat pumps").unwrap(),
+        WrittenNote::Erased
+    );
+    assert_eq!(s.folder.erase_written(&s.vault, "Plan", "# Plan").unwrap(), WrittenNote::Changed);
+    assert_eq!(
+        s.folder.erase_written(&s.vault, "Research/Heat pumps", "# Heat pumps").unwrap(),
+        WrittenNote::Gone
+    );
+
+    assert!(!s.vault.root.join("Assistant/Research/Heat pumps.md").exists());
+    assert_eq!(fs::read_to_string(s.vault.root.join("Assistant/Plan.md")).unwrap(), "# Plan\n\nMy own edit.");
+}
+
+#[test]
+fn erase_written_follows_no_link_and_keeps_a_longer_note() {
+    let s = setup();
+    fs::create_dir_all(s.vault.root.join("Assistant")).unwrap();
+    symlink(&s.outside, s.vault.root.join("Assistant/Out")).unwrap();
+    symlink(s.outside.join("secret.md"), s.vault.root.join("Assistant/secret.md")).unwrap();
+    s.folder.create(&s.vault, "Plan", "# Plan and more").unwrap();
+
+    assert_eq!(
+        s.folder.erase_written(&s.vault, "Out/secret", "the outside secret").unwrap(),
+        WrittenNote::Gone
+    );
+    assert_eq!(s.folder.erase_written(&s.vault, "secret", "the outside secret").unwrap(), WrittenNote::Gone);
+    assert_eq!(s.folder.erase_written(&s.vault, "Plan", "# Plan").unwrap(), WrittenNote::Changed);
+
+    assert_eq!(fs::read_to_string(s.outside.join("secret.md")).unwrap(), "the outside secret");
+    assert!(s.vault.root.join("Assistant/secret.md").symlink_metadata().is_ok());
 }

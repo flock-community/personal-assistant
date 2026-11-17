@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval,
@@ -19,20 +19,26 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
-    MessageId, ModelPart, Provenance, Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId,
-    ThreadSummary,
+    MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId, Subject, TaskId,
+    Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
+use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
+use pa_domain::tasks::{Project, Task, moved};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
+use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, Calendar, Clock, Connector, ConnectorError,
-    DisclosureStore, FactStore, HarnessStore, ListedSession, ModelError, ModelGateway, ModelSizes,
-    ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, RelationRename, RelationStore,
-    ReplyFailure, ReplyStats, ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError,
-    StreamedReply, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder,
-    VaultSettingStore, VaultText, WrittenPage,
+    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
+    ConnectorError, DisclosureStore, ErasedData, FactStore, HarnessStore, ListedSession, MailAssistStore,
+    ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
+    PendingExtraction, PersonalDataStore, RelationRename, RelationStore, ReplyFailure, ReplyStats,
+    ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
+    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder,
+    VaultSettingStore, VaultText, WrittenNote, WrittenPage,
 };
+use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
+
 use crate::service::Ports;
 
 pub use logs::Logs;
@@ -46,6 +52,8 @@ struct State {
     states: HashMap<SessionId, SessionState>,
     threads: Vec<Thread>,
     relations: Vec<Relation>,
+    projects: Vec<Project>,
+    tasks: Vec<Task>,
     summaries: HashMap<ThreadId, ThreadSummary>,
     pending_consolidations: Vec<ThreadId>,
     exchanges: Vec<(SessionId, MessageId, ConnectorExchange)>,
@@ -54,6 +62,11 @@ struct State {
     standing: Vec<StandingApproval>,
     disclosures: Vec<Disclosure>,
     blocked: Vec<BlockedCall>,
+    mail_assist: Vec<MailAssistEntry>,
+    mail_assist_runs: HashMap<String, DateTime<Utc>>,
+    rounds: Vec<Round>,
+    watermarks: HashMap<String, DateTime<Utc>>,
+    briefs: Vec<RoundBrief>,
     pages: Vec<WrittenPage>,
     assistant_name: Option<String>,
     vault: Option<VaultChoice>,
@@ -308,6 +321,29 @@ impl FactStore for InMemoryStore {
     }
 }
 
+impl PersonalDataStore for InMemoryStore {
+    fn erase_personal_data(&self) -> Result<ErasedData, StoreError> {
+        Ok(self.with(|s| {
+            let erased = ErasedData {
+                sessions: s.sessions.len(),
+                messages: s.sessions.iter().map(|session| session.messages.len()).sum(),
+                facts: s.facts.len(),
+                relations: s.relations.len(),
+                disclosures: s.disclosures.len(),
+            };
+            s.standing.retain(|approval| approval.session_id.is_none());
+            *s = State {
+                harness: std::mem::take(&mut s.harness),
+                standing: std::mem::take(&mut s.standing),
+                assistant_name: s.assistant_name.take(),
+                vault: s.vault.take(),
+                ..State::default()
+            };
+            erased
+        }))
+    }
+}
+
 impl SessionRepository for InMemoryStore {
     fn find(&self, id: &SessionId) -> Result<Option<Session>, StoreError> {
         Ok(self.with(|s| s.sessions.iter().find(|session| &session.id == id).cloned()))
@@ -472,6 +508,12 @@ impl SessionRepository for InMemoryStore {
         self.with(|s| s.pending_extractions.retain(|(id, _)| *id != reply_id));
         Ok(())
     }
+
+    fn last_user_message_at(&self) -> Result<Option<DateTime<Utc>>, StoreError> {
+        Ok(self.with(|s| {
+            s.sessions.iter().flat_map(|session| session.user_messages().map(|m| m.authored_at)).max()
+        }))
+    }
 }
 
 impl SessionStateStore for InMemoryStore {
@@ -507,6 +549,115 @@ impl ThreadStore for InMemoryStore {
             }
         });
         Ok(())
+    }
+}
+
+// The Vecs hold the order: a Task's position is its place in the global rank.
+impl TaskStore for InMemoryStore {
+    fn projects(&self) -> Result<Vec<Project>, StoreError> {
+        Ok(self.with(|s| s.projects.clone()))
+    }
+
+    fn add_project(&self, project: &Project) -> Result<(), StoreError> {
+        self.with(|s| s.projects.push(project.clone()));
+        Ok(())
+    }
+
+    fn move_project(&self, id: ProjectId, position: usize) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let ids: Vec<ProjectId> = s.projects.iter().map(|p| p.id).collect();
+            let Some(order) = moved(&ids, id, position) else { return false };
+            s.projects.sort_by_key(|p| order.iter().position(|id| *id == p.id));
+            true
+        }))
+    }
+
+    fn edit_project(
+        &self,
+        id: ProjectId,
+        title: &str,
+        description: &str,
+    ) -> Result<Option<Project>, StoreError> {
+        Ok(self.with(|s| {
+            let project = s.projects.iter_mut().find(|p| p.id == id)?;
+            (project.title, project.description) = (title.into(), description.into());
+            Some(project.clone())
+        }))
+    }
+
+    fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError> {
+        Ok(self.with(|s| {
+            let at = s.projects.iter().position(|p| p.id == id)?;
+            s.tasks.iter_mut().filter(|t| t.project == Some(id)).for_each(|t| t.project = None);
+            Some(s.projects.remove(at))
+        }))
+    }
+
+    fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
+        Ok(self.with(|s| s.tasks.clone()))
+    }
+
+    fn add_task(&self, task: &Task) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let known = task.project.is_none_or(|id| s.projects.iter().any(|p| p.id == id));
+            if known {
+                s.tasks.push(task.clone());
+            }
+            known
+        }))
+    }
+
+    fn move_task(&self, id: TaskId, position: usize) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let ids: Vec<TaskId> = s.tasks.iter().map(|t| t.id).collect();
+            let Some(order) = moved(&ids, id, position) else { return false };
+            s.tasks.sort_by_key(|t| order.iter().position(|id| *id == t.id));
+            true
+        }))
+    }
+
+    fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, StoreError> {
+        Ok(self.with(|s| {
+            if project.is_some_and(|id| !s.projects.iter().any(|p| p.id == id)) {
+                return TaskAssignment::UnknownProject;
+            }
+            match s.tasks.iter_mut().find(|t| t.id == id) {
+                Some(task) => {
+                    task.project = project;
+                    TaskAssignment::Assigned(task.clone())
+                }
+                None => TaskAssignment::UnknownTask,
+            }
+        }))
+    }
+
+    fn edit_task(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<Option<Task>, StoreError> {
+        Ok(self.with(|s| {
+            let task = s.tasks.iter_mut().find(|t| t.id == id)?;
+            (task.title, task.description, task.due) = (title.into(), description.into(), due);
+            Some(task.clone())
+        }))
+    }
+
+    fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError> {
+        Ok(self.with(|s| {
+            let task = s.tasks.iter_mut().find(|t| t.id == id)?;
+            task.done = done;
+            Some(task.clone())
+        }))
+    }
+
+    fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
+        Ok(self.with(|s| {
+            let at = s.tasks.iter().position(|t| t.id == id)?;
+            Some(s.tasks.remove(at))
+        }))
     }
 }
 
@@ -872,6 +1023,128 @@ impl BlockedCallLog for InMemoryStore {
     }
 }
 
+impl MailAssistStore for InMemoryStore {
+    fn find(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistEntry>, StoreError> {
+        Ok(self.with(|s| s.mail_assist.iter().find(|e| e.mail_id == mail_id && e.kind == kind).cloned()))
+    }
+
+    fn save(&self, entry: &MailAssistEntry) -> Result<(), StoreError> {
+        self.with(|s| {
+            match s.mail_assist.iter_mut().find(|e| e.mail_id == entry.mail_id && e.kind == entry.kind) {
+                Some(row) => {
+                    *row = MailAssistEntry { created_at: row.created_at, ..entry.clone() };
+                }
+                None => s.mail_assist.push(entry.clone()),
+            }
+        });
+        Ok(())
+    }
+
+    fn all(&self) -> Result<Vec<MailAssistEntry>, StoreError> {
+        Ok(self.with(|s| {
+            let mut rows = s.mail_assist.clone();
+            rows.reverse();
+            rows.sort_by_key(|e| std::cmp::Reverse(e.updated_at));
+            rows
+        }))
+    }
+
+    fn count(&self, kind: MailAssistKind) -> Result<usize, StoreError> {
+        Ok(self.with(|s| s.mail_assist.iter().filter(|e| e.kind == kind).count()))
+    }
+
+    fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let before = s.mail_assist.len();
+            s.mail_assist.retain(|e| e.mail_id != mail_id);
+            before - s.mail_assist.len()
+        }))
+    }
+
+    fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let count = s.mail_assist.len();
+            s.mail_assist.retain(|e| e.kind != kind || e.updated_at >= before);
+            count - s.mail_assist.len()
+        }))
+    }
+
+    fn delete_oldest_over(&self, kind: MailAssistKind, cap: usize) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let mut of_kind: Vec<(usize, DateTime<Utc>)> = s
+                .mail_assist
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.kind == kind)
+                .map(|(i, e)| (i, e.updated_at))
+                .collect();
+            of_kind.sort_by_key(|(i, at)| std::cmp::Reverse((*at, *i)));
+            let mut gone: Vec<usize> = of_kind.into_iter().skip(cap).map(|(i, _)| i).collect();
+            gone.sort_unstable_by(|a, b| b.cmp(a));
+            gone.iter().for_each(|i| {
+                s.mail_assist.remove(*i);
+            });
+            gone.len()
+        }))
+    }
+
+    fn last_run(&self, task: &str) -> Result<Option<DateTime<Utc>>, StoreError> {
+        Ok(self.with(|s| s.mail_assist_runs.get(task).copied()))
+    }
+
+    fn record_run(&self, task: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
+        self.with(|s| s.mail_assist_runs.insert(task.into(), at));
+        Ok(())
+    }
+}
+
+impl RoundStore for InMemoryStore {
+    fn record(&self, round: &Round, keep: usize) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.rounds.push(round.clone());
+            let over = s.rounds.len().saturating_sub(keep);
+            s.rounds.drain(..over);
+        });
+        Ok(())
+    }
+
+    fn latest(&self, limit: usize) -> Result<Vec<Round>, StoreError> {
+        Ok(self.with(|s| s.rounds.iter().rev().take(limit).cloned().collect()))
+    }
+
+    fn last_counted(&self) -> Result<Option<Round>, StoreError> {
+        Ok(self.with(|s| s.rounds.iter().rev().find(|r| r.outcome.counts()).cloned()))
+    }
+
+    fn watermark(&self, source: &str) -> Result<Option<DateTime<Utc>>, StoreError> {
+        Ok(self.with(|s| s.watermarks.get(source).copied()))
+    }
+
+    fn set_watermark(&self, source: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
+        self.with(|s| s.watermarks.insert(source.into(), at));
+        Ok(())
+    }
+}
+
+impl BriefStore for InMemoryStore {
+    fn save_brief(&self, brief: &RoundBrief, keep: usize) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.briefs.push(brief.clone());
+            let over = s.briefs.len().saturating_sub(keep);
+            s.briefs.drain(..over);
+        });
+        Ok(())
+    }
+
+    fn latest_brief(&self) -> Result<Option<RoundBrief>, StoreError> {
+        Ok(self.with(|s| s.briefs.last().cloned()))
+    }
+
+    fn briefs(&self) -> Result<Vec<RoundBrief>, StoreError> {
+        Ok(self.with(|s| s.briefs.iter().rev().cloned().collect()))
+    }
+}
+
 impl AssistantNameStore for InMemoryStore {
     fn assistant_name(&self) -> Result<Option<String>, StoreError> {
         Ok(self.with(|s| s.assistant_name.clone()))
@@ -1053,12 +1326,27 @@ impl VaultFolder for InMemoryVault {
         notes.insert(path.clone(), (content.into(), at));
         Ok(path)
     }
+
+    fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
+        let path = format!("{}/{}", vault.writable_folder, note_to_write(note).map_err(refused)?.join("/"));
+        let mut notes = self.notes.lock().unwrap();
+        match notes.get(&path) {
+            None => Ok(WrittenNote::Gone),
+            Some((text, _)) if text != content => Ok(WrittenNote::Changed),
+            Some(_) => {
+                notes.remove(&path);
+                Ok(WrittenNote::Erased)
+            }
+        }
+    }
 }
 
 /// A folder in memory that keeps the contract of the Notebook folder: it writes over and deletes only owned files.
 #[derive(Default)]
 pub struct InMemoryFolder {
     files: Mutex<std::collections::BTreeMap<String, String>>,
+    /// A path whose delete fails, as a file the system refuses to remove.
+    undeletable: Mutex<Option<String>>,
 }
 
 impl InMemoryFolder {
@@ -1069,6 +1357,11 @@ impl InMemoryFolder {
 
     pub fn get(&self, path: &str) -> Option<String> {
         self.files.lock().unwrap().get(path).cloned()
+    }
+
+    /// Makes every delete of `path` fail until it is called with None.
+    pub fn refuse_delete(&self, path: Option<&str>) {
+        *self.undeletable.lock().unwrap() = path.map(str::to_string);
     }
 
     pub fn paths(&self) -> Vec<String> {
@@ -1092,6 +1385,9 @@ impl NotebookFolder for InMemoryFolder {
     }
 
     fn delete(&self, path: &str) -> Result<(), StoreError> {
+        if self.undeletable.lock().unwrap().as_deref() == Some(path) {
+            return Err(StoreError(format!("cannot delete {path}")));
+        }
         let mut files = self.files.lock().unwrap();
         if files.get(path).is_some_and(|e| is_owned(e)) {
             files.remove(path);
@@ -1251,7 +1547,22 @@ impl Connector for FakeGmail {
                 let next = (end < self.total).then(|| format!("after-{end}"));
                 return Ok(serde_json::json!({ "messages": messages, "next_page_token": next }).to_string());
             }
-            "get_message" => r#"{"id":"m1","from":"Anna <anna@example.com>","to":"me@example.com","subject":"Viewing","date":"Tue, 22 Sep 2026 09:00:00 +0200","body":"See you at 14:00","truncated":true}"#,
+            "get_message" => {
+                let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
+                let id = asked["id"].as_str().unwrap_or("m1");
+                return Ok(serde_json::json!({
+                    "id": id,
+                    "thread_id": format!("t-{id}"),
+                    "from": "Anna <anna@example.com>",
+                    "to": "me@example.com",
+                    "subject": "Viewing",
+                    "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+                    "body": "See you at 14:00",
+                    "authentication_results": ["mx.google.com; dmarc=pass header.from=example.com"],
+                    "truncated": true
+                })
+                .to_string());
+            }
             "list_labels" => r#"[{"id":"INBOX","name":"INBOX","type":"system"},{"id":"Label_1","name":"Houses","type":"user"}]"#,
             _ => return Err(ConnectorError("unknown tool".into())),
         }
@@ -1338,6 +1649,16 @@ pub struct ScriptedModel {
     pub summary_prompts: Mutex<Vec<ThreadSummaryPrompt>>,
     summary_time: Mutex<std::time::Duration>,
     page_hold: Mutex<Option<PageHold>>,
+    mail_summaries: Mutex<VecDeque<Result<String, ModelError>>>,
+    verdicts: Mutex<VecDeque<Result<VerdictReply, ModelError>>>,
+    mail_summary_hold: Mutex<Option<PageHold>>,
+    turn_hold: Mutex<Option<PageHold>>,
+    round_replies: Mutex<VecDeque<Result<BriefReply, ModelError>>>,
+    round_hold: Mutex<Option<PageHold>>,
+    /// Every prompt of a Round the model was given, in order.
+    pub round_prompts: Mutex<Vec<RoundPrompt>>,
+    /// Every prompt the model was given about a mail, summary or verdict, in order.
+    pub mail_prompts: Mutex<Vec<MailPrompt>>,
     summaries_in_flight: std::sync::atomic::AtomicUsize,
     /// The most summaries the model was writing at once.
     pub most_summaries_in_flight: std::sync::atomic::AtomicUsize,
@@ -1368,6 +1689,42 @@ impl ScriptedModel {
     pub fn hold_next_page(&self) -> PageHold {
         let hold = PageHold::default();
         *self.page_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    /// The next mail summary. Without one the summary is "Mail summary.".
+    pub fn mail_summary(&self, summary: Result<&str, ModelError>) {
+        self.mail_summaries.lock().unwrap().push_back(summary.map(str::to_string));
+    }
+
+    /// The next verdict. Without one the verdict is clean with the reason "ok".
+    pub fn verdict(&self, verdict: Result<VerdictReply, ModelError>) {
+        self.verdicts.lock().unwrap().push_back(verdict);
+    }
+
+    /// The next chat turn waits inside the model call until the hold is released.
+    pub fn hold_next_turn(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.turn_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    /// The next mail summary waits inside the model call until the hold is released.
+    pub fn hold_next_mail_summary(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.mail_summary_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    /// The next answer to a Round. Without one the model writes an empty brief.
+    pub fn round_reply(&self, reply: Result<BriefReply, ModelError>) {
+        self.round_replies.lock().unwrap().push_back(reply);
+    }
+
+    /// The next Round's model call waits until the hold is released.
+    pub fn hold_next_round(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.round_hold.lock().unwrap() = Some(hold.clone());
         hold
     }
 
@@ -1462,6 +1819,11 @@ impl ModelGateway for ScriptedModel {
             tools: tools.to_vec(),
             exchanges: exchanges.to_vec(),
         });
+        let hold = self.turn_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.started.notify_one();
+            hold.released.notified().await;
+        }
         let answer =
             self.replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(Answer::Text("ok".into())))?;
         let call = |name: String, arguments: String| ToolCall { id: "call_1".into(), name, arguments };
@@ -1489,6 +1851,33 @@ impl ModelGateway for ScriptedModel {
             hold.released.notified().await;
         }
         self.pages.lock().unwrap().pop_front().unwrap_or_else(|| Ok(prompt.input.clone()))
+    }
+
+    async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.mail_prompts.lock().unwrap().push(prompt.clone());
+        let hold = self.mail_summary_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.started.notify_one();
+            hold.released.notified().await;
+        }
+        self.mail_summaries.lock().unwrap().pop_front().unwrap_or_else(|| Ok("Mail summary.".into()))
+    }
+
+    async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError> {
+        self.mail_prompts.lock().unwrap().push(prompt.clone());
+        self.verdicts.lock().unwrap().pop_front().unwrap_or_else(|| {
+            Ok(VerdictReply { spam_or_phishing: false, assistant_instructions: false, reason: "ok".into() })
+        })
+    }
+
+    async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
+        self.round_prompts.lock().unwrap().push(prompt.clone());
+        let hold = self.round_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.started.notify_one();
+            hold.released.notified().await;
+        }
+        self.round_replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(BriefReply::default()))
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
@@ -1708,14 +2097,19 @@ impl Fakes {
             facts: self.store.clone(),
             threads: self.store.clone(),
             relations: self.store.clone(),
+            tasks: self.store.clone(),
             summaries: self.store.clone(),
             transactions: self.store.clone(),
             approvals: self.store.clone(),
             disclosures: self.store.clone(),
             blocked: self.store.clone(),
+            mail_assist: self.store.clone(),
+            rounds: self.store.clone(),
+            briefs: self.store.clone(),
             assistant_name: self.store.clone(),
             harness: self.store.clone(),
             pages: self.store.clone(),
+            personal_data: self.store.clone(),
             model: self.model.clone(),
             streams: self.streams.clone(),
             clock: Arc::new(SteppingClock::starting_at(

@@ -1,12 +1,17 @@
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use pa_domain::connector::{ApprovalChoice, ConnectorTool, ToolKind};
+use chrono::{DateTime, Utc};
+use pa_domain::connector::{ApprovalChoice, ConnectorTool, Disclosure, ToolKind};
+use pa_domain::round::{NoteTask, changed_notes, open_tasks};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, text, writable_folder};
 use serde_json::Value;
 
 use crate::port::inbound::{VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView};
-use crate::port::outbound::{Connector, ConnectorError, StoreError, VaultFolder, VaultSettingStore};
+use crate::port::outbound::{
+    Connector, ConnectorError, ErasedVaultNotes, NoteTaskSource, StoreError, VaultFolder, VaultSettingStore,
+    WrittenNote,
+};
 
 const NAME: &str = "vault";
 const MAX_RESULTS: u64 = 20;
@@ -54,6 +59,38 @@ impl VaultService {
                 None
             }
         }
+    }
+
+    /// The text of one note, as far as the read limit goes. None when no Vault is in use or the note cannot be read.
+    pub fn read(&self, note: &str) -> Option<String> {
+        let vault = self.in_use()?;
+        self.folder.read(&vault, note).ok().map(|read| read.text)
+    }
+
+    /// Erase Everything with the Vault notes (ADR 0041): deletes each note the `write` Disclosures say the assistant
+    /// wrote, while its text is still what it wrote. A note the user changed, or one that cannot be removed, stays.
+    /// Runs before the Disclosures are erased: they are the only record of which notes the assistant wrote.
+    pub fn erase_written(&self, disclosures: &[Disclosure]) -> ErasedVaultNotes {
+        let mut erased = ErasedVaultNotes::default();
+        let Some(vault) = self.in_use() else { return erased };
+        for disclosure in disclosures.iter().filter(|d| d.connector == NAME && d.tool == "write") {
+            let Ok(arguments) = serde_json::from_str::<Value>(&disclosure.arguments) else { continue };
+            let (Some(path), Some(content)) = (arguments["path"].as_str(), arguments["content"].as_str())
+            else {
+                continue;
+            };
+            match self.folder.erase_written(&vault, path, content) {
+                Ok(WrittenNote::Erased) => erased.erased += 1,
+                Ok(WrittenNote::Changed) => erased.kept += 1,
+                Ok(WrittenNote::Gone) => {}
+                Err(e) => {
+                    // Only the kind of failure: a path is Personal Data.
+                    tracing::warn!(error = %e, "could not erase a note the assistant wrote in the vault");
+                    erased.kept += 1;
+                }
+            }
+        }
+        erased
     }
 
     fn choice(&self) -> Result<(Option<VaultChoice>, VaultSource), StoreError> {
@@ -287,5 +324,43 @@ impl Connector for VaultTools {
             }
             _ => Err(failed("That is not a tool of this Connector")),
         }
+    }
+}
+
+/// How many recently changed notes the note task source looks through.
+const TASK_NOTES: usize = 50;
+
+/// The note task source (ADR 0040): the unchecked `- [ ]` lines in the Vault notes the user changed. It reads, and
+/// never changes, a note. The assistant's own folder is left out.
+pub struct VaultTasks {
+    vault: Arc<VaultService>,
+}
+
+impl VaultTasks {
+    pub fn new(vault: Arc<VaultService>) -> Self {
+        Self { vault }
+    }
+}
+
+#[async_trait]
+impl NoteTaskSource for VaultTasks {
+    fn available(&self) -> bool {
+        self.vault.in_use().is_some()
+    }
+
+    async fn changed_since(&self, since: DateTime<Utc>, limit: usize) -> Vec<NoteTask> {
+        let Some(vault) = self.vault.in_use() else { return Vec::new() };
+        let Some(notes) = self.vault.recent(TASK_NOTES) else { return Vec::new() };
+        let mut tasks = Vec::new();
+        for note in changed_notes(&notes, since, &vault.writable_folder) {
+            if let Some(text) = self.vault.read(&note.path) {
+                tasks.extend(open_tasks(&note.path, note.modified, &text));
+            }
+            if tasks.len() >= limit {
+                break;
+            }
+        }
+        tasks.truncate(limit);
+        tasks
     }
 }

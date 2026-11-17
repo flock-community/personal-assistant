@@ -273,8 +273,8 @@ impl OutboundPort {
                 tracing::warn!(session = %session_id, connector, tool, "vault call refused");
                 ToolExchange::told(call.clone(), format!("The call failed: {}", e.0))
             }
-            Err(_) => {
-                tracing::warn!(session = %session_id, connector, tool, "connector call failed");
+            Err(e) => {
+                tracing::warn!(session = %session_id, connector, tool, reason = %e.0, "connector call failed");
                 // An Outward Act that failed or timed out may still have been made. The note says so and the exchange
                 // counts as Connector content, so a retry under a standing Approval asks the user again.
                 if target.tool.kind == ToolKind::OutwardAct {
@@ -284,7 +284,8 @@ impl OutboundPort {
                         connector_content: true,
                     }
                 } else {
-                    ToolExchange::told(call.clone(), "The call failed, so there is no result.")
+                    // A Connector's failure texts are fixed sentences of ours, never what the service answered.
+                    ToolExchange::told(call.clone(), format!("The call failed: {}", e.0))
                 }
             }
         })

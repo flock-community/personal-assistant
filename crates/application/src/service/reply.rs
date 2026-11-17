@@ -6,7 +6,7 @@ use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
 use pa_domain::context::{
     Budget, Context, ContextAssembler, MatchingThreads, SessionState, TokenCounter, Turn,
-    contains_connector_content, focus_line, system_framing, time_line, todays_focus,
+    contains_connector_content, developments_lines, focus_line, system_framing, time_line, todays_focus,
     with_connector_exchanges,
 };
 use pa_domain::extraction::{ChunkPosition, ExtractionInput, ExtractionPlan, extraction_prompt};
@@ -15,12 +15,13 @@ use pa_domain::model::{
     Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
 };
 use pa_domain::recall::{fuse, recall_queries};
+use pa_domain::round::RoundBrief;
 use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
 use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
-use super::{AssistantService, ConsolidationService, MemoryWatch, Ports, VaultService, kind};
+use super::{AssistantService, ConsolidationService, MemoryWatch, Ports, TaskService, VaultService, kind};
 use crate::port::outbound::{
     ModelError, ModelTurn, PendingExtraction, ReplyFailure, ReplyStats, StoreError, StreamedReply,
     in_transaction,
@@ -31,6 +32,8 @@ use crate::settings::{LiveSettings, Settings};
 /// order they were queued; batches of different Sessions run in parallel.
 pub struct ReplyService {
     core: Arc<Core>,
+    /// Each piece of queued work holds it to read while it runs; Erase Everything holds it to write (ADR 0041).
+    gate: Arc<tokio::sync::RwLock<()>>,
     queues: Mutex<HashMap<SessionId, mpsc::UnboundedSender<Job>>>,
 }
 
@@ -54,8 +57,27 @@ struct Core {
     outbound: Arc<OutboundPort>,
     memory: Arc<MemoryWatch>,
     assistant: Arc<AssistantService>,
+    tasks: Arc<TaskService>,
     vault: Arc<VaultService>,
     facts_changed: OnceLock<Hook>,
+    /// How many turns run now: replies, resumed turns and left-over Extractions (ADR 0038 lets background work yield).
+    turns: tokio::sync::watch::Sender<usize>,
+}
+
+/// Counts one running turn for as long as it lives, also when the turn fails or panics.
+struct TurnGuard<'a>(&'a tokio::sync::watch::Sender<usize>);
+
+impl<'a> TurnGuard<'a> {
+    fn start(turns: &'a tokio::sync::watch::Sender<usize>) -> Self {
+        turns.send_modify(|n| *n += 1);
+        Self(turns)
+    }
+}
+
+impl Drop for TurnGuard<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
 }
 
 enum Conversation {
@@ -88,6 +110,7 @@ impl ReplyService {
         outbound: Arc<OutboundPort>,
         memory: Arc<MemoryWatch>,
         assistant: Arc<AssistantService>,
+        tasks: Arc<TaskService>,
         vault: Arc<VaultService>,
     ) -> Self {
         Self {
@@ -99,11 +122,19 @@ impl ReplyService {
                 outbound,
                 memory,
                 assistant,
+                tasks,
                 vault,
                 facts_changed: OnceLock::new(),
+                turns: tokio::sync::watch::channel(0).0,
             }),
             queues: Mutex::new(HashMap::new()),
+            gate: Arc::new(tokio::sync::RwLock::new(())),
         }
+    }
+
+    /// The number of turns running now, as a value that changes when one starts or ends.
+    pub fn turns(&self) -> tokio::sync::watch::Receiver<usize> {
+        self.core.turns.subscribe()
     }
 
     /// Called after each Extraction that ran, so the Notebook follows the Facts.
@@ -156,13 +187,26 @@ impl ReplyService {
         }
     }
 
+    /// Waits for the work under way in every Session and keeps the next from starting while the guard lives: no
+    /// reply, Extraction or resumed turn holds what Erase Everything destroys (ADR 0041). Work queued meanwhile runs
+    /// after, against the store as it is then.
+    pub async fn hold(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        self.gate.write().await
+    }
+
     /// Runs the Recall, reply and Extraction of the batch now, outside the Session's queue.
     pub async fn reply_now(&self, session_id: &SessionId, batch: &[UserMessage]) {
+        let _open = self.gate.read().await;
         self.core.run(session_id, &Job::Reply(batch.to_vec())).await;
     }
 
     pub fn todays_focus(&self) -> Result<Option<String>, StoreError> {
         self.core.todays_focus(self.core.ports.clock.now())
+    }
+
+    /// Where the user is, as the settings say now.
+    pub fn place(&self) -> pa_domain::context::Place {
+        self.core.settings().place
     }
 
     fn enqueue(&self, session_id: &SessionId, job: Job) {
@@ -180,9 +224,13 @@ impl ReplyService {
     fn spawn_worker(&self, session_id: SessionId) -> mpsc::UnboundedSender<Job> {
         let (sender, mut receiver) = mpsc::unbounded_channel::<Job>();
         let core = self.core.clone();
+        let gate = self.gate.clone();
         tokio::spawn(async move {
             while let Some(job) = receiver.recv().await {
-                core.run(&session_id, &job).await;
+                {
+                    let _open = gate.read().await;
+                    core.run(&session_id, &job).await;
+                }
                 if let Job::Barrier(done) = job {
                     let _ = done.send(());
                 }
@@ -210,6 +258,18 @@ impl Core {
         budget
     }
 
+    /// The Latest developments a Round wrote (ADR 0040), while they are current, outside Onboarding.
+    fn developments(
+        &self,
+        session: &Session,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<RoundBrief>, StoreError> {
+        if session.is_onboarding() {
+            return Ok(None);
+        }
+        Ok(self.ports.briefs.latest_brief()?.filter(|brief| brief.is_current(now, &self.settings().place)))
+    }
+
     fn todays_focus(&self, now: chrono::DateTime<chrono::Utc>) -> Result<Option<String>, StoreError> {
         let zone = self.settings().place.zone;
         let today = now.with_timezone(&zone).date_naive();
@@ -224,6 +284,7 @@ impl Core {
     }
 
     async fn run(&self, session_id: &SessionId, job: &Job) {
+        let _turn = (!matches!(job, Job::Barrier(_))).then(|| TurnGuard::start(&self.turns));
         let result = match job {
             Job::Reply(batch) => self.reply(session_id, batch).await,
             Job::Resume(approval) => self.resume(*approval).await,
@@ -325,6 +386,7 @@ impl Core {
         let now = ports.clock.now();
         let calendar = self.calendar_block(now).await;
         let vault = self.vault_block();
+        let developments = self.developments(&session, now)?;
         let context = self.assemble(
             &session,
             &history,
@@ -336,6 +398,7 @@ impl Core {
             now,
             calendar.as_deref(),
             vault.as_deref(),
+            developments.as_ref().map(|brief| brief.text.as_str()),
         )?;
         tracing::debug!(
             session = %session_id,
@@ -355,7 +418,9 @@ impl Core {
             let stats = meter.lock().expect("meter lock").on_piece();
             streams.delta(session_id, &answers, piece, stats);
         };
-        let tainted = contains_connector_content(&context);
+        // Latest developments written from mail carry Connector content into the Context (ADR 0040).
+        let tainted = contains_connector_content(&context)
+            || developments.as_ref().is_some_and(|brief| brief.from_mail);
         // Until the reply is stored, a failure voids what was streamed of it.
         let ended = async {
             // A restart that finds the turn under way continues after the calls it made, and sends none again.
@@ -446,6 +511,10 @@ impl Core {
             tokens_per_second = format!("{:.1}", stats.tokens_per_second),
             "model replied"
         );
+        let context = match &developments {
+            Some(brief) => without_developments(&context, &brief.text),
+            None => context,
+        };
         self.extract(&session, &reply, &context, &verbatim_turns, &known.shown, &recalled, batch, 0).await
     }
 
@@ -461,6 +530,7 @@ impl Core {
     ) -> Result<Conversation, Failure> {
         let mut tools = self.outbound.tools();
         tools.push(AssistantService::tool());
+        tools.extend(TaskService::tools());
         let mut exchanges = carried;
         loop {
             let offered = if exchanges.len() < MAX_CALLS_PER_TURN { tools.as_slice() } else { &[] };
@@ -474,9 +544,11 @@ impl Core {
                         exchanges: &exchanges,
                         context_tainted: turn.tainted,
                     };
+                    let tainted = turn.tainted || exchanges.iter().any(|e| e.connector_content);
                     let exchange = if call.name == RENAME_TOOL {
-                        let tainted = turn.tainted || exchanges.iter().any(|e| e.connector_content);
                         self.assistant.answer(call, tainted)?
+                    } else if TaskService::offers(&call.name) {
+                        self.tasks.answer(call, tainted).await?
                     } else {
                         match self.outbound.assess(&in_turn, &call)? {
                             Assessment::NeedsApproval(approval) => {
@@ -583,6 +655,7 @@ impl Core {
             reply.authored_at,
             None,
             None,
+            None,
         )?;
         self.extract(
             &as_of_reply,
@@ -631,6 +704,7 @@ impl Core {
         now: chrono::DateTime<chrono::Utc>,
         calendar: Option<&str>,
         vault: Option<&str>,
+        developments: Option<&str>,
     ) -> Result<Context, Failure> {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
         let framing = system_framing(
@@ -644,6 +718,9 @@ impl Core {
             && let Some(focus) = self.todays_focus(now)?
         {
             time = format!("{time}\n{}", focus_line(&focus));
+        }
+        if let Some(brief) = developments {
+            time = format!("{time}\n{}", developments_lines(brief));
         }
         let turn = Turn {
             framing: &framing,
@@ -1156,5 +1233,23 @@ impl ReplyMeter {
             window: self.window,
             tokens_per_second: rate,
         }
+    }
+}
+
+/// The Context without the Latest developments: Extraction writes no Facts from what a Round wrote (ADR 0040).
+fn without_developments(context: &Context, brief: &str) -> Context {
+    let framed = format!("\n{}", developments_lines(brief));
+    Context {
+        system: context.system.clone(),
+        messages: context
+            .messages
+            .iter()
+            .map(|message| match message {
+                Message::User(user) if user.text.contains(&framed) => {
+                    Message::User(UserMessage { text: user.text.replacen(&framed, "", 1), ..user.clone() })
+                }
+                other => other.clone(),
+            })
+            .collect(),
     }
 }

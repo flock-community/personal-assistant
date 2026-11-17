@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
-use pa_application::port::outbound::{VaultEntry, VaultError, VaultFolder, VaultText};
+use pa_application::port::outbound::{VaultEntry, VaultError, VaultFolder, VaultText, WrittenNote};
 use pa_domain::vault::{Vault, VaultNote, VaultPathError, note_to_write, vault_path};
 
 const NOTE_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
@@ -320,5 +320,37 @@ impl VaultFolder for VaultDirectory {
             return Err(io("write the note")(e));
         }
         Ok(relative(&vault.root, &file))
+    }
+
+    fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
+        let writable = vault_path(&vault.writable_folder).map_err(refused)?;
+        if writable.is_empty() {
+            return Err(refused(VaultPathError::Empty));
+        }
+        let parts = note_to_write(note).map_err(refused)?;
+        // Step by step and without following a link, as `create` made the path.
+        let mut file = vault.root.clone();
+        let count = writable.len() + parts.len();
+        for (at, part) in writable.iter().chain(parts.iter()).enumerate() {
+            file.push(part);
+            if self.is_excluded(&file) {
+                return Ok(WrittenNote::Gone);
+            }
+            let metadata = match fs::symlink_metadata(&file) {
+                Ok(metadata) => metadata,
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(WrittenNote::Gone),
+                Err(e) => return Err(io("open the note")(e)),
+            };
+            let last = at + 1 == count;
+            if (last && !metadata.is_file()) || (!last && !metadata.is_dir()) {
+                return Ok(WrittenNote::Gone);
+            }
+        }
+        let (text, cut) = read_start(&file, content.len() as u64).map_err(io("read the note"))?;
+        if cut || text != content {
+            return Ok(WrittenNote::Changed);
+        }
+        fs::remove_file(&file).map_err(io("delete the note"))?;
+        Ok(WrittenNote::Erased)
     }
 }

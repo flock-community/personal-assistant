@@ -14,6 +14,7 @@ const view: HarnessView = {
     { name: "Model server API key", source: "OMLX_API_KEY", set: true },
     { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
   ],
+  unreachable: [],
 };
 
 const noop = async () => ({ ok: false as const, problem: "unused" });
@@ -35,6 +36,13 @@ describe("SettingsView", () => {
     expect(html).toContain("Default Off.");
   });
 
+  it("says when a running Connector's service does not answer", () => {
+    const problem = "SearXNG is not reachable at 127.0.0.1:8888. Run `make searxng` (needs Docker or Podman running).";
+    const html = render({ ...view, unreachable: [problem] });
+
+    expect(html).toMatch(/<legend class="page-heading">Connectors<\/legend>[\s\S]*?role="alert"[^>]*>SearXNG is not reachable at 127.0.0.1:8888/);
+  });
+
   it("leaves out a setting the backend does not send, and shows the fixed configuration read-only", () => {
     const html = render(view);
 
@@ -42,6 +50,23 @@ describe("SettingsView", () => {
     expect(html).toContain("Inference engine");
     expect(html).toContain("omlx");
     expect(html).not.toMatch(/<input[^>]*value="omlx"/);
+  });
+
+  it("hides the prefetch's own settings while the prefetch is off and shows them when it is on", () => {
+    const mail = (prefetch: boolean): HarnessView => ({
+      ...view,
+      settings: { ...view.settings, "mail_assist.prefetch": prefetch, "mail_assist.prefetch_every_hours": 1, "mail_assist.prefetch_max_mails": 25, "mail_assist.wake_minutes": 15 },
+    });
+
+    const off = render(mail(false));
+    const on = render(mail(true));
+
+    expect(off).toContain('data-key="mail_assist.prefetch"');
+    expect(off).toContain('data-key="mail_assist.wake_minutes"');
+    expect(off).not.toContain('data-key="mail_assist.prefetch_every_hours"');
+    expect(off).not.toContain('data-key="mail_assist.prefetch_max_mails"');
+    expect(on).toContain('data-key="mail_assist.prefetch_every_hours"');
+    expect(on).toContain('data-key="mail_assist.prefetch_max_mails"');
   });
 
   it("says only whether each secret is set and where it comes from", () => {
@@ -55,5 +80,18 @@ describe("SettingsView", () => {
   it("says when the settings could not be read", () => {
     expect(render(undefined, "Backend unreachable. The settings could not be read.")).toContain('role="alert"');
     expect(render()).toContain("Loading settings.");
+  });
+});
+
+describe("SettingsView with Rounds", () => {
+  it("puts one read-only line with the brief and Run now under the Rounds settings only", () => {
+    const rounds = { onStatus: async () => ({ enabled: false, quiet: false }), onRun: async () => ({ ran: false as const, skipped: "no-source" }) };
+    const shown: HarnessView = { ...view, settings: { ...view.settings, "rounds.enabled": false, "rounds.sources.mail": false } };
+
+    const html = renderToStaticMarkup(<SettingsView view={shown} onSave={noop} onReset={noop} rounds={rounds} />);
+
+    expect(html).toMatch(/<legend class="page-heading">Rounds<\/legend>[\s\S]*data-key="rounds.sources.mail"[\s\S]*aria-label="Last round"[\s\S]*View brief[\s\S]*Run now[\s\S]*<legend class="page-heading">Connectors<\/legend>/);
+    expect(html).toMatch(/aria-expanded="false"/);
+    expect(renderToStaticMarkup(<SettingsView view={shown} onSave={noop} onReset={noop} />)).not.toContain("Run now");
   });
 });

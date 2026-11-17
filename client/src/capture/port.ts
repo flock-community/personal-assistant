@@ -190,6 +190,20 @@ export interface Disclosure {
   disclosedAt: string;
 }
 
+/** What Erase Everything destroyed (ADR 0041), counted. */
+export interface ErasedEverything {
+  sessions: number;
+  messages: number;
+  facts: number;
+  relations: number;
+  disclosures: number;
+  notebookFiles: number;
+  /** The notes the assistant wrote in the Vault that were erased; 0 unless asked. */
+  vaultNotes: number;
+  /** The notes it wrote there that stayed, because they were changed since or could not be removed. */
+  vaultNotesKept: number;
+}
+
 /** A Fact as the erase confirmation shows it (ADR 0013). `validTo` is set on a superseded Fact, still held. */
 export interface ErasableFact {
   factId: string;
@@ -213,6 +227,26 @@ export interface RelationSummary {
   name: string;
   facts: number;
   links: RelationLink[];
+}
+
+/** A Project: a body of work the user ranks among the others. */
+export interface Project {
+  projectId: string;
+  title: string;
+  description: string;
+}
+
+/** A Task, in at most one Project, ranked among every Task. */
+export interface Task {
+  taskId: string;
+  /** Absent (or null on the wire) when the Task is in no Project. */
+  projectId?: string | null;
+  title: string;
+  description: string;
+  /** A done Task keeps its place in the global rank. */
+  done: boolean;
+  /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
+  due?: string | null;
 }
 
 /** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
@@ -297,6 +331,8 @@ export interface HarnessView {
   restartPending: string[];
   fixed: { key: string; value?: string }[];
   secrets: SecretStatus[];
+  /** Why a running Connector's service does not answer now, one sentence each. */
+  unreachable: string[];
 }
 
 /**
@@ -310,6 +346,38 @@ export interface VaultView {
   source: "SAVED" | "CONFIGURATION" | "NONE";
   available: boolean;
 }
+
+export interface RoundSummary {
+  outcome: "BRIEFED" | "NOTHING" | "UNCHANGED" | "YIELDED" | "EXPIRED" | "FAILED";
+  endedAt: string;
+  notes: number;
+  tasks: number;
+  events: number;
+  mails: number;
+}
+
+/**
+ * The newest Latest developments a Round wrote (ADR 0040): a short brief the assistant reads next to today's focus.
+ * `current` is false once it is from an earlier day or a day old; a turn then leaves it out.
+ */
+export interface RoundBrief {
+  writtenAt: string;
+  text: string;
+  fromMail: boolean;
+  current: boolean;
+}
+
+/** Where Rounds stand: `nextDueAt` is absent while they are off. */
+export interface RoundStatus {
+  enabled: boolean;
+  last?: RoundSummary;
+  nextDueAt?: string;
+  quiet: boolean;
+  brief?: RoundBrief;
+}
+
+/** What came of "Run now": the Round, or why none ran (turn, memory, no-source, running). */
+export type RoundRunResult = { ran: true; round: RoundSummary } | { ran: false; skipped: string };
 
 /**
  * Thrown when the backend could not be reached. The client knows the request
@@ -357,6 +425,12 @@ export interface Transport {
   findFacts(request: string): Promise<ErasableFact[]>;
   /** Erases the Facts the user confirmed. Resolves to the ids that named a Fact, each destroyed. */
   eraseFacts(factIds: string[]): Promise<string[]>;
+  /**
+   * Erase Everything (ADR 0041): every Session, Fact, Relation, Disclosure, Notebook page, Task and stored mail result
+   * goes; the Connectors and settings stay. `confirmation` is what the user typed; anything but ERASE rejects with not-confirmed, erasing nothing.
+   * With `vaultNotes`, also the notes the assistant wrote in the Vault whose text is still what it wrote.
+   */
+  eraseEverything(confirmation: string, vaultNotes?: boolean): Promise<ErasedEverything>;
   listRelations(): Promise<RelationSummary[]>;
   /** What erasing the Relation destroys: the Facts about it and the links that name it. It erases nothing. */
   relationFacts(relationId: string): Promise<ErasableFact[]>;
@@ -367,6 +441,30 @@ export interface Transport {
   eraseRelation(relationId: string, factIds: string[]): Promise<string[]>;
   /** Rewrites a misheard name in place; the Facts stay. Rejects with name-taken for the name of another Relation. */
   renameRelation(relationId: string, name: string): Promise<void>;
+  /** Every Project, first priority first. */
+  listProjects(): Promise<Project[]>;
+  /** Rejects with invalid-fields for a blank title. */
+  createProject(title: string, description: string): Promise<Project>;
+  /** Rewrites the title and description. Rejects with invalid-fields for a blank title. */
+  editProject(projectId: string, title: string, description: string): Promise<Project>;
+  /** Deletes the Project; its Tasks stay, in no Project, keeping their place in the global rank. */
+  deleteProject(projectId: string): Promise<void>;
+  /** Moves the Project to `position`, 0 first. Resolves to every Project in the new order. */
+  moveProject(projectId: string, position: number): Promise<Project[]>;
+  /** Every Task of every Project in the one global rank, first priority first. */
+  listTasks(): Promise<Task[]>;
+  /** A new Task, last in the global rank, in the Project or in none. Rejects with invalid-fields for a blank title. */
+  createTask(projectId: string | undefined, title: string, description: string, due?: string): Promise<Task>;
+  /** Moves the Task to `position` in the global rank. Resolves to every Task in the new order. */
+  moveTask(taskId: string, position: number): Promise<Task[]>;
+  /** Puts the Task in the Project, or in none, keeping its place in the global rank. Resolves to the Task. */
+  assignTask(taskId: string, projectId: string | undefined): Promise<Task>;
+  /** Replaces the title, description and due day: `due` undefined clears it. Rejects with invalid-fields for a blank
+   * title. */
+  editTask(taskId: string, title: string, description: string, due?: string): Promise<Task>;
+  deleteTask(taskId: string): Promise<void>;
+  /** Marks the Task done or not done, keeping its place in the global rank. Resolves to the Task. */
+  setTaskDone(taskId: string, done: boolean): Promise<Task>;
   /** The assistant's name (ADR 0035). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */
@@ -400,4 +498,8 @@ export interface Transport {
   chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
   /** Forgets the Vault chosen in the client: the configured one applies again. */
   forgetVault(): Promise<VaultView>;
+  /** Where Rounds stand, with the newest Latest developments (ADR 0040). */
+  getRounds(): Promise<RoundStatus>;
+  /** Runs a Round now, also while Rounds are off. It gives way to a turn. */
+  runRound(): Promise<RoundRunResult>;
 }

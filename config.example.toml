@@ -5,12 +5,12 @@
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
-# [calendar] and the Connectors' enabled over this file, in the database (ADR 0036).
+# [calendar], [mail_assist], [rounds] and the Connectors' enabled over this file, in the database (ADR 0036).
 
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
 host = "127.0.0.1"
-# 8090 is for development; `make assistant` runs your own assistant on 8080.
+# 8090 is for development; `make assistant` runs your own assistant on 18080.
 port = 8090
 # Origins whose pages may post and open the reply stream besides the server's own: the dev server and `vite preview`
 # on this machine (any port), and the tailnet name `tailscale serve` fronts them with. An entry is an origin (scheme,
@@ -101,6 +101,39 @@ path = "~/vaults/assistant"
 [calendar]
 days = 7
 
+# What the assistant stores about your mail (ADR 0038): summaries, verdicts and drafts. A cap is the most rows of a kind;
+# the sweeper deletes the oldest summaries and verdicts over it, and a new draft over its cap is refused. ttl_days is the
+# days after the last update that a row stays. The background task wakes every wake_minutes; the sweeper runs every
+# sweep_every_hours and, only when prefetch is true, the prefetch every prefetch_every_hours, for at most
+# prefetch_max_mails mails. It runs only when the Gmail Connector is on.
+[mail_assist]
+summary = { cap = 500, ttl_days = 14 }
+verdict = { cap = 2000, ttl_days = 30 }
+draft = { cap = 100, ttl_days = 60 }
+wake_minutes = 15
+sweep_every_hours = 6
+# The prefetch sends your mail to the local model in the background. Off until you switch it on.
+prefetch = false
+prefetch_every_hours = 1
+prefetch_max_mails = 25
+
+# Rounds (ADR 0040): while you are idle, the assistant reads the Vault notes you changed in the last lookback_hours,
+# the open `- [ ]` note tasks in them, the calendar events of the next 24 hours and, with sources.mail, the newest inbox
+# mails, and writes itself a short brief of the latest developments. The next turn reads that brief next to today's
+# focus while it is from today. A Round never acts and offers the model no tools. It waits interval_minutes between
+# Rounds and idle_minutes after your last Message, skips the quiet hours from quiet_start up to quiet_end (in
+# place.zone; they may cross midnight), and stops when you start a turn or after max_round_seconds. Off until you switch
+# it on. The mail source sends a fixed inbox query to Gmail in the background, so it is off until you switch it on too.
+[rounds]
+enabled = false
+interval_minutes = 60
+idle_minutes = 5
+quiet_start = 22
+quiet_end = 8
+lookback_hours = 24
+max_round_seconds = 120
+sources = { vault = true, note_tasks = true, calendar = true, mail = false }
+
 # The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
 # credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the
 # personal-assistant binary.
@@ -110,6 +143,7 @@ enabled = false
 
 # The web search Connector (ADR 0034), off by default: a SearXNG instance at url, with json in its search.formats. Each
 # search asks for an Approval that shows the query, and offers "once" only. PA_SEARXNG_URL overrides url.
+# `make searxng` runs one in Docker on 127.0.0.1:8888 (docker-compose.yml); set enabled = true and restart.
 [connectors.web_search]
 enabled = false
 url = "http://127.0.0.1:8888"

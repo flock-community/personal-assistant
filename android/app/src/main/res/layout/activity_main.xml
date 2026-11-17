@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The one screen of the app (ADR 0038): the assistant's web client, or the voice note recorder, which the client's
+<!-- The one screen of the app (ADR 0044): the assistant's web client, or the voice note recorder, which the client's
      Sessions panel opens. Over the lock screen only the recorder shows. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"

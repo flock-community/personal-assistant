@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, ThreadStore,
-    ThreadSummaryStore, Transactions, in_transaction,
+    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, TaskStore,
+    ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
@@ -409,6 +409,219 @@ mod facts {
         db.store.set_embedding(missing.id, &[0.5, 0.5, 0.0]).unwrap();
         assert_eq!(db.store.find_by_id(missing.id).unwrap().unwrap().embedding, Some(vec![0.5, 0.5, 0.0]));
         assert!(db.store.find_current_without_embedding(10).unwrap().is_empty());
+    }
+}
+
+mod tasks {
+    use pa_application::port::inbound::TaskAssignment;
+    use pa_domain::model::{ProjectId, TaskId};
+    use pa_domain::tasks::{Project, Task};
+
+    use super::*;
+
+    fn project(db: &Db, title: &str) -> Project {
+        let project = Project { id: ProjectId::mint(), title: title.into(), description: String::new() };
+        db.store.add_project(&project).unwrap();
+        project
+    }
+
+    fn task(db: &Db, project: Option<&Project>, title: &str) -> Task {
+        let task = Task {
+            id: TaskId::mint(),
+            project: project.map(|p| p.id),
+            title: title.into(),
+            description: "why".into(),
+            done: false,
+            due: None,
+        };
+        assert!(db.store.add_task(&task).unwrap());
+        task
+    }
+
+    fn titles<T>(items: &[T], title: impl Fn(&T) -> &str) -> Vec<String> {
+        items.iter().map(|item| title(item).to_string()).collect()
+    }
+
+    fn positions(db: &Db, table: &str) -> Vec<i64> {
+        let raw = db.raw();
+        let mut statement = raw.prepare(&format!("SELECT position FROM {table} ORDER BY position")).unwrap();
+        statement.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn projects_keep_the_order_they_are_moved_to_with_no_gap_in_the_positions() {
+        let db = db();
+        let (a, _, c) = (project(&db, "A"), project(&db, "B"), project(&db, "C"));
+
+        assert!(db.store.move_project(c.id, 0).unwrap());
+        assert!(db.store.move_project(a.id, 99).unwrap());
+        assert!(!db.store.move_project(ProjectId::mint(), 0).unwrap());
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "B", "A"]);
+        assert_eq!(positions(&db, "projects"), [0, 1, 2]);
+        project(&db, "D");
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "B", "A", "D"]);
+    }
+
+    #[test]
+    fn tasks_share_one_global_rank_across_projects_with_no_gap_in_the_positions() {
+        let db = db();
+        let (work, home) = (project(&db, "Work"), project(&db, "Home"));
+        let one = task(&db, Some(&work), "one");
+        task(&db, Some(&home), "dishes");
+        let three = task(&db, None, "three");
+
+        assert!(db.store.move_task(three.id, 0).unwrap());
+        assert!(db.store.move_task(one.id, 99).unwrap());
+        assert!(!db.store.move_task(TaskId::mint(), 0).unwrap());
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["three", "dishes", "one"]);
+        assert_eq!((all[0].description.as_str(), all[0].project), ("why", None));
+        assert_eq!(all[2].project, Some(work.id));
+        assert_eq!(positions(&db, "tasks"), [0, 1, 2]);
+        task(&db, Some(&home), "laundry");
+        assert_eq!(
+            titles(&db.store.all_tasks().unwrap(), |t| &t.title),
+            ["three", "dishes", "one", "laundry"]
+        );
+    }
+
+    #[test]
+    fn a_task_of_an_unknown_project_is_not_stored() {
+        let db = db();
+        let orphan = Task {
+            id: TaskId::mint(),
+            project: Some(ProjectId::mint()),
+            title: "x".into(),
+            description: String::new(),
+            done: false,
+            due: None,
+        };
+
+        assert!(!db.store.add_task(&orphan).unwrap());
+        assert!(db.store.all_tasks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_task_is_put_in_a_project_and_out_again_keeping_its_position() {
+        let db = db();
+        let (work, home) = (project(&db, "Work"), project(&db, "Home"));
+        let loose = task(&db, None, "loose");
+        task(&db, Some(&home), "dishes");
+
+        let assigned = db.store.assign_task(loose.id, Some(work.id)).unwrap();
+        assert_eq!(assigned, TaskAssignment::Assigned(Task { project: Some(work.id), ..loose.clone() }));
+        db.store.assign_task(loose.id, Some(home.id)).unwrap();
+        assert_eq!(db.store.all_tasks().unwrap()[0].project, Some(home.id));
+        assert_eq!(db.store.assign_task(loose.id, None).unwrap(), TaskAssignment::Assigned(loose.clone()));
+        assert_eq!(db.store.assign_task(TaskId::mint(), None).unwrap(), TaskAssignment::UnknownTask);
+        assert_eq!(
+            db.store.assign_task(loose.id, Some(ProjectId::mint())).unwrap(),
+            TaskAssignment::UnknownProject
+        );
+        assert_eq!(db.store.all_tasks().unwrap()[0], loose);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+    }
+
+    #[test]
+    fn a_project_and_a_task_are_edited_in_place() {
+        let db = db();
+        let work = project(&db, "Work");
+        let report = task(&db, Some(&work), "report");
+
+        let edited = db.store.edit_project(work.id, "Job", "pays").unwrap();
+        assert_eq!(edited, Some(Project { title: "Job".into(), description: "pays".into(), ..work.clone() }));
+        let edited = db.store.edit_task(report.id, "Q3", "", None).unwrap();
+        assert_eq!(edited, Some(Task { title: "Q3".into(), description: String::new(), ..report.clone() }));
+        assert_eq!(db.store.edit_project(ProjectId::mint(), "x", "").unwrap(), None);
+        assert_eq!(db.store.edit_task(TaskId::mint(), "x", "", None).unwrap(), None);
+        assert_eq!(db.store.projects().unwrap()[0].title, "Job");
+        assert_eq!(db.store.all_tasks().unwrap()[0].title, "Q3");
+    }
+
+    #[test]
+    fn deleting_a_project_leaves_its_tasks_in_none_and_closes_the_gap_in_the_positions() {
+        let db = db();
+        let (a, work, c) = (project(&db, "A"), project(&db, "Work"), project(&db, "C"));
+        let one = task(&db, Some(&work), "one");
+        task(&db, Some(&a), "two");
+        task(&db, Some(&work), "three");
+
+        assert_eq!(db.store.delete_project(work.id).unwrap(), Some(work.clone()));
+        assert_eq!(db.store.delete_project(work.id).unwrap(), None);
+
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["A", "C"]);
+        assert_eq!(positions(&db, "projects"), [0, 1]);
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["one", "two", "three"]);
+        assert_eq!(all.iter().map(|t| t.project).collect::<Vec<_>>(), [None, Some(a.id), None]);
+        assert!(db.store.move_project(c.id, 0).unwrap());
+        assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "A"]);
+        assert!(db.store.move_task(one.id, 99).unwrap());
+        assert_eq!(positions(&db, "tasks"), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_task_is_marked_done_and_not_done_keeping_its_position() {
+        let db = db();
+        let one = task(&db, None, "one");
+        task(&db, None, "two");
+
+        assert_eq!(db.store.set_task_done(one.id, true).unwrap(), Some(Task { done: true, ..one.clone() }));
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["one", "two"]);
+        assert!(db.store.all_tasks().unwrap()[0].done);
+        assert_eq!(db.store.set_task_done(one.id, false).unwrap(), Some(one.clone()));
+        assert_eq!(db.store.set_task_done(TaskId::mint(), true).unwrap(), None);
+    }
+
+    #[test]
+    fn a_due_day_is_stored_and_changed_and_cleared() {
+        let db = db();
+        let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        let dated = Task {
+            id: TaskId::mint(),
+            project: None,
+            title: "rent".into(),
+            description: String::new(),
+            done: false,
+            due: Some(day),
+        };
+        assert!(db.store.add_task(&dated).unwrap());
+        assert_eq!(db.store.all_tasks().unwrap()[0], dated);
+
+        let later = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        let edited = db.store.edit_task(dated.id, "x", "", Some(later)).unwrap().unwrap();
+        assert_eq!(edited.due, Some(later));
+        assert_eq!(db.store.edit_task(dated.id, "x", "", None).unwrap().unwrap().due, None);
+    }
+
+    #[test]
+    fn a_task_stored_without_a_done_state_is_not_done() {
+        let db = db();
+        db.raw()
+            .execute(
+                "INSERT INTO tasks (id, title, description, position) VALUES (?1, 'old', '', 0)",
+                [TaskId::mint().to_string()],
+            )
+            .unwrap();
+
+        assert!(!db.store.all_tasks().unwrap()[0].done);
+    }
+
+    #[test]
+    fn deleting_a_task_closes_the_gap_in_the_positions() {
+        let db = db();
+        let one = task(&db, None, "one");
+        let two = task(&db, None, "two");
+        task(&db, None, "three");
+
+        assert_eq!(db.store.delete_task(two.id).unwrap(), Some(two.clone()));
+        assert_eq!(db.store.delete_task(two.id).unwrap(), None);
+
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["one", "three"]);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+        task(&db, None, "four");
+        assert!(db.store.move_task(one.id, 99).unwrap());
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["three", "four", "one"]);
     }
 }
 
@@ -866,6 +1079,222 @@ mod harness_overrides {
     }
 }
 
+mod mail_assist {
+    use chrono::Duration;
+    use pa_application::port::outbound::MailAssistStore;
+    use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+
+    use super::*;
+
+    fn store(db: &Db) -> &dyn MailAssistStore {
+        &db.store
+    }
+
+    fn store_of(store: &SqliteStore) -> &dyn MailAssistStore {
+        store
+    }
+
+    fn at(hours: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap() + Duration::hours(hours)
+    }
+
+    fn entry(mail: &str, kind: MailAssistKind, updated: i64) -> MailAssistEntry {
+        MailAssistEntry {
+            mail_id: mail.into(),
+            thread_id: format!("t-{mail}"),
+            kind,
+            body: format!("body of {mail}"),
+            model: Some("m".into()),
+            created_at: at(updated),
+            updated_at: at(updated),
+        }
+    }
+
+    #[test]
+    fn a_saved_row_is_found_by_mail_and_kind_and_a_second_save_keeps_created_at() {
+        let db = db();
+        let first = entry("m1", MailAssistKind::Summary, 1);
+        store(&db).save(&first).unwrap();
+        assert_eq!(store(&db).find("m1", MailAssistKind::Summary).unwrap(), Some(first.clone()));
+        assert_eq!(store(&db).find("m1", MailAssistKind::Verdict).unwrap(), None);
+
+        let second = MailAssistEntry {
+            body: "new".into(),
+            model: None,
+            thread_id: "t-other".into(),
+            created_at: at(9),
+            updated_at: at(9),
+            ..first.clone()
+        };
+        store(&db).save(&second).unwrap();
+
+        let found = store(&db).find("m1", MailAssistKind::Summary).unwrap().unwrap();
+        assert_eq!(found, MailAssistEntry { created_at: first.created_at, ..second });
+        assert_eq!(store(&db).count(MailAssistKind::Summary).unwrap(), 1);
+    }
+
+    #[test]
+    fn rows_older_than_the_ttl_are_deleted_for_that_kind_only() {
+        let db = db();
+        for kind in [MailAssistKind::Summary, MailAssistKind::Verdict] {
+            store(&db).save(&entry("old", kind, 1)).unwrap();
+            store(&db).save(&entry("new", kind, 10)).unwrap();
+        }
+
+        assert_eq!(store(&db).delete_older_than(MailAssistKind::Summary, at(5)).unwrap(), 1);
+
+        assert_eq!(store(&db).find("old", MailAssistKind::Summary).unwrap(), None);
+        assert!(store(&db).find("new", MailAssistKind::Summary).unwrap().is_some());
+        assert!(store(&db).find("old", MailAssistKind::Verdict).unwrap().is_some());
+    }
+
+    #[test]
+    fn over_the_cap_the_oldest_by_updated_at_go_first() {
+        let db = db();
+        for (mail, hour) in [("a", 3), ("b", 1), ("c", 2), ("d", 4)] {
+            store(&db).save(&entry(mail, MailAssistKind::Summary, hour)).unwrap();
+        }
+        store(&db).save(&entry("a", MailAssistKind::Verdict, 0)).unwrap();
+
+        assert_eq!(store(&db).delete_oldest_over(MailAssistKind::Summary, 2).unwrap(), 2);
+
+        let left: Vec<String> = store(&db)
+            .all()
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == MailAssistKind::Summary)
+            .map(|e| e.mail_id)
+            .collect();
+        assert_eq!(left, ["d", "a"]);
+        assert_eq!(store(&db).count(MailAssistKind::Verdict).unwrap(), 1);
+        assert_eq!(store(&db).delete_oldest_over(MailAssistKind::Summary, 5).unwrap(), 0);
+    }
+
+    #[test]
+    fn deleting_a_mail_removes_its_rows_of_every_kind() {
+        let db = db();
+        for kind in [MailAssistKind::Summary, MailAssistKind::Verdict, MailAssistKind::Draft] {
+            store(&db).save(&entry("m1", kind, 1)).unwrap();
+        }
+        store(&db).save(&entry("m2", MailAssistKind::Summary, 1)).unwrap();
+
+        assert_eq!(store(&db).delete_for_mail("m1").unwrap(), 3);
+
+        assert_eq!(store(&db).all().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_last_run_time_survives_a_reopen() {
+        let db = db();
+        assert_eq!(store(&db).last_run("sweep").unwrap(), None);
+        store(&db).record_run("sweep", at(1)).unwrap();
+        store(&db).record_run("sweep", at(2)).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(store_of(&reopened).last_run("sweep").unwrap(), Some(at(2)));
+        assert_eq!(store_of(&reopened).last_run("prefetch").unwrap(), None);
+    }
+}
+
+mod rounds {
+    use chrono::Duration;
+    use pa_application::port::outbound::{BriefStore, RoundStore, SessionRepository};
+    use pa_domain::model::RoundId;
+    use pa_domain::round::{Round, RoundBrief, RoundOutcome};
+
+    use super::*;
+
+    fn at(minutes: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap() + Duration::minutes(minutes)
+    }
+
+    fn round(minute: i64, outcome: RoundOutcome) -> Round {
+        Round {
+            id: RoundId::mint(),
+            started_at: at(minute),
+            ended_at: at(minute + 1),
+            outcome,
+            notes: 2,
+            tasks: 1,
+            events: 3,
+            mails: 4,
+            model: Some("m".into()),
+        }
+    }
+
+    fn brief(minute: i64, text: &str) -> RoundBrief {
+        RoundBrief {
+            round_id: RoundId::mint(),
+            written_at: at(minute),
+            text: text.into(),
+            fingerprint: format!("f{minute}"),
+            from_mail: minute % 2 == 0,
+            model: Some("m".into()),
+        }
+    }
+
+    #[test]
+    fn rounds_are_kept_up_to_the_limit_newest_first_and_a_yielded_one_does_not_count() {
+        let db = db();
+        let store: &dyn RoundStore = &db.store;
+        let first = round(1, RoundOutcome::Nothing);
+        store.record(&first, 2).unwrap();
+        store.record(&round(2, RoundOutcome::Briefed), 2).unwrap();
+        let yielded = round(3, RoundOutcome::Yielded);
+        store.record(&yielded, 2).unwrap();
+
+        let latest = store.latest(10).unwrap();
+        assert_eq!(latest.len(), 2);
+        assert_eq!(latest[0], yielded);
+        assert_eq!(store.last_counted().unwrap().unwrap().outcome, RoundOutcome::Briefed);
+        assert!(!latest.contains(&first));
+    }
+
+    #[test]
+    fn a_watermark_survives_a_reopen_and_moves() {
+        let db = db();
+        assert_eq!(RoundStore::watermark(&db.store, "vault").unwrap(), None);
+        db.store.set_watermark("vault", at(1)).unwrap();
+        db.store.set_watermark("vault", at(5)).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(reopened.watermark("vault").unwrap(), Some(at(5)));
+        assert_eq!(reopened.watermark("tasks").unwrap(), None);
+    }
+
+    #[test]
+    fn the_newest_brief_is_the_latest_and_only_the_newest_are_kept() {
+        let db = db();
+        let store: &dyn BriefStore = &db.store;
+        assert_eq!(store.latest_brief().unwrap(), None);
+        let first = brief(1, "First.");
+        store.save_brief(&first, 2).unwrap();
+        let second = brief(2, "Second.");
+        store.save_brief(&second, 2).unwrap();
+        let third = brief(3, "Third.");
+        store.save_brief(&third, 2).unwrap();
+
+        assert_eq!(store.latest_brief().unwrap(), Some(third.clone()));
+        assert_eq!(store.briefs().unwrap(), [third, second]);
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(reopened.briefs().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_last_user_message_is_the_newest_message_from_the_user_in_any_session() {
+        let db = db();
+        assert_eq!(db.store.last_user_message_at().unwrap(), None);
+        for minute in [5, 2] {
+            let session = Session::new(SessionId::mint(), at(0), None);
+            let id = db.store.open(&session).unwrap();
+            let message = UserMessage::new(MessageId::mint(), at(minute), "hi");
+            SessionRepository::append(&db.store, &id, &[Message::User(message)]).unwrap();
+        }
+
+        assert_eq!(db.store.last_user_message_at().unwrap(), Some(at(5)));
+    }
+}
+
 mod migrations {
     use super::*;
 
@@ -879,7 +1308,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 13);
+        assert_eq!(versions, 18);
     }
 
     #[test]

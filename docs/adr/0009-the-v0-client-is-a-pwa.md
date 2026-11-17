@@ -50,7 +50,7 @@ Android app in `android/` records a voice note and sends it to the backend. It d
 App stays the client for sparring, for typed captures and for everything the user reads, on every platform. iOS has
 no native entry point.
 
-## Amendment: the Android app is the client on Android (ADR 0038)
+## Amendment: the Android app is the client on Android (ADR 0044)
 
 The Android app shows this client in a WebView from its launcher icon, next to its native recorder. On Android the app
 is the client. The PWA stays the client on iOS and in a desktop browser.

@@ -11,6 +11,8 @@ export interface SessionListItem {
   sessionId?: SessionId;
   label: string;
   current: boolean;
+  /** When the Session opened; absent for a new one, and for an untitled one, whose label already holds the time. */
+  openedAt?: string;
 }
 
 /** The title Extraction gave the Session; until it has one, the Thread (or "Session") and the time [at]. */
@@ -30,6 +32,7 @@ export function sessionList(sessions: SessionSummary[], current: SessionId | und
       sessionId: session.sessionId,
       label: sessionLabel(session, session.openedAt),
       current: session.sessionId === current,
+      openedAt: session.title === undefined ? undefined : session.openedAt,
     }));
   return open.some((item) => item.current) ? open : [{ sessionId: current, label: "New session", current: true }, ...open];
 }
@@ -45,6 +48,15 @@ export function loadLastSession(): SessionId | undefined {
     return localStorage.getItem(LAST_SESSION_KEY) ?? undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** After Erase Everything (ADR 0041): the Session it named is gone, so a cold open starts a new one. */
+export function forgetLastSession() {
+  try {
+    localStorage.removeItem(LAST_SESSION_KEY);
+  } catch {
+    // Storage throws in some private windows; nothing was kept there then.
   }
 }
 

@@ -31,12 +31,30 @@ The user's first Session, in which the assistant says what it is, what it holds 
 _Avoid_: Setup, intake, registration, profile
 
 **Check-in**:
-The fixed first Message of the first Session the user opens on a day, asking what they most want to achieve that day. The user's answer is **today's focus**: the assistant suggests starting there, and later in the day reminds the user of it when a conversation drifts away. It is asked again in each new Session until the user answers. The answer enters Recall through Extraction like any other Message; nothing else stores it.
+The fixed first Message of the first Session the user opens on a day, asking what they most want to achieve that day. The user's answer is **today's focus**: the assistant suggests starting there, and later in the day reminds the user of it when a conversation drifts away. It is asked again in each new Session until the user answers. The answer enters Recall through Extraction like any other Message; nothing else stores it. A Round relates the Latest developments to it.
 _Avoid_: Morning prompt, daily goal, standup
 
 **Context Assembly**:
 Choosing what the assistant knows at a given turn, and how it is worded. The same Fact included or omitted, attributed or stated plainly, changes what the assistant does with it.
 _Avoid_: Prompt building, context window management, RAG
+
+### Rounds and focus
+
+**Round**:
+A background pass the assistant makes while the user is idle, to keep itself up to date: it reads the Vault notes the user changed, the note tasks in them, the next day of the Calendar and, when the user switches it on, the newest mail, and writes the Latest developments. It runs outside any Session, no Extraction follows it and nothing it reads enters Recall. It never makes a Lookup the model asked for and never an Outward Act, and it leaves the user nothing to answer. It does not start while a turn runs and stops when one starts.
+_Avoid_: Heartbeat, cron job, background agent
+
+**Latest developments**:
+A short brief a Round writes for the assistant itself: what is new and coming up, related to today's focus. Each new one replaces the last. A turn reads the current one next to today's focus, as the assistant's own summary of outside data, until the day ends. It is not a Fact, not part of Recall and not System Framing, and the user never has to read it. Older ones are kept, up to a cap, for the Audit Export.
+_Avoid_: Digest, daily summary, news, Round brief
+
+**Note task**:
+An unchecked `- [ ]` line in a Vault note, which a Round reads and never changes. It is not a Task: the user wrote it in a note, not in the task list.
+_Avoid_: Todo, Commitment, action item
+
+**Watermark**:
+For one source, the point up to which a Round has read it. The next Round marks what came after as new.
+_Avoid_: Cursor, checkpoint, last sync
 
 ### Recall and the Notebook
 
@@ -209,6 +227,10 @@ _Avoid_: Fix, edit, amend, rectify
 Destroying a memory and everything derived from it, so that the user is right to believe it is gone. Applied to a Relation it destroys what is held about that person, but never the user's own memories that merely mention them. Applied to a link it parts the two names again: a link that was wrong is Erased, not Superseded.
 _Avoid_: Delete, remove, forget
 
+**Erase Everything**:
+Erase applied to all Personal Data at once: every Session and Message, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Vault and the assistant's name. The user confirms it by typing a word, in a control the model cannot reach.
+_Avoid_: Reset, factory reset, wipe, delete account
+
 **Suppress**:
 Marking a memory so it never enters a conversation again and never renders in the Notebook, while keeping it stored and present in the Audit Export. The user's protection against untimely recall that does not cost them the memory. Applied to a Relation it reaches further than Erase does — every mention, not only what that person is the Subject of — because it destroys nothing. The Notebook gives no sign that a suppressed memory exists — a counter would be the same reminder wearing metadata.
 _Avoid_: Hide, mute, archive
@@ -223,7 +245,7 @@ _Avoid_: Voice note, recording
 One turn in a Session, in either direction. A Message from the user carries one Utterance; a Message from the assistant carries its reply. It is the unit the client sends, the unit a Session lists, and the unit the server stores. A Fact is extracted from a Message from the user, and the Audit Export pairs every Statement with the Message it was written from.
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. It also shows what the assistant works out on read and carries into a turn: the focus of each day and the whole session state. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, and the Latest developments that Rounds wrote.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:
@@ -253,3 +275,17 @@ _Avoid_: Preference, option, config
 **Diagnostic Session**:
 A time-boxed, user-initiated, visible window in which content-bearing traces may be recorded. The traces are Personal Data and are subject to Erase.
 _Avoid_: Debug mode, verbose logging
+
+### Projects and tasks
+
+**Project**:
+A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates, orders, edits and deletes Projects in the client; deleting one leaves its Tasks in none, at their Rank. The assistant lists them, and creates, edits, completes and deletes Projects and Tasks named by title when the user asks, never while its turn holds Connector content. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
+_Avoid_: Epic, board, topic
+
+**Task**:
+One piece of work with a title and a description, in at most one Project. The user can put a Task in a Project, move it to another, or take it out of any, later; none of these change its Rank. Every Task has one Rank across all Tasks; a Project's backlog shows its own Tasks in that Rank. A Task is done or not; a done Task keeps its Rank, and the client hides it until the user asks for done Tasks. A Task may have a due day, a date with no time; it is overdue once that day has passed and it is not done. It has no assignee.
+
+**Rank**:
+The single global order of priority over every Task, in a Project or not, first priority first. A new Task goes last. Moving a Task within a Project's backlog moves it in the global Rank, just before or after the Task of that Project it is dropped on.
+_Avoid_: Position, per-project order, priority number
+_Avoid_: Todo, ticket, issue

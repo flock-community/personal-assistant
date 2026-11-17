@@ -9,7 +9,9 @@ import type {
   AssistantMessage,
   Disclosure,
   ErasableFact,
+  ErasedEverything,
   ErasedFacts,
+  EraseEverythingRequest,
   EraseFactsRequest,
   FindFactsRequest,
   HarnessSettings,
@@ -151,6 +153,26 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     parts: { backstory: true, recalled: true, sessionState: true, threadSummaries: true },
   },
   calendar: { days: 7 },
+  mailAssist: {
+    summary: { cap: 500, ttlDays: 14 },
+    verdict: { cap: 2000, ttlDays: 30 },
+    draft: { cap: 100, ttlDays: 60 },
+    wakeMinutes: 15,
+    sweepEveryHours: 6,
+    prefetch: false,
+    prefetchEveryHours: 1,
+    prefetchMaxMails: 25,
+  },
+  rounds: {
+    enabled: false,
+    intervalMinutes: 60,
+    idleMinutes: 5,
+    quietStart: 22,
+    quietEnd: 8,
+    lookbackHours: 24,
+    maxRoundSeconds: 120,
+    sources: { vault: true, noteTasks: true, calendar: true, mail: false },
+  },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
 
@@ -181,6 +203,7 @@ export function harnessView(store: Store): HarnessView {
       { name: "Model server API key", source: "OMLX_API_KEY", set: true },
       { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
     ],
+    unreachable: [],
   };
 }
 
@@ -277,6 +300,36 @@ export function eraseFacts(store: Store, factIds: string[]): ErasedFacts {
   erased.forEach((id) => store.erasedFacts.add(id));
   store.links = store.links.filter((link) => !erased.includes(link.factId));
   return { erased };
+}
+
+/** Erase Everything (ADR 0041): the Sessions, Facts, people and Disclosures go; the tools always allowed stay. */
+export function eraseEverything(
+  store: Store,
+  confirmation: string,
+): { status: 200; body: ErasedEverything } | { status: 400; body: Problem } {
+  if (confirmation !== "ERASE") {
+    return { status: 400, body: { code: "not-confirmed", description: "Type ERASE to confirm. Nothing was erased" } };
+  }
+  const sessions = [...store.sessions.values()];
+  const erased: ErasedEverything = {
+    sessions: sessions.length,
+    messages: sessions.reduce((count, session) => count + session.messages.length, 0),
+    facts: heldFacts(store).length + store.links.length,
+    relations: store.people.length,
+    disclosures: store.disclosures.length,
+    notebookFiles: 0,
+    vaultNotes: 0,
+    vaultNotesKept: 0,
+  };
+  store.sessions.clear();
+  store.sessionIdByGroupRef.clear();
+  store.storedMessageIds.clear();
+  store.approvals.clear();
+  store.disclosures = [];
+  store.erasedFacts.clear();
+  store.people = [];
+  store.links = [];
+  return { status: 200, body: erased };
 }
 
 function heldFacts(store: Store): Message[] {
@@ -882,6 +935,16 @@ export function fakeBackend(): Plugin {
           return;
         }
 
+        // Rounds (ADR 0040): the fake has no Vault to read, so no Round runs and it has no brief.
+        if (url === "/rounds" && method === "GET" && !asleep) {
+          sendJson(res, 200, { enabled: Boolean(store.harness.rounds?.enabled), last: null, nextDueAt: null, quiet: false, brief: null });
+          return;
+        }
+        if (url === "/rounds/run" && method === "POST" && !asleep) {
+          sendJson(res, 200, { ran: false, round: null, skipped: "no-source" });
+          return;
+        }
+
         if (url === "/harness" && !asleep) {
           if (method === "GET") sendJson(res, 200, harnessView(store));
           else if (method === "DELETE") {
@@ -935,8 +998,9 @@ export function fakeBackend(): Plugin {
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
+        const isEraseEverythingRoute = url === "/personal-data/erase";
         const relationMatch = /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch && !isAssistantRoute) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch && !isAssistantRoute && !isEraseEverythingRoute) {
           next();
           return;
         }
@@ -954,6 +1018,15 @@ export function fakeBackend(): Plugin {
             if (url === "/facts/find") sendJson(res, 200, findFacts(store, (JSON.parse(body) as FindFactsRequest).request));
             else sendJson(res, 200, eraseFacts(store, (JSON.parse(body) as EraseFactsRequest).factIds));
             log({ method, path: url, status: 200 });
+          });
+          return;
+        }
+
+        if (method === "POST" && isEraseEverythingRoute) {
+          void readBody(req).then((body) => {
+            const result = eraseEverything(store, (JSON.parse(body) as EraseEverythingRequest).confirmation);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
           });
           return;
         }

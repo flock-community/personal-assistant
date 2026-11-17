@@ -5,8 +5,8 @@ use std::sync::LazyLock;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    HarnessView, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, SendMessages,
-    SessionListItem, SessionView, Upcoming, VaultSource, VaultView,
+    HarnessView, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, RoundRun, RoundStatus,
+    SendMessages, SessionListItem, SessionView, Upcoming, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
@@ -14,6 +14,8 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
     ClientGroupRef, Fact, FactId, Message, MessageId, Provenance, Relation, SessionId, UserMessage,
 };
+use pa_domain::round::{Round, RoundBrief};
+use pa_domain::tasks::{Project, Task};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -70,6 +72,15 @@ pub(super) struct FindFactsDto {
     pub request: String,
 }
 
+/// What the user typed to confirm Erase Everything (ADR 0041).
+#[derive(Deserialize)]
+pub(super) struct EraseEverythingDto {
+    pub confirmation: String,
+    /// Also the notes the assistant wrote in the Vault. Off when left out.
+    #[serde(default, rename = "vaultNotes")]
+    pub vault_notes: Option<bool>,
+}
+
 /// The Facts the user confirmed in the client (ADR 0013).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +121,62 @@ pub(super) struct NameDto {
 
 pub(super) fn relation(relation: &Relation) -> Value {
     json!({ "relationId": relation.id.to_string(), "name": relation.name })
+}
+
+#[derive(Deserialize)]
+pub(super) struct DraftDto {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TaskDraftDto {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub project_id: Option<String>,
+    pub due: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct TaskChangeDto {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub due: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AssignmentDto {
+    pub project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct DoneDto {
+    pub done: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct PositionDto {
+    pub position: usize,
+}
+
+pub(super) fn project(project: &Project) -> Value {
+    json!({ "projectId": project.id.to_string(), "title": project.title, "description": project.description })
+}
+
+pub(super) fn task(task: &Task) -> Value {
+    json!({
+        "taskId": task.id.to_string(),
+        "projectId": task.project.map(|id| id.to_string()),
+        "title": task.title,
+        "description": task.description,
+        "done": task.done,
+        "due": task.due.map(|day| day.to_string()),
+    })
 }
 
 /// A Relation as the client lists it (ADR 0033). `facts` counts the Facts about it that are not links.
@@ -410,6 +477,7 @@ pub(super) fn harness_view(view: &HarnessView) -> Value {
             .collect::<Vec<_>>(),
         "fixed": view.fixed.iter().map(|(key, value)| json!({ "key": key, "value": value })).collect::<Vec<_>>(),
         "secrets": view.secrets.iter().map(|secret| json!({ "name": secret.name, "source": secret.source, "set": secret.set })).collect::<Vec<_>>(),
+        "unreachable": view.unreachable,
     })
 }
 
@@ -462,4 +530,48 @@ pub(super) fn vault(view: &VaultView) -> Value {
         "source": source,
         "available": view.available,
     })
+}
+
+fn upper(name: &str) -> String {
+    name.to_uppercase()
+}
+
+pub(super) fn round(r: &Round) -> Value {
+    json!({
+        "id": r.id.to_string(),
+        "startedAt": instant(r.started_at),
+        "endedAt": instant(r.ended_at),
+        "outcome": upper(r.outcome.name()),
+        "notes": r.notes,
+        "tasks": r.tasks,
+        "events": r.events,
+        "mails": r.mails,
+        "model": r.model,
+    })
+}
+
+fn brief(b: &RoundBrief, current: bool) -> Value {
+    json!({
+        "writtenAt": instant(b.written_at),
+        "text": b.text,
+        "fromMail": b.from_mail,
+        "current": current,
+    })
+}
+
+pub(super) fn round_status(status: &RoundStatus) -> Value {
+    json!({
+        "enabled": status.enabled,
+        "last": status.last.as_ref().map(round),
+        "nextDueAt": status.next_due_at.map(instant),
+        "quiet": status.quiet,
+        "brief": status.brief.as_ref().map(|b| brief(b, status.brief_current)),
+    })
+}
+
+pub(super) fn round_run(run: &RoundRun) -> Value {
+    match run {
+        RoundRun::Ran(r) => json!({ "ran": true, "round": round(r), "skipped": null }),
+        RoundRun::Skipped(skip) => json!({ "ran": false, "round": null, "skipped": skip.name() }),
+    }
 }

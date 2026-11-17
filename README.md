@@ -53,17 +53,17 @@ On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pac
 The backend needs Rust 1.99 or newer and a C compiler.
 
 ```
-make dev          # the model server, the dev backend on :8090 and the client on :5173
+make dev          # the model server (or a running one, left running), the dev backend on :8090 and the client on :5173
 make backend      # only the dev backend, after `make serve`
 make tui          # the terminal client against the dev backend
-make assistant    # your own assistant: release build on :8080, encrypted database
+make assistant    # your own assistant: release build on :18080, encrypted database
 ```
 
 The dev backend keeps its database in `dev.db` and its Notebook in `dev-notebook/` (`DEV_NOTEBOOK_PATH`), both git-ignored, so test conversations never mix with yours.
 
 ### 🗣️ Your own assistant
 
-`make assistant` runs the assistant you actually talk to, apart from the one you develop. Open `http://127.0.0.1:8080`, or point a client at it with `BACKEND_URL=http://127.0.0.1:8080 npm run dev` or `PA_BACKEND_URL=http://127.0.0.1:8080 make tui`. Its data is in `~/.local/share/personal-assistant/` (`ASSISTANT_DATA`), and `.claude/settings.json` denies Claude Code reads of that folder, the key folder and any `personal-assistant.db`.
+`make assistant` runs the assistant you actually talk to, apart from the one you develop. Open `http://127.0.0.1:18080`, or point a client at it with `BACKEND_URL=http://127.0.0.1:18080 npm run dev` or `PA_BACKEND_URL=http://127.0.0.1:18080 make tui`. Its data is in `~/.local/share/personal-assistant/` (`ASSISTANT_DATA`), and `.claude/settings.json` denies Claude Code reads of that folder, the key folder and any `personal-assistant.db`.
 
 The database is encrypted with SQLCipher ([ADR-0030](docs/adr/0030-the-users-own-database-is-encrypted-with-sqlcipher.md)). The key is created on the first start: in your login Keychain on a Mac (service `community.flock.personal-assistant`, account `database-key`; choose Always Allow when macOS asks), or in `~/.config/personal-assistant/database.key` on Linux (`ASSISTANT_KEY_FILE`). `dev.db` stays plain.
 
@@ -74,7 +74,7 @@ The database is encrypted with SQLCipher ([ADR-0030](docs/adr/0030-the-users-own
 Every setting has a default. To change one, copy `config.example.toml` to `config.toml` (not committed) or set the matching `PA_*` variable listed in it. Secrets come from the environment only: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` and the three `GMAIL_*` values. The `make` targets load `.env` from the repository root, so put them there.
 
 - **Calendar.** Set `CALENDAR_ICS_URL` to the calendar's secret iCal address. Anyone with that address reads the whole calendar. The model sees the next 7 days on every turn ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)).
-- **Web search.** Off by default ([ADR-0034](docs/adr/0034-web-search-is-a-searxng-connector-with-an-approval-for-every-query.md)). Run a [SearXNG](https://docs.searxng.org) instance with `json` in `search.formats`, set `connectors.web_search.enabled = true` (or `PA_WEB_SEARCH_ENABLED=true`) and, if it is not on `127.0.0.1:8888`, `PA_SEARXNG_URL`. Every query asks for an Approval and shows the query; only "once" is offered.
+- **Web search.** Off by default ([ADR-0034](docs/adr/0034-web-search-is-a-searxng-connector-with-an-approval-for-every-query.md)). Run a [SearXNG](https://docs.searxng.org) instance with `json` in `search.formats`, set `connectors.web_search.enabled = true` (or `PA_WEB_SEARCH_ENABLED=true`) and, if it is not on `127.0.0.1:8888`, `PA_SEARXNG_URL`. Every query asks for an Approval and shows the query; only "once" is offered. `make searxng` (or `install.sh`) runs one on `127.0.0.1:8888` from `docker-compose.yml`. SearXNG then needs Docker or Podman running (`COMPOSE="podman compose"` for Podman); without it every search fails, and Settings says SearXNG is not reachable.
 - **Gmail.** Off by default ([ADR-0022](docs/adr/0022-gmail-is-a-bundled-mcp-connector-with-read-only-access.md)). Create an OAuth client of type "Desktop app" for the Gmail API, copy `.env.example` to `.env` with its ID and secret, run `make gmail-consent`, and add the `GMAIL_REFRESH_TOKEN` it prints. Nothing reaches Gmail until you answer the Approval in the client.
 - **Your notes.** Off by default ([ADR-0037](docs/adr/0037-the-assistant-reads-the-users-vault-and-writes-only-in-its-own-folder.md)). Set `vault.path` (or `PA_VAULT_PATH`) to a folder of your own notes, such as your Obsidian vault, or choose it in the client's settings. The assistant sees the notes you changed last on every turn and can list, search and read the others; the notes stay on this machine, so reads ask nothing. It writes new notes only in `vault.writable_folder` (`Assistant/`), never over a file, and asks for an Approval for each. It never reads hidden folders such as `.obsidian` or the Notebook folder.
 - **Notebook.** A wiki the model writes from what you tell it, in `~/vaults/assistant` ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)). `NOTEBOOK_PATH` moves it, and an empty value turns it off. Pages are plain markdown, so the folder opens as an Obsidian vault. Edit a page and the assistant reads the edit back as a Message. It writes and deletes only pages that carry `owned-by: personal-assistant` in their frontmatter; remove that line and the page is yours.
@@ -95,15 +95,15 @@ make desktop-dev        # runs it from its sources
 
 Linux needs the WebView first (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-dev` with apt, `webkit2gtk4.1-devel` with dnf). If the window stays empty on an NVIDIA GPU, start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
-The app uses whatever already answers on :8000, :8080 and :4173 and starts the rest, and quitting it stops what it started. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. The client's header offers Update, and Restart after `make desktop`, in the window and in a browser on :4173 (ADR 0035). `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
+The app uses whatever already answers on :8000, :18080 and :14173 and starts the rest. Quitting it stops what it started, except that it asks whether the model server keeps running, so the model stays loaded; the next start takes that server over, and `make dev` can use it. `keep_model_server = true` or `false` in the app's `config.toml` answers the question for good. The model server's output is in `model-server.log` next to the app's log. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. The client's header offers Update, and Restart after `make desktop`, in the window and in a browser on :14173 (ADR 0035). `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
 
 ### 📲 Installing on a phone
 
 The installed app needs HTTPS. Enable HTTPS certificates for your tailnet, then serve the build on it:
 
 ```
-cd client && npm run build && BACKEND_URL=http://127.0.0.1:8080 npm run preview   # :4173, proxies to your own assistant
-tailscale serve --bg 4173                                                         # https://<machine>.<tailnet>.ts.net
+cd client && npm run build && BACKEND_URL=http://127.0.0.1:18080 npm run preview -- --port 14173   # proxies to your own assistant
+tailscale serve --bg 14173                                                        # https://<machine>.<tailnet>.ts.net
 ```
 
 Open the `ts.net` URL on an iPhone and use "Add to Home Screen" in Safari. On Android, use the app below instead. Everything listens on loopback only and the backend has no authentication of its own, so `tailscale serve` is the only way in from another device.
@@ -118,7 +118,7 @@ make whisper                 # fetches the Whisper model the first time (1.6 GB)
 make android-install         # with the phone on USB debugging; needs the Android SDK and JDK 17+
 ```
 
-On Android the app is also the client ([ADR-0038](docs/adr/0038-the-android-app-is-the-client-on-android.md)): its **Assistant** icon opens the full web client, everything the PWA does. The microphone next to **New session** in the Sessions panel opens the recorder and records a voice note, which the assistant answers in a new Session; **‹ Assistant** or back returns to the client. Open it once, unlocked, and enter the `https://<machine>.<tailnet>.ts.net` address. The address, the transcription and the language are in the client's Settings under **This phone**; the theme follows the client's. Then bind the side button: make the app the digital assistant app (Settings → Apps → Default apps → Digital assistant app) and set Settings → Advanced features → Side button → Press and hold to the digital assistant. Tailscale must be on for the client to load and for a note to leave the phone. The side button starts a recording and stops it again, also from the lock screen, where only the recorder shows.
+On Android the app is also the client ([ADR-0044](docs/adr/0044-the-android-app-is-the-client-on-android.md)): its **Assistant** icon opens the full web client, everything the PWA does. The microphone next to **New session** in the Sessions panel opens the recorder and records a voice note, which the assistant answers in a new Session; **‹ Assistant** or back returns to the client. Open it once, unlocked, and enter the `https://<machine>.<tailnet>.ts.net` address. The address, the transcription and the language are in the client's Settings under **This phone**; the theme follows the client's. Then bind the side button: make the app the digital assistant app (Settings → Apps → Default apps → Digital assistant app) and set Settings → Advanced features → Side button → Press and hold to the digital assistant. Tailscale must be on for the client to load and for a note to leave the phone. The side button starts a recording and stops it again, also from the lock screen, where only the recorder shows.
 
 ### 🧪 Tests
 

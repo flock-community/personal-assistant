@@ -1,7 +1,7 @@
 use std::{
     collections::VecDeque,
     fs::{self, File, OpenOptions},
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     net::{SocketAddr, TcpStream},
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
@@ -18,13 +18,16 @@ use serde::Serialize;
 
 use crate::login_env::login_env;
 
-pub const BACKEND_PORT: u16 = 8080;
-pub const CLIENT_PORT: u16 = 4173;
+pub const BACKEND_PORT: u16 = 18080;
+pub const CLIENT_PORT: u16 = 14173;
 /// The app's control endpoint, which `vite preview` proxies at `/desktop`, so a browser reaches Update and Restart too.
-pub const CONTROL_PORT: u16 = 4174;
+pub const CONTROL_PORT: u16 = 14174;
 const LOG_TAIL: usize = 500;
 const LOG_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
 const STOP_GRACE: Duration = Duration::from_secs(10);
+/// oMLX and llama-server free the model's memory as they stop, which can take longer than the backend.
+const MODEL_STOP_GRACE: Duration = Duration::from_secs(30);
+const MODEL_SERVER: &str = "model server";
 const REUSED_MODEL_SERVER_WAIT: Duration = Duration::from_secs(600);
 const REUSED_SERVICE_WAIT: Duration = Duration::from_secs(30);
 const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -61,6 +64,8 @@ pub struct Status {
     log: Vec<String>,
     log_path: PathBuf,
     assistant_up: bool,
+    /// Whether the app asks if the model server keeps running after it quits.
+    quit_question: bool,
 }
 
 struct Service {
@@ -75,6 +80,7 @@ struct State {
     busy: bool,
     services: Vec<Service>,
     task: Option<i32>,
+    asking_to_quit: bool,
 }
 
 pub struct Stack {
@@ -106,15 +112,16 @@ impl Stack {
                 busy: false,
                 services: Vec::new(),
                 task: None,
+                asking_to_quit: false,
             }),
             update_available: AtomicBool::new(false),
         }))
     }
 
     pub fn status(&self) -> Status {
-        let (phase, detail) = {
+        let (phase, detail, quit_question) = {
             let state = self.state.lock().unwrap();
-            (state.phase, state.detail.clone())
+            (state.phase, state.detail.clone(), state.asking_to_quit)
         };
         Status {
             phase,
@@ -122,7 +129,43 @@ impl Stack {
             log: self.log.tail(),
             log_path: self.log.path.clone(),
             assistant_up: assistant_up(phase),
+            quit_question,
         }
+    }
+
+    /// Whether this app started the model server, or took over one it left running, so quitting would stop it.
+    pub fn owns_model_server(&self) -> bool {
+        self.state.lock().unwrap().services.iter().any(|s| s.name == MODEL_SERVER)
+    }
+
+    /// Shows the question whether the model server keeps running after the app quits.
+    pub fn ask_to_quit(&self) {
+        self.state.lock().unwrap().asking_to_quit = true;
+        (self.show)(Screen::Status);
+    }
+
+    pub fn cancel_quit(&self) {
+        self.state.lock().unwrap().asking_to_quit = false;
+    }
+
+    /// Stops the stack as the app quits. A model server that keeps running is left alone, and its process group is
+    /// written down so the next start takes it over.
+    pub fn quit(&self, keep_model_server: bool) {
+        if keep_model_server {
+            let kept = {
+                let mut state = self.state.lock().unwrap();
+                let position = state.services.iter().position(|s| s.name == MODEL_SERVER);
+                position.map(|position| state.services.remove(position).pgid)
+            };
+            if let Some(pgid) = kept {
+                self.log.line("desktop", "leaving the model server running");
+                if let Err(e) = fs::write(self.kept_path(), pgid.to_string()) {
+                    self.log
+                        .line("desktop", &format!("could not note the model server for the next start: {e}"));
+                }
+            }
+        }
+        self.stop();
     }
 
     pub fn assistant_up(&self) -> bool {
@@ -216,7 +259,9 @@ impl Stack {
             self.log.line("desktop", &format!("stopping the {name}"));
             signal(*pgid, libc::SIGTERM);
         }
-        let deadline = Instant::now() + STOP_GRACE;
+        let grace =
+            if groups.iter().any(|(name, _)| *name == MODEL_SERVER) { MODEL_STOP_GRACE } else { STOP_GRACE };
+        let deadline = Instant::now() + grace;
         while Instant::now() < deadline && groups.iter().any(|(_, pgid)| alive(*pgid)) {
             thread::sleep(Duration::from_millis(100));
         }
@@ -283,17 +328,37 @@ impl Stack {
         self.run("build", "make", &["desktop-client"])?;
 
         self.step(Phase::Starting, "Starting the model server");
-        if model_up(model_port) {
+        let model = fs::read_to_string(self.repo.join(".model")).unwrap_or_default().trim().to_owned();
+        let started = Instant::now();
+        let loading = || {
+            self.detail(&format!("Loading {model} in the model server ({} s)", started.elapsed().as_secs()));
+            model_up(model_port)
+        };
+        if let Some(pgid) = self.kept_model_server(model_port) {
+            self.log.line("desktop", &format!("taking over the model server left running on :{model_port}"));
+            self.state.lock().unwrap().services.push(Service { name: MODEL_SERVER, pgid });
+            let from = fs::metadata(self.model_log_path()).map_or(0, |meta| meta.len());
+            self.log.follow_file(MODEL_SERVER, self.model_log_path(), from, pgid);
+            self.wait(generation, MODEL_SERVER, None, Some(REUSED_MODEL_SERVER_WAIT), loading)?;
+        } else if model_up(model_port) {
             self.log.line("desktop", &format!("a model server already answers on :{model_port}; using it"));
         } else if port_open(model_port) {
-            self.log
-                .line("desktop", &format!(":{model_port} is in use; waiting for its model server to answer"));
-            self.wait(generation, "model server", None, Some(REUSED_MODEL_SERVER_WAIT), || {
+            let by = held_by(model_port);
+            self.log.line(
+                "desktop",
+                &format!(":{model_port} is held by {by}; waiting for it to answer as a model server"),
+            );
+            self.wait(generation, MODEL_SERVER, None, Some(REUSED_MODEL_SERVER_WAIT), || {
+                self.detail(&format!(
+                    "Waiting for {by} on :{model_port} to answer as a model server ({} s)",
+                    started.elapsed().as_secs()
+                ));
                 model_up(model_port)
-            })?;
+            })
+            .map_err(|e| format!("{e} :{model_port} is held by {by}. Stop it, then choose Restart."))?;
         } else {
-            self.serve(generation, "model server", "make", &["serve"], &self.repo)?;
-            self.wait(generation, "model server", Some("model server"), None, || model_up(model_port))?;
+            self.serve(generation, MODEL_SERVER, "make", &["serve"], &self.repo)?;
+            self.wait(generation, MODEL_SERVER, Some(MODEL_SERVER), None, loading)?;
         }
 
         self.step(Phase::Starting, "Starting the backend");
@@ -325,7 +390,10 @@ impl Stack {
             return Ok(false);
         }
         self.wait(generation, label, None, Some(REUSED_SERVICE_WAIT), up).map(|()| true).map_err(|_| {
-            format!(":{port} is held by a program that is not the {label}. Stop it, then choose Restart.")
+            format!(
+                ":{port} is held by {}, which is not the {label}. Stop it, then choose Restart.",
+                held_by(port)
+            )
         })
     }
 
@@ -337,31 +405,66 @@ impl Stack {
             .unwrap_or(8000)
     }
 
+    fn model_log_path(&self) -> PathBuf {
+        self.log.path.with_file_name("model-server.log")
+    }
+
+    fn kept_path(&self) -> PathBuf {
+        self.log.path.with_file_name("model-server.pgid")
+    }
+
+    /// The process group of the model server an earlier quit left running, when it still holds the model port. The
+    /// noted number alone is not trusted: after a reboot it may belong to another program, which Stop would then end.
+    fn kept_model_server(&self, port: u16) -> Option<i32> {
+        let noted = fs::read_to_string(self.kept_path()).ok();
+        let _ = fs::remove_file(self.kept_path());
+        let pgid: i32 = noted?.trim().parse().ok()?;
+        let (pid, _) = holder(port)?;
+        (unsafe { libc::getpgid(pid) } == pgid).then_some(pgid)
+    }
+
     fn env(&self) -> &[(String, String)] {
         self.env.get_or_init(login_env)
     }
 
     fn step(&self, phase: Phase, detail: &str) {
-        {
-            let mut state = self.state.lock().unwrap();
-            state.phase = phase;
-            state.detail = detail.to_owned();
-        }
+        self.state.lock().unwrap().phase = phase;
+        self.detail(detail);
         self.log.line("desktop", detail);
+    }
+
+    /// Changes what the status view says, without a line in the log.
+    fn detail(&self, detail: &str) {
+        self.state.lock().unwrap().detail = detail.to_owned();
     }
 
     fn spawn(&self, name: &str, program: &str, args: &[&str], dir: &Path) -> Result<Child, String> {
         self.log.line("desktop", &format!("{program} {}", args.join(" ")));
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(args)
             .current_dir(dir)
             .env_clear()
             .envs(self.env().iter().cloned())
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
+            .process_group(0);
+        // A model server that keeps running outlives the app, so it writes to a file: a pipe would break at the quit.
+        if name == MODEL_SERVER {
+            let path = self.model_log_path();
+            let opened =
+                rotate(&path).and_then(|()| OpenOptions::new().create(true).append(true).open(&path));
+            let file = opened.map_err(|e| format!("Could not open {}: {e}", path.display()))?;
+            let from = file.metadata().map_or(0, |meta| meta.len());
+            command.stdout(file.try_clone().map_err(|e| e.to_string())?).stderr(file);
+            let child =
+                command.spawn().map_err(|e| format!("Could not start `{program}` for the {name}: {e}"))?;
+            self.log.follow_file(MODEL_SERVER, path, from, child.id() as i32);
+            return Ok(child);
+        }
+        let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
             .spawn()
             .map_err(|e| format!("Could not start `{program}` for the {name}: {e}"))?;
         self.log.follow(name, child.stdout.take());
@@ -472,9 +575,7 @@ impl Log {
     fn open(dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         let path = dir.join("stack.log");
-        if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_ROTATE_BYTES) {
-            fs::rename(&path, dir.join("stack.log.1"))?;
-        }
+        rotate(&path)?;
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
         Ok(Self { path, file: Mutex::new(file), tail: Mutex::new(VecDeque::new()) })
     }
@@ -503,6 +604,40 @@ impl Log {
             }
         });
     }
+
+    /// Follows the lines a process group writes to a file from offset `from`, until the group ends.
+    fn follow_file(self: &Arc<Self>, source: &str, path: PathBuf, from: u64, pgid: i32) {
+        let Ok(mut file) = File::open(&path) else { return };
+        if file.seek(SeekFrom::Start(from)).is_err() {
+            return;
+        }
+        let source = source.to_owned();
+        let log = self.clone();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(file);
+            let mut line = Vec::new();
+            loop {
+                match reader.read_until(b'\n', &mut line) {
+                    Ok(_) if line.ends_with(b"\n") => {
+                        log.line(&source, String::from_utf8_lossy(&line).trim_end());
+                        line.clear();
+                    }
+                    Ok(0) | Err(_) if !alive(pgid) => return,
+                    _ => thread::sleep(Duration::from_millis(300)),
+                }
+            }
+        });
+    }
+}
+
+/// Moves a log past LOG_ROTATE_BYTES aside to `<name>.1`.
+fn rotate(path: &Path) -> io::Result<()> {
+    if fs::metadata(path).is_ok_and(|m| m.len() > LOG_ROTATE_BYTES) {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(".1");
+        fs::rename(path, aside)?;
+    }
+    Ok(())
 }
 
 fn signal(pgid: i32, signal: i32) {
@@ -541,6 +676,24 @@ fn behind_upstream(repo: &Path, env: &[(String, String)]) -> Result<bool, String
     git(&["fetch", "--quiet"])?;
     let count = git(&["rev-list", "--count", "HEAD..@{upstream}"])?;
     count.parse::<u32>().map(|count| count > 0).map_err(|_| format!("unexpected count from git: {count:?}"))
+}
+
+/// The pid and command of the program that listens on a loopback port, as lsof reports them.
+fn holder(port: u16) -> Option<(i32, String)> {
+    let output = Command::new("lsof")
+        .args(["-nP", &format!("-iTCP@127.0.0.1:{port}"), "-sTCP:LISTEN", "-Fpc"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let pid = text.lines().find_map(|line| line.strip_prefix('p'))?.parse().ok()?;
+    let command = text.lines().find_map(|line| line.strip_prefix('c')).unwrap_or("a program");
+    Some((pid, command.to_owned()))
+}
+
+/// The holder of a port for a message: "omlx (pid 4021)", or "a program" when lsof is missing or cannot tell.
+fn held_by(port: u16) -> String {
+    holder(port).map_or_else(|| "a program".to_owned(), |(pid, command)| format!("{command} (pid {pid})"))
 }
 
 fn port_open(port: u16) -> bool {
@@ -665,6 +818,38 @@ mod tests {
         assert!(Command::new("git").args(["init", "--quiet"]).current_dir(&dir).status().unwrap().success());
         let env: Vec<_> = env::vars().collect();
         assert!(behind_upstream(&dir, &env).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_the_program_that_holds_a_port() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_eq!(holder(port).map(|(pid, _)| pid), Some(std::process::id() as i32));
+        drop(listener);
+        assert_eq!(holder(port), None);
+    }
+
+    #[test]
+    fn follows_a_file_until_its_writer_ends() {
+        let dir = env::temp_dir().join(format!("pa-desktop-follow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let log = Arc::new(Log::open(&dir).unwrap());
+        let path = dir.join("model-server.log");
+        fs::write(&path, "from before\n").unwrap();
+        let file = OpenOptions::new().append(true).open(&path).unwrap();
+        let mut writer = Command::new("sh")
+            .args(["-c", "echo one; printf 'tw'; sleep 0.5; echo o"])
+            .stdout(file)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        log.follow_file("model server", path, "from before\n".len() as u64, writer.id() as i32);
+        writer.wait().unwrap();
+        thread::sleep(Duration::from_secs(1));
+        let lines: Vec<_> =
+            log.tail().iter().map(|line| line.split_once(' ').unwrap().1.to_owned()).collect();
+        assert_eq!(lines, ["[model server] one", "[model server] two"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

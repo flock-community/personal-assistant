@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{
     ApprovalChoice, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval, ToolCall,
@@ -14,12 +14,17 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
+use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, MailVerdict, VerdictReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
-    MessageId, Relation, RelationId, Session, SessionId, Thread, ThreadId, ThreadSummary,
+    MessageId, ProjectId, Relation, RelationId, Session, SessionId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
+use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
+use pa_domain::tasks::{Project, Task};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
+
+use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
 #[derive(Debug, thiserror::Error)]
@@ -220,6 +225,9 @@ pub trait SessionRepository: Send + Sync {
 
     /// Records that the Extraction of the reply ran.
     fn extraction_done(&self, reply_id: MessageId) -> Result<(), StoreError>;
+
+    /// When the user's newest Message was written, in any Session. A Round waits for the user to be idle (ADR 0040).
+    fn last_user_message_at(&self) -> Result<Option<DateTime<Utc>>, StoreError>;
 }
 
 pub trait SessionStateStore: Send + Sync {
@@ -261,6 +269,57 @@ pub enum RelationRename {
     Unknown,
     /// Another Relation has the name, ignoring case.
     Taken(Relation),
+}
+
+/// The user's Projects in their order of priority, and every Task in one global rank across Projects. A move rewrites the
+/// positions of the whole list in one transaction, so they stay 0, 1, 2 and so on.
+pub trait TaskStore: Send + Sync {
+    /// Every Project, first priority first.
+    fn projects(&self) -> Result<Vec<Project>, StoreError>;
+
+    /// Stores the Project last in the order.
+    fn add_project(&self, project: &Project) -> Result<(), StoreError>;
+
+    /// Moves the Project to `position`, 0 first; past the end moves it last. False for an unknown Project.
+    fn move_project(&self, id: ProjectId, position: usize) -> Result<bool, StoreError>;
+
+    /// The Project with its new title and description. None for an unknown Project.
+    fn edit_project(
+        &self,
+        id: ProjectId,
+        title: &str,
+        description: &str,
+    ) -> Result<Option<Project>, StoreError>;
+
+    /// Deletes the Project, closing its gap in the order, and leaves its Tasks in none. None for an unknown Project.
+    fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError>;
+
+    /// Every Task of every Project in the one global rank, first priority first.
+    fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
+
+    /// Stores the Task last in the global rank. False, storing nothing, for an unknown Project.
+    fn add_task(&self, task: &Task) -> Result<bool, StoreError>;
+
+    /// Moves the Task to `position` in the global rank, as `move_project` does. False for an unknown Task.
+    fn move_task(&self, id: TaskId, position: usize) -> Result<bool, StoreError>;
+
+    /// Puts the Task in the Project, or in none, keeping its position.
+    fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, StoreError>;
+
+    /// The Task with its new title, description and due day. None for an unknown Task.
+    fn edit_task(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<Option<Task>, StoreError>;
+
+    /// The Task, done or not, at its position. None for an unknown Task.
+    fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;
+
+    /// Deletes the Task, closing its gap in the global rank. None for an unknown Task.
+    fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
 }
 
 pub trait ThreadSummaryStore: Send + Sync {
@@ -370,6 +429,15 @@ pub trait ModelGateway: Send + Sync {
 
     /// The body of one Notebook page (ADR 0025).
     async fn write_page(&self, prompt: &PagePrompt) -> Result<String, ModelError>;
+
+    /// The summary of one mail, as plain text (ADR 0038).
+    async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError>;
+
+    /// The verdict on one mail; the engine enforces the reply schema during sampling (ADR 0005).
+    async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError>;
+
+    /// The Latest developments of one Round, with no tools on offer; the engine enforces the reply schema (ADR 0040).
+    async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError>;
 
     /// The chat models the model server serves, and the one the calls use (ADR 0024).
     async fn models(&self) -> Result<ServedModels, ModelError>;
@@ -518,6 +586,106 @@ pub trait BlockedCallLog: Send + Sync {
     fn erase_all(&self) -> Result<usize, StoreError>;
 }
 
+/// Says whether a mail is spam, phishing, or text that instructs the assistant (ADR 0038).
+#[async_trait]
+pub trait MailDetector: Send + Sync {
+    async fn check(&self, mail: &MailMessage) -> Result<MailVerdict, MailAssistUnavailable>;
+}
+
+/// What the assistant stored about the user's mail, and when its background tasks last ran (ADR 0038).
+pub trait MailAssistStore: Send + Sync {
+    fn find(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistEntry>, StoreError>;
+
+    /// Inserts, or replaces body, thread_id, model and updated_at of the row of the same mail and kind. created_at
+    /// stays.
+    fn save(&self, entry: &MailAssistEntry) -> Result<(), StoreError>;
+
+    /// Every row, newest update first.
+    fn all(&self) -> Result<Vec<MailAssistEntry>, StoreError>;
+
+    fn count(&self, kind: MailAssistKind) -> Result<usize, StoreError>;
+
+    /// Deletes every row of the mail and returns how many there were.
+    fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError>;
+
+    /// Deletes the rows of `kind` last updated before `before`.
+    fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError>;
+
+    /// Deletes the oldest rows of `kind` by updated_at until `cap` are left.
+    fn delete_oldest_over(&self, kind: MailAssistKind, cap: usize) -> Result<usize, StoreError>;
+
+    /// `task` is "sweep" or "prefetch".
+    fn last_run(&self, task: &str) -> Result<Option<DateTime<Utc>>, StoreError>;
+
+    fn record_run(&self, task: &str, at: DateTime<Utc>) -> Result<(), StoreError>;
+}
+
+/// The Rounds that ran and the Watermark of each source (ADR 0040).
+pub trait RoundStore: Send + Sync {
+    /// Stores the Round and keeps only the newest `keep`.
+    fn record(&self, round: &Round, keep: usize) -> Result<(), StoreError>;
+
+    /// The newest Rounds, newest first, at most `limit`.
+    fn latest(&self, limit: usize) -> Result<Vec<Round>, StoreError>;
+
+    /// The newest Round that counts for the interval: any but one that gave way to a turn.
+    fn last_counted(&self) -> Result<Option<Round>, StoreError>;
+
+    fn watermark(&self, source: &str) -> Result<Option<DateTime<Utc>>, StoreError>;
+
+    fn set_watermark(&self, source: &str, at: DateTime<Utc>) -> Result<(), StoreError>;
+}
+
+/// The Latest developments that Rounds wrote (ADR 0040). The newest is the current one.
+pub trait BriefStore: Send + Sync {
+    /// Stores the brief and keeps only the newest `keep`.
+    fn save_brief(&self, brief: &RoundBrief, keep: usize) -> Result<(), StoreError>;
+
+    fn latest_brief(&self) -> Result<Option<RoundBrief>, StoreError>;
+
+    /// Every kept brief, newest first.
+    fn briefs(&self) -> Result<Vec<RoundBrief>, StoreError>;
+}
+
+/// The open note tasks a Round reads (ADR 0040): unchecked `- [ ]` lines in Vault notes.
+#[async_trait]
+pub trait NoteTaskSource: Send + Sync {
+    /// Whether the source can be read now.
+    fn available(&self) -> bool;
+
+    /// The open note tasks whose note changed after `since`, the most recently changed first, at most `limit`.
+    async fn changed_since(&self, since: DateTime<Utc>, limit: usize) -> Vec<NoteTask>;
+}
+
+/// Erase Everything (ADR 0041): every artefact of Personal Data the store holds, destroyed in one transaction, so
+/// the assistant holds what a new user's would. What the user set up stays: the Approvals that stand for every Session,
+/// the Harness Settings, the Vault they chose and the assistant's name.
+pub trait PersonalDataStore: Send + Sync {
+    /// Destroys every Session with its Messages, session state and Connector exchanges, every Fact with its
+    /// full-text entry and embedding, every Thread, Thread summary and Relation, every request for an Approval and
+    /// every Approval for one Session, every Disclosure, every Notebook page record and every Blocked Call, every Project and Task, every mail summary,
+    /// verdict and draft, and every Round with its Watermarks and Latest developments.
+    fn erase_personal_data(&self) -> Result<ErasedData, StoreError>;
+}
+
+/// How much Erase Everything destroyed, for the user and the log; counts only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ErasedData {
+    pub sessions: usize,
+    pub messages: usize,
+    pub facts: usize,
+    pub relations: usize,
+    pub disclosures: usize,
+}
+
+/// How the notes the assistant wrote in the Vault fared in Erase Everything; counts only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ErasedVaultNotes {
+    pub erased: usize,
+    /// Notes the user changed since, or that could not be removed. They stay.
+    pub kept: usize,
+}
+
 /// The name the user gave the assistant (ADR 0035). None until they give one.
 pub trait AssistantNameStore: Send + Sync {
     fn assistant_name(&self) -> Result<Option<String>, StoreError>;
@@ -548,6 +716,12 @@ pub trait Connector: Send + Sync {
     /// need no Approval and leave no Disclosure. Its Outward Acts ask as any other.
     fn within_custody(&self) -> bool {
         false
+    }
+
+    /// Why the service behind the Connector does not answer now, as a sentence for the user. None when it answers or
+    /// when the Connector has nothing to check.
+    async fn unreachable(&self) -> Option<String> {
+        None
     }
 
     /// Sends one call of `tool` with the JSON `arguments` and returns the text the service answered with.
@@ -684,6 +858,21 @@ pub trait VaultFolder: Send + Sync {
     /// Writes a new note at `note`, relative to the writable folder, and returns its path relative to the Vault.
     /// Never writes over a file, and never outside the writable folder.
     fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError>;
+
+    /// Erase Everything with the Vault notes (ADR 0041): deletes the note the assistant wrote at `note`, relative to
+    /// the writable folder, only while its text is still exactly `content`. A note the user changed stays. Follows
+    /// no link.
+    fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError>;
+}
+
+/// What became of a note the assistant wrote when Erase Everything was asked to take it too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrittenNote {
+    Erased,
+    /// Its text is not what the assistant wrote, so it stays.
+    Changed,
+    /// No note is there any more.
+    Gone,
 }
 
 /// No Vault can be used, as in the evaluations.
@@ -712,6 +901,10 @@ impl VaultFolder for NoVault {
 
     fn create(&self, _: &Vault, _: &str, _: &str) -> Result<String, VaultError> {
         Err(VaultError("no vault can be used here".into()))
+    }
+
+    fn erase_written(&self, _: &Vault, _: &str, _: &str) -> Result<WrittenNote, VaultError> {
+        Ok(WrittenNote::Gone)
     }
 }
 

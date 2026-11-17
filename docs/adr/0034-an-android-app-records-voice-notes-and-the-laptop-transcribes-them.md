@@ -1,6 +1,6 @@
 # An Android app records voice notes and the laptop transcribes them
 
-Replaces ADR 0003 for voice notes. Amends ADR 0009 and ADR 0010. Amended by ADR 0035: the phone can transcribe a voice note itself. Amended by ADR 0038: the app is the client on
+Replaces ADR 0003 for voice notes. Amends ADR 0009 and ADR 0010. Amended by ADR 0035: the phone can transcribe a voice note itself. Amended by ADR 0044: the app is the client on
 Android, and its icon opens the client.
 
 ## Context

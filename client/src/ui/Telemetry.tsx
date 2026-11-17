@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { persistenceKept, persistenceLabel, type PersistenceState } from "../capture/buffer";
+import { persistenceKept, type PersistenceState } from "../capture/buffer";
 import type { CalendarListing, Disclosure, ModelHealth, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
 import { AGENDA_ROWS, agendaNotice, agendaRows, agendaStart, agendaTitle } from "./agenda";
 import { DISCLOSED_LABEL } from "./approvals";
@@ -166,10 +166,10 @@ export function Telemetry({
           </dd>
           <dt>Stance</dt>
           <dd>{posture.toLowerCase()}</dd>
-          <dt>Storage</dt>
-          <dd className={persistenceKept(persistence) ? "" : "text-pending"}>{persistenceLabel(persistence).toLowerCase()}</dd>
-          <dt>Queue</dt>
-          <dd className={pendingCount > 0 ? "text-pending" : ""}>{pendingCount}</dd>
+          <dt>Offline queue</dt>
+          <dd className={pendingCount > 0 ? "text-pending" : ""}>
+            {pendingCount} · {persistenceKept(persistence) ? "protected" : "not protected"}
+          </dd>
         </dl>
       </Section>
       <Section label="Agenda">

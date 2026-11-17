@@ -5,7 +5,7 @@ for changes an automated eval can't fully cover, such as the language a Statemen
 
 ## Never touch the user's own app
 
-Port **8080** is the user's own assistant (`make assistant`), and **5173** and **8090** are the user's dev client and
+Port **18080** is the user's own assistant (`make assistant`), and **5173** and **8090** are the user's dev client and
 backend. Never bind, request, or otherwise touch them, and never open the user's database
 (`~/.local/share/personal-assistant/`, or any `personal-assistant.db`). Run your own backend on a
 different port (e.g. 8099) against a throwaway SQLite file.
@@ -123,5 +123,5 @@ Stop your backend (find it by the port, not by name: the user's own `personal-as
 kill "$(lsof -nP -iTCP:8099 -sTCP:LISTEN -t)"
 ```
 
-Leave the user's apps (5173/8080/8090) and the model server (8000) untouched, and delete nothing from the repo except
+Leave the user's apps (5173/8090/18080, 14173/14174 for the desktop app) and the model server (8000) untouched, and delete nothing from the repo except
 your worktree's `target/` when you are done with it.

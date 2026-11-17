@@ -680,3 +680,47 @@ async fn the_audit_export_renders_the_stored_facts() {
     assert_eq!(audit[0].title, "Index");
     assert!(audit.iter().any(|page| page.markdown.contains("> I bought a canoe\n\nStatements:\n\n- ")));
 }
+
+#[tokio::test]
+async fn the_turn_counter_is_one_while_a_reply_runs_and_zero_after_it() {
+    let app = App::new();
+    let turns = app.replies.turns();
+    let hold = app.fakes.model.hold_next_turn();
+    assert_eq!(*turns.borrow(), 0);
+
+    let message = app.message("hi");
+    let outcome = app
+        .sessions
+        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .await
+        .unwrap();
+    let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };
+    hold.started.notified().await;
+    assert_eq!(*turns.borrow(), 1);
+
+    hold.released.notify_one();
+    app.replies.idle(&session_id).await;
+    assert_eq!(*turns.borrow(), 0);
+}
+
+#[tokio::test]
+async fn a_failed_turn_counts_while_it_runs_and_ends_at_zero() {
+    let app = App::new();
+    let turns = app.replies.turns();
+    app.fakes.model.reply(Err(ModelError::Failed("down".into())));
+    let hold = app.fakes.model.hold_next_turn();
+
+    let message = app.message("hi");
+    let outcome = app
+        .sessions
+        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .await
+        .unwrap();
+    let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };
+    hold.started.notified().await;
+    assert_eq!(*turns.borrow(), 1);
+
+    hold.released.notify_one();
+    app.replies.idle(&session_id).await;
+    assert_eq!(*turns.borrow(), 0);
+}

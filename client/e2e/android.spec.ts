@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import contract from "../src/ui/android-bridge/contract.json" with { type: "json" };
 import { readFileSync } from "node:fs";
 
-// The client inside the Android app (ADR 0038), against a bridge with exactly the methods of the contract the app's
+// The client inside the Android app (ADR 0044), against a bridge with exactly the methods of the contract the app's
 // own tests check (src/ui/android-bridge). A call to a method the app does not have is a page error, and fails.
 
 test.use({ viewport: { width: 1280, height: 900 } });
@@ -104,9 +104,10 @@ test("the assistant's name reaches the app, at start and when it is renamed", as
   const told = async () => [...new Set((await called(page, "setAssistantName")).map(([name]) => name))];
   await expect.poll(told).toEqual(["Milo"]);
 
-  const sessions = page.getByRole("navigation", { name: "Sessions" });
-  await sessions.getByLabel("Assistant name").fill("Sam");
-  await sessions.getByRole("button", { name: "Rename" }).click();
+  await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+  const assistant = page.getByRole("article", { name: "Settings" }).getByRole("region", { name: "Assistant" });
+  await assistant.getByLabel("Assistant name").fill("Sam");
+  await assistant.getByRole("button", { name: "Rename" }).click();
   await expect.poll(told).toEqual(["Milo", "Sam"]);
   await page.request.put("/assistant/name", { data: { name: "Milo" } });
 });
@@ -162,6 +163,5 @@ test("in the app the client keeps its captures in app storage, without the brows
   await page.getByPlaceholder("Say the thing").fill("remember the milk");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("remember the milk")).toBeVisible();
-  await expect(page.getByText(/Storage not persisted/)).toHaveCount(0);
-  await expect(page.getByRole("navigation", { name: "Sessions" })).toContainText("App storage");
+  await expect(page.getByText(/may clear pending messages/)).toHaveCount(0);
 });

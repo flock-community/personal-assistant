@@ -1,5 +1,7 @@
 # The Mail tab reads Gmail through the Connector for the user
 
+Amended by ADR 0038: the tab is no longer read-only; mail-assist results are stored and mail reaches the local model.
+
 ## Context
 
 - The Gmail Connector (ADR 0022) is a local MCP program. It alone holds the Gmail credentials.

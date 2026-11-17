@@ -3,15 +3,17 @@
 
 mod dto;
 
+use chrono::NaiveDate;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
-    AnswerOutcome, HarnessSave, Rename, RetryOutcome, SendOutcome, SubjectErasure, VaultChange, VaultRefusal,
+    AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, Rename, RetryOutcome,
+    SendOutcome, SubjectErasure, TaskAssignment, TaskCreation, TaskEdit, VaultChange, VaultRefusal,
     VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
-use pa_domain::model::{ApprovalId, DisclosureId, MessageId, RelationId, SessionId};
+use pa_domain::model::{ApprovalId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, TaskId};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -25,8 +27,9 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, EraseFactsDto, FindFactsDto, ModelChoiceDto, NameDto, OpenSessionRequest,
-    RetryReplyDto, SendMessagesDto, VaultChoiceDto,
+    ApprovalAnswerDto, AssignmentDto, DoneDto, DraftDto, EraseEverythingDto, EraseFactsDto, FindFactsDto,
+    ModelChoiceDto, NameDto, OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskChangeDto,
+    TaskDraftDto, VaultChoiceDto,
 };
 
 mod params {
@@ -52,6 +55,18 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(relation_facts)
         .route(erase_relation)
         .route(rename_relation)
+        .route(list_projects)
+        .route(create_project)
+        .route(move_project)
+        .route(edit_project)
+        .route(delete_project)
+        .route(list_all_tasks)
+        .route(create_task)
+        .route(move_task)
+        .route(assign_task)
+        .route(edit_task)
+        .route(set_task_done)
+        .route(delete_task)
         .route(reply_stream)
         .route(get_assistant)
         .route(rename_assistant)
@@ -68,6 +83,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(get_vault)
         .route(choose_vault)
         .route(forget_vault)
+        .route(get_rounds)
+        .route(run_round)
         .route(answer_approval)
         .route(pending_approvals)
         .route(standing_approvals)
@@ -76,6 +93,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(erase_disclosure)
         .route(list_blocked_calls)
         .route(erase_blocked_calls)
+        .route(erase_everything)
 }
 
 type JsonResponse = (StatusCode, Json<Value>);
@@ -336,6 +354,151 @@ async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<J
     })
 }
 
+fn project_not_found() -> JsonResponse {
+    problem(StatusCode::NOT_FOUND, "project-not-found", None)
+}
+
+fn blank_title() -> JsonResponse {
+    problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("title".into()))
+}
+
+/// Every Project, first priority first.
+#[route(GET "/projects")]
+async fn list_projects(cx: &Cx) -> Result<JsonResponse> {
+    let projects = inbound(cx).tasks.projects().await?;
+    Ok(ok(Value::Array(projects.iter().map(dto::project).collect())))
+}
+
+#[route(POST "/projects")]
+async fn create_project(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).tasks.create_project(&body.title, &body.description).await? {
+        Some(project) => ok(dto::project(&project)),
+        None => blank_title(),
+    })
+}
+
+#[route(PUT "/projects/{id}/position")]
+async fn move_project(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.move_project(id, body.position).await? {
+        Some(projects) => ok(Value::Array(projects.iter().map(dto::project).collect())),
+        None => project_not_found(),
+    })
+}
+
+#[route(PUT "/projects/{id}")]
+async fn edit_project(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.edit_project(id, &body.title, &body.description).await? {
+        TaskEdit::Edited(project) => ok(dto::project(&project)),
+        TaskEdit::Unknown => project_not_found(),
+        TaskEdit::Blank => blank_title(),
+    })
+}
+
+/// Its Tasks stay, in no Project.
+#[route(DELETE "/projects/{id}")]
+async fn delete_project(cx: &Cx) -> Result<JsonResponse> {
+    let deleted = match uuid_param(cx) {
+        Some(id) => inbound(cx).tasks.delete_project(ProjectId(id)).await?,
+        None => None,
+    };
+    Ok(deleted.map_or_else(project_not_found, |project| ok(dto::project(&project))))
+}
+
+/// Every Task of every Project in the one global rank, first priority first.
+#[route(GET "/tasks")]
+async fn list_all_tasks(cx: &Cx) -> Result<JsonResponse> {
+    let tasks = inbound(cx).tasks.all_tasks().await?;
+    Ok(ok(Value::Array(tasks.iter().map(dto::task).collect())))
+}
+
+fn task_not_found() -> JsonResponse {
+    problem(StatusCode::NOT_FOUND, "task-not-found", None)
+}
+
+/// `Some(None)` for no Project; None for an id that cannot name one.
+fn project_choice(id: Option<String>) -> Option<Option<ProjectId>> {
+    match id {
+        None => Some(None),
+        Some(id) => id.parse().ok().map(|id| Some(ProjectId(id))),
+    }
+}
+
+/// A due day as `YYYY-MM-DD`, or none for null. Err, answering invalid-fields, for anything else.
+fn due_day(due: Option<String>) -> std::result::Result<Option<NaiveDate>, JsonResponse> {
+    due.map(|day| NaiveDate::parse_from_str(&day, "%Y-%m-%d"))
+        .transpose()
+        .map_err(|_| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("due".into())))
+}
+
+#[route(POST "/tasks")]
+async fn create_task(cx: &Cx, JsonBody(body): JsonBody<TaskDraftDto>) -> Result<JsonResponse> {
+    let due = match due_day(body.due) {
+        Ok(due) => due,
+        Err(invalid) => return Ok(invalid),
+    };
+    let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.create_task(project, &body.title, &body.description, due).await? {
+        TaskCreation::Created(task) => ok(dto::task(&task)),
+        TaskCreation::UnknownProject => project_not_found(),
+        TaskCreation::Blank => blank_title(),
+    })
+}
+
+#[route(PUT "/tasks/{id}/position")]
+async fn move_task(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
+    Ok(match inbound(cx).tasks.move_task(id, body.position).await? {
+        Some(tasks) => ok(Value::Array(tasks.iter().map(dto::task).collect())),
+        None => task_not_found(),
+    })
+}
+
+#[route(PUT "/tasks/{id}/project")]
+async fn assign_task(cx: &Cx, JsonBody(body): JsonBody<AssignmentDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
+    let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
+    Ok(match inbound(cx).tasks.assign_task(id, project).await? {
+        TaskAssignment::Assigned(task) => ok(dto::task(&task)),
+        TaskAssignment::UnknownTask => task_not_found(),
+        TaskAssignment::UnknownProject => project_not_found(),
+    })
+}
+
+#[route(PUT "/tasks/{id}")]
+async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<JsonResponse> {
+    let due = match due_day(body.due) {
+        Ok(due) => due,
+        Err(invalid) => return Ok(invalid),
+    };
+    let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
+    Ok(match inbound(cx).tasks.edit_task(id, &body.title, &body.description, due).await? {
+        TaskEdit::Edited(task) => ok(dto::task(&task)),
+        TaskEdit::Unknown => task_not_found(),
+        TaskEdit::Blank => blank_title(),
+    })
+}
+
+/// Keeps its place in the global rank.
+#[route(PUT "/tasks/{id}/done")]
+async fn set_task_done(cx: &Cx, JsonBody(body): JsonBody<DoneDto>) -> Result<JsonResponse> {
+    let done = match uuid_param(cx) {
+        Some(id) => inbound(cx).tasks.set_task_done(TaskId(id), body.done).await?,
+        None => None,
+    };
+    Ok(done.map_or_else(task_not_found, |task| ok(dto::task(&task))))
+}
+
+#[route(DELETE "/tasks/{id}")]
+async fn delete_task(cx: &Cx) -> Result<JsonResponse> {
+    let deleted = match uuid_param(cx) {
+        Some(id) => inbound(cx).tasks.delete_task(TaskId(id)).await?,
+        None => None,
+    };
+    Ok(deleted.map_or_else(task_not_found, |task| ok(dto::task(&task))))
+}
+
 /// The ReplyStream channel. A client that connects mid-reply gets a SNAPSHOT first; one that falls behind is closed
 /// and reconnects. The router's origin policy refuses a handshake from a page of another origin.
 #[route(GET "/sessions/{id}/stream")]
@@ -430,7 +593,7 @@ async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Resu
 /// restart, the fixed configuration, and whether each secret is set. No secret value is in it.
 #[route(GET "/harness")]
 async fn get_harness(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(dto::harness_view(&inbound(cx).harness.view())))
+    Ok(ok(dto::harness_view(&inbound(cx).harness.view().await)))
 }
 
 /// Saves the values of the body over what is saved, all or none. 400 with code invalid-setting names the key that
@@ -441,7 +604,7 @@ async fn save_harness(cx: &Cx, JsonBody(body): JsonBody<Value>) -> Result<JsonRe
         Ok(values) => values,
         Err(invalid) => return Ok(invalid_setting(&invalid)),
     };
-    Ok(match inbound(cx).harness.save(&values)? {
+    Ok(match inbound(cx).harness.save(&values).await? {
         HarnessSave::Saved(view) => ok(dto::harness_view(&view)),
         HarnessSave::Invalid(invalid) => invalid_setting(&invalid),
     })
@@ -450,7 +613,7 @@ async fn save_harness(cx: &Cx, JsonBody(body): JsonBody<Value>) -> Result<JsonRe
 /// Removes every saved value: the configuration applies again.
 #[route(DELETE "/harness")]
 async fn reset_harness(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(dto::harness_view(&inbound(cx).harness.reset()?)))
+    Ok(ok(dto::harness_view(&inbound(cx).harness.reset().await?)))
 }
 
 fn invalid_setting(invalid: &InvalidSetting) -> JsonResponse {
@@ -569,6 +732,18 @@ async fn forget_vault(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::vault(&inbound(cx).vault.forget().await?)))
 }
 
+/// Where Rounds stand, with the newest Latest developments (ADR 0040).
+#[route(GET "/rounds")]
+async fn get_rounds(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::round_status(&inbound(cx).rounds.status().await?)))
+}
+
+/// Runs a Round now. It ignores the switch, the interval and the quiet hours, and gives way to a turn.
+#[route(POST "/rounds/run")]
+async fn run_round(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::round_run(&inbound(cx).rounds.run().await?)))
+}
+
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.
 #[route(POST "/approvals/{id}/answer")]
 async fn answer_approval(cx: &Cx, JsonBody(body): JsonBody<ApprovalAnswerDto>) -> Result<JsonResponse> {
@@ -646,4 +821,27 @@ async fn list_blocked_calls(cx: &Cx) -> Result<JsonResponse> {
 async fn erase_blocked_calls(cx: &Cx) -> Result<JsonResponse> {
     let erased = inbound(cx).approvals.erase_blocked_calls().await?;
     Ok(ok(json!({ "erased": erased })))
+}
+
+/// Erase Everything (ADR 0041), confirmed in the client by the typed word. No model tool reaches this route.
+#[route(POST "/personal-data/erase")]
+async fn erase_everything(cx: &Cx, JsonBody(body): JsonBody<EraseEverythingDto>) -> Result<JsonResponse> {
+    let vault_notes = body.vault_notes.unwrap_or(false);
+    Ok(match inbound(cx).erase.erase_everything(&body.confirmation, vault_notes).await? {
+        EverythingErasure::Erased { data, notebook_files, vault_notes } => ok(json!({
+            "sessions": data.sessions,
+            "messages": data.messages,
+            "facts": data.facts,
+            "relations": data.relations,
+            "disclosures": data.disclosures,
+            "notebookFiles": notebook_files,
+            "vaultNotes": vault_notes.erased,
+            "vaultNotesKept": vault_notes.kept,
+        })),
+        EverythingErasure::NotConfirmed => problem(
+            StatusCode::BAD_REQUEST,
+            "not-confirmed",
+            Some(format!("Type {ERASE_EVERYTHING_CONFIRMATION} to confirm. Nothing was erased")),
+        ),
+    })
 }

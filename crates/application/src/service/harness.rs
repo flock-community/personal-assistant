@@ -1,8 +1,10 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
+use async_trait::async_trait;
+
 use crate::harness::Harness;
 use crate::port::inbound::{HarnessSave, HarnessSettings, HarnessView, SecretStatus};
-use crate::port::outbound::{HarnessStore, StoreError};
+use crate::port::outbound::{Connector, HarnessStore, StoreError};
 use crate::settings::LiveSettings;
 
 type ThinkingHook = Arc<dyn Fn(bool) + Send + Sync>;
@@ -37,13 +39,19 @@ pub struct HarnessService {
     saved: Mutex<Harness>,
     live: LiveSettings,
     store: Arc<dyn HarnessStore>,
+    connectors: Vec<Arc<dyn Connector>>,
     thinking: OnceLock<ThinkingHook>,
 }
 
 impl HarnessService {
-    pub fn new(start: HarnessStart, live: LiveSettings, store: Arc<dyn HarnessStore>) -> Self {
+    pub fn new(
+        start: HarnessStart,
+        live: LiveSettings,
+        store: Arc<dyn HarnessStore>,
+        connectors: Vec<Arc<dyn Connector>>,
+    ) -> Self {
         let saved = Mutex::new(start.saved.clone());
-        Self { start, saved, live, store, thinking: OnceLock::new() }
+        Self { start, saved, live, store, connectors, thinking: OnceLock::new() }
     }
 
     /// Called with `inference.enable_thinking` on each save: the model adapter holds it, not a service.
@@ -59,7 +67,16 @@ impl HarnessService {
             restart_pending: saved.live_over(&self.start.running).differing(saved),
             fixed: self.start.fixed.clone(),
             secrets: self.start.secrets.clone(),
+            unreachable: Vec::new(),
         }
+    }
+
+    /// The view with each running Connector asked whether its service answers, such as SearXNG for web search.
+    async fn probed(&self, mut view: HarnessView) -> HarnessView {
+        for connector in self.connectors.iter().filter(|c| c.enabled()) {
+            view.unreachable.extend(connector.unreachable().await);
+        }
+        view
     }
 
     fn apply(&self, saved: &mut Harness, next: Harness) -> Result<HarnessView, StoreError> {
@@ -76,28 +93,36 @@ impl HarnessService {
     }
 }
 
+#[async_trait]
 impl HarnessSettings for HarnessService {
-    fn view(&self) -> HarnessView {
-        self.view_of(&self.saved.lock().expect("harness lock"))
+    async fn view(&self) -> HarnessView {
+        let view = self.view_of(&self.saved.lock().expect("harness lock"));
+        self.probed(view).await
     }
 
-    fn save(&self, values: &[(String, String)]) -> Result<HarnessSave, StoreError> {
-        let mut saved = self.saved.lock().expect("harness lock");
-        let mut next = saved.clone();
-        for (key, value) in values {
-            if let Err(invalid) = next.set(key, value) {
-                return Ok(HarnessSave::Invalid(invalid));
+    async fn save(&self, values: &[(String, String)]) -> Result<HarnessSave, StoreError> {
+        let saved = {
+            let mut saved = self.saved.lock().expect("harness lock");
+            let mut next = saved.clone();
+            for (key, value) in values {
+                if let Err(invalid) = next.set(key, value) {
+                    return Ok(HarnessSave::Invalid(invalid));
+                }
             }
-        }
-        match next.validated() {
-            Ok(next) => self.apply(&mut saved, next).map(|view| HarnessSave::Saved(Box::new(view))),
-            Err(invalid) => Ok(HarnessSave::Invalid(invalid)),
-        }
+            match next.validated() {
+                Ok(next) => self.apply(&mut saved, next)?,
+                Err(invalid) => return Ok(HarnessSave::Invalid(invalid)),
+            }
+        };
+        Ok(HarnessSave::Saved(Box::new(self.probed(saved).await)))
     }
 
-    fn reset(&self) -> Result<HarnessView, StoreError> {
-        let mut saved = self.saved.lock().expect("harness lock");
-        let defaults = self.start.defaults.clone();
-        self.apply(&mut saved, defaults)
+    async fn reset(&self) -> Result<HarnessView, StoreError> {
+        let view = {
+            let mut saved = self.saved.lock().expect("harness lock");
+            let defaults = self.start.defaults.clone();
+            self.apply(&mut saved, defaults)?
+        };
+        Ok(self.probed(view).await)
     }
 }

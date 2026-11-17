@@ -284,6 +284,42 @@ type CalendarSettings {
   days: Integer?
 }
 
+type MailAssistLimit {
+  cap: Integer?,
+  ttlDays: Integer?
+}
+
+type MailAssistSettings {
+  summary: MailAssistLimit?,
+  verdict: MailAssistLimit?,
+  draft: MailAssistLimit?,
+  wakeMinutes: Integer?,
+  sweepEveryHours: Integer?,
+  prefetch: Boolean?,
+  prefetchEveryHours: Integer?,
+  prefetchMaxMails: Integer?
+}
+
+/* mail is off by default: it sends a fixed inbox query to Gmail in the background. */
+type RoundSources {
+  vault: Boolean?,
+  noteTasks: Boolean?,
+  calendar: Boolean?,
+  mail: Boolean?
+}
+
+/* Rounds (ADR 0040), off by default. The quiet hours run from quietStart up to quietEnd, hours in place.zone. */
+type RoundSettings {
+  enabled: Boolean?,
+  intervalMinutes: Integer?,
+  idleMinutes: Integer?,
+  quietStart: Integer?,
+  quietEnd: Integer?,
+  lookbackHours: Integer?,
+  maxRoundSeconds: Integer?,
+  sources: RoundSources?
+}
+
 type ConnectorSwitch {
   enabled: Boolean?
 }
@@ -299,6 +335,8 @@ type HarnessSettings {
   onboarding: OnboardingSettings?,
   context: ContextSettings?,
   calendar: CalendarSettings?,
+  mailAssist: MailAssistSettings?,
+  rounds: RoundSettings?,
   connectors: ConnectorSettings?
 }
 
@@ -319,7 +357,8 @@ type SecretStatus {
 /* settings: what the user saved over defaults (config.toml and its PA_* overrides). overridden: the keys whose saved
    value differs from the default. atRestart: the keys that apply at the next start of the backend; every other key
    applies from the next reply. restartPending: the keys of atRestart whose saved value is not what runs now. Keys are
-   as in config.toml, such as context.recall.max_distance. */
+   as in config.toml, such as context.recall.max_distance. unreachable: why a running Connector's service does not
+   answer now, one sentence each, such as SearXNG that is not running. */
 type HarnessView {
   settings: HarnessSettings,
   defaults: HarnessSettings,
@@ -327,7 +366,8 @@ type HarnessView {
   atRestart: String[],
   restartPending: String[],
   fixed: FixedSetting[],
-  secrets: SecretStatus[]
+  secrets: SecretStatus[],
+  unreachable: String[]
 }
 
 endpoint GetHarness GET /harness -> {
@@ -456,6 +496,67 @@ endpoint ChooseVault PUT VaultChoice /vault -> {
 /* Forgets the Vault chosen here, so the configured one is used again. */
 endpoint ForgetVault DELETE /vault -> {
   200 -> VaultSetting
+}
+
+/* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open note tasks, the
+   calendar of the next 24 hours and, when switched on, the newest inbox mails. It writes the Latest developments, a
+   short brief the next turn reads next to today's focus. It never acts. */
+/* BRIEFED: the Round wrote new Latest developments. NOTHING: the model wrote an empty brief. YIELDED: a turn started
+   and the Round stored nothing; it does not count for the interval. UNCHANGED: the Round read what the current brief
+   was written from, or nothing at all, so no model call was made. */
+enum RoundOutcome {
+  BRIEFED,
+  NOTHING,
+  UNCHANGED,
+  YIELDED,
+  EXPIRED,
+  FAILED
+}
+
+type Round {
+  id: String,
+  startedAt: Instant,
+  endedAt: Instant,
+  outcome: RoundOutcome,
+  notes: Integer,
+  tasks: Integer,
+  events: Integer,
+  mails: Integer,
+  model: String?
+}
+
+/* The newest Latest developments. current is false once they are from an earlier day or a day old: a turn then
+   leaves them out. fromMail is true when they were written from mail. */
+type RoundBrief {
+  writtenAt: Instant,
+  text: String,
+  fromMail: Boolean,
+  current: Boolean
+}
+
+/* nextDueAt is absent while Rounds are off. quiet is true in the quiet hours. */
+type RoundStatus {
+  enabled: Boolean,
+  last: Round?,
+  nextDueAt: Instant?,
+  quiet: Boolean,
+  brief: RoundBrief?
+}
+
+/* skipped says why no Round ran: turn, memory, no-source or running. */
+type RoundRunResult {
+  ran: Boolean,
+  round: Round?,
+  skipped: String?
+}
+
+endpoint GetRounds GET /rounds -> {
+  200 -> RoundStatus
+}
+
+/* Runs a Round now, also while Rounds are off or in the quiet hours. It gives way to a turn. */
+endpoint RunRound POST /rounds/run -> {
+  200 -> RoundRunResult
 }
 
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next
@@ -661,6 +762,39 @@ endpoint EraseFacts POST EraseFactsRequest /facts/erase -> {
   400 -> Problem
 }
 
+/* Erase Everything (ADR 0041): confirmation is the word the user typed in the client, ERASE. */
+/* vaultNotes: also erase the notes the assistant wrote in the Vault, those whose text is still what it wrote. Off when
+   left out. */
+type EraseEverythingRequest {
+  confirmation: String,
+  vaultNotes: Boolean?
+}
+
+/* What Erase Everything destroyed, counted: Sessions, Messages, Facts, Relations and Disclosures from the store, the
+   files the assistant owned in the Notebook folder and, when asked, the notes it wrote in the Vault. vaultNotesKept:
+   notes it wrote that stayed, because the user changed them or they could not be removed. */
+type ErasedEverything {
+  sessions: Integer,
+  messages: Integer,
+  facts: Integer,
+  relations: Integer,
+  disclosures: Integer,
+  notebookFiles: Integer,
+  vaultNotes: Integer,
+  vaultNotesKept: Integer
+}
+
+/* Destroys every Session with its Messages, session state and Connector exchanges, every Fact, Thread, Thread summary
+   and Relation, every request for an Approval and every Approval for one Session, every Disclosure, every Blocked Call
+   and every page the assistant owns in the Notebook folder, so the assistant starts again as for a new user. It
+   waits for the reply or Extraction under way and cannot be undone. The Connectors, the Approvals that stand for every
+   Session, the Harness Settings, the Vault and the assistant's name stay. No model tool reaches it.
+   400 with code not-confirmed: confirmation is not ERASE; nothing is erased. */
+endpoint EraseEverything POST EraseEverythingRequest /personal-data/erase -> {
+  200 -> ErasedEverything
+  400 -> Problem
+}
+
 /* Blocked Calls (ADR 0031): attempts to reach outside the machine that nothing the user allowed covers, stopped before
    anything was sent. TOOL: the model asked for a tool that is not on offer; target is the tool name, arguments what the
    model gave it, sessionId the Session it asked in. HOST: a request or redirect to an origin outside the Egress
@@ -754,4 +888,132 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
   400 -> Problem
   404 -> Problem
   409 -> Problem
+}
+
+/* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
+   priority first. A Task is in at most one Project: projectId null is none. */
+type Project {
+  projectId: String,
+  title: String,
+  description: String
+}
+
+type Task {
+  taskId: String,
+  projectId: String?,
+  title: String,
+  description: String,
+  done: Boolean,
+  due: String?
+}
+
+/* title must not be blank; both are trimmed. An edit of a Task takes TaskChange. */
+type ProjectDraft {
+  title: String,
+  description: String
+}
+
+/* due is a day as YYYY-MM-DD, no time, or null for none; anything else is 400 with code invalid-fields and
+   description due. */
+type TaskDraft {
+  title: String,
+  description: String,
+  projectId: String?,
+  due: String?
+}
+
+/* Replaces all three: a due left out or null clears the due day. */
+type TaskChange {
+  title: String,
+  description: String,
+  due: String?
+}
+
+type TaskDone {
+  done: Boolean
+}
+
+type TaskProject {
+  projectId: String?
+}
+
+/* The place to move to in the order, 0 first. A position past the end moves it last. */
+type Position {
+  position: Integer
+}
+
+endpoint ListProjects GET /projects -> {
+  200 -> Project[]
+}
+
+/* A new Project, last in the order. 400 with code invalid-fields: the title is blank. */
+endpoint CreateProject POST ProjectDraft /projects -> {
+  200 -> Project
+  400 -> Problem
+}
+
+/* Rewrites the title and description. 400 with code invalid-fields: the title is blank. */
+endpoint EditProject PUT ProjectDraft /projects/{id: String} -> {
+  200 -> Project
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Deletes the Project, not its Tasks: they are in none after, keeping their place in the global rank. Answers the
+   deleted Project. */
+endpoint DeleteProject DELETE /projects/{id: String} -> {
+  200 -> Project
+  404 -> Problem
+}
+
+/* Answers every Project in the order after the move. */
+endpoint MoveProject PUT Position /projects/{id: String}/position -> {
+  200 -> Project[]
+  404 -> Problem
+}
+
+/* Every Task in the global rank. */
+endpoint ListTasks GET /tasks -> {
+  200 -> Task[]
+}
+
+/* A new Task, last in the global rank, in the Project or in none. 400 with code invalid-fields: the title is blank.
+   404: the Project is unknown. */
+endpoint CreateTask POST TaskDraft /tasks -> {
+  200 -> Task
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Rewrites the title, description and due day, keeping its Project, done state and place in the global rank. 400 with
+   code invalid-fields: the title is blank or the due day malformed. */
+endpoint EditTask PUT TaskChange /tasks/{id: String} -> {
+  200 -> Task
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Answers the deleted Task. */
+endpoint DeleteTask DELETE /tasks/{id: String} -> {
+  200 -> Task
+  404 -> Problem
+}
+
+/* Marks the Task done, or not done for false, keeping its place in the global rank. */
+endpoint SetTaskDone PUT TaskDone /tasks/{id: String}/done -> {
+  200 -> Task
+  404 -> Problem
+}
+
+/* Moves the Task to the position in the global rank. Answers every Task in the order after the move. */
+endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
+  200 -> Task[]
+  404 -> Problem
+}
+
+/* Puts the Task in the Project, or in none for null, keeping its place in the global rank. 404 with code
+   task-not-found or project-not-found. */
+endpoint AssignTask PUT TaskProject /tasks/{id: String}/project -> {
+  200 -> Task
+  404 -> Problem
 }

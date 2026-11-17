@@ -1,6 +1,6 @@
 # The Android bridge contract
 
-The Android app (ADR 0038) shows this client in a WebView and puts a bridge on `window`. These files are the contract
+The Android app (ADR 0044) shows this client in a WebView and puts a bridge on `window`. These files are the contract
 between the two sides, and both test suites read them:
 
 - `contract.json`: the name of the bridge on `window`, the event the app fires when the phone changed, every method of

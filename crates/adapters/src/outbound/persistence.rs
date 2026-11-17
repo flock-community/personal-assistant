@@ -10,11 +10,15 @@ mod encryption;
 mod facts;
 mod fts;
 mod harness;
+mod mail_assist;
 mod migrations;
 mod pages;
+mod personal_data;
 mod relations;
+mod rounds;
 mod sessions;
 mod summaries;
+mod tasks;
 mod threads;
 mod vault;
 

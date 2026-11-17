@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery } from "./motion";
 import { BufferFull, CaptureBuffer, persistenceKept, persistenceState, type PersistenceState } from "../capture/buffer";
-import { drain } from "../capture/drain";
+import { drain, settled } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
 import {
@@ -13,6 +13,7 @@ import {
   type CalendarListing,
   type Disclosure,
   type ErasableFact,
+  type ErasedEverything,
   type FailureReason,
   type HarnessView,
   type MemoryShortfall,
@@ -31,6 +32,8 @@ import { EraseView, type Outcome } from "./EraseView";
 import type { VaultActions, VaultOutcome } from "./VaultSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
+import { TasksView } from "./TasksView";
+import { taskProblem } from "./tasks";
 import { eraseCommand } from "./erase";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
@@ -44,9 +47,21 @@ import { Markdown } from "./Markdown";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
-import { loadLastSession, saveLastSession, sessionLabel, sessionList } from "./sessions";
+import { forgetLastSession, loadLastSession, saveLastSession, sessionLabel, sessionList, type SessionListItem } from "./sessions";
 import { Telemetry } from "./Telemetry";
-import { loadTheme, saveTheme, type Theme } from "./theme";
+import { loadTheme, saveTheme, THEME_LABELS, THEMES, type Theme } from "./theme";
+import { CommandPalette } from "./CommandPalette";
+import {
+  jumpTarget,
+  keysLabel,
+  sessionJump,
+  SHORTCUT_EVENT,
+  ShortcutHints,
+  useModifierHints,
+  type Command,
+  type MenuCommand,
+  type SessionJump,
+} from "./shortcuts";
 import { androidApp } from "./android";
 import { PhoneSettingsSection } from "./PhoneSettingsSection";
 import { FailedReply } from "./FailedReply";
@@ -81,7 +96,7 @@ type DevWindow = Window & { __seedLongSession?: () => void };
 /** Replaceable (ADR 0009): the surface over the capture buffer. */
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
-  // The Android app's bridge (ADR 0038): there from the first script, or not at all.
+  // The Android app's bridge (ADR 0044): there from the first script, or not at all.
   const [android] = useState(() => androidApp());
   const transportRef = useRef(httpTransport());
   // Throwaway: a new one per cold open or close.
@@ -108,6 +123,8 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const shortcutHints = useModifierHints();
   const isLg = useMediaQuery("(min-width: 1024px)");
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string | undefined>(undefined);
@@ -118,6 +135,7 @@ export function App() {
   const [assistantName, setAssistantName] = useState("Milo");
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [mail, setMail] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
@@ -130,9 +148,14 @@ export function App() {
   const [approvals, setApprovals] = useState<ApprovalCardState[]>([]);
   const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
   const [privacy, setPrivacy] = useState<{ disclosures: Disclosure[]; standing: StandingApproval[]; error?: string } | undefined>(undefined);
+  /** Privacy Status as last rendered, for work that ends long after it started, such as Erase Everything. */
+  const privacyRef = useRef(privacy);
+  privacyRef.current = privacy;
   // key remounts the view, so each "/erase" line runs its own find step.
   const [erase, setErase] = useState<{ key: number; request: string } | undefined>(undefined);
   const eraseOpenings = useRef(0);
+  /** True while Erase Everything runs: no capture is sent then. */
+  const erasingRef = useRef(false);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
@@ -158,7 +181,7 @@ export function App() {
   const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
   const replyActive =
     replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
-  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || calendarOpen || settings !== undefined;
+  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || tasksOpen || calendarOpen || settings !== undefined;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
@@ -171,6 +194,11 @@ export function App() {
     if (!transcript) return;
     followTranscript.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
   }
+
+  // Captures left by an earlier visit need the real state before the first new one asks persist() (ADR 0010).
+  useEffect(() => {
+    void navigator.storage?.persisted?.().then((persisted) => persisted && setPersistence("granted"));
+  }, []);
 
   // ADR 0010: the queue drains while the app is open, and queued entries
   // render as pending. Captures left by an earlier visit show and leave now.
@@ -305,10 +333,20 @@ export function App() {
     }
   }
 
-  function clearSession() {
-    stopPolling();
+  function closeViews() {
+    setNotebook(undefined);
+    setAudit(undefined);
     setPrivacy(undefined);
     setErase(undefined);
+    setMail(false);
+    setTasksOpen(false);
+    setCalendarOpen(false);
+    setSettings(undefined);
+  }
+
+  function clearSession() {
+    stopPolling();
+    closeViews();
     setSessionId(undefined);
     setDraft(undefined);
     setStats(undefined);
@@ -317,8 +355,6 @@ export function App() {
     setMessages([]);
     setThread(undefined);
     setTitle(undefined);
-    setNotebook(undefined);
-    setAudit(undefined);
   }
 
   // The user's action is the only Onboarding trigger. The new Session replaces the one on screen, which stays open;
@@ -357,6 +393,8 @@ export function App() {
   }
 
   async function runDrain() {
+    // What is captured while Erase Everything runs stays here, and is dropped with the rest once it is done.
+    if (erasingRef.current) return;
     const buffer = await bufferReady;
     const { receipts, unreachable } = await drain(buffer, transportRef.current);
     // Reachable only on evidence: a drain with nothing to send proves nothing.
@@ -543,13 +581,7 @@ export function App() {
   }
 
   function onShowSession() {
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setErase(undefined);
-    setMail(false);
-    setCalendarOpen(false);
-    setSettings(undefined);
+    closeViews();
     setViewError(undefined);
     setSessionsOpen(false);
   }
@@ -566,6 +598,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
@@ -579,6 +612,7 @@ export function App() {
     setViewError(undefined);
     if (mail) {
       setMail(false);
+      setTasksOpen(false);
       setCalendarOpen(false);
       return;
     }
@@ -589,7 +623,25 @@ export function App() {
     setSettings(undefined);
     setCalendarOpen(false);
     setSessionsOpen(false);
+    setTasksOpen(false);
     setMail(true);
+  }
+
+  function onToggleTasks() {
+    setViewError(undefined);
+    if (tasksOpen) {
+      setTasksOpen(false);
+      return;
+    }
+    setNotebook(undefined);
+    setAudit(undefined);
+    setPrivacy(undefined);
+    setErase(undefined);
+    setSettings(undefined);
+    setMail(false);
+    setCalendarOpen(false);
+    setSessionsOpen(false);
+    setTasksOpen(true);
   }
 
   async function onToggleSettings() {
@@ -603,6 +655,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setMail(false);
+    setTasksOpen(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTelemetryOpen(false);
@@ -667,6 +720,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setMail(false);
+    setTasksOpen(false);
     setSettings(undefined);
     setSessionsOpen(false);
     setCalendarOpen(true);
@@ -685,6 +739,13 @@ export function App() {
   const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
   const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
   const onCalendarRange = useCallback((from: string, to: string) => mailCall(() => transportRef.current.getCalendar(from, to)), [mailCall]);
+  const roundActions = useMemo(
+    () => ({
+      onStatus: () => mailCall(() => transportRef.current.getRounds()),
+      onRun: () => mailCall(() => transportRef.current.runRound()),
+    }),
+    [mailCall],
+  );
 
   async function onToggleAudit() {
     setViewError(undefined);
@@ -698,6 +759,7 @@ export function App() {
       setPrivacy(undefined);
       setErase(undefined);
       setMail(false);
+      setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
@@ -720,6 +782,7 @@ export function App() {
       setAudit(undefined);
       setErase(undefined);
       setMail(false);
+      setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
     } catch (error) {
@@ -750,6 +813,7 @@ export function App() {
     setAudit(undefined);
     setPrivacy(undefined);
     setMail(false);
+    setTasksOpen(false);
     setCalendarOpen(false);
     setSettings(undefined);
     setViewError(undefined);
@@ -806,6 +870,66 @@ export function App() {
       }
       if (error instanceof BackendRejected) return { ok: false, problem: relationProblem(error.code, error.message) };
       throw error;
+    }
+  }
+
+  /** A call of the Tasks view, its failure in words. Unreachable marks the backend so for the whole client. */
+  async function taskCall<T>(work: () => Promise<T>): Promise<Outcome<T>> {
+    try {
+      return { ok: true, value: await work() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was changed that the list does not show." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: taskProblem(error.code, error.message) };
+      throw error;
+    }
+  }
+
+  /**
+   * Erase Everything (ADR 0041). Once the backend erased it, nothing of it stays on this device either: the captures
+   * not yet sent, the Session last on screen, and what the client shows. A new Session opens as at a cold start.
+   */
+  async function eraseEverything(confirmation: string, vaultNotes: boolean): Promise<Outcome<ErasedEverything>> {
+    erasingRef.current = true;
+    let erasedAll = false;
+    try {
+      const buffer = await bufferReady;
+      // A batch already on its way would land after the erase and be stored again.
+      await settled(buffer);
+      let erased: ErasedEverything;
+      try {
+        erased = await transportRef.current.eraseEverything(confirmation, vaultNotes);
+      } catch (error) {
+        if (error instanceof Unreachable) {
+          // A server error or a dropped connection: the backend may have erased all of it, part of it or none.
+          setBackend({ kind: "unreachable" });
+          return {
+            ok: false,
+            problem: "The backend did not answer, so some or all of it may already be erased. Erasing again is safe.",
+          };
+        }
+        if (error instanceof BackendRejected) return { ok: false, problem: `The backend did not erase: ${error.message}` };
+        throw error;
+      }
+      await buffer.ack((await buffer.pending()).map((capture) => capture.messageId));
+      forgetLastSession();
+      // As the page is now, not as it was when the erase started: the user may have left it or revoked an Approval.
+      const privacyOpen = privacyRef.current;
+      clearSession();
+      setSessions([]);
+      setApprovals([]);
+      setDisclosures([]);
+      // A page still open stays on its result: the lists it showed are empty now, the tools always allowed are not.
+      if (privacyOpen) setPrivacy({ ...privacyOpen, disclosures: [], error: undefined });
+      void openSession(false);
+      erasedAll = true;
+      return { ok: true, value: erased };
+    } finally {
+      erasingRef.current = false;
+      // The captures held back while it ran are still here when it did not finish: send them now, not at the next one.
+      if (!erasedAll) void runDrain();
     }
   }
 
@@ -992,36 +1116,127 @@ export function App() {
   });
 
   const sessionsPanel = (className: string) => (
-    <SessionsPanel
-      sessions={sessionList(sessions, sessionIdRef.current)}
-      onShowSession={onShowSession}
-      onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
-      onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
-      onRecordVoiceNote={android ? () => android.recordVoiceNote() : undefined}
-      persistence={persistence}
-      pendingCount={pendingCount}
-      models={models}
-      onListModels={listModels}
-      onSwitchModel={switchModel}
-      onRenameAssistant={renameAssistant}
-      onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
-      onToggleMail={onToggleMail}
-      mailOpen={mail}
-      onToggleCalendar={onToggleCalendar}
-      calendarOpen={calendarOpen}
-      onToggleNotebook={() => void onToggleNotebook()}
-      notebookOpen={notebook !== undefined}
-      onToggleAudit={() => void onToggleAudit()}
-      auditOpen={audit !== undefined}
-      onTogglePrivacy={() => void onTogglePrivacy()}
-      privacyOpen={privacy !== undefined}
-      onToggleErase={onToggleErase}
-      eraseOpen={erase !== undefined}
-      viewError={viewError}
-      onStartOnboarding={() => void startSession(true)}
-      className={className}
-    />
+    <ShortcutHints.Provider value={shortcutHints}>
+      <SessionsPanel
+        sessions={sessionList(sessions, sessionIdRef.current)}
+        replyingSession={replyActive ? streamedSession : undefined}
+        waitingSessions={new Set(approvals.filter((card) => !card.outcome).map((card) => card.request.sessionId))}
+        onShowSession={onShowSession}
+        onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
+        onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
+        onRecordVoiceNote={android ? () => android.recordVoiceNote() : undefined}
+        onOpenPalette={() => {
+          setSessionsOpen(false);
+          setPaletteOpen(true);
+        }}
+        models={models}
+        onListModels={listModels}
+        onSwitchModel={switchModel}
+        onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
+        onToggleMail={onToggleMail}
+        mailOpen={mail}
+        onToggleTasks={onToggleTasks}
+        tasksOpen={tasksOpen}
+        onToggleCalendar={onToggleCalendar}
+        calendarOpen={calendarOpen}
+        onToggleNotebook={() => void onToggleNotebook()}
+        notebookOpen={notebook !== undefined}
+        onToggleAudit={() => void onToggleAudit()}
+        auditOpen={audit !== undefined}
+        onTogglePrivacy={() => void onTogglePrivacy()}
+        privacyOpen={privacy !== undefined}
+        onToggleErase={onToggleErase}
+        eraseOpen={erase !== undefined}
+        viewError={viewError}
+        onStartOnboarding={() => void startSession(true)}
+        className={className}
+      />
+    </ShortcutHints.Provider>
   );
+
+  function showListedSession({ sessionId, current }: SessionListItem) {
+    if (current || !sessionId) onShowSession();
+    else if (pendingCount === 0) void selectSession(sessionId);
+  }
+
+  function jumpToSession(jump: SessionJump) {
+    const list = sessionList(sessions, sessionIdRef.current);
+    const target = jumpTarget(jump, list.findIndex((item) => item.current), list.length);
+    if (target !== undefined) showListedSession(list[target]!);
+  }
+
+  function onMenuCommand(command: MenuCommand) {
+    if (command === "palette") {
+      setPaletteOpen((open) => !open);
+      return;
+    }
+    setPaletteOpen(false);
+    if (command === "new-chat" && pendingCount === 0) void startSession(false);
+    else if (command === "mail") onToggleMail();
+    else if (command === "calendar") onToggleCalendar();
+    else if (command === "notebook") void onToggleNotebook();
+    else if (command === "settings") void onToggleSettings();
+  }
+
+  // Assigned each render, so the listeners below, added once, see the current Session list and pending count.
+  const shortcuts = useRef({ onMenuCommand, jumpToSession });
+  shortcuts.current = { onMenuCommand, jumpToSession };
+  useEffect(() => {
+    const onCommand = (event: Event) => shortcuts.current.onMenuCommand((event as CustomEvent<MenuCommand>).detail);
+    const onKey = (event: KeyboardEvent) => {
+      const jump = sessionJump(event);
+      if (jump === undefined) return;
+      event.preventDefault();
+      setPaletteOpen(false);
+      shortcuts.current.jumpToSession(jump);
+    };
+    window.addEventListener(SHORTCUT_EVENT, onCommand);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener(SHORTCUT_EVENT, onCommand);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  /** What the ⌘K palette lists: the recent Sessions, then the actions of the Sessions panel. */
+  function paletteCommands(): Command[] {
+    const listed = sessionList(sessions, sessionIdRef.current).slice(0, 12);
+    return [
+      ...listed.map((item, index) => ({
+        id: `session-${item.sessionId ?? "new"}`,
+        group: "Sessions",
+        label: item.label,
+        shortcut: index < 9 ? keysLabel(String(index + 1)) : undefined,
+        disabled: !item.current && pendingCount > 0,
+        run: () => showListedSession(item),
+      })),
+      { id: "new-session", group: "Chat", label: "New session", shortcut: keysLabel("N"), disabled: pendingCount > 0, run: () => void startSession(false) },
+      { id: "close-session", group: "Chat", label: "Close session", disabled: !sessionIdRef.current || pendingCount > 0, run: () => void onCloseSession() },
+      { id: "onboarding", group: "Chat", label: "Start onboarding", run: () => void startSession(true) },
+      { id: "mail", group: "Views", label: "Mail", shortcut: keysLabel("M", true), run: onToggleMail },
+      { id: "tasks", group: "Views", label: "Tasks", run: onToggleTasks },
+      { id: "calendar", group: "Views", label: "Calendar", shortcut: keysLabel("C", true), run: onToggleCalendar },
+      { id: "notebook", group: "Views", label: "Notebook", shortcut: keysLabel("N", true), run: () => void onToggleNotebook() },
+      { id: "audit", group: "Views", label: "Audit", run: () => void onToggleAudit() },
+      { id: "privacy", group: "Views", label: "Privacy Status", run: () => void onTogglePrivacy() },
+      { id: "erase", group: "Views", label: "Erase", run: onToggleErase },
+      { id: "settings", group: "Views", label: "Settings", shortcut: keysLabel(","), run: () => void onToggleSettings() },
+      ...THEMES.map((name) => ({
+        id: `theme-${name}`,
+        group: "Appearance & model",
+        label: `Theme: ${THEME_LABELS[name]}`,
+        disabled: name === theme,
+        run: () => setTheme(name),
+      })),
+      ...(models?.available ?? []).map((name) => ({
+        id: `model-${name}`,
+        group: "Appearance & model",
+        label: `Model: ${name}`,
+        disabled: name === models?.current,
+        run: () => void switchModel(name).catch((error: unknown) => setViewError(modelProblem(error))),
+      })),
+    ];
+  }
 
   function closeDrawers() {
     setSessionsOpen(false);
@@ -1102,9 +1317,25 @@ export function App() {
                   onRenameAssistant={renameAssistant}
                   vault={vaultActions}
                   phone={android && <PhoneSettingsSection app={android} />}
+                  rounds={roundActions}
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
+              ) : tasksOpen ? (
+                <TasksView
+                  onListProjects={() => taskCall(() => transportRef.current.listProjects())}
+                  onCreateProject={(title, description) => taskCall(() => transportRef.current.createProject(title, description))}
+                  onMoveProject={(projectId, position) => taskCall(() => transportRef.current.moveProject(projectId, position))}
+                  onListTasks={() => taskCall(() => transportRef.current.listTasks())}
+                  onCreateTask={(projectId, title, description, due) => taskCall(() => transportRef.current.createTask(projectId, title, description, due))}
+                  onMoveTask={(taskId, position) => taskCall(() => transportRef.current.moveTask(taskId, position))}
+                  onAssignTask={(taskId, projectId) => taskCall(() => transportRef.current.assignTask(taskId, projectId))}
+                  onEditProject={(projectId, title, description) => taskCall(() => transportRef.current.editProject(projectId, title, description))}
+                  onDeleteProject={(projectId) => taskCall(() => transportRef.current.deleteProject(projectId))}
+                  onEditTask={(taskId, title, description, due) => taskCall(() => transportRef.current.editTask(taskId, title, description, due))}
+                  onDeleteTask={(taskId) => taskCall(() => transportRef.current.deleteTask(taskId))}
+                  onSetTaskDone={(taskId, done) => taskCall(() => transportRef.current.setTaskDone(taskId, done))}
+                />
               ) : calendarOpen ? (
                 <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>
                   <CalendarView onRange={onCalendarRange} />
@@ -1122,7 +1353,7 @@ export function App() {
                   />
                 </>
               ) : privacy !== undefined ? (
-                <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} />
+                <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} onEraseEverything={eraseEverything} />
               ) : audit !== undefined ? (
                 <AuditView pages={audit} />
               ) : notebook !== undefined ? (
@@ -1135,7 +1366,7 @@ export function App() {
                   </div>
                 </article>
               ) : isColdOpen ? (
-                <ColdOpen reactor={reactor} backend={backend} persistence={persistence} pendingCount={pendingCount} />
+                <ColdOpen reactor={reactor} backend={backend} pendingCount={pendingCount} />
               ) : (
                 <div className="transcript mx-auto flex w-full max-w-[76ch] flex-col gap-5 px-4 py-5">
                   {messages.map((message) =>
@@ -1176,7 +1407,9 @@ export function App() {
             <div ref={dockRef} className="dock relative z-10 flex-none">
               <div className="notices space-y-1 px-4 pb-1 empty:hidden">
                 {stats && !pageOpen && <div className="lg:hidden"><Meters stats={stats} /></div>}
-                {!persistenceKept(persistence) && <p className="m-0">Storage not persisted. The browser may evict pending captures.</p>}
+                {pendingCount > 0 && !persistenceKept(persistence) && (
+                  <p className="m-0">The browser may clear pending messages before they send.</p>
+                )}
                 {bufferFull && (
                   <p role="alert" className="notice-danger m-0">
                     Buffer full. Nothing new is captured until the backend takes the pending captures.
@@ -1225,6 +1458,7 @@ export function App() {
           {sessionsOpen && sessionsPanel("drawer drawer-left flex md:hidden")}
           {telemetryOpen && telemetry("drawer drawer-right flex lg:hidden")}
         </div>
+        {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
         <BootSequence />
       </div>
     </AssistantName.Provider>

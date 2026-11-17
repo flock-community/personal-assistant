@@ -92,6 +92,74 @@ async fn a_message_is_answered_by_the_model_server_and_its_facts_are_stored_in_s
 }
 
 #[tokio::test]
+async fn a_round_the_client_starts_writes_the_latest_developments_that_the_next_turn_reads() {
+    let model = MockServer::start().await;
+    let extraction = r#"{"thread":"House","intent":"Ask what is new","title":"News","language":"English","statements":[],"supersedes":[],"corrects":[],"constraints":[],"retracted":[],"decisions":[],"openQuestions":[]}"#;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let content = |text: &str| ResponseTemplate::new(200).set_body_json(json!({ "choices": [{ "message": { "content": text } }] }));
+            if body["response_format"]["json_schema"]["name"] == "round_brief" {
+                assert!(body.get("tools").is_none());
+                assert!(body["messages"][1]["content"].as_str().unwrap().contains("Call the notary"));
+                content(r#"{"brief":"The offer on the flat is due Friday and the notary still waits for a call."}"#)
+            } else if body.get("stream").is_some() {
+                ResponseTemplate::new(200).set_body_raw(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Call the notary.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                    "text/event-stream",
+                )
+            } else {
+                content(extraction)
+            }
+        })
+        .mount(&model)
+        .await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join("Projects")).unwrap();
+    std::fs::write(vault.join("Projects/House.md"), "Offer due Friday\n- [ ] Call the notary\n").unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.inference.base_url = model.uri();
+    config.inference.embedding_base_url = model.uri();
+    config.notebook.path = String::new();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    call(&app.router, "PUT", "/vault", Some(json!({ "path": vault.to_string_lossy() }))).await;
+
+    let run = call(&app.router, "POST", "/rounds/run", None).await;
+
+    assert_eq!(run["round"]["outcome"], "BRIEFED");
+    let status = call(&app.router, "GET", "/rounds", None).await;
+    let brief = "The offer on the flat is due Friday and the notary still waits for a call.";
+    assert_eq!(
+        (status["brief"]["text"].as_str(), status["brief"]["current"].as_bool()),
+        (Some(brief), Some(true))
+    );
+    let audit = call(&app.router, "GET", "/audit", None).await;
+    assert!(audit.to_string().contains(brief));
+
+    let receipt = call(
+        &app.router,
+        "POST",
+        "/messages",
+        Some(json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": chrono::Utc::now().to_rfc3339(), "text": "What is new?" }] })),
+    )
+    .await;
+    app.services.replies.idle(&SessionId(receipt["sessionId"].as_str().unwrap().into())).await;
+
+    let requests = model.received_requests().await.unwrap();
+    let turn: Value = requests
+        .iter()
+        .filter(|r| r.url.path() == "/v1/chat/completions")
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap())
+        .find(|body| body.get("stream").is_some())
+        .expect("a turn reached the model server");
+    let first = turn["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(first.contains(&format!("<latest-developments>\n{brief}\n</latest-developments>")));
+    assert!(first.ends_with("What is new?"));
+}
+
+#[tokio::test]
 async fn by_default_the_dev_server_on_any_port_and_the_tailnet_name_may_post_and_another_site_may_not() {
     let dir = tempfile::TempDir::new().unwrap();
     let mut config = Config::default();

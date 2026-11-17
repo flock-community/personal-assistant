@@ -17,6 +17,7 @@ import type {
   ModelList as WireModelList,
   Session as WireSession,
   SessionSummary as WireSessionSummary,
+  Round as WireRound,
   UserMessage,
   VaultSetting,
 } from "../generated/model/index";
@@ -33,6 +34,7 @@ import {
   type CalendarListing,
   type Disclosure,
   type ErasableFact,
+  type ErasedEverything,
   type HarnessValues,
   type HarnessView,
   type MailLabelListing,
@@ -41,6 +43,7 @@ import {
   type MessageId,
   type ModelHealth,
   type ModelList,
+  type Project,
   type RelationSummary,
   type StandingApproval,
   type Receipt,
@@ -48,6 +51,10 @@ import {
   type SessionSummary,
   type SessionView,
   type Message,
+  type Task,
+  type RoundRunResult,
+  type RoundStatus,
+  type RoundSummary,
   type Transport,
   type VaultView,
 } from "./port";
@@ -130,6 +137,10 @@ export function nestHarness(values: HarnessValues): WireHarnessSettings {
   return root as WireHarnessSettings;
 }
 
+function toRoundSummary(r: WireRound): RoundSummary {
+  return { outcome: r.outcome, endedAt: r.endedAt, notes: r.notes, tasks: r.tasks, events: r.events, mails: r.mails };
+}
+
 function toVaultView(setting: VaultSetting): VaultView {
   return {
     path: setting.path ?? undefined,
@@ -148,6 +159,7 @@ function toHarnessView(view: WireHarnessView): HarnessView {
     restartPending: view.restartPending,
     fixed: view.fixed.map((fixed) => ({ key: fixed.key, value: fixed.value ?? undefined })),
     secrets: view.secrets.map(({ name, source, set }) => ({ name, source, set })),
+    unreachable: view.unreachable,
   };
 }
 
@@ -181,7 +193,13 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
   // proxy in front of a sleeping laptop answers 502. The contract declares
   // no 5xx, so the generated client would throw a plain Error on one.
   if (response.status >= 500) throw new Unreachable();
-  const body = await response.text();
+  let body: string;
+  try {
+    body = await response.text();
+  } catch {
+    // The answer was cut off: we cannot tell what the backend did.
+    throw new Unreachable();
+  }
   return { status: response.status, headers: {}, body };
 }
 
@@ -294,6 +312,12 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async eraseEverything(confirmation: string, vaultNotes = false): Promise<ErasedEverything> {
+      const response = await answered(() => api.EraseEverything({ body: { confirmation, vaultNotes } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
     async listRelations(): Promise<RelationSummary[]> {
       return (await answered(() => api.ListRelations())).body;
     },
@@ -313,6 +337,72 @@ export function httpTransport(): Transport {
     async renameRelation(relationId: string, name: string): Promise<void> {
       const response = await answered(() => api.RenameRelation({ id: relationId, body: { name } }));
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listProjects(): Promise<Project[]> {
+      return (await answered(() => api.ListProjects())).body;
+    },
+
+    async createProject(title: string, description: string): Promise<Project> {
+      const response = await answered(() => api.CreateProject({ body: { title, description } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async editProject(projectId: string, title: string, description: string): Promise<Project> {
+      const response = await answered(() => api.EditProject({ id: projectId, body: { title, description } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async deleteProject(projectId: string): Promise<void> {
+      const response = await answered(() => api.DeleteProject({ id: projectId }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async moveProject(projectId: string, position: number): Promise<Project[]> {
+      const response = await answered(() => api.MoveProject({ id: projectId, body: { position } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listTasks(): Promise<Task[]> {
+      return (await answered(() => api.ListTasks())).body;
+    },
+
+    async createTask(projectId: string | undefined, title: string, description: string, due?: string): Promise<Task> {
+      const response = await answered(() => api.CreateTask({ body: { title, description, projectId, due } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async moveTask(taskId: string, position: number): Promise<Task[]> {
+      const response = await answered(() => api.MoveTask({ id: taskId, body: { position } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async assignTask(taskId: string, projectId: string | undefined): Promise<Task> {
+      const response = await answered(() => api.AssignTask({ id: taskId, body: { projectId } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async editTask(taskId: string, title: string, description: string, due?: string): Promise<Task> {
+      const response = await answered(() => api.EditTask({ id: taskId, body: { title, description, due } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async deleteTask(taskId: string): Promise<void> {
+      const response = await answered(() => api.DeleteTask({ id: taskId }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async setTaskDone(taskId: string, done: boolean): Promise<Task> {
+      const response = await answered(() => api.SetTaskDone({ id: taskId, body: { done } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getAssistantName(): Promise<string> {
@@ -399,6 +489,22 @@ export function httpTransport(): Transport {
 
     async forgetVault(): Promise<VaultView> {
       return toVaultView((await answered(() => api.ForgetVault())).body);
+    },
+
+    async getRounds(): Promise<RoundStatus> {
+      const { body } = await answered(() => api.GetRounds());
+      return {
+        enabled: body.enabled,
+        last: body.last ? toRoundSummary(body.last) : undefined,
+        nextDueAt: body.nextDueAt ?? undefined,
+        quiet: body.quiet,
+        brief: body.brief ? { writtenAt: body.brief.writtenAt, text: body.brief.text, fromMail: body.brief.fromMail, current: body.brief.current } : undefined,
+      };
+    },
+
+    async runRound(): Promise<RoundRunResult> {
+      const { body } = await answered(() => api.RunRound());
+      return body.ran && body.round ? { ran: true, round: toRoundSummary(body.round) } : { ran: false, skipped: body.skipped ?? "unknown" };
     },
   };
 }

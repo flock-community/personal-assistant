@@ -31,6 +31,9 @@ uuid_id!(MessageId);
 uuid_id!(ThreadId);
 uuid_id!(ApprovalId);
 uuid_id!(DisclosureId);
+uuid_id!(ProjectId);
+uuid_id!(TaskId);
+uuid_id!(RoundId);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub String);

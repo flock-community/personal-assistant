@@ -18,8 +18,10 @@ use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, TokenCounter};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
+use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::model::Message;
 use pa_domain::notebook::PagePrompt;
+use pa_domain::round::{BriefReply, RoundPrompt};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WARNING};
 use reqwest::{Response, StatusCode};
 
@@ -440,6 +442,26 @@ impl ModelGateway for ModelServerGateway {
         let messages =
             vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];
         self.complete(&self.request(messages, false), "notebook page").await
+    }
+
+    async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.mail)];
+        self.complete(&self.request(messages, false), "mail summary").await
+    }
+
+    async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.mail)];
+        let body = self.request(messages, false).with_verdict_format();
+        wire::parse_verdict(&self.complete(&body, "mail verdict").await?)
+    }
+
+    async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];
+        let body = self.request(messages, false).with_round_format();
+        wire::parse_round(&self.complete(&body, "round").await?)
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {

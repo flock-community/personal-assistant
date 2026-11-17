@@ -13,6 +13,7 @@ test.afterEach(async ({ page }) => {
 
 test("People renames, unlinks and erases a person, each after a confirmation", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Erase", exact: true }).click();
   const people = page.getByRole("article", { name: "People" });
   const list = people.getByRole("list", { name: "People" });

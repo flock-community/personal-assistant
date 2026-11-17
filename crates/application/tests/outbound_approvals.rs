@@ -131,7 +131,23 @@ async fn a_call_without_an_approval_never_reaches_the_connector_the_stream_carri
     assert_eq!(app.messages(&id).await.len(), 1);
     assert!(app.fakes.model.extraction_prompts.lock().unwrap().is_empty());
     let offered: Vec<String> = app.fakes.model.last_turn().tools.into_iter().map(|t| t.name).collect();
-    assert_eq!(offered, ["stub_search", "stub_label", "stub_send", "rename_assistant"]);
+    assert_eq!(
+        offered,
+        [
+            "stub_search",
+            "stub_label",
+            "stub_send",
+            "rename_assistant",
+            "list_tasks",
+            "create_project",
+            "create_task",
+            "edit_task",
+            "mark_task_done",
+            "delete_task",
+            "edit_project",
+            "delete_project"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -248,6 +264,19 @@ async fn an_outward_act_that_failed_may_have_been_made_and_a_retry_under_a_sessi
 }
 
 #[tokio::test]
+async fn a_lookup_that_failed_tells_the_model_why() {
+    let app = gmail_app();
+    let id = app.open().await;
+    app.connector().fail("search_messages");
+    app.fakes.model.call("gmail_search_messages", r#"{"query":"invoice"}"#);
+    app.send(Some(&id), "find the invoice").await;
+
+    app.answer_pending(ApprovalChoice::Once).await;
+
+    assert_eq!(app.fakes.model.last_told(), "The call failed: stub failure");
+}
+
+#[tokio::test]
 async fn a_label_call_writes_its_disclosure_before_it_is_made_and_a_denied_one_is_not_made() {
     let app = gmail_app();
     let id = app.open().await;
@@ -276,7 +305,20 @@ async fn without_a_connector_the_model_is_offered_only_the_rename_tool() {
 
     assert_eq!(app.messages(&id).await.len(), 2);
     let offered: Vec<String> = app.fakes.model.last_turn().tools.into_iter().map(|t| t.name).collect();
-    assert_eq!(offered, ["rename_assistant"]);
+    assert_eq!(
+        offered,
+        [
+            "rename_assistant",
+            "list_tasks",
+            "create_project",
+            "create_task",
+            "edit_task",
+            "mark_task_done",
+            "delete_task",
+            "edit_project",
+            "delete_project"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -849,4 +891,24 @@ async fn a_reply_after_tool_calls_keeps_its_id_and_the_session_repository_holds_
     let reply = app.messages(&id).await[1].id();
     assert_eq!(reply, request.reply_id);
     assert_eq!(SessionRepository::exchanges(app.fakes.store.as_ref(), &id).unwrap()[&reply].len(), 1);
+}
+
+#[tokio::test]
+async fn a_resumed_turn_after_an_answered_approval_counts_and_ends_at_zero() {
+    let app = app();
+    let id = app.open().await;
+    let turns = app.replies.turns();
+    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+    app.send(Some(&id), "find my visa mail").await;
+    assert_eq!(*turns.borrow(), 0);
+    let request = app.the_pending().await;
+    let hold = app.fakes.model.hold_next_turn();
+
+    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    hold.started.notified().await;
+    assert_eq!(*turns.borrow(), 1);
+
+    hold.released.notify_one();
+    app.replies.all_idle().await;
+    assert_eq!(*turns.borrow(), 0);
 }

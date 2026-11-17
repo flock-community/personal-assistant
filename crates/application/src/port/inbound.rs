@@ -10,12 +10,16 @@ use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
-    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, Relation, RelationId, Session,
-    SessionId, UserMessage,
+    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation, RelationId,
+    Session, SessionId, TaskId, UserMessage,
 };
+use pa_domain::round::{Round, RoundBrief, Skip};
+use pa_domain::tasks::{Project, Task};
 
 use crate::harness::{Harness, InvalidSetting};
-use crate::port::outbound::{MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError};
+use crate::port::outbound::{
+    ErasedData, ErasedVaultNotes, MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError,
+};
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
 /// for the batch; a client group ref maps every batch with that ref to one Session (ADR 0011).
@@ -162,6 +166,29 @@ pub trait Erase: Send + Sync {
     /// `shown` are the Facts the confirmation listed (ADR 0033): when the Relation holds a Fact outside them, nothing
     /// is erased.
     async fn erase_subject(&self, id: RelationId, shown: &[FactId]) -> Result<SubjectErasure, StoreError>;
+
+    /// Erase Everything (ADR 0041): destroys all Personal Data the assistant holds, and every page it owns in the
+    /// Notebook folder, so it starts again as for a new user. The Connectors, the Approvals that stand for every
+    /// Session and the settings stay. Only when `confirmation` is [`ERASE_EVERYTHING_CONFIRMATION`], as the user
+    /// typed it in the client; otherwise nothing is erased. With `vault_notes`, also the notes the assistant wrote in
+    /// the Vault that the user did not change.
+    async fn erase_everything(
+        &self,
+        confirmation: &str,
+        vault_notes: bool,
+    ) -> Result<EverythingErasure, StoreError>;
+}
+
+/// What the user types in the client to confirm Erase Everything.
+pub const ERASE_EVERYTHING_CONFIRMATION: &str = "ERASE";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EverythingErasure {
+    /// Everything is gone: this much from the store, this many files from the Notebook folder and, when asked, the
+    /// notes the assistant wrote in the Vault.
+    Erased { data: ErasedData, notebook_files: usize, vault_notes: ErasedVaultNotes },
+    /// The confirmation was not the one the client asks for. Nothing is erased.
+    NotConfirmed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +226,13 @@ pub enum Rename {
     Blank,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskAssignment {
+    Assigned(Task),
+    UnknownTask,
+    UnknownProject,
+}
+
 /// The people in the user's life as the user manages them in the client (ADR 0033).
 #[async_trait]
 pub trait Relations: Send + Sync {
@@ -212,6 +246,80 @@ pub trait Relations: Send + Sync {
     /// Correct applied to a Relation's name: a misheard name is rewritten in place, and no copy of it is kept. The
     /// Facts and links stay; their Statements are Corrected one by one.
     async fn rename(&self, id: RelationId, name: &str) -> Result<Rename, StoreError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskEdit<T> {
+    Edited(T),
+    Unknown,
+    Blank,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskCreation {
+    Created(Task),
+    UnknownProject,
+    Blank,
+}
+
+/// The user's Projects in their order of priority, and every Task in one global rank across Projects.
+#[async_trait]
+pub trait Tasks: Send + Sync {
+    /// Every Project, first priority first.
+    async fn projects(&self) -> Result<Vec<Project>, StoreError>;
+
+    /// A new Project, last in the order. None, storing nothing, when the title is blank.
+    async fn create_project(&self, title: &str, description: &str) -> Result<Option<Project>, StoreError>;
+
+    /// Every Project in the order after the move. None for an unknown Project.
+    async fn move_project(&self, id: ProjectId, position: usize) -> Result<Option<Vec<Project>>, StoreError>;
+
+    /// Rewrites the title and description, trimmed; the title must not be blank.
+    async fn edit_project(
+        &self,
+        id: ProjectId,
+        title: &str,
+        description: &str,
+    ) -> Result<TaskEdit<Project>, StoreError>;
+
+    /// Deletes the Project and leaves its Tasks in none, keeping their places in the global rank. The deleted Project,
+    /// or None for an unknown one.
+    async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError>;
+
+    /// Every Task of every Project in the one global rank, first priority first.
+    async fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
+
+    /// A new Task, last in the global rank, in the Project or in none, not done.
+    async fn create_task(
+        &self,
+        project: Option<ProjectId>,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<TaskCreation, StoreError>;
+
+    /// Every Task in the global rank after the move. None for an unknown Task.
+    async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, StoreError>;
+
+    /// Puts the Task in the Project, or in none, keeping its place in the global rank.
+    async fn assign_task(&self, id: TaskId, project: Option<ProjectId>)
+    -> Result<TaskAssignment, StoreError>;
+
+    /// Rewrites the title and description, trimmed, and the due day, keeping the Task's Project, done state and place in
+    /// the global rank.
+    async fn edit_task(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<TaskEdit<Task>, StoreError>;
+
+    /// Marks the Task done or not done, keeping its place in the global rank. None for an unknown Task.
+    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;
+
+    /// The deleted Task, or None for an unknown one.
+    async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
 }
 
 #[async_trait]
@@ -290,7 +398,8 @@ pub trait Models: Send + Sync {
 /// configuration and its environment overrides. `overridden`: the keys whose saved value differs from the default.
 /// `restart_pending`: the keys of values that apply at a restart and differ from what runs now. `fixed`: values of the
 /// configuration the client shows and never changes; no secret is among them. `secrets`: whether each secret is set,
-/// and where it comes from; never a value or any part of one.
+/// and where it comes from; never a value or any part of one. `unreachable`: why a running Connector's service does
+/// not answer now, one sentence each.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HarnessView {
     pub saved: Harness,
@@ -299,6 +408,7 @@ pub struct HarnessView {
     pub restart_pending: Vec<&'static str>,
     pub fixed: Vec<(&'static str, Option<String>)>,
     pub secrets: Vec<SecretStatus>,
+    pub unreachable: Vec<String>,
 }
 
 /// A secret the backend reads from outside the configuration file, as the client may see it: its name, where it comes
@@ -318,14 +428,15 @@ pub enum HarnessSave {
 }
 
 /// The settings page of the client (ADR 0036).
+#[async_trait]
 pub trait HarnessSettings: Send + Sync {
-    fn view(&self) -> HarnessView;
+    async fn view(&self) -> HarnessView;
 
     /// Sets each key to its value over what is saved, all or none.
-    fn save(&self, values: &[(String, String)]) -> Result<HarnessSave, StoreError>;
+    async fn save(&self, values: &[(String, String)]) -> Result<HarnessSave, StoreError>;
 
     /// Removes every override: the configuration applies again.
-    fn reset(&self) -> Result<HarnessView, StoreError>;
+    async fn reset(&self) -> Result<HarnessView, StoreError>;
 }
 
 /// The Notebook (ADR 0025).
@@ -382,12 +493,35 @@ pub const MAIL_CAP: u32 = 200;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailMessage {
     pub id: String,
+    pub thread_id: String,
     pub from: String,
     pub to: String,
     pub subject: String,
     pub date: String,
     pub body: String,
+    /// Every `Authentication-Results` header of the mail, topmost first.
+    pub authentication_results: Vec<String>,
     pub truncated: bool,
+}
+
+/// A mail-assist task could not run (ADR 0038). The texts are fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum MailAssistUnavailable {
+    #[error("the mailbox did not answer")]
+    Mailbox,
+    #[error("the model did not answer with a usable result")]
+    Model,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MailAssistError {
+    #[error(transparent)]
+    Unavailable(#[from] MailAssistUnavailable),
+    #[error(transparent)]
+    Store(#[from] super::outbound::StoreError),
+    /// The drafts are at their cap; a new draft is refused, and none is deleted to make room.
+    #[error("the drafts are at their cap")]
+    DraftsFull,
 }
 
 /// A Gmail label; `kind` is `system` or `user`.
@@ -463,4 +597,33 @@ pub trait VaultSettings: Send + Sync {
 
     /// Forgets the saved choice, so the configuration's Vault is used again.
     async fn forget(&self) -> Result<VaultView, StoreError>;
+}
+
+/// Where Rounds stand (ADR 0040): whether they are on, the last Round, when the next is due, whether it is the quiet
+/// hours now, and the newest Latest developments, with whether they are still current.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoundStatus {
+    pub enabled: bool,
+    pub last: Option<Round>,
+    pub next_due_at: Option<DateTime<Utc>>,
+    pub quiet: bool,
+    pub brief: Option<RoundBrief>,
+    pub brief_current: bool,
+}
+
+/// What came of a request to run a Round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoundRun {
+    Ran(Round),
+    Skipped(Skip),
+}
+
+/// Rounds, for the client (ADR 0040).
+#[async_trait]
+pub trait Rounds: Send + Sync {
+    async fn status(&self) -> Result<RoundStatus, StoreError>;
+
+    /// Runs a Round now. It ignores the switch, the interval, the idle time and the quiet hours, and still gives way
+    /// to a turn.
+    async fn run(&self) -> Result<RoundRun, StoreError>;
 }

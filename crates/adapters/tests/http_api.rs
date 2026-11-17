@@ -8,6 +8,7 @@ use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::{Fakes, ScriptedTranscriber};
 use pa_domain::model::{MessageId, SessionId};
+use pa_domain::round::BriefReply;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use topcoat::router::{Body, Router};
@@ -377,6 +378,44 @@ mod erase {
         let (status, erased) = api.call("POST", "/facts/erase", Some(json!({ "factIds": [unknown] }))).await;
         assert_eq!((status, erased), (200, json!({ "erased": [] })));
     }
+
+    #[tokio::test]
+    async fn erase_everything_erases_nothing_without_the_typed_word_and_everything_with_it() {
+        let api = api();
+        api.fakes.model.extraction(Ok(ExtractionReply {
+            thread: "Family".into(),
+            statements: vec![ExtractedStatement::new(0, "Mary lives in Lisbon.")],
+            ..ExtractionReply::default()
+        }));
+        let (_, receipt) = api.send(None, "Mary moved to Lisbon").await;
+        api.services.replies.idle(&SessionId(receipt["sessionId"].as_str().unwrap().into())).await;
+
+        let (status, problem) =
+            api.call("POST", "/personal-data/erase", Some(json!({ "confirmation": "erase" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("not-confirmed")));
+        assert_eq!(api.fakes.store.facts().len(), 1);
+
+        let (status, erased) = api
+            .call(
+                "POST",
+                "/personal-data/erase",
+                Some(json!({ "confirmation": "ERASE", "vaultNotes": true })),
+            )
+            .await;
+        assert_eq!(
+            (status, erased),
+            (
+                200,
+                json!({
+                    "sessions": 1, "messages": 2, "facts": 1, "relations": 0, "disclosures": 0, "notebookFiles": 0,
+                    "vaultNotes": 0, "vaultNotesKept": 0
+                })
+            )
+        );
+        assert!(api.fakes.store.facts().is_empty());
+        let (_, sessions) = api.call("GET", "/sessions", None).await;
+        assert_eq!(sessions, json!([]));
+    }
 }
 
 mod relations {
@@ -489,6 +528,217 @@ mod relations {
         assert_eq!((status, renamed), (200, json!({ "relationId": al, "name": "Albert" })));
         let (_, listed) = api.call("GET", "/relations", None).await;
         assert_eq!((listed[0]["name"].as_str(), listed[0]["facts"].as_u64()), (Some("Albert"), Some(1)));
+    }
+}
+
+mod tasks {
+    use super::*;
+
+    async fn post(api: &Api, path: &str, body: Value, id: &str) -> String {
+        let (status, created) = api.call("POST", path, Some(body)).await;
+        assert_eq!(status, 200, "{created}");
+        created[id].as_str().unwrap().into()
+    }
+
+    async fn project(api: &Api, title: &str) -> String {
+        post(api, "/projects", json!({ "title": title, "description": "" }), "projectId").await
+    }
+
+    async fn task(api: &Api, title: &str, project: Option<&str>) -> String {
+        post(api, "/tasks", json!({ "title": title, "description": "", "projectId": project }), "taskId")
+            .await
+    }
+
+    fn titles(listed: &Value) -> Vec<&str> {
+        listed.as_array().unwrap().iter().map(|item| item["title"].as_str().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn projects_and_the_global_rank_of_tasks_are_listed_in_the_order_the_user_moves_them_to() {
+        let api = api();
+        let work = project(&api, "Work").await;
+        let home = project(&api, "Home").await;
+        let report = task(&api, "Report", Some(&work)).await;
+        task(&api, "Dishes", Some(&home)).await;
+        let (status, loose) = api.call("POST", "/tasks", Some(json!({ "title": "Call mum" }))).await;
+        assert_eq!((status, &loose["projectId"]), (200, &Value::Null));
+
+        let (status, moved) =
+            api.call("PUT", &format!("/projects/{home}/position"), Some(json!({ "position": 0 }))).await;
+        assert_eq!((status, titles(&moved)), (200, vec!["Home", "Work"]));
+        let (status, moved) =
+            api.call("PUT", &format!("/tasks/{report}/position"), Some(json!({ "position": 2 }))).await;
+        assert_eq!((status, titles(&moved)), (200, vec!["Dishes", "Call mum", "Report"]));
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&listed), ["Dishes", "Call mum", "Report"]);
+        assert_eq!(
+            listed[2],
+            json!({
+                "taskId": report,
+                "projectId": work,
+                "title": "Report",
+                "description": "",
+                "done": false,
+                "due": null,
+            })
+        );
+        let (_, listed) = api.call("GET", "/projects", None).await;
+        assert_eq!(titles(&listed), ["Home", "Work"]);
+    }
+
+    #[tokio::test]
+    async fn a_task_is_put_in_a_project_moved_to_another_and_taken_out_keeping_its_rank() {
+        let api = api();
+        let (work, home) = (project(&api, "Work").await, project(&api, "Home").await);
+        let loose = task(&api, "Loose", None).await;
+        task(&api, "Dishes", Some(&home)).await;
+        let path = format!("/tasks/{loose}/project");
+
+        let (status, assigned) = api.call("PUT", &path, Some(json!({ "projectId": work }))).await;
+        assert_eq!((status, &assigned["projectId"]), (200, &json!(work)));
+        let (_, moved) = api.call("PUT", &path, Some(json!({ "projectId": home }))).await;
+        assert_eq!(moved["projectId"], json!(home));
+        let (status, unassigned) = api.call("PUT", &path, Some(json!({ "projectId": null }))).await;
+        assert_eq!((status, &unassigned["projectId"]), (200, &Value::Null));
+
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&listed), ["Loose", "Dishes"]);
+    }
+
+    #[tokio::test]
+    async fn a_blank_title_is_refused_and_an_unknown_project_or_task_is_not_found() {
+        let api = api();
+        let (status, problem) = api.call("POST", "/projects", Some(json!({ "title": " " }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        let (status, problem) = api.call("POST", "/tasks", Some(json!({ "title": " " }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        let known = task(&api, "Known", None).await;
+        let unknown = MessageId::mint().to_string();
+        for (method, path, body, code) in [
+            (
+                "POST",
+                "/tasks".to_string(),
+                json!({ "title": "x", "projectId": unknown }),
+                "project-not-found",
+            ),
+            ("POST", "/tasks".to_string(), json!({ "title": "x", "projectId": "nope" }), "project-not-found"),
+            ("PUT", format!("/projects/{unknown}/position"), json!({ "position": 0 }), "project-not-found"),
+            ("PUT", format!("/tasks/{unknown}/position"), json!({ "position": 0 }), "task-not-found"),
+            ("PUT", format!("/tasks/{unknown}/project"), json!({ "projectId": null }), "task-not-found"),
+            ("PUT", format!("/tasks/{known}/project"), json!({ "projectId": unknown }), "project-not-found"),
+            ("GET", format!("/projects/{unknown}/tasks"), Value::Null, ""),
+            ("PUT", format!("/projects/{unknown}"), json!({ "title": "x" }), "project-not-found"),
+            ("DELETE", format!("/projects/{unknown}"), Value::Null, "project-not-found"),
+            ("PUT", format!("/tasks/{unknown}"), json!({ "title": "x" }), "task-not-found"),
+            ("DELETE", format!("/tasks/{unknown}"), Value::Null, "task-not-found"),
+            ("PUT", format!("/tasks/{unknown}/done"), json!({ "done": true }), "task-not-found"),
+        ] {
+            let (status, problem) = api.call(method, &path, Some(body).filter(|b| !b.is_null())).await;
+            assert_eq!(status, 404, "{method} {path}");
+            if !code.is_empty() {
+                assert_eq!(problem["code"].as_str(), Some(code), "{method} {path}");
+            }
+        }
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&listed), ["Known"]);
+    }
+
+    #[tokio::test]
+    async fn projects_and_tasks_are_edited_and_deleted_and_a_deleted_projects_tasks_stay_in_none() {
+        let api = api();
+        let (work, home) = (project(&api, "Work").await, project(&api, "Home").await);
+        let report = task(&api, "Report", Some(&work)).await;
+        let dishes = task(&api, "Dishes", Some(&home)).await;
+
+        let (status, edited) = api
+            .call(
+                "PUT",
+                &format!("/projects/{work}"),
+                Some(json!({ "title": " Job ", "description": "pays" })),
+            )
+            .await;
+        assert_eq!(
+            (status, edited),
+            (200, json!({ "projectId": work, "title": "Job", "description": "pays" }))
+        );
+        let (status, edited) = api
+            .call(
+                "PUT",
+                &format!("/tasks/{report}"),
+                Some(json!({ "title": "Q3 report", "description": "" })),
+            )
+            .await;
+        assert_eq!(
+            (status, &edited["title"], &edited["projectId"]),
+            (200, &json!("Q3 report"), &json!(work))
+        );
+        let (status, problem) =
+            api.call("PUT", &format!("/tasks/{report}"), Some(json!({ "title": " " }))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+
+        let (status, deleted) = api.call("DELETE", &format!("/projects/{work}"), None).await;
+        assert_eq!((status, &deleted["title"]), (200, &json!("Job")));
+        let (status, deleted) = api.call("DELETE", &format!("/tasks/{dishes}"), None).await;
+        assert_eq!((status, &deleted["title"]), (200, &json!("Dishes")));
+
+        let (_, listed) = api.call("GET", "/projects", None).await;
+        assert_eq!(titles(&listed), ["Home"]);
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!(
+            listed,
+            json!([{
+                "taskId": report,
+                "projectId": null,
+                "title": "Q3 report",
+                "description": "",
+                "done": false,
+                "due": null,
+            }])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_task_has_a_due_day_set_on_create_and_edit_and_a_malformed_day_is_refused() {
+        let api = api();
+        let (status, created) =
+            api.call("POST", "/tasks", Some(json!({ "title": "Rent", "due": "2026-11-20" }))).await;
+        assert_eq!((status, &created["due"]), (200, &json!("2026-11-20")));
+        let rent = created["taskId"].as_str().unwrap();
+        let path = format!("/tasks/{rent}");
+
+        let (status, edited) =
+            api.call("PUT", &path, Some(json!({ "title": "Rent", "due": "2026-12-01" }))).await;
+        assert_eq!((status, &edited["due"]), (200, &json!("2026-12-01")));
+        let (_, cleared) = api.call("PUT", &path, Some(json!({ "title": "Rent", "due": null }))).await;
+        assert_eq!(cleared["due"], Value::Null);
+        for due in ["2026-13-01", "20-11-2026", "2026-11-20T10:00", ""] {
+            for (method, path) in [("POST", "/tasks"), ("PUT", path.as_str())] {
+                let (status, problem) =
+                    api.call(method, path, Some(json!({ "title": "x", "due": due }))).await;
+                assert_eq!(
+                    (status, problem["code"].as_str(), problem["description"].as_str()),
+                    (400, Some("invalid-fields"), Some("due")),
+                    "{method} {due}"
+                );
+            }
+        }
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!((titles(&listed), &listed[0]["due"]), (vec!["Rent"], &Value::Null));
+    }
+
+    #[tokio::test]
+    async fn a_task_is_marked_done_and_not_done_keeping_its_rank() {
+        let api = api();
+        let first = task(&api, "First", None).await;
+        task(&api, "Second", None).await;
+        let path = format!("/tasks/{first}/done");
+
+        let (status, done) = api.call("PUT", &path, Some(json!({ "done": true }))).await;
+        assert_eq!((status, &done["done"]), (200, &json!(true)));
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert_eq!((titles(&listed), &listed[0]["done"]), (vec!["First", "Second"], &json!(true)));
+        let (status, reopened) = api.call("PUT", &path, Some(json!({ "done": false }))).await;
+        assert_eq!((status, &reopened["done"]), (200, &json!(false)));
     }
 }
 
@@ -938,6 +1188,9 @@ async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_appl
     assert_eq!(view["settings"]["context"]["recall"]["maxDistance"], 0.55);
     assert_eq!(view["settings"]["context"]["parts"]["threadSummaries"], true);
     assert_eq!(view["settings"]["connectors"]["webSearch"]["enabled"], false);
+    assert_eq!(view["settings"]["mailAssist"]["summary"]["ttlDays"], 14);
+    assert_eq!(view["settings"]["mailAssist"]["prefetch"], false);
+    assert_eq!(view["unreachable"], json!([]));
     assert_eq!(
         view["atRestart"],
         json!(["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"])
@@ -1006,4 +1259,57 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
     let (status, forgotten) = api.call("DELETE", "/vault", None).await;
     assert_eq!(status, 200);
     assert_eq!(forgotten["source"], "NONE");
+}
+
+#[tokio::test]
+async fn a_round_run_from_the_client_writes_the_latest_developments_that_the_status_shows() {
+    let fakes = Fakes::new();
+    fakes.vault.folder("/home/me/vault");
+    fakes.vault.put("Projects/House.md", "Offer due Friday\n- [ ] Call the notary", "2026-09-24T09:00:00Z");
+    fakes.model.round_reply(Ok(BriefReply {
+        brief: "The offer is due Friday; the notary waits for a call.".into(),
+    }));
+    let api = api_on(fakes);
+    api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault" }))).await;
+    let (_, before) = api.call("GET", "/rounds", None).await;
+    assert_eq!(
+        before,
+        json!({ "enabled": false, "last": null, "nextDueAt": null, "quiet": false, "brief": null })
+    );
+
+    let (status, run) = api.call("POST", "/rounds/run", None).await;
+
+    assert_eq!(status, 200);
+    assert_eq!((run["ran"].as_bool(), run["round"]["outcome"].as_str()), (Some(true), Some("BRIEFED")));
+    assert_eq!(
+        (run["round"]["notes"].as_u64(), run["round"]["tasks"].as_u64(), run["round"]["mails"].as_u64()),
+        (Some(1), Some(1), Some(0))
+    );
+    let (status, after) = api.call("GET", "/rounds", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(after["last"]["outcome"], "BRIEFED");
+    assert_eq!(after["brief"]["text"], "The offer is due Friday; the notary waits for a call.");
+    assert_eq!(
+        (after["brief"]["fromMail"].as_bool(), after["brief"]["current"].as_bool()),
+        (Some(false), Some(true))
+    );
+    assert!(after["brief"]["writtenAt"].is_string());
+    let (_, again) = api.call("POST", "/rounds/run", None).await;
+    assert_eq!(again["round"]["outcome"], "UNCHANGED");
+    assert_eq!(api.call("GET", "/suggestions", None).await.0, 404);
+}
+
+#[tokio::test]
+async fn a_page_from_another_origin_cannot_start_a_round() {
+    let api = trusting(&["http://localhost:[*]"]);
+    let request = topcoat::router::request::Request::builder()
+        .method("POST")
+        .uri("/rounds/run")
+        .header("origin", "https://evil.example")
+        .header("sec-fetch-site", "cross-site")
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_eq!(api.router.handle(request).await.status().as_u16(), 403);
+    assert!(api.fakes.model.round_prompts.lock().unwrap().is_empty());
 }

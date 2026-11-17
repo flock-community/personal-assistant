@@ -18,8 +18,10 @@ use pa_domain::connector::{ModelTool, PendingApproval, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState, TokenCounter};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
+use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Session, SessionId, UserMessage};
 use pa_domain::notebook::PagePrompt;
+use pa_domain::round::{BriefReply, RoundPrompt};
 
 /// A run of the backend with the context parts it starts with. Comparing variants shows what a part contributes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -167,6 +169,18 @@ impl ModelGateway for RecordingModel {
         self.inner.write_page(prompt).await
     }
 
+    async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.inner.summarize_mail(prompt).await
+    }
+
+    async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError> {
+        self.inner.check_mail(prompt).await
+    }
+
+    async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
+        self.inner.summarize_round(prompt).await
+    }
+
     async fn models(&self) -> Result<ServedModels, ModelError> {
         self.inner.models().await
     }
@@ -270,14 +284,19 @@ impl Backend {
             facts: Arc::new(store.clone()),
             threads: Arc::new(store.clone()),
             relations: Arc::new(store.clone()),
+            tasks: Arc::new(store.clone()),
             summaries: Arc::new(store.clone()),
             transactions: Arc::new(store.clone()),
             approvals: Arc::new(store.clone()),
             disclosures: Arc::new(store.clone()),
             blocked: Arc::new(store.clone()),
+            mail_assist: Arc::new(store.clone()),
+            rounds: Arc::new(store.clone()),
+            briefs: Arc::new(store.clone()),
             assistant_name: Arc::new(store.clone()),
             harness: Arc::new(store.clone()),
             pages: Arc::new(store.clone()),
+            personal_data: Arc::new(store.clone()),
             model: model.clone(),
             streams: Arc::new(NoStreams),
             clock: clock.clone(),

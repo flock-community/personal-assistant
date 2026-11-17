@@ -5,7 +5,7 @@ import java.net.URI
 /**
  * The origin of the client: the address of the assistant, which serves the client and its API from one origin
  * (`vite preview` behind `tailscale serve`, ADR 0029). Only pages of that origin show in the app's window and see its
- * bridge (ADR 0038); a link anywhere else opens in the browser.
+ * bridge (ADR 0044); a link anywhere else opens in the browser.
  */
 object ClientOrigin {
     fun matches(address: String, url: String): Boolean {

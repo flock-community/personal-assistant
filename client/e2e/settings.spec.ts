@@ -67,7 +67,29 @@ test("the settings page renames the assistant through the assistant's own route"
   await assistant.getByLabel("Assistant name").fill("Juno");
   await assistant.getByRole("button", { name: "Rename" }).click();
 
-  await expect(page.getByRole("navigation", { name: "Sessions" }).getByLabel("Assistant name")).toHaveValue("Juno");
+  // Rename is disabled once the field holds the current name.
+  await expect(assistant.getByRole("button", { name: "Rename" })).toBeDisabled();
   expect(await (await page.request.get("/assistant")).json()).toMatchObject({ name: "Juno" });
   await page.request.put("/assistant/name", { data: { name: "Milo" } });
+});
+
+test("the prefetch's own settings appear when its switch is turned on and go when it is turned off, before any save", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("article", { name: "Settings" });
+  const every = settings.getByLabel("Prefetch every", { exact: true });
+  const mails = settings.getByLabel("Mails per prefetch", { exact: true });
+  await expect(every).toHaveCount(0);
+  await expect(mails).toHaveCount(0);
+
+  await settings.getByRole("switch", { name: "Prefetch", exact: true }).check();
+  await expect(every).toHaveValue("1");
+  await expect(mails).toHaveValue("25");
+  await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+
+  await mails.fill("");
+  await settings.getByRole("switch", { name: "Prefetch", exact: true }).uncheck();
+  await expect(every).toHaveCount(0);
+  await expect(mails).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 });

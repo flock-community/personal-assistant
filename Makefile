@@ -101,7 +101,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: whisper android android-bundle android-install android-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: whisper searxng android android-bundle android-install android-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli
 
 help: ## Show this help
@@ -294,11 +294,21 @@ endif
 # 503, which llama-server sends while it loads the model; a 401 for a missing API key must not keep the backend waiting.
 MODEL_UP = { code=$$(curl -s -m 5 -o /dev/null -w '%{http_code}' $${$(MODEL_API_KEY_VAR):+-H "Authorization: Bearer $$$(MODEL_API_KEY_VAR)"} http://127.0.0.1:$(MODEL_PORT)/v1/models); [ "$$code" != 000 ] && [ "$$code" != 503 ]; }
 
+# Succeeds when something listens on MODEL_PORT, also while it is still loading and does not answer yet.
+MODEL_LISTENING = (exec 3<>/dev/tcp/127.0.0.1/$(MODEL_PORT)) 2>/dev/null
+
 # macOS ships bash 3.2, which has no `wait -n`; poll the three processes instead.
 # Check each pid on its own: `kill -0 a b c` succeeds while any one of them is alive.
-dev: choose client/node_modules ## Run the model server, the dev backend (:8090) and the client (:5173)
+# A model server that already listens (the desktop app's, or `make serve` in another terminal) is used, and `kill 0`
+# does not reach it: it runs in a process group of its own.
+dev: choose client/node_modules ## Run the model server (or use a running one), the dev backend (:8090) and the client (:5173)
 	@trap 'kill 0' EXIT; \
-	(make serve) & pids=$$!; \
+	pids=""; \
+	if $(MODEL_LISTENING); then \
+	  echo "==> a model server listens on :$(MODEL_PORT); using it, and leaving it running afterwards"; \
+	else \
+	  (make serve) & pids=$$!; \
+	fi; \
 	(echo "==> the backend starts when the model server answers on :$(MODEL_PORT)"; \
 	 until $(MODEL_UP); do sleep 2; done; \
 	 $(MAKE) --no-print-directory backend) & pids="$$pids $$!"; \
@@ -339,7 +349,20 @@ whisper: ## Serve speech to text for voice notes on :8002 (fetches the Whisper m
 	@echo "==> whisper-server  model=$(WHISPER_MODEL)  port=$(WHISPER_PORT)"
 	whisper-server -m "$(WHISPER_FILE)" --host 127.0.0.1 --port $(WHISPER_PORT) -l auto
 
-# ADR 0034, ADR 0038: the Android app, the client on Android that also records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
+# ADR 0034: SearXNG for the web search Connector, in a container on 127.0.0.1:8888 (docker-compose.yml).
+COMPOSE ?= docker compose
+
+# $(call web_search,key): a shell command that prints key of [connectors.web_search] in $$conf, quotes removed.
+web_search = awk '/^\[/ { s = ($$0 =="[connectors.web_search]") } s && /^$(1)[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); gsub(/"/, ""); print; exit }' "$$conf" 2>/dev/null
+
+RUNTIME := $(firstword $(COMPOSE))
+runtime_down = echo "$(RUNTIME) is not installed or not running. Start Docker Desktop, OrbStack or colima, or use Podman: make searxng COMPOSE=\"podman compose\""
+
+searxng: ## Run SearXNG for web search on :8888 in Docker (COMPOSE="podman compose" for Podman)
+	@$(RUNTIME) info >/dev/null 2>&1 || { $(runtime_down); exit 1; }
+	$(COMPOSE) up -d --wait searxng
+
+# ADR 0034, ADR 0044: the Android app, the client on Android that also records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
 ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ANDROID_APK  := android/app/build/outputs/apk/release/app-release.apk
 ANDROID_AAB  := android/app/build/outputs/bundle/release/app-release.aab
@@ -355,7 +378,7 @@ android-bundle: ## Build the Android app bundle for Google Play, signed with the
 android-test: ## Run the unit tests of the Android app
 	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest
 
-# ADR 0038: the client in the app and the app's bridge must agree (client/src/ui/android-bridge). Run after a change to
+# ADR 0044: the client in the app and the app's bridge must agree (client/src/ui/android-bridge). Run after a change to
 # either side; the browser tests start their own dev server with the fake backend on :5199.
 android-contract: ## Check the client and the Android app against their bridge contract, both sides
 	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest --tests '*BridgeContractTest' --tests '*PhoneSettingsTest'
@@ -364,7 +387,7 @@ android-contract: ## Check the client and the Android app against their bridge c
 android-install: android ## Build the Android app and install it on the phone on USB
 	"$(ANDROID_HOME)/platform-tools/adb" install -r $(ANDROID_APK)
 
-# Your own assistant: a release build on 8080 whose database lives outside the checkout, in ASSISTANT_DATA, so a coding
+# Your own assistant: a release build on 18080 whose database lives outside the checkout, in ASSISTANT_DATA, so a coding
 # agent working in the repository does not come across it (.claude/settings.json also denies reading it). The Notebook
 # is the configured one (~/vaults/assistant by default). On the first start it moves a database that an older checkout
 # kept in the repository there. The database is encrypted with SQLCipher (ADR 0030): the key is in the login Keychain on
@@ -379,7 +402,7 @@ else
 ASSISTANT_ENCRYPTION ?= key-file
 endif
 
-assistant: ## Run your own assistant on :8080, its encrypted database in ~/.local/share/personal-assistant
+assistant: ## Run your own assistant on :18080, its encrypted database in ~/.local/share/personal-assistant; starts SearXNG for web search
 	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
 	mkdir -p "$(ASSISTANT_DATA)"; \
 	if [ ! -e "$(ASSISTANT_DB)" ]; then \
@@ -396,8 +419,19 @@ assistant: ## Run your own assistant on :8080, its encrypted database in ~/.loca
 	done; \
 	set -a; [ -f .env ] && . ./.env; set +a; \
 	[ -n "$${GMAIL_REFRESH_TOKEN:-}" ] && export PA_GMAIL_ENABLED=true; \
+	conf="$${PA_CONFIG:-config.toml}"; \
+	search="$${PA_WEB_SEARCH_ENABLED:-$$($(call web_search,enabled))}"; \
+	url="$${PA_SEARXNG_URL:-$$($(call web_search,url))}"; \
+	if [ "$${url:-http://127.0.0.1:8888}" != http://127.0.0.1:8888 ]; then :; \
+	elif [ "$$search" = true ]; then \
+	  $(COMPOSE) up -d --wait searxng || echo "warning: SearXNG did not start, so web search fails until 'make searxng' works"; \
+	elif $(RUNTIME) info >/dev/null 2>&1; then \
+	  $(COMPOSE) start searxng >/dev/null 2>&1 || true; \
+	elif command -v $(RUNTIME) >/dev/null; then \
+	  echo "note: $(RUNTIME) is not running. Web search switched on in Settings needs it: start it, then 'make searxng'."; \
+	fi; \
 	cargo build --release --bin connector-gmail --bin personal-assistant; \
-	$(BACKEND_ENV) PA_PORT=8080 PA_DB_PATH="$(ASSISTANT_DB)" PA_DB_ENCRYPTION=$(ASSISTANT_ENCRYPTION) \
+	$(BACKEND_ENV) PA_PORT=18080 PA_DB_PATH="$(ASSISTANT_DB)" PA_DB_ENCRYPTION=$(ASSISTANT_ENCRYPTION) \
 	  PA_DB_KEY_FILE="$(ASSISTANT_KEY_FILE)" ./target/release/personal-assistant
 
 build: ## Build the backend, the Gmail Connector, the evaluations and the terminal client

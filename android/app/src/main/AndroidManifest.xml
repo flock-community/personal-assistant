@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- allowBackup off: the queue holds voice notes, and the WebView's storage the client's Capture Buffer: neither may
-         leave the phone in a cloud backup (ADR 0034, ADR 0038). -->
+         leave the phone in a cloud backup (ADR 0034, ADR 0044). -->
     <application
         android:name=".BraindumpApp"
         android:allowBackup="false"
@@ -20,7 +20,7 @@
         android:networkSecurityConfig="@xml/network_security"
         android:theme="@style/Theme.Braindump">
 
-        <!-- The one screen (ADR 0038): the client and the Voice notes view. The icon opens the client. The assist action, the
+        <!-- The one screen (ADR 0044): the client and the Voice notes view. The icon opens the client. The assist action, the
              side button's press and hold, opens Voice notes and starts a recording, and the next one stops it; the
              screen then shows over the lock screen and turns the screen on, from code, and only the recorder shows
              there (ADR 0034). The phone can be chosen to use this app as its digital assistant app. The configuration

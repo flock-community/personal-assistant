@@ -25,18 +25,18 @@ test("lists the open Sessions by title and returns to an earlier one", async ({ 
   await send(page, "Plan the garden");
   await expect(page.getByText("Stored.")).toHaveCount(1);
 
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("Plan the garden");
+  await expect(sessions.locator("[aria-current=true]")).toContainText("Plan the garden");
   await sessions.getByRole("button", { name: "Help me choose a bike" }).click();
 
   await expect(page.getByRole("main").getByText("Help me choose a bike")).toBeVisible();
   await expect(page.getByRole("main").getByText("Plan the garden")).toHaveCount(0);
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("Help me choose a bike");
+  await expect(sessions.locator("[aria-current=true]")).toContainText("Help me choose a bike");
   await expect(page.getByRole("banner").getByText("Help me choose a bike")).toBeVisible();
 
   // The next capture goes to the Session on screen.
   await send(page, "Something light");
   await expect(page.getByText("Stored.")).toHaveCount(2);
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("Help me choose a bike");
+  await expect(sessions.locator("[aria-current=true]")).toContainText("Help me choose a bike");
   await expect(sessions.getByRole("button", { name: "Plan the garden" })).toBeVisible();
 });
 
@@ -51,7 +51,7 @@ test("a closed Session leaves the list", async ({ page }) => {
   await sessions.getByRole("button", { name: "Close session", exact: true }).click();
 
   await expect(sessions.getByText("Sort out the attic")).toHaveCount(0);
-  await expect(sessions.locator("[aria-current=true]")).toHaveText("New session");
+  await expect(sessions.locator("[aria-current=true]")).toContainText("New session");
 });
 
 test("a pending capture keeps the user in its Session", async ({ page }) => {
@@ -62,9 +62,23 @@ test("a pending capture keeps the user in its Session", async ({ page }) => {
     await send(page, "still pending");
     await expect(page.getByRole("main").getByText("Pending", { exact: true })).toBeVisible();
 
-    // The first is the current Session's entry, not yet named; the last starts a new one.
-    await expect(sessions.getByRole("button", { name: "New session", exact: true }).last()).toBeDisabled();
+    // The first starts a new one; the last is the current Session's entry, not yet named.
+    await expect(sessions.getByRole("button", { name: "New session", exact: true }).first()).toBeDisabled();
   } finally {
     await page.request.post("/__dev/backend/reachable");
   }
+});
+
+test("a new Session closes the open view", async ({ page }) => {
+  await page.goto("/");
+  const sessions = page.getByRole("navigation", { name: "Sessions" });
+  await send(page, "Water the plants");
+  await expect(page.getByText("Stored.")).toHaveCount(1);
+  await sessions.getByRole("button", { name: "Tasks" }).click();
+  await expect(page.getByRole("article", { name: "Tasks" })).toBeVisible();
+
+  await sessions.getByRole("button", { name: "New session", exact: true }).first().click();
+
+  await expect(page.getByRole("article", { name: "Tasks" })).toHaveCount(0);
+  await expect(sessions.getByRole("button", { name: "Tasks" })).toHaveAttribute("aria-pressed", "false");
 });

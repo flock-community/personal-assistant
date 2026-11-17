@@ -3,6 +3,7 @@ import type { HarnessValues, HarnessView } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { NameControl } from "./NameControl";
 import { SECTIONS, changes, draftOf, formatValue, refusedKey, type Draft, type Field } from "./settings";
+import { RoundsLine, type RoundActions } from "./RoundsLine";
 import { VaultSection, type VaultActions } from "./VaultSection";
 
 const FIXED_LABELS: Record<string, string> = {
@@ -122,6 +123,7 @@ export function SettingsView({
   onRenameAssistant,
   vault,
   phone,
+  rounds,
 }: {
   view?: HarnessView;
   loadError?: string;
@@ -130,8 +132,10 @@ export function SettingsView({
   /** The assistant's name has its own route and store (ADR 0035); the page edits it there. */
   onRenameAssistant?: (name: string) => Promise<unknown>;
   vault?: VaultActions;
-  /** The settings of the phone, in the Android app (ADR 0038): they do not need the backend. */
+  /** The settings of the phone, in the Android app (ADR 0044): they do not need the backend. */
   phone?: ReactNode;
+  /** The last Round and its brief, read-only, under the Rounds settings (ADR 0040). */
+  rounds?: RoundActions;
 }) {
   const [shown, setShown] = useState<HarnessView | undefined>(view);
   const [draft, setDraft] = useState<Draft>(() => (view ? draftOf(view.settings) : {}));
@@ -225,8 +229,14 @@ export function SettingsView({
           <fieldset key={section.id} className="settings-section">
             <legend className="page-heading">{section.title}</legend>
             {section.hint && <p className="m-0 mb-2 text-sm text-muted">{section.hint}</p>}
+            {section.id === "connectors" &&
+              shown.unreachable.map((problem) => (
+                <p key={problem} role="alert" className="m-0 mb-2 text-sm text-warn">
+                  {problem}
+                </p>
+              ))}
             {section.fields
-              .filter((field) => field.key in shown.settings)
+              .filter((field) => field.key in shown.settings && (!field.shownWhen || draft[field.shownWhen] === true))
               .map((field) => (
                 <FieldRow
                   key={field.key}
@@ -237,6 +247,7 @@ export function SettingsView({
                   onChange={edit}
                 />
               ))}
+            {section.id === "rounds" && rounds && <RoundsLine {...rounds} />}
           </fieldset>
         ))}
         {refused && !refused.key && (
