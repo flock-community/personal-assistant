@@ -28,6 +28,8 @@ export interface Moment {
   ready: boolean;
   /** The composer holds text the user has not sent. */
   composerHasText: boolean;
+  /** The user has typed in a field outside the composer since the page loaded: a form, a rename, a reason. */
+  edited: boolean;
   /** The assistant is replying, or a capture waits to be sent. */
   busy: boolean;
   /** The page is not on screen. */
@@ -37,11 +39,11 @@ export interface Moment {
 }
 
 /**
- * Whether to load the new build now. Never while it would cost the user something: text in the composer, a reply on
- * its way. And only when the user does not see it happen: the page is not on screen, or it was only just opened and
+ * Whether to load the new build now. Never while it would cost the user something: text in the composer or another
+ * field, a reply on its way. And only when the user does not see it happen: the page is not on screen, or it was only just opened and
  * not yet used.
  */
 export function shouldLoadUpdate(moment: Moment): boolean {
-  if (!moment.ready || moment.composerHasText || moment.busy) return false;
+  if (!moment.ready || moment.composerHasText || moment.edited || moment.busy) return false;
   return moment.hidden || !moment.interacted;
 }

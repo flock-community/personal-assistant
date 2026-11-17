@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { androidApp, androidStore, cssHex, outdated, readLook, storedVoiceNoteSession, voiceNotesNeedingUser, type AndroidApp } from "./android";
+import { ANDROID_CALLS, androidApp, androidStore, cssHex, outdated, readLook, storedVoiceNoteSession, voiceNotesNeedingUser, type AndroidApp } from "./android";
 
 /** The object the app's WebView puts on window: what the client posts, and a way to post back as the app. */
 function port() {
@@ -93,6 +93,24 @@ describe("androidApp", () => {
     bridge.onmessage?.({ data: "[1]" });
     bridge.onmessage?.({ data: JSON.stringify({ hello: { version: "2" } }) });
     expect(app.state()).toBe(before);
+  });
+
+  it("sees text shared again after it took the same text before", () => {
+    const { bridge, fromApp } = port();
+    const app = connect(bridge);
+    const link = "https://example.com/article";
+    fromApp({ hello: { version: 2, calls: [...ANDROID_CALLS] }, phone: { waiting: 0 }, shared: link });
+    expect(app.state().shared).toBe(link);
+    const seen: (string | undefined)[] = [];
+    app.subscribe(() => seen.push(app.state().shared));
+
+    // The client takes the text into its composer. The app forgets it and posts nothing (MainActivity.takeShared).
+    app.call("takeShared");
+    // The user shares the same link once more: the app posts it with its state, as for any share.
+    fromApp({ phone: { waiting: 0 }, shared: link });
+
+    // App.tsx offers a share when the shared text changes: the text must have been gone in between.
+    expect(seen).toEqual([undefined, link]);
   });
 
   it("is not outdated before the app said hello, nor at this client's version", () => {

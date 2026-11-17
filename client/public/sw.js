@@ -72,7 +72,9 @@ self.addEventListener("fetch", (event) => {
         // Read before the page takes the cached response and its body with it.
         const before = cached ? await cached.clone().text() : undefined;
         const fresh = fetch(event.request).then((response) => {
-          if (response.ok) event.waitUntil(takePage(cache, response.clone(), before).catch(() => {}));
+          // Only a page is the shell: a file or JSON opened in the window is not the app to open offline.
+          const page = response.headers.get("content-type")?.includes("text/html");
+          if (response.ok && page) event.waitUntil(takePage(cache, response.clone(), before).catch(() => {}));
           return response;
         });
         if (!cached) return fresh;

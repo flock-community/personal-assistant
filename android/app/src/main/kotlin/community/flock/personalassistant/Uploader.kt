@@ -77,7 +77,8 @@ class Uploader(private val address: String, private val stored: (sessionId: Stri
             while (length < read.size) length += body.read(read, length, read.size - length).takeIf { it > 0 } ?: break
             String(read, 0, length, Charsets.UTF_8)
         }
-        JSONObject(answer).optString("sessionId").takeIf { id -> id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' } }
+        // Not optString: on Android it reads a JSON null as "null".
+        (JSONObject(answer).opt("sessionId") as? String)?.takeIf { id -> id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' } }
     } catch (_: IOException) {
         null
     } catch (_: JSONException) {
@@ -92,7 +93,7 @@ class Uploader(private val address: String, private val stored: (sessionId: Stri
             val trimmed = address.trim().trimEnd('/')
             val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
             val scheme = uri.scheme?.lowercase()
-            if (uri.host.isNullOrEmpty() || !(scheme == "https" || (allowHttp && scheme == "http"))) return null
+            if (uri.host.isNullOrEmpty() || uri.rawUserInfo != null || !(scheme == "https" || (allowHttp && scheme == "http"))) return null
             return trimmed
         }
     }

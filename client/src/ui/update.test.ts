@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { shouldLoadUpdate, type Moment } from "./update";
 
-const idle: Moment = { ready: true, composerHasText: false, busy: false, hidden: false, interacted: false };
+const idle: Moment = { ready: true, composerHasText: false, edited: false, busy: false, hidden: false, interacted: false };
 
 describe("shouldLoadUpdate", () => {
   it("loads a new build in a page that was just opened and not yet used", () => {
@@ -21,5 +21,9 @@ describe("shouldLoadUpdate", () => {
     expect(shouldLoadUpdate({ ...idle, composerHasText: true })).toBe(false);
     expect(shouldLoadUpdate({ ...idle, composerHasText: true, hidden: true })).toBe(false);
     expect(shouldLoadUpdate({ ...idle, busy: true, hidden: true })).toBe(false);
+  });
+
+  it("never loads over text typed in another field, not even off screen", () => {
+    expect(shouldLoadUpdate({ ...idle, edited: true, interacted: true, hidden: true })).toBe(false);
   });
 });

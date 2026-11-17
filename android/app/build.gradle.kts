@@ -21,8 +21,8 @@ android {
         minSdk = 31
         targetSdk = 36
         // Google Play refuses a bundle whose versionCode it has seen: raise it for every upload.
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
         // The tests on a device: `make android-device-test` (BridgeRoundTripTest).
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

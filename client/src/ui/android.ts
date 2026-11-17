@@ -207,6 +207,7 @@ function messageApp(port: MessagePort): AndroidApp {
     call(call, ...args) {
       if (!app.can(call)) return;
       if (call === "setAddress") held.set({ addressRefused: undefined });
+      if (call === "takeShared") held.set({ shared: undefined });
       port.postMessage(JSON.stringify({ call, args }));
     },
     state: held.get,

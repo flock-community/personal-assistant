@@ -173,7 +173,11 @@ class MainActivity : Activity(), BridgeHost {
             overLock = savedInstanceState.getBoolean(OVER_LOCK)
             fromClient = savedInstanceState.getBoolean(FROM_CLIENT)
             if (overLock) showOverLock()
-            if (Settings.address(this) != null && web.restoreState(savedInstanceState) != null) loaded = Settings.address(this)
+            // The restored page loads now: the bridge must be offered first, or it has none (offerBridge).
+            Settings.address(this)?.let { saved ->
+                offerBridge(saved)
+                if (web.restoreState(savedInstanceState) != null) loaded = saved
+            }
         }
         // Folding or unfolding the phone makes the screen again with a saved state, and recents can start it again
         // with the intent it first had: neither is the user opening it.
@@ -198,8 +202,11 @@ class MainActivity : Activity(), BridgeHost {
             }
             intent.action == Intent.ACTION_SEND -> {
                 // Another app shared text or a link: the client puts it in its composer, and the user sends it.
-                val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getStringExtra(Intent.EXTRA_TEXT))
-                    .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
+                // A CharSequence: some apps share styled text, which getStringExtra reads as none.
+                val text = listOfNotNull(
+                    intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
+                    intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
+                ).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
                 if (text.isNotEmpty()) shared = text.take(SHARED_CHARS)
                 select(Tab.ASSISTANT)
                 notifyClient()

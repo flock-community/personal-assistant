@@ -95,6 +95,13 @@ class UploaderTest {
     }
 
     @Test
+    fun `an address whose host is not the one it reads as is no address`() {
+        // The page's setAddress shows this in the app's dialog (MainActivity.setAddress): it reads as the user's laptop,
+        // and the client, its bridge and every voice note would go to evil.example.
+        assertNull(Uploader.normalise("https://laptop.tail1234.ts.net@evil.example"))
+    }
+
+    @Test
     fun `the session the backend stored a voice note in is told`() {
         val told = mutableListOf<String>()
         answer = """{"sessionId":"7f3c1c1e-0000-4000-8000-000000000001"}"""
@@ -107,7 +114,9 @@ class UploaderTest {
     @Test
     fun `a voice note in which nothing was said, or an answer that is no receipt, tells no session`() {
         val told = mutableListOf<String>()
-        for (body in listOf("", "{}", "not json", """{"sessionId":""}""", """{"sessionId":"<script>"}""")) {
+        // The backend's answer for a silent note has "sessionId": null; Android's optString reads that as "null".
+        val silent = """{"messageId":"7f3c1c1e-0000-4000-8000-000000000002","sessionId":null}"""
+        for (body in listOf("", "{}", "not json", """{"sessionId":""}""", """{"sessionId":"<script>"}""", silent, """{"sessionId":42}""")) {
             answer = body
             assertEquals(body, Sent.ACKNOWLEDGED, Uploader(address) { told += it }.send(note()))
         }

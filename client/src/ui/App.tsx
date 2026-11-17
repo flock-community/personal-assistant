@@ -213,6 +213,8 @@ export function App() {
   // ADR 0010: the queue drains while the app is open, and queued entries
   // render as pending. Captures left by an earlier visit show and leave now.
   // The user opens a Session first (ADR 0011).
+  // Started once the Session of a cold open is on screen: what arrives before it would land in that Session.
+  const [started, setStarted] = useState(false);
   useEffect(() => {
     let cancelled = false;
     void bufferReady.then(async (buffer) => {
@@ -221,6 +223,7 @@ export function App() {
       setMessages(leftover.map((capture) => toLocalMessage({ ...capture, role: "user" }, "pending")));
       if (!(await resumeSession())) await openSession(false);
       if (cancelled) return;
+      setStarted(true);
       void refreshApprovals();
       void refreshDisclosures();
       void runDrain();
@@ -1149,33 +1152,40 @@ export function App() {
   const voiceNoteSession = storedVoiceNoteSession(androidState);
 
   // Text another app shared to the Android app: it goes into the composer of a new Session, for the user to send.
-  // Not while a capture is pending, which belongs to the Session on screen.
+  // Not while a capture is pending, which belongs to the Session on screen, nor before the cold open's Session is.
   const shared = androidState?.shared;
   const [offered, setOffered] = useState<{ key: number; text: string } | undefined>(undefined);
   const takenShared = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (shared === undefined) takenShared.current = undefined;
-    if (!android || shared === undefined || takenShared.current === shared || pendingCount > 0) return;
+    if (!android || !started || shared === undefined || takenShared.current === shared || pendingCount > 0) return;
     takenShared.current = shared;
     android.call("takeShared");
     const offer = () => setOffered({ key: Date.now(), text: shared });
     if (messages.length > 0) void startSession(false).then(offer);
     else offer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shared, pendingCount]);
+  }, [shared, pendingCount, started]);
 
   // A new build of the client is cached behind this one (update.ts): load it at a moment that costs the user nothing.
   const updateReady = useSyncExternalStore(subscribeClientUpdate, clientUpdateReady, () => false);
   const interacted = useRef(false);
+  // Typing outside the composer (Settings, a rename, a reason): the composer tells its own text, which a send clears.
+  const edited = useRef(false);
   useEffect(() => {
     const touched = () => {
       interacted.current = true;
     };
+    const typed = (event: Event) => {
+      if (!(event.target instanceof Element && event.target.closest("form.composer"))) edited.current = true;
+    };
     window.addEventListener("pointerdown", touched);
     window.addEventListener("keydown", touched);
+    window.addEventListener("input", typed);
     return () => {
       window.removeEventListener("pointerdown", touched);
       window.removeEventListener("keydown", touched);
+      window.removeEventListener("input", typed);
     };
   }, []);
   useEffect(() => {
@@ -1183,6 +1193,7 @@ export function App() {
       const moment = {
         ready: updateReady,
         composerHasText,
+        edited: edited.current,
         busy: replyActive || pendingCount > 0,
         hidden: document.visibilityState === "hidden",
         interacted: interacted.current,

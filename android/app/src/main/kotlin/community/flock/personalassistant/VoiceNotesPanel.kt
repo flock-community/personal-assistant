@@ -58,6 +58,8 @@ class VoiceNotesPanel(private val activity: Activity, private val onRecord: () -
             activity.voiceNoteQueue().deleteUntranscribed()
             changed()
         }
+        // The client only sends the name when it changes: the stored one, or the default, shows from the start.
+        showName()
     }
 
     /** Paints the view in [palette], as it is. The texts take their colours from the screen (Hud.text). */
