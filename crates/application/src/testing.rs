@@ -31,7 +31,7 @@ use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
     ConnectorError, DisclosureStore, ErasedData, FactStore, HarnessStore, ListedSession, MailAssistStore,
-    ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
+    ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
     PendingExtraction, PersonalDataStore, RelationRename, RelationStore, ReplyFailure, ReplyStats,
     ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
     TaskStore, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder,
@@ -69,6 +69,7 @@ struct State {
     briefs: Vec<RoundBrief>,
     pages: Vec<WrittenPage>,
     assistant_name: Option<String>,
+    modes: Option<pa_domain::modes::ModeCatalog>,
     vault: Option<VaultChoice>,
 }
 
@@ -336,6 +337,7 @@ impl PersonalDataStore for InMemoryStore {
                 harness: std::mem::take(&mut s.harness),
                 standing: std::mem::take(&mut s.standing),
                 assistant_name: s.assistant_name.take(),
+                modes: s.modes.take(),
                 vault: s.vault.take(),
                 ..State::default()
             };
@@ -1152,6 +1154,17 @@ impl AssistantNameStore for InMemoryStore {
 
     fn set_assistant_name(&self, name: &str) -> Result<(), StoreError> {
         self.with(|s| s.assistant_name = Some(name.into()));
+        Ok(())
+    }
+}
+
+impl ModeStore for InMemoryStore {
+    fn mode_catalog(&self) -> Result<Option<pa_domain::modes::ModeCatalog>, StoreError> {
+        Ok(self.with(|s| s.modes.clone()))
+    }
+
+    fn save_mode_catalog(&self, catalog: &pa_domain::modes::ModeCatalog) -> Result<(), StoreError> {
+        self.with(|s| s.modes = Some(catalog.clone()));
         Ok(())
     }
 }
@@ -2107,6 +2120,7 @@ impl Fakes {
             rounds: self.store.clone(),
             briefs: self.store.clone(),
             assistant_name: self.store.clone(),
+            modes: self.store.clone(),
             harness: self.store.clone(),
             pages: self.store.clone(),
             personal_data: self.store.clone(),

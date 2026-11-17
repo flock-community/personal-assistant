@@ -11,7 +11,7 @@ use std::time::Instant;
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::outbound::ModelGateway;
 use pa_application::settings::Settings;
-use pa_domain::model::{Fact, UserMessage};
+use pa_domain::model::{Fact, Mode, UserMessage};
 use serde::Deserialize;
 
 use crate::harness::{Backend, RecordingModel, Reply, Variant, batch, matches};
@@ -28,10 +28,12 @@ pub enum Category {
     Durability,
     Faithfulness,
     Braindump,
+    /// The Stance of the Answer, Plan, Decide and Reflect Modes (ADR 0043).
+    Modes,
 }
 
 impl Category {
-    pub const ALL: [Category; 7] = [
+    pub const ALL: [Category; 8] = [
         Category::Grounding,
         Category::Relevance,
         Category::Contradiction,
@@ -39,6 +41,7 @@ impl Category {
         Category::Durability,
         Category::Faithfulness,
         Category::Braindump,
+        Category::Modes,
     ];
 
     pub fn label(self) -> &'static str {
@@ -50,6 +53,7 @@ impl Category {
             Category::Durability => "Durability",
             Category::Faithfulness => "Faithfulness",
             Category::Braindump => "Braindump",
+            Category::Modes => "Modes",
         }
     }
 }
@@ -66,15 +70,24 @@ pub struct TurnCheck {
     pub recalled_not: Option<String>,
 }
 
-/// One batch of the user's Messages in the later Session, and the checks on the reply to it. `braindump`: sent with
-/// Braindump mode on.
+/// One batch of the user's Messages in the later Session, and the checks on the reply to it. `mode`: the code of the
+/// built-in Mode it is sent in (ADR 0042, ADR 0043); absent means Sparring.
 #[derive(Clone, Debug, Deserialize)]
 pub struct SparringTurn {
     pub say: Vec<String>,
     #[serde(default)]
     pub checks: Vec<TurnCheck>,
     #[serde(default)]
-    pub braindump: bool,
+    pub mode: Option<String>,
+}
+
+impl SparringTurn {
+    /// The Mode the turn is sent in. An unknown code is a mistake in the case file.
+    pub fn mode(&self) -> Mode {
+        self.mode.as_deref().map_or(Mode::Sparring, |code| {
+            Mode::from_code(code).unwrap_or_else(|| panic!("unknown mode {code} in a sparring case"))
+        })
+    }
 }
 
 /// A check on the store after the later Session, over the Facts of both Sessions. `current`: a current Fact matches.
@@ -182,7 +195,7 @@ async fn converse(
     let mut errors = 0;
     for (index, turn) in turns.iter().enumerate() {
         let at = opened + Duration::minutes(2 * index as i64);
-        let messages = batch(at, &turn.say, turn.braindump);
+        let messages = batch(at, &turn.say, turn.mode());
         let reply = backend.send(&id, messages.clone()).await?;
         if reply.error.is_some() {
             errors += 1;
@@ -206,7 +219,7 @@ pub async fn run_case(
     let earlier_turns: Vec<SparringTurn> = case
         .earlier
         .iter()
-        .map(|say| SparringTurn { say: say.clone(), checks: Vec::new(), braindump: false })
+        .map(|say| SparringTurn { say: say.clone(), checks: Vec::new(), mode: None })
         .collect();
     let (first, earlier_errors) = converse(&backend, earlier, &earlier_turns, |_, _, _| {}).await?;
     backend.close(&first).await?;

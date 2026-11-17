@@ -10,6 +10,7 @@ pub mod egress;
 pub mod extraction;
 pub mod mail;
 pub mod model;
+pub mod modes;
 pub mod notebook;
 pub mod recall;
 pub mod round;

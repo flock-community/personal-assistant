@@ -383,6 +383,18 @@ pub trait Assistant: Send + Sync {
     async fn rename(&self, name: &str) -> Result<Option<String>, StoreError>;
 }
 
+/// The Modes the user manages in the client (ADR 0043).
+#[async_trait]
+pub trait Modes: Send + Sync {
+    async fn catalog(&self) -> Result<pa_domain::modes::ModeCatalog, StoreError>;
+
+    /// Saves every Mode at once, or none: a refused catalog names the field and changes nothing.
+    async fn save(
+        &self,
+        catalog: pa_domain::modes::ModeCatalog,
+    ) -> Result<Result<pa_domain::modes::ModeCatalog, pa_domain::modes::InvalidMode>, StoreError>;
+}
+
 /// The model switcher (ADR 0024).
 #[async_trait]
 pub trait Models: Send + Sync {

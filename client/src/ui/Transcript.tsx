@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { Disclosure, RecalledFact } from "../capture/port";
+import type { Disclosure, ModeCatalog, RecalledFact } from "../capture/port";
 import { useAssistantName } from "./assistantName";
 import { DisclosureDot, DisclosureList } from "./DisclosureList";
 import { Markdown } from "./Markdown";
@@ -9,14 +9,34 @@ import { closeOpenMarkdown } from "./partial-markdown";
 import type { Draft } from "./streaming";
 import { backendStatusText, type BackendStatus } from "./Header";
 import type { LocalMessage } from "./messages";
+import { BUILT_IN_CATALOG, modeInfo } from "./modes";
 
 export function formatClock(date: Date | string): string {
   // Dutch and English readers both read 24-hour time unambiguously.
   return new Date(date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
-/** The user's own words: right-aligned and terse, an entry in the log rather than a card. */
-export function Utterance({ message }: { message: LocalMessage }) {
+/**
+ * The user's own words: right-aligned and terse, an entry in the log rather than a card. [showMode] names the Mode it
+ * was sent in, where it differs from the Message before (ADR 0042).
+ */
+export function Utterance({
+  message,
+  showMode = false,
+  catalog = BUILT_IN_CATALOG,
+}: {
+  message: LocalMessage;
+  showMode?: boolean;
+  catalog?: ModeCatalog;
+}) {
+  const mode = showMode && message.mode !== undefined ? modeInfo(catalog, message.mode) : undefined;
+  const modeLabel = mode && (
+    <span className="utterance-mode" data-message-mode={mode.id}>
+      {" · "}
+      <span aria-hidden="true">{mode.symbol} </span>
+      {mode.name}
+    </span>
+  );
   const pending = message.status === "pending";
   return (
     <div className="utterance flex flex-col items-end gap-1" data-pending={pending || undefined}>
@@ -27,9 +47,15 @@ export function Utterance({ message }: { message: LocalMessage }) {
         </p>
       </div>
       {pending ? (
-        <span className="hud-chip hud-chip-pending">Pending</span>
+        <span className="flex items-center gap-2">
+          <span className="hud-chip hud-chip-pending">Pending</span>
+          {mode && <span className="font-mono text-[0.6875rem] tracking-[0.1em] text-muted uppercase">{modeLabel}</span>}
+        </span>
       ) : (
-        <span className="font-mono text-[0.6875rem] tracking-[0.1em] text-muted uppercase">Stored · {formatClock(message.authoredAt)}</span>
+        <span className="font-mono text-[0.6875rem] tracking-[0.1em] text-muted uppercase">
+          Stored · {formatClock(message.authoredAt)}
+          {modeLabel}
+        </span>
       )}
     </div>
   );

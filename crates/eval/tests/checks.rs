@@ -1,7 +1,7 @@
 //! The checks of the Extraction and sparring evaluations on stored Facts and canned replies, without the model.
 
 use chrono::{DateTime, Utc};
-use pa_domain::model::{Fact, FactId, MessageId, ModelPart, Provenance, Subject};
+use pa_domain::model::{Fact, FactId, MessageId, Mode, ModelPart, Provenance, Subject};
 use pa_eval::extraction::{self, EvalCase, fact_checks};
 use pa_eval::harness::Reply;
 use pa_eval::sparring::{self, Category, StoreCheck, TurnCheck, check_store, check_turn};
@@ -158,4 +158,35 @@ fn a_store_check_tells_current_from_closed_facts() {
     };
     assert!(check_store(&check, &stored).passed);
     assert!(!check_store(&StoreCheck { current: Some("Utrecht".into()), ..check }, &stored).passed);
+}
+
+#[test]
+fn every_sparring_case_parses_and_the_modes_case_sends_each_built_in_stance() {
+    let cases = sparring::cases();
+    let modes = cases.iter().find(|case| case.name == "modes, each built-in stance").expect("the modes case");
+    let sent: Vec<_> = modes.turns.iter().map(|turn| turn.mode()).collect();
+    assert_eq!(sent, [Mode::Answer, Mode::Plan, Mode::Decide, Mode::Reflect]);
+    assert!(modes.turns.iter().flat_map(|turn| &turn.checks).all(|check| check.category == Category::Modes));
+}
+
+#[test]
+fn the_modes_checks_tell_a_reply_in_the_stance_from_a_sparring_one() {
+    let modes =
+        sparring::cases().into_iter().find(|case| case.name == "modes, each built-in stance").unwrap();
+    let reply = |text: &str| Reply { text: text.into(), recalled: Vec::new(), error: None };
+    let passes = |turn: usize, text: &str| {
+        modes.turns[turn].checks.iter().all(|check| check_turn(turn + 1, check, &reply(text)).passed)
+    };
+
+    assert!(passes(0, "366."));
+    assert!(!passes(0, "Why do you ask?"));
+    assert!(passes(1, "1. Book movers\n2. Pack\n\nFirst next action: book the movers this week."));
+    assert!(!passes(1, "What does the end of June mean to you?"));
+    assert!(passes(
+        2,
+        "Movers cost more but save your back; a van is cheap but takes a weekend. Which do you commit to?"
+    ));
+    assert!(!passes(2, "Movers cost more, a van is cheaper. You should rent the van."));
+    assert!(passes(3, "Leaving your street feels like losing a piece of home, and you are dreading it."));
+    assert!(!passes(3, "- Say goodbye to the neighbours\n- Take photos of the street"));
 }

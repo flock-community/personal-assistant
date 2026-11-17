@@ -13,7 +13,7 @@ use pa_domain::connector::{
 };
 use pa_domain::egress::{BlockedCall, BlockedKind};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, DisclosureId, Fact, FactId, Message, MessageId, Provenance, Session,
+    ApprovalId, AssistantMessage, DisclosureId, Fact, FactId, Message, MessageId, Mode, Provenance, Session,
     SessionId, Subject, UserMessage,
 };
 use pa_domain::vault::VaultChoice;
@@ -220,11 +220,11 @@ fn a_reply_is_stored_with_its_exchanges_in_order_and_erasing_a_disclosure_blanks
 }
 
 #[test]
-fn a_user_message_keeps_its_braindump_flag() {
+fn a_user_message_keeps_its_mode() {
     let db = db();
     let id = session(&db);
     let message = UserMessage {
-        braindump: true,
+        mode: Mode::Braindump.id(),
         ..UserMessage::new(MessageId::mint(), at("2026-09-25T06:00:00Z"), "groceries")
     };
     db.store.append(&id, &[Message::User(message.clone())]).unwrap();

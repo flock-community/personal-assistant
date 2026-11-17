@@ -102,6 +102,11 @@ async function sendGroups(buffer: CaptureBuffer, transport: DrainTransport, capt
   return { receipts, unreachable, rejected };
 }
 
+/** The Mode a capture is sent in; one buffered with the old braindump flag is Braindump (ADR 0042). */
+function captureMode(capture: Capture): Capture["mode"] {
+  return capture.mode ?? (capture.braindump ? "BRAINDUMP" : undefined);
+}
+
 function groupBySessionOrRef(captures: Capture[]): Batch[] {
   const byKey = new Map<string, Batch>();
   for (const capture of captures) {
@@ -111,7 +116,7 @@ function groupBySessionOrRef(captures: Capture[]): Batch[] {
       batch = { sessionId: capture.sessionId, clientGroupRef: capture.clientGroupRef, messages: [] };
       byKey.set(key, batch);
     }
-    batch.messages.push({ messageId: capture.messageId, authoredAt: capture.authoredAt, text: capture.text, braindump: capture.braindump });
+    batch.messages.push({ messageId: capture.messageId, authoredAt: capture.authoredAt, text: capture.text, mode: captureMode(capture) });
   }
   return [...byKey.values()];
 }

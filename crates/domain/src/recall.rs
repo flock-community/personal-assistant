@@ -57,14 +57,14 @@ mod tests {
     use chrono::{TimeZone, Utc};
 
     use super::*;
-    use crate::model::{AssistantMessage, MessageId};
+    use crate::model::{AssistantMessage, MessageId, Mode};
 
     fn user(text: &str) -> UserMessage {
         UserMessage {
             id: MessageId::mint(),
             authored_at: Utc.timestamp_opt(0, 0).unwrap(),
             text: text.into(),
-            braindump: false,
+            mode: Mode::Sparring.id(),
         }
     }
 

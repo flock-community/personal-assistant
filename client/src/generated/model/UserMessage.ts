@@ -9,5 +9,5 @@ export type UserMessage = {
   "messageId": MessageId,
   "authoredAt": Instant,
   "text": string,
-  "braindump": boolean | undefined
+  "mode": string | undefined
 }

@@ -15,7 +15,7 @@ use std::time::Instant;
 use chrono::{Duration, Utc};
 use pa_application::port::outbound::{FactStore, ModelGateway};
 use pa_application::settings::Settings;
-use pa_domain::model::{Fact, FactId, MessageId, ModelPart, Provenance, Subject};
+use pa_domain::model::{Fact, FactId, MessageId, Mode, ModelPart, Provenance, Subject};
 use serde::Deserialize;
 
 use crate::harness::{Backend, RecordingModel, batch, matches};
@@ -208,7 +208,7 @@ async fn ask(
     }
     let id = backend.open_session(now)?;
     let start = Instant::now();
-    let reply = backend.send(&id, batch(now, texts, false)).await?;
+    let reply = backend.send(&id, batch(now, texts, Mode::Sparring)).await?;
     Ok(CaseRun {
         reply: reply.text,
         millis: start.elapsed().as_millis(),

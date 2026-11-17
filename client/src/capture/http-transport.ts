@@ -14,6 +14,7 @@ import type {
   HarnessSettings as WireHarnessSettings,
   HarnessView as WireHarnessView,
   Message as WireMessage,
+  ModeCatalog as WireModeCatalog,
   ModelList as WireModelList,
   Session as WireSession,
   SessionSummary as WireSessionSummary,
@@ -41,6 +42,7 @@ import {
   type MailListing,
   type MailMessage,
   type MessageId,
+  type ModeCatalog,
   type ModelHealth,
   type ModelList,
   type Project,
@@ -87,6 +89,7 @@ function toMessage(message: WireMessage): Message {
         authoredAt: message.authoredAt,
         text: message.text,
         role: "user",
+        mode: message.mode ?? undefined,
       };
 }
 
@@ -163,13 +166,18 @@ function toHarnessView(view: WireHarnessView): HarnessView {
   };
 }
 
+// The backend sends an absent builtIn as null.
+function toModeCatalog(catalog: WireModeCatalog): ModeCatalog {
+  return { ...catalog, modes: catalog.modes.map((mode) => ({ ...mode, builtIn: mode.builtIn ?? undefined })) };
+}
+
 function toUserMessage(message: Batch["messages"][number]): UserMessage {
   return {
     role: "USER",
     messageId: message.messageId,
     authoredAt: message.authoredAt,
     text: message.text,
-    braindump: message.braindump,
+    mode: message.mode,
   };
 }
 
@@ -461,6 +469,20 @@ export function httpTransport(): Transport {
     async getMail(id: string): Promise<MailMessage | undefined> {
       const response = await answered(() => api.GetMail({ id: encodeURIComponent(id) }));
       return response.status === 200 ? response.body : undefined;
+    },
+
+    async getModes(): Promise<ModeCatalog> {
+      return toModeCatalog((await answered(() => api.GetModes())).body);
+    },
+
+    async saveModes(catalog: ModeCatalog): Promise<ModeCatalog> {
+      const body = {
+        ...catalog,
+        modes: catalog.modes.map(({ builtIn: _builtIn, ...mode }) => ({ ...mode, builtIn: undefined })),
+      };
+      const response = await answered(() => api.SaveModes({ body }));
+      if (response.status === 200) return toModeCatalog(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getHarness(): Promise<HarnessView> {

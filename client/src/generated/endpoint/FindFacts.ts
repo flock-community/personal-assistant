@@ -63,13 +63,13 @@ export namespace FindFacts {
       return {
         method: "POST",
         path: {
-
+      
         },
         queries: {
-
+  
         },
         headers: {
-
+  
         },
         body: serialization.deserialize(it.body)
       }
@@ -79,7 +79,9 @@ export namespace FindFacts {
         case 200:
           return {
             status: 200,
-            headers: {} as Record<string, string>,
+            headers: {
+      
+            } as Record<string, string>,
             body: serialization.serialize(it.body),
           };
       }

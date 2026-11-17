@@ -6,9 +6,10 @@ use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::{check_in_message, opening_message};
 use pa_domain::model::{
     AssistantMessage, ClientGroupRef, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId,
+    UserMessage,
 };
 
-use super::{AssistantService, ConsolidationService, NotebookService, Ports, ReplyService};
+use super::{AssistantService, ConsolidationService, ModeService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
     Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionView, Sessions,
 };
@@ -20,6 +21,7 @@ pub struct SessionService {
     consolidation: ConsolidationService,
     notebook: Arc<NotebookService>,
     assistant: Arc<AssistantService>,
+    modes: Arc<ModeService>,
 }
 
 impl SessionService {
@@ -29,8 +31,9 @@ impl SessionService {
         consolidation: ConsolidationService,
         notebook: Arc<NotebookService>,
         assistant: Arc<AssistantService>,
+        modes: Arc<ModeService>,
     ) -> Self {
-        Self { ports, replies, consolidation, notebook, assistant }
+        Self { ports, replies, consolidation, notebook, assistant, modes }
     }
 
     /// The Session minted for this client group ref, if one was.
@@ -136,7 +139,14 @@ impl Sessions for SessionService {
         if sessions.find(&session_id)?.is_some_and(|s| s.is_closed()) {
             return Ok(SendOutcome::ClosedSession(session_id));
         }
-        let messages: Vec<Message> = command.messages.iter().cloned().map(Message::User).collect();
+        // A Message in a Mode the catalog does not know, or in none, is stored in the default (ADR 0043).
+        let catalog = self.modes.current()?;
+        let messages: Vec<Message> = command
+            .messages
+            .iter()
+            .cloned()
+            .map(|message| Message::User(UserMessage { mode: catalog.received(&message.mode), ..message }))
+            .collect();
         let new: Vec<_> = sessions
             .append(&session_id, &messages)?
             .into_iter()

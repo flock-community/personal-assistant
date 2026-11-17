@@ -5,8 +5,7 @@ mod support;
 use pa_application::port::inbound::Models;
 use pa_application::port::outbound::{ModelSwitch, ServedModels};
 use pa_application::testing::{FakeCalendar, Fakes};
-use pa_domain::context::BRAINDUMP_LINE;
-use pa_domain::model::UserMessage;
+use pa_domain::model::{Mode, UserMessage};
 use support::{App, settings};
 
 const QUESTION: &str = "What do I have today?";
@@ -47,17 +46,18 @@ async fn without_a_calendar_there_is_no_block_and_part_5_keeps_its_cap() {
 }
 
 #[tokio::test]
-async fn a_message_sent_with_braindump_on_reaches_the_model_with_the_braindump_line_and_is_stored_with_the_flag()
+async fn a_message_sent_in_braindump_reaches_the_model_under_the_braindump_stance_and_is_stored_with_its_mode()
  {
     let app = App::new();
-    let message = UserMessage { braindump: true, ..app.message("groceries, call mum") };
+    let message = UserMessage { mode: Mode::Braindump.id(), ..app.message("groceries, call mum") };
 
     let id = app.send_messages(None, vec![message]).await;
 
-    assert!(app.last_input().ends_with(&format!("{BRAINDUMP_LINE}\n\ngroceries, call mum")));
-    assert!(app.last_system().contains("**Braindump.**"));
+    assert!(app.last_input().ends_with("\n\ngroceries, call mum"));
+    assert!(!app.last_input().contains("Mode:"));
+    assert!(app.last_system().contains(&format!("**Stance.** {}", Mode::Braindump.default_prompt())));
     let stored = app.session(&id).await.session.user_messages().next().unwrap().clone();
-    assert!(stored.braindump);
+    assert_eq!(stored.mode, Mode::Braindump.id());
     assert_eq!(stored.text, "groceries, call mum");
 }
 

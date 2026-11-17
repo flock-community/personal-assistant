@@ -312,19 +312,86 @@ fn a_trusted_origin_that_is_not_an_origin_or_pattern_stops_the_start() {
 }
 
 #[tokio::test]
-async fn a_message_sent_with_braindump_on_reaches_the_model_with_the_braindump_line_and_reads_back_with_the_flag()
- {
+async fn a_message_sent_in_braindump_reads_back_with_its_mode_and_the_framing_holds_the_braindump_stance() {
     let api = api();
-    let body = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "groceries, call mum", "braindump": true }] });
+    let body = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "groceries, call mum", "mode": "BRAINDUMP" }] });
     let (_, receipt) = api.call("POST", "/messages", Some(body)).await;
     let id = receipt["sessionId"].as_str().unwrap().to_string();
     api.services.replies.idle(&SessionId(id.clone())).await;
 
     let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
 
-    assert_eq!(session["messages"][0]["braindump"], true);
-    let current = api.fakes.model.last_context().messages.last().unwrap().text().to_string();
-    assert!(current.ends_with("Braindump mode: on\n\ngroceries, call mum"));
+    assert_eq!(session["messages"][0]["mode"], "BRAINDUMP");
+    let context = api.fakes.model.last_context();
+    assert!(context.messages.last().unwrap().text().ends_with("\n\ngroceries, call mum"));
+    assert!(context.system.contains("**Stance.** You record:"));
+}
+
+#[tokio::test]
+async fn a_message_without_a_mode_or_in_an_unknown_one_is_stored_in_the_default_never_refused() {
+    let api = api();
+    for mode in [None, Some("SHOUTING")] {
+        let mut message = json!({ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hello" });
+        if let Some(mode) = mode {
+            message["mode"] = json!(mode);
+        }
+        let (status, receipt) = api.call("POST", "/messages", Some(json!({ "messages": [message] }))).await;
+        assert_eq!(status, 200);
+        let id = receipt["sessionId"].as_str().unwrap().to_string();
+        let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+        assert_eq!(session["messages"][0]["mode"], "SPARRING");
+    }
+}
+
+mod modes {
+    use super::*;
+
+    #[tokio::test]
+    async fn get_modes_lists_the_built_in_modes_with_their_defaults_and_put_saves_a_new_one() {
+        let api = api();
+        let (status, catalog) = api.call("GET", "/modes", None).await;
+        assert_eq!(status, 200);
+        assert_eq!(catalog["modes"].as_array().unwrap().len(), 6);
+        assert_eq!(catalog["sessionDefault"], "SPARRING");
+        assert_eq!(catalog["voiceNoteDefault"], "BRAINDUMP");
+        assert_eq!(catalog["modes"][3]["id"], "PLAN");
+        assert_eq!(catalog["modes"][3]["builtIn"]["command"], "plan");
+
+        let mut change = catalog.clone();
+        change["modes"].as_array_mut().unwrap().push(json!({
+            "id": "c0ffee", "name": "Coach", "symbol": "!", "description": "Cheers you on",
+            "command": "coach", "prompt": "You coach.", "retired": false
+        }));
+        change["sessionDefault"] = json!("c0ffee");
+        let (status, saved) = api.call("PUT", "/modes", Some(change)).await;
+        assert_eq!(status, 200);
+        assert_eq!(saved["modes"][6]["name"], "Coach");
+        assert_eq!(saved["modes"][6]["builtIn"], Value::Null);
+        assert_eq!(saved["sessionDefault"], "c0ffee");
+
+        let plain = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hi" }] });
+        let (_, receipt) = api.call("POST", "/messages", Some(plain)).await;
+        let id = receipt["sessionId"].as_str().unwrap().to_string();
+        api.services.replies.idle(&SessionId(id.clone())).await;
+        let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+        assert_eq!(session["messages"][0]["mode"], "c0ffee");
+        assert!(api.fakes.model.last_context().system.contains("**Stance.** You coach.\n"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_catalog_is_400_naming_the_field_and_changes_nothing() {
+        let api = api();
+        let (_, catalog) = api.call("GET", "/modes", None).await;
+        let mut change = catalog.clone();
+        change["modes"][2]["command"] = json!("erase");
+
+        let (status, problem) = api.call("PUT", "/modes", Some(change)).await;
+
+        assert_eq!(status, 400);
+        assert_eq!(problem["code"], "invalid-fields");
+        assert_eq!(problem["description"], "modes[2].command");
+        assert_eq!(api.call("GET", "/modes", None).await.1, catalog);
+    }
 }
 
 mod erase {
@@ -1059,10 +1126,24 @@ async fn a_voice_note_becomes_a_braindump_message_in_a_session_of_its_own_and_is
     let messages = session["messages"].as_array().unwrap();
     assert_eq!(messages[0]["messageId"], id);
     assert_eq!(messages[0]["text"], "Buy milk. Call Anouk.");
-    assert_eq!(messages[0]["braindump"], true);
+    assert_eq!(messages[0]["mode"], "BRAINDUMP");
     assert_eq!(messages[0]["authoredAt"], "2026-09-24T07:30:00Z");
     assert_eq!(messages[1]["role"], "ASSISTANT");
     assert_eq!(api.fakes.transcriber.as_ref().unwrap().heard(), [3 * 1024 * 1024]);
+}
+
+#[tokio::test]
+async fn a_voice_note_starts_in_the_mode_the_user_chose_for_voice_notes() {
+    let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing("Pack the van.")));
+    let (_, mut catalog) = api.call("GET", "/modes", None).await;
+    catalog["voiceNoteDefault"] = json!("PLAN");
+    assert_eq!(api.call("PUT", "/modes", Some(catalog)).await.0, 200);
+
+    let (_, receipt) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
+
+    let session_id = receipt["sessionId"].as_str().unwrap().to_string();
+    let (_, session) = api.call("GET", &format!("/sessions/{session_id}"), None).await;
+    assert_eq!(session["messages"][0]["mode"], "PLAN");
 }
 
 #[tokio::test]
@@ -1159,7 +1240,7 @@ async fn a_transcript_the_phone_made_becomes_a_braindump_message_without_the_tra
     let messages = session["messages"].as_array().unwrap();
     assert_eq!(messages[0]["messageId"], id);
     assert_eq!(messages[0]["text"], "Koop melk. Call Anouk.");
-    assert_eq!(messages[0]["braindump"], true);
+    assert_eq!(messages[0]["mode"], "BRAINDUMP");
     assert_eq!(messages.iter().filter(|message| message["role"] == "USER").count(), 1);
 }
 

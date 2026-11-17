@@ -2,14 +2,24 @@
 import type {Wirespec} from "./Wirespec";
 
 import {PostMessages} from "./endpoint/PostMessages"
+import {PostVoiceNote} from "./endpoint/PostVoiceNote"
 import {OpenSession} from "./endpoint/OpenSession"
 import {ListSessions} from "./endpoint/ListSessions"
 import {GetSession} from "./endpoint/GetSession"
 import {CloseSession} from "./endpoint/CloseSession"
+import {RetryReply} from "./endpoint/RetryReply"
 import {GetNotebook} from "./endpoint/GetNotebook"
 import {GetAudit} from "./endpoint/GetAudit"
+import {GetAssistant} from "./endpoint/GetAssistant"
+import {RenameAssistant} from "./endpoint/RenameAssistant"
+import {GetModes} from "./endpoint/GetModes"
+import {SaveModes} from "./endpoint/SaveModes"
+import {GetModelHealth} from "./endpoint/GetModelHealth"
 import {ListModels} from "./endpoint/ListModels"
 import {SwitchModel} from "./endpoint/SwitchModel"
+import {GetHarness} from "./endpoint/GetHarness"
+import {SaveHarness} from "./endpoint/SaveHarness"
+import {ResetHarness} from "./endpoint/ResetHarness"
 import {GetCalendar} from "./endpoint/GetCalendar"
 import {ListMailLabels} from "./endpoint/ListMailLabels"
 import {ListMail} from "./endpoint/ListMail"
@@ -25,32 +35,27 @@ import {ListStandingApprovals} from "./endpoint/ListStandingApprovals"
 import {RevokeStandingApproval} from "./endpoint/RevokeStandingApproval"
 import {ListDisclosures} from "./endpoint/ListDisclosures"
 import {EraseDisclosure} from "./endpoint/EraseDisclosure"
-import {GetModelHealth} from "./endpoint/GetModelHealth"
-import {RetryReply} from "./endpoint/RetryReply"
 import {FindFacts} from "./endpoint/FindFacts"
 import {EraseFacts} from "./endpoint/EraseFacts"
 import {EraseEverything} from "./endpoint/EraseEverything"
+import {ListBlockedCalls} from "./endpoint/ListBlockedCalls"
+import {EraseBlockedCalls} from "./endpoint/EraseBlockedCalls"
 import {ListRelations} from "./endpoint/ListRelations"
 import {RelationFacts} from "./endpoint/RelationFacts"
 import {EraseRelation} from "./endpoint/EraseRelation"
 import {RenameRelation} from "./endpoint/RenameRelation"
 import {ListProjects} from "./endpoint/ListProjects"
 import {CreateProject} from "./endpoint/CreateProject"
+import {EditProject} from "./endpoint/EditProject"
+import {DeleteProject} from "./endpoint/DeleteProject"
 import {MoveProject} from "./endpoint/MoveProject"
 import {ListTasks} from "./endpoint/ListTasks"
 import {CreateTask} from "./endpoint/CreateTask"
-import {MoveTask} from "./endpoint/MoveTask"
-import {AssignTask} from "./endpoint/AssignTask"
-import {EditProject} from "./endpoint/EditProject"
-import {DeleteProject} from "./endpoint/DeleteProject"
 import {EditTask} from "./endpoint/EditTask"
 import {DeleteTask} from "./endpoint/DeleteTask"
 import {SetTaskDone} from "./endpoint/SetTaskDone"
-import {GetHarness} from "./endpoint/GetHarness"
-import {SaveHarness} from "./endpoint/SaveHarness"
-import {ResetHarness} from "./endpoint/ResetHarness"
-import {GetAssistant} from "./endpoint/GetAssistant"
-import {RenameAssistant} from "./endpoint/RenameAssistant"
+import {MoveTask} from "./endpoint/MoveTask"
+import {AssignTask} from "./endpoint/AssignTask"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -65,33 +70,60 @@ import {type AuditPage} from "./model/AuditPage"
 import {type SendMessages} from "./model/SendMessages"
 import {type SendMessagesReceipt} from "./model/SendMessagesReceipt"
 import {type Problem} from "./model/Problem"
+import {type VoiceNoteReceipt} from "./model/VoiceNoteReceipt"
 import {type OpenSessionRequest} from "./model/OpenSessionRequest"
 import {type Session} from "./model/Session"
 import {type SessionSummary} from "./model/SessionSummary"
+import {type RetryRequest} from "./model/RetryRequest"
 import {type Notebook} from "./model/Notebook"
 import {type AuditExport} from "./model/AuditExport"
-import {type ModelList} from "./model/ModelList"
-import {type ModelChoice} from "./model/ModelChoice"
-import {type CalendarEvent} from "./model/CalendarEvent"
-import {type Calendar} from "./model/Calendar"
-import {type ApprovalId} from "./model/ApprovalId"
-import {type ToolKind} from "./model/ToolKind"
-import {type ApprovalChoice} from "./model/ApprovalChoice"
+import {type AssistantName} from "./model/AssistantName"
+import {type BuiltInMode} from "./model/BuiltInMode"
+import {type ModeDefinition} from "./model/ModeDefinition"
+import {type ModeCatalog} from "./model/ModeCatalog"
 import {type MemoryShortfall} from "./model/MemoryShortfall"
 import {type ModelHealth} from "./model/ModelHealth"
-import {type FailureReason} from "./model/FailureReason"
-import {type RetryRequest} from "./model/RetryRequest"
+import {type ModelList} from "./model/ModelList"
+import {type ModelChoice} from "./model/ModelChoice"
+import {type RecallTuning} from "./model/RecallTuning"
+import {type ContextPartSwitches} from "./model/ContextPartSwitches"
+import {type MailAssistLimit} from "./model/MailAssistLimit"
+import {type RoundSources} from "./model/RoundSources"
+import {type ConnectorSwitch} from "./model/ConnectorSwitch"
+import {type InferenceSettings} from "./model/InferenceSettings"
+import {type PlaceSettings} from "./model/PlaceSettings"
+import {type OnboardingSettings} from "./model/OnboardingSettings"
+import {type ContextSettings} from "./model/ContextSettings"
+import {type CalendarSettings} from "./model/CalendarSettings"
+import {type MailAssistSettings} from "./model/MailAssistSettings"
+import {type RoundSettings} from "./model/RoundSettings"
+import {type ConnectorSettings} from "./model/ConnectorSettings"
+import {type HarnessSettings} from "./model/HarnessSettings"
+import {type FixedSetting} from "./model/FixedSetting"
+import {type SecretStatus} from "./model/SecretStatus"
+import {type HarnessView} from "./model/HarnessView"
+import {type CalendarEvent} from "./model/CalendarEvent"
+import {type Calendar} from "./model/Calendar"
 import {type MailLabel} from "./model/MailLabel"
-import {type MailLabels} from "./model/MailLabels"
 import {type MailSummary} from "./model/MailSummary"
+import {type MailLabels} from "./model/MailLabels"
 import {type MailList} from "./model/MailList"
 import {type MailMessage} from "./model/MailMessage"
 import {type VaultSource} from "./model/VaultSource"
 import {type VaultSetting} from "./model/VaultSetting"
 import {type VaultChoice} from "./model/VaultChoice"
+import {type RoundOutcome} from "./model/RoundOutcome"
+import {type Round} from "./model/Round"
+import {type RoundBrief} from "./model/RoundBrief"
+import {type RoundStatus} from "./model/RoundStatus"
+import {type RoundRunResult} from "./model/RoundRunResult"
+import {type ApprovalId} from "./model/ApprovalId"
+import {type ToolKind} from "./model/ToolKind"
+import {type ApprovalChoice} from "./model/ApprovalChoice"
 import {type ReplyEventKind} from "./model/ReplyEventKind"
 import {type ReplyStats} from "./model/ReplyStats"
 import {type ApprovalRequest} from "./model/ApprovalRequest"
+import {type FailureReason} from "./model/FailureReason"
 import {type ReplyEvent} from "./model/ReplyEvent"
 import {type ApprovalStatus} from "./model/ApprovalStatus"
 import {type ApprovalAnswer} from "./model/ApprovalAnswer"
@@ -99,37 +131,26 @@ import {type ApprovalDecision} from "./model/ApprovalDecision"
 import {type StandingApproval} from "./model/StandingApproval"
 import {type Disclosure} from "./model/Disclosure"
 import {type Provenance} from "./model/Provenance"
-import {type ErasableFact} from "./model/ErasableFact"
 import {type FindFactsRequest} from "./model/FindFactsRequest"
+import {type ErasableFact} from "./model/ErasableFact"
 import {type EraseFactsRequest} from "./model/EraseFactsRequest"
 import {type ErasedFacts} from "./model/ErasedFacts"
 import {type EraseEverythingRequest} from "./model/EraseEverythingRequest"
 import {type ErasedEverything} from "./model/ErasedEverything"
+import {type BlockedKind} from "./model/BlockedKind"
+import {type BlockedCall} from "./model/BlockedCall"
+import {type ErasedCount} from "./model/ErasedCount"
 import {type RelationLink} from "./model/RelationLink"
 import {type RelationSummary} from "./model/RelationSummary"
 import {type RelationName} from "./model/RelationName"
 import {type RenamedRelation} from "./model/RenamedRelation"
-import {type InferenceSettings} from "./model/InferenceSettings"
-import {type PlaceSettings} from "./model/PlaceSettings"
-import {type OnboardingSettings} from "./model/OnboardingSettings"
-import {type RecallTuning} from "./model/RecallTuning"
-import {type ContextPartSwitches} from "./model/ContextPartSwitches"
-import {type ContextSettings} from "./model/ContextSettings"
-import {type CalendarSettings} from "./model/CalendarSettings"
-import {type ConnectorSwitch} from "./model/ConnectorSwitch"
-import {type ConnectorSettings} from "./model/ConnectorSettings"
-import {type HarnessSettings} from "./model/HarnessSettings"
-import {type FixedSetting} from "./model/FixedSetting"
-import {type SecretStatus} from "./model/SecretStatus"
-import {type HarnessView} from "./model/HarnessView"
-import {type AssistantName} from "./model/AssistantName"
 import {type Project} from "./model/Project"
 import {type ProjectDraft} from "./model/ProjectDraft"
 import {type Position} from "./model/Position"
 import {type Task} from "./model/Task"
+import {type TaskDraft} from "./model/TaskDraft"
 import {type TaskChange} from "./model/TaskChange"
 import {type TaskDone} from "./model/TaskDone"
-import {type TaskDraft} from "./model/TaskDraft"
 import {type TaskProject} from "./model/TaskProject"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
@@ -140,6 +161,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = PostMessages.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return PostMessages.client(serialization).from(rawResponse)
+  },
+  PostVoiceNote: async (params: {"Voice-Note-Id": MessageId, "Voice-Note-Authored-At": Instant, "body": ArrayBuffer}) => {
+    const req = PostVoiceNote.request(params)
+    const rawRequest = PostVoiceNote.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return PostVoiceNote.client(serialization).from(rawResponse)
   },
   OpenSession: async (params: {"body": OpenSessionRequest}) => {
     const req = OpenSession.request(params)
@@ -165,6 +192,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return CloseSession.client(serialization).from(rawResponse)
   },
+  RetryReply: async (params: {"id": SessionId, "body": RetryRequest}) => {
+    const req = RetryReply.request(params)
+    const rawRequest = RetryReply.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RetryReply.client(serialization).from(rawResponse)
+  },
   GetNotebook: async () => {
     const req = GetNotebook.request()
     const rawRequest = GetNotebook.client(serialization).to(req)
@@ -176,6 +209,36 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = GetAudit.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetAudit.client(serialization).from(rawResponse)
+  },
+  GetAssistant: async () => {
+    const req = GetAssistant.request()
+    const rawRequest = GetAssistant.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetAssistant.client(serialization).from(rawResponse)
+  },
+  RenameAssistant: async (params: {"body": AssistantName}) => {
+    const req = RenameAssistant.request(params)
+    const rawRequest = RenameAssistant.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RenameAssistant.client(serialization).from(rawResponse)
+  },
+  GetModes: async () => {
+    const req = GetModes.request()
+    const rawRequest = GetModes.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetModes.client(serialization).from(rawResponse)
+  },
+  SaveModes: async (params: {"body": ModeCatalog}) => {
+    const req = SaveModes.request(params)
+    const rawRequest = SaveModes.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SaveModes.client(serialization).from(rawResponse)
+  },
+  GetModelHealth: async () => {
+    const req = GetModelHealth.request()
+    const rawRequest = GetModelHealth.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetModelHealth.client(serialization).from(rawResponse)
   },
   ListModels: async () => {
     const req = ListModels.request()
@@ -189,6 +252,24 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return SwitchModel.client(serialization).from(rawResponse)
   },
+  GetHarness: async () => {
+    const req = GetHarness.request()
+    const rawRequest = GetHarness.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetHarness.client(serialization).from(rawResponse)
+  },
+  SaveHarness: async (params: {"body": HarnessSettings}) => {
+    const req = SaveHarness.request(params)
+    const rawRequest = SaveHarness.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SaveHarness.client(serialization).from(rawResponse)
+  },
+  ResetHarness: async () => {
+    const req = ResetHarness.request()
+    const rawRequest = ResetHarness.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ResetHarness.client(serialization).from(rawResponse)
+  },
   GetCalendar: async (params: {"from": string | undefined, "to": string | undefined}) => {
     const req = GetCalendar.request(params)
     const rawRequest = GetCalendar.client(serialization).to(req)
@@ -201,7 +282,7 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return ListMailLabels.client(serialization).from(rawResponse)
   },
-  ListMail: async (params: {"q"?: string, "after"?: string}) => {
+  ListMail: async (params: {"q": string | undefined, "after": string | undefined}) => {
     const req = ListMail.request(params)
     const rawRequest = ListMail.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
@@ -230,6 +311,18 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = ForgetVault.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return ForgetVault.client(serialization).from(rawResponse)
+  },
+  GetRounds: async () => {
+    const req = GetRounds.request()
+    const rawRequest = GetRounds.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetRounds.client(serialization).from(rawResponse)
+  },
+  RunRound: async () => {
+    const req = RunRound.request()
+    const rawRequest = RunRound.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RunRound.client(serialization).from(rawResponse)
   },
   AnswerApproval: async (params: {"id": ApprovalId, "body": ApprovalAnswer}) => {
     const req = AnswerApproval.request(params)
@@ -267,18 +360,6 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return EraseDisclosure.client(serialization).from(rawResponse)
   },
-  GetModelHealth: async () => {
-    const req = GetModelHealth.request()
-    const rawRequest = GetModelHealth.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return GetModelHealth.client(serialization).from(rawResponse)
-  },
-  RetryReply: async (params: {"id": SessionId, "body": RetryRequest}) => {
-    const req = RetryReply.request(params)
-    const rawRequest = RetryReply.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return RetryReply.client(serialization).from(rawResponse)
-  },
   FindFacts: async (params: {"body": FindFactsRequest}) => {
     const req = FindFacts.request(params)
     const rawRequest = FindFacts.client(serialization).to(req)
@@ -296,6 +377,18 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = EraseEverything.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return EraseEverything.client(serialization).from(rawResponse)
+  },
+  ListBlockedCalls: async () => {
+    const req = ListBlockedCalls.request()
+    const rawRequest = ListBlockedCalls.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListBlockedCalls.client(serialization).from(rawResponse)
+  },
+  EraseBlockedCalls: async () => {
+    const req = EraseBlockedCalls.request()
+    const rawRequest = EraseBlockedCalls.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return EraseBlockedCalls.client(serialization).from(rawResponse)
   },
   ListRelations: async () => {
     const req = ListRelations.request()
@@ -333,6 +426,18 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return CreateProject.client(serialization).from(rawResponse)
   },
+  EditProject: async (params: {"id": string, "body": ProjectDraft}) => {
+    const req = EditProject.request(params)
+    const rawRequest = EditProject.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return EditProject.client(serialization).from(rawResponse)
+  },
+  DeleteProject: async (params: {"id": string}) => {
+    const req = DeleteProject.request(params)
+    const rawRequest = DeleteProject.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DeleteProject.client(serialization).from(rawResponse)
+  },
   MoveProject: async (params: {"id": string, "body": Position}) => {
     const req = MoveProject.request(params)
     const rawRequest = MoveProject.client(serialization).to(req)
@@ -350,30 +455,6 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = CreateTask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return CreateTask.client(serialization).from(rawResponse)
-  },
-  MoveTask: async (params: {"id": string, "body": Position}) => {
-    const req = MoveTask.request(params)
-    const rawRequest = MoveTask.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return MoveTask.client(serialization).from(rawResponse)
-  },
-  AssignTask: async (params: {"id": string, "body": TaskProject}) => {
-    const req = AssignTask.request(params)
-    const rawRequest = AssignTask.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return AssignTask.client(serialization).from(rawResponse)
-  },
-  EditProject: async (params: {"id": string, "body": ProjectDraft}) => {
-    const req = EditProject.request(params)
-    const rawRequest = EditProject.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return EditProject.client(serialization).from(rawResponse)
-  },
-  DeleteProject: async (params: {"id": string}) => {
-    const req = DeleteProject.request(params)
-    const rawRequest = DeleteProject.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return DeleteProject.client(serialization).from(rawResponse)
   },
   EditTask: async (params: {"id": string, "body": TaskChange}) => {
     const req = EditTask.request(params)
@@ -393,46 +474,16 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return SetTaskDone.client(serialization).from(rawResponse)
   },
-  GetHarness: async () => {
-    const req = GetHarness.request()
-    const rawRequest = GetHarness.client(serialization).to(req)
+  MoveTask: async (params: {"id": string, "body": Position}) => {
+    const req = MoveTask.request(params)
+    const rawRequest = MoveTask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
-    return GetHarness.client(serialization).from(rawResponse)
+    return MoveTask.client(serialization).from(rawResponse)
   },
-  SaveHarness: async (params: {"body": HarnessSettings}) => {
-    const req = SaveHarness.request(params)
-    const rawRequest = SaveHarness.client(serialization).to(req)
+  AssignTask: async (params: {"id": string, "body": TaskProject}) => {
+    const req = AssignTask.request(params)
+    const rawRequest = AssignTask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
-    return SaveHarness.client(serialization).from(rawResponse)
-  },
-  ResetHarness: async () => {
-    const req = ResetHarness.request()
-    const rawRequest = ResetHarness.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return ResetHarness.client(serialization).from(rawResponse)
-  },
-  GetAssistant: async () => {
-    const req = GetAssistant.request()
-    const rawRequest = GetAssistant.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return GetAssistant.client(serialization).from(rawResponse)
-  },
-  RenameAssistant: async (params: {"body": AssistantName}) => {
-    const req = RenameAssistant.request(params)
-    const rawRequest = RenameAssistant.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return RenameAssistant.client(serialization).from(rawResponse)
-  },
-  GetRounds: async () => {
-    const req = GetRounds.request()
-    const rawRequest = GetRounds.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return GetRounds.client(serialization).from(rawResponse)
-  },
-  RunRound: async () => {
-    const req = RunRound.request()
-    const rawRequest = RunRound.client(serialization).to(req)
-    const rawResponse = await handler(rawRequest)
-    return RunRound.client(serialization).from(rawResponse)
+    return AssignTask.client(serialization).from(rawResponse)
   },
 })

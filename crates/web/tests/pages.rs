@@ -7,7 +7,7 @@ use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
 use pa_domain::extraction::{ExtractedStatement, ExtractionReply};
-use pa_domain::model::SessionId;
+use pa_domain::model::{Mode, SessionId};
 use topcoat::router::request::Request;
 use topcoat::router::{Body, Router};
 
@@ -249,19 +249,22 @@ mod connectors_and_settings {
     }
 
     #[tokio::test]
-    async fn the_composer_sends_a_message_with_braindump_on() {
+    async fn the_composer_sends_a_message_in_the_chosen_mode_and_then_offers_that_mode_first() {
         let web = web();
         let url = web.open(false).await;
 
         let page = web.get(&url).await.body;
-        assert!(page.contains(r#"name="braindump""#));
-        let sent = web.post(&format!("{url}/messages"), "text=groceries&braindump=true").await;
+        assert!(page.contains(r#"name="mode""#));
+        assert!(page.contains(r#"<option value="SPARRING" selected="">"#));
+        let sent = web.post(&format!("{url}/messages"), "text=groceries&mode=BRAINDUMP").await;
         assert_eq!(sent.status, 303);
         web.services.replies.idle(&id_of(&url)).await;
 
         let session = web.services.sessions.get(&id_of(&url)).await.unwrap().unwrap().session;
-        assert!(session.user_messages().next().is_some_and(|m| m.braindump));
-        assert!(web.get(&url).await.body.contains("braindump"));
+        assert!(session.user_messages().next().is_some_and(|m| m.mode == Mode::Braindump.id()));
+        let page = web.get(&url).await.body;
+        assert!(page.contains(" · braindump"));
+        assert!(page.contains(r#"<option value="BRAINDUMP" selected="">"#));
     }
 
     #[tokio::test]

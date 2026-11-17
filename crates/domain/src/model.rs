@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::connector::ToolExchange;
 use crate::context::check_in_message;
+pub use crate::modes::{Mode, ModeId};
 
 macro_rules! uuid_id {
     ($name:ident) => {
@@ -159,13 +160,13 @@ pub struct UserMessage {
     pub id: MessageId,
     pub authored_at: DateTime<Utc>,
     pub text: String,
-    /// The user switched Braindump mode on for this Message.
-    pub braindump: bool,
+    /// The Mode the user sent this Message in.
+    pub mode: ModeId,
 }
 
 impl UserMessage {
     pub fn new(id: MessageId, authored_at: DateTime<Utc>, text: impl Into<String>) -> Self {
-        Self { id, authored_at, text: text.into(), braindump: false }
+        Self { id, authored_at, text: text.into(), mode: Mode::Sparring.id() }
     }
 }
 

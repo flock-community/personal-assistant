@@ -95,6 +95,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         rounds: Arc::new(store.clone()),
         briefs: Arc::new(store.clone()),
         assistant_name: Arc::new(store.clone()),
+        modes: Arc::new(store.clone()),
         harness: Arc::new(store.clone()),
         pages: Arc::new(store.clone()),
         personal_data: Arc::new(store.clone()),
