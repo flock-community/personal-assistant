@@ -94,6 +94,6 @@ When the renderer of the WebView is gone, the app puts a new WebView in its plac
 - **The assist action.** Any app on the phone can send the assist action or a share to this app. The first starts or
   stops a recording; the audio goes only to the user's assistant. The second puts text in the composer. The threat
   model records both.
-- **Tests on a device.** `make android-device-test` runs the bridge on a real WebView, on an emulator or a phone. CI
-  does not run it.
+- **Tests on a device.** `make android-device-test` runs the bridge on a real WebView, on an emulator or a phone. It is
+  run by hand.
 - We open this decision again when the client must work in a WebView without the message listener.
