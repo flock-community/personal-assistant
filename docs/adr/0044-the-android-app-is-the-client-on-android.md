@@ -71,5 +71,5 @@ the bridge is there.
 - **A secure context.** The client needs one (it calls `crypto.randomUUID`). The `https://*.ts.net` address is one.
   Debug builds also take `http://localhost` through `adb reverse`, for the emulator.
 - **Storage persistence.** `navigator.storage.persist()` in a WebView answers no, but the storage is the app's own,
-  which Android does not evict. In the app the client does not ask, shows no warning, and names it App storage.
+  which Android does not evict. In the app the client does not ask, shows no warning, and shows the storage as protected.
 - The app's name on the launcher is Assistant. Voice notes keeps the title Braindump.

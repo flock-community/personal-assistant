@@ -16,7 +16,10 @@ self.addEventListener("install", (event) =>
         if (!page.ok) return;
         const html = await page.clone().text();
         const shell = [...new Set([...html.matchAll(/(?:src|href)="(\/(?:assets|fonts)\/[^"]+)"/g)].map((match) => match[1]))];
-        await cache.addAll(shell);
+        // index.html names only what the first paint needs; the build's list (vite.config.ts) adds the lazy views'
+        // chunks and the fonts the CSS asks for, so every view opens offline.
+        const listed = await fetch("/assets/shell.json").then((response) => (response.ok ? response.json() : []), () => []);
+        await cache.addAll([...new Set([...shell, ...listed])]);
         await cache.put("/", page);
       })
       // Offline at install: the shell is cached as it is fetched instead.

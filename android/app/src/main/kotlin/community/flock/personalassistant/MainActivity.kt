@@ -28,6 +28,7 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -83,6 +84,9 @@ class MainActivity : Activity() {
     private var loaded: String? = null
     private var failed = false
 
+    /** The address moved to another origin: once its page loaded, back no longer reaches the old one. */
+    private var clearHistory = false
+
     /** WebView reported a failed load of the page; whether the client failed is known once the page finished. */
     private var mainFrameError = false
 
@@ -125,7 +129,11 @@ class MainActivity : Activity() {
         connectBody = findViewById(R.id.connect_body)
         address = findViewById(R.id.address)
         toAssistant = findViewById(R.id.to_assistant)
-        voice = VoiceNotesPanel(this, onRecord = { fromClient = false; toggle() }, changed = render)
+        voice = VoiceNotesPanel(this, onRecord = {
+            // A stop keeps fromClient: a voice note the client started still brings the client back once saved.
+            if (!Recording.active) fromClient = false
+            toggle()
+        }, changed = render)
 
         root.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
@@ -165,6 +173,7 @@ class MainActivity : Activity() {
         if (savedInstanceState != null) {
             tab = savedInstanceState.getString(TAB)?.let { runCatching { Tab.valueOf(it) }.getOrNull() } ?: Tab.ASSISTANT
             overLock = savedInstanceState.getBoolean(OVER_LOCK)
+            fromClient = savedInstanceState.getBoolean(FROM_CLIENT)
             if (overLock) showOverLock()
             if (Settings.address(this) != null && web.restoreState(savedInstanceState) != null) loaded = Settings.address(this)
         }
@@ -190,6 +199,7 @@ class MainActivity : Activity() {
                 toggle()
             }
             intent.getStringExtra(EXTRA_TAB) == Tab.VOICE_NOTES.name -> select(Tab.VOICE_NOTES)
+            intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) -> select(Tab.ASSISTANT)
         }
     }
 
@@ -233,6 +243,7 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString(TAB, tab.name)
         outState.putBoolean(OVER_LOCK, overLock)
+        outState.putBoolean(FROM_CLIENT, fromClient)
         web.saveState(outState)
     }
 
@@ -363,6 +374,7 @@ class MainActivity : Activity() {
     private fun setAddress(entered: String): String? {
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         val normalised = Uploader.normalise(entered, allowHttp = debuggable) ?: return getString(R.string.address_invalid)
+        if (Settings.address(this)?.let { ClientOrigin.matches(it, normalised) } != true) clearHistory = true
         Settings.setAddress(this, normalised)
         address.setText(normalised)
         load(normalised, force = true)
@@ -459,7 +471,17 @@ class MainActivity : Activity() {
             if (request.isForMainFrame) mainFrameError = true
         }
 
+        /** `tailscale serve` answers 502 while the client's server is down: as out of reach as a failed fetch. */
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (request.isForMainFrame && response.statusCode >= 500) mainFrameError = true
+        }
+
         override fun onPageFinished(view: WebView, url: String) {
+            // clearHistory takes effect only once the new page is in the history.
+            if (clearHistory && onClient(url)) {
+                clearHistory = false
+                view.clearHistory()
+            }
             if (!mainFrameError) return loaded(url)
             mainFrameError = false
             // The client's shell has #root; WebView's error page has not. No shell: a first load, or one after the
@@ -482,7 +504,8 @@ class MainActivity : Activity() {
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-            clientShown = !failed && onClient(url)
+            // WebView's error page runs none of the client's code, so it never calls the bridge.
+            clientShown = onClient(url)
             updateBack(locked())
         }
     }
@@ -520,7 +543,7 @@ class MainActivity : Activity() {
         fun setAssistantName(name: String) = onMain {
             // The backend allows 1 to 40 characters on one line; anything else is not a name.
             val trimmed = name.trim()
-            if (trimmed.isEmpty() || trimmed.length > 40 || trimmed.any { it.isISOControl() }) return@onMain
+            if (trimmed.isEmpty() || trimmed.codePointCount(0, trimmed.length) > 40 || trimmed.any { it.isISOControl() }) return@onMain
             if (trimmed == Settings.assistantName(this@MainActivity)) return@onMain
             Settings.setAssistantName(this@MainActivity, trimmed)
             voice.showName()
@@ -536,7 +559,7 @@ class MainActivity : Activity() {
             if (!clientShown) return ""
             val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
             if (Uploader.normalise(entered, allowHttp = debuggable) == null) return getString(R.string.address_invalid)
-            onMain { setAddress(entered) }
+            onMain { this@MainActivity.setAddress(entered) }
             return ""
         }
 
@@ -596,6 +619,7 @@ class MainActivity : Activity() {
         const val CHANGED_EVENT = "personal-assistant-android"
         private const val TAB = "tab"
         private const val OVER_LOCK = "over-lock"
+        private const val FROM_CLIENT = "from-client"
 
         /** The top of the cold open's reactor in the client's viewport (Transcript.tsx, `.cold-reactor`), or null. */
         private const val REACTOR_TOP = "document.querySelector('.cold-reactor')?.getBoundingClientRect().top ?? null"
