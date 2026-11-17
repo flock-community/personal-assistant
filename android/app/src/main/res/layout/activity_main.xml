@@ -82,8 +82,7 @@
                             android:inputType="textUri"
                             android:minHeight="44dp"
                             android:singleLine="true"
-                            android:textColor="?attr/hudInk"
-                            android:textColorHint="?attr/hudMuted"
+                            android:tag="ink"
                             android:textCursorDrawable="@null"
                             android:textSize="14sp" />
 

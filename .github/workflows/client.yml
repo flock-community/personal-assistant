@@ -1,0 +1,31 @@
+name: client
+
+# Paused, as the rust workflow is: unsure paid Actions minutes are allowed for this project. Restore push/pull_request
+# triggers to re-enable.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      # The type check, the unit tests and the build. The unit tests hold the client's half of the bridge contract with
+      # the Android app (src/ui/android-bridge).
+      - run: npm run check

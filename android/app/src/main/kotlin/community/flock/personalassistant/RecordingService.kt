@@ -200,7 +200,7 @@ class RecordingService : Service() {
     }
 
     companion object {
-        private const val TAG = "Braindump"
+        private const val TAG = "Assistant"
         private const val START = "start"
         private const val STOP = "stop"
         private const val DISCARD = "discard"

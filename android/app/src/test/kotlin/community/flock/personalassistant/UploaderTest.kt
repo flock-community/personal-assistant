@@ -20,11 +20,14 @@ class UploaderTest {
 
     private val requests = mutableListOf<Request>()
     private var status = 200
+    private var answer = ""
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { exchange ->
             val headers = exchange.requestHeaders.mapValues { it.value.first() }.mapKeys { it.key.lowercase() }
             requests += Request(exchange.requestURI.path, headers, exchange.requestBody.readBytes())
-            exchange.sendResponseHeaders(status, -1)
+            val body = answer.toByteArray()
+            exchange.sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
+            if (body.isNotEmpty()) exchange.responseBody.write(body)
             exchange.close()
         }
         start()
@@ -89,5 +92,29 @@ class UploaderTest {
         assertNull(Uploader.normalise("laptop.tail1234.ts.net"))
         assertNull(Uploader.normalise(""))
         assertNull(Uploader.normalise("https://"))
+    }
+
+    @Test
+    fun `the session the backend stored a voice note in is told`() {
+        val told = mutableListOf<String>()
+        answer = """{"sessionId":"7f3c1c1e-0000-4000-8000-000000000001"}"""
+
+        assertEquals(Sent.ACKNOWLEDGED, Uploader(address) { told += it }.send(note()))
+
+        assertEquals(listOf("7f3c1c1e-0000-4000-8000-000000000001"), told)
+    }
+
+    @Test
+    fun `a voice note in which nothing was said, or an answer that is no receipt, tells no session`() {
+        val told = mutableListOf<String>()
+        for (body in listOf("", "{}", "not json", """{"sessionId":""}""", """{"sessionId":"<script>"}""")) {
+            answer = body
+            assertEquals(body, Sent.ACKNOWLEDGED, Uploader(address) { told += it }.send(note()))
+        }
+        status = 503
+        answer = """{"sessionId":"7f3c1c1e-0000-4000-8000-000000000001"}"""
+        assertEquals(Sent.LATER, Uploader(address) { told += it }.send(note()))
+
+        assertEquals(emptyList<String>(), told)
     }
 }

@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { AndroidApp, PhoneSettings } from "./android";
-import { readPhoneSettings } from "./android";
+import type { AndroidApp, AndroidState, PhoneSettings } from "./android";
 import { PhoneSettingsSection } from "./PhoneSettingsSection";
 
 const settings: PhoneSettings = {
@@ -19,25 +18,14 @@ const settings: PhoneSettings = {
   recording: false,
 };
 
-function bridge(json: string): AndroidApp {
-  const noop = () => {};
-  return {
-    recordVoiceNote: noop,
-    openVoiceNotes: noop,
-    setTheme: noop,
-    setAssistantName: noop,
-    phoneSettings: () => json,
-    setAddress: () => "",
-    setTranscription: noop,
-    setLanguage: noop,
-    checkSpeechPack: noop,
-    downloadSpeechPack: noop,
-  };
+function app(state: Partial<AndroidState>): AndroidApp {
+  const held: AndroidState = { version: 2, calls: [], phone: undefined, addressRefused: undefined, shared: undefined, ...state };
+  return { can: (call) => held.calls.includes(call), call: () => {}, state: () => held, subscribe: () => () => {} };
 }
 
 describe("PhoneSettingsSection", () => {
   it("shows the address, the transcription with its language and pack, and the voice notes that wait", () => {
-    const html = renderToStaticMarkup(<PhoneSettingsSection app={bridge(JSON.stringify(settings))} />);
+    const html = renderToStaticMarkup(<PhoneSettingsSection app={app({ phone: settings })} />);
 
     expect(html).toContain("This phone");
     expect(html).toContain('value="https://laptop.tailnet.ts.net"');
@@ -50,15 +38,27 @@ describe("PhoneSettingsSection", () => {
   });
 
   it("leaves out the language while the laptop transcribes", () => {
-    const html = renderToStaticMarkup(
-      <PhoneSettingsSection app={bridge(JSON.stringify({ ...settings, transcription: "laptop", refused: 0 }))} />,
-    );
+    const html = renderToStaticMarkup(<PhoneSettingsSection app={app({ phone: { ...settings, transcription: "laptop", refused: 0 } })} />);
     expect(html).not.toContain("Nederlands");
     expect(html).not.toContain("needs you");
   });
 
-  it("shows nothing when the app gives no settings", () => {
-    expect(renderToStaticMarkup(<PhoneSettingsSection app={bridge("null")} />)).toBe("");
-    expect(readPhoneSettings(bridge("not json"))).toBeUndefined();
+  it("shows nothing until the app has given its settings", () => {
+    expect(renderToStaticMarkup(<PhoneSettingsSection app={app({ version: undefined })} />)).toBe("");
+  });
+
+  it("shows why the app refused an address", () => {
+    const html = renderToStaticMarkup(<PhoneSettingsSection app={app({ phone: settings, addressRefused: "Enter an https address." })} />);
+    expect(html).toMatch(/role="alert"[^>]*>Enter an https address\./);
+  });
+
+  it("asks for an update of an app older than the client", () => {
+    expect(renderToStaticMarkup(<PhoneSettingsSection app={app({ phone: settings })} />)).not.toContain("Update the app");
+    expect(renderToStaticMarkup(<PhoneSettingsSection app={app({ phone: settings, version: 1 })} />)).toContain("Update the app");
+  });
+
+  it("offers Reload only in an app that can", () => {
+    expect(renderToStaticMarkup(<PhoneSettingsSection app={app({ phone: settings })} />)).not.toContain(">Reload<");
+    expect(renderToStaticMarkup(<PhoneSettingsSection app={app({ phone: settings, calls: ["reload"] })} />)).toContain(">Reload<");
   });
 });

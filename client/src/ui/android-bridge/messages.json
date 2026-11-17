@@ -1,0 +1,170 @@
+{
+  "fromClient": [
+    {
+      "call": "hello",
+      "args": []
+    },
+    {
+      "call": "recordVoiceNote",
+      "args": [
+        {
+          "top": 120.5,
+          "size": 176
+        }
+      ]
+    },
+    {
+      "call": "openVoiceNotes",
+      "args": [
+        null
+      ]
+    },
+    {
+      "call": "setLook",
+      "args": [
+        {
+          "theme": "gilded",
+          "colors": {
+            "page": "#f4f5f7ff",
+            "panel": "#ffffffff",
+            "chrome": "#fafbfce6",
+            "ink": "#1f2430ff",
+            "muted": "#5d6573ff",
+            "line": "#8a93a35c",
+            "line-soft": "#8a93a32e",
+            "accent": "#8f6a12ff",
+            "accent-strong": "#6f520aff",
+            "on-accent": "#ffffffff",
+            "core": "#fff6d8ff",
+            "glow": "#c9a22766",
+            "frame": "#c9a227ff",
+            "reactor": "#c99a1eff",
+            "light": "#f0cd5cff",
+            "reactor-caption": "#8f6a12ff",
+            "pending": "#c2410cff",
+            "danger": "#b4232cff",
+            "vignette": "#6b748426"
+          }
+        }
+      ]
+    },
+    {
+      "call": "setAssistantName",
+      "args": [
+        "Milo"
+      ]
+    },
+    {
+      "call": "setAddress",
+      "args": [
+        "https://desk.tailnet.ts.net"
+      ]
+    },
+    {
+      "call": "setTranscription",
+      "args": [
+        "phone"
+      ]
+    },
+    {
+      "call": "setLanguage",
+      "args": [
+        "en-US"
+      ]
+    },
+    {
+      "call": "checkSpeechPack",
+      "args": []
+    },
+    {
+      "call": "downloadSpeechPack",
+      "args": []
+    },
+    {
+      "call": "reload",
+      "args": []
+    },
+    {
+      "call": "dismissVoiceNotes",
+      "args": []
+    },
+    {
+      "call": "takeShared",
+      "args": []
+    }
+  ],
+  "fromApp": {
+    "hello": {
+      "hello": {
+        "version": 2,
+        "calls": [
+          "checkSpeechPack",
+          "dismissVoiceNotes",
+          "downloadSpeechPack",
+          "hello",
+          "openVoiceNotes",
+          "recordVoiceNote",
+          "reload",
+          "setAddress",
+          "setAssistantName",
+          "setLanguage",
+          "setLook",
+          "setTranscription",
+          "takeShared"
+        ]
+      },
+      "phone": {
+        "address": "https://laptop.tailnet.ts.net",
+        "transcription": "phone",
+        "language": "en-US",
+        "languages": [
+          {
+            "tag": "nl-NL",
+            "label": "Nederlands"
+          },
+          {
+            "tag": "en-US",
+            "label": "English"
+          }
+        ],
+        "speechPack": "available",
+        "waiting": 2,
+        "refused": 1,
+        "untranscribed": 0,
+        "recording": false,
+        "storedIn": [
+          "0120e451-e735-4902-af59-5721e1c280a4"
+        ]
+      }
+    },
+    "addressRefused": {
+      "addressRefused": "Enter an https address."
+    },
+    "shared": {
+      "phone": {
+        "address": "https://laptop.tailnet.ts.net",
+        "transcription": "phone",
+        "language": "en-US",
+        "languages": [
+          {
+            "tag": "nl-NL",
+            "label": "Nederlands"
+          },
+          {
+            "tag": "en-US",
+            "label": "English"
+          }
+        ],
+        "speechPack": "available",
+        "waiting": 2,
+        "refused": 1,
+        "untranscribed": 0,
+        "recording": false,
+        "storedIn": [
+          "0120e451-e735-4902-af59-5721e1c280a4"
+        ]
+      },
+      "shared": "An article worth a thought\nhttps://example.com/article"
+    }
+  }
+}

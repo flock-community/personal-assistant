@@ -16,6 +16,8 @@ data class PhoneSettings(
     val refused: Int,
     val untranscribed: Int,
     val recording: Boolean,
+    /** The Sessions the backend stored voice notes in, oldest first, that the client has not shown yet. */
+    val storedIn: List<String> = emptyList(),
 ) {
     fun json(): String = buildString {
         append('{')
@@ -33,6 +35,7 @@ data class PhoneSettings(
         append(",\"refused\":").append(refused)
         append(",\"untranscribed\":").append(untranscribed)
         append(",\"recording\":").append(recording)
+        append(",\"storedIn\":[").append(storedIn.joinToString(",", transform = ::quote)).append(']')
         append('}')
     }
 

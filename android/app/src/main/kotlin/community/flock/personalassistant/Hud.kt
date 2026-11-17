@@ -18,18 +18,29 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.StateListDrawable
 import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.TextView
 
 /**
  * The look of the Progressive Web App's HUD (client/src/ui/app.css), drawn for Android: bevelled panels and controls,
- * and the grid the HUD floats in. The colours are the roles of the theme the screen has (attrs.xml, HudTheme). Amber
- * means a voice note waits, red means danger, as in the web client.
+ * and the grid the HUD floats in. The shapes are here; the colours are the client's own, from the [Palette] it sent.
+ * Every function paints a view again, so a new palette takes the screen as it is. Amber means a voice note waits, red
+ * means danger, as in the web client.
  */
 object Hud {
-    /** A colour role of the context's theme: one of the `hud*` attributes. */
-    fun color(context: Context, attr: Int): Int {
-        val value = TypedValue()
-        check(context.theme.resolveAttribute(attr, value, true)) { "the theme gives no colour for this role" }
-        return value.data
+    /**
+     * Gives every text under [root] the colour of its role. A text names its role in its tag, which its style or the
+     * layout sets (themes.xml): the key of a [Role]. The state word under the reactor also takes its glow.
+     */
+    fun text(root: View, palette: Palette) {
+        if (root is TextView) {
+            Role.of(root.tag as? String)?.let { role ->
+                root.setTextColor(palette[role])
+                if (role == Role.Caption) root.setShadowLayer(12f, 0f, 0f, palette[Role.Glow])
+            }
+        }
+        if (root is ViewGroup) for (index in 0 until root.childCount) text(root.getChildAt(index), palette)
     }
 
     /** `color-mix(in oklab, color p%, transparent)`, near enough: the colour at that opacity. */
@@ -41,18 +52,18 @@ object Hud {
     enum class Button { Plain, Primary, Danger, Quiet }
 
     /** `.hud-button` and its variants: a bevel cut of 6dp, and a brighter edge while pressed (the web's hover). */
-    /** [c]: the context whose theme gives the colours; another theme's, to paint a view again in it. */
-    fun button(view: View, kind: Button, c: Context = view.context) {
-        val accent = color(c, R.attr.hudAccent)
-        val line = color(c, R.attr.hudLine)
-        val danger = color(c, R.attr.hudDanger)
+    fun button(view: View, kind: Button, palette: Palette) {
+        val c = view.context
+        val accent = palette[Role.Accent]
+        val line = palette[Role.Line]
+        val danger = palette[Role.Danger]
         val cut = dp(c, 6f)
         fun bevel(fill: Int, stroke: Int) = Bevel(cut, fill, stroke, dp(c, 1f))
         val (rest, pressed) = when (kind) {
             Button.Plain -> bevel(mix(accent, 6), line) to bevel(mix(accent, 14), accent)
-            Button.Primary -> bevel(accent, accent) to bevel(color(c, R.attr.hudAccentStrong), color(c, R.attr.hudAccentStrong))
+            Button.Primary -> bevel(accent, accent) to bevel(palette[Role.AccentStrong], palette[Role.AccentStrong])
             Button.Danger -> bevel(mix(danger, 8), mix(danger, 60)) to bevel(mix(danger, 18), danger)
-            Button.Quiet -> bevel(Color.TRANSPARENT, Color.TRANSPARENT) to bevel(mix(accent, 8), color(c, R.attr.hudLineSoft))
+            Button.Quiet -> bevel(Color.TRANSPARENT, Color.TRANSPARENT) to bevel(mix(accent, 8), palette[Role.LineSoft])
         }
         view.background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
@@ -64,51 +75,43 @@ object Hud {
     }
 
     /** `.hud-input`: a 4dp cut, the accent edge while focused. */
-    fun input(view: View) {
+    fun input(view: EditText, palette: Palette) {
         val c = view.context
-        val fill = mix(color(c, R.attr.hudPage), 70)
+        view.setHintTextColor(palette[Role.Muted])
+        view.highlightColor = palette[Role.Line]
+        val fill = mix(palette[Role.Page], 70)
         val width = dp(c, 1f)
         val cut = dp(c, 4f)
         val pad = dp(c, 10f).toInt()
         view.background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), Bevel(cut, fill, color(c, R.attr.hudAccent), width * 2))
-            addState(intArrayOf(), Bevel(cut, fill, color(c, R.attr.hudLine), width))
+            addState(intArrayOf(android.R.attr.state_focused), Bevel(cut, fill, palette[Role.Accent], width * 2))
+            addState(intArrayOf(), Bevel(cut, fill, palette[Role.Line], width))
         }
         view.setPadding(pad, pad, pad, pad)
     }
 
     /** `.hud-frame`: a panel with a 10dp cut, its cut corners drawn brighter than its border. */
-    fun frame(view: View) {
+    fun frame(view: View, palette: Palette) {
         val c = view.context
-        val panel = color(c, R.attr.hudPanel)
+        val panel = palette[Role.Panel]
         view.background = Bevel(
             cut = dp(c, 10f),
             fill = mix(panel, 94),
-            stroke = color(c, R.attr.hudLine),
+            stroke = palette[Role.Line],
             strokeWidth = dp(c, 1f),
-            corners = color(c, R.attr.hudFrame),
+            corners = palette[Role.Frame],
             fillBottom = mix(panel, 72),
         )
     }
 
-    /** `.theme-swatch`: the dot of a theme's own colour, with its glow. */
-    fun swatch(context: Context, color: Int): Drawable {
-        val size = dp(context, 10f).toInt()
-        return android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.OVAL
-            setColor(color)
-            setSize(size, size)
-        }
-    }
-
     /** `.hud-header`: the chrome over the grid, with a rule along its bottom. */
-    fun header(view: View) {
+    fun header(view: View, palette: Palette) {
         val c = view.context
         val line = dp(c, 1f).toInt()
         view.background = android.graphics.drawable.LayerDrawable(
             arrayOf(
-                android.graphics.drawable.ColorDrawable(color(c, R.attr.hudLine)),
-                android.graphics.drawable.ColorDrawable(color(c, R.attr.hudChrome)),
+                android.graphics.drawable.ColorDrawable(palette[Role.Line]),
+                android.graphics.drawable.ColorDrawable(palette[Role.Chrome]),
             ),
         ).apply { setLayerInset(1, 0, 0, 0, line) }
     }
@@ -118,12 +121,12 @@ object Hud {
      * A ring of the line colour, the core's light inside, a band of the page and a second ring, and a glow around it.
      * The glow is drawn in the drawable's bounds: the mark is [glowWidth] smaller than them on every side.
      */
-    class BrandMark(context: Context) : Drawable() {
-        private val page = color(context, R.attr.hudPage)
-        private val line = color(context, R.attr.hudLine)
-        private val core = color(context, R.attr.hudCore)
-        private val light = color(context, R.attr.hudLight)
-        private val glow = color(context, R.attr.hudGlow)
+    class BrandMark(context: Context, palette: Palette) : Drawable() {
+        private val page = palette[Role.Page]
+        private val line = palette[Role.Line]
+        private val core = palette[Role.Core]
+        private val light = palette[Role.Light]
+        private val glow = palette[Role.Glow]
         private val px = dp(context, 1f)
         private val glowWidth = dp(context, 8f)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -181,9 +184,9 @@ object Hud {
     }
 
     /** `.hud-chip-pending`: a dashed amber chip. */
-    fun pendingChip(view: View) {
+    fun pendingChip(view: View, palette: Palette) {
         val c = view.context
-        val pending = color(c, R.attr.hudPending)
+        val pending = palette[Role.Pending]
         view.background = Bevel(dp(c, 4f), mix(pending, 8), pending, dp(c, 1f), dashed = dp(c, 4f))
     }
 
@@ -266,11 +269,11 @@ object Hud {
      * The room the HUD floats in (`.app` and `.hud-backdrop`): the page, an accent glow from above, a 48dp grid that
      * fades out toward the edges, and a vignette. Still, unlike the web's sweep: this screen shows over the lock screen.
      */
-    class Backdrop(context: Context) : Drawable() {
-        private val page = color(context, R.attr.hudPage)
-        private val accent = color(context, R.attr.hudAccent)
-        private val lineSoft = color(context, R.attr.hudLineSoft)
-        private val vignette = color(context, R.attr.hudVignette)
+    class Backdrop(context: Context, palette: Palette) : Drawable() {
+        private val page = palette[Role.Page]
+        private val accent = palette[Role.Accent]
+        private val lineSoft = palette[Role.LineSoft]
+        private val vignette = palette[Role.Vignette]
         private val step = dp(context, 48f)
         private val gridPaint = Paint().apply { color = lineSoft; strokeWidth = 1f }
         private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }

@@ -1,6 +1,7 @@
 # The Android app is the client on Android
 
-Amends ADR 0009 and ADR 0034.
+Amends ADR 0009 and ADR 0034. Amended by ADR 0045: the bridge is messages, offered to the assistant's origin only, and
+the client sends its look.
 
 ## Context
 

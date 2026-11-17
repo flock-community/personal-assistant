@@ -1,5 +1,5 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
-import { ANDROID_CHANGED, readPhoneSettings, type AndroidApp, type PhoneSettings, type SpeechPack, type Transcription } from "./android";
+import { useEffect, useId, useState, useSyncExternalStore, type FormEvent } from "react";
+import { outdated, reactorPlace, type AndroidApp, type SpeechPack, type Transcription } from "./android";
 
 export const PACK_TEXT: Record<SpeechPack, string> = {
   installed: "The speech pack for this language is on the phone. The audio never leaves it.",
@@ -34,25 +34,25 @@ function Option({ label, chosen, onChoose }: { label: string; chosen: boolean; o
  * where a voice note becomes text (ADR 0035), and the voice notes that wait. They live in the app, not in the
  * backend, so they save on their own, at once, and show while the backend is unreachable.
  */
-export function PhoneSettingsSection({ app, initial }: { app: AndroidApp; initial?: PhoneSettings }) {
-  const [phone, setPhone] = useState<PhoneSettings | undefined>(() => initial ?? readPhoneSettings(app));
-  const [address, setAddress] = useState(phone?.address ?? "");
-  const [problem, setProblem] = useState<string | undefined>(undefined);
+export function PhoneSettingsSection({ app }: { app: AndroidApp }) {
+  const state = useSyncExternalStore(app.subscribe, app.state, app.state);
+  const phone = state.phone;
+  // Undefined until the user types: the field then shows the app's address, also once the app has said it.
+  const [typed, setTyped] = useState<string | undefined>(undefined);
+  // The app's reason for refusing an address shows until the user types again.
+  const [typedSince, setTypedSince] = useState(false);
   const addressId = useId();
 
-  useEffect(() => {
-    const reread = () => setPhone(readPhoneSettings(app));
-    window.addEventListener(ANDROID_CHANGED, reread);
-    app.checkSpeechPack();
-    return () => window.removeEventListener(ANDROID_CHANGED, reread);
-  }, [app]);
+  useEffect(() => app.call("checkSpeechPack"), [app]);
 
   if (!phone) return null;
+  const address = typed ?? phone.address ?? "";
+  const problem = typedSince ? undefined : state.addressRefused;
 
   function connect(event: FormEvent) {
     event.preventDefault();
-    const refused = app.setAddress(address);
-    setProblem(refused || undefined);
+    setTypedSince(false);
+    app.call("setAddress", address);
   }
 
   const onPhone = phone.transcription === "phone";
@@ -61,6 +61,11 @@ export function PhoneSettingsSection({ app, initial }: { app: AndroidApp; initia
     <section aria-label="This phone" className="settings-section">
       <h2 className="page-heading">This phone</h2>
       <p className="m-0 mb-2 text-sm text-muted">Saved in the app on this phone, at once. The laptop does not hold them.</p>
+      {outdated(state) && (
+        <p role="status" className="m-0 mb-2 text-sm text-pending">
+          This app is older than the assistant. Update the app: until then some of what is here does nothing.
+        </p>
+      )}
 
       {/* noValidate: the app says why it refused an address, not the browser's own check of a URL field. */}
       <form onSubmit={connect} noValidate className="flex w-full flex-col gap-1 py-2">
@@ -76,8 +81,8 @@ export function PhoneSettingsSection({ app, initial }: { app: AndroidApp; initia
             spellCheck={false}
             value={address}
             onChange={(event) => {
-              setAddress(event.target.value);
-              setProblem(undefined);
+              setTyped(event.target.value);
+              setTypedSince(true);
             }}
             className="min-w-0 flex-1 rounded border border-line-soft bg-transparent px-2 py-1 font-mono text-sm"
           />
@@ -90,14 +95,14 @@ export function PhoneSettingsSection({ app, initial }: { app: AndroidApp; initia
             {problem}
           </p>
         ) : (
-          <p className="m-0 text-sm text-muted">The client loads from here, and voice notes go here.</p>
+          <p className="m-0 text-sm text-muted">The client loads from here, and voice notes go here. The app asks you before it moves.</p>
         )}
       </form>
 
       <div role="group" aria-label="Transcription" className="py-2">
         <p className="hud-label m-0 mb-1">Transcription of voice notes</p>
         {TRANSCRIPTIONS.map(([key, label]) => (
-          <Option key={key} label={label} chosen={phone.transcription === key} onChoose={() => app.setTranscription(key)} />
+          <Option key={key} label={label} chosen={phone.transcription === key} onChoose={() => app.call("setTranscription", key)} />
         ))}
       </div>
 
@@ -109,7 +114,7 @@ export function PhoneSettingsSection({ app, initial }: { app: AndroidApp; initia
               key={language.tag}
               label={language.label}
               chosen={language.tag === phone.language}
-              onChoose={() => app.setLanguage(language.tag)}
+              onChoose={() => app.call("setLanguage", language.tag)}
             />
           ))}
           <p
@@ -125,7 +130,7 @@ export function PhoneSettingsSection({ app, initial }: { app: AndroidApp; initia
             {phone.speechPack ? PACK_TEXT[phone.speechPack] : "Checking the speech pack…"}
           </p>
           {phone.speechPack === "available" && (
-            <button type="button" onClick={() => app.downloadSpeechPack()} className="hud-button mt-2">
+            <button type="button" onClick={() => app.call("downloadSpeechPack")} className="hud-button mt-2">
               Download
             </button>
           )}
@@ -139,10 +144,18 @@ export function PhoneSettingsSection({ app, initial }: { app: AndroidApp; initia
             : "No voice notes are waiting on this phone."}
           {attention > 0 && <span className="text-danger"> {plural(attention, "voice note needs", "voice notes need")} you on the Voice notes tab.</span>}
         </p>
-        <button type="button" onClick={() => app.openVoiceNotes()} className="hud-button flex-none">
+        <button type="button" onClick={() => app.call("openVoiceNotes", reactorPlace())} className="hud-button flex-none">
           Voice notes
         </button>
       </div>
+      {app.can("reload") && (
+        <div className="flex flex-wrap items-center gap-2 py-2">
+          <p className="m-0 flex-1 text-sm text-muted">The client is loaded from the laptop. Load it again when a page is stuck.</p>
+          <button type="button" onClick={() => app.call("reload")} className="hud-button flex-none">
+            Reload
+          </button>
+        </div>
+      )}
     </section>
   );
 }

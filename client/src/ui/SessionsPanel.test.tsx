@@ -5,7 +5,7 @@ import { SessionsPanel } from "./SessionsPanel";
 const noop = () => {};
 const async = async () => undefined;
 
-function render(onRecordVoiceNote?: () => void): string {
+function render(onRecordVoiceNote?: () => void, voiceNotesNeedUser?: number): string {
   return renderToStaticMarkup(
     <SessionsPanel
       sessions={[]}
@@ -13,6 +13,7 @@ function render(onRecordVoiceNote?: () => void): string {
       onShowSession={noop}
       onNewSession={noop}
       onRecordVoiceNote={onRecordVoiceNote}
+      voiceNotesNeedUser={voiceNotesNeedUser}
       onOpenPalette={noop}
       onToggleMail={noop}
       mailOpen={false}
@@ -42,5 +43,12 @@ describe("SessionsPanel", () => {
 
   it("has no voice note button elsewhere", () => {
     expect(render()).not.toContain("voice note");
+  });
+
+  it("marks the voice note button only while a voice note on the phone needs the user", () => {
+    expect(render(noop)).not.toContain("you</span>");
+    expect(render(noop, 0)).not.toContain("you</span>");
+    expect(render(noop, 1)).toContain("1 needs you");
+    expect(render(noop, 3)).toContain("3 need you");
   });
 });

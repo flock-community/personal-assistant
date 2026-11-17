@@ -20,17 +20,17 @@ class PhoneSettingsTest {
         assertEquals(
             """{"address":"https://laptop.tailnet.ts.net","transcription":"phone","language":"en-US",""" +
                 """"languages":[{"tag":"nl-NL","label":"Nederlands"},{"tag":"en-US","label":"English"}],""" +
-                """"speechPack":"no_recogniser","waiting":2,"refused":0,"untranscribed":1,"recording":false}""",
+                """"speechPack":"no_recogniser","waiting":2,"refused":0,"untranscribed":1,"recording":false,"storedIn":[]}""",
             settings.json(),
         )
     }
 
     @Test
     fun `no address and an unchecked pack are null`() {
-        val json = PhoneSettings(null, Transcription.LAPTOP, SpeechLanguage.DUTCH, emptyList(), null, 0, 0, 0, true).json()
+        val json = PhoneSettings(null, Transcription.LAPTOP, SpeechLanguage.DUTCH, emptyList(), null, 0, 0, 0, true, listOf("a-1", "b-2")).json()
         assertEquals(
             """{"address":null,"transcription":"laptop","language":"nl-NL","languages":[],"speechPack":null,""" +
-                """"waiting":0,"refused":0,"untranscribed":0,"recording":true}""",
+                """"waiting":0,"refused":0,"untranscribed":0,"recording":true,"storedIn":["a-1","b-2"]}""",
             json,
         )
     }

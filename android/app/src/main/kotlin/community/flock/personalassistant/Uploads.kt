@@ -10,59 +10,10 @@ import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
-
-fun Context.voiceNoteQueue(): VoiceNoteQueue = VoiceNoteQueue(File(filesDir, "voice-notes"))
-
-/** The settings of the app, changed only while the phone is unlocked. */
-object Settings {
-    private const val ADDRESS = "address"
-    private const val THEME = "theme"
-    private const val TRANSCRIPTION = "transcription"
-    private const val LANGUAGE = "language"
-    private const val ASSISTANT_NAME = "assistant-name"
-
-    private fun preferences(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-
-    fun address(context: Context): String? = preferences(context).getString(ADDRESS, null)
-
-    fun setAddress(context: Context, address: String) {
-        preferences(context).edit().putString(ADDRESS, address).apply()
-    }
-
-    /** The theme of the screen: a UI setting on this phone, as the web client keeps its own in localStorage. */
-    fun theme(context: Context): HudTheme = HudTheme.resolve(preferences(context).getString(THEME, null))
-
-    fun setTheme(context: Context, theme: HudTheme) {
-        preferences(context).edit().putString(THEME, theme.key).apply()
-    }
-
-    /** The assistant's name (ADR 0035), as the client last told it; null until it has. */
-    fun assistantName(context: Context): String? = preferences(context).getString(ASSISTANT_NAME, null)
-
-    fun setAssistantName(context: Context, name: String) {
-        preferences(context).edit().putString(ASSISTANT_NAME, name).apply()
-    }
-
-    /** Where a voice note becomes text: on the laptop, the default, or on this phone (ADR 0035). */
-    fun transcription(context: Context): Transcription =
-        Transcription.resolve(preferences(context).getString(TRANSCRIPTION, null))
-
-    fun setTranscription(context: Context, transcription: Transcription) {
-        preferences(context).edit().putString(TRANSCRIPTION, transcription.key).apply()
-    }
-
-    /** The language the phone transcribes in. */
-    fun language(context: Context): SpeechLanguage = SpeechLanguage.resolve(preferences(context).getString(LANGUAGE, null))
-
-    fun setLanguage(context: Context, language: SpeechLanguage) {
-        preferences(context).edit().putString(LANGUAGE, language.tag).apply()
-    }
-}
 
 /**
  * Drains the queue in the background, which ADR 0010 left to a native client: at once on a thread of the app, for the
@@ -127,7 +78,8 @@ object Uploads {
         }
         val address = Settings.address(context) ?: return
         // On the phone, audio that is still there could not be transcribed now: it does not go to the laptop.
-        sendWaiting(queue, Uploader(address)::send, Recording::queueChanged, sends = { !onPhone || it.isTranscript })
+        val uploader = Uploader(address) { sessionId -> Settings.addStoredIn(context, sessionId) }
+        sendWaiting(queue, uploader::send, Recording::queueChanged, sends = { !onPhone || it.isTranscript })
         synchronized(waitingLock) {
             if (queue.waiting().isEmpty()) WorkManager.getInstance(context).cancelUniqueWork(WHILE_WAITING)
         }

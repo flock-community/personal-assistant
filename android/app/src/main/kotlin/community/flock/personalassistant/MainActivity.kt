@@ -3,6 +3,7 @@ package community.flock.personalassistant
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -17,15 +18,16 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.ContextThemeWrapper
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -36,6 +38,10 @@ import android.widget.EditText
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 /**
  * The one screen of the app (ADR 0044), with two views: Assistant, the web client of the assistant from its address,
@@ -47,10 +53,11 @@ import android.window.OnBackInvokedDispatcher
  * the assist action asked for it, and stops as soon as the phone is unlocked or the voice note is saved. The client
  * and everything it holds need an unlocked phone.
  *
- * The client reaches the app through `window.PersonalAssistantAndroid` (Bridge): it records a voice note, switches to
- * Voice notes, and reads and changes this phone's settings, which its Settings page shows under This phone.
+ * The client reaches the app through `window.PersonalAssistantAndroid` ([Bridge]), which the WebView offers to pages of
+ * the assistant's origin only: it records a voice note, switches to Voice notes, sends its look, and reads and changes
+ * this phone's settings, which its Settings page shows under This phone.
  */
-class MainActivity : Activity() {
+class MainActivity : Activity(), BridgeHost {
     enum class Tab { ASSISTANT, VOICE_NOTES }
 
     private val main = Handler(Looper.getMainLooper())
@@ -61,6 +68,7 @@ class MainActivity : Activity() {
 
     private lateinit var root: View
     private lateinit var web: WebView
+    private val page = ClientPage()
     private lateinit var connect: View
     private lateinit var connectTitle: TextView
     private lateinit var connectBody: TextView
@@ -70,9 +78,22 @@ class MainActivity : Activity() {
 
     private var tab = Tab.ASSISTANT
 
-    /** The theme this screen was made in. The client can choose another; Voice notes then takes it. */
-    private lateinit var made: HudTheme
+    /** The client's look, as it last sent it: the Voice notes view and the system bars wear it. */
+    private var palette = Palette.Default
 
+    private val bridge = Bridge(this)
+
+    /** The origin the WebView offers the bridge to; a new address moves it. */
+    private var bridged: String? = null
+
+    /** The client's page, once it has posted to the bridge: where the app posts what changed on the phone. */
+    private var client: JavaScriptReplyProxy? = null
+
+    /** Text another app shared to this one, until the client took it into its composer. */
+    private var shared: String? = null
+
+    /** The question whether the app moves to another address, while it shows. */
+    private var asking: AlertDialog? = null
 
     /** The assist action showed this screen over the lock screen. */
     private var overLock = false
@@ -82,20 +103,12 @@ class MainActivity : Activity() {
 
     /** The address the client was loaded from; a new one loads it again. */
     private var loaded: String? = null
-    private var failed = false
 
     /** The address moved to another origin: once its page loaded, back no longer reaches the old one. */
     private var clearHistory = false
 
-    /** WebView reported a failed load of the page; whether the client failed is known once the page finished. */
-    private var mainFrameError = false
-
     /** The speech pack of the chosen language, once checked; the client's This phone section shows it. */
     private var pack: SpeechPack? = null
-
-    /** The window shows the assistant's origin. Set on the main thread, read by the bridge on the WebView's thread. */
-    @Volatile
-    private var clientShown = false
 
     private val leave = Runnable {
         if (Recording.active) return@Runnable
@@ -118,8 +131,7 @@ class MainActivity : Activity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
-        made = Settings.theme(this)
-        setTheme(made.style)
+        palette = Settings.palette(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         root = findViewById(R.id.root)
@@ -141,9 +153,6 @@ class MainActivity : Activity() {
             insets
         }
 
-        Hud.frame(findViewById(R.id.connect_frame))
-        Hud.input(address)
-        Hud.button(findViewById(R.id.connect_button), Hud.Button.Plain)
         findViewById<Button>(R.id.connect_button).setOnClickListener { connectTo(address.text.toString()) }
         // Go on a soft keyboard, Enter on a hardware one.
         address.setOnEditorActionListener { _, action, event ->
@@ -153,22 +162,11 @@ class MainActivity : Activity() {
             entered || event?.keyCode == KeyEvent.KEYCODE_ENTER
         }
         address.setText(Settings.address(this).orEmpty())
-        Hud.button(toAssistant, Hud.Button.Quiet)
-        Hud.button(findViewById(R.id.connect_voice_notes), Hud.Button.Plain)
         toAssistant.setOnClickListener { select(Tab.ASSISTANT) }
         findViewById<Button>(R.id.connect_voice_notes).setOnClickListener { select(Tab.VOICE_NOTES) }
-        paint(made)
+        paint()
 
-        web.settings.apply {
-            javaScriptEnabled = true
-            // localStorage holds the theme and the assistant's name; IndexedDB holds the Capture Buffer (ADR 0010).
-            domStorageEnabled = true
-            allowFileAccess = false
-            allowContentAccess = false
-            setGeolocationEnabled(false)
-        }
-        web.addJavascriptInterface(Bridge(), BRIDGE)
-        web.webViewClient = Client()
+        prepare(web)
 
         if (savedInstanceState != null) {
             tab = savedInstanceState.getString(TAB)?.let { runCatching { Tab.valueOf(it) }.getOrNull() } ?: Tab.ASSISTANT
@@ -198,6 +196,14 @@ class MainActivity : Activity() {
                 select(Tab.VOICE_NOTES)
                 toggle()
             }
+            intent.action == Intent.ACTION_SEND -> {
+                // Another app shared text or a link: the client puts it in its composer, and the user sends it.
+                val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getStringExtra(Intent.EXTRA_TEXT))
+                    .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
+                if (text.isNotEmpty()) shared = text.take(SHARED_CHARS)
+                select(Tab.ASSISTANT)
+                notifyClient()
+            }
             intent.getStringExtra(EXTRA_TAB) == Tab.VOICE_NOTES.name -> select(Tab.VOICE_NOTES)
             intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) -> select(Tab.ASSISTANT)
         }
@@ -210,7 +216,7 @@ class MainActivity : Activity() {
         registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_PRESENT), RECEIVER_NOT_EXPORTED)
         Uploads.schedule(this)
         // The laptop may be back: the client is tried again each time the app comes to the front.
-        if (failed) Settings.address(this)?.let { load(it, force = true) }
+        if (page.failed) Settings.address(this)?.let { load(it, force = true) }
         show()
     }
 
@@ -248,15 +254,13 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        asking?.dismiss()
         web.destroy()
         super.onDestroy()
     }
 
     private fun select(next: Tab) {
         tab = next
-        // Made again in the client's theme, with a saved state: the recording goes on in its service, and the client
-        // comes back from the WebView's saved history.
-        if (next == Tab.VOICE_NOTES && Settings.theme(this) != made) return recreate()
         show()
     }
 
@@ -271,7 +275,7 @@ class MainActivity : Activity() {
         toAssistant.visibility = if (locked) View.GONE else View.VISIBLE
         voice.view.visibility = if (shown == Tab.VOICE_NOTES) View.VISIBLE else View.GONE
         val assistant = shown == Tab.ASSISTANT
-        val connecting = address == null || failed
+        val connecting = address == null || page.failed
         web.visibility = if (assistant && !connecting) View.VISIBLE else View.GONE
         connect.visibility = if (assistant && connecting) View.VISIBLE else View.GONE
         if (connecting) {
@@ -344,6 +348,8 @@ class MainActivity : Activity() {
         if (tab == Tab.VOICE_NOTES) select(Tab.ASSISTANT) else web.goBack()
     }
 
+    // Android 12 still calls this one; lint only knows that Android 13 and later do not.
+    @SuppressLint("GestureBackNavigation")
     @Deprecated("Android 13 and later go through the OnBackInvokedCallback")
     override fun onBackPressed() {
         if (canGoBack(locked())) goBack() else @Suppress("DEPRECATION") super.onBackPressed()
@@ -362,16 +368,89 @@ class MainActivity : Activity() {
         backRegistered = wanted
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun prepare(web: WebView) {
+        web.settings.apply {
+            javaScriptEnabled = true
+            // localStorage holds the theme and the assistant's name; IndexedDB holds the Capture Buffer (ADR 0010).
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            setGeolocationEnabled(false)
+        }
+        web.webViewClient = Client()
+        web.setBackgroundColor(palette[Role.Page])
+    }
+
+    /**
+     * The WebView's renderer is gone: the system killed it for memory, or it crashed. This WebView shows nothing any
+     * more and cannot be used again, so a new one takes its place and loads the client. The client's storage is the
+     * app's, so the Capture Buffer is still there (ADR 0010); the recorder and its service are not touched.
+     */
+    private fun replaceWeb() {
+        val gone = web
+        val parent = gone.parent as ViewGroup
+        val index = parent.indexOfChild(gone)
+        val fresh = WebView(this).apply {
+            id = R.id.web
+            layoutParams = gone.layoutParams
+            visibility = gone.visibility
+        }
+        parent.removeView(gone)
+        gone.destroy()
+        parent.addView(fresh, index)
+        web = fresh
+        prepare(fresh)
+        bridged = null
+        client = null
+        loaded = null
+        clearHistory = false
+        page.started()
+        show()
+    }
+
     private fun load(address: String, force: Boolean) {
         if (!force && address == loaded) return
         loaded = address
-        // Failed stays until the client loads (Client.onPageFinished): a try again shows Unreachable until then.
+        offerBridge(address)
+        // Failed stays until the client loads (ClientPage): a try again shows Unreachable until then.
         val current = web.url
         if (force && current != null && ClientOrigin.matches(address, current)) web.reload() else web.loadUrl(address)
     }
 
-    /** Null when the address was taken; otherwise why not. */
-    private fun setAddress(entered: String): String? {
+    /**
+     * Offers the bridge to pages of [address]'s origin, and to no other: the WebView puts it on no page of another
+     * origin, in no frame (ADR 0044). It takes effect for the next page that loads.
+     */
+    private fun offerBridge(address: String) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        val origin = ClientOrigin.rule(address) ?: return
+        if (origin == bridged) return
+        if (bridged != null) WebViewCompat.removeWebMessageListener(web, Bridge.NAME)
+        bridged = null
+        try {
+            WebViewCompat.addWebMessageListener(web, Bridge.NAME, setOf(origin)) { _, message, source, mainFrame, reply ->
+                heard(message, source, mainFrame, reply)
+            }
+            bridged = origin
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "the bridge was not offered: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * A message of the client. The WebView already holds the bridge back from other origins; the app also takes none
+     * from a frame inside the page, and on a locked phone only the hello, which changes nothing.
+     */
+    private fun heard(message: WebMessageCompat, source: Uri, mainFrame: Boolean, reply: JavaScriptReplyProxy) {
+        if (!mainFrame || isDestroyed || !onClient(source.toString())) return
+        val text = message.data ?: return
+        client = reply
+        bridge.receive(text, readOnly = locked())?.let(reply::postMessage)
+    }
+
+    /** Takes the address and loads the client from it. Null when the address was taken; otherwise why not. */
+    private fun moveTo(entered: String): String? {
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         val normalised = Uploader.normalise(entered, allowHttp = debuggable) ?: return getString(R.string.address_invalid)
         if (Settings.address(this)?.let { ClientOrigin.matches(it, normalised) } != true) clearHistory = true
@@ -384,7 +463,7 @@ class MainActivity : Activity() {
     }
 
     private fun connectTo(entered: String) {
-        val problem = setAddress(entered)
+        val problem = moveTo(entered)
         if (problem != null) {
             address.error = problem
             return
@@ -394,21 +473,27 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Paints what shows around the client in [theme] at once: the backdrop behind the system bars and the web view's
-     * own background. The Voice notes view takes the theme when it is opened (select).
+     * Paints the screen in the client's look, as it is: the backdrop behind the system bars, the web view's own
+     * background, the connect screen and the Voice notes view. A new look needs no new screen.
      */
-    private fun paint(theme: HudTheme) {
-        val c = ContextThemeWrapper(this, theme.style)
-        root.background = Hud.Backdrop(c)
-        web.setBackgroundColor(Hud.color(c, R.attr.hudPage))
-        window.decorView.setBackgroundColor(Hud.color(c, R.attr.hudPage))
+    private fun paint() {
+        root.background = Hud.Backdrop(this, palette)
+        web.setBackgroundColor(palette[Role.Page])
+        window.decorView.setBackgroundColor(palette[Role.Page])
         val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        window.insetsController?.setSystemBarsAppearance(if (theme == HudTheme.Gilded) light else 0, light)
+        window.insetsController?.setSystemBarsAppearance(if (palette.light) light else 0, light)
+        Hud.frame(findViewById(R.id.connect_frame), palette)
+        Hud.input(address, palette)
+        Hud.button(findViewById(R.id.connect_button), Hud.Button.Plain, palette)
+        Hud.button(findViewById(R.id.connect_voice_notes), Hud.Button.Plain, palette)
+        Hud.button(toAssistant, Hud.Button.Quiet, palette)
+        Hud.text(root, palette)
+        voice.paint(palette)
     }
 
-    /** Tells the client that the phone's settings or voice notes changed; its This phone section reads them again. */
+    /** Posts the phone's settings and voice notes to the client, after one changed; its This phone section shows them. */
     private fun notifyClient() {
-        if (clientShown) web.evaluateJavascript("window.dispatchEvent(new Event('$CHANGED_EVENT'))", null)
+        client?.postMessage(bridge.phone())
     }
 
     private fun checkPack() {
@@ -421,18 +506,19 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun phoneSettings(): PhoneSettings {
-        val queue = voiceNoteQueue()
+    override fun phoneSettings(): PhoneSettings {
+        val counts = voiceNoteQueue().counts()
         return PhoneSettings(
             address = Settings.address(this),
             transcription = Settings.transcription(this),
             language = Settings.language(this),
             languages = SpeechLanguage.entries.map { it to getString(it.label) },
             speechPack = pack,
-            waiting = queue.waiting().size,
-            refused = queue.refused().size,
-            untranscribed = queue.untranscribed().size,
+            waiting = counts.waiting,
+            refused = counts.refused,
+            untranscribed = counts.untranscribed,
             recording = Recording.active,
+            storedIn = Settings.storedIn(this),
         )
     }
 
@@ -459,21 +545,19 @@ class MainActivity : Activity() {
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            clientShown = onClient(url)
-            mainFrameError = false
+            // The page before this one is gone, and what the app posts to it with it.
+            client = null
+            page.started()
         }
 
-        /**
-         * Not proof the client failed: WebView reports the network's failure to fetch the page even when the service
-         * worker answered it with the cached shell (ADR 0010). Whether the shell is there is checked once it finished.
-         */
+        /** Not proof the client failed (ClientPage): whether the shell is there is checked once the page finished. */
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) mainFrameError = true
+            if (request.isForMainFrame) page.fetchFailed()
         }
 
         /** `tailscale serve` answers 502 while the client's server is down: as out of reach as a failed fetch. */
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (request.isForMainFrame && response.statusCode >= 500) mainFrameError = true
+            if (request.isForMainFrame && response.statusCode >= 500) page.fetchFailed()
         }
 
         override fun onPageFinished(view: WebView, url: String) {
@@ -482,131 +566,119 @@ class MainActivity : Activity() {
                 clearHistory = false
                 view.clearHistory()
             }
-            if (!mainFrameError) return loaded(url)
-            mainFrameError = false
+            val was = page.failed
+            if (!page.finished()) {
+                if (was) show()
+                return
+            }
             // The client's shell has #root; WebView's error page has not. No shell: a first load, or one after the
             // cache was cleared, with the laptop out of reach.
             view.evaluateJavascript("document.getElementById('root') !== null") { shell ->
-                if (isDestroyed) return@evaluateJavascript
-                if (shell == "true") return@evaluateJavascript loaded(url)
-                failed = true
-                clientShown = false
-                show()
+                if (isDestroyed || view !== web) return@evaluateJavascript
+                page.shell(present = shell == "true")
+                if (page.failed) client = null
+                if (page.failed != was) show()
             }
         }
 
-        /** The client is there: from the laptop, or the cached shell while the laptop is out of reach. */
-        private fun loaded(url: String) {
-            if (!failed) return
-            failed = false
-            clientShown = onClient(url)
-            show()
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            Log.w(TAG, "the client's renderer is gone${if (detail.didCrash()) ": it crashed" else ""}")
+            // Not now: the WebView is still in the middle of telling.
+            if (view === web) main.post { if (!isDestroyed && view === web) replaceWeb() }
+            else view.destroy()
+            return true
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-            // WebView's error page runs none of the client's code, so it never calls the bridge.
-            clientShown = onClient(url)
             updateBack(locked())
         }
     }
 
+    // What the client asks over the bridge (BridgeHost). Each arrives on the main thread, from the assistant's origin,
+    // on an unlocked phone (heard).
+
+    override fun recordVoiceNote(reactor: ReactorPlace?) {
+        voice.alignTo(reactor, web.width, web.height)
+        fromClient = true
+        select(Tab.VOICE_NOTES)
+        toggle()
+    }
+
+    override fun openVoiceNotes(reactor: ReactorPlace?) {
+        voice.alignTo(reactor, web.width, web.height)
+        select(Tab.VOICE_NOTES)
+    }
+
+    override fun setLook(palette: Palette) {
+        if (palette == this.palette) return
+        this.palette = palette
+        Settings.setPalette(this, palette)
+        paint()
+        show()
+    }
+
+    override fun setAssistantName(name: String) {
+        if (name == Settings.assistantName(this)) return
+        Settings.setAssistantName(this, name)
+        voice.showName()
+    }
+
     /**
-     * What the client may ask of the app. A call comes on a thread of the WebView, and does nothing unless the window
-     * shows the assistant's origin. A change goes to the main thread.
+     * The page asks the app to move to another address, where the client then loads from and every voice note goes.
+     * The app asks the user first, in a dialog of its own that no page can answer: a page alone moves nothing.
      */
-    private inner class Bridge {
-        /** Starts a voice note on the Voice notes tab, as the side button does; the Assistant tab comes back after. */
-        @JavascriptInterface
-        fun recordVoiceNote() = onMain {
-            alignReactor {
-                fromClient = true
-                select(Tab.VOICE_NOTES)
-                toggle()
-            }
-        }
+    override fun setAddress(address: String): String? {
+        val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val normalised = Uploader.normalise(address, allowHttp = debuggable) ?: return getString(R.string.address_invalid)
+        if (normalised == Settings.address(this)) return null
+        asking?.dismiss()
+        asking = AlertDialog.Builder(this)
+            .setTitle(R.string.address_confirm_title)
+            .setMessage(getString(R.string.address_confirm_body, normalised))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.connect) { _, _ -> if (!locked()) moveTo(normalised) }
+            .setOnDismissListener { asking = null }
+            .show()
+        return null
+    }
 
-        @JavascriptInterface
-        fun openVoiceNotes() = onMain { alignReactor { select(Tab.VOICE_NOTES) } }
+    override fun setTranscription(transcription: Transcription) {
+        Settings.setTranscription(this, transcription)
+        // Audio that waits is now transcribed, or sent, the new way.
+        Uploads.schedule(this)
+        pack = null
+        notifyClient()
+        checkPack()
+    }
 
-        /** The client's theme: the Voice notes tab and the system bars wear the same one. */
-        @JavascriptInterface
-        fun setTheme(key: String) = onMain {
-            val theme = HudTheme.resolve(key)
-            if (theme == Settings.theme(this@MainActivity)) return@onMain
-            Settings.setTheme(this@MainActivity, theme)
-            paint(theme)
-            show()
-        }
+    override fun setLanguage(language: SpeechLanguage) {
+        Settings.setLanguage(this, language)
+        pack = null
+        notifyClient()
+        checkPack()
+    }
 
-        /** The assistant's name, for the header of the Voice notes tab. */
-        @JavascriptInterface
-        fun setAssistantName(name: String) = onMain {
-            // The backend allows 1 to 40 characters on one line; anything else is not a name.
-            val trimmed = name.trim()
-            if (trimmed.isEmpty() || trimmed.codePointCount(0, trimmed.length) > 40 || trimmed.any { it.isISOControl() }) return@onMain
-            if (trimmed == Settings.assistantName(this@MainActivity)) return@onMain
-            Settings.setAssistantName(this@MainActivity, trimmed)
-            voice.showName()
-        }
+    override fun checkSpeechPack() = checkPack()
 
-        /** This phone's settings, as JSON (PhoneSettings). */
-        @JavascriptInterface
-        fun phoneSettings(): String = if (clientShown) this@MainActivity.phoneSettings().json() else "null"
+    override fun downloadSpeechPack() {
+        pack = SpeechPack.DOWNLOADING
+        notifyClient()
+        SpeechPacks.download(this, Settings.language(this)) { checkPack() }
+    }
 
-        /** Takes the address and loads the client from it; returns why not, or an empty string. */
-        @JavascriptInterface
-        fun setAddress(entered: String): String {
-            if (!clientShown) return ""
-            val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-            if (Uploader.normalise(entered, allowHttp = debuggable) == null) return getString(R.string.address_invalid)
-            onMain { this@MainActivity.setAddress(entered) }
-            return ""
-        }
+    override fun shared(): String? = shared
 
-        @JavascriptInterface
-        fun setTranscription(key: String) = onMain {
-            Settings.setTranscription(this@MainActivity, Transcription.resolve(key))
-            // Audio that waits is now transcribed, or sent, the new way.
-            Uploads.schedule(this@MainActivity)
-            pack = null
-            notifyClient()
-            checkPack()
-        }
+    override fun takeShared() {
+        shared = null
+    }
 
-        @JavascriptInterface
-        fun setLanguage(tag: String) = onMain {
-            Settings.setLanguage(this@MainActivity, SpeechLanguage.resolve(tag))
-            pack = null
-            notifyClient()
-            checkPack()
-        }
+    override fun dismissVoiceNotes() {
+        Settings.clearStoredIn(this)
+        notifyClient()
+    }
 
-        @JavascriptInterface
-        fun checkSpeechPack() = onMain { checkPack() }
-
-        @JavascriptInterface
-        fun downloadSpeechPack() = onMain {
-            pack = SpeechPack.DOWNLOADING
-            notifyClient()
-            SpeechPacks.download(this@MainActivity, Settings.language(this@MainActivity)) { checkPack() }
-        }
-
-        /**
-         * Asks the client where its cold open draws the reactor, so Voice notes draws its own in the same place, and
-         * then goes on. Without a cold open on screen the reactor stays where the client last drew it.
-         */
-        private fun alignReactor(then: () -> Unit) {
-            web.evaluateJavascript(REACTOR_TOP) { top ->
-                if (isDestroyed) return@evaluateJavascript
-                top.toFloatOrNull()?.let { voice.alignTo(it) }
-                then()
-            }
-        }
-
-        private fun onMain(action: () -> Unit) {
-            if (!clientShown) return
-            main.post { if (clientShown && !locked()) action() }
-        }
+    override fun reload() {
+        Settings.address(this)?.let { load(it, force = true) }
     }
 
     private fun locked(): Boolean = getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -614,14 +686,12 @@ class MainActivity : Activity() {
     companion object {
         /** The tab to show, from the recording's notification. */
         const val EXTRA_TAB = "tab"
-        /** The bridge's name on window, and the event it fires: client/src/ui/android-bridge/contract.json. */
-        const val BRIDGE = "PersonalAssistantAndroid"
-        const val CHANGED_EVENT = "personal-assistant-android"
+        private const val TAG = "Assistant"
+
+        /** As much shared text as the composer is given: a page of an article, not a book. */
+        private const val SHARED_CHARS = 20_000
         private const val TAB = "tab"
         private const val OVER_LOCK = "over-lock"
         private const val FROM_CLIENT = "from-client"
-
-        /** The top of the cold open's reactor in the client's viewport (Transcript.tsx, `.cold-reactor`), or null. */
-        private const val REACTOR_TOP = "document.querySelector('.cold-reactor')?.getBoundingClientRect().top ?? null"
     }
 }

@@ -2,6 +2,7 @@ package community.flock.personalassistant
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ClientOriginTest {
@@ -33,5 +34,14 @@ class ClientOriginTest {
         assertFalse(ClientOrigin.matches(address, "intent://scan/#Intent;scheme=zxing;end"))
         assertFalse(ClientOrigin.matches(address, "not a url"))
         assertFalse(ClientOrigin.matches("", "https://laptop.tailnet.ts.net/"))
+    }
+
+    @Test
+    fun `the bridge is offered to the address's origin, with the port only when the address names one`() {
+        assertEquals("https://laptop.tailnet.ts.net", ClientOrigin.rule("https://Laptop.tailnet.ts.net/"))
+        assertEquals("https://laptop.tailnet.ts.net:8443", ClientOrigin.rule("https://laptop.tailnet.ts.net:8443/path"))
+        assertEquals("http://localhost:5173", ClientOrigin.rule(" http://localhost:5173 "))
+        assertEquals(null, ClientOrigin.rule("laptop.tailnet.ts.net"))
+        assertEquals(null, ClientOrigin.rule("file:///sdcard/page.html"))
     }
 }

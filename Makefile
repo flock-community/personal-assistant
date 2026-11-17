@@ -101,7 +101,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: whisper searxng android android-bundle android-install android-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: whisper searxng android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli
 
 help: ## Show this help
@@ -375,13 +375,19 @@ android-bundle: ## Build the Android app bundle for Google Play, signed with the
 	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew bundleRelease
 	@echo "==> $(ANDROID_AAB)"
 
-android-test: ## Run the unit tests of the Android app
-	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest
+# lint: the app installs from Android 12 on, and lint is what knows a call that a later Android brought (NewApi).
+android-test: ## Run the unit tests and lint of the Android app
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest lintDebug
+
+# The bridge on a real WebView (BridgeRoundTripTest): needs a phone on USB debugging or a running emulator, unlocked.
+# It installs the development build, which lives beside the user's own app.
+android-device-test: ## Run the Android app's tests on a connected device or emulator
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew connectedDebugAndroidTest
 
 # ADR 0044: the client in the app and the app's bridge must agree (client/src/ui/android-bridge). Run after a change to
 # either side; the browser tests start their own dev server with the fake backend on :5199.
 android-contract: ## Check the client and the Android app against their bridge contract, both sides
-	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest --tests '*BridgeContractTest' --tests '*PhoneSettingsTest'
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest --tests '*BridgeContractTest' --tests '*PhoneSettingsTest' --tests '*PaletteTest'
 	cd client && npx vitest run src/ui/android src/ui/PhoneSettingsSection src/ui/SessionsPanel && npx playwright test e2e/android.spec.ts
 
 android-install: android ## Build the Android app and install it on the phone on USB

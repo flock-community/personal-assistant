@@ -13,6 +13,16 @@ object ClientOrigin {
         return origin(url) == client
     }
 
+    /**
+     * The origin of [address] as the WebView takes it for the pages that get the bridge: `scheme://host`, with the port
+     * when the address names one. Null when the address has no origin.
+     */
+    fun rule(address: String): String? {
+        val uri = runCatching { URI(address.trim()) }.getOrNull() ?: return null
+        val (scheme, host, _) = origin(address) ?: return null
+        return if (uri.port == -1) "$scheme://$host" else "$scheme://$host:${uri.port}"
+    }
+
     private fun origin(url: String): Triple<String, String, Int>? {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null

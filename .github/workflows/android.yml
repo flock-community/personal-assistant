@@ -1,0 +1,26 @@
+name: android
+
+# Paused, as the rust workflow is: unsure paid Actions minutes are allowed for this project. Restore push/pull_request
+# triggers to re-enable.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      # The unit tests and lint. The unit tests hold the app's half of the bridge contract with the client (client/src/ui/android-bridge).
+      # The tests on a device (make android-device-test) need an emulator and are run by hand.
+      - run: make android-test ANDROID_HOME="$ANDROID_HOME"

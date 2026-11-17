@@ -1,19 +1,66 @@
 {
   "global": "PersonalAssistantAndroid",
-  "changedEvent": "personal-assistant-android",
-  "transcriptions": ["laptop", "phone"],
-  "speechPacks": ["installed", "downloading", "available", "unsupported", "no_recogniser"],
-  "themes": ["jarvis", "gilded", "catppuccin-mocha"],
-  "methods": [
+  "version": 2,
+  "calls": [
     "checkSpeechPack",
+    "dismissVoiceNotes",
     "downloadSpeechPack",
+    "hello",
     "openVoiceNotes",
-    "phoneSettings",
     "recordVoiceNote",
+    "reload",
     "setAddress",
     "setAssistantName",
     "setLanguage",
-    "setTheme",
-    "setTranscription"
-  ]
+    "setLook",
+    "setTranscription",
+    "takeShared"
+  ],
+  "lookColors": [
+    "page",
+    "panel",
+    "chrome",
+    "ink",
+    "muted",
+    "line",
+    "line-soft",
+    "accent",
+    "accent-strong",
+    "on-accent",
+    "core",
+    "glow",
+    "frame",
+    "reactor",
+    "light",
+    "reactor-caption",
+    "pending",
+    "danger",
+    "vignette"
+  ],
+  "transcriptions": [
+    "laptop",
+    "phone"
+  ],
+  "speechPacks": [
+    "installed",
+    "downloading",
+    "available",
+    "unsupported",
+    "no_recogniser"
+  ],
+  "legacy": {
+    "changedEvent": "personal-assistant-android",
+    "methods": [
+      "checkSpeechPack",
+      "downloadSpeechPack",
+      "openVoiceNotes",
+      "phoneSettings",
+      "recordVoiceNote",
+      "setAddress",
+      "setAssistantName",
+      "setLanguage",
+      "setTheme",
+      "setTranscription"
+    ]
+  }
 }

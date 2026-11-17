@@ -107,4 +107,31 @@ class VoiceNoteQueueTest {
 
         assertTrue(folder.root.list()!!.isEmpty())
     }
+
+    @Test
+    fun `the counts are those of the lists, whatever state each voice note is in`() {
+        assertEquals(VoiceNoteQueue.Counts(waiting = 0, refused = 0, untranscribed = 0), queue.counts())
+
+        val sent = queue.commit(record(nine))!!
+        val transcribed = queue.commit(record(nine.plusSeconds(1)))!!
+        val refusedAudio = queue.commit(record(nine.plusSeconds(2)))!!
+        val refusedText = queue.commit(record(nine.plusSeconds(3)))!!
+        val setAside = queue.commit(record(nine.plusSeconds(4)))!!
+        record(nine.plusSeconds(5)) // still recording: not counted
+        queue.transcribed(transcribed, "call the plumber")
+        queue.refuse(refusedAudio)
+        queue.refuse(queue.transcribed(refusedText, "buy milk")!!)
+        queue.setAside(setAside)
+        // A crash between writing a transcript and deleting its audio leaves both: one voice note, not two.
+        val both = queue.commit(record(nine.plusSeconds(6)))!!
+        queue.transcribed(both, "water the plants")
+        both.file.writeBytes(ByteArray(Wav.HEADER_BYTES + 4))
+
+        val counts = queue.counts()
+        assertEquals(queue.waiting().size, counts.waiting)
+        assertEquals(queue.refused().size, counts.refused)
+        assertEquals(queue.untranscribed().size, counts.untranscribed)
+        assertEquals(VoiceNoteQueue.Counts(waiting = 3, refused = 2, untranscribed = 1), counts)
+        assertTrue(sent in queue.waiting())
+    }
 }

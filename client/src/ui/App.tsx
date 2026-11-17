@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMediaQuery } from "./motion";
 import { BufferFull, CaptureBuffer, persistenceKept, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain, settled } from "../capture/drain";
@@ -66,7 +66,8 @@ import {
   type MenuCommand,
   type SessionJump,
 } from "./shortcuts";
-import { androidApp } from "./android";
+import { androidApp, androidStore, pageLook, reactorPlace, storedVoiceNoteSession, voiceNotesNeedingUser } from "./android";
+import { clientUpdateReady, shouldLoadUpdate, subscribeClientUpdate } from "./update";
 import { PhoneSettingsSection } from "./PhoneSettingsSection";
 import { FailedReply } from "./FailedReply";
 import { modelProblem } from "./models";
@@ -171,7 +172,8 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     saveTheme(theme);
-    android?.setTheme(theme);
+    // After the theme is on the page: the app draws its Voice notes view in the colours the page now has.
+    android?.call("setLook", pageLook(theme));
   }, [theme]);
 
   // While a request waits for the user, the assistant is not replying: the turn is held on the answer.
@@ -1033,7 +1035,7 @@ export function App() {
   /** The backend's name for the assistant; the Android app's Voice notes header shows it too. */
   function showAssistantName(name: string) {
     setAssistantName(name);
-    android?.setAssistantName(name);
+    android?.call("setAssistantName", name);
   }
 
   async function listModels() {
@@ -1140,6 +1142,57 @@ export function App() {
   const composerCentred = isColdOpen && !pageOpen;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
+
+  // In the Android app: the voice notes on the phone, and the Session the backend stored the last one in (ADR 0044).
+  const [subscribeAndroid, androidSnapshot] = androidStore(android);
+  const androidState = useSyncExternalStore(subscribeAndroid, androidSnapshot, androidSnapshot);
+  const voiceNoteSession = storedVoiceNoteSession(androidState);
+
+  // Text another app shared to the Android app: it goes into the composer of a new Session, for the user to send.
+  // Not while a capture is pending, which belongs to the Session on screen.
+  const shared = androidState?.shared;
+  const [offered, setOffered] = useState<{ key: number; text: string } | undefined>(undefined);
+  const takenShared = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (shared === undefined) takenShared.current = undefined;
+    if (!android || shared === undefined || takenShared.current === shared || pendingCount > 0) return;
+    takenShared.current = shared;
+    android.call("takeShared");
+    const offer = () => setOffered({ key: Date.now(), text: shared });
+    if (messages.length > 0) void startSession(false).then(offer);
+    else offer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared, pendingCount]);
+
+  // A new build of the client is cached behind this one (update.ts): load it at a moment that costs the user nothing.
+  const updateReady = useSyncExternalStore(subscribeClientUpdate, clientUpdateReady, () => false);
+  const interacted = useRef(false);
+  useEffect(() => {
+    const touched = () => {
+      interacted.current = true;
+    };
+    window.addEventListener("pointerdown", touched);
+    window.addEventListener("keydown", touched);
+    return () => {
+      window.removeEventListener("pointerdown", touched);
+      window.removeEventListener("keydown", touched);
+    };
+  }, []);
+  useEffect(() => {
+    const consider = () => {
+      const moment = {
+        ready: updateReady,
+        composerHasText,
+        busy: replyActive || pendingCount > 0,
+        hidden: document.visibilityState === "hidden",
+        interacted: interacted.current,
+      };
+      if (shouldLoadUpdate(moment)) window.location.reload();
+    };
+    consider();
+    document.addEventListener("visibilitychange", consider);
+    return () => document.removeEventListener("visibilitychange", consider);
+  }, [updateReady, composerHasText, replyActive, pendingCount]);
   const firstMessage = messages[0];
   // The poll stops at the reply, before Extraction names the Session; the session list catches up.
   const listed = sessions.find((session) => session.sessionId === sessionIdRef.current);
@@ -1196,7 +1249,8 @@ export function App() {
         onShowSession={onShowSession}
         onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
         onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
-        onRecordVoiceNote={android ? () => android.recordVoiceNote() : undefined}
+        onRecordVoiceNote={android ? () => android.call("recordVoiceNote", reactorPlace()) : undefined}
+        voiceNotesNeedUser={voiceNotesNeedingUser(androidState)}
         onOpenPalette={() => {
           setSessionsOpen(false);
           setPaletteOpen(true);
@@ -1508,6 +1562,29 @@ export function App() {
                     </button>
                   </p>
                 )}
+                {android && voiceNoteSession && voiceNoteSession !== streamedSession && (
+                  <p className="m-0">
+                    Your voice note is in a new Session.{" "}
+                    <button
+                      type="button"
+                      disabled={pendingCount > 0}
+                      onClick={() => {
+                        android.call("dismissVoiceNotes");
+                        void selectSession(voiceNoteSession);
+                      }}
+                      className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-accent underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
+                    >
+                      Open that Session
+                    </button>{" "}
+                    <button
+                      type="button"
+                      onClick={() => android.call("dismissVoiceNotes")}
+                      className="cursor-pointer border-0 bg-transparent p-0 text-muted underline underline-offset-2"
+                    >
+                      Dismiss
+                    </button>
+                  </p>
+                )}
                 {(backend.kind === "unreachable" || pendingCount > 0) && (
                   <p className="m-0">
                     {backend.kind === "unreachable" && <span className="text-danger">Backend unreachable</span>}
@@ -1518,7 +1595,7 @@ export function App() {
               </div>
               {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
               <div hidden={pageOpen}>
-                <Composer onCapture={onCapture} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+                <Composer onCapture={onCapture} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} offered={offered} />
               </div>
             </div>
             {/*

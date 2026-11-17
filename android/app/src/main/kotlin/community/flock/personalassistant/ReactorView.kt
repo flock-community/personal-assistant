@@ -43,10 +43,17 @@ class ReactorView @JvmOverloads constructor(context: Context, attrs: AttributeSe
             invalidate()
         }
 
-    private val reactor = Hud.color(context, R.attr.hudReactor)
-    private val light = Hud.color(context, R.attr.hudLight)
-    private val danger = Hud.color(context, R.attr.hudDanger)
-    private val core = Hud.color(context, R.attr.hudCore)
+    /** The colours of the client's look; a new one is drawn from the next frame on. */
+    var palette: Palette = Palette.Default
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val reactor get() = palette[Role.Reactor]
+    private val light get() = palette[Role.Light]
+    private val danger get() = palette[Role.Danger]
+    private val core get() = palette[Role.Core]
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)

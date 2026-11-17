@@ -21,8 +21,10 @@ android {
         minSdk = 31
         targetSdk = 36
         // Google Play refuses a bundle whose versionCode it has seen: raise it for every upload.
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
+        // The tests on a device: `make android-device-test` (BridgeRoundTripTest).
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -58,5 +60,12 @@ android {
 
 dependencies {
     implementation("androidx.work:work-runtime:2.9.1")
+    // The bridge to the web client: a message listener the WebView offers to the assistant's origin only (ADR 0044).
+    implementation("androidx.webkit:webkit:1.12.1")
     testImplementation("junit:junit:4.13.2")
+    // The unit tests run without Android, whose own org.json is a stub there.
+    testImplementation("org.json:json:20240303")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
