@@ -2,18 +2,20 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use pa_domain::attachment::Attachment;
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::{check_in_message, opening_message};
 use pa_domain::model::{
-    AssistantMessage, ClientGroupRef, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId,
-    UserMessage,
+    AssistantMessage, AttachmentId, ClientGroupRef, Fact, Message, MessageId, Session, SessionId, Thread,
+    ThreadId, UserMessage,
 };
 
 use super::{AssistantService, ConsolidationService, ModeService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
     Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionView, Sessions,
 };
-use crate::port::outbound::StoreError;
+use crate::port::outbound::{StoreError, in_transaction};
+use crate::settings::LiveSettings;
 
 pub struct SessionService {
     ports: Ports,
@@ -22,6 +24,7 @@ pub struct SessionService {
     notebook: Arc<NotebookService>,
     assistant: Arc<AssistantService>,
     modes: Arc<ModeService>,
+    settings: LiveSettings,
 }
 
 impl SessionService {
@@ -32,8 +35,40 @@ impl SessionService {
         notebook: Arc<NotebookService>,
         assistant: Arc<AssistantService>,
         modes: Arc<ModeService>,
+        settings: LiveSettings,
     ) -> Self {
-        Self { ports, replies, consolidation, notebook, assistant, modes }
+        Self { ports, replies, consolidation, notebook, assistant, modes, settings }
+    }
+
+    /// Each Message with the uploads `attached` names for it (ADR 0044), or why they cannot be sent with it.
+    fn with_attachments(
+        &self,
+        messages: Vec<UserMessage>,
+        attached: &HashMap<MessageId, Vec<AttachmentId>>,
+    ) -> Result<Result<Vec<UserMessage>, String>, StoreError> {
+        let max = self.settings.get().attachments.max_per_message as usize;
+        let mut resolved = Vec::new();
+        for message in messages {
+            let ids = attached.get(&message.id).map(Vec::as_slice).unwrap_or_default();
+            if ids.len() > max {
+                return Ok(Err(format!("Message {} has more than {max} attachments", message.id)));
+            }
+            let mut attachments = Vec::new();
+            for id in ids {
+                if attachments.iter().any(|a: &Attachment| a.id == *id) {
+                    return Ok(Err(format!("Attachment {id} is named twice")));
+                }
+                let Some(attachment) = self.ports.attachments.find(*id)? else {
+                    return Ok(Err(format!("No upload with id {id}")));
+                };
+                if self.ports.attachments.message_of(*id)?.is_some_and(|sent_with| sent_with != message.id) {
+                    return Ok(Err(format!("Attachment {id} was sent with another Message")));
+                }
+                attachments.push(attachment);
+            }
+            resolved.push(UserMessage { attachments, ..message });
+        }
+        Ok(Ok(resolved))
     }
 
     /// The Session minted for this client group ref, if one was.
@@ -141,17 +176,27 @@ impl Sessions for SessionService {
         }
         // A Message in a Mode the catalog does not know, or in none, is stored in the default (ADR 0043).
         let catalog = self.modes.current()?;
-        let messages: Vec<Message> = command
-            .messages
-            .iter()
-            .cloned()
+        let resolved = match self.with_attachments(command.messages.clone(), &command.attached)? {
+            Ok(resolved) => resolved,
+            Err(reason) => return Ok(SendOutcome::InvalidAttachments(reason)),
+        };
+        let messages: Vec<Message> = resolved
+            .into_iter()
             .map(|message| Message::User(UserMessage { mode: catalog.received(&message.mode), ..message }))
             .collect();
-        let new: Vec<_> = sessions
-            .append(&session_id, &messages)?
-            .into_iter()
-            .filter_map(|m| m.as_user().cloned())
-            .collect();
+        let new: Vec<_> = in_transaction(self.ports.transactions.as_ref(), || {
+            let appended = sessions.append(&session_id, &messages)?;
+            for message in messages.iter().filter_map(Message::as_user) {
+                let ids: Vec<AttachmentId> = message.attachments.iter().map(|a| a.id).collect();
+                if !ids.is_empty() {
+                    self.ports.attachments.attach(message.id, &ids)?;
+                }
+            }
+            Ok(appended)
+        })?
+        .into_iter()
+        .filter_map(|m| m.as_user().cloned())
+        .collect();
         tracing::debug!(session = %session_id, messages = command.messages.len(), new = new.len(), "received batch");
         if !new.is_empty() {
             self.replies.reply_to(&session_id, new);

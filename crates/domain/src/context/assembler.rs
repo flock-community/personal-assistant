@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use super::{TokenCounter, split};
+use crate::attachment::{Media, media_tokens};
 use crate::format::day;
 use crate::model::{ConnectorExchange, Fact, Message, MessageId, Thread, ThreadId, UserMessage};
 
@@ -117,11 +118,14 @@ pub struct SessionState {
     pub removed_constraints: Vec<String>,
 }
 
-/// `system` is parts 1 and 2. Chat templates accept a system message only before the first turn.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `system` is parts 1 and 2. Chat templates accept a system message only before the first turn. `media` holds the
+/// bytes of the images and videos the user Messages carry; Context Assembly leaves it empty and the reply service
+/// fills it before the model call (ADR 0044).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Context {
     pub system: String,
     pub messages: Vec<Message>,
+    pub media: Media,
 }
 
 /// Everything one turn's Context Assembly reads.
@@ -229,7 +233,7 @@ impl<'t> ContextAssembler<'t> {
             messages.push(Message::User(first));
         }
         messages.extend(part7.map(Message::User));
-        Ok(Context { system, messages })
+        Ok(Context { system, messages, media: Media::new() })
     }
 
     /// Part 5: the turns of `history`, and the chunks of a long `current` input that part 7 has no room for. Recall
@@ -246,7 +250,7 @@ impl<'t> ContextAssembler<'t> {
         let part6_excess = session_state
             .and_then(|state| self.render_state(state, read_back))
             .map_or(0, |text| self.count(&text) as i64 - self.budget.session_state as i64);
-        let part7_size = part7.iter().map(|m| self.count(&m.text) as i64).sum();
+        let part7_size = part7.iter().map(|m| self.user_size(m) as i64).sum();
         self.part5(history, earlier, self.budget.part5(part7_size) - part6_excess.max(0))
     }
 
@@ -295,18 +299,34 @@ impl<'t> ContextAssembler<'t> {
         self.tokens.count(text)
     }
 
-    fn is_long(&self, current: &[UserMessage]) -> bool {
-        current.iter().map(|m| self.count(&m.text) as i64).sum::<i64>() > self.budget.part7_limit()
+    /// A Message's text and the images and videos it sends (ADR 0044).
+    fn user_size(&self, message: &UserMessage) -> usize {
+        self.count(&message.text) + media_tokens(message)
     }
 
-    /// Each chunk keeps the id and time of the Message it comes from.
+    fn size(&self, message: &Message) -> usize {
+        match message {
+            Message::User(m) => self.user_size(m),
+            other => self.count(other.text()),
+        }
+    }
+
+    fn is_long(&self, current: &[UserMessage]) -> bool {
+        current.iter().map(|m| self.user_size(m) as i64).sum::<i64>() > self.budget.part7_limit()
+    }
+
+    /// Each chunk keeps the id and time of the Message it comes from; its last chunk keeps its images and videos.
     fn chunks(&self, current: &[UserMessage]) -> Vec<UserMessage> {
         current
             .iter()
             .flat_map(|message| {
-                split(&message.text, self.budget.chunk, self.tokens)
-                    .into_iter()
-                    .map(|text| UserMessage { text, ..message.clone() })
+                let pieces = split(&message.text, self.budget.chunk, self.tokens);
+                let last = pieces.len().saturating_sub(1);
+                pieces.into_iter().enumerate().map(move |(index, text)| UserMessage {
+                    text,
+                    attachments: if index == last { message.attachments.clone() } else { Vec::new() },
+                    ..message.clone()
+                })
             })
             .collect()
     }
@@ -322,7 +342,7 @@ impl<'t> ContextAssembler<'t> {
             .iter()
             .rev()
             .take_while(|chunk| {
-                size += self.count(&chunk.text) as i64;
+                size += self.user_size(chunk) as i64;
                 size <= self.budget.part7_limit()
             })
             .count();
@@ -336,12 +356,12 @@ impl<'t> ContextAssembler<'t> {
             return self.turn_window(history, limit);
         }
         let mut turns = self.turn_window(history, limit.min(self.budget.part5_floor as i64));
-        let mut room = limit - turns.iter().map(|m| self.count(m.text()) as i64).sum::<i64>();
+        let mut room = limit - turns.iter().map(|m| self.size(m) as i64).sum::<i64>();
         let kept = earlier
             .iter()
             .rev()
             .take_while(|chunk| {
-                room -= self.count(&chunk.text) as i64;
+                room -= self.user_size(chunk) as i64;
                 room >= 0
             })
             .count();
@@ -351,7 +371,7 @@ impl<'t> ContextAssembler<'t> {
 
     /// Part 5 starts at a multiple of drop-block, so its start, and the cached prefix, moves only in blocks.
     fn turn_window(&self, candidates: &[Message], limit: i64) -> Vec<Message> {
-        let sizes: Vec<i64> = candidates.iter().map(|m| self.count(m.text()) as i64).collect();
+        let sizes: Vec<i64> = candidates.iter().map(|m| self.size(m) as i64).collect();
         let fits = |start: usize| sizes[start..].iter().sum::<i64>() <= limit;
         let mut start = (0..=candidates.len())
             .step_by(self.budget.drop_block.max(1))

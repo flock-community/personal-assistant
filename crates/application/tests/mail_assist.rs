@@ -221,7 +221,12 @@ async fn send(services: &Services, text: &str) -> pa_domain::model::SessionId {
     let message = UserMessage::new(MessageId::mint(), "2026-11-01T08:00:00Z".parse().unwrap(), text);
     let outcome = services
         .sessions
-        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .send(SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![message],
+        })
         .await
         .unwrap();
     let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };

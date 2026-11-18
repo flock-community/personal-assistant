@@ -1,6 +1,9 @@
 //! The OpenAI-compatible wire format the model servers speak.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use pa_application::port::outbound::ModelError;
+use pa_domain::attachment::AttachmentKind;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::mail::VerdictReply;
@@ -8,11 +11,45 @@ use pa_domain::round::BriefReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// A message's content: text, or text and the images and videos after it (ADR 0044).
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Content<'a> {
+    Text(&'a str),
+    Parts(Vec<Part<'a>>),
+}
+
+/// A content part in the OpenAI shape that llama-server, oMLX and vLLM read: a media file is a data URL. `video_url`
+/// is the part vLLM and the Qwen-VL servers take for a video.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(super) enum Part<'a> {
+    Text { text: &'a str },
+    ImageUrl { image_url: DataUrl },
+    VideoUrl { video_url: DataUrl },
+}
+
+#[derive(Serialize)]
+pub(super) struct DataUrl {
+    pub url: String,
+}
+
+impl Part<'_> {
+    pub fn media(kind: AttachmentKind, media_type: &str, bytes: &[u8]) -> Option<Self> {
+        let url = DataUrl { url: format!("data:{media_type};base64,{}", STANDARD.encode(bytes)) };
+        match kind {
+            AttachmentKind::Image => Some(Part::ImageUrl { image_url: url }),
+            AttachmentKind::Video => Some(Part::VideoUrl { video_url: url }),
+            AttachmentKind::Document | AttachmentKind::File => None,
+        }
+    }
+}
+
 /// An assistant message that asks for a tool has no content, and a tool message answers one call by its id.
 #[derive(Serialize)]
 pub(super) struct ChatMessage<'a> {
     pub role: &'static str,
-    pub content: Option<&'a str>,
+    pub content: Option<Content<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<WireToolCall<'a>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -21,7 +58,16 @@ pub(super) struct ChatMessage<'a> {
 
 impl<'a> ChatMessage<'a> {
     pub fn text(role: &'static str, content: &'a str) -> Self {
-        Self { role, content: Some(content), tool_calls: None, tool_call_id: None }
+        Self { role, content: Some(Content::Text(content)), tool_calls: None, tool_call_id: None }
+    }
+
+    /// A user message with its images and videos after its text.
+    pub fn with_media(content: &'a str, media: Vec<Part<'a>>) -> Self {
+        if media.is_empty() {
+            return Self::text("user", content);
+        }
+        let parts = std::iter::once(Part::Text { text: content }).chain(media).collect();
+        Self { role: "user", content: Some(Content::Parts(parts)), tool_calls: None, tool_call_id: None }
     }
 
     /// A Connector exchange is the call the model made and the tool message that answered it.
@@ -40,7 +86,7 @@ impl<'a> ChatMessage<'a> {
             },
             Self {
                 role: "tool",
-                content: Some(&exchange.result),
+                content: Some(Content::Text(&exchange.result)),
                 tool_calls: None,
                 tool_call_id: Some(&call.id),
             },

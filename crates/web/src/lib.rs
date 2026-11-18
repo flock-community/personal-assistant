@@ -433,9 +433,14 @@ async fn send_message(cx: &Cx, Form(form): Form<ComposeForm>) -> Result<SeeOther
             authored_at: DateTime::from_timestamp_micros(now.timestamp_micros()).unwrap_or(now),
             text: text.to_string(),
             mode: form.mode.map_or_else(ModeId::unspecified, ModeId),
+            attachments: Vec::new(),
         };
-        let command =
-            SendMessages { session_id: Some(id.clone()), client_group_ref: None, messages: vec![message] };
+        let command = SendMessages {
+            attached: Default::default(),
+            session_id: Some(id.clone()),
+            client_group_ref: None,
+            messages: vec![message],
+        };
         if let SendOutcome::UnknownSession(_) = inbound(cx).sessions.send(command).await? {
             return Err(topcoat::router::error::not_found().into());
         }

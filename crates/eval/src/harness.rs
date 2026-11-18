@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use pa_adapters::outbound::documents::DocumentText;
 use pa_adapters::outbound::model::EstimatedTokenCounter;
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::inbound::{Consolidation, Sessions};
@@ -298,6 +299,8 @@ impl Backend {
             harness: Arc::new(store.clone()),
             pages: Arc::new(store.clone()),
             personal_data: Arc::new(store.clone()),
+            attachments: Arc::new(store.clone()),
+            documents: Arc::new(DocumentText),
             model: model.clone(),
             streams: Arc::new(NoStreams),
             clock: clock.clone(),
@@ -400,6 +403,7 @@ pub fn batch(at: DateTime<Utc>, texts: &[String], mode: Mode) -> Vec<UserMessage
             authored_at: at + chrono::Duration::seconds(10 * index as i64),
             text: text.clone(),
             mode: mode.into(),
+            attachments: Vec::new(),
         })
         .collect()
 }

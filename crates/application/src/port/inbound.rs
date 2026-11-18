@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
+use pa_domain::attachment::Attachment;
 use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
-    ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation, RelationId,
-    Session, SessionId, TaskId, UserMessage,
+    ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
+    RelationId, Session, SessionId, TaskId, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, Skip};
 use pa_domain::tasks::{Project, Task};
@@ -23,11 +24,14 @@ use crate::port::outbound::{
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
 /// for the batch; a client group ref maps every batch with that ref to one Session (ADR 0011).
+/// `attached` names, per Message, the uploads the user sent with it, in order (ADR 0044); a Message it leaves out has
+/// none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SendMessages {
     pub session_id: Option<SessionId>,
     pub client_group_ref: Option<ClientGroupRef>,
     pub messages: Vec<UserMessage>,
+    pub attached: HashMap<MessageId, Vec<AttachmentId>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +43,9 @@ pub enum SendOutcome {
     },
     UnknownSession(SessionId),
     ClosedSession(SessionId),
+    /// Nothing is stored: an upload a Message names is unknown, was sent with another Message, or is one too many.
+    /// The text says which, never what the file holds.
+    InvalidAttachments(String),
 }
 
 /// What came of the user asking for a failed reply again (ADR 0028).
@@ -134,6 +141,38 @@ pub enum VoiceNoteOutcome {
     Unavailable,
     /// The transcription server refused this audio. The device keeps the voice note for the user to decide on.
     Unreadable,
+}
+
+/// A file the client uploads before the Message it is sent with (ADR 0044). The client mints `id`; an upload sent again
+/// under the same id is stored once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upload {
+    pub id: AttachmentId,
+    pub name: String,
+    /// The type the client declared; the bytes decide an image, a video or a document.
+    pub media_type: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UploadOutcome {
+    Stored(Attachment),
+    Empty,
+    /// Over the limit for its kind, in bytes.
+    TooLarge {
+        limit: u64,
+    },
+    /// The client declared an image or a video and the bytes are not one.
+    NotTheDeclaredType,
+}
+
+/// The files the user sends with a Message (ADR 0044).
+#[async_trait]
+pub trait Attachments: Send + Sync {
+    async fn upload(&self, upload: Upload) -> Result<UploadOutcome, StoreError>;
+
+    /// The Attachment and its bytes, for the client to show or save.
+    fn download(&self, id: AttachmentId) -> Result<Option<(Attachment, Vec<u8>)>, StoreError>;
 }
 
 /// Voice notes as the phone sends them (ADR 0034).

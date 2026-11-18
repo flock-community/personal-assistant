@@ -3,6 +3,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use crate::attachment::Attachment;
 use crate::connector::ToolExchange;
 use crate::context::check_in_message;
 pub use crate::modes::{Mode, ModeId};
@@ -35,6 +36,7 @@ uuid_id!(DisclosureId);
 uuid_id!(ProjectId);
 uuid_id!(TaskId);
 uuid_id!(RoundId);
+uuid_id!(AttachmentId);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub String);
@@ -162,11 +164,13 @@ pub struct UserMessage {
     pub text: String,
     /// The Mode the user sent this Message in.
     pub mode: ModeId,
+    /// The files the user sent with it, in the order they were added (ADR 0044). Never their bytes.
+    pub attachments: Vec<Attachment>,
 }
 
 impl UserMessage {
     pub fn new(id: MessageId, authored_at: DateTime<Utc>, text: impl Into<String>) -> Self {
-        Self { id, authored_at, text: text.into(), mode: Mode::Sparring.id() }
+        Self { id, authored_at, text: text.into(), mode: Mode::Sparring.id(), attachments: Vec::new() }
     }
 }
 

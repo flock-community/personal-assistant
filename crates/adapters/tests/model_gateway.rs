@@ -47,6 +47,7 @@ fn context() -> Context {
                 authored_at: at,
                 text: "one".into(),
                 mode: Mode::Sparring.id(),
+                attachments: Vec::new(),
             }),
             Message::Assistant(AssistantMessage {
                 id: MessageId::mint(),
@@ -60,8 +61,10 @@ fn context() -> Context {
                 authored_at: at,
                 text: "two".into(),
                 mode: Mode::Sparring.id(),
+                attachments: Vec::new(),
             }),
         ],
+        media: Default::default(),
     }
 }
 
@@ -733,4 +736,69 @@ async fn thinking_switched_on_while_running_is_asked_for_from_the_next_reply_on(
 
     let request = body(&mock.received_requests().await.unwrap()[0]);
     assert_eq!(request["chat_template_kwargs"]["enable_thinking"], true);
+}
+
+mod attachments {
+    use std::sync::Arc;
+
+    use pa_domain::attachment::{Attachment, AttachmentKind};
+    use pa_domain::model::AttachmentId;
+
+    use super::*;
+
+    fn attachment(kind: AttachmentKind, media_type: &str) -> Attachment {
+        Attachment {
+            id: AttachmentId::mint(),
+            name: "f".into(),
+            media_type: media_type.into(),
+            size: 3,
+            kind,
+            text: None,
+        }
+    }
+
+    async fn sent(context: &Context) -> Value {
+        let (mock, gateway) = llama().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(whole("A cat."))
+            .mount(&mock)
+            .await;
+        gateway.stream_reply(context, &|_| {}).await.unwrap();
+        body(&mock.received_requests().await.unwrap()[0])
+    }
+
+    #[tokio::test]
+    async fn an_image_and_a_video_follow_the_text_as_data_urls() {
+        let image = attachment(AttachmentKind::Image, "image/png");
+        let video = attachment(AttachmentKind::Video, "video/mp4");
+        let mut context = context();
+        let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
+        last.attachments = vec![image.clone(), video.clone()];
+        context.media.insert(image.id, Arc::new(b"png".to_vec()));
+        context.media.insert(video.id, Arc::new(b"mp4".to_vec()));
+
+        let request = sent(&context).await;
+
+        assert_eq!(
+            request["messages"][3]["content"],
+            json!([
+                { "type": "text", "text": "two" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,cG5n" } },
+                { "type": "video_url", "video_url": { "url": "data:video/mp4;base64,bXA0" } },
+            ])
+        );
+        assert_eq!(request["messages"][1]["content"], "one");
+    }
+
+    #[tokio::test]
+    async fn an_attachment_without_bytes_in_the_context_leaves_the_text_alone() {
+        let mut context = context();
+        let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
+        last.attachments = vec![attachment(AttachmentKind::Image, "image/png")];
+
+        let request = sent(&context).await;
+
+        assert_eq!(request["messages"][3]["content"], "two");
+    }
 }

@@ -84,7 +84,10 @@ async fn everything_the_assistant_holds_goes_and_what_the_user_set_up_stays() {
         panic!("confirmed")
     };
 
-    assert_eq!(data, ErasedData { sessions: 1, messages: 2, facts: 2, relations: 0, disclosures: 0 });
+    assert_eq!(
+        data,
+        ErasedData { sessions: 1, messages: 2, facts: 2, relations: 0, disclosures: 0, attachments: 0 }
+    );
     assert_eq!(notebook_files, app.fakes.model.page_prompts.lock().unwrap().len() + 2);
     assert_eq!(app.sessions_held(), 0);
     assert!(app.statements().is_empty());

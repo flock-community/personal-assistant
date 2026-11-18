@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use pa_domain::attachment::{Media, noted, shown};
 use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
 use pa_domain::context::{
@@ -305,6 +306,35 @@ impl Core {
         ContextAssembler::new(self.budget(), self.tokens.as_ref())
     }
 
+    /// The Message as the model reads it, with the text of its Documents and the images and videos the model takes
+    /// (ADR 0044).
+    fn shown(&self, message: &UserMessage) -> UserMessage {
+        let attachments = self.settings().attachments;
+        shown(message, attachments.support(), attachments.document_tokens, self.tokens.as_ref())
+    }
+
+    fn shown_history(&self, history: &[Message]) -> Vec<Message> {
+        history
+            .iter()
+            .map(|message| match message {
+                Message::User(user) => Message::User(self.shown(user)),
+                other => other.clone(),
+            })
+            .collect()
+    }
+
+    /// The bytes of the images and videos the Context's Messages carry. One that cannot be read leaves the model with
+    /// the line that names it.
+    fn media_of(&self, context: &Context) -> Result<Media, StoreError> {
+        let mut media = Media::new();
+        for attachment in context.messages.iter().filter_map(Message::as_user).flat_map(|m| &m.attachments) {
+            if let Some(bytes) = self.ports.attachments.bytes(attachment.id)? {
+                media.insert(attachment.id, Arc::new(bytes));
+            }
+        }
+        Ok(media)
+    }
+
     /// ADR 0020: a new Message instead of an answer withdraws the requests waiting in the Session, and the model is
     /// told the user went on. Done here, in the Session's order, so a turn still running when the Message arrived
     /// has stored its request by now.
@@ -380,11 +410,15 @@ impl Core {
                 .collect();
         let state = self.session_state(session_id)?;
         let read_back = self.read_back(&session, &history)?;
-        let verbatim_turns = self.assembler().verbatim_turns(&history, state.as_ref(), batch, &read_back);
+        let history = self.shown_history(&history);
+        let shown_batch: Vec<UserMessage> = batch.iter().map(|m| self.shown(m)).collect();
+        let noted_batch: Vec<UserMessage> = batch.iter().map(noted).collect();
+        let verbatim_turns =
+            self.assembler().verbatim_turns(&history, state.as_ref(), &shown_batch, &read_back);
         let dropped_turns = history.len().saturating_sub(verbatim_turns.len());
         let known = self.durable_parts(session.thread_id)?;
         let recalled = if self.settings().parts.recalled {
-            self.recall(&verbatim_turns, batch, &known.shown).await?
+            self.recall(&verbatim_turns, &noted_batch, &known.shown).await?
         } else {
             Vec::new()
         };
@@ -392,12 +426,12 @@ impl Core {
         let calendar = self.calendar_block(now).await;
         let vault = self.vault_block();
         let developments = self.developments(&session, now)?;
-        let context = self.assemble(
+        let mut context = self.assemble(
             &session,
             &history,
             state.as_ref(),
             &read_back,
-            batch,
+            &shown_batch,
             &known,
             &recalled,
             now,
@@ -405,12 +439,14 @@ impl Core {
             vault.as_deref(),
             developments.as_ref().map(|brief| brief.text.as_str()),
         )?;
+        context.media = self.media_of(&context)?;
         tracing::debug!(
             session = %session_id,
             turns = context.messages.len(),
             recalled = recalled.len(),
             system_tokens = self.tokens.count(&context.system),
             dropped_turns,
+            media = context.media.len(),
             "contacting model"
         );
 
@@ -520,7 +556,8 @@ impl Core {
             Some(brief) => without_developments(&context, &brief.text),
             None => context,
         };
-        self.extract(&session, &reply, &context, &verbatim_turns, &known.shown, &recalled, batch, 0).await
+        self.extract(&session, &reply, &context, &verbatim_turns, &known.shown, &recalled, &noted_batch, 0)
+            .await
     }
 
     /// Asks the model until it replies or asks for a call that needs an Approval. A call a standing Approval covers
@@ -643,7 +680,11 @@ impl Core {
             .collect();
         let state = self.session_state(&as_of_reply.id)?;
         let read_back = self.read_back(&as_of_reply, &history)?;
-        let verbatim_turns = self.assembler().verbatim_turns(&history, state.as_ref(), &batch, &read_back);
+        let history = self.shown_history(&history);
+        let shown_batch: Vec<UserMessage> = batch.iter().map(|m| self.shown(m)).collect();
+        let batch: Vec<UserMessage> = batch.iter().map(noted).collect();
+        let verbatim_turns =
+            self.assembler().verbatim_turns(&history, state.as_ref(), &shown_batch, &read_back);
         let known = self.durable_parts(as_of_reply.thread_id)?;
         let mut recalled = Vec::new();
         for id in &reply.recalled {
@@ -654,7 +695,7 @@ impl Core {
             &history,
             state.as_ref(),
             &read_back,
-            &batch,
+            &shown_batch,
             &known,
             &recalled,
             reply.authored_at,
@@ -778,10 +819,12 @@ impl Core {
         chunks_done: usize,
     ) -> Result<(), Failure> {
         let inputs = self.assembler().extraction_inputs(batch);
-        // ADR 0021: Extraction writes no Facts from what a Connector returned, so it does not read it.
+        // ADR 0021: Extraction writes no Facts from what a Connector returned, so it does not read it. Nor does it
+        // look at images or videos: a file is not something the user said (ADR 0044).
         let context = &Context {
             system: context.system.clone(),
             messages: context.messages.iter().filter(|m| m.as_exchange().is_none()).cloned().collect(),
+            media: Media::new(),
         };
         for (index, input) in inputs.iter().enumerate().skip(chunks_done) {
             let chunk = (inputs.len() > 1).then_some(ChunkPosition { number: index + 1, of: inputs.len() });
@@ -1261,5 +1304,6 @@ fn without_developments(context: &Context, brief: &str) -> Context {
                 other => other.clone(),
             })
             .collect(),
+        media: context.media.clone(),
     }
 }

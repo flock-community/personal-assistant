@@ -19,6 +19,7 @@ const ERASED: &[&str] = &[
     "DELETE FROM standing_approvals WHERE session_id IS NOT NULL",
     "DELETE FROM session_states",
     "DELETE FROM pending_extractions",
+    "DELETE FROM attachments",
     "DELETE FROM messages",
     "DELETE FROM facts_fts",
     "DELETE FROM facts",
@@ -48,6 +49,7 @@ impl PersonalDataStore for SqliteStore {
                 facts: count(c, "facts")?,
                 relations: count(c, "relations")?,
                 disclosures: count(c, "disclosures")?,
+                attachments: count(c, "attachments")?,
             };
             for statement in ERASED {
                 c.execute(statement, [])?;

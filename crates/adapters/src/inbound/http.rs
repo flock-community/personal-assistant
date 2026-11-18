@@ -6,14 +6,17 @@ mod dto;
 use chrono::NaiveDate;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
+use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
     AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, Rename, RetryOutcome,
-    SendOutcome, SubjectErasure, TaskAssignment, TaskCreation, TaskEdit, VaultChange, VaultRefusal,
-    VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    SendOutcome, SubjectErasure, TaskAssignment, TaskCreation, TaskEdit, Upload, UploadOutcome, VaultChange,
+    VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
-use pa_domain::model::{ApprovalId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, TaskId};
+use pa_domain::model::{
+    ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, TaskId,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -40,7 +43,10 @@ mod params {
 pub fn routes(builder: RouterBuilder) -> RouterBuilder {
     builder
         .layer(BodyLimit::max(VOICE_NOTE_LIMIT).at("/voice-notes"))
+        .layer(BodyLimit::max(UPLOAD_LIMIT).at("/attachments"))
         .route(post_messages)
+        .route(upload_attachment)
+        .route(get_attachment)
         .route(post_voice_note)
         .route(open_session)
         .route(list_sessions)
@@ -145,7 +151,77 @@ async fn post_messages(cx: &Cx, JsonBody(body): JsonBody<SendMessagesDto>) -> Re
         SendOutcome::UnknownSession(id) => {
             problem(StatusCode::BAD_REQUEST, "unknown-session", Some(format!("No session with id {id}")))
         }
+        SendOutcome::InvalidAttachments(reason) => {
+            problem(StatusCode::BAD_REQUEST, "invalid-attachments", Some(reason))
+        }
     })
+}
+
+/// The largest upload the router buffers; the Harness Settings set the limit of each kind under it (ADR 0044).
+const UPLOAD_LIMIT: usize = MAX_UPLOAD_MB as usize * 1024 * 1024;
+
+fn attachment_id(cx: &Cx) -> Option<AttachmentId> {
+    let id = path_param::<params::Id>(cx).to_string();
+    dto::is_message_id(&id).then(|| id.parse().ok().map(AttachmentId)).flatten()
+}
+
+/// A file the user sends with a Message, uploaded before the Message (ADR 0044). The client mints the id; the body is
+/// the file, `Content-Type` the type it declares and `Attachment-Name` the file name, percent-encoded UTF-8.
+#[route(PUT "/attachments/{id}")]
+async fn upload_attachment(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
+    let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string()));
+    let Some(id) = attachment_id(cx) else { return Ok(invalid("id")) };
+    let header = |name: &str| headers(cx).get(name).and_then(|value| value.to_str().ok()).map(str::trim);
+    let name = dto::percent_decoded(header("attachment-name").unwrap_or_default());
+    let media_type = header("content-type").unwrap_or_default().to_string();
+    let upload = Upload { id, name, media_type, bytes: body.to_vec() };
+    Ok(match inbound(cx).attachments.upload(upload).await? {
+        UploadOutcome::Stored(attachment) => ok(dto::attachment(&attachment)),
+        UploadOutcome::Empty => invalid("body"),
+        UploadOutcome::TooLarge { limit } => problem(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "attachment-too-large",
+            Some(format!("Files of this kind may be at most {} MiB", limit / (1024 * 1024))),
+        ),
+        UploadOutcome::NotTheDeclaredType => problem(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported-media-type",
+            Some("The file is not an image or a video of a type the assistant sends".into()),
+        ),
+    })
+}
+
+/// Media types a browser may show inline from this origin. Anything else downloads, so a file the user attached never
+/// runs as a page of the client's origin.
+const INLINE: [&str; 7] =
+    ["image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4", "video/webm", "video/quicktime"];
+
+#[route(GET "/attachments/{id}")]
+async fn get_attachment(cx: &Cx) -> Result<Response> {
+    let found = match attachment_id(cx) {
+        Some(id) => inbound(cx).attachments.download(id)?,
+        None => None,
+    };
+    let Some((attachment, bytes)) = found else {
+        let (status, Json(body)) = problem(StatusCode::NOT_FOUND, "not-found", None);
+        return Ok(Response::builder()
+            .status(status)
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))?);
+    };
+    let inline = INLINE.contains(&attachment.media_type.as_str());
+    let disposition = if inline { "inline" } else { "attachment" };
+    let media_type = if inline { attachment.media_type.as_str() } else { "application/octet-stream" };
+    Ok(Response::builder()
+        .header("Content-Type", media_type)
+        .header(
+            "Content-Disposition",
+            format!("{disposition}; filename*=UTF-8''{}", dto::percent_encoded(&attachment.name)),
+        )
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "sandbox")
+        .header("Cache-Control", "private, max-age=31536000, immutable")
+        .body(Body::from(bytes))?)
 }
 
 /// The largest voice note the backend takes: about half an hour of 16 kHz mono 16-bit WAV. The phone stops a

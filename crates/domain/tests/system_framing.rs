@@ -18,6 +18,7 @@ fn question() -> Message {
         authored_at: at(),
         text: "When do we move?".into(),
         mode: Mode::Sparring.id(),
+        attachments: Vec::new(),
     })
 }
 
@@ -320,6 +321,7 @@ fn check_in_session(opened_at: &str, answer: Option<&str>) -> Session {
             authored_at: opened_at,
             text: text.into(),
             mode: Mode::Sparring.id(),
+            attachments: Vec::new(),
         })
     });
     session(opened_at, [check_in].into_iter().chain(answer).collect())

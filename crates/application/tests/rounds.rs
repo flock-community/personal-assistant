@@ -107,7 +107,12 @@ impl Round {
         let outcome = self
             .services
             .sessions
-            .send(SendMessages { session_id, client_group_ref: None, messages: vec![message] })
+            .send(SendMessages {
+                attached: Default::default(),
+                session_id,
+                client_group_ref: None,
+                messages: vec![message],
+            })
             .await
             .unwrap();
         let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };

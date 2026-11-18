@@ -1,5 +1,6 @@
 //! The wire types of `session.ws`.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -9,10 +10,12 @@ use pa_application::port::inbound::{
     SendMessages, SessionListItem, SessionView, Upcoming, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
+use pa_domain::attachment::Attachment;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
-    ClientGroupRef, Fact, FactId, Message, MessageId, ModeId, Provenance, Relation, SessionId, UserMessage,
+    AttachmentId, ClientGroupRef, Fact, FactId, Message, MessageId, ModeId, Provenance, Relation, SessionId,
+    UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief};
 use pa_domain::tasks::{Project, Task};
@@ -26,6 +29,37 @@ static MESSAGE_ID: LazyLock<Regex> = LazyLock::new(|| {
 
 pub(super) fn is_message_id(id: &str) -> bool {
     MESSAGE_ID.is_match(id)
+}
+
+/// Percent-encoded UTF-8 as the client sends a file name in a header; a malformed escape stays as it is.
+pub(super) fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok());
+        match (bytes[i], hex.and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// RFC 5987 encoding for `filename*`: every byte outside the unreserved set is escaped.
+pub(super) fn percent_encoded(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -45,6 +79,15 @@ struct UserMessageDto {
     text: String,
     /// Absent, or a Mode the catalog does not know, means the default for a new Session; never refused (ADR 0042).
     mode: Option<String>,
+    /// The uploads sent with the Message (ADR 0044). Only `attachmentId` is read: the rest is what the upload stored.
+    #[serde(default)]
+    attachments: Vec<AttachmentRefDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentRefDto {
+    attachment_id: String,
 }
 
 /// The user Messages a failed reply answered, to answer again (ADR 0028).
@@ -207,12 +250,22 @@ impl SendMessagesDto {
             .messages
             .iter()
             .enumerate()
-            .filter(|(_, m)| !MESSAGE_ID.is_match(&m.message_id))
-            .map(|(i, _)| format!("messages[{i}].messageId"))
+            .flat_map(|(i, m)| {
+                let message =
+                    (!MESSAGE_ID.is_match(&m.message_id)).then(|| format!("messages[{i}].messageId"));
+                let attachments = m
+                    .attachments
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| !MESSAGE_ID.is_match(&a.attachment_id))
+                    .map(move |(j, _)| format!("messages[{i}].attachments[{j}].attachmentId"));
+                message.into_iter().chain(attachments)
+            })
             .collect();
         if !invalid.is_empty() {
             return Err(("invalid-fields", invalid.join(", ")));
         }
+        let mut attached = HashMap::new();
         let messages = self
             .messages
             .into_iter()
@@ -221,16 +274,27 @@ impl SendMessagesDto {
                     .map_err(|e| ("invalid-authored-at", e.to_string()))?
                     .with_timezone(&Utc);
                 let id = m.message_id.parse().map_err(|_| ("invalid-fields", "messageId".to_string()))?;
+                let ids: Vec<AttachmentId> = m
+                    .attachments
+                    .iter()
+                    .map(|a| a.attachment_id.parse().map(AttachmentId))
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| ("invalid-fields", "attachmentId".to_string()))?;
+                if !ids.is_empty() {
+                    attached.insert(MessageId(id), ids);
+                }
                 Ok(UserMessage {
                     id: MessageId(id),
                     authored_at,
                     text: m.text,
                     // An unknown Mode is stored in the default, never refused: the capture must not be lost (ADR 0043).
                     mode: m.mode.map_or_else(ModeId::unspecified, ModeId),
+                    attachments: Vec::new(),
                 })
             })
             .collect::<Result<_, _>>()?;
         Ok(SendMessages {
+            attached,
             session_id: self.session_id.map(SessionId),
             client_group_ref: self.client_group_ref.map(ClientGroupRef),
             messages,
@@ -263,6 +327,7 @@ fn message(message: &Message, view: &SessionView) -> Option<Value> {
             "authoredAt": instant(m.authored_at),
             "text": m.text,
             "mode": m.mode.0,
+            "attachments": m.attachments.iter().map(attachment).collect::<Vec<_>>(),
         }),
         Message::Exchange(_) => return None,
         Message::Assistant(m) => json!({
@@ -276,6 +341,17 @@ fn message(message: &Message, view: &SessionView) -> Option<Value> {
                 "statement": f.statement,
             })).collect::<Vec<_>>(),
         }),
+    })
+}
+
+/// An Attachment as the client lists it (ADR 0044); its bytes are at `GET /attachments/{id}`.
+pub(super) fn attachment(a: &Attachment) -> Value {
+    json!({
+        "attachmentId": a.id.to_string(),
+        "name": a.name,
+        "mediaType": a.media_type,
+        "size": a.size,
+        "kind": a.kind.code(),
     })
 }
 

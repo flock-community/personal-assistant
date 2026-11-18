@@ -47,7 +47,13 @@ fn at() -> DateTime<Utc> {
 }
 
 fn user(text: &str) -> UserMessage {
-    UserMessage { id: MessageId::mint(), authored_at: at(), text: text.into(), mode: Mode::Sparring.id() }
+    UserMessage {
+        id: MessageId::mint(),
+        authored_at: at(),
+        text: text.into(),
+        mode: Mode::Sparring.id(),
+        attachments: Vec::new(),
+    }
 }
 
 fn thread(name: &str) -> Thread {

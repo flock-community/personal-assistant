@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
+use pa_domain::attachment::{Attachment, DocumentFormat};
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{
     ApprovalChoice, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval, ToolCall,
@@ -16,8 +17,9 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, MailVerdict, VerdictReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
-    MessageId, ProjectId, Relation, RelationId, Session, SessionId, TaskId, Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
+    FactId, Message, MessageId, ProjectId, Relation, RelationId, Session, SessionId, TaskId, Thread,
+    ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
@@ -663,8 +665,8 @@ pub trait NoteTaskSource: Send + Sync {
 pub trait PersonalDataStore: Send + Sync {
     /// Destroys every Session with its Messages, session state and Connector exchanges, every Fact with its
     /// full-text entry and embedding, every Thread, Thread summary and Relation, every request for an Approval and
-    /// every Approval for one Session, every Disclosure, every Notebook page record and every Blocked Call, every Project and Task, every mail summary,
-    /// verdict and draft, and every Round with its Watermarks and Latest developments.
+    /// every Approval for one Session, every Disclosure, every Notebook page record and every Blocked Call, every Project and Task, every Attachment with its bytes,
+    /// every mail summary, verdict and draft, and every Round with its Watermarks and Latest developments.
     fn erase_personal_data(&self) -> Result<ErasedData, StoreError>;
 }
 
@@ -676,6 +678,7 @@ pub struct ErasedData {
     pub facts: usize,
     pub relations: usize,
     pub disclosures: usize,
+    pub attachments: usize,
 }
 
 /// How the notes the assistant wrote in the Vault fared in Erase Everything; counts only.
@@ -973,4 +976,30 @@ impl Clock for SystemClock {
         // Stored instants have microsecond precision; minting them at that precision keeps a read equal to a write.
         DateTime::from_timestamp_micros(now.timestamp_micros()).unwrap_or(now)
     }
+}
+
+/// The Attachments the user uploaded, with their bytes (ADR 0044). Personal Data: Erase Everything destroys them with
+/// the Messages.
+pub trait AttachmentStore: Send + Sync {
+    /// Stores an upload under its id. An id already stored keeps what it holds: the client sends an upload again
+    /// after a lost answer.
+    fn save(&self, attachment: &Attachment, bytes: &[u8]) -> Result<(), StoreError>;
+
+    fn find(&self, id: AttachmentId) -> Result<Option<Attachment>, StoreError>;
+
+    /// The Message the Attachment was sent with; None while it is not sent.
+    fn message_of(&self, id: AttachmentId) -> Result<Option<MessageId>, StoreError>;
+
+    fn bytes(&self, id: AttachmentId) -> Result<Option<Vec<u8>>, StoreError>;
+
+    /// Joins the uploads to the Message they were sent with, in this order.
+    fn attach(&self, message_id: MessageId, ids: &[AttachmentId]) -> Result<(), StoreError>;
+
+    /// Destroys the uploads no Message names that were stored before `before`; returns how many.
+    fn erase_unsent(&self, before: DateTime<Utc>) -> Result<usize, StoreError>;
+}
+
+/// Reads the text of a PDF or a Word document (ADR 0044). None when the file holds no text it can read.
+pub trait DocumentReader: Send + Sync {
+    fn text(&self, format: DocumentFormat, bytes: &[u8]) -> Option<String>;
 }

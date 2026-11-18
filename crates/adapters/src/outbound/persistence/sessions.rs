@@ -13,6 +13,7 @@ use pa_domain::model::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::SqliteStore;
+use super::attachments::attachments_of;
 use super::codec::{Id, decode_instant, encode_instant, join_ids, message_id, split_ids, thread_id};
 
 const SESSION_COLUMNS: &str = "id, opened_at, client_group_ref, thread_id, closed_at, title";
@@ -38,7 +39,7 @@ fn to_message(row: &Row<'_>) -> rusqlite::Result<Message> {
         "USER" => {
             // Any Mode the catalog ever held, retired or not (ADR 0043).
             let mode = ModeId(row.get(6)?);
-            Ok(Message::User(UserMessage { id, authored_at, text, mode }))
+            Ok(Message::User(UserMessage { id, authored_at, text, mode, attachments: Vec::new() }))
         }
         "ASSISTANT" => Ok(Message::Assistant(AssistantMessage {
             id,
@@ -67,6 +68,11 @@ fn find_session(c: &Connection, id: &SessionId) -> rusqlite::Result<Option<Sessi
         .prepare("SELECT id, role, authored_at, text, answers, recalled, mode FROM messages WHERE session_id = ?1 ORDER BY rowid")?
         .query_map([&id.0], to_message)?
         .collect::<rusqlite::Result<_>>()?;
+    for message in &mut session.messages {
+        if let Message::User(user) = message {
+            user.attachments = attachments_of(c, user.id)?;
+        }
+    }
     Ok(Some(session))
 }
 

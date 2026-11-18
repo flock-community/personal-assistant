@@ -4,6 +4,7 @@
 
 mod approvals;
 mod assistant;
+mod attachments;
 mod blocked;
 mod codec;
 mod encryption;

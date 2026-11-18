@@ -8,7 +8,8 @@ use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
 use pa_application::settings::{
-    ContextParts, KindLimit, MailAssistSettings, RecallSettings, RoundSettings, RoundSources, Settings,
+    AttachmentSettings, ContextParts, KindLimit, MailAssistSettings, RecallSettings, RoundSettings,
+    RoundSources, Settings,
 };
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
 use pa_domain::vault::{DEFAULT_WRITABLE_FOLDER, VaultChoice};
@@ -31,6 +32,51 @@ pub struct Config {
     pub rounds: RoundsConfig,
     pub connectors: ConnectorsConfig,
     pub vault: VaultConfig,
+    pub attachments: AttachmentsConfig,
+}
+
+/// Attachments (ADR 0044): whether the chat model takes images and videos, and the limits of what the user sends.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AttachmentsConfig {
+    pub vision: bool,
+    pub video: bool,
+    pub max_per_message: u32,
+    pub max_file_mb: u32,
+    pub max_video_mb: u32,
+    pub document_tokens: usize,
+}
+
+impl From<AttachmentSettings> for AttachmentsConfig {
+    fn from(a: AttachmentSettings) -> Self {
+        Self {
+            vision: a.vision,
+            video: a.video,
+            max_per_message: a.max_per_message,
+            max_file_mb: a.max_file_mb,
+            max_video_mb: a.max_video_mb,
+            document_tokens: a.document_tokens,
+        }
+    }
+}
+
+impl From<&AttachmentsConfig> for AttachmentSettings {
+    fn from(a: &AttachmentsConfig) -> Self {
+        Self {
+            vision: a.vision,
+            video: a.video,
+            max_per_message: a.max_per_message,
+            max_file_mb: a.max_file_mb,
+            max_video_mb: a.max_video_mb,
+            document_tokens: a.document_tokens,
+        }
+    }
+}
+
+impl Default for AttachmentsConfig {
+    fn default() -> Self {
+        Settings::default().attachments.into()
+    }
 }
 
 /// The user's Vault (ADR 0037): their own folder of notes, off while `path` is blank. A Vault the user saves in the
@@ -689,6 +735,7 @@ impl Config {
             assistant_name: assistant_name(&self.assistant.name)
                 .context("assistant.name must be 1 to 40 characters on one line")?,
             vault: self.vault_choice(),
+            attachments: (&self.attachments).into(),
         })
     }
 
@@ -740,6 +787,7 @@ impl Config {
         config.calendar.days = s.calendar_days;
         config.mail_assist = s.mail_assist.into();
         config.rounds = s.rounds.into();
+        config.attachments = s.attachments.into();
         config.inference.enable_thinking = harness.enable_thinking;
         config.connectors.gmail.enabled = harness.connectors.gmail;
         config.connectors.web_search.enabled = harness.connectors.web_search;

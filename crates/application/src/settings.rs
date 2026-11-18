@@ -1,5 +1,6 @@
 use std::sync::{Arc, RwLock};
 
+use pa_domain::attachment::{AttachmentKind, MediaSupport};
 use pa_domain::context::{Budget, OnboardingLength, Place};
 use pa_domain::vault::VaultChoice;
 
@@ -74,6 +75,31 @@ pub struct RoundSettings {
     pub sources: RoundSources,
 }
 
+/// What the user may send with a Message and what reaches the model (ADR 0044). `vision` and `video` say whether the
+/// model in use takes images and videos: the model server does not tell. The sizes are in MiB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttachmentSettings {
+    pub vision: bool,
+    pub video: bool,
+    pub max_per_message: u32,
+    pub max_file_mb: u32,
+    pub max_video_mb: u32,
+    /// The most tokens of one Document's text the model reads.
+    pub document_tokens: usize,
+}
+
+impl AttachmentSettings {
+    pub fn support(&self) -> MediaSupport {
+        MediaSupport { images: self.vision, video: self.video }
+    }
+
+    /// The largest upload of this kind, in bytes.
+    pub fn max_bytes(&self, kind: AttachmentKind) -> u64 {
+        let mb = if kind == AttachmentKind::Video { self.max_video_mb } else { self.max_file_mb };
+        u64::from(mb) * 1024 * 1024
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub budget: Budget,
@@ -89,6 +115,7 @@ pub struct Settings {
     pub assistant_name: String,
     /// The Vault the configuration names (ADR 0037); one the user saves in the client takes its place.
     pub vault: Option<VaultChoice>,
+    pub attachments: AttachmentSettings,
 }
 
 impl Default for Settings {
@@ -139,6 +166,14 @@ impl Default for Settings {
             },
             assistant_name: pa_domain::context::DEFAULT_ASSISTANT_NAME.into(),
             vault: None,
+            attachments: AttachmentSettings {
+                vision: true,
+                video: false,
+                max_per_message: 10,
+                max_file_mb: 25,
+                max_video_mb: 200,
+                document_tokens: 4_000,
+            },
         }
     }
 }

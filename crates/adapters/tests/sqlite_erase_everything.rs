@@ -4,11 +4,12 @@
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, DisclosureStore, ErasedData, FactStore,
-    HarnessStore, MailAssistStore, PageSources, PersonalDataStore, RelationStore, RoundStore,
-    SessionRepository, SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore, VaultSettingStore,
-    WrittenPage,
+    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, DisclosureStore,
+    ErasedData, FactStore, HarnessStore, MailAssistStore, PageSources, PersonalDataStore, RelationStore,
+    RoundStore, SessionRepository, SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore,
+    VaultSettingStore, WrittenPage,
 };
+use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
     ToolKind,
@@ -17,8 +18,8 @@ use pa_domain::context::SessionState;
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, DisclosureId, Fact, FactId, Message, MessageId, ProjectId, Provenance,
-    RoundId, Session, SessionId, Subject, TaskId, Thread, ThreadId, ThreadSummary, UserMessage,
+    ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, Message, MessageId, ProjectId,
+    Provenance, RoundId, Session, SessionId, Subject, TaskId, Thread, ThreadId, ThreadSummary, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, RoundOutcome};
 use pa_domain::tasks::{Project, Task};
@@ -75,6 +76,16 @@ fn fill(store: &SqliteStore) -> SessionId {
     let question =
         UserMessage::new(MessageId::mint(), at("2026-09-25T06:00:00Z"), format!("we move {TOKEN}"));
     store.append(&session, &[Message::User(question.clone())]).unwrap();
+    let attachment = Attachment {
+        id: AttachmentId::mint(),
+        name: format!("{TOKEN}.txt"),
+        media_type: "text/plain".into(),
+        size: 12,
+        kind: AttachmentKind::Document,
+        text: Some(TOKEN.into()),
+    };
+    AttachmentStore::save(store, &attachment, format!("bytes {TOKEN}").as_bytes()).unwrap();
+    store.attach(question.id, &[attachment.id]).unwrap();
     let reply = AssistantMessage {
         id: MessageId::mint(),
         authored_at: at("2026-09-25T06:01:00Z"),
@@ -278,7 +289,10 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
 
     let erased = store.erase_personal_data().unwrap();
 
-    assert_eq!(erased, ErasedData { sessions: 1, messages: 2, facts: 2, relations: 1, disclosures: 1 });
+    assert_eq!(
+        erased,
+        ErasedData { sessions: 1, messages: 2, facts: 2, relations: 1, disclosures: 1, attachments: 1 }
+    );
     let raw = Connection::open(&path).unwrap();
     let tables: Vec<String> = raw
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'facts_fts_%' AND name NOT LIKE 'sqlite_%'")

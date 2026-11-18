@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use pa_domain::attachment::{Attachment, DocumentFormat};
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval,
@@ -18,9 +19,9 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
-    MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId, Subject, TaskId,
-    Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
+    FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId,
+    Subject, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
 use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
@@ -29,13 +30,13 @@ use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path}
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
-    ConnectorError, DisclosureStore, ErasedData, FactStore, HarnessStore, ListedSession, MailAssistStore,
-    ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
-    PendingExtraction, PersonalDataStore, RelationRename, RelationStore, ReplyFailure, ReplyStats,
-    ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
-    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder,
-    VaultSettingStore, VaultText, WrittenNote, WrittenPage,
+    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
+    Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData, FactStore, HarnessStore,
+    ListedSession, MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn,
+    NotebookFolder, PageSources, PendingExtraction, PersonalDataStore, RelationRename, RelationStore,
+    ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
+    StoreError, StreamedReply, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry,
+    VaultError, VaultFolder, VaultSettingStore, VaultText, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -71,6 +72,14 @@ struct State {
     assistant_name: Option<String>,
     modes: Option<pa_domain::modes::ModeCatalog>,
     vault: Option<VaultChoice>,
+    attachments: Vec<StoredAttachment>,
+}
+
+struct StoredAttachment {
+    attachment: Attachment,
+    bytes: Vec<u8>,
+    message_id: Option<MessageId>,
+    stored_at: DateTime<Utc>,
 }
 
 /// Every store port over one in-memory state. Transactions run their work without isolation or rollback.
@@ -86,6 +95,11 @@ impl InMemoryStore {
 
     pub fn facts(&self) -> Vec<Fact> {
         self.with(|s| s.facts.clone())
+    }
+
+    /// The ids of every stored upload, sent or not.
+    pub fn attachment_ids(&self) -> Vec<AttachmentId> {
+        self.with(|s| s.attachments.iter().map(|a| a.attachment.id).collect())
     }
 
     /// Every request for an Approval, as stored.
@@ -331,6 +345,7 @@ impl PersonalDataStore for InMemoryStore {
                 facts: s.facts.len(),
                 relations: s.relations.len(),
                 disclosures: s.disclosures.len(),
+                attachments: s.attachments.len(),
             };
             s.standing.retain(|approval| approval.session_id.is_none());
             *s = State {
@@ -343,6 +358,64 @@ impl PersonalDataStore for InMemoryStore {
             };
             erased
         }))
+    }
+}
+
+/// Stored uploads keep the time of the fake clock's start: the fake has no clock of its own.
+impl AttachmentStore for InMemoryStore {
+    fn save(&self, attachment: &Attachment, bytes: &[u8]) -> Result<(), StoreError> {
+        self.with(|s| {
+            if !s.attachments.iter().any(|a| a.attachment.id == attachment.id) {
+                s.attachments.push(StoredAttachment {
+                    attachment: attachment.clone(),
+                    bytes: bytes.to_vec(),
+                    message_id: None,
+                    stored_at: "2026-09-24T10:00:00Z".parse().expect("valid instant"),
+                });
+            }
+        });
+        Ok(())
+    }
+
+    fn find(&self, id: AttachmentId) -> Result<Option<Attachment>, StoreError> {
+        Ok(self.with(|s| s.attachments.iter().find(|a| a.attachment.id == id).map(|a| a.attachment.clone())))
+    }
+
+    fn message_of(&self, id: AttachmentId) -> Result<Option<MessageId>, StoreError> {
+        Ok(self.with(|s| s.attachments.iter().find(|a| a.attachment.id == id).and_then(|a| a.message_id)))
+    }
+
+    fn bytes(&self, id: AttachmentId) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(self.with(|s| s.attachments.iter().find(|a| a.attachment.id == id).map(|a| a.bytes.clone())))
+    }
+
+    fn attach(&self, message_id: MessageId, ids: &[AttachmentId]) -> Result<(), StoreError> {
+        self.with(|s| {
+            for stored in s.attachments.iter_mut().filter(|a| ids.contains(&a.attachment.id)) {
+                stored.message_id.get_or_insert(message_id);
+            }
+        });
+        Ok(())
+    }
+
+    fn erase_unsent(&self, before: DateTime<Utc>) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let count = s.attachments.len();
+            s.attachments.retain(|a| a.message_id.is_some() || a.stored_at >= before);
+            count - s.attachments.len()
+        }))
+    }
+}
+
+/// Reads a PDF or a Word document as the UTF-8 text after a `%PDF-` or `PK` header: enough for the services' tests.
+#[derive(Default)]
+pub struct FakeDocumentReader;
+
+impl DocumentReader for FakeDocumentReader {
+    fn text(&self, _format: DocumentFormat, bytes: &[u8]) -> Option<String> {
+        let text = String::from_utf8_lossy(bytes);
+        let body = text.strip_prefix("%PDF-").or_else(|| text.strip_prefix("PK\u{3}\u{4}"))?;
+        Some(body.to_string())
     }
 }
 
@@ -2124,6 +2197,8 @@ impl Fakes {
             harness: self.store.clone(),
             pages: self.store.clone(),
             personal_data: self.store.clone(),
+            attachments: self.store.clone(),
+            documents: Arc::new(FakeDocumentReader),
             model: self.model.clone(),
             streams: self.streams.clone(),
             clock: Arc::new(SteppingClock::starting_at(
