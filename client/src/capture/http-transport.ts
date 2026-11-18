@@ -67,7 +67,8 @@ const serialization: Wirespec.Serialization = {
   // JSON.stringify on a string adds quotes, so GET /sessions/{id} was
   // requesting /sessions/%22s-1%22 and 404ing against every real session.
   serialize: (value) => (typeof value === "string" ? value : JSON.stringify(value)),
-  deserialize: (raw) => (raw === undefined ? undefined : JSON.parse(raw)) as never,
+  // A 204 has an empty body.
+  deserialize: (raw) => (raw === undefined || raw === "" ? undefined : JSON.parse(raw)) as never,
 };
 
 function isAssistantMessage(message: WireMessage): message is AssistantMessage {

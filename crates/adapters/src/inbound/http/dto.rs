@@ -5,12 +5,13 @@ use std::sync::LazyLock;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    HarnessView, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, RoundRun, RoundStatus,
-    SendMessages, SessionListItem, SessionView, Upcoming, VaultSource, VaultView,
+    HarnessView, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, RoundRun,
+    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, Upcoming, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
+use pa_domain::mail::MailVerdict;
 use pa_domain::model::{
     ClientGroupRef, Fact, FactId, Message, MessageId, ModeId, Provenance, Relation, SessionId, UserMessage,
 };
@@ -416,6 +417,36 @@ pub(super) fn mail_message(m: &MailMessage) -> Value {
         "id": m.id, "from": m.from, "to": m.to, "subject": m.subject, "date": m.date, "body": m.body,
         "truncated": m.truncated,
     })
+}
+
+pub(super) fn mail_verdict(v: &MailVerdict) -> Value {
+    json!({
+        "spamOrPhishing": v.spam_or_phishing, "assistantInstructions": v.assistant_instructions,
+        "auth": v.auth.name(), "authDomain": v.auth_domain, "reason": v.reason,
+    })
+}
+
+pub(super) fn mail_draft(d: &MailDraft) -> Value {
+    json!({ "body": d.body, "keptUntil": instant(d.kept_until) })
+}
+
+pub(super) fn mail_assist(s: &StoredAssist) -> Value {
+    json!({
+        "summary": s.summary,
+        "verdict": s.verdict.as_ref().map(mail_verdict),
+        "draft": s.draft.as_ref().map(mail_draft),
+    })
+}
+
+#[derive(Deserialize)]
+pub(super) struct DraftRevisionDto {
+    pub current: Option<String>,
+    pub instruction: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct MailDraftBodyDto {
+    pub body: String,
 }
 
 fn camel(snake: &str) -> String {

@@ -10,5 +10,6 @@ export type MailAssistSettings = {
   "sweepEveryHours": number | undefined,
   "prefetch": boolean | undefined,
   "prefetchEveryHours": number | undefined,
-  "prefetchMaxMails": number | undefined
+  "prefetchMaxMails": number | undefined,
+  "summarizeOnOpen": boolean | undefined
 }

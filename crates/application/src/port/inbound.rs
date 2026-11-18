@@ -9,6 +9,7 @@ use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
+use pa_domain::mail::MailVerdict;
 use pa_domain::model::{
     ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation, RelationId,
     Session, SessionId, TaskId, UserMessage,
@@ -523,6 +524,9 @@ pub enum MailAssistUnavailable {
     Mailbox,
     #[error("the model did not answer with a usable result")]
     Model,
+    /// The room in the model window cannot hold even the headers of the mail, so no call is made.
+    #[error("the mail is too long for the model")]
+    NoRoom,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -534,6 +538,49 @@ pub enum MailAssistError {
     /// The drafts are at their cap; a new draft is refused, and none is deleted to make room.
     #[error("the drafts are at their cap")]
     DraftsFull,
+}
+
+/// The user's saved draft reply to a mail. The sweeper deletes it after `kept_until`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailDraft {
+    pub body: String,
+    pub kept_until: DateTime<Utc>,
+}
+
+/// What is stored for one mail, each part None when there is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredAssist {
+    pub summary: Option<String>,
+    pub verdict: Option<MailVerdict>,
+    pub draft: Option<MailDraft>,
+}
+
+/// The summary, the verdict and the draft reply of one mail, for the reading pane (ADR 0038). None in an Ok: no such
+/// mail.
+#[async_trait]
+pub trait MailAssist: Send + Sync {
+    /// What is stored for the mail. No mailbox call and no model call.
+    async fn stored(&self, mail_id: &str) -> Result<StoredAssist, MailAssistError>;
+
+    /// The stored summary of the mail, or one the model writes now and that is stored.
+    async fn summary(&self, mail_id: &str) -> Result<Option<String>, MailAssistError>;
+
+    /// The stored verdict, or one the detector gives now and that is stored.
+    async fn verdict(&self, mail_id: &str) -> Result<Option<MailVerdict>, MailAssistError>;
+
+    /// A reply the model writes now: a new one, or a rewrite of `current` as `instruction` asks. Never stored.
+    async fn draft_revision(
+        &self,
+        mail_id: &str,
+        current: Option<&str>,
+        instruction: Option<&str>,
+    ) -> Result<Option<String>, MailAssistError>;
+
+    /// Stores the user's draft for a mail. A new draft at the cap is refused; a draft that exists is replaced.
+    async fn save_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError>;
+
+    /// Deletes the draft of the mail, if there is one.
+    async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError>;
 }
 
 /// A Gmail label; `kind` is `system` or `user`.

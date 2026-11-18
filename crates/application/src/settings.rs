@@ -48,6 +48,8 @@ pub struct MailAssistSettings {
     pub prefetch: bool,
     pub prefetch_every_hours: u32,
     pub prefetch_max_mails: u32,
+    /// Whether the client summarises and checks a mail when the user opens it. Only the client reads it.
+    pub summarize_on_open: bool,
 }
 
 /// The sources a Round reads (ADR 0040). The mail source is off until the user switches it on: it sends a fixed
@@ -126,6 +128,7 @@ impl Default for Settings {
                 prefetch: false,
                 prefetch_every_hours: 1,
                 prefetch_max_mails: 25,
+                summarize_on_open: false,
             },
             rounds: RoundSettings {
                 enabled: false,

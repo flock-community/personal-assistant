@@ -436,6 +436,9 @@ pub trait ModelGateway: Send + Sync {
     /// The verdict on one mail; the engine enforces the reply schema during sampling (ADR 0005).
     async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError>;
 
+    /// A reply to one mail for the user to edit, as plain text (ADR 0038).
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError>;
+
     /// The Latest developments of one Round, with no tools on offer; the engine enforces the reply schema (ADR 0040).
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError>;
 
@@ -607,6 +610,9 @@ pub trait MailAssistStore: Send + Sync {
 
     /// Deletes every row of the mail and returns how many there were.
     fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError>;
+
+    /// Deletes the row of the mail and kind and returns how many there were.
+    fn delete(&self, mail_id: &str, kind: MailAssistKind) -> Result<usize, StoreError>;
 
     /// Deletes the rows of `kind` last updated before `before`.
     fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError>;

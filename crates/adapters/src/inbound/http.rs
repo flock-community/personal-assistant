@@ -7,9 +7,9 @@ use chrono::NaiveDate;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
-    AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, Rename, RetryOutcome,
-    SendOutcome, SubjectErasure, TaskAssignment, TaskCreation, TaskEdit, VaultChange, VaultRefusal,
-    VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, MailAssistError,
+    MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure, TaskAssignment, TaskCreation,
+    TaskEdit, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
@@ -27,9 +27,9 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, AssignmentDto, DoneDto, DraftDto, EraseEverythingDto, EraseFactsDto, FindFactsDto,
-    ModeCatalogDto, ModelChoiceDto, NameDto, OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto,
-    TaskChangeDto, TaskDraftDto, VaultChoiceDto,
+    ApprovalAnswerDto, AssignmentDto, DoneDto, DraftDto, DraftRevisionDto, EraseEverythingDto, EraseFactsDto,
+    FindFactsDto, MailDraftBodyDto, ModeCatalogDto, ModelChoiceDto, NameDto, OpenSessionRequest, PositionDto,
+    RetryReplyDto, SendMessagesDto, TaskChangeDto, TaskDraftDto, VaultChoiceDto,
 };
 
 mod params {
@@ -82,6 +82,12 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(mail_labels)
         .route(list_mail)
         .route(get_mail)
+        .route(get_mail_assist)
+        .route(summarize_mail)
+        .route(check_mail)
+        .route(revise_mail_draft)
+        .route(save_mail_draft)
+        .route(delete_mail_draft)
         .route(get_vault)
         .route(choose_vault)
         .route(forget_vault)
@@ -719,6 +725,81 @@ async fn get_mail(cx: &Cx) -> Result<JsonResponse> {
         Ok(None) => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
         Err(_) => mail_unavailable(),
     })
+}
+
+/// The answer of a mail-assist call: 200 with the view, 404 when there is no such mail, a Problem for each failure.
+fn mail_assisted<T>(
+    result: Result<Option<T>, MailAssistError>,
+    view: impl FnOnce(T) -> Value,
+) -> Result<JsonResponse> {
+    Ok(match result {
+        Ok(Some(found)) => ok(view(found)),
+        Ok(None) => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
+        Err(MailAssistError::Unavailable(MailAssistUnavailable::Mailbox)) => mail_unavailable(),
+        Err(MailAssistError::Unavailable(MailAssistUnavailable::Model)) => problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "model-unavailable",
+            Some("The model did not answer with a usable result".into()),
+        ),
+        Err(MailAssistError::Unavailable(MailAssistUnavailable::NoRoom)) => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "mail-too-long",
+            Some("The mail is too long for the model".into()),
+        ),
+        Err(MailAssistError::DraftsFull) => problem(
+            StatusCode::CONFLICT,
+            "drafts-full",
+            Some("The drafts are at their cap; discard one to save this".into()),
+        ),
+        Err(MailAssistError::Store(error)) => return Err(error.into()),
+    })
+}
+
+/// What is stored for the mail (ADR 0038). No mailbox call and no model call.
+#[route(GET "/mail/{id}/assist")]
+async fn get_mail_assist(cx: &Cx) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    mail_assisted(inbound(cx).mail_assist.stored(&id).await.map(Some), |stored| dto::mail_assist(&stored))
+}
+
+/// The stored summary, or one the model writes now and that is stored.
+#[route(POST "/mail/{id}/summary")]
+async fn summarize_mail(cx: &Cx) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    mail_assisted(inbound(cx).mail_assist.summary(&id).await, |summary| json!({ "summary": summary }))
+}
+
+/// The stored verdict, or one the model gives now and that is stored.
+#[route(POST "/mail/{id}/verdict")]
+async fn check_mail(cx: &Cx) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    mail_assisted(inbound(cx).mail_assist.verdict(&id).await, |verdict| dto::mail_verdict(&verdict))
+}
+
+/// A reply the model writes now, never stored.
+#[route(POST "/mail/{id}/draft/revision")]
+async fn revise_mail_draft(cx: &Cx, JsonBody(body): JsonBody<DraftRevisionDto>) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    let revised = inbound(cx)
+        .mail_assist
+        .draft_revision(&id, body.current.as_deref(), body.instruction.as_deref())
+        .await;
+    mail_assisted(revised, |text| json!({ "body": text }))
+}
+
+/// Saves the user's draft over the one stored.
+#[route(PUT "/mail/{id}/draft")]
+async fn save_mail_draft(cx: &Cx, JsonBody(body): JsonBody<MailDraftBodyDto>) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    mail_assisted(inbound(cx).mail_assist.save_draft(&id, &body.body).await, |draft| dto::mail_draft(&draft))
+}
+
+/// Deletes the draft of the mail, if there is one.
+#[route(DELETE "/mail/{id}/draft")]
+async fn delete_mail_draft(cx: &Cx) -> Result<StatusCode> {
+    let id = path_param::<params::Id>(cx).to_string();
+    inbound(cx).mail_assist.delete_draft(&id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The user's Vault (ADR 0037): the folder in use, where it comes from, and whether it exists now.

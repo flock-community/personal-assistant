@@ -7,11 +7,13 @@ use async_trait::async_trait;
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
     AuthResult, MailAssistEntry, MailAssistKind, MailPrompt, MailText, MailVerdict, mail_auth,
-    mail_summary_prompt, mail_verdict_prompt,
+    mail_reply_prompt, mail_summary_prompt, mail_verdict_prompt,
 };
 use serde_json::{Value, json};
 
-use crate::port::inbound::{Mail, MailAssistError, MailAssistUnavailable, MailMessage};
+use crate::port::inbound::{
+    Mail, MailAssist, MailAssistError, MailAssistUnavailable, MailDraft, MailMessage, StoredAssist,
+};
 use crate::port::outbound::{
     Clock, MailAssistStore, MailDetector, ModelGateway, StoreError, Transactions, in_transaction,
 };
@@ -32,8 +34,7 @@ fn room(settings: &LiveSettings) -> usize {
 fn prompt_of(
     mail: &MailMessage,
     settings: &LiveSettings,
-    tokens: &dyn TokenCounter,
-    build: fn(&MailText<'_>, usize, &dyn TokenCounter) -> Option<MailPrompt>,
+    build: impl FnOnce(&MailText<'_>, usize) -> Option<MailPrompt>,
 ) -> Result<MailPrompt, MailAssistUnavailable> {
     let text = MailText {
         from: &mail.from,
@@ -42,7 +43,7 @@ fn prompt_of(
         date: &mail.date,
         body: &mail.body,
     };
-    build(&text, room(settings), tokens).ok_or(MailAssistUnavailable::Model)
+    build(&text, room(settings)).ok_or(MailAssistUnavailable::NoRoom)
 }
 
 /// The first MailDetector: the chat model answers, and the header Gmail added says whether the sender is who it
@@ -62,7 +63,8 @@ impl ChatModelDetector {
 #[async_trait]
 impl MailDetector for ChatModelDetector {
     async fn check(&self, mail: &MailMessage) -> Result<MailVerdict, MailAssistUnavailable> {
-        let prompt = prompt_of(mail, &self.settings, &*self.tokens, mail_verdict_prompt)?;
+        let prompt =
+            prompt_of(mail, &self.settings, |text, room| mail_verdict_prompt(text, room, &*self.tokens))?;
         let reply = self.model.check_mail(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
         let auth = mail_auth(&mail.authentication_results);
         Ok(MailVerdict {
@@ -141,28 +143,6 @@ impl MailAssistService {
         }
     }
 
-    /// The stored summary of the mail, or one the model writes now and that is stored. None: no such mail.
-    pub async fn summary(&self, mail_id: &str) -> Result<Option<String>, MailAssistError> {
-        if let Some(row) = self.store.find(mail_id, MailAssistKind::Summary)? {
-            return Ok(Some(row.body));
-        }
-        match self.read(mail_id).await? {
-            Some(mail) => self.write_summary(&mail).await.map(Some),
-            None => Ok(None),
-        }
-    }
-
-    /// The stored verdict, or one the detector gives now and that is stored. None: no such mail.
-    pub async fn verdict(&self, mail_id: &str) -> Result<Option<MailVerdict>, MailAssistError> {
-        if let Some(stored) = self.stored_verdict(mail_id)? {
-            return Ok(Some(stored));
-        }
-        match self.read(mail_id).await? {
-            Some(mail) => self.write_verdict(&mail).await.map(Some),
-            None => Ok(None),
-        }
-    }
-
     /// Deletes every row of the mail. A plain delete, not an Erase.
     pub fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
         self.store.delete_for_mail(mail_id)
@@ -178,7 +158,8 @@ impl MailAssistService {
 
     /// Asks the model, then stores as the last step, so a call that is dropped while it waits stores nothing.
     async fn write_summary(&self, mail: &MailMessage) -> Result<String, MailAssistError> {
-        let prompt = prompt_of(mail, &self.settings, &*self.tokens, mail_summary_prompt)?;
+        let prompt =
+            prompt_of(mail, &self.settings, |text, room| mail_summary_prompt(text, room, &*self.tokens))?;
         let summary = self.model.summarize_mail(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
         self.keep(mail, MailAssistKind::Summary, summary.clone()).await?;
         Ok(summary)
@@ -216,27 +197,18 @@ impl MailAssistService {
         self.settings.get().mail_assist.wake_minutes.max(1)
     }
 
-    /// Stores the user's draft for a mail. A new draft at the cap is refused; a draft that exists is replaced.
-    pub fn save_draft(&self, mail_id: &str, thread_id: &str, body: &str) -> Result<(), MailAssistError> {
-        let cap = self.settings.get().mail_assist.draft.cap as usize;
-        let now = self.clock.now();
-        let saved = in_transaction(&*self.transactions, || {
-            let existing = self.store.find(mail_id, MailAssistKind::Draft)?;
-            if existing.is_none() && self.store.count(MailAssistKind::Draft)? >= cap {
-                return Ok(false);
+    fn kept_until(&self, draft: &MailAssistEntry) -> DateTime<Utc> {
+        draft.updated_at + Duration::days(i64::from(self.settings.get().mail_assist.draft.ttl_days))
+    }
+
+    /// The thread of the mail: from a stored row when there is one, else from the mailbox. None: no such mail.
+    async fn thread_id(&self, mail_id: &str) -> Result<Option<String>, MailAssistError> {
+        for row_kind in [MailAssistKind::Draft, MailAssistKind::Summary, MailAssistKind::Verdict] {
+            if let Some(row) = self.store.find(mail_id, row_kind)? {
+                return Ok(Some(row.thread_id));
             }
-            self.store.save(&MailAssistEntry {
-                mail_id: mail_id.into(),
-                thread_id: thread_id.into(),
-                kind: MailAssistKind::Draft,
-                body: body.into(),
-                model: None,
-                created_at: existing.map_or(now, |e| e.created_at),
-                updated_at: now,
-            })?;
-            Ok(true)
-        })?;
-        if saved { Ok(()) } else { Err(MailAssistError::DraftsFull) }
+        }
+        Ok(self.read(mail_id).await?.map(|mail| mail.thread_id))
     }
 
     /// One wake of the background task: the sweeper when it is due, then the prefetch when it is due. It does
@@ -386,5 +358,82 @@ impl MailAssistService {
                 _ => return Ok(ids),
             }
         }
+    }
+}
+
+#[async_trait]
+impl MailAssist for MailAssistService {
+    async fn stored(&self, mail_id: &str) -> Result<StoredAssist, MailAssistError> {
+        Ok(StoredAssist {
+            summary: self.store.find(mail_id, MailAssistKind::Summary)?.map(|row| row.body),
+            verdict: self.stored_verdict(mail_id)?,
+            draft: self
+                .store
+                .find(mail_id, MailAssistKind::Draft)?
+                .map(|row| MailDraft { kept_until: self.kept_until(&row), body: row.body }),
+        })
+    }
+
+    async fn summary(&self, mail_id: &str) -> Result<Option<String>, MailAssistError> {
+        if let Some(row) = self.store.find(mail_id, MailAssistKind::Summary)? {
+            return Ok(Some(row.body));
+        }
+        match self.read(mail_id).await? {
+            Some(mail) => self.write_summary(&mail).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn verdict(&self, mail_id: &str) -> Result<Option<MailVerdict>, MailAssistError> {
+        if let Some(stored) = self.stored_verdict(mail_id)? {
+            return Ok(Some(stored));
+        }
+        match self.read(mail_id).await? {
+            Some(mail) => self.write_verdict(&mail).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn draft_revision(
+        &self,
+        mail_id: &str,
+        current: Option<&str>,
+        instruction: Option<&str>,
+    ) -> Result<Option<String>, MailAssistError> {
+        let Some(mail) = self.read(mail_id).await? else { return Ok(None) };
+        let prompt = prompt_of(&mail, &self.settings, |text, room| {
+            mail_reply_prompt(text, current, instruction, room, &*self.tokens)
+        })?;
+        let reply = self.model.draft_mail_reply(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
+        Ok(Some(reply))
+    }
+
+    async fn save_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError> {
+        let Some(thread_id) = self.thread_id(mail_id).await? else { return Ok(None) };
+        let cap = self.settings.get().mail_assist.draft.cap as usize;
+        let now = self.clock.now();
+        let saved = in_transaction(&*self.transactions, || {
+            let existing = self.store.find(mail_id, MailAssistKind::Draft)?;
+            if existing.is_none() && self.store.count(MailAssistKind::Draft)? >= cap {
+                return Ok(None);
+            }
+            let entry = MailAssistEntry {
+                mail_id: mail_id.into(),
+                thread_id: thread_id.clone(),
+                kind: MailAssistKind::Draft,
+                body: body.into(),
+                model: None,
+                created_at: existing.map_or(now, |e| e.created_at),
+                updated_at: now,
+            };
+            self.store.save(&entry)?;
+            Ok(Some(entry))
+        })?;
+        let entry = saved.ok_or(MailAssistError::DraftsFull)?;
+        Ok(Some(MailDraft { kept_until: self.kept_until(&entry), body: entry.body }))
+    }
+
+    async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.store.delete(mail_id, MailAssistKind::Draft).map(drop)
     }
 }

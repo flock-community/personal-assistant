@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -299,5 +299,31 @@ describe("mail", () => {
     expect(mailMessage("m2")?.subject).toBe("Your appointment for a new passport");
     expect(mailMessage("m2")).not.toHaveProperty("labels");
     expect(mailMessage("nope")).toBeUndefined();
+  });
+  it("stores a summary, a verdict and a draft per mail, and a revision names the instruction and stays unstored", () => {
+    const store = createStore();
+    expect(mailAssist(store, "m1")).toEqual({ summary: undefined, verdict: undefined, draft: undefined });
+
+    expect(summarizeMail(store, "m1").status).toBe(200);
+    expect(checkMail(store, "m4").body).toMatchObject({ spamOrPhishing: true, auth: "fail" });
+    const revision = reviseMailDraft(store, "m1", { current: "Yes.", instruction: "warmer" });
+    expect(revision.status === 200 && revision.body.body).toContain("warmer");
+    expect(mailAssist(store, "m1").draft).toBeUndefined();
+    expect(saveMailDraft(store, "m1", "Dear Anna").status).toBe(200);
+
+    expect(mailAssist(store, "m1").summary).toContain("Anna de Vries");
+    expect(mailAssist(store, "m1").draft?.body).toBe("Dear Anna");
+    deleteMailDraft(store, "m1");
+    expect(mailAssist(store, "m1").draft).toBeUndefined();
+    expect(mailAssist(store, "m1").summary).toBeDefined();
+    expect(summarizeMail(store, "nope").status).toBe(404);
+  });
+  it("refuses a new draft past the cap and keeps replacing one that exists", () => {
+    const store = createStore();
+    store.harness.mailAssist!.draft = { cap: 1, ttlDays: 60 };
+
+    expect(saveMailDraft(store, "m1", "a").status).toBe(200);
+    expect(saveMailDraft(store, "m2", "b")).toEqual({ status: 409, body: { code: "drafts-full", description: undefined } });
+    expect(saveMailDraft(store, "m1", "c").status).toBe(200);
   });
 });

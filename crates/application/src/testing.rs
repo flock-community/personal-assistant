@@ -1063,6 +1063,14 @@ impl MailAssistStore for InMemoryStore {
         }))
     }
 
+    fn delete(&self, mail_id: &str, kind: MailAssistKind) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let before = s.mail_assist.len();
+            s.mail_assist.retain(|e| e.mail_id != mail_id || e.kind != kind);
+            before - s.mail_assist.len()
+        }))
+    }
+
     fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError> {
         Ok(self.with(|s| {
             let count = s.mail_assist.len();
@@ -1670,7 +1678,7 @@ pub struct ScriptedModel {
     round_hold: Mutex<Option<PageHold>>,
     /// Every prompt of a Round the model was given, in order.
     pub round_prompts: Mutex<Vec<RoundPrompt>>,
-    /// Every prompt the model was given about a mail, summary or verdict, in order.
+    /// Every prompt the model was given about a mail, summary, verdict or reply, in order.
     pub mail_prompts: Mutex<Vec<MailPrompt>>,
     summaries_in_flight: std::sync::atomic::AtomicUsize,
     /// The most summaries the model was writing at once.
@@ -1881,6 +1889,12 @@ impl ModelGateway for ScriptedModel {
         self.verdicts.lock().unwrap().pop_front().unwrap_or_else(|| {
             Ok(VerdictReply { spam_or_phishing: false, assistant_instructions: false, reason: "ok".into() })
         })
+    }
+
+    /// Always "Reply draft.".
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.mail_prompts.lock().unwrap().push(prompt.clone());
+        Ok("Reply draft.".into())
     }
 
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {

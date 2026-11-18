@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{
-    HarnessSave, HarnessSettings as _, MailAssistError, MailAssistUnavailable, SendMessages, SendOutcome,
-    Sessions,
+    HarnessSave, HarnessSettings as _, MailAssist as _, MailAssistError, MailAssistUnavailable, MailDraft,
+    SendMessages, SendOutcome, Sessions, StoredAssist,
 };
 use pa_application::port::outbound::{Clock, MailAssistStore, ModelError};
 use pa_application::service::{Ports, Services};
@@ -113,18 +113,104 @@ async fn a_malformed_model_reply_is_unavailable_model_and_nothing_is_stored() {
 }
 
 #[tokio::test]
-async fn a_mail_the_window_cannot_hold_even_cut_is_unavailable_model_and_makes_no_model_call() {
+async fn a_mail_the_window_cannot_hold_even_cut_is_no_room_and_makes_no_model_call() {
     let fakes = Fakes::new().with_gmail();
     let mut settings = Settings::default();
     settings.budget.window = settings.budget.reply + 10;
     let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
     let services = Services::new(fakes.ports(), settings, tokens).unwrap();
 
-    let result = services.mail_assist.summary("m1").await;
+    let summary = services.mail_assist.summary("m1").await;
+    let revision = services.mail_assist.draft_revision("m1", None, None).await;
 
-    assert!(matches!(result, Err(MailAssistError::Unavailable(MailAssistUnavailable::Model))));
+    assert!(matches!(summary, Err(MailAssistError::Unavailable(MailAssistUnavailable::NoRoom))));
+    assert!(matches!(revision, Err(MailAssistError::Unavailable(MailAssistUnavailable::NoRoom))));
     assert!(fakes.model.mail_prompts.lock().unwrap().is_empty());
     assert!(fakes.store.all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_stored_parts_are_read_without_a_mailbox_or_model_call_with_the_draft_kept_until_its_ttl() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+    assert_eq!(
+        services.mail_assist.stored("m1").await.unwrap(),
+        StoredAssist { summary: None, verdict: None, draft: None }
+    );
+    services.mail_assist.summary("m1").await.unwrap();
+    let verdict = services.mail_assist.verdict("m1").await.unwrap();
+    services.mail_assist.save_draft("m1", "Dear Anna").await.unwrap();
+    let (prompts, reads) = (fakes.model.mail_prompts.lock().unwrap().len(), get_message_calls(&fakes));
+
+    let stored = services.mail_assist.stored("m1").await.unwrap();
+
+    assert_eq!((stored.summary.as_deref(), stored.verdict), (Some("Mail summary."), verdict));
+    let row = fakes.store.find("m1", MailAssistKind::Draft).unwrap().unwrap();
+    assert_eq!(
+        stored.draft,
+        Some(MailDraft { body: "Dear Anna".into(), kept_until: row.updated_at + Duration::days(60) })
+    );
+    assert_eq!((fakes.model.mail_prompts.lock().unwrap().len(), get_message_calls(&fakes)), (prompts, reads));
+}
+
+#[tokio::test]
+async fn a_revision_sends_the_draft_in_its_own_block_and_the_instruction_after_it_and_stores_nothing() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+
+    let revision =
+        services.mail_assist.draft_revision("m1", Some("Yes, 14:00 works."), Some("Make it warmer")).await;
+
+    assert_eq!(revision.unwrap().as_deref(), Some("Reply draft."));
+    let prompts = fakes.model.mail_prompts.lock().unwrap();
+    let (mail, rest) = prompts[0].mail.split_once("</connector-data>").unwrap();
+    assert!(mail.contains("See you at 14:00"));
+    assert!(rest.contains("<user-draft>\nYes, 14:00 works.\n</user-draft>"));
+    assert!(rest.ends_with("Make it warmer"));
+    assert!(fakes.store.all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_draft_takes_the_thread_of_a_stored_row_or_else_of_the_mailbox_and_an_unknown_mail_is_none() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+    let stored =
+        MailAssistEntry { thread_id: "t-stored".into(), ..row("m9", MailAssistKind::Verdict, Utc::now()) };
+    fakes.store.save(&stored).unwrap();
+
+    services.mail_assist.save_draft("m9", "Dear Anna").await.unwrap().unwrap();
+    services.mail_assist.save_draft("m2", "Dear Bob").await.unwrap().unwrap();
+
+    let thread = |mail: &str| fakes.store.find(mail, MailAssistKind::Draft).unwrap().unwrap().thread_id;
+    assert_eq!((thread("m9"), thread("m2")), ("t-stored".to_string(), "t-m2".to_string()));
+    assert_eq!(get_message_calls(&fakes), 1);
+    let without_gmail = Fakes::new();
+    assert_eq!(self::services(&without_gmail).mail_assist.save_draft("m1", "x").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_draft_on_a_mailbox_that_does_not_answer_is_unavailable_mailbox() {
+    let gmail = StubConnector::with_tools("gmail", Vec::new());
+    gmail.fail("get_message");
+    let fakes = Fakes::new().with_connector(gmail);
+
+    let result = services(&fakes).mail_assist.save_draft("m1", "Dear Anna").await;
+
+    assert!(matches!(result, Err(MailAssistError::Unavailable(MailAssistUnavailable::Mailbox))));
+}
+
+#[tokio::test]
+async fn deleting_a_draft_keeps_the_summary() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+    services.mail_assist.summary("m1").await.unwrap();
+    services.mail_assist.save_draft("m1", "Dear Anna").await.unwrap();
+
+    services.mail_assist.delete_draft("m1").await.unwrap();
+    services.mail_assist.delete_draft("m1").await.unwrap();
+
+    assert_eq!(fakes.store.find("m1", MailAssistKind::Draft).unwrap(), None);
+    assert!(fakes.store.find("m1", MailAssistKind::Summary).unwrap().is_some());
 }
 
 #[tokio::test]
@@ -275,7 +361,7 @@ async fn the_sweeper_never_deletes_a_draft_for_the_cap_also_after_the_cap_is_low
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
     for mail in ["a", "b", "c"] {
-        services.mail_assist.save_draft(mail, &format!("t-{mail}"), "Dear Anna").unwrap();
+        services.mail_assist.save_draft(mail, "Dear Anna").await.unwrap();
     }
     save_settings(&services, &[("mail_assist.draft.cap", "1")]).await;
 
@@ -291,7 +377,7 @@ async fn a_draft_past_its_ttl_is_deleted() {
     let fakes = Fakes::new().with_gmail_mails(0);
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
-    services.mail_assist.save_draft("old", "t-old", "Dear Anna").unwrap();
+    services.mail_assist.save_draft("old", "Dear Anna").await.unwrap();
     clock.advance(24 * 61);
 
     services.mail_assist.wake().await;
@@ -306,10 +392,10 @@ async fn a_new_draft_at_the_cap_is_refused_and_an_existing_one_is_replaced() {
     let services = services_on(&fakes, &clock);
     save_settings(&services, &[("mail_assist.draft.cap", "1")]).await;
 
-    services.mail_assist.save_draft("m1", "t-m1", "first").unwrap();
-    let refused = services.mail_assist.save_draft("m2", "t-m2", "second");
+    services.mail_assist.save_draft("m1", "first").await.unwrap();
+    let refused = services.mail_assist.save_draft("m2", "second").await;
     clock.advance(1);
-    services.mail_assist.save_draft("m1", "t-m1", "edited").unwrap();
+    services.mail_assist.save_draft("m1", "edited").await.unwrap();
 
     assert!(matches!(refused, Err(MailAssistError::DraftsFull)));
     let draft = fakes.store.find("m1", MailAssistKind::Draft).unwrap().unwrap();

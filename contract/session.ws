@@ -332,6 +332,8 @@ type MailAssistLimit {
   ttlDays: Integer?
 }
 
+/* summarizeOnOpen: the client asks for the summary and the verdict of a mail when the user opens it. The backend does
+   not read it. */
 type MailAssistSettings {
   summary: MailAssistLimit?,
   verdict: MailAssistLimit?,
@@ -340,7 +342,8 @@ type MailAssistSettings {
   sweepEveryHours: Integer?,
   prefetch: Boolean?,
   prefetchEveryHours: Integer?,
-  prefetchMaxMails: Integer?
+  prefetchMaxMails: Integer?,
+  summarizeOnOpen: Boolean?
 }
 
 /* mail is off by default: it sends a fixed inbox query to Gmail in the background. */
@@ -504,6 +507,99 @@ endpoint ListMail GET /mail ?{q: String?, after: String?} -> {
 endpoint GetMail GET /mail/{id: String} -> {
   200 -> MailMessage
   404 -> Problem
+}
+
+/* Mail assist (ADR 0038): what the local model writes about one mail, stored with a cap and a TTL. The model's flags
+   and reason are hints written about text an attacker may write; a client never shows false and false as safe. auth is
+   pass, fail or missing: what Gmail found when it checked the sender. authDomain is the domain DMARC checked, absent
+   without a DMARC result. */
+type MailVerdictView {
+  spamOrPhishing: Boolean,
+  assistantInstructions: Boolean,
+  auth: String,
+  authDomain: String?,
+  reason: String
+}
+
+/* The user's saved draft reply. The sweeper deletes it after keptUntil. */
+type MailDraft {
+  body: String,
+  keptUntil: Instant
+}
+
+/* What is stored for the mail; each part is absent when there is none. */
+type MailAssist {
+  summary: String?,
+  verdict: MailVerdictView?,
+  draft: MailDraft?
+}
+
+type MailSummaryText {
+  summary: String
+}
+
+/* current: the user's draft to rewrite, absent for a new reply. instruction: what the user asks for, such as "shorter".
+   The model gets current as text to rewrite, never as an instruction. */
+type DraftRevisionRequest {
+  current: String?,
+  instruction: String?
+}
+
+type DraftRevision {
+  body: String
+}
+
+type MailDraftBody {
+  body: String
+}
+
+/* The stored summary, verdict and draft. No mailbox call and no model call. */
+endpoint GetMailAssist GET /mail/{id: String}/assist -> {
+  200 -> MailAssist
+}
+
+/* The stored summary, or one the model writes now and that is stored. 404 mail-not-found. 424 mail-unavailable: the
+   mailbox did not answer. 503 model-unavailable: the model did not answer with a usable result. 422 mail-too-long: the
+   model window cannot hold the mail, so no call is made; asking again gives the same answer. */
+endpoint SummarizeMail POST /mail/{id: String}/summary -> {
+  200 -> MailSummaryText
+  404 -> Problem
+  422 -> Problem
+  424 -> Problem
+  503 -> Problem
+}
+
+/* The stored verdict, or one the model gives now and that is stored. Errors as SummarizeMail. */
+endpoint CheckMail POST /mail/{id: String}/verdict -> {
+  200 -> MailVerdictView
+  404 -> Problem
+  422 -> Problem
+  424 -> Problem
+  503 -> Problem
+}
+
+/* A reply the model writes now: a new one, or current rewritten as instruction asks. Nothing is stored. Errors as
+   SummarizeMail. */
+endpoint ReviseMailDraft POST DraftRevisionRequest /mail/{id: String}/draft/revision -> {
+  200 -> DraftRevision
+  404 -> Problem
+  422 -> Problem
+  424 -> Problem
+  503 -> Problem
+}
+
+/* Saves the user's draft over the one stored. 409 drafts-full: the drafts are at their cap; nothing is saved and none
+   is deleted to make room. 404 mail-not-found. 424 mail-unavailable. */
+endpoint SaveMailDraft PUT MailDraftBody /mail/{id: String}/draft -> {
+  200 -> MailDraft
+  404 -> Problem
+  409 -> Problem
+  424 -> Problem
+}
+
+/* Deletes the draft, if there is one. */
+endpoint DeleteMailDraft DELETE /mail/{id: String}/draft -> {
+  204 -> Unit
 }
 
 /* The user's Vault (ADR 0037): their own folder of notes, such as an Obsidian vault, which the assistant reads and writes new notes in, only inside writableFolder. path is the folder as given, absent when the Vault is off. source: SAVED when the user chose it here, CONFIGURATION when config.toml or PA_VAULT_PATH names it, NONE otherwise. available is true when the folder exists now. */
