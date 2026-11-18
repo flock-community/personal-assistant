@@ -7,6 +7,7 @@ import type {
   ApprovalDecision,
   ApprovalRequest,
   AssistantMessage,
+  Attachment,
   Disclosure,
   ErasableFact,
   ErasedEverything,
@@ -84,6 +85,8 @@ export interface Store {
   /** The Harness Settings the user saved over HARNESS_DEFAULTS (ADR 0036), nested as on the wire. */
   harness: HarnessSettings;
   vault: { path: string | null; writableFolder: string; source: "SAVED" | "CONFIGURATION" | "NONE"; available: boolean };
+  /** Uploads (ADR 0044), by id, with their bytes. The fake trusts the declared type. */
+  attachments: Map<string, { info: Attachment; bytes: Buffer }>;
 }
 
 export interface FakeRelation {
@@ -112,6 +115,7 @@ export function createStore(): Store {
     sessions: new Map(),
     sessionIdByGroupRef: new Map(),
     storedMessageIds: new Set(),
+    attachments: new Map(),
     nextSessionSeq: 1,
     replyDelayMs: REPLY_DELAY_MS,
     approvals: new Map(),
@@ -177,6 +181,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     maxRoundSeconds: 120,
     sources: { vault: true, noteTasks: true, calendar: true, mail: false },
   },
+  attachments: { vision: true, video: false, maxPerMessage: 10, maxFileMb: 25, maxVideoMb: 200, documentTokens: 4000 },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
 
@@ -446,6 +451,12 @@ export function postMessages(store: Store, body: SendMessages): PostMessagesResu
       text: message.text,
       // As the backend: a Mode the catalog does not know, or none, is the default for a new Session (ADR 0043).
       mode: store.modes.modes.some((mode) => mode.id === message.mode) ? message.mode : store.modes.sessionDefault,
+      attachments: message.attachments?.length
+        ? message.attachments.flatMap((a) => {
+            const stored = store.attachments.get(a.attachmentId);
+            return stored ? [stored.info] : [];
+          })
+        : undefined,
     };
     session.messages.push(stored);
   }
@@ -842,6 +853,22 @@ function log(fields: Record<string, unknown>): void {
   console.log(JSON.stringify({ at: new Date().toISOString(), ...fields }));
 }
 
+function readBytes(req: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function attachmentKind(mediaType: string): Attachment["kind"] {
+  if (/^image\/(png|jpeg|gif|webp)$/.test(mediaType)) return "IMAGE";
+  if (/^video\/(mp4|webm|quicktime)$/.test(mediaType)) return "VIDEO";
+  if (mediaType.startsWith("text/") || mediaType === "application/pdf") return "DOCUMENT";
+  return "FILE";
+}
+
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -910,6 +937,32 @@ export function fakeBackend(): Plugin {
       server.middlewares.use((req, res, next) => {
         const url = req.url ?? "";
         const method = req.method ?? "GET";
+
+        const attachmentMatch = /^\/attachments\/([^/?]+)$/.exec(url);
+        if (attachmentMatch && !asleep) {
+          const id = decodeURIComponent(attachmentMatch[1]!);
+          if (method === "PUT") {
+            void readBytes(req).then((bytes) => {
+              const known = store.attachments.get(id);
+              if (known) return sendJson(res, 200, known.info);
+              if (bytes.length === 0) return sendJson(res, 400, problem("invalid-fields"));
+              const mediaType = String(req.headers["content-type"] ?? "application/octet-stream").split(";")[0]!;
+              const name = decodeURIComponent(String(req.headers["attachment-name"] ?? "attachment"));
+              const info: Attachment = { attachmentId: id, name, mediaType, size: bytes.length, kind: attachmentKind(mediaType) };
+              store.attachments.set(id, { info, bytes });
+              sendJson(res, 200, info);
+            });
+            return;
+          }
+          if (method === "GET") {
+            const stored = store.attachments.get(id);
+            if (!stored) return sendJson(res, 404, problem("not-found"));
+            res.statusCode = 200;
+            res.setHeader("content-type", stored.info.mediaType);
+            res.end(stored.bytes);
+            return;
+          }
+        }
 
         if (method === "POST" && url === "/__dev/backend/asleep") {
           asleep = true;

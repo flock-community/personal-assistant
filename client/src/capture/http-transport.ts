@@ -11,6 +11,7 @@ import { client as wirespecClient } from "../generated/client";
 import { toShortfall } from "./reply-stream";
 import type {
   AssistantMessage,
+  Attachment as WireAttachment,
   HarnessSettings as WireHarnessSettings,
   HarnessView as WireHarnessView,
   Message as WireMessage,
@@ -25,7 +26,10 @@ import type {
 import {
   BackendRejected,
   Unreachable,
+  attachmentUrl,
   type AnswerResult,
+  type AttachmentInfo,
+  type PendingAttachment,
   type ApprovalChoice,
   type ApprovalDecision,
   type ApprovalId,
@@ -70,6 +74,16 @@ const serialization: Wirespec.Serialization = {
   deserialize: (raw) => (raw === undefined ? undefined : JSON.parse(raw)) as never,
 };
 
+function toAttachmentInfo(attachment: WireAttachment): AttachmentInfo {
+  return {
+    attachmentId: attachment.attachmentId,
+    name: attachment.name,
+    mediaType: attachment.mediaType,
+    size: attachment.size,
+    kind: attachment.kind,
+  };
+}
+
 function isAssistantMessage(message: WireMessage): message is AssistantMessage {
   return message.role === "ASSISTANT";
 }
@@ -90,6 +104,7 @@ function toMessage(message: WireMessage): Message {
         text: message.text,
         role: "user",
         mode: message.mode ?? undefined,
+        ...(message.attachments?.length ? { attachments: message.attachments.map(toAttachmentInfo) } : {}),
       };
 }
 
@@ -178,7 +193,42 @@ function toUserMessage(message: Batch["messages"][number]): UserMessage {
     authoredAt: message.authoredAt,
     text: message.text,
     mode: message.mode,
+    // Only the id is read: the backend lists what it stored.
+    attachments: message.attachments?.map((a) => ({
+      attachmentId: a.attachmentId,
+      name: a.name,
+      mediaType: a.mediaType,
+      size: a.size,
+      kind: "FILE",
+    })),
   };
+}
+
+/** The generated client sends a body as text, so the upload is a plain fetch with the file as its body. */
+async function upload(attachment: PendingAttachment): Promise<AttachmentInfo> {
+  let response: Response;
+  try {
+    response = await fetch(attachmentUrl(attachment.attachmentId), {
+      method: "PUT",
+      headers: {
+        "Content-Type": attachment.mediaType || "application/octet-stream",
+        "Attachment-Name": encodeURIComponent(attachment.name),
+      },
+      body: attachment.blob,
+    });
+  } catch {
+    throw new Unreachable();
+  }
+  if (response.status >= 500) throw new Unreachable();
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw response.ok ? new Unreachable() : new BackendRejected(`http-${response.status}`);
+  }
+  if (response.ok) return toAttachmentInfo(body as WireAttachment);
+  const problem = body as { code?: string; description?: string | null };
+  throw new BackendRejected(problem.code ?? `http-${response.status}`, problem.description ?? undefined);
 }
 
 async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse> {
@@ -247,6 +297,8 @@ export function httpTransport(): Transport {
       }
       throw new BackendRejected(response.body.code, response.body.description);
     },
+
+    uploadAttachment: upload,
 
     async openSession(onboarding: boolean): Promise<SessionView> {
       const response = await api.OpenSession({ body: { onboarding } });

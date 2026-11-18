@@ -153,6 +153,19 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
+    id: "attachments",
+    title: "Attachments",
+    hint: "Images, videos and files you send with a message. The model server does not say what the model takes: switch these to match the model you serve. A model that cannot take one is told the file's name, type and size instead.",
+    fields: [
+      { key: "attachments.vision", label: "The model sees images", kind: "switch" },
+      { key: "attachments.video", label: "The model watches videos", kind: "switch", hint: "Few local servers take video. Sent as a video_url part, as vLLM and the Qwen-VL servers read it." },
+      { key: "attachments.max_per_message", label: "Files per message", kind: "count", min: 1, max: 50, advanced: true },
+      { key: "attachments.max_file_mb", label: "Largest file", kind: "count", min: 1, max: 512, unit: "MiB", advanced: true },
+      { key: "attachments.max_video_mb", label: "Largest video", kind: "count", min: 1, max: 512, unit: "MiB", advanced: true },
+      tokens("attachments.document_tokens", "Document text", "The most of one document's text the model reads."),
+    ],
+  },
+  {
     id: "connectors",
     title: "Connectors",
     hint: "A Connector also needs its credentials. Every call still asks for an Approval.",

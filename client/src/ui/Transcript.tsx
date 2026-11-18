@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { Disclosure, ModeCatalog, RecalledFact } from "../capture/port";
 import { useAssistantName } from "./assistantName";
+import { AttachmentList } from "./AttachmentList";
 import { DisclosureDot, DisclosureList } from "./DisclosureList";
 import { Markdown } from "./Markdown";
 import { Reactor } from "./Reactor";
@@ -40,12 +41,15 @@ export function Utterance({
   const pending = message.status === "pending";
   return (
     <div className="utterance flex flex-col items-end gap-1" data-pending={pending || undefined}>
-      <div className="utterance-body max-w-[85%] px-4 py-2.5 text-ink">
-        <p className="m-0 text-[1.0625rem] leading-[1.45] break-words whitespace-pre-wrap" data-message-text>
-          <span className="sr-only">You: </span>
-          {message.text}
-        </p>
-      </div>
+      {message.text && (
+        <div className="utterance-body max-w-[85%] px-4 py-2.5 text-ink">
+          <p className="m-0 text-[1.0625rem] leading-[1.45] break-words whitespace-pre-wrap" data-message-text>
+            <span className="sr-only">You: </span>
+            {message.text}
+          </p>
+        </div>
+      )}
+      {message.attachments && <AttachmentList attachments={message.attachments} />}
       {pending ? (
         <span className="flex items-center gap-2">
           <span className="hud-chip hud-chip-pending">Pending</span>

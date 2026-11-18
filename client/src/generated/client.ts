@@ -2,6 +2,8 @@
 import type {Wirespec} from "./Wirespec";
 
 import {PostMessages} from "./endpoint/PostMessages"
+import {UploadAttachment} from "./endpoint/UploadAttachment"
+import {GetAttachment} from "./endpoint/GetAttachment"
 import {PostVoiceNote} from "./endpoint/PostVoiceNote"
 import {OpenSession} from "./endpoint/OpenSession"
 import {ListSessions} from "./endpoint/ListSessions"
@@ -57,9 +59,12 @@ import {SetTaskDone} from "./endpoint/SetTaskDone"
 import {MoveTask} from "./endpoint/MoveTask"
 import {AssignTask} from "./endpoint/AssignTask"
 
+import {type AttachmentId} from "./model/AttachmentId"
+import {type AttachmentKind} from "./model/AttachmentKind"
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
 import {type Instant} from "./model/Instant"
+import {type Attachment} from "./model/Attachment"
 import {type RecalledFact} from "./model/RecalledFact"
 import {type UserMessage} from "./model/UserMessage"
 import {type AssistantMessage} from "./model/AssistantMessage"
@@ -97,6 +102,7 @@ import {type ContextSettings} from "./model/ContextSettings"
 import {type CalendarSettings} from "./model/CalendarSettings"
 import {type MailAssistSettings} from "./model/MailAssistSettings"
 import {type RoundSettings} from "./model/RoundSettings"
+import {type AttachmentSettings} from "./model/AttachmentSettings"
 import {type ConnectorSettings} from "./model/ConnectorSettings"
 import {type HarnessSettings} from "./model/HarnessSettings"
 import {type FixedSetting} from "./model/FixedSetting"
@@ -161,6 +167,18 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = PostMessages.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return PostMessages.client(serialization).from(rawResponse)
+  },
+  UploadAttachment: async (params: {"id": AttachmentId, "Attachment-Name": string, "body": ArrayBuffer}) => {
+    const req = UploadAttachment.request(params)
+    const rawRequest = UploadAttachment.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return UploadAttachment.client(serialization).from(rawResponse)
+  },
+  GetAttachment: async (params: {"id": AttachmentId}) => {
+    const req = GetAttachment.request(params)
+    const rawRequest = GetAttachment.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetAttachment.client(serialization).from(rawResponse)
   },
   PostVoiceNote: async (params: {"Voice-Note-Id": MessageId, "Voice-Note-Authored-At": Instant, "body": ArrayBuffer}) => {
     const req = PostVoiceNote.request(params)
