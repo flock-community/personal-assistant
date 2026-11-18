@@ -14,6 +14,8 @@ test("opens the settings with the gear, saves a change and keeps it after a relo
   const settings = page.getByRole("article", { name: "Settings" });
 
   const window = settings.getByLabel("Window", { exact: true });
+  await expect(window).toBeHidden();
+  await settings.getByText("Advanced settings").click();
   await expect(window).toHaveValue("16000");
   await window.fill("24000");
   await settings.getByRole("switch", { name: "Backstory" }).uncheck();
@@ -21,12 +23,17 @@ test("opens the settings with the gear, saves a change and keeps it after a relo
 
   await expect(settings.getByRole("form", { name: "Harness Settings" }).getByRole("status")).toHaveText("Saved. They apply from the next reply.");
   await expect(settings.getByRole("button", { name: "Use the default for Window" })).toBeVisible();
+  await expect(settings.getByLabel("Secrets")).toBeHidden();
+  await settings.getByText("Diagnostics").click();
   await expect(settings.getByLabel("Secrets")).toContainText("OMLX_API_KEY");
 
   await page.reload();
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByRole("article", { name: "Settings" }).getByLabel("Window", { exact: true })).toHaveValue("24000");
-  await expect(page.getByRole("article", { name: "Settings" }).getByRole("switch", { name: "Backstory" })).not.toBeChecked();
+  const reloaded = page.getByRole("article", { name: "Settings" });
+  await expect(reloaded.getByText("· 2 changed")).toBeVisible();
+  await expect(reloaded.getByLabel("Window", { exact: true })).toBeVisible();
+  await expect(reloaded.getByLabel("Window", { exact: true })).toHaveValue("24000");
+  await expect(reloaded.getByRole("switch", { name: "Backstory" })).not.toBeChecked();
 });
 
 test("a value the backend refuses is named next to its field and nothing is saved", async ({ page }) => {
@@ -34,6 +41,7 @@ test("a value the backend refuses is named next to its field and nothing is save
   await page.getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("article", { name: "Settings" });
 
+  await settings.getByText("Advanced settings").click();
   await settings.getByLabel("Maximum vector distance").fill("1.5");
   await page.route("**/harness", (route) =>
     route.request().method() === "PUT"
@@ -87,9 +95,27 @@ test("the prefetch's own settings appear when its switch is turned on and go whe
   await expect(mails).toHaveValue("25");
   await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
 
+  await settings.getByText("Advanced settings").click();
   await mails.fill("");
   await settings.getByRole("switch", { name: "Prefetch", exact: true }).uncheck();
   await expect(every).toHaveCount(0);
   await expect(mails).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+});
+
+test("an invalid advanced value is counted on Advanced settings, also while it is closed", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("article", { name: "Settings" });
+  const summary = settings.getByText("Advanced settings");
+
+  await summary.click();
+  await settings.getByLabel("Window", { exact: true }).fill("");
+  await expect(settings.getByText("· 1 to fix")).toBeVisible();
+  await summary.click();
+  await expect(settings.getByLabel("Window", { exact: true })).toBeHidden();
+  await expect(settings.getByText("· 1 to fix")).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await settings.getByRole("form", { name: "Harness Settings" }).getByRole("button", { name: "Discard changes" }).click();
+  await expect(settings.getByText("· 1 to fix")).toHaveCount(0);
 });
