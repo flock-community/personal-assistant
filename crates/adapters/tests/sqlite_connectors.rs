@@ -219,6 +219,64 @@ fn a_reply_is_stored_with_its_exchanges_in_order_and_erasing_a_disclosure_blanks
     assert_eq!(SessionRepository::find(&db.store, &id).unwrap().unwrap().messages.len(), 1);
 }
 
+fn opening(text: &str) -> AssistantMessage {
+    AssistantMessage {
+        id: MessageId::mint(),
+        authored_at: at("2026-09-25T06:00:00Z"),
+        text: text.into(),
+        answers: vec![],
+        recalled: vec![],
+    }
+}
+
+/// A Session opened with Discuss in chat (ADR 0044) at `opened_at`.
+fn discussed(db: &Db, opened_at: &str) -> (SessionId, AssistantMessage) {
+    let session = Session::new(SessionId::mint(), at(opened_at), None);
+    let opening = opening("I've attached a mail.");
+    let mail = exchange("gmail_get_message", r#"{"id":"m1"}"#, "<connector-data>mail</connector-data>");
+    db.store.open_with_exchange(&session, &opening, &mail).unwrap();
+    (session.id, opening)
+}
+
+#[test]
+fn a_session_opened_with_an_exchange_holds_the_opening_and_the_exchange_and_no_pending_extraction() {
+    let db = db();
+
+    let (id, opening) = discussed(&db, "2026-09-25T06:00:00Z");
+
+    let session = SessionRepository::find(&db.store, &id).unwrap().unwrap();
+    assert_eq!(session.messages, [Message::Assistant(opening.clone())]);
+    let stored = db.store.exchanges(&id).unwrap();
+    assert_eq!(stored[&opening.id][0].exchange.call.arguments, r#"{"id":"m1"}"#);
+    assert!(stored[&opening.id][0].exchange.connector_content);
+    assert!(db.store.pending_extractions().unwrap().is_empty());
+    assert!(db.store.listed().unwrap().is_empty());
+}
+
+#[test]
+fn only_the_exchanges_of_old_sessions_without_a_user_message_are_blanked() {
+    let db = db();
+    let (old_unused, old_opening) = discussed(&db, "2026-09-01T06:00:00Z");
+    let (old_used, used_opening) = discussed(&db, "2026-09-01T06:00:00Z");
+    let message = UserMessage::new(MessageId::mint(), at("2026-09-01T06:01:00Z"), "Draft a reply");
+    db.store.append(&old_used, &[Message::User(message)]).unwrap();
+    let (fresh, fresh_opening) = discussed(&db, "2026-09-25T06:00:00Z");
+
+    assert_eq!(db.store.blank_unused_exchanges(at("2026-09-20T00:00:00Z")).unwrap(), 1);
+    assert_eq!(db.store.blank_unused_exchanges(at("2026-09-20T00:00:00Z")).unwrap(), 0);
+
+    let result = |id: &SessionId, reply: &AssistantMessage| {
+        db.store.exchanges(id).unwrap()[&reply.id][0].exchange.clone()
+    };
+    let blanked = result(&old_unused, &old_opening);
+    assert_eq!(
+        (blanked.call.arguments.as_str(), blanked.result.as_str(), blanked.connector_content),
+        ("{}", "", false)
+    );
+    assert!(result(&old_used, &used_opening).connector_content);
+    assert!(result(&fresh, &fresh_opening).connector_content);
+}
+
 #[test]
 fn a_user_message_keeps_its_mode() {
     let db = db();

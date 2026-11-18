@@ -5,15 +5,16 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{
     HarnessSave, HarnessSettings as _, MailAssist as _, MailAssistError, MailAssistUnavailable, MailDraft,
-    SendMessages, SendOutcome, Sessions, StoredAssist,
+    SendMessages, SendOutcome, SessionMail, Sessions, StoredAssist,
 };
 use pa_application::port::outbound::{Clock, MailAssistStore, ModelError};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
-use pa_application::testing::{Fakes, StubConnector};
+use pa_application::testing::{Answer, Fakes, StubConnector};
+use pa_domain::connector::ToolExchange;
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{AuthResult, MailAssistEntry, MailAssistKind, VerdictReply};
-use pa_domain::model::{MessageId, UserMessage};
+use pa_domain::model::{MessageId, SessionId, UserMessage};
 
 fn estimate(text: &str) -> usize {
     (text.encode_utf16().count() * 2).div_ceil(7)
@@ -663,4 +664,149 @@ async fn a_prefetch_limit_of_zero_from_the_configuration_takes_no_mail() {
 
     assert!(fakes.model.mail_prompts.lock().unwrap().is_empty());
     assert!(fakes.store.all().unwrap().is_empty());
+}
+
+async fn say(services: &Services, session: &SessionId, text: &str) {
+    let message = UserMessage::new(MessageId::mint(), "2026-11-01T09:00:00Z".parse().unwrap(), text);
+    let command =
+        SendMessages { session_id: Some(session.clone()), client_group_ref: None, messages: vec![message] };
+    assert!(matches!(services.sessions.send(command).await.unwrap(), SendOutcome::Accepted { .. }));
+    services.replies.idle(session).await;
+}
+
+/// The exchange of the mail attached to the Session.
+fn attached(fakes: &Fakes, session: &SessionId) -> ToolExchange {
+    use pa_application::port::outbound::SessionRepository as _;
+    let mut exchanges: Vec<ToolExchange> = fakes
+        .store
+        .exchanges(session)
+        .unwrap()
+        .into_values()
+        .flatten()
+        .map(|e| e.exchange)
+        .filter(|e| e.call.name == "gmail_get_message")
+        .collect();
+    assert_eq!(exchanges.len(), 1);
+    exchanges.remove(0)
+}
+
+fn no_sessions(fakes: &Fakes) -> bool {
+    pa_application::port::outbound::SessionRepository::all(&*fakes.store).unwrap().is_empty()
+}
+
+#[tokio::test]
+async fn discuss_opens_a_session_with_the_draft_and_the_mail_on_its_opening_message_and_no_extraction() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+    services.mail_assist.save_draft("m1", "Yes, 14:00 works.").await.unwrap();
+
+    let id = services.mail_assist.discuss("m1").await.unwrap().unwrap();
+
+    let view = services.sessions.get(&id).await.unwrap().unwrap();
+    assert_eq!(view.mail, Some(SessionMail { mail_id: Some("m1".into()) }));
+    let texts: Vec<&str> = view.session.messages.iter().map(|m| m.text()).collect();
+    assert_eq!(texts, ["I've attached a mail from your inbox. What would you like to do with it?"]);
+    let exchange = attached(&fakes, &id);
+    assert_eq!(
+        (exchange.call.name.as_str(), exchange.call.arguments.as_str()),
+        ("gmail_get_message", r#"{"id":"m1"}"#)
+    );
+    assert!(exchange.connector_content);
+    let (draft, mail) = exchange.result.split_once("</user-draft>").unwrap();
+    assert!(draft.contains("<user-draft>\nYes, 14:00 works.\n"));
+    assert!(mail.split_once("<connector-data>").unwrap().1.contains("See you at 14:00"));
+    assert!(
+        pa_application::port::outbound::SessionRepository::pending_extractions(&*fakes.store)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(services.sessions.list().await.unwrap().is_empty());
+    assert!(fakes.model.mail_prompts.lock().unwrap().is_empty());
+
+    say(&services, &id, "Draft a short reply").await;
+
+    assert_eq!(services.sessions.list().await.unwrap().len(), 1);
+    let context = fakes.model.last_turn().context;
+    let first = context.messages[0].as_exchange().expect("the attached mail comes first");
+    assert_eq!(first.exchange, exchange);
+}
+
+#[tokio::test]
+async fn discuss_without_gmail_opens_nothing_and_a_mailbox_that_does_not_answer_is_unavailable() {
+    let without_gmail = Fakes::new();
+    assert_eq!(services(&without_gmail).mail_assist.discuss("m1").await.unwrap(), None);
+    let gmail = StubConnector::with_tools("gmail", Vec::new());
+    gmail.fail("get_message");
+    let failing = Fakes::new().with_connector(gmail);
+
+    let result = services(&failing).mail_assist.discuss("m1").await;
+
+    assert!(matches!(result, Err(MailAssistError::Unavailable(MailAssistUnavailable::Mailbox))));
+    assert!(no_sessions(&without_gmail) && no_sessions(&failing));
+}
+
+#[tokio::test]
+async fn a_mail_session_the_user_never_wrote_in_can_be_closed() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+    let id = services.mail_assist.discuss("m1").await.unwrap().unwrap();
+
+    let closed = services.sessions.close(&id).await.unwrap().unwrap();
+
+    assert!(closed.session.closed_at.is_some());
+    assert!(closed.mail.is_some());
+}
+
+#[tokio::test]
+async fn removing_the_mail_blanks_it_keeps_the_replies_and_lets_the_model_change_tasks_again() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+    let id = services.mail_assist.discuss("m1").await.unwrap().unwrap();
+    fakes.model.answer(Answer::Call("create_task".into(), r#"{"title":"Call Anna"}"#.into()));
+    fakes.model.answer(Answer::Text("Not added.".into()));
+    say(&services, &id, "Add a task to call Anna").await;
+    assert!(fakes.model.last_told().starts_with("Not created"));
+
+    let view = services.sessions.remove_mail(&id).await.unwrap().unwrap();
+
+    assert_eq!(view.mail, Some(SessionMail { mail_id: None }));
+    assert_eq!(view.session.messages.len(), 3);
+    let exchange = attached(&fakes, &id);
+    assert_eq!((exchange.result.as_str(), exchange.call.arguments.as_str()), ("", "{}"));
+    assert!(!exchange.connector_content);
+    fakes.model.answer(Answer::Call("create_task".into(), r#"{"title":"Call Anna"}"#.into()));
+    fakes.model.answer(Answer::Text("Added.".into()));
+    say(&services, &id, "Add it now").await;
+    assert!(fakes.model.last_told().starts_with("Added"));
+}
+
+#[tokio::test]
+async fn removing_the_mail_from_a_session_without_one_is_none() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+    let plain = send(&services, "hi").await;
+    services.replies.idle(&plain).await;
+
+    assert_eq!(services.sessions.remove_mail(&plain).await.unwrap(), None);
+    assert_eq!(services.sessions.remove_mail(&SessionId::mint()).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn the_sweeper_blanks_the_mail_of_old_sessions_the_user_never_wrote_in_and_no_other() {
+    let fakes = Fakes::new().with_gmail();
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    let unused = services.mail_assist.discuss("m1").await.unwrap().unwrap();
+    let used = services.mail_assist.discuss("m1").await.unwrap().unwrap();
+    say(&services, &used, "What does Anna want?").await;
+    clock.advance(24 * 15);
+    let fresh = services.mail_assist.discuss("m1").await.unwrap().unwrap();
+
+    services.mail_assist.wake().await;
+
+    for (id, mail_id) in [(&unused, None), (&used, Some("m1")), (&fresh, Some("m1"))] {
+        let view = services.sessions.get(id).await.unwrap().unwrap();
+        assert_eq!(view.mail.unwrap().mail_id.as_deref(), mail_id);
+    }
+    assert!(!attached(&fakes, &unused).connector_content);
 }

@@ -4,18 +4,21 @@ use chrono::{DateTime, Duration, Utc};
 use tokio::sync::watch;
 
 use async_trait::async_trait;
+use pa_domain::connector::{ToolCall, ToolExchange};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    AuthResult, MailAssistEntry, MailAssistKind, MailPrompt, MailText, MailVerdict, mail_auth,
-    mail_reply_prompt, mail_summary_prompt, mail_verdict_prompt,
+    AuthResult, MailAssistEntry, MailAssistKind, MailPrompt, MailText, MailVerdict, discussed_mail,
+    mail_auth, mail_reply_prompt, mail_summary_prompt, mail_verdict_prompt,
 };
+use pa_domain::model::{AssistantMessage, MessageId, Session, SessionId};
 use serde_json::{Value, json};
 
 use crate::port::inbound::{
     Mail, MailAssist, MailAssistError, MailAssistUnavailable, MailDraft, MailMessage, StoredAssist,
 };
 use crate::port::outbound::{
-    Clock, MailAssistStore, MailDetector, ModelGateway, StoreError, Transactions, in_transaction,
+    Clock, MailAssistStore, MailDetector, ModelGateway, SessionRepository, StoreError, Transactions,
+    in_transaction,
 };
 use crate::service::background::until_turn;
 use crate::service::{MailService, MemoryWatch, Ports, kind};
@@ -31,19 +34,20 @@ fn room(settings: &LiveSettings) -> usize {
     room - room / 4
 }
 
+/// The opening Message of a Session the user opened with Discuss in chat (ADR 0044). It names no subject or sender:
+/// those are written by someone else.
+const DISCUSS_OPENING: &str = "I've attached a mail from your inbox. What would you like to do with it?";
+
+fn mail_text(mail: &MailMessage) -> MailText<'_> {
+    MailText { from: &mail.from, to: &mail.to, subject: &mail.subject, date: &mail.date, body: &mail.body }
+}
+
 fn prompt_of(
     mail: &MailMessage,
     settings: &LiveSettings,
     build: impl FnOnce(&MailText<'_>, usize) -> Option<MailPrompt>,
 ) -> Result<MailPrompt, MailAssistUnavailable> {
-    let text = MailText {
-        from: &mail.from,
-        to: &mail.to,
-        subject: &mail.subject,
-        date: &mail.date,
-        body: &mail.body,
-    };
-    build(&text, room(settings)).ok_or(MailAssistUnavailable::NoRoom)
+    build(&mail_text(mail), room(settings)).ok_or(MailAssistUnavailable::NoRoom)
 }
 
 /// The first MailDetector: the chat model answers, and the header Gmail added says whether the sender is who it
@@ -105,9 +109,11 @@ enum Prefetched {
 }
 
 /// What the assistant writes about the user's mail, once, and keeps (ADR 0038). It reaches the mailbox through
-/// [`MailService`] only. No Session, Extraction, Approval or Disclosure is involved.
+/// [`MailService`] only. No Extraction, Approval or Disclosure is involved, and no Session but the one Discuss in chat
+/// opens (ADR 0044).
 pub struct MailAssistService {
     mail: Arc<MailService>,
+    sessions: Arc<dyn SessionRepository>,
     model: Arc<dyn ModelGateway>,
     detector: Arc<dyn MailDetector>,
     store: Arc<dyn MailAssistStore>,
@@ -131,6 +137,7 @@ impl MailAssistService {
     ) -> Self {
         Self {
             mail,
+            sessions: ports.sessions.clone(),
             model: ports.model.clone(),
             detector,
             store: ports.mail_assist.clone(),
@@ -235,11 +242,12 @@ impl MailAssistService {
     }
 
     /// Deletes rows past their TTL, and the oldest summaries and verdicts over their cap. Never a draft for the cap.
+    /// Blanks the mail attached to a Session the user never wrote in, under the summary TTL (ADR 0044).
     fn sweep(&self, settings: &MailAssistSettings, now: DateTime<Utc>) {
         if !self.due("sweep", settings.sweep_every_hours, now) {
             return;
         }
-        let swept = (|| -> Result<usize, StoreError> {
+        let swept = (|| -> Result<(usize, usize), StoreError> {
             let mut deleted = 0;
             for (row_kind, limit) in [
                 (MailAssistKind::Summary, settings.summary),
@@ -253,11 +261,14 @@ impl MailAssistService {
                     deleted += self.store.delete_oldest_over(row_kind, limit.cap as usize)?;
                 }
             }
+            let blanked = self
+                .sessions
+                .blank_unused_exchanges(now - Duration::days(i64::from(settings.summary.ttl_days)))?;
             self.store.record_run("sweep", now)?;
-            Ok(deleted)
+            Ok((deleted, blanked))
         })();
         match swept {
-            Ok(deleted) => tracing::info!(deleted, "the mail-assist sweep ran"),
+            Ok((deleted, blanked)) => tracing::info!(deleted, blanked, "the mail-assist sweep ran"),
             Err(error) => tracing::warn!(error = kind(&error), "the mail-assist sweep failed"),
         }
     }
@@ -435,5 +446,37 @@ impl MailAssist for MailAssistService {
 
     async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError> {
         self.store.delete(mail_id, MailAssistKind::Draft).map(drop)
+    }
+
+    async fn discuss(&self, mail_id: &str) -> Result<Option<SessionId>, MailAssistError> {
+        let Some(mail) = self.read(mail_id).await? else { return Ok(None) };
+        let draft = self.store.find(mail_id, MailAssistKind::Draft)?.map(|row| row.body);
+        let now = self.clock.now();
+        let opening = AssistantMessage {
+            id: MessageId::mint(),
+            authored_at: now,
+            text: DISCUSS_OPENING.into(),
+            answers: Vec::new(),
+            recalled: Vec::new(),
+        };
+        // The Lookup a chat turn would store for the same mail, so the Session holds Connector content.
+        let exchange = ToolExchange {
+            call: ToolCall {
+                id: format!("call_{}", opening.id),
+                name: "gmail_get_message".into(),
+                arguments: json!({ "id": mail_id }).to_string(),
+            },
+            result: discussed_mail(
+                &mail_text(&mail),
+                draft.as_deref(),
+                self.settings.get().budget.connector_result,
+                &*self.tokens,
+            ),
+            connector_content: true,
+        };
+        let session = Session::new(SessionId::mint(), now, None);
+        self.sessions.open_with_exchange(&session, &opening, &exchange)?;
+        tracing::debug!(session = %session.id, draft = draft.is_some(), "opened a session on a mail");
+        Ok(Some(session.id))
     }
 }

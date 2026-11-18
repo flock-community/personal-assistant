@@ -59,7 +59,13 @@ type Session {
   closedAt: Instant?,
   thread: String?,
   title: String?,
-  messages: Message[]
+  messages: Message[],
+  mail: SessionMail?
+}
+
+/* A Session the user opened from a mail with DiscussMail has mail (ADR 0044): the mail hangs on its opening Message, for the model to read. mailId is absent once the mail was removed from the Session, by the user or by the sweeper. */
+type SessionMail {
+  mailId: String?
 }
 
 /* A Session as the session list shows it: the fields of Session without its messages. */
@@ -135,6 +141,12 @@ endpoint GetSession GET /sessions/{id: SessionId} -> {
 
 /* The user closes the session. The backend never closes one on its own (ADR 0011). Closing twice keeps the first closedAt. */
 endpoint CloseSession POST /sessions/{id: SessionId}/close -> {
+  200 -> Session
+  404 -> Problem
+}
+
+/* Removes the mail from a Session opened with DiscussMail (ADR 0044): the model no longer reads it. Replies that quoted it stay. Removing twice is fine. 404 mail-not-found: no such Session, or it was not opened from a mail. */
+endpoint RemoveSessionMail DELETE /sessions/{id: SessionId}/mail -> {
   200 -> Session
   404 -> Problem
 }
@@ -455,7 +467,7 @@ endpoint GetCalendar GET /calendar ?{from: String?, to: String?} -> {
   400 -> Problem
 }
 
-/* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user and never shown to the model. configured is false when the Connector is off; the lists are then empty. kind is system or user. */
+/* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user. The model sees a mail only when the user asks for mail assist (ADR 0038) or attaches it to a Session with DiscussMail (ADR 0044). configured is false when the Connector is off; the lists are then empty. kind is system or user. */
 type MailLabel {
   id: String,
   name: String,
@@ -600,6 +612,13 @@ endpoint SaveMailDraft PUT MailDraftBody /mail/{id: String}/draft -> {
 /* Deletes the draft, if there is one. */
 endpoint DeleteMailDraft DELETE /mail/{id: String}/draft -> {
   204 -> Unit
+}
+
+/* Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message for the model to read (ADR 0044). No model call; the reply comes when the user writes. Like any Session, it is left out of ListSessions until the user writes in it. 404 mail-not-found. 424 mail-unavailable. */
+endpoint DiscussMail POST /mail/{id: String}/discuss -> {
+  200 -> Session
+  404 -> Problem
+  424 -> Problem
 }
 
 /* The user's Vault (ADR 0037): their own folder of notes, such as an Obsidian vault, which the assistant reads and writes new notes in, only inside writableFolder. path is the folder as given, absent when the Vault is off. source: SAVED when the user chose it here, CONFIGURATION when config.toml or PA_VAULT_PATH names it, NONE otherwise. available is true when the folder exists now. */

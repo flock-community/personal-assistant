@@ -110,7 +110,11 @@ function toSessionSummary(session: WireSessionSummary): SessionSummary {
 }
 
 function toSessionView(session: WireSession): SessionView {
-  return { ...toSessionSummary(session), messages: session.messages.map(toMessage) };
+  return {
+    ...toSessionSummary(session),
+    messages: session.messages.map(toMessage),
+    mail: session.mail ? { mailId: session.mail.mailId ?? undefined } : undefined,
+  };
 }
 
 function toModelList(list: WireModelList): ModelList {
@@ -523,6 +527,18 @@ export function httpTransport(): Transport {
 
     async deleteMailDraft(id: string): Promise<void> {
       await answered(() => api.DeleteMailDraft({ id: encodeURIComponent(id) }));
+    },
+
+    async discussMail(id: string): Promise<SessionView> {
+      const response = await answered(() => api.DiscussMail({ id: encodeURIComponent(id) }));
+      if (response.status === 200) return toSessionView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async removeSessionMail(id: SessionId): Promise<SessionView> {
+      const response = await answered(() => api.RemoveSessionMail({ id }));
+      if (response.status === 200) return toSessionView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getModes(): Promise<ModeCatalog> {

@@ -71,6 +71,14 @@ pub struct SessionView {
     pub recalled: HashMap<FactId, Fact>,
     /// The calls that left the machine for each reply (ADR 0020), shown under it.
     pub disclosures: HashMap<MessageId, Vec<Disclosure>>,
+    /// Set when the user opened the Session with Discuss in chat (ADR 0044).
+    pub mail: Option<SessionMail>,
+}
+
+/// The mail attached to the opening Message of a Session. `mail_id` is None once the mail was removed from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionMail {
+    pub mail_id: Option<String>,
 }
 
 /// A Session as the session list shows it.
@@ -102,6 +110,10 @@ pub trait Sessions: Send + Sync {
 
     /// Only the user closes a Session (ADR 0011). Closing twice keeps the first close time and consolidates once.
     async fn close(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError>;
+
+    /// Blanks the mail attached to the Session (ADR 0044). Replies that quoted it stay. None: no such Session, or no
+    /// mail is attached to it.
+    async fn remove_mail(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError>;
 
     /// The Audit Export: every Session, Thread and Subject as linked pages.
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError>;
@@ -581,6 +593,10 @@ pub trait MailAssist: Send + Sync {
 
     /// Deletes the draft of the mail, if there is one.
     async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError>;
+
+    /// Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message
+    /// (ADR 0044). No model call.
+    async fn discuss(&self, mail_id: &str) -> Result<Option<SessionId>, MailAssistError>;
 }
 
 /// A Gmail label; `kind` is `system` or `user`.

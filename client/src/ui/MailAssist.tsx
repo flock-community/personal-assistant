@@ -11,6 +11,8 @@ export interface MailAssistActions {
   onRevise: (id: string, current?: string, instruction?: string) => Promise<string>;
   onSave: (id: string, body: string) => Promise<MailDraft>;
   onDiscard: (id: string) => Promise<void>;
+  /** Opens a new Session with the mail attached, and shows it in the chat (ADR 0044). */
+  onDiscuss: (id: string) => Promise<void>;
 }
 
 /** A failed call in words, with a way to ask again unless asking again gives the same answer. */
@@ -48,6 +50,8 @@ export function MailAssistPane({
   const [revision, setRevision] = useState<string | undefined>(undefined);
   const [draftBusy, setDraftBusy] = useState<DraftWork | undefined>(undefined);
   const [draftFailure, setDraftFailure] = useState<Failure | undefined>(undefined);
+  const [discussing, setDiscussing] = useState(false);
+  const [discussFailure, setDiscussFailure] = useState<Failure | undefined>(undefined);
   const live = useRef(true);
   const reads = useRef(0);
   const verdictRef = useRef<HTMLDivElement>(null);
@@ -178,6 +182,20 @@ export function MailAssistPane({
     );
   }
 
+  /** On success the chat replaces the Mail tab, and this pane with it. */
+  async function discuss() {
+    if (discussing) return;
+    setDiscussing(true);
+    setDiscussFailure(undefined);
+    try {
+      await actions.onDiscuss(mailId);
+    } catch (error) {
+      if (live.current) setDiscussFailure({ text: assistFailure(error).text, retry: () => void discuss() });
+    } finally {
+      if (live.current) setDiscussing(false);
+    }
+  }
+
   const running = pending.length > 0;
   return (
     <>
@@ -205,11 +223,17 @@ export function MailAssistPane({
           )}
           {failures.summary && <FailureLine failure={failures.summary} />}
         </div>
-        {button && (
-          <BusyButton ref={buttonRef} busy={running} running={running} onClick={() => void summariseAndCheck()} className="hud-button self-start">
-            Summarise and check
+        <div className="flex flex-wrap gap-2">
+          {button && (
+            <BusyButton ref={buttonRef} busy={running} running={running} onClick={() => void summariseAndCheck()} className="hud-button">
+              Summarise and check
+            </BusyButton>
+          )}
+          <BusyButton busy={discussing} running={discussing} onClick={() => void discuss()} className="hud-button">
+            Discuss in chat
           </BusyButton>
-        )}
+        </div>
+        {discussFailure && <FailureLine failure={discussFailure} />}
       </div>
       {children}
       {!readFailed && (

@@ -46,6 +46,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(list_sessions)
         .route(get_session)
         .route(close_session)
+        .route(remove_session_mail)
         .route(retry_reply)
         .route(get_notebook)
         .route(get_audit)
@@ -88,6 +89,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(revise_mail_draft)
         .route(save_mail_draft)
         .route(delete_mail_draft)
+        .route(discuss_mail)
         .route(get_vault)
         .route(choose_vault)
         .route(forget_vault)
@@ -240,6 +242,15 @@ async fn close_session(cx: &Cx) -> Result<JsonResponse> {
     Ok(match inbound(cx).sessions.close(&session_id(cx)).await? {
         Some(view) => ok(dto::session(&view)),
         None => problem(StatusCode::NOT_FOUND, "session-not-found", None),
+    })
+}
+
+/// Blanks the mail attached to the Session (ADR 0044). Replies that quoted it stay.
+#[route(DELETE "/sessions/{id}/mail")]
+async fn remove_session_mail(cx: &Cx) -> Result<JsonResponse> {
+    Ok(match inbound(cx).sessions.remove_mail(&session_id(cx)).await? {
+        Some(view) => ok(dto::session(&view)),
+        None => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
     })
 }
 
@@ -800,6 +811,19 @@ async fn delete_mail_draft(cx: &Cx) -> Result<StatusCode> {
     let id = path_param::<params::Id>(cx).to_string();
     inbound(cx).mail_assist.delete_draft(&id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0044).
+#[route(POST "/mail/{id}/discuss")]
+async fn discuss_mail(cx: &Cx) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    match inbound(cx).mail_assist.discuss(&id).await {
+        Ok(Some(session_id)) => Ok(match inbound(cx).sessions.get(&session_id).await? {
+            Some(view) => ok(dto::session(&view)),
+            None => problem(StatusCode::NOT_FOUND, "session-not-found", None),
+        }),
+        other => mail_assisted(other, |_| Value::Null),
+    }
 }
 
 /// The user's Vault (ADR 0037): the folder in use, where it comes from, and whether it exists now.

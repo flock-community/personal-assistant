@@ -1012,6 +1012,34 @@ async fn the_mail_assist_routes_answer_each_failure_with_its_own_problem() {
     assert_eq!((status, problem["code"].clone()), (409, json!("drafts-full")));
 }
 
+#[tokio::test]
+async fn discuss_opens_a_session_with_the_mail_and_removing_the_mail_keeps_the_session() {
+    let api = api_on(Fakes::new().with_gmail());
+
+    let (status, session) = api.call("POST", "/mail/m1/discuss", None).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(session["mail"], json!({ "mailId": "m1" }));
+    assert_eq!(session["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(session["messages"][0]["role"], "ASSISTANT");
+    let id = session["sessionId"].as_str().unwrap();
+    let (status, removed) = api.call("DELETE", &format!("/sessions/{id}/mail"), None).await;
+    assert_eq!((status, removed["mail"].clone()), (200, json!({ "mailId": null })));
+    let (_, plain) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    assert_eq!(plain["mail"], Value::Null);
+    let plain_id = plain["sessionId"].as_str().unwrap();
+    let (status, problem) = api.call("DELETE", &format!("/sessions/{plain_id}/mail"), None).await;
+    assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
+
+    let (status, problem) = self::api().call("POST", "/mail/m1/discuss", None).await;
+    assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
+    let gmail = pa_application::testing::StubConnector::with_tools("gmail", Vec::new());
+    gmail.fail("get_message");
+    let (status, problem) =
+        api_on(Fakes::new().with_connector(gmail)).call("POST", "/mail/m1/discuss", None).await;
+    assert_eq!((status, problem["code"].clone()), (424, json!("mail-unavailable")));
+}
+
 mod approvals {
     use pa_application::testing::StubConnector;
 

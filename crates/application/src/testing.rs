@@ -450,6 +450,28 @@ impl SessionRepository for InMemoryStore {
         Ok(())
     }
 
+    fn open_with_exchange(
+        &self,
+        session: &Session,
+        opening: &AssistantMessage,
+        exchange: &ToolExchange,
+    ) -> Result<(), StoreError> {
+        self.open(session)?;
+        self.append(&session.id, &[Message::Assistant(opening.clone())])?;
+        self.with(|s| {
+            s.exchanges.push((
+                session.id.clone(),
+                opening.id,
+                ConnectorExchange {
+                    id: MessageId::mint(),
+                    authored_at: opening.authored_at,
+                    exchange: exchange.clone(),
+                },
+            ))
+        });
+        Ok(())
+    }
+
     fn exchanges(&self, id: &SessionId) -> Result<HashMap<MessageId, Vec<ConnectorExchange>>, StoreError> {
         Ok(self.with(|s| {
             let mut by_reply: HashMap<MessageId, Vec<ConnectorExchange>> = HashMap::new();
@@ -479,6 +501,30 @@ impl SessionRepository for InMemoryStore {
             }
         });
         Ok(())
+    }
+
+    fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let unused: HashSet<SessionId> = s
+                .sessions
+                .iter()
+                .filter(|session| {
+                    session.opened_at < opened_before && session.user_messages().next().is_none()
+                })
+                .map(|session| session.id.clone())
+                .collect();
+            let mut blanked = 0;
+            for (session, _, stored) in &mut s.exchanges {
+                let e = &mut stored.exchange;
+                if unused.contains(session) && !e.result.is_empty() {
+                    e.result = String::new();
+                    e.call.arguments = "{}".into();
+                    e.connector_content = false;
+                    blanked += 1;
+                }
+            }
+            blanked
+        }))
     }
 
     fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError> {

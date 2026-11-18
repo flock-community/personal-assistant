@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -325,5 +325,17 @@ describe("mail", () => {
     expect(saveMailDraft(store, "m1", "a").status).toBe(200);
     expect(saveMailDraft(store, "m2", "b")).toEqual({ status: 409, body: { code: "drafts-full", description: undefined } });
     expect(saveMailDraft(store, "m1", "c").status).toBe(200);
+  });
+  it("opens a Session on a mail, left out of the list until the user writes, and removes the mail once asked", () => {
+    const store = createStore();
+
+    const discussed = discussMail(store, "m1");
+
+    expect(discussed.status === 200 && discussed.body.mail).toEqual({ mailId: "m1" });
+    const sessionId = discussed.status === 200 ? discussed.body.sessionId : "";
+    expect(listSessions(store)).toEqual([]);
+    expect(removeSessionMail(store, sessionId).body).toMatchObject({ mail: { mailId: undefined } });
+    expect(discussMail(store, "nope").status).toBe(404);
+    expect(removeSessionMail(store, openSession(store, false).sessionId).status).toBe(404);
   });
 });

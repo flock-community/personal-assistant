@@ -103,6 +103,11 @@ export interface SessionView {
   /** The name the first Extraction gave the Session. */
   title?: string;
   messages: Message[];
+  /**
+   * Set for a Session opened with Discuss in chat (ADR 0044): the mail hangs on its opening Message. `mailId` is
+   * absent once the mail was removed from the Session.
+   */
+  mail?: { mailId?: string };
 }
 
 /** A Session as the Sessions panel lists it. */
@@ -572,6 +577,10 @@ export interface Transport {
   /** Saves the draft over the stored one. Rejects with BackendRejected "drafts-full" when the drafts are at their cap. */
   saveMailDraft(id: string, body: string): Promise<MailDraft>;
   deleteMailDraft(id: string): Promise<void>;
+  /** A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0044). */
+  discussMail(id: string): Promise<SessionView>;
+  /** Removes the attached mail from the Session; replies that quoted it stay. */
+  removeSessionMail(id: SessionId): Promise<SessionView>;
   getHarness(): Promise<HarnessView>;
   /** All or none. Rejects with BackendRejected "invalid-setting", whose message starts with the key and ": ". */
   saveHarness(values: HarnessValues): Promise<HarnessView>;

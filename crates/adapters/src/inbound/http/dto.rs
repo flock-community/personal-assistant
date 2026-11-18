@@ -252,6 +252,7 @@ pub(super) fn session(view: &SessionView) -> Value {
         "thread": view.thread,
         "title": session.title,
         "messages": session.messages.iter().filter_map(|m| message(m, view)).collect::<Vec<_>>(),
+        "mail": view.mail.as_ref().map(|mail| json!({ "mailId": mail.mail_id })),
     })
 }
 

@@ -38,6 +38,7 @@ import type {
   Problem,
   RetryRequest,
   Session,
+  SessionMail,
   SessionSummary,
   SendMessages,
   SendMessagesReceipt,
@@ -56,6 +57,8 @@ interface StoredSession {
   openedAt: string;
   closedAt?: string;
   messages: Message[];
+  /** Set for a Session opened with Discuss in chat; mailId goes when the mail is removed. */
+  mail?: SessionMail;
 }
 
 export interface Store {
@@ -480,7 +483,7 @@ export function getSession(store: Store, sessionId: string): GetSessionResult {
   if (!session) {
     return { status: 404, body: problem("unknown-session") };
   }
-  return { status: 200, body: { ...summary(session), messages: session.messages } };
+  return { status: 200, body: { ...summary(session), messages: session.messages, mail: session.mail } };
 }
 
 /** Every Session with a message from the user, newest first. */
@@ -510,7 +513,7 @@ export function openSession(store: Store, onboarding: boolean): Session {
       recalled: [],
     });
   }
-  return { ...summary(session), messages: session.messages };
+  return { ...summary(session), messages: session.messages, mail: session.mail };
 }
 
 export function closeSession(store: Store, sessionId: string): GetSessionResult {
@@ -744,6 +747,30 @@ export function saveMailDraft(store: Store, id: string, body: string): MailAssis
     store.mailAssist.set(id, { ...stored, draft });
     return draft;
   });
+}
+
+/** A new Session with the mail attached to its opening Message (ADR 0044). The fake keeps only the mail id. */
+export function discussMail(store: Store, id: string): MailAssistResult<Session> {
+  return assisted(store, id, () => {
+    const session = mintSession(store, new Date().toISOString());
+    session.messages.push({
+      role: "ASSISTANT",
+      messageId: crypto.randomUUID(),
+      authoredAt: session.openedAt,
+      text: "I've attached a mail from your inbox. What would you like to do with it?",
+      answers: [],
+      recalled: [],
+    });
+    session.mail = { mailId: id };
+    return { ...summary(session), messages: session.messages, mail: session.mail };
+  });
+}
+
+export function removeSessionMail(store: Store, sessionId: string): GetSessionResult {
+  const session = store.sessions.get(sessionId);
+  if (!session?.mail) return { status: 404, body: problem("mail-not-found") };
+  session.mail = { mailId: undefined };
+  return getSession(store, sessionId);
 }
 
 export function deleteMailDraft(store: Store, id: string): void {
@@ -1136,7 +1163,7 @@ export function fakeBackend(): Plugin {
           return;
         }
 
-        const sessionMatch = /^\/sessions\/([^/]+)(\/close)?$/.exec(url);
+        const sessionMatch = /^\/sessions\/([^/]+)(\/close|\/mail)?$/.exec(url);
         const isMessagesRoute = url === "/messages";
         const isNotebookRoute = url === "/notebook";
         const isAuditRoute = url === "/audit";
@@ -1145,7 +1172,7 @@ export function fakeBackend(): Plugin {
         const isCalendarRoute = /^\/calendar(\?.*)?$/.test(url);
         const isAssistantRoute = url === "/assistant" || url === "/assistant/name" || url === "/modes";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
-        const mailAssistMatch = /^\/mail\/([^/?]+)\/(assist|summary|verdict|draft|draft\/revision)$/.exec(url);
+        const mailAssistMatch = /^\/mail\/([^/?]+)\/(assist|summary|verdict|draft|draft\/revision|discuss)$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const isEraseEverythingRoute = url === "/personal-data/erase";
@@ -1291,7 +1318,8 @@ export function fakeBackend(): Plugin {
           else if (method === "DELETE" && part === "draft") {
             deleteMailDraft(store, id);
             answer({ status: 204 });
-          } else next();
+          } else if (method === "POST" && part === "discuss") answer(discussMail(store, id));
+          else next();
           return;
         }
         if (method === "GET" && mailMatch) {
@@ -1323,8 +1351,14 @@ export function fakeBackend(): Plugin {
           return;
         }
         const sessionId = sessionMatch?.[1];
-        if (method === "POST" && sessionId !== undefined && sessionMatch?.[2]) {
+        if (method === "POST" && sessionId !== undefined && sessionMatch?.[2] === "/close") {
           const result = closeSession(store, decodeURIComponent(sessionId));
+          sendJson(res, result.status, result.body);
+          log({ method, path: url, status: result.status });
+          return;
+        }
+        if (method === "DELETE" && sessionId !== undefined && sessionMatch?.[2] === "/mail") {
+          const result = removeSessionMail(store, decodeURIComponent(sessionId));
           sendJson(res, result.status, result.body);
           log({ method, path: url, status: result.status });
           return;

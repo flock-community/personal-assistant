@@ -80,3 +80,8 @@ Deleting the rows of one mail is a plain delete. It is not an Erase.
   mail itself is.
 - A lowered `wake_minutes` applies after the current sleep of the background task.
 - The Audit Export lists every row of `mail_assist`.
+
+## Amendment: the sweeper blanks unused mail Sessions (ADR 0044)
+
+A mail that the user attached with "Discuss in chat" is stored in its Session. Each sweep also blanks that copy in every
+Session the user never wrote in that is older than `mail_assist.summary.ttl_days`. The sweep logs only the count.

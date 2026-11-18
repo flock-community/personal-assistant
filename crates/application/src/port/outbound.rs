@@ -205,6 +205,15 @@ pub trait SessionRepository: Send + Sync {
         exchanges: &[ToolExchange],
     ) -> Result<(), StoreError>;
 
+    /// Stores a new Session with its opening Message and one exchange on it, in one write: a mail the user attached
+    /// with Discuss in chat (ADR 0044). No Extraction is recorded as pending.
+    fn open_with_exchange(
+        &self,
+        session: &Session,
+        opening: &AssistantMessage,
+        exchange: &ToolExchange,
+    ) -> Result<(), StoreError>;
+
     /// The Connector exchanges of the Session by the reply they led to, in the order they were made.
     fn exchanges(&self, id: &SessionId) -> Result<HashMap<MessageId, Vec<ConnectorExchange>>, StoreError>;
 
@@ -216,6 +225,10 @@ pub trait SessionRepository: Send + Sync {
         model_tool: &str,
         arguments: &str,
     ) -> Result<(), StoreError>;
+
+    /// Blanks, as `erase_exchange_content` does, the exchanges of every Session opened before `opened_before` that
+    /// holds no Message from the user (ADR 0044). Returns how many it blanked.
+    fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError>;
 
     /// The replies whose Extraction has not run, in the order they were appended.
     fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError>;

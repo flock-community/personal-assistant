@@ -7,6 +7,7 @@ import {OpenSession} from "./endpoint/OpenSession"
 import {ListSessions} from "./endpoint/ListSessions"
 import {GetSession} from "./endpoint/GetSession"
 import {CloseSession} from "./endpoint/CloseSession"
+import {RemoveSessionMail} from "./endpoint/RemoveSessionMail"
 import {RetryReply} from "./endpoint/RetryReply"
 import {GetNotebook} from "./endpoint/GetNotebook"
 import {GetAudit} from "./endpoint/GetAudit"
@@ -30,6 +31,7 @@ import {CheckMail} from "./endpoint/CheckMail"
 import {ReviseMailDraft} from "./endpoint/ReviseMailDraft"
 import {SaveMailDraft} from "./endpoint/SaveMailDraft"
 import {DeleteMailDraft} from "./endpoint/DeleteMailDraft"
+import {DiscussMail} from "./endpoint/DiscussMail"
 import {GetVault} from "./endpoint/GetVault"
 import {ChooseVault} from "./endpoint/ChooseVault"
 import {ForgetVault} from "./endpoint/ForgetVault"
@@ -72,6 +74,7 @@ import {type AssistantMessage} from "./model/AssistantMessage"
 import {type SessionId} from "./model/SessionId"
 import {type ClientGroupRef} from "./model/ClientGroupRef"
 import {type Message} from "./model/Message"
+import {type SessionMail} from "./model/SessionMail"
 import {type AuditPage} from "./model/AuditPage"
 import {type SendMessages} from "./model/SendMessages"
 import {type SendMessagesReceipt} from "./model/SendMessagesReceipt"
@@ -204,6 +207,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = CloseSession.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return CloseSession.client(serialization).from(rawResponse)
+  },
+  RemoveSessionMail: async (params: {"id": SessionId}) => {
+    const req = RemoveSessionMail.request(params)
+    const rawRequest = RemoveSessionMail.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RemoveSessionMail.client(serialization).from(rawResponse)
   },
   RetryReply: async (params: {"id": SessionId, "body": RetryRequest}) => {
     const req = RetryReply.request(params)
@@ -342,6 +351,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = DeleteMailDraft.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return DeleteMailDraft.client(serialization).from(rawResponse)
+  },
+  DiscussMail: async (params: {"id": string}) => {
+    const req = DiscussMail.request(params)
+    const rawRequest = DiscussMail.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DiscussMail.client(serialization).from(rawResponse)
   },
   GetVault: async () => {
     const req = GetVault.request()
