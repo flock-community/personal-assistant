@@ -133,6 +133,17 @@ impl Driver {
                     let _ = tx.send(Event::MailRead(backend.mail_message(&id).await));
                 });
             }
+            Effect::MailAssist(id) => {
+                tokio::spawn(async move {
+                    let result = backend.mail_assist(&id).await;
+                    let _ = tx.send(Event::MailAssist { id, result });
+                });
+            }
+            Effect::DiscussMail(id) => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Discussed(backend.discuss_mail(&id).await));
+                });
+            }
             Effect::Follow(id) => self.follow(id),
             Effect::Quit => self.follow(None),
         }

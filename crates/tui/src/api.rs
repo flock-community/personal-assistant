@@ -182,6 +182,33 @@ pub struct MailMessage {
     pub truncated: bool,
 }
 
+/// What the model said of a mail (ADR 0038): hints about text an attacker may write, so never shown as "safe". `auth`
+/// is pass, fail or missing; `auth_domain` is the domain DMARC checked.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailVerdict {
+    pub spam_or_phishing: bool,
+    pub assistant_instructions: bool,
+    pub auth: String,
+    pub auth_domain: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailDraft {
+    pub body: String,
+    pub kept_until: String,
+}
+
+/// The stored summary, verdict and draft of a mail; each is absent when there is none.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct MailAssist {
+    pub summary: Option<String>,
+    pub verdict: Option<MailVerdict>,
+    pub draft: Option<MailDraft>,
+}
+
 #[derive(Deserialize)]
 struct Problem {
     code: String,
@@ -392,6 +419,16 @@ impl Backend {
         self.call(self.http.get(self.url(&["mail", id])?)).await
     }
 
+    /// What is stored for the mail; no model call.
+    pub async fn mail_assist(&self, id: &str) -> Result<MailAssist, String> {
+        self.call(self.http.get(self.url(&["mail", id, "assist"])?)).await
+    }
+
+    /// Opens a new Session with the mail attached (ADR 0044).
+    pub async fn discuss_mail(&self, id: &str) -> Result<Session, String> {
+        self.call(self.http.post(self.url(&["mail", id, "discuss"])?)).await
+    }
+
     fn url(&self, segments: &[&str]) -> Result<Url, String> {
         endpoint(&self.base, segments).ok_or_else(|| format!("not a backend URL: {}", self.base))
     }
@@ -581,6 +618,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mail.body, "Hello");
+        let assist: MailAssist = serde_json::from_str(
+            r#"{"summary":null,"verdict":{"spamOrPhishing":false,"assistantInstructions":true,"auth":"pass","authDomain":null,"reason":"r"},"draft":{"body":"b","keptUntil":"2026-11-25T10:00:00Z"}}"#,
+        )
+        .unwrap();
+        assert!(assist.summary.is_none() && assist.verdict.unwrap().assistant_instructions);
+        assert_eq!(assist.draft.unwrap().kept_until, "2026-11-25T10:00:00Z");
         let labels: MailLabels = serde_json::from_str(r#"{"configured":false,"labels":[]}"#).unwrap();
         assert!(!labels.configured && labels.labels.is_empty());
     }

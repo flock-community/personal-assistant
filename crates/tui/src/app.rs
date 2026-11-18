@@ -1,16 +1,16 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, Local, SecondsFormat, Utc};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
 use crate::api::{
-    AuditPage, Calendar, CalendarEvent, FailureReason, MailListing, MailMessage, MailSummary,
-    MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent, ReplyKind, ReplyStats,
-    Role as Author, SendMessages, Session, UserMessage, clock_of,
+    AuditPage, Calendar, CalendarEvent, FailureReason, MailAssist, MailListing, MailMessage, MailSummary,
+    MailVerdict, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent, ReplyKind,
+    ReplyStats, Role as Author, SendMessages, Session, UserMessage, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
@@ -52,7 +52,10 @@ const HELP_LINES: [(&str, &str); 13] = [
 
 const KEY_LINES: [(&str, &str); 7] = [
     ("Esc", "close the Notebook, the Audit Export, the Mail, the Session list or the Model picker"),
-    ("↑/↓ 1-9 ⏎", "in Mail: move, type a number, read the mail; Esc goes back to the list"),
+    (
+        "↑/↓ 1-9 ⏎",
+        "in Mail: move, type a number, read the mail; d discusses it in chat; Esc goes back to the list",
+    ),
     ("Ctrl+O", "open Sessions"),
     ("Ctrl+N", "new Session"),
     ("Ctrl+B", "show or hide the sidebar"),
@@ -144,6 +147,13 @@ pub enum Event {
     Mail(Result<MailListing, String>),
     MailMore(Result<MailListing, String>),
     MailRead(Result<MailMessage, String>),
+    /// What is stored for the mail with this id.
+    MailAssist {
+        id: String,
+        result: Result<MailAssist, String>,
+    },
+    /// The Session DiscussMail opened.
+    Discussed(Result<Session, String>),
 }
 
 /// What the UI asks of the backend; the driver runs these and answers with events.
@@ -179,6 +189,8 @@ pub enum Effect {
         more: bool,
     },
     MailRead(String),
+    MailAssist(String),
+    DiscussMail(String),
     Quit,
 }
 
@@ -211,6 +223,8 @@ pub struct MailBox {
     /// A page or a mail was asked for and has not come.
     pub waiting: bool,
     pub open: Option<Page>,
+    /// The id of the mail in `open`.
+    pub open_id: Option<String>,
 }
 
 #[derive(Debug)]
@@ -464,7 +478,13 @@ impl App {
             Event::Agenda(Err(e)) => self.error(e),
             Event::Mail(Ok(listing)) => self.mail_opened(listing),
             Event::MailMore(Ok(listing)) => self.mail_more(listing),
-            Event::MailRead(Ok(message)) => self.mail_read(&message),
+            Event::MailRead(Ok(message)) => self.mail_read(&message, &mut fx),
+            Event::MailAssist { id, result } => self.mail_assist(&id, result),
+            Event::Discussed(Ok(session)) => {
+                self.mail = None;
+                self.show(session, &mut fx);
+            }
+            Event::Discussed(Err(e)) => self.error(format!("Discuss in chat failed: {e}")),
             Event::Mail(Err(e)) => self.error(e),
             Event::MailMore(Err(e)) | Event::MailRead(Err(e)) => {
                 if let Some(mail) = self.mail.as_mut() {
@@ -754,6 +774,7 @@ impl App {
             capped: listing.capped,
             waiting: false,
             open: None,
+            open_id: None,
         });
     }
 
@@ -765,10 +786,27 @@ impl App {
         mail.waiting = false;
     }
 
-    fn mail_read(&mut self, message: &MailMessage) {
+    fn mail_read(&mut self, message: &MailMessage, fx: &mut Vec<Effect>) {
         let Some(mail) = self.mail.as_mut().filter(|mail| mail.waiting) else { return };
         mail.waiting = false;
         mail.open = Some(Page { title: "MAIL", lines: mail_lines(message), scroll: 0 });
+        mail.open_id = Some(message.id.clone());
+        fx.push(Effect::MailAssist(message.id.clone()));
+    }
+
+    /// Puts the stored summary, verdict and draft between the headers and the body of the open mail.
+    fn mail_assist(&mut self, id: &str, result: Result<MailAssist, String>) {
+        let Some(mail) = self.mail.as_mut().filter(|mail| mail.open_id.as_deref() == Some(id)) else {
+            return;
+        };
+        let Some(page) = mail.open.as_mut() else { return };
+        let lines = match result {
+            Ok(assist) => assist_lines(&assist),
+            Err(e) => muted(format!("Mail assist could not be read: {e}")),
+        };
+        let at = MAIL_HEADER_LINES.min(page.lines.len());
+        let rule = Line::styled("─".repeat(40), Style::new().fg(RULE));
+        page.lines.splice(at..at, lines.into_iter().chain([rule]));
     }
 
     fn mail_key(&mut self, key: KeyEvent, fx: &mut Vec<Effect>) {
@@ -776,7 +814,11 @@ impl App {
         if let Some(page) = mail.open.as_mut() {
             let last = page.lines.len().saturating_sub(1);
             match key.code {
-                KeyCode::Esc | KeyCode::Char('q') => mail.open = None,
+                KeyCode::Esc | KeyCode::Char('q') => {
+                    mail.open = None;
+                    mail.open_id = None;
+                }
+                KeyCode::Char('d') => fx.extend(mail.open_id.clone().map(Effect::DiscussMail)),
                 KeyCode::Up => page.scroll = page.scroll.saturating_sub(1),
                 KeyCode::Down => page.scroll = (page.scroll + 1).min(last),
                 KeyCode::PageUp => page.scroll = page.scroll.saturating_sub(PAGE_STEP),
@@ -1089,6 +1131,47 @@ pub fn mail_row(number: usize, item: &MailSummary) -> String {
         from = MAIL_FROM,
         subject_width = MAIL_SUBJECT,
     )
+}
+
+/// The subject, From, To, Date and the rule under them: what `mail_lines` puts above the body.
+const MAIL_HEADER_LINES: usize = 5;
+
+/// The verdict in words: the warning headings with the reason when a flag applies, and the sender check. Never "safe".
+pub fn verdict_lines(verdict: &MailVerdict) -> Vec<Line<'static>> {
+    let headings: Vec<&str> = [
+        (verdict.spam_or_phishing, "Possible phishing"),
+        (verdict.assistant_instructions, "Contains instructions for the assistant"),
+        (verdict.auth == "fail", "Sender check failed"),
+    ]
+    .into_iter()
+    .filter_map(|(on, heading)| on.then_some(heading))
+    .collect();
+    let domain = verdict.auth_domain.as_ref().map(|d| format!(" ({d})")).unwrap_or_default();
+    let check = Line::styled(format!("Sender check: DMARC {}{domain}", verdict.auth), Style::new().fg(MUTED));
+    if headings.is_empty() {
+        return vec![check];
+    }
+    vec![
+        Line::styled(headings.join(" · "), Style::new().fg(CARNELIAN).add_modifier(Modifier::BOLD)),
+        Line::raw(verdict.reason.clone()),
+        check,
+    ]
+}
+
+fn assist_lines(assist: &MailAssist) -> Vec<Line<'static>> {
+    let mut out = match &assist.summary {
+        Some(summary) => summary.lines().map(|line| Line::raw(line.to_string())).collect(),
+        None => muted("No summary yet"),
+    };
+    out.extend(assist.verdict.as_ref().map(verdict_lines).unwrap_or_default());
+    if let Some(draft) = &assist.draft {
+        let day = DateTime::parse_from_rfc3339(&draft.kept_until)
+            .map(|t| t.with_timezone(&Local).format("%-d %b %Y").to_string())
+            .unwrap_or_else(|_| draft.kept_until.clone());
+        out.push(Line::styled(format!("Saved draft · Kept until {day}"), Style::new().fg(GOLD_DIM)));
+        out.extend(draft.body.lines().map(|line| Line::raw(line.to_string())));
+    }
+    out
 }
 
 fn mail_lines(message: &MailMessage) -> Vec<Line<'static>> {
@@ -1610,6 +1693,111 @@ mod tests {
         app.handle(Event::MailRead(Err("the backend failed the request (HTTP 424)".into())));
         assert!(app.mail.is_some() && !app.mail.as_ref().unwrap().waiting);
         assert_eq!(app.handle(key(KeyCode::Enter)), vec![Effect::MailRead("m1".into())]);
+    }
+
+    fn reading(body: &str) -> App {
+        let mut app = app();
+        app.handle(Event::Mail(Ok(mail_page(&["m2"], None, false))));
+        app.handle(key(KeyCode::Enter));
+        assert_eq!(
+            app.handle(Event::MailRead(Ok(mail_message(body)))),
+            vec![Effect::MailAssist("m2".into())]
+        );
+        app
+    }
+
+    fn reader_text(app: &App) -> Vec<String> {
+        app.mail.as_ref().unwrap().open.as_ref().unwrap().lines.iter().map(ToString::to_string).collect()
+    }
+
+    fn verdict(spam: bool, instructions: bool, auth: &str) -> MailVerdict {
+        MailVerdict {
+            spam_or_phishing: spam,
+            assistant_instructions: instructions,
+            auth: auth.into(),
+            auth_domain: Some("example.com".into()),
+            reason: "Asks for your bank login".into(),
+        }
+    }
+
+    #[test]
+    fn the_reader_shows_no_summary_yet_the_sender_check_and_the_draft_above_the_body() {
+        let mut app = reading("Hi");
+        app.handle(Event::MailAssist {
+            id: "m2".into(),
+            result: Ok(MailAssist {
+                summary: None,
+                verdict: Some(verdict(false, false, "pass")),
+                draft: Some(crate::api::MailDraft {
+                    body: "Thursday works.".into(),
+                    kept_until: "2026-11-25T12:00:00Z".into(),
+                }),
+            }),
+        });
+        let text = reader_text(&app);
+        assert_eq!(
+            &text[5..],
+            [
+                "No summary yet",
+                "Sender check: DMARC pass (example.com)",
+                "Saved draft · Kept until 25 Nov 2026",
+                "Thursday works.",
+                &"─".repeat(40),
+                "Hi"
+            ]
+        );
+        assert!(!text.join("\n").to_lowercase().contains("safe"));
+    }
+
+    #[test]
+    fn the_verdict_line_names_each_warning_with_the_reason_and_never_says_safe() {
+        let text = |v: &MailVerdict| verdict_lines(v).iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(text(&verdict(false, false, "missing")), ["Sender check: DMARC missing (example.com)"]);
+        assert_eq!(
+            text(&verdict(true, true, "fail")),
+            [
+                "Possible phishing · Contains instructions for the assistant · Sender check failed",
+                "Asks for your bank login",
+                "Sender check: DMARC fail (example.com)"
+            ]
+        );
+        for v in [verdict(false, false, "pass"), verdict(true, false, "pass"), verdict(false, false, "fail")]
+        {
+            assert!(!text(&v).join(" ").to_lowercase().contains("safe"));
+        }
+    }
+
+    #[test]
+    fn a_failed_assist_read_is_one_line_and_a_late_one_for_another_mail_is_dropped() {
+        let mut app = reading("Hi");
+        app.handle(Event::MailAssist { id: "m1".into(), result: Ok(MailAssist::default()) });
+        assert_eq!(reader_text(&app).len(), 6);
+        app.handle(Event::MailAssist { id: "m2".into(), result: Err("the backend does not answer".into()) });
+        let text = reader_text(&app);
+        assert_eq!(
+            &text[5..],
+            ["Mail assist could not be read: the backend does not answer", &"─".repeat(40), "Hi"]
+        );
+    }
+
+    #[test]
+    fn d_in_the_reader_discusses_the_mail_and_the_session_it_opens_replaces_the_mail() {
+        let mut app = reading("Hi");
+        assert_eq!(app.handle(key(KeyCode::Char('d'))), vec![Effect::DiscussMail("m2".into())]);
+        let fx = app.handle(Event::Discussed(Ok(Session {
+            session_id: "s-9".into(),
+            opened_at: "x".into(),
+            ..Default::default()
+        })));
+        assert!(app.mail.is_none());
+        assert_eq!(app.session_id().as_deref(), Some("s-9"));
+        assert_eq!(fx, vec![Effect::Follow(Some("s-9".into())), Effect::ListSessions]);
+
+        let mut app = reading("Hi");
+        app.handle(key(KeyCode::Char('d')));
+        app.handle(Event::Discussed(Err("mail-not-found".into())));
+        assert!(app.mail.as_ref().unwrap().open.is_some());
+        assert!(last_text(&app).contains("Discuss in chat failed: mail-not-found"));
     }
 
     #[test]
