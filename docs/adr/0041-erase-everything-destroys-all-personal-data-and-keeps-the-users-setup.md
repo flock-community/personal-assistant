@@ -1,5 +1,7 @@
 # Erase Everything destroys all Personal Data and keeps the user's setup
 
+Amended by ADR 0045: the next Sync brings the Linked Tasks back.
+
 Amends ADR 0001 and ADR 0013.
 
 ## Context

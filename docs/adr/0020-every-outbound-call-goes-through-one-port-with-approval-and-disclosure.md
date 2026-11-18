@@ -1,6 +1,9 @@
 # Every call that leaves the machine goes through one port, with an Approval and a Disclosure
 
 Amended by ADR 0039: an Outward Act the user starts with a button offers "always".
+Amended by ADR 0045: the read of a Sync is a fixed Lookup with no Approval.
+Amended by ADR 0046: a listing of Linked Tasks does not stop the task tools.
+Amended by ADR 0047: a Disclosure can belong to no Session.
 
 ## Context
 

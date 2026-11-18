@@ -1,0 +1,66 @@
+# An Extension joins a Connector to the assistant through a contract for one kind of data
+
+Amends ADR 0022.
+Amended by ADR 0048: the completion returns the task, and a removed task has a reason.
+
+## Context
+
+- The user keeps their tasks in an outside task manager and wants the assistant to work with them. Mail and the
+  calendar have the same need later.
+- A Connector today is reached through one port that takes a tool name and arguments and returns text (ADR 0020,
+  ADR 0021). It serves a tool call the model makes. It cannot return typed items, the changes since a point, or a
+  deleted item.
+- ADR 0022 says that only Connectors that we ship exist, and names the condition to open this again: Approval and
+  Disclosure have been in use. They have been in use since.
+- Which task manager, mail client or calendar a user has is the user's choice. The assistant cannot ship one for
+  each.
+- MCP, revision `2026-07-28`, has tools and resources. It has no change set, no record of a deleted item and no key
+  that makes a repeated write safe. An update notice carries only an address.
+
+## Decision
+
+The assistant defines one contract for each kind of data it keeps a copy of. An Extension implements one contract
+for one Connector. The first contract is for Tasks, and the first Extension is for Todoist, built into the backend.
+
+The contract for Tasks has one read and four writes. The read returns the tasks that changed since a point the
+Connector names, the ids of the deleted tasks, and the next point. It says when it returns everything. The writes
+complete, change, create and delete one task. Each write carries a key, and a repeated write with the same key
+changes nothing.
+
+A later Extension that we do not ship is a separate program. The backend starts it and calls the same contract over
+stdio. Such an Extension can also send the result of the read to the backend unasked, over an endpoint that takes a
+token for that Extension.
+
+The tools the model calls in a turn stay as they are (ADR 0021). An Extension is not offered to the model.
+
+## Why
+
+- A contract for each kind of data keeps the assistant's own model complete: every Extension must deliver the same
+  items, whatever the Connector holds.
+- A built-in first Extension tests the contract before a boundary between two programs fixes it.
+- A separate program in any language can implement five calls. The backend stays the only caller of the outbound
+  port for its own Extension, and a separate program keeps its own list of hosts, as the mail Connector does.
+- A key on each write lets the backend send a stored change again after a failure without a second task.
+
+## Considered options
+
+- **MCP as the contract.** Rejected. The change set, the deleted items and the write key would be our own tools with
+  a fixed schema. MCP would only carry them.
+- **One contract for all kinds of data.** Rejected. A task, a mail and an event share no fields. A common contract
+  would be a tool call again.
+- **A Todoist adapter with no contract.** Rejected. A second task manager would need changes to the Task services.
+- **Extensions as WebAssembly modules.** Rejected for now. The host needs an interface for every permission before
+  the first Extension runs.
+- **An endpoint the Extension pushes to as the only path.** Rejected. Todoist sends a webhook only to a public HTTPS
+  address, and the backend listens on loopback.
+
+## Consequences
+
+- "Only Connectors that we ship exist" (ADR 0022) ends when the first separate Extension runs. Until then it holds.
+- A user-added MCP server whose tools the model calls is a separate decision. This ADR does not allow it.
+- The endpoint for a separate Extension needs a token. The backend has no authentication today, and a request with
+  no `Origin` header passes.
+- A contract for the calendar or mail is written when the first Extension for it is built. The fixed calendar read
+  (ADR 0023) and the mail Connector (ADR 0022) stay until then.
+- The Todoist read uses `POST /api/v1/sync`. Todoist has announced a rework of that endpoint. The Extension is the
+  only code that changes with it.

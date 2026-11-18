@@ -1,5 +1,7 @@
 # An Outward Act the user starts with a button offers "always"
 
+Amended by ADR 0047: a change the model makes to a Linked Task offers "always".
+
 Amends ADR 0020 and ADR 0022.
 
 ## Context
