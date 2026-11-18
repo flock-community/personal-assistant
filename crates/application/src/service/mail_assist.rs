@@ -8,7 +8,7 @@ use pa_domain::connector::{ToolCall, ToolExchange};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
     AuthResult, MailAssistEntry, MailAssistKind, MailPrompt, MailText, MailVerdict, discussed_mail,
-    mail_auth, mail_reply_prompt, mail_summary_prompt, mail_verdict_prompt,
+    mail_auth, mail_reply_prompt, mail_summary_prompt, mail_verdict_prompt, without_subject_line,
 };
 use pa_domain::model::{AssistantMessage, MessageId, Session, SessionId};
 use serde_json::{Value, json};
@@ -36,7 +36,7 @@ fn room(settings: &LiveSettings) -> usize {
 
 /// The opening Message of a Session the user opened with Discuss in chat (ADR 0044). It names no subject or sender:
 /// those are written by someone else.
-const DISCUSS_OPENING: &str = "I've attached a mail from your inbox. What would you like to do with it?";
+const DISCUSS_OPENING: &str = "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?";
 
 fn mail_text(mail: &MailMessage) -> MailText<'_> {
     MailText { from: &mail.from, to: &mail.to, subject: &mail.subject, date: &mail.date, body: &mail.body }
@@ -416,7 +416,7 @@ impl MailAssist for MailAssistService {
             mail_reply_prompt(text, current, instruction, room, &*self.tokens)
         })?;
         let reply = self.model.draft_mail_reply(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
-        Ok(Some(reply))
+        Ok(Some(without_subject_line(&reply)))
     }
 
     async fn save_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError> {

@@ -95,6 +95,18 @@ pub fn discussed_mail(
     capped_connector_content(&format!("{draft}{mail}"), limit, tokens)
 }
 
+/// The reply without a first line "Subject: ..." and the blank lines after it. The model writes one about half the
+/// time although its instruction says not to, and a local draft has no subject.
+pub fn without_subject_line(reply: &str) -> String {
+    let reply = reply.trim_start();
+    match reply.split_once('\n') {
+        Some((first, rest)) if first.trim_start().to_lowercase().starts_with("subject:") => {
+            rest.trim_start().to_string()
+        }
+        _ => reply.to_string(),
+    }
+}
+
 /// The draft cannot close its own block.
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
@@ -439,6 +451,14 @@ mod tests {
         assert_eq!(prompt.mail.matches("</connector-data>").count(), 1);
         assert!(!prompt.instruction.contains("Friday"));
         assert!(prompt.instruction.contains(OUTSIDE_CONTENT));
+    }
+
+    #[test]
+    fn a_subject_line_at_the_top_of_a_reply_is_dropped_and_one_further_down_is_kept() {
+        assert_eq!(without_subject_line("Subject: Re: Invoice\n\nHi Anna,\n\nYes."), "Hi Anna,\n\nYes.");
+        assert_eq!(without_subject_line("\nsubject: x\nHi"), "Hi");
+        assert_eq!(without_subject_line("Hi Anna,\nSubject: the viewing"), "Hi Anna,\nSubject: the viewing");
+        assert_eq!(without_subject_line("Subject: only"), "Subject: only");
     }
 
     #[test]

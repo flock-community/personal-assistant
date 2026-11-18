@@ -705,7 +705,12 @@ async fn discuss_opens_a_session_with_the_draft_and_the_mail_on_its_opening_mess
     let view = services.sessions.get(&id).await.unwrap().unwrap();
     assert_eq!(view.mail, Some(SessionMail { mail_id: Some("m1".into()) }));
     let texts: Vec<&str> = view.session.messages.iter().map(|m| m.text()).collect();
-    assert_eq!(texts, ["I've attached a mail from your inbox. What would you like to do with it?"]);
+    assert_eq!(
+        texts,
+        [
+            "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?"
+        ]
+    );
     let exchange = attached(&fakes, &id);
     assert_eq!(
         (exchange.call.name.as_str(), exchange.call.arguments.as_str()),

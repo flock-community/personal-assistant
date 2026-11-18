@@ -757,7 +757,7 @@ export function discussMail(store: Store, id: string): MailAssistResult<Session>
       role: "ASSISTANT",
       messageId: crypto.randomUUID(),
       authoredAt: session.openedAt,
-      text: "I've attached a mail from your inbox. What would you like to do with it?",
+      text: "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?",
       answers: [],
       recalled: [],
     });
