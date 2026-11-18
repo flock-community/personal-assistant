@@ -1,5 +1,7 @@
 # Gmail is a bundled MCP Connector, with read-only access first
 
+Amended by ADR 0046: an Extension that we do not ship can be added.
+
 Amended by ADR 0039: an Outward Act the user starts with a button offers "always".
 
 ## Context
