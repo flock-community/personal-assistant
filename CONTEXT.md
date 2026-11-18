@@ -205,6 +205,14 @@ _Avoid_: Cloud fallback, remote inference, hybrid mode
 An outside service the user has connected, which holds the user's data and can act on their behalf, such as their mail. The assistant reads from it with a Lookup and changes it with an Outward Act. It is not a model: sending a sub-task to an outside model is a Delegated Capability.
 _Avoid_: Integration, MCP server, plugin, source
 
+**Extension**:
+What joins one Connector to the assistant for one kind of data, such as Tasks, by delivering that Connector's items in the form the assistant keeps them and carrying changes back. The assistant ships some; the user can add another for a Connector the assistant does not know. It is not the Connector: the Connector is the outside service, the Extension is what speaks to it. It is not a tool the model calls.
+_Avoid_: Plugin, provider, adapter, integration
+
+**Sync**:
+Bringing the Linked Tasks and their counterparts at a Connector into agreement, in the background and outside any Session: the assistant takes in what changed at the Connector with a fixed Lookup, and sends each local change as an Outward Act when the user approved that kind of change. It is not a Round: a Round only reads and never acts.
+_Avoid_: Import, mirror, write-back, replication
+
 **Calendar**:
 The user's calendar as a Connector. The assistant reads it with a fixed Lookup that carries nothing from the conversation, and shows the coming events at the start of the current Message. It cannot change the calendar.
 _Avoid_: Agenda, schedule
@@ -248,7 +256,7 @@ Destroying a memory and everything derived from it, so that the user is right to
 _Avoid_: Delete, remove, forget
 
 **Erase Everything**:
-Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault and the assistant's name. The user confirms it by typing a word, in a control the model cannot reach.
+Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault and the assistant's name. What a Connector holds is not reached, so the next Sync brings the Linked Tasks back. The user confirms it by typing a word, in a control the model cannot reach.
 _Avoid_: Reset, factory reset, wipe, delete account
 
 **Suppress**:
@@ -307,11 +315,15 @@ _Avoid_: Debug mode, verbose logging
 ### Projects and tasks
 
 **Project**:
-A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates, orders, edits and deletes Projects in the client; deleting one leaves its Tasks in none, at their Rank. The assistant lists them, and creates, edits, completes and deletes Projects and Tasks named by title when the user asks, never while its turn holds Connector content. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
+A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates, orders, edits and deletes Projects in the client; deleting one leaves its Tasks in none, at their Rank. The assistant lists them, and creates, edits, completes and deletes Projects and Tasks named by title when the user asks, never while its turn holds Connector content other than a listing of Linked Tasks, and then it deletes none. A Project can be the local copy of a project at a Connector, which the user chose to keep. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
 _Avoid_: Epic, board, topic
 
 **Task**:
-One piece of work with a title and a description, in at most one Project. The user can put a Task in a Project, move it to another, or take it out of any, later; none of these change its Rank. Every Task has one Rank across all Tasks; a Project's backlog shows its own Tasks in that Rank. A Task is done or not; a done Task keeps its Rank, and the client hides it until the user asks for done Tasks. A Task may have a due day, a date with no time; it is overdue once that day has passed and it is not done. It has no assignee.
+One piece of work with a title and a description, in at most one Project. The user can put a Task in a Project, move it to another, or take it out of any, later; none of these change its Rank. Every Task has one Rank across all Tasks; a Project's backlog shows its own Tasks in that Rank. A Task is done or not; a done Task keeps its Rank, and the client hides it until the user asks for done Tasks. A Task may have a due day, a date with no time; it is overdue once that day has passed and it is not done. It has no assignee, and it does not repeat unless it is a Linked Task.
+
+**Linked Task**:
+A Task that has a counterpart at a Connector, such as a task in the user's task manager, and that a Sync keeps in agreement with it. Its title and description can be text written by someone other than the user. Its Rank is the assistant's own and never reaches the Connector. It can repeat: it then carries the Connector.s rule as text, and the Connector decides when it is next due, so completing it can leave it not done with a later due day. A Task with no counterpart stays on this machine.
+_Avoid_: Synced task, imported task, external task, remote task
 
 **Rank**:
 The single global order of priority over every Task, in a Project or not, first priority first. A new Task goes last. Moving a Task within a Project's backlog moves it in the global Rank, just before or after the Task of that Project it is dropped on.

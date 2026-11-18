@@ -1,5 +1,7 @@
 # A Round keeps the assistant up to date while the user is idle and never acts
 
+Amended by ADR 0049: a Sync may act in the background; a Round still never acts.
+
 ## Context
 
 - The user wants the assistant to know what is going on in their notes, calendar and mail without asking.
