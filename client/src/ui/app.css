@@ -1732,6 +1732,19 @@ body {
     cursor: pointer;
   }
 
+  @media (max-width: 520px) {
+    .ranked-row {
+      flex-wrap: wrap;
+    }
+
+    .task-project {
+      order: 1;
+      flex-basis: calc(100% - 3.5rem);
+      max-width: none;
+      margin-left: 3.5rem;
+    }
+  }
+
   .task-project option {
     color: var(--color-ink);
     background: var(--color-panel);
