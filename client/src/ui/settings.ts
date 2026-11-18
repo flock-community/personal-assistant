@@ -13,6 +13,8 @@ export interface Field {
   hint?: string;
   /** The key of a switch: the field is shown only while that switch is on in the draft. */
   shownWhen?: string;
+  /** A tuning knob most users leave alone: the page keeps it under Advanced settings. */
+  advanced?: boolean;
   min?: number;
   max?: number;
   step?: number;
@@ -34,6 +36,7 @@ const tokens = (key: string, label: string, hint?: string, min = 0): Field => ({
   max: 1_048_576,
   unit: "tokens",
   hint,
+  advanced: true,
 });
 
 export const SECTIONS: Section[] = [
@@ -61,8 +64,8 @@ export const SECTIONS: Section[] = [
     id: "onboarding",
     title: "Onboarding",
     fields: [
-      { key: "onboarding.user_messages", label: "User messages", kind: "count", min: 1, max: 100 },
-      { key: "onboarding.minutes", label: "Minutes", kind: "count", min: 1, max: 1440, unit: "min" },
+      { key: "onboarding.user_messages", label: "User messages", kind: "count", min: 1, max: 100, advanced: true },
+      { key: "onboarding.minutes", label: "Minutes", kind: "count", min: 1, max: 1440, unit: "min", advanced: true },
     ],
   },
   {
@@ -78,8 +81,8 @@ export const SECTIONS: Section[] = [
       tokens("context.thread", "Thread"),
       tokens("context.recalled", "Recalled Facts"),
       tokens("context.session_state", "Session state"),
-      { key: "context.min_turns", label: "Minimum turns", kind: "count", min: 0, max: 1000 },
-      { key: "context.drop_block", label: "Drop block", kind: "count", min: 1, max: 1000, unit: "turns" },
+      { key: "context.min_turns", label: "Minimum turns", kind: "count", min: 0, max: 1000, advanced: true },
+      { key: "context.drop_block", label: "Drop block", kind: "count", min: 1, max: 1000, unit: "turns", advanced: true },
       tokens("context.part5_floor", "Part 5 floor"),
       tokens("context.chunk", "Chunk", "Long input is split into chunks of this size.", 1),
       tokens("context.calendar", "Calendar block"),
@@ -91,10 +94,10 @@ export const SECTIONS: Section[] = [
     id: "recall",
     title: "Recall",
     fields: [
-      { key: "context.recall.limit", label: "Facts per turn", kind: "count", min: 1, max: 1000 },
-      { key: "context.recall.min_score", label: "Minimum keyword score", kind: "number", min: 0, max: 1000, step: 0.01 },
-      { key: "context.recall.max_distance", label: "Maximum vector distance", kind: "number", min: 0, max: 2, step: 0.01 },
-      { key: "context.recall.window_turns", label: "Window turns", kind: "count", min: 0, max: 100 },
+      { key: "context.recall.limit", label: "Facts per turn", kind: "count", min: 1, max: 1000, advanced: true },
+      { key: "context.recall.min_score", label: "Minimum keyword score", kind: "number", min: 0, max: 1000, step: 0.01, advanced: true },
+      { key: "context.recall.max_distance", label: "Maximum vector distance", kind: "number", min: 0, max: 2, step: 0.01, advanced: true },
+      { key: "context.recall.window_turns", label: "Window turns", kind: "count", min: 0, max: 100, advanced: true },
     ],
   },
   {
@@ -102,10 +105,10 @@ export const SECTIONS: Section[] = [
     title: "Context parts",
     hint: "Switch a part off to compare replies without it.",
     fields: [
-      { key: "context.parts.backstory", label: "Backstory", kind: "switch" },
-      { key: "context.parts.recalled", label: "Recalled Facts", kind: "switch" },
-      { key: "context.parts.session_state", label: "Session state", kind: "switch" },
-      { key: "context.parts.thread_summaries", label: "Thread summaries", kind: "switch" },
+      { key: "context.parts.backstory", label: "Backstory", kind: "switch", advanced: true },
+      { key: "context.parts.recalled", label: "Recalled Facts", kind: "switch", advanced: true },
+      { key: "context.parts.session_state", label: "Session state", kind: "switch", advanced: true },
+      { key: "context.parts.thread_summaries", label: "Thread summaries", kind: "switch", advanced: true },
     ],
   },
   {
@@ -118,17 +121,17 @@ export const SECTIONS: Section[] = [
     title: "Mail assist",
     hint: "What the assistant stores about your mail, and when its background task runs. It runs only while Gmail is on. The prefetch sends your mail to the local model in the background and is off until you switch it on.",
     fields: [
-      { key: "mail_assist.summary.cap", label: "Summaries kept", kind: "count", min: 1, max: 10000, unit: "mails" },
-      { key: "mail_assist.summary.ttl_days", label: "Summary lifetime", kind: "count", min: 1, max: 365, unit: "days" },
-      { key: "mail_assist.verdict.cap", label: "Verdicts kept", kind: "count", min: 1, max: 10000, unit: "mails" },
-      { key: "mail_assist.verdict.ttl_days", label: "Verdict lifetime", kind: "count", min: 1, max: 365, unit: "days" },
-      { key: "mail_assist.draft.cap", label: "Drafts kept", kind: "count", min: 1, max: 10000, unit: "mails", hint: "A new draft over this is refused. No draft is deleted to make room." },
-      { key: "mail_assist.draft.ttl_days", label: "Draft lifetime", kind: "count", min: 1, max: 365, unit: "days" },
-      { key: "mail_assist.wake_minutes", label: "Wake every", kind: "count", min: 1, max: 1440, unit: "min" },
-      { key: "mail_assist.sweep_every_hours", label: "Delete old rows every", kind: "count", min: 1, max: 168, unit: "h" },
+      { key: "mail_assist.summary.cap", label: "Summaries kept", kind: "count", min: 1, max: 10000, unit: "mails", advanced: true },
+      { key: "mail_assist.summary.ttl_days", label: "Summary lifetime", kind: "count", min: 1, max: 365, unit: "days", advanced: true },
+      { key: "mail_assist.verdict.cap", label: "Verdicts kept", kind: "count", min: 1, max: 10000, unit: "mails", advanced: true },
+      { key: "mail_assist.verdict.ttl_days", label: "Verdict lifetime", kind: "count", min: 1, max: 365, unit: "days", advanced: true },
+      { key: "mail_assist.draft.cap", label: "Drafts kept", kind: "count", min: 1, max: 10000, unit: "mails", hint: "A new draft over this is refused. No draft is deleted to make room.", advanced: true },
+      { key: "mail_assist.draft.ttl_days", label: "Draft lifetime", kind: "count", min: 1, max: 365, unit: "days", advanced: true },
+      { key: "mail_assist.wake_minutes", label: "Wake every", kind: "count", min: 1, max: 1440, unit: "min", advanced: true },
+      { key: "mail_assist.sweep_every_hours", label: "Delete old rows every", kind: "count", min: 1, max: 168, unit: "h", advanced: true },
       { key: "mail_assist.prefetch", label: "Prefetch", kind: "switch", hint: "Summarise and check new mail in the background, before you open it." },
-      { key: "mail_assist.prefetch_every_hours", label: "Prefetch every", kind: "count", min: 1, max: 168, unit: "h", shownWhen: "mail_assist.prefetch" },
-      { key: "mail_assist.prefetch_max_mails", label: "Mails per prefetch", kind: "count", min: 1, max: 200, unit: "mails", shownWhen: "mail_assist.prefetch" },
+      { key: "mail_assist.prefetch_every_hours", label: "Prefetch every", kind: "count", min: 1, max: 168, unit: "h", shownWhen: "mail_assist.prefetch", advanced: true },
+      { key: "mail_assist.prefetch_max_mails", label: "Mails per prefetch", kind: "count", min: 1, max: 200, unit: "mails", shownWhen: "mail_assist.prefetch", advanced: true },
     ],
   },
   {
@@ -137,12 +140,12 @@ export const SECTIONS: Section[] = [
     hint: "While you are idle, the assistant reads your changed Vault notes, their open checkboxes and the next day's calendar, and writes itself a short brief of the latest developments that it reads in your next conversation. A Round never acts. It sends that data to the local model in the background and is off until you switch it on.",
     fields: [
       { key: "rounds.enabled", label: "Rounds", kind: "switch" },
-      { key: "rounds.interval_minutes", label: "Every", kind: "count", min: 15, max: 1440, unit: "min", shownWhen: "rounds.enabled" },
-      { key: "rounds.idle_minutes", label: "After you are idle for", kind: "count", min: 0, max: 1440, unit: "min", shownWhen: "rounds.enabled" },
+      { key: "rounds.interval_minutes", label: "Every", kind: "count", min: 15, max: 1440, unit: "min", shownWhen: "rounds.enabled", advanced: true },
+      { key: "rounds.idle_minutes", label: "After you are idle for", kind: "count", min: 0, max: 1440, unit: "min", shownWhen: "rounds.enabled", advanced: true },
       { key: "rounds.quiet_start", label: "Quiet from", kind: "count", min: 0, max: 23, unit: "h", shownWhen: "rounds.enabled" },
       { key: "rounds.quiet_end", label: "Quiet until", kind: "count", min: 0, max: 23, unit: "h", shownWhen: "rounds.enabled" },
-      { key: "rounds.lookback_hours", label: "Read notes changed in the last", kind: "count", min: 1, max: 720, unit: "h" },
-      { key: "rounds.max_round_seconds", label: "Stop a Round after", kind: "count", min: 10, max: 1800, unit: "s" },
+      { key: "rounds.lookback_hours", label: "Read notes changed in the last", kind: "count", min: 1, max: 720, unit: "h", advanced: true },
+      { key: "rounds.max_round_seconds", label: "Stop a Round after", kind: "count", min: 10, max: 1800, unit: "s", advanced: true },
       { key: "rounds.sources.vault", label: "Read changed notes", kind: "switch" },
       { key: "rounds.sources.note_tasks", label: "Read open checkboxes in notes", kind: "switch" },
       { key: "rounds.sources.calendar", label: "Read the calendar", kind: "switch" },

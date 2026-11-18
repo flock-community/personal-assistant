@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import type { HarnessValues, HarnessView } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { NameControl } from "./NameControl";
-import { SECTIONS, changes, draftOf, formatValue, refusedKey, type Draft, type Field } from "./settings";
+import { SECTIONS, changes, draftOf, formatValue, refusedKey, type Draft, type Field, type Section } from "./settings";
 import { RoundsLine, type RoundActions } from "./RoundsLine";
 import { VaultSection, type VaultActions } from "./VaultSection";
 import { ModesSection, type ModeActions } from "./ModesSection";
@@ -16,6 +16,17 @@ const FIXED_LABELS: Record<string, string> = {
   "notebook.path": "Notebook folder",
   "connectors.web_search.url": "Web search (SearXNG)",
 };
+
+function visible(field: Field, settings: HarnessValues, draft: Draft): boolean {
+  return field.key in settings && (!field.shownWhen || draft[field.shownWhen] === true);
+}
+
+/** The advanced fields on the page whose saved value is not the default: they open Advanced settings. */
+function changedAdvanced(view: HarnessView, draft: Draft): Field[] {
+  return SECTIONS.flatMap((section) => section.fields).filter(
+    (field) => field.advanced && visible(field, view.settings, draft) && view.overridden.includes(field.key),
+  );
+}
 
 /** A badge that says when a saved value takes effect. */
 function Applies({ atRestart }: { atRestart: boolean }) {
@@ -113,8 +124,9 @@ function FieldRow({
 }
 
 /**
- * The settings page (ADR 0036): the Harness Settings by config.toml's sections, the configuration the client cannot
- * change, and whether each secret is set. A secret's value never reaches the client.
+ * The settings page (ADR 0036): the Harness Settings by config.toml's sections, with the tuning knobs under one
+ * Advanced settings disclosure that opens itself while any of them is changed or invalid, and under Diagnostics the
+ * configuration the client cannot change and whether each secret is set. A secret's value never reaches the client.
  */
 export function SettingsView({
   view,
@@ -144,12 +156,26 @@ export function SettingsView({
   const [status, setStatus] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(() => (view ? changedAdvanced(view, draftOf(view.settings)).length > 0 : false));
+
+  const { values, problems } = shown ? changes(draft, shown.settings) : { values: {}, problems: {} };
+  const problemOf = (field: Field) =>
+    problems[field.key] ?? (refused?.key === field.key ? refused.text.slice(field.key.length + 2) : undefined);
+  const advancedFields = shown
+    ? SECTIONS.flatMap((section) => section.fields).filter((field) => field.advanced && visible(field, shown.settings, draft))
+    : [];
+  const advancedProblems = advancedFields.filter((field) => problemOf(field) !== undefined).length;
 
   useEffect(() => {
     if (!view) return;
     setShown(view);
     setDraft(draftOf(view.settings));
+    if (changedAdvanced(view, draftOf(view.settings)).length > 0) setAdvancedOpen(true);
   }, [view]);
+
+  useEffect(() => {
+    if (advancedProblems > 0) setAdvancedOpen(true);
+  }, [advancedProblems]);
 
   if (!shown) {
     return (
@@ -164,9 +190,39 @@ export function SettingsView({
     );
   }
 
-  const { values, problems } = changes(draft, shown.settings);
   const changed = Object.keys(values).length;
   const invalid = Object.keys(problems).length > 0;
+  const advancedChanged = advancedFields.filter((field) => shown.overridden.includes(field.key)).length;
+
+  const rows = (fields: Field[]) =>
+    fields.map((field) => (
+      <FieldRow key={field.key} field={field} view={shown} draft={draft} problem={problemOf(field)} onChange={edit} />
+    ));
+
+  const extras = (section: Section) => (
+    <>
+      {section.id === "connectors" &&
+        shown.unreachable.map((problem) => (
+          <p key={problem} role="alert" className="m-0 mb-2 text-sm text-warn">
+            {problem}
+          </p>
+        ))}
+      {section.id === "rounds" && rounds && <RoundsLine {...rounds} />}
+    </>
+  );
+
+  const essentials = SECTIONS.map((section) => ({
+    section,
+    fields: section.fields.filter((field) => !field.advanced && visible(field, shown.settings, draft)),
+  })).filter(
+    ({ section, fields }) =>
+      fields.length > 0 || (section.id === "connectors" && shown.unreachable.length > 0) || (section.id === "rounds" && rounds !== undefined),
+  );
+  const onTop = new Set(essentials.map(({ section }) => section.id));
+  const advanced = SECTIONS.map((section) => ({
+    section,
+    fields: advancedFields.filter((field) => section.fields.includes(field)),
+  })).filter(({ fields }) => fields.length > 0);
 
   function edit(key: string, value: boolean | string) {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -224,31 +280,35 @@ export function SettingsView({
         </section>
       )}
       <form onSubmit={(event) => void save(event)} aria-label="Harness Settings" noValidate>
-        {SECTIONS.map((section) => (
+        {essentials.map(({ section, fields }) => (
           <fieldset key={section.id} className="settings-section">
             <legend className="page-heading">{section.title}</legend>
             {section.hint && <p className="m-0 mb-2 text-sm text-muted">{section.hint}</p>}
-            {section.id === "connectors" &&
-              shown.unreachable.map((problem) => (
-                <p key={problem} role="alert" className="m-0 mb-2 text-sm text-warn">
-                  {problem}
-                </p>
-              ))}
-            {section.fields
-              .filter((field) => field.key in shown.settings && (!field.shownWhen || draft[field.shownWhen] === true))
-              .map((field) => (
-                <FieldRow
-                  key={field.key}
-                  field={field}
-                  view={shown}
-                  draft={draft}
-                  problem={problems[field.key] ?? (refused?.key === field.key ? refused.text.slice(field.key.length + 2) : undefined)}
-                  onChange={edit}
-                />
-              ))}
-            {section.id === "rounds" && rounds && <RoundsLine {...rounds} />}
+            {rows(fields)}
+            {extras(section)}
           </fieldset>
         ))}
+        {advanced.length > 0 && (
+          <details
+            open={advancedOpen}
+            onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+            className="settings-disclosure"
+          >
+            <summary>
+              <span>Advanced settings</span>
+              {advancedChanged > 0 && <span className="settings-disclosure-count">· {advancedChanged} changed</span>}
+              {advancedProblems > 0 && <span className="text-danger">· {advancedProblems} to fix</span>}
+            </summary>
+            <p className="m-0 mb-4 text-sm text-muted">Budgets, limits and timings. The defaults suit most use.</p>
+            {advanced.map(({ section, fields }) => (
+              <fieldset key={section.id} className="settings-section">
+                <legend className="settings-group-heading">{section.title}</legend>
+                {section.hint && !onTop.has(section.id) && <p className="m-0 mb-2 text-sm text-muted">{section.hint}</p>}
+                {rows(fields)}
+              </fieldset>
+            ))}
+          </details>
+        )}
         {refused && !refused.key && (
           <p role="alert" className="m-0 mb-2 break-words text-danger">
             {refused.text}
@@ -304,39 +364,45 @@ export function SettingsView({
           <VaultSection {...vault} />
         </div>
       )}
-      <h2 className="page-heading mt-8">Fixed by configuration</h2>
-      <p className="m-0 mb-2 text-sm text-muted">Change these in config.toml or the environment, then restart the backend.</p>
-      <dl aria-label="Fixed by configuration" className="settings-list">
-        {shown.fixed.map((fixed) => (
-          <div key={fixed.key} className="settings-list-row">
-            <dt>{FIXED_LABELS[fixed.key] ?? fixed.key}</dt>
-            <dd className="font-mono text-sm break-all">{fixed.value ?? <span className="text-muted">Not set</span>}</dd>
-          </div>
-        ))}
-      </dl>
-      <h2 className="page-heading mt-8">Secrets</h2>
-      <p className="m-0 mb-2 text-sm text-muted">
-        Read from the environment or the Keychain at start. The client only learns whether each is set.
-      </p>
-      <dl aria-label="Secrets" className="settings-list">
-        {shown.secrets.map((secret) => (
-          <div key={secret.source} className="settings-list-row">
-            <dt>
-              {secret.name}
-              <span className="block font-mono text-xs text-muted">{secret.source}</span>
-            </dt>
-            <dd className={secret.set ? "text-ink" : "text-muted"}>
-              {secret.set ? (
-                <>
-                  Set <span aria-hidden="true">••••••</span>
-                </>
-              ) : (
-                "Not set"
-              )}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <details className="settings-disclosure mt-8">
+        <summary>
+          <span>Diagnostics</span>
+          <span className="settings-disclosure-note">Configuration and secrets, read-only</span>
+        </summary>
+        <h3 className="settings-group-heading">Fixed by configuration</h3>
+        <p className="m-0 mb-2 text-sm text-muted">Change these in config.toml or the environment, then restart the backend.</p>
+        <dl aria-label="Fixed by configuration" className="settings-list">
+          {shown.fixed.map((fixed) => (
+            <div key={fixed.key} className="settings-list-row">
+              <dt>{FIXED_LABELS[fixed.key] ?? fixed.key}</dt>
+              <dd className="font-mono text-sm break-all">{fixed.value ?? <span className="text-muted">Not set</span>}</dd>
+            </div>
+          ))}
+        </dl>
+        <h3 className="settings-group-heading mt-6">Secrets</h3>
+        <p className="m-0 mb-2 text-sm text-muted">
+          Read from the environment or the Keychain at start. The client only learns whether each is set.
+        </p>
+        <dl aria-label="Secrets" className="settings-list">
+          {shown.secrets.map((secret) => (
+            <div key={secret.source} className="settings-list-row">
+              <dt>
+                {secret.name}
+                <span className="block font-mono text-xs text-muted">{secret.source}</span>
+              </dt>
+              <dd className={secret.set ? "text-ink" : "text-muted"}>
+                {secret.set ? (
+                  <>
+                    Set <span aria-hidden="true">••••••</span>
+                  </>
+                ) : (
+                  "Not set"
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </details>
     </article>
   );
 }

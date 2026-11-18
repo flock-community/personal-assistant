@@ -84,6 +84,27 @@ describe("settings", () => {
     expect(field("rounds.interval_minutes").shownWhen).toBe("rounds.enabled");
   });
 
+  it("keeps on top only what a user changes day to day, and the tuning knobs advanced", () => {
+    const essentials = FIELDS.filter((field) => !field.advanced).map((field) => field.key);
+
+    expect(essentials).toEqual([
+      "inference.enable_thinking",
+      "place.location",
+      "place.zone",
+      "calendar.days",
+      "mail_assist.prefetch",
+      "rounds.enabled",
+      "rounds.quiet_start",
+      "rounds.quiet_end",
+      "rounds.sources.vault",
+      "rounds.sources.note_tasks",
+      "rounds.sources.calendar",
+      "rounds.sources.mail",
+      "connectors.gmail.enabled",
+      "connectors.web_search.enabled",
+    ]);
+  });
+
   describe("a field that is shown only while a switch is on", () => {
     const stored = { "mail_assist.prefetch": false, "mail_assist.prefetch_every_hours": 1, "mail_assist.prefetch_max_mails": 25 };
 

@@ -28,12 +28,37 @@ describe("SettingsView", () => {
     const html = render(view);
 
     expect(html).toContain("<legend class=\"page-heading\">Inference</legend>");
-    expect(html).toContain("<legend class=\"page-heading\">Context budgets</legend>");
+    expect(html).toContain("<legend class=\"settings-group-heading\">Context budgets</legend>");
     expect(html).toMatch(/<label for="([^"]+)"[^>]*>Window<\/label>[\s\S]*?id="\1"[^>]*type="number"[^>]*value="16000"/);
     expect(html).toMatch(/role="switch"[^>]*checked=""/);
     expect(html).toMatch(/data-key="place.zone"[\s\S]*?settings-badge-restart/);
     expect(html).toContain("Saved; applies when the backend restarts.");
     expect(html).toContain("Default Off.");
+  });
+
+  it("keeps the tuning knobs under one closed Advanced settings, by section, and no empty section on top", () => {
+    const html = render(view);
+
+    expect(html).toMatch(/<details class="settings-disclosure"><summary><span>Advanced settings<\/span><\/summary>/);
+    expect(html).not.toContain("<legend class=\"page-heading\">Context budgets</legend>");
+    const [top, advanced] = html.split("Advanced settings");
+    expect(top).toContain('data-key="inference.enable_thinking"');
+    expect(top).toContain('data-key="connectors.gmail.enabled"');
+    expect(advanced).toMatch(/<legend class="settings-group-heading">Context budgets<\/legend>[\s\S]*data-key="context.window"/);
+    expect(advanced).toContain("Context Assembly&#x27;s budgets in tokens.");
+  });
+
+  it("opens Advanced settings by itself and counts them while an advanced setting is not the default", () => {
+    const html = render({ ...view, settings: { ...view.settings, "context.window": 24000 }, overridden: [...view.overridden, "context.window"] });
+
+    expect(html).toMatch(/<details open="" class="settings-disclosure"><summary><span>Advanced settings<\/span><span class="settings-disclosure-count">· 1 changed<\/span><\/summary>/);
+  });
+
+  it("puts the fixed configuration and the secrets under one closed Diagnostics, after the settings", () => {
+    const html = render(view);
+
+    expect(html).toMatch(/<details class="settings-disclosure mt-8"><summary><span>Diagnostics<\/span>[\s\S]*aria-label="Fixed by configuration"[\s\S]*aria-label="Secrets"[\s\S]*<\/details><\/article>$/);
+    expect(html.indexOf("Diagnostics")).toBeGreaterThan(html.indexOf("Reset to defaults"));
   });
 
   it("says when a running Connector's service does not answer", () => {
