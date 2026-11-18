@@ -248,7 +248,7 @@ Destroying a memory and everything derived from it, so that the user is right to
 _Avoid_: Delete, remove, forget
 
 **Erase Everything**:
-Erase applied to all Personal Data at once: every Session and Message, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault and the assistant's name. The user confirms it by typing a word, in a control the model cannot reach.
+Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault and the assistant's name. The user confirms it by typing a word, in a control the model cannot reach.
 _Avoid_: Reset, factory reset, wipe, delete account
 
 **Suppress**:
@@ -262,7 +262,15 @@ One unit of input from the user, as the client and the copy the user reads name 
 _Avoid_: Voice note, recording
 
 **Message**:
-One turn in a Session, in either direction. A Message from the user carries one Utterance; a Message from the assistant carries its reply. It is the unit the client sends, the unit a Session lists, and the unit the server stores. A Fact is extracted from a Message from the user, and the Audit Export pairs every Statement with the Message it was written from.
+One turn in a Session, in either direction. A Message from the user carries one Utterance and any Attachments sent with it; a Message from the assistant carries its reply. It is the unit the client sends, the unit a Session lists, and the unit the server stores. A Fact is extracted from a Message from the user, and the Audit Export pairs every Statement with the Message it was written from.
+
+**Attachment**:
+A file the user sends with a Message: an image, a video, a document or any other file, kept with its bytes until Erase. The assistant decides its kind from the bytes, not from the name. The model sees an image or a video only while the user says the model in use takes that kind; it reads a document's text up to a cap, and of any other file only its name, type and size. An Attachment is something the user showed, not something they said: Extraction reads that it was sent and never what it holds.
+_Avoid_: Upload (for the stored thing), media, file (for the stored thing)
+
+**Document text**:
+The text the assistant reads from a document Attachment: a PDF, a Word document, or a text file such as Markdown or code. The model reads it after the Message's own words, marked as the file's and cut to a cap with a note that says so. A scanned page has no Document text.
+_Avoid_: OCR, file content, extract
 
 **Audit Export**:
 The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. It also shows what the assistant works out on read and carries into a turn: the focus of each day and the whole session state. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, and the Latest developments that Rounds wrote.
@@ -289,7 +297,7 @@ The runtime counterpart of the threat model: what the system reports about its o
 _Avoid_: Security settings, privacy dashboard
 
 **Harness Setting**:
-A value of the backend's configuration that the user changes in the client's settings page: a Context Assembly budget, a Recall setting, a context part, the place, the Onboarding length, the calendar's days ahead, thinking, or whether a Connector starts. It is stored as an override of `config.toml` and applies from the next turn or at the next start. It is never a secret, an address or a path. It is about how the assistant runs, where a Preference is a Fact about how the user wants to be treated.
+A value of the backend's configuration that the user changes in the client's settings page: a Context Assembly budget, a Recall setting, a context part, the place, the Onboarding length, the calendar's days ahead, thinking, whether the model takes images and videos and the limits of Attachments, or whether a Connector starts. It is stored as an override of `config.toml` and applies from the next turn or at the next start. It is never a secret, an address or a path. It is about how the assistant runs, where a Preference is a Fact about how the user wants to be treated.
 _Avoid_: Preference, option, config
 
 **Diagnostic Session**:

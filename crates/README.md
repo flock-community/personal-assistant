@@ -126,6 +126,7 @@ run and every turn whose Approval was answered is queued before the server takes
 | Path | What |
 | --- | --- |
 | `POST /messages`, `POST /sessions`, `GET /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/close`, `GET /notebook`, `GET /audit` | The Session API of `contract/session.ws`; a user Message carries its `mode` (ADR 0042). |
+| `PUT /attachments/{id}`, `GET /attachments/{id}` | Attachments (ADR 0044): the upload of a file before the Message that names it in `attachments` (the body is the file, `Content-Type` the declared type, `Attachment-Name` the percent-encoded name; 413 `attachment-too-large`, 415 `unsupported-media-type`), and its bytes, inline for an image or a video and as a download for anything else. Stored in `attachments`; Erase Everything destroys them. |
 | `GET /modes`, `PUT /modes` | The Modes (ADR 0043): every Mode in menu order and the Modes a new Session and a Voice note start in, stored in `modes` and `mode_defaults`; a save is all or none, and a refusal is 400 `invalid-fields` naming the field. |
 | `GET /models`, `PUT /models/current` | The model switcher (ADR 0024). |
 | `GET /harness`, `PUT /harness`, `DELETE /harness` | The Harness Settings (ADR 0036): the user's values over `config.toml`, stored in `harness_overrides`, with the fixed configuration and whether each secret is set (never a value). |
