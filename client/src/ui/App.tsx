@@ -41,6 +41,7 @@ import { composerMode, heldMode, hold, loadCachedCatalog, loadHeldModes, menuMod
 import type { ModeActions, ModesOutcome } from "./ModesSection";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
+import type { MailAssistActions } from "./MailAssist";
 import { MailView } from "./MailView";
 import { SettingsView } from "./SettingsView";
 import { Composer } from "./Composer";
@@ -792,6 +793,18 @@ export function App() {
   const onMailLabels = useCallback(() => mailCall(() => transportRef.current.listMailLabels()), [mailCall]);
   const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
   const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
+  const mailAssist = useMemo<MailAssistActions>(
+    () => ({
+      onSettings: () => mailCall(() => transportRef.current.getHarness()).then((view) => view.settings),
+      onAssist: (id) => mailCall(() => transportRef.current.getMailAssist(id)),
+      onSummarize: (id) => mailCall(() => transportRef.current.summarizeMail(id)),
+      onCheck: (id) => mailCall(() => transportRef.current.checkMail(id)),
+      onRevise: (id, current, instruction) => mailCall(() => transportRef.current.reviseMailDraft(id, current, instruction)),
+      onSave: (id, body) => mailCall(() => transportRef.current.saveMailDraft(id, body)),
+      onDiscard: (id) => mailCall(() => transportRef.current.deleteMailDraft(id)),
+    }),
+    [mailCall],
+  );
   const onCalendarRange = useCallback((from: string, to: string) => mailCall(() => transportRef.current.getCalendar(from, to)), [mailCall]);
   const roundActions = useMemo(
     () => ({
@@ -1388,7 +1401,7 @@ export function App() {
                   rounds={roundActions}
                 />
               ) : mail ? (
-                <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
+                <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} assist={mailAssist} />
               ) : tasksOpen ? (
                 <TasksView
                   onListProjects={() => taskCall(() => transportRef.current.listProjects())}

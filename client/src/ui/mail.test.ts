@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fullDate, folders, initials, labelQuery, listDate, paragraphs, parseSender, stepSelection } from "./mail";
+import { BackendRejected } from "../capture/port";
+import { assistFailure, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection } from "./mail";
 
 describe("parseSender", () => {
   it("splits a name and an address, and drops the quotes around a name", () => {
@@ -71,5 +72,25 @@ describe("stepSelection", () => {
 describe("paragraphs", () => {
   it("splits on blank lines and drops empty ones", () => {
     expect(paragraphs("Hi,\r\n\r\nSee you\nat two.\n\n\n\n-- \nAnna\n")).toEqual(["Hi,", "See you\nat two.", "-- \nAnna"]);
+  });
+});
+
+describe("onOpen", () => {
+  const verdict = { spamOrPhishing: false, assistantInstructions: false, auth: "pass", reason: "" };
+  it("asks for what is missing, verdict first, when summarise on open is on", () => {
+    expect(onOpen({}, true)).toEqual({ run: ["verdict", "summary"], button: false });
+    expect(onOpen({ verdict }, true)).toEqual({ run: ["summary"], button: false });
+  });
+  it("offers the button instead when it is off, and nothing when all is stored", () => {
+    expect(onOpen({ summary: "s" }, false)).toEqual({ run: [], button: true });
+    expect(onOpen({ summary: "s", verdict }, false)).toEqual({ run: [], button: false });
+  });
+});
+
+describe("assistFailure", () => {
+  it("words each failure, with no retry for a mail too long for the model", () => {
+    expect(assistFailure(new BackendRejected("model-unavailable"))).toEqual({ text: "The model did not answer.", retry: true });
+    expect(assistFailure(new BackendRejected("mail-unavailable"))).toEqual({ text: "Gmail did not answer.", retry: true });
+    expect(assistFailure(new BackendRejected("mail-too-long"))).toEqual({ text: "This mail is too long for the model.", retry: false });
   });
 });
