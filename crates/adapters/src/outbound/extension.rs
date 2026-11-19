@@ -2,5 +2,7 @@
 //! client reaches only the origin the user configured (ADR 0031).
 
 mod todoist;
+mod vikunja;
 
 pub use todoist::TodoistExtension;
+pub use vikunja::VikunjaExtension;
