@@ -70,6 +70,7 @@ impl SqliteStore {
         connection
             .execute_batch("PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")
             .map_err(failed("configure the database"))?;
+        fts::register_stem_functions(&connection).map_err(failed("register the stem functions"))?;
         migrations::migrate(&mut connection)?;
         Ok(Self { connection: Arc::new(ReentrantMutex::new(RefCell::new(connection))) })
     }

@@ -164,6 +164,32 @@ mod facts {
     }
 
     #[test]
+    fn keyword_search_finds_a_fact_whose_statement_has_another_inflection_in_dutch_or_english() {
+        let db = db();
+        let bike = fact("Mijn fiets is vorige maand gestolen bij het station.");
+        let insurance = fact("My car insurance renews on 1 November.");
+        FactStore::save(&db.store, &bike).unwrap();
+        FactStore::save(&db.store, &insurance).unwrap();
+
+        assert_eq!(ids(&db.store.search_by_keyword("Hoeveel fietsen?", 10, 0.0).unwrap()), [bike.id]);
+        assert_eq!(
+            ids(&db.store.search_by_keyword("Any insurances renewing?", 10, 0.0).unwrap()),
+            [insurance.id]
+        );
+    }
+
+    #[test]
+    fn keyword_search_ranks_the_exact_word_above_another_inflection_of_it() {
+        let db = db();
+        let inflected = fact("We discussed the meetings with Pieter");
+        let exact = fact("We discussed the meeting with Pieter");
+        FactStore::save(&db.store, &inflected).unwrap();
+        FactStore::save(&db.store, &exact).unwrap();
+
+        assert_eq!(ids(&db.store.search_by_keyword("meeting", 10, 0.0).unwrap()), [exact.id, inflected.id]);
+    }
+
+    #[test]
     fn keyword_search_leaves_out_a_superseded_fact() {
         let db = db();
         let superseded =
@@ -255,6 +281,8 @@ mod facts {
         );
         assert_eq!(ids(&db.store.search_by_keyword("Acme", 10, 0.0).unwrap()), [misheard.id]);
         assert!(!db.fts_index_contains("akme"));
+        assert!(!db.fts_index_contains("akm"));
+        assert_eq!(ids(&db.store.search_by_keyword("Acmes", 10, 0.0).unwrap()), [misheard.id]);
     }
 
     #[test]
@@ -286,9 +314,11 @@ mod facts {
     }
 
     #[test]
-    fn erase_leaves_no_trace_of_the_statement_or_the_embedding_in_the_fts_index_or_the_database_file() {
+    fn erase_leaves_no_trace_of_the_statement_its_stems_or_the_embedding_in_the_fts_index_or_the_database_file()
+     {
         let db = db();
-        let token = "zzzquockerwodger";
+        let token = "zzzquockerwodgers";
+        let stem = "zzzquockerwodger";
         let embedding = vec![123.456f32, -654.321, 42.4242];
         let erased = Fact {
             embedding: Some(embedding.clone()),
@@ -298,13 +328,14 @@ mod facts {
         for i in 0..5 {
             FactStore::save(&db.store, &fact(&format!("A filler fact number {i}"))).unwrap();
         }
+        assert_eq!(ids(&db.store.search_by_keyword(stem, 10, 0.0).unwrap()), [erased.id]);
 
         FactStore::erase(&db.store, erased.id).unwrap();
 
-        assert!(!db.fts_index_contains(token));
+        assert!(!db.fts_index_contains(stem));
         let file = std::fs::read(&db.path).unwrap();
         let bytes: Vec<u8> = embedding.iter().flat_map(|v| v.to_le_bytes()).collect();
-        assert!(!contains(&file, token.as_bytes()));
+        assert!(!contains(&file, stem.as_bytes()));
         assert!(!contains(&file, &bytes));
     }
 
@@ -1896,7 +1927,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 29);
+        assert_eq!(versions, 30);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2249,17 +2280,14 @@ mod migrations {
         );
     }
 
-    #[test]
-    fn v19_gives_a_message_stored_with_braindump_on_the_braindump_mode_and_every_other_message_sparring() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("old.db");
-        let raw = Connection::open(&path).unwrap();
+    fn migrated_up_to(path: &std::path::Path, last: i64) -> Connection {
+        let raw = Connection::open(path).unwrap();
         raw.execute_batch(
             "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         )
         .unwrap();
         let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
-        for version in 1..=18 {
+        for version in 1..=last {
             let file = std::fs::read_dir(&migrations)
                 .unwrap()
                 .map(|entry| entry.unwrap().path())
@@ -2271,6 +2299,50 @@ mod migrations {
             raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [version])
                 .unwrap();
         }
+        raw
+    }
+
+    #[test]
+    fn v30_builds_the_keyword_index_again_with_stems_for_every_current_and_superseded_fact() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = migrated_up_to(&path, 29);
+        raw.execute_batch(
+            "INSERT INTO facts (id, statement, subject_type, provenance, valid_from, valid_to, message_id) VALUES
+                 ('00000000-0000-4000-8000-0000000000f1', 'Mijn fiets is vorige maand gestolen bij het station.', 'USER', 'ASSERTED', 0, NULL, '00000000-0000-4000-8000-0000000000a1'),
+                 ('00000000-0000-4000-8000-0000000000f2', 'My car insurance renews on 1 November.', 'USER', 'ASSERTED', 0, 5, '00000000-0000-4000-8000-0000000000a2');
+             INSERT INTO facts_fts (id, statement) VALUES
+                 ('00000000-0000-4000-8000-0000000000f1', 'Mijn fiets is vorige maand gestolen bij het station.'),
+                 ('00000000-0000-4000-8000-0000000000f2', 'My car insurance renews on 1 November.');",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let found = |facts: Vec<Fact>| facts.into_iter().map(|f| f.id.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            found(store.search_by_keyword("fietsen", 10, 0.0).unwrap()),
+            ["00000000-0000-4000-8000-0000000000f1"]
+        );
+        assert_eq!(
+            found(store.search_history_by_keyword("insurances renewing", 10).unwrap()),
+            ["00000000-0000-4000-8000-0000000000f2"]
+        );
+        let raw = Connection::open(&path).unwrap();
+        let rows: i64 = raw.query_row("SELECT count(*) FROM facts_fts", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 2);
+        let secure_delete: i64 = raw
+            .query_row("SELECT v FROM facts_fts_config WHERE k = 'secure-delete'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(secure_delete, 1);
+    }
+
+    #[test]
+    fn v19_gives_a_message_stored_with_braindump_on_the_braindump_mode_and_every_other_message_sparring() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = migrated_up_to(&path, 18);
         raw.execute_batch(
             "INSERT INTO sessions (id, opened_at) VALUES ('s1', 0);
              INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled, braindump) VALUES
