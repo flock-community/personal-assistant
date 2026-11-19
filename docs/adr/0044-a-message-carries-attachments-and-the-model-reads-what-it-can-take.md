@@ -71,7 +71,8 @@ Extraction reads one line per Attachment that names it, and never its content or
   default) limits it; the HTTP limit of an upload is 512 MiB.
 - An upload that no Message names is erased after seven days.
 - `GET /attachments/{id}` serves an Image or a Video inline and any other file as a download, so a file never runs as a
-  page of the client's origin. It answers `Cache-Control: no-store`, so no browser keeps a file past Erase Everything.
+  page of the client's origin. It answers `Cache-Control: no-store`, so no browser keeps a file past Erase Everything, and serves a
+  `Range`, so WebKit plays a video.
 - A Message whose file the backend refuses stays in the client's buffer; the later Messages of its Session are still
   sent.
 - The text of a Document counts as part of the Message for Recall's window and for the chunking of a long input (ADR
