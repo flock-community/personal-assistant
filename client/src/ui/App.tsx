@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMediaQuery } from "./motion";
 import { BufferFull, CaptureBuffer, persistenceKept, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain, settled } from "../capture/drain";
@@ -25,9 +25,11 @@ import {
   type ReplyStats,
   type SessionId,
   type SessionSummary,
+  type SessionView,
   type StandingApproval,
   type VaultView,
 } from "../capture/port";
+import { AttachedMail, UseAsDraft } from "./MailChat";
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
@@ -41,6 +43,7 @@ import { composerMode, heldMode, hold, loadCachedCatalog, loadHeldModes, menuMod
 import type { ModeActions, ModesOutcome } from "./ModesSection";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
+import type { MailAssistActions } from "./MailAssist";
 import { MailView } from "./MailView";
 import { SettingsView } from "./SettingsView";
 import { Composer } from "./Composer";
@@ -137,6 +140,8 @@ export function App() {
   const isLg = useMediaQuery("(min-width: 1024px)");
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string | undefined>(undefined);
+  // The mail attached to the Session on screen, when it was opened with Discuss in chat (ADR 0044).
+  const [sessionMail, setSessionMail] = useState<SessionView["mail"]>(undefined);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
@@ -272,6 +277,7 @@ export function App() {
     setSessionId(view.sessionId);
     setThread(view.thread);
     setTitle(view.title);
+    setSessionMail(view.mail);
     setMessages((current) => mergeServerMessages(current, view.messages));
     if (awaitingReply(mergeServerMessages([], view.messages))) startPolling();
     void refreshSessions();
@@ -368,6 +374,7 @@ export function App() {
     setMessages([]);
     setThread(undefined);
     setTitle(undefined);
+    setSessionMail(undefined);
   }
 
   // The user's action is the only Onboarding trigger. The new Session replaces the one on screen, which stays open;
@@ -391,6 +398,11 @@ export function App() {
       return;
     }
     if (ordinal !== openCount.current) return;
+    showSession(view);
+  }
+
+  /** The Session replaces the one on screen. */
+  function showSession(view: SessionView) {
     clearSession();
     setBackend({ kind: "reachable", at: formatClock(new Date()) });
     setSessionId(view.sessionId);
@@ -400,9 +412,37 @@ export function App() {
     void refreshDisclosures();
     setThread(view.thread);
     setTitle(view.title);
+    setSessionMail(view.mail);
     setSessionsOpen(false);
     followTranscript.current = true;
     if (awaitingReply(merged)) startPolling();
+  }
+
+  /**
+   * Discuss in chat (ADR 0044): the Session the backend opened on the mail replaces the one on screen, as a new
+   * Session does; captures still pending for the old one keep their own sessionId.
+   */
+  async function discussMail(mailId: string) {
+    const view = await mailCall(() => transportRef.current.discussMail(mailId));
+    ++openCount.current;
+    showSession(view);
+  }
+  const discussRef = useRef(discussMail);
+  discussRef.current = discussMail;
+
+  async function removeSessionMail() {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId) return;
+    const view = await mailCall(() => transportRef.current.removeSessionMail(sessionId));
+    if (sessionIdRef.current === sessionId) setSessionMail(view.mail);
+  }
+
+  async function hasMailDraft(mailId: string): Promise<boolean> {
+    return (await mailCall(() => transportRef.current.getMailAssist(mailId))).draft !== undefined;
+  }
+
+  async function saveReplyAsDraft(mailId: string, text: string) {
+    await mailCall(() => transportRef.current.saveMailDraft(mailId, text));
   }
 
   async function runDrain() {
@@ -451,6 +491,7 @@ export function App() {
       setMessages((current) => mergeServerMessages(current, view.messages));
       setThread(view.thread);
       setTitle(view.title);
+      setSessionMail(view.mail);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) stopPolling();
@@ -802,6 +843,19 @@ export function App() {
   const onMailLabels = useCallback(() => mailCall(() => transportRef.current.listMailLabels()), [mailCall]);
   const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
   const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
+  const mailAssist = useMemo<MailAssistActions>(
+    () => ({
+      onSettings: () => mailCall(() => transportRef.current.getHarness()).then((view) => view.settings),
+      onAssist: (id) => mailCall(() => transportRef.current.getMailAssist(id)),
+      onSummarize: (id) => mailCall(() => transportRef.current.summarizeMail(id)),
+      onCheck: (id) => mailCall(() => transportRef.current.checkMail(id)),
+      onRevise: (id, current, instruction) => mailCall(() => transportRef.current.reviseMailDraft(id, current, instruction)),
+      onSave: (id, body) => mailCall(() => transportRef.current.saveMailDraft(id, body)),
+      onDiscard: (id) => mailCall(() => transportRef.current.deleteMailDraft(id)),
+      onDiscuss: (id) => discussRef.current(id),
+    }),
+    [mailCall],
+  );
   const onCalendarRange = useCallback((from: string, to: string) => mailCall(() => transportRef.current.getCalendar(from, to)), [mailCall]);
   const roundActions = useMemo(
     () => ({
@@ -1213,7 +1267,8 @@ export function App() {
   const sentByReply = disclosuresByReply(disclosures);
   const askedElsewhere = waitingElsewhere(approvals, streamedSession);
   const byId = new Map(messages.map((message) => [message.messageId, message]));
-  const mode = composerMode(heldMode(heldModes, currentHoldKeys()), messages, modeCatalog);
+  const attachedMailId = sessionMail?.mailId;
+  const mode =composerMode(heldMode(heldModes, currentHoldKeys()), messages, modeCatalog);
   const modeSwitched = modeChanges(messages, modeCatalog);
   const lastReply = [...messages].reverse().find((message) => message.role === "assistant");
   const streaming = showsDraft(draft, messages) && !draft.done;
@@ -1466,7 +1521,7 @@ export function App() {
                   rounds={roundActions}
                 />
               ) : mail ? (
-                <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
+                <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} assist={mailAssist} />
               ) : tasksOpen ? (
                 <TasksView
                   onListProjects={() => taskCall(() => transportRef.current.listProjects())}
@@ -1515,14 +1570,19 @@ export function App() {
                 <ColdOpen reactor={reactor} backend={backend} pendingCount={pendingCount} />
               ) : (
                 <div className="transcript mx-auto flex w-full max-w-[76ch] flex-col gap-5 px-4 py-5">
-                  {messages.map((message) =>
+                  {messages.map((message, index) =>
                     message.role === "assistant" ? (
-                      <Reply
-                        key={message.messageId}
-                        message={message}
-                        answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
-                        disclosures={sentByReply.get(message.messageId)}
-                      />
+                      <Fragment key={message.messageId}>
+                        <Reply
+                          message={message}
+                          answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
+                          disclosures={sentByReply.get(message.messageId)}
+                        />
+                        {sessionMail && index === 0 && <AttachedMail mailId={sessionMail.mailId} onRemove={removeSessionMail} />}
+                        {attachedMailId !== undefined && index > 0 && (
+                          <UseAsDraft hasDraft={() => hasMailDraft(attachedMailId)} onSave={() => saveReplyAsDraft(attachedMailId, message.text)} />
+                        )}
+                      </Fragment>
                     ) : (
                       <Utterance key={message.messageId} message={message} showMode={modeSwitched.has(message.messageId)} catalog={modeCatalog} />
                     ),

@@ -76,3 +76,10 @@ keeps the mail itself out of the Extraction prompt. It does not keep what the mo
 The calendar is not a tool. The backend puts the upcoming events in the first current Message on every turn when a
 calendar address is configured. The event text is marked as data and the System Framing says it is never an
 instruction, as for mail text above. Extraction writes no Facts from it.
+
+## Amendment: the user attaches a mail (ADR 0044)
+
+A Connector exchange can also come from the user. "Discuss in chat" in the Mail tab opens a Session with one
+`get_message` exchange on its opening Message, with no Approval and no Disclosure. It is stored and read as a Lookup
+the model made. No Disclosure leads to it, so Erase of a Disclosure does not reach it. "Remove mail from this chat"
+blanks it, the mail-assist sweeper blanks it in a Session the user never wrote in, and Erase Everything deletes it.

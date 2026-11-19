@@ -78,7 +78,8 @@ A Lookup result is stored with the Session (ADR 0021). Part 5 holds each exchang
 call the model made and the result that answered it, in the form chat templates give a tool call and a tool message.
 Exchanges count against part 5 by the tokens of their result, and they leave part 5 with their reply: the window never
 starts on an exchange or between an exchange and its reply. When the aligned start falls on an exchange, the window
-starts after the reply.
+starts after the reply. The start of the Session is not such a start: a mail the user attached with Discuss in chat
+hangs on the first Message (ADR 0044), and it stays while part 5 holds the whole Session.
 
 A stored result is cut to `context.connector-result` tokens (default 1,500), with a note where it was cut. The model
 reads the whole result in the turn that made the call.

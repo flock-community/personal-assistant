@@ -7,6 +7,7 @@ import {OpenSession} from "./endpoint/OpenSession"
 import {ListSessions} from "./endpoint/ListSessions"
 import {GetSession} from "./endpoint/GetSession"
 import {CloseSession} from "./endpoint/CloseSession"
+import {RemoveSessionMail} from "./endpoint/RemoveSessionMail"
 import {RetryReply} from "./endpoint/RetryReply"
 import {GetNotebook} from "./endpoint/GetNotebook"
 import {GetAudit} from "./endpoint/GetAudit"
@@ -24,6 +25,13 @@ import {GetCalendar} from "./endpoint/GetCalendar"
 import {ListMailLabels} from "./endpoint/ListMailLabels"
 import {ListMail} from "./endpoint/ListMail"
 import {GetMail} from "./endpoint/GetMail"
+import {GetMailAssist} from "./endpoint/GetMailAssist"
+import {SummarizeMail} from "./endpoint/SummarizeMail"
+import {CheckMail} from "./endpoint/CheckMail"
+import {ReviseMailDraft} from "./endpoint/ReviseMailDraft"
+import {SaveMailDraft} from "./endpoint/SaveMailDraft"
+import {DeleteMailDraft} from "./endpoint/DeleteMailDraft"
+import {DiscussMail} from "./endpoint/DiscussMail"
 import {GetVault} from "./endpoint/GetVault"
 import {ChooseVault} from "./endpoint/ChooseVault"
 import {ForgetVault} from "./endpoint/ForgetVault"
@@ -66,6 +74,7 @@ import {type AssistantMessage} from "./model/AssistantMessage"
 import {type SessionId} from "./model/SessionId"
 import {type ClientGroupRef} from "./model/ClientGroupRef"
 import {type Message} from "./model/Message"
+import {type SessionMail} from "./model/SessionMail"
 import {type AuditPage} from "./model/AuditPage"
 import {type SendMessages} from "./model/SendMessages"
 import {type SendMessagesReceipt} from "./model/SendMessagesReceipt"
@@ -109,6 +118,13 @@ import {type MailSummary} from "./model/MailSummary"
 import {type MailLabels} from "./model/MailLabels"
 import {type MailList} from "./model/MailList"
 import {type MailMessage} from "./model/MailMessage"
+import {type MailVerdictView} from "./model/MailVerdictView"
+import {type MailDraft} from "./model/MailDraft"
+import {type MailAssist} from "./model/MailAssist"
+import {type MailSummaryText} from "./model/MailSummaryText"
+import {type DraftRevisionRequest} from "./model/DraftRevisionRequest"
+import {type DraftRevision} from "./model/DraftRevision"
+import {type MailDraftBody} from "./model/MailDraftBody"
 import {type VaultSource} from "./model/VaultSource"
 import {type VaultSetting} from "./model/VaultSetting"
 import {type VaultChoice} from "./model/VaultChoice"
@@ -191,6 +207,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = CloseSession.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return CloseSession.client(serialization).from(rawResponse)
+  },
+  RemoveSessionMail: async (params: {"id": SessionId}) => {
+    const req = RemoveSessionMail.request(params)
+    const rawRequest = RemoveSessionMail.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RemoveSessionMail.client(serialization).from(rawResponse)
   },
   RetryReply: async (params: {"id": SessionId, "body": RetryRequest}) => {
     const req = RetryReply.request(params)
@@ -293,6 +315,48 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = GetMail.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return GetMail.client(serialization).from(rawResponse)
+  },
+  GetMailAssist: async (params: {"id": string}) => {
+    const req = GetMailAssist.request(params)
+    const rawRequest = GetMailAssist.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetMailAssist.client(serialization).from(rawResponse)
+  },
+  SummarizeMail: async (params: {"id": string}) => {
+    const req = SummarizeMail.request(params)
+    const rawRequest = SummarizeMail.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SummarizeMail.client(serialization).from(rawResponse)
+  },
+  CheckMail: async (params: {"id": string}) => {
+    const req = CheckMail.request(params)
+    const rawRequest = CheckMail.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return CheckMail.client(serialization).from(rawResponse)
+  },
+  ReviseMailDraft: async (params: {"id": string, "body": DraftRevisionRequest}) => {
+    const req = ReviseMailDraft.request(params)
+    const rawRequest = ReviseMailDraft.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ReviseMailDraft.client(serialization).from(rawResponse)
+  },
+  SaveMailDraft: async (params: {"id": string, "body": MailDraftBody}) => {
+    const req = SaveMailDraft.request(params)
+    const rawRequest = SaveMailDraft.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SaveMailDraft.client(serialization).from(rawResponse)
+  },
+  DeleteMailDraft: async (params: {"id": string}) => {
+    const req = DeleteMailDraft.request(params)
+    const rawRequest = DeleteMailDraft.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DeleteMailDraft.client(serialization).from(rawResponse)
+  },
+  DiscussMail: async (params: {"id": string}) => {
+    const req = DiscussMail.request(params)
+    const rawRequest = DiscussMail.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DiscussMail.client(serialization).from(rawResponse)
   },
   GetVault: async () => {
     const req = GetVault.request()

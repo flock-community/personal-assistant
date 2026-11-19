@@ -205,6 +205,15 @@ pub trait SessionRepository: Send + Sync {
         exchanges: &[ToolExchange],
     ) -> Result<(), StoreError>;
 
+    /// Stores a new Session with its opening Message and one exchange on it, in one write: a mail the user attached
+    /// with Discuss in chat (ADR 0044). No Extraction is recorded as pending.
+    fn open_with_exchange(
+        &self,
+        session: &Session,
+        opening: &AssistantMessage,
+        exchange: &ToolExchange,
+    ) -> Result<(), StoreError>;
+
     /// The Connector exchanges of the Session by the reply they led to, in the order they were made.
     fn exchanges(&self, id: &SessionId) -> Result<HashMap<MessageId, Vec<ConnectorExchange>>, StoreError>;
 
@@ -216,6 +225,10 @@ pub trait SessionRepository: Send + Sync {
         model_tool: &str,
         arguments: &str,
     ) -> Result<(), StoreError>;
+
+    /// Blanks, as `erase_exchange_content` does, the exchanges of every Session opened before `opened_before` that
+    /// holds no Message from the user (ADR 0044). Returns how many it blanked.
+    fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError>;
 
     /// The replies whose Extraction has not run, in the order they were appended.
     fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError>;
@@ -436,6 +449,9 @@ pub trait ModelGateway: Send + Sync {
     /// The verdict on one mail; the engine enforces the reply schema during sampling (ADR 0005).
     async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError>;
 
+    /// A reply to one mail for the user to edit, as plain text (ADR 0038).
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError>;
+
     /// The Latest developments of one Round, with no tools on offer; the engine enforces the reply schema (ADR 0040).
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError>;
 
@@ -607,6 +623,9 @@ pub trait MailAssistStore: Send + Sync {
 
     /// Deletes every row of the mail and returns how many there were.
     fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError>;
+
+    /// Deletes the row of the mail and kind and returns how many there were.
+    fn delete(&self, mail_id: &str, kind: MailAssistKind) -> Result<usize, StoreError>;
 
     /// Deletes the rows of `kind` last updated before `before`.
     fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError>;

@@ -1,4 +1,4 @@
-import type { MailLabel } from "../capture/port";
+import { BackendRejected, type MailAssist, type MailLabel, type MailVerdict } from "../capture/port";
 
 export interface Sender {
   name: string;
@@ -48,6 +48,13 @@ export function fullDate(header: string): string {
   if (Number.isNaN(date.getTime())) return header;
   const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
   return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}, ${time}`;
+}
+
+/** The date a draft is kept until, without the time. */
+export function dayDate(instant: string): string {
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) return instant;
+  return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
 }
 
 const FOLDER_ORDER = ["INBOX", "STARRED", "IMPORTANT", "SENT", "DRAFT", "UNREAD"];
@@ -118,4 +125,51 @@ export function paragraphs(body: string): string[] {
     .split(/\n{2,}/)
     .map((p) => p.replace(/^\n+|\n+$/g, ""))
     .filter((p) => p.trim() !== "");
+}
+
+/** The two parts of a mail the model writes for the reading pane (ADR 0038). */
+export type AssistPart = "verdict" | "summary";
+
+/**
+ * What the reading pane does when a mail opens: with summarize-on-open, ask for the parts not stored yet, verdict
+ * first; without it, offer the button for them.
+ */
+export function onOpen(assist: MailAssist, summarizeOnOpen: boolean): { run: AssistPart[]; button: boolean } {
+  const missing: AssistPart[] = [];
+  if (!assist.verdict) missing.push("verdict");
+  if (assist.summary === undefined) missing.push("summary");
+  return summarizeOnOpen ? { run: missing, button: false } : { run: [], button: missing.length > 0 };
+}
+
+/** The warning's headings, one per flag that applies. Empty when none does: the pane then shows no warning. */
+export function warningHeadings(verdict: MailVerdict): string[] {
+  return [
+    ...(verdict.spamOrPhishing ? ["Possible phishing"] : []),
+    ...(verdict.assistantInstructions ? ["Contains instructions for the assistant"] : []),
+    ...(verdict.auth === "fail" ? ["Sender check failed"] : []),
+  ];
+}
+
+export function senderCheck(verdict: MailVerdict): string {
+  return `Sender check: DMARC ${verdict.auth}${verdict.authDomain ? ` (${verdict.authDomain})` : ""}`;
+}
+
+/** A failed mail-assist call in words. `retry` is false where asking again gives the same answer. */
+export function assistFailure(error: unknown): { text: string; retry: boolean } {
+  if (!(error instanceof BackendRejected)) return { text: "Backend unreachable.", retry: true };
+  switch (error.code) {
+    case "model-unavailable":
+      return { text: "The model did not answer.", retry: true };
+    case "mail-unavailable":
+      return { text: "Gmail did not answer.", retry: true };
+    case "mail-too-long":
+      return { text: "This mail is too long for the model.", retry: false };
+    default:
+      return { text: error.message, retry: true };
+  }
+}
+
+/** Why a draft was not saved: the drafts are at their cap, `mail_assist.draft.cap` when the client could read it. */
+export function draftsFullText(cap = 100): string {
+  return `${cap} ${cap === 1 ? "draft is" : "drafts are"} saved, the most there can be. Discard one to save this.`;
 }

@@ -450,6 +450,28 @@ impl SessionRepository for InMemoryStore {
         Ok(())
     }
 
+    fn open_with_exchange(
+        &self,
+        session: &Session,
+        opening: &AssistantMessage,
+        exchange: &ToolExchange,
+    ) -> Result<(), StoreError> {
+        self.open(session)?;
+        self.append(&session.id, &[Message::Assistant(opening.clone())])?;
+        self.with(|s| {
+            s.exchanges.push((
+                session.id.clone(),
+                opening.id,
+                ConnectorExchange {
+                    id: MessageId::mint(),
+                    authored_at: opening.authored_at,
+                    exchange: exchange.clone(),
+                },
+            ))
+        });
+        Ok(())
+    }
+
     fn exchanges(&self, id: &SessionId) -> Result<HashMap<MessageId, Vec<ConnectorExchange>>, StoreError> {
         Ok(self.with(|s| {
             let mut by_reply: HashMap<MessageId, Vec<ConnectorExchange>> = HashMap::new();
@@ -479,6 +501,30 @@ impl SessionRepository for InMemoryStore {
             }
         });
         Ok(())
+    }
+
+    fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let unused: HashSet<SessionId> = s
+                .sessions
+                .iter()
+                .filter(|session| {
+                    session.opened_at < opened_before && session.user_messages().next().is_none()
+                })
+                .map(|session| session.id.clone())
+                .collect();
+            let mut blanked = 0;
+            for (session, _, stored) in &mut s.exchanges {
+                let e = &mut stored.exchange;
+                if unused.contains(session) && !e.result.is_empty() {
+                    e.result = String::new();
+                    e.call.arguments = "{}".into();
+                    e.connector_content = false;
+                    blanked += 1;
+                }
+            }
+            blanked
+        }))
     }
 
     fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError> {
@@ -1059,6 +1105,14 @@ impl MailAssistStore for InMemoryStore {
         Ok(self.with(|s| {
             let before = s.mail_assist.len();
             s.mail_assist.retain(|e| e.mail_id != mail_id);
+            before - s.mail_assist.len()
+        }))
+    }
+
+    fn delete(&self, mail_id: &str, kind: MailAssistKind) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let before = s.mail_assist.len();
+            s.mail_assist.retain(|e| e.mail_id != mail_id || e.kind != kind);
             before - s.mail_assist.len()
         }))
     }
@@ -1670,7 +1724,7 @@ pub struct ScriptedModel {
     round_hold: Mutex<Option<PageHold>>,
     /// Every prompt of a Round the model was given, in order.
     pub round_prompts: Mutex<Vec<RoundPrompt>>,
-    /// Every prompt the model was given about a mail, summary or verdict, in order.
+    /// Every prompt the model was given about a mail, summary, verdict or reply, in order.
     pub mail_prompts: Mutex<Vec<MailPrompt>>,
     summaries_in_flight: std::sync::atomic::AtomicUsize,
     /// The most summaries the model was writing at once.
@@ -1881,6 +1935,12 @@ impl ModelGateway for ScriptedModel {
         self.verdicts.lock().unwrap().pop_front().unwrap_or_else(|| {
             Ok(VerdictReply { spam_or_phishing: false, assistant_instructions: false, reason: "ok".into() })
         })
+    }
+
+    /// Always "Reply draft.".
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.mail_prompts.lock().unwrap().push(prompt.clone());
+        Ok("Reply draft.".into())
     }
 
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {

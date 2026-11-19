@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
+import type { HarnessValues, MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
+import { MailAssistPane, type MailAssistActions } from "./MailAssist";
 import { fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection } from "./mail";
 
 export interface MailViewProps {
   onLabels: () => Promise<MailLabelListing>;
   onList: (query: string, after?: string) => Promise<MailListing>;
   onGet: (id: string) => Promise<MailMessage | undefined>;
+  assist: MailAssistActions;
 }
 
 const INBOX = "in:inbox";
@@ -16,9 +18,9 @@ function typing(target: EventTarget | null): boolean {
 
 /**
  * The Mail tab (ADR 0034): the user's own mailbox, read for the user. Folders, the list of a search and one mail in
- * a reading pane. Read-only; nothing here reaches the model.
+ * a reading pane. The mailbox is read-only; the reading pane asks the local model about the open mail (ADR 0038).
  */
-export function MailView({ onLabels, onList, onGet }: MailViewProps) {
+export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
   const [labels, setLabels] = useState<MailLabel[]>([]);
   const [configured, setConfigured] = useState<boolean | undefined>(undefined);
   const [query, setQuery] = useState(INBOX);
@@ -39,6 +41,7 @@ export function MailView({ onLabels, onList, onGet }: MailViewProps) {
   const reads = useRef(0);
   const now = useMemo(() => new Date(), [messages]);
   const folderList = useMemo(() => folders(labels), [labels]);
+  const settings = useMemo(() => assist.onSettings().catch((): HarnessValues => ({})), [assist]);
 
   useEffect(() => {
     let live = true;
@@ -287,14 +290,26 @@ export function MailView({ onLabels, onList, onGet }: MailViewProps) {
           aria-label="Message"
           className={`min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @3xl:flex ${reading ? "flex" : "hidden"}`}
         >
-          <ReadingPane message={open} failed={openFailed} onBack={() => setReading(false)} />
+          <ReadingPane message={open} failed={openFailed} onBack={() => setReading(false)} assist={assist} settings={settings} />
         </article>
       </div>
     </section>
   );
 }
 
-function ReadingPane({ message, failed, onBack }: { message?: MailMessage; failed: boolean; onBack: () => void }) {
+function ReadingPane({
+  message,
+  failed,
+  onBack,
+  assist,
+  settings,
+}: {
+  message?: MailMessage;
+  failed: boolean;
+  onBack: () => void;
+  assist: MailAssistActions;
+  settings: Promise<HarnessValues>;
+}) {
   if (failed) {
     return (
       <p role="alert" className="m-0 p-4 text-sm text-danger">
@@ -327,14 +342,16 @@ function ReadingPane({ message, failed, onBack }: { message?: MailMessage; faile
           To <span className="text-ink">{message.to || "(unknown)"}</span>
         </p>
       </header>
-      <div className="mail-body flex flex-col gap-3 text-sm leading-relaxed break-words text-ink">
-        {paragraphs(message.body).map((paragraph, index) => (
-          <p key={index} className="m-0 whitespace-pre-wrap">
-            {paragraph}
-          </p>
-        ))}
-      </div>
-      {message.truncated && <p className="m-0 text-xs text-warn">The mail is longer than this; the rest is cut off.</p>}
+      <MailAssistPane key={message.id} mailId={message.id} actions={assist} settings={settings}>
+        <div className="mail-body flex flex-col gap-3 text-sm leading-relaxed break-words text-ink">
+          {paragraphs(message.body).map((paragraph, index) => (
+            <p key={index} className="m-0 whitespace-pre-wrap">
+              {paragraph}
+            </p>
+          ))}
+        </div>
+        {message.truncated && <p className="m-0 text-xs text-warn">The mail is longer than this; the rest is cut off.</p>}
+      </MailAssistPane>
     </div>
   );
 }

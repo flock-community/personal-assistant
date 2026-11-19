@@ -103,6 +103,11 @@ export interface SessionView {
   /** The name the first Extraction gave the Session. */
   title?: string;
   messages: Message[];
+  /**
+   * Set for a Session opened with Discuss in chat (ADR 0044): the mail hangs on its opening Message. `mailId` is
+   * absent once the mail was removed from the Session.
+   */
+  mail?: { mailId?: string };
 }
 
 /** A Session as the Sessions panel lists it. */
@@ -351,6 +356,31 @@ export interface MailMessage {
   truncated: boolean;
 }
 
+/**
+ * What the local model found about a mail (ADR 0038). The flags and the reason are hints about text an attacker may
+ * write: false and false is never shown as safe. `auth` is pass, fail or missing; `authDomain` the domain DMARC checked.
+ */
+export interface MailVerdict {
+  spamOrPhishing: boolean;
+  assistantInstructions: boolean;
+  auth: string;
+  authDomain?: string;
+  reason: string;
+}
+
+/** The user's saved draft reply, deleted after `keptUntil`. */
+export interface MailDraft {
+  body: string;
+  keptUntil: string;
+}
+
+/** What is stored for a mail; each part is absent when there is none. */
+export interface MailAssist {
+  summary?: string;
+  verdict?: MailVerdict;
+  draft?: MailDraft;
+}
+
 /** A Harness Setting's value, by its key in config.toml such as "context.recall.max_distance" (ADR 0036). */
 export type HarnessValue = boolean | number | string;
 export type HarnessValues = Record<string, HarnessValue>;
@@ -534,6 +564,23 @@ export interface Transport {
   listMailLabels(): Promise<MailLabelListing>;
   /** Resolves to undefined for a mail that is not there. */
   getMail(id: string): Promise<MailMessage | undefined>;
+  /** The stored summary, verdict and draft (ADR 0038). No model call. */
+  getMailAssist(id: string): Promise<MailAssist>;
+  /**
+   * The stored summary, or one the model writes now. Rejects with BackendRejected "model-unavailable",
+   * "mail-unavailable" or "mail-too-long"; the same for checkMail and reviseMailDraft.
+   */
+  summarizeMail(id: string): Promise<string>;
+  checkMail(id: string): Promise<MailVerdict>;
+  /** A reply the model writes now: a new one, or `current` rewritten as `instruction` asks. Nothing is stored. */
+  reviseMailDraft(id: string, current?: string, instruction?: string): Promise<string>;
+  /** Saves the draft over the stored one. Rejects with BackendRejected "drafts-full" when the drafts are at their cap. */
+  saveMailDraft(id: string, body: string): Promise<MailDraft>;
+  deleteMailDraft(id: string): Promise<void>;
+  /** A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0044). */
+  discussMail(id: string): Promise<SessionView>;
+  /** Removes the attached mail from the Session; replies that quoted it stay. */
+  removeSessionMail(id: SessionId): Promise<SessionView>;
   getHarness(): Promise<HarnessView>;
   /** All or none. Rejects with BackendRejected "invalid-setting", whose message starts with the key and ": ". */
   saveHarness(values: HarnessValues): Promise<HarnessView>;
