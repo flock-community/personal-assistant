@@ -22,7 +22,7 @@ use pa_domain::model::{
 };
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
-use pa_domain::tasks::{Project, Subtask, Task};
+use pa_domain::tasks::{ExtensionSettings, Project, RemoteProject, RemoteTask, Subtask, Task, TaskChanges};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
 use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
@@ -823,6 +823,114 @@ impl Calendar for NoCalendar {
     ) -> Option<Vec<CalendarEvent>> {
         None
     }
+}
+
+/// A failure of an Extension as a log line may show it: fixed text and a status, never a token or task text.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ExtensionError(pub String);
+
+/// The contract for Tasks (ADR 0046, ADR 0050), read part. A fixed Lookup: nothing from a Session is sent.
+#[async_trait]
+pub trait TaskExtension: Send + Sync {
+    /// The Connector's name, as stored in a link: "todoist".
+    fn connector(&self) -> &str;
+
+    /// The changes since `since`, or every open task for None. The answer says which of the two it is: a point the
+    /// Connector no longer accepts is answered with everything.
+    async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError>;
+
+    /// One task by its id. None when the Connector says it is deleted.
+    async fn task(&self, id: &str) -> Result<Option<RemoteTask>, ExtensionError>;
+}
+
+/// A local Project and the project at the Connector it is the copy of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkedProject {
+    pub id: ProjectId,
+    pub external_id: String,
+    pub archived: bool,
+}
+
+/// A Linked Task or a linked Subtask as the Sync sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkedItem {
+    pub external_id: String,
+    pub done: bool,
+    /// The id at the Connector of the project the item is in; for a Subtask, the project of its Task.
+    pub project: Option<String>,
+}
+
+/// What a Sync reads and writes (ADR 0047). The service calls the writes inside `Transactions::run`. These writes are
+/// not the user's: they pass no refusal for a Linked Task.
+pub trait SyncStore: Send + Sync {
+    fn extension_settings(&self, connector: &str) -> Result<ExtensionSettings, StoreError>;
+
+    fn save_extension_settings(
+        &self,
+        connector: &str,
+        settings: &ExtensionSettings,
+    ) -> Result<(), StoreError>;
+
+    /// The point in the Connector's change history the last Sync read up to.
+    fn sync_point(&self, connector: &str) -> Result<Option<String>, StoreError>;
+
+    fn save_sync_point(&self, connector: &str, point: &str) -> Result<(), StoreError>;
+
+    fn clear_sync_point(&self, connector: &str) -> Result<(), StoreError>;
+
+    /// The local Project linked to `project`: stored last in the order when new; else its title and archived mark
+    /// rewritten and its position kept.
+    fn put_linked_project(&self, connector: &str, project: &RemoteProject) -> Result<ProjectId, StoreError>;
+
+    /// Remembers a project the Connector holds, by name, so it can be listed before it is kept.
+    fn put_connector_project(&self, connector: &str, project: &RemoteProject) -> Result<(), StoreError>;
+
+    /// Every project the Connector holds, as last remembered.
+    fn connector_projects(&self, connector: &str) -> Result<Vec<RemoteProject>, StoreError>;
+
+    /// Every local Project linked at the Connector.
+    fn linked_projects(&self, connector: &str) -> Result<Vec<LinkedProject>, StoreError>;
+
+    /// The Linked Tasks and linked Subtasks of the Connector.
+    fn linked(&self, connector: &str) -> Result<Vec<LinkedItem>, StoreError>;
+
+    /// Marks the Linked Task or linked Subtask done. False when no local item has this link.
+    fn complete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError>;
+
+    /// Deletes the Linked Task (with its Subtasks) or the linked Subtask. False when no local item has this link.
+    fn delete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError>;
+
+    /// Deletes the linked Project when no Linked Task is left in it; Tasks that are not linked stay, in no Project.
+    /// False when a Linked Task is left in it, or when there is no such Project.
+    fn delete_linked_project(&self, connector: &str, external_id: &str) -> Result<bool, StoreError>;
+
+    fn drop_connector_project(&self, connector: &str, id: &str) -> Result<(), StoreError>;
+
+    /// The local Task a Subtask of this external id belongs under: the Linked Task with that id, or the Task of the
+    /// linked Subtask with that id. None when no local item has it.
+    fn top_level_of(&self, connector: &str, external_id: &str) -> Result<Option<TaskId>, StoreError>;
+
+    /// The local Subtask linked to `task`, under `parent`: stored last among the Subtasks of `parent` when new; else
+    /// its title, description, done, due, repeats and Task rewritten and its position kept when the Task is the same.
+    /// When a Linked Task has this link (it became a sub-task at the Connector), that Task's Subtasks move to `parent`
+    /// and the Task is deleted, in the same step.
+    fn put_linked_subtask(
+        &self,
+        connector: &str,
+        parent: TaskId,
+        task: &RemoteTask,
+    ) -> Result<SubtaskId, StoreError>;
+
+    /// The local Task linked to `task`: stored last in the Rank when new; else title, description, done, due, repeats
+    /// and Project rewritten and its position kept. When a linked Subtask has this link (it became a top-level task at
+    /// the Connector), that Subtask is deleted and the Task is stored last in the Rank.
+    fn put_linked_task(
+        &self,
+        connector: &str,
+        project: ProjectId,
+        task: &RemoteTask,
+    ) -> Result<TaskId, StoreError>;
 }
 
 /// A voice note could not be turned into text. The text holds a status or a cause, never audio or a transcript.

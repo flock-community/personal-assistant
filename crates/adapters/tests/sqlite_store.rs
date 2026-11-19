@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, NaiveDate, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, TaskStore,
-    ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
+    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, SyncStore,
+    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
@@ -417,7 +417,7 @@ mod facts {
 mod tasks {
     use pa_application::port::inbound::TaskAssignment;
     use pa_domain::model::{ProjectId, TaskId};
-    use pa_domain::tasks::{Project, Task};
+    use pa_domain::tasks::{ExtensionSettings, Kept, Link, Project, RemoteProject, RemoteTask, Task};
 
     use super::*;
 
@@ -427,6 +427,7 @@ mod tasks {
             title: title.into(),
             description: String::new(),
             archived: false,
+            link: None,
         };
         db.store.add_project(&project).unwrap();
         project
@@ -440,6 +441,8 @@ mod tasks {
             description: "why".into(),
             done: false,
             due: None,
+            link: None,
+            repeats: None,
         };
         assert!(db.store.add_task(&task).unwrap());
         task
@@ -522,6 +525,8 @@ mod tasks {
             description: String::new(),
             done: false,
             due: None,
+            link: None,
+            repeats: None,
         };
 
         assert!(!db.store.add_task(&orphan).unwrap());
@@ -611,6 +616,8 @@ mod tasks {
             description: String::new(),
             done: false,
             due: Some(day),
+            link: None,
+            repeats: None,
         };
         assert!(db.store.add_task(&dated).unwrap());
         assert_eq!(db.store.all_tasks().unwrap()[0], dated);
@@ -659,6 +666,8 @@ mod tasks {
             description: String::new(),
             done: false,
             due: None,
+            link: None,
+            repeats: None,
         };
         assert!(db.store.add_subtask(&subtask).unwrap());
         subtask
@@ -723,6 +732,8 @@ mod tasks {
             description: String::new(),
             done: false,
             due: None,
+            link: None,
+            repeats: None,
         };
         assert!(!db.store.add_subtask(&stray).unwrap());
         let a = subtask(&db, &one, "a");
@@ -766,6 +777,216 @@ mod tasks {
 
         assert_eq!(db.store.all_tasks().unwrap()[0].project, None);
         assert_eq!(db.store.all_subtasks().unwrap().len(), 1);
+    }
+    fn remote(id: &str, title: &str) -> RemoteTask {
+        RemoteTask {
+            id: id.into(),
+            project_id: "p1".into(),
+            parent: None,
+            title: title.into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            repeats: None,
+        }
+    }
+
+    fn linked_project(db: &Db) -> ProjectId {
+        db.store
+            .put_linked_project(
+                "todoist",
+                &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_linked_task_is_stored_last_in_the_rank_and_reads_back_with_its_link() {
+        let db = db();
+        task(&db, None, "one");
+        task(&db, None, "two");
+        let shopping = linked_project(&db);
+
+        db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["one", "two", "Buy milk"]);
+        assert_eq!(all[2].link, Some(Link { connector: "todoist".into(), external_id: "t1".into() }));
+        assert_eq!(all[2].project, Some(shopping));
+        assert_eq!(all[0].link, None);
+        let projects = db.store.projects().unwrap();
+        assert_eq!(projects[0].link, Some(Link { connector: "todoist".into(), external_id: "p1".into() }));
+    }
+
+    #[test]
+    fn putting_a_linked_task_again_rewrites_its_text_and_keeps_its_position() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        task(&db, None, "other");
+        assert!(db.store.move_task(milk, 1).unwrap());
+        assert!(db.store.move_task(milk, 0).unwrap());
+
+        let again =
+            RemoteTask { repeats: Some("every day".into()), done: true, ..remote("t1", "Buy oat milk") };
+        assert_eq!(db.store.put_linked_task("todoist", shopping, &again).unwrap(), milk);
+
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["Buy oat milk", "other"]);
+        assert_eq!((all[0].done, all[0].repeats.as_deref()), (true, Some("every day")));
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+    }
+
+    #[test]
+    fn the_point_of_the_last_read_is_stored_for_each_connector_and_can_be_cleared() {
+        let db = db();
+        assert_eq!(db.store.sync_point("todoist").unwrap(), None);
+
+        db.store.save_sync_point("todoist", "token-1").unwrap();
+        db.store.save_sync_point("other", "x").unwrap();
+        db.store.save_sync_point("todoist", "token-2").unwrap();
+        assert_eq!(db.store.sync_point("todoist").unwrap().as_deref(), Some("token-2"));
+
+        db.store.clear_sync_point("todoist").unwrap();
+        assert_eq!(db.store.sync_point("todoist").unwrap(), None);
+        assert_eq!(db.store.sync_point("other").unwrap().as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn the_settings_of_an_extension_start_as_not_connected_none_kept_five_minutes_and_read_back_as_saved() {
+        let db = db();
+        assert_eq!(
+            db.store.extension_settings("todoist").unwrap(),
+            ExtensionSettings { connected_at: None, kept: Kept::Some(vec![]), interval_minutes: 5 }
+        );
+
+        for kept in [Kept::All, Kept::Some(vec!["p1".into(), "p2".into()])] {
+            let saved = ExtensionSettings {
+                connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+                kept,
+                interval_minutes: 15,
+            };
+            db.store.save_extension_settings("todoist", &saved).unwrap();
+            assert_eq!(db.store.extension_settings("todoist").unwrap(), saved);
+        }
+    }
+
+    #[test]
+    fn a_linked_task_is_listed_completed_and_deleted_by_its_link_and_a_task_without_one_is_not_touched() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        db.store.put_linked_task("todoist", shopping, &remote("t2", "Buy bread")).unwrap();
+        task(&db, Some(&project(&db, "Home")), "local");
+
+        let listed = db.store.linked("todoist").unwrap();
+        assert_eq!(
+            listed.iter().map(|i| (i.external_id.as_str(), i.done, i.project.as_deref())).collect::<Vec<_>>(),
+            [("t1", false, Some("p1")), ("t2", false, Some("p1"))]
+        );
+        assert!(db.store.linked("other").unwrap().is_empty());
+
+        assert!(db.store.complete_linked("todoist", "t1").unwrap());
+        assert!(!db.store.complete_linked("todoist", "nope").unwrap());
+        assert!(db.store.all_tasks().unwrap().iter().find(|t| t.id == milk).unwrap().done);
+
+        assert!(db.store.delete_linked("todoist", "t1").unwrap());
+        assert!(!db.store.delete_linked("todoist", "t1").unwrap());
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["Buy bread", "local"]);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+    }
+
+    #[test]
+    fn a_linked_project_is_deleted_only_when_no_linked_task_is_left_and_its_other_tasks_stay_in_none() {
+        let db = db();
+        let shopping = linked_project(&db);
+        db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        let mine = task(&db, None, "mine");
+        db.store.assign_task(mine.id, Some(shopping)).unwrap();
+        db.store
+            .put_connector_project(
+                "todoist",
+                &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
+            )
+            .unwrap();
+
+        assert!(!db.store.delete_linked_project("todoist", "p1").unwrap());
+        assert_eq!(db.store.projects().unwrap().len(), 1);
+        assert!(db.store.delete_linked("todoist", "t1").unwrap());
+        assert!(db.store.delete_linked_project("todoist", "p1").unwrap());
+
+        assert!(db.store.projects().unwrap().is_empty());
+        assert_eq!(db.store.all_tasks().unwrap()[0].project, None);
+        assert_eq!(db.store.connector_projects("todoist").unwrap().len(), 1);
+        db.store.drop_connector_project("todoist", "p1").unwrap();
+        assert!(db.store.connector_projects("todoist").unwrap().is_empty());
+    }
+
+    fn sub(id: &str, title: &str, parent: &str) -> RemoteTask {
+        RemoteTask { parent: Some(parent.into()), ..remote(id, title) }
+    }
+
+    fn subtask_titles(db: &Db, task: TaskId) -> Vec<String> {
+        let all = db.store.all_subtasks().unwrap();
+        titles(&all.into_iter().filter(|s| s.task == task).collect::<Vec<_>>(), |s| &s.title)
+    }
+
+    #[test]
+    fn a_linked_subtask_is_stored_last_among_the_subtasks_of_its_task_and_reads_back_with_its_link() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        subtask(&db, &task(&db, None, "other"), "elsewhere");
+        let own = subtask(&db, &db.store.all_tasks().unwrap()[0], "mine");
+
+        let id = db.store.put_linked_subtask("todoist", milk, &sub("s1", "Semi-skimmed", "t1")).unwrap();
+        db.store.put_linked_subtask("todoist", milk, &sub("s2", "Organic", "t1")).unwrap();
+
+        assert_eq!(subtask_titles(&db, milk), ["mine", "Semi-skimmed", "Organic"]);
+        let stored = db.store.all_subtasks().unwrap().into_iter().find(|s| s.id == id).unwrap();
+        assert_eq!(stored.link, Some(Link { connector: "todoist".into(), external_id: "s1".into() }));
+        assert_eq!(own.link, None);
+        assert_eq!(db.store.top_level_of("todoist", "t1").unwrap(), Some(milk));
+        assert_eq!(db.store.top_level_of("todoist", "s2").unwrap(), Some(milk));
+        assert_eq!(db.store.top_level_of("todoist", "nope").unwrap(), None);
+        let again = RemoteTask { done: true, ..sub("s1", "Skimmed", "t1") };
+        assert_eq!(db.store.put_linked_subtask("todoist", milk, &again).unwrap(), id);
+        assert_eq!(subtask_titles(&db, milk), ["mine", "Skimmed", "Organic"]);
+    }
+
+    #[test]
+    fn a_linked_task_that_became_a_sub_task_becomes_a_subtask_and_its_own_subtasks_move_with_it() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        let bread = db.store.put_linked_task("todoist", shopping, &remote("t2", "Buy bread")).unwrap();
+        task(&db, None, "after");
+        db.store.put_linked_subtask("todoist", bread, &sub("s1", "Rye", "t2")).unwrap();
+
+        db.store.put_linked_subtask("todoist", milk, &sub("t2", "Buy bread", "t1")).unwrap();
+
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["Buy milk", "after"]);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+        assert_eq!(subtask_titles(&db, milk), ["Rye", "Buy bread"]);
+        assert_eq!(db.store.all_subtasks().unwrap().len(), 2);
+        assert_eq!(db.store.top_level_of("todoist", "s1").unwrap(), Some(milk));
+        let _ = bread;
+    }
+
+    #[test]
+    fn a_linked_subtask_that_became_a_top_level_task_becomes_a_task_last_in_the_rank() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        db.store.put_linked_subtask("todoist", milk, &sub("s1", "Rye", "t1")).unwrap();
+        task(&db, None, "after");
+
+        let promoted = db.store.put_linked_task("todoist", shopping, &remote("s1", "Rye")).unwrap();
+
+        assert!(db.store.all_subtasks().unwrap().is_empty());
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["Buy milk", "after", "Rye"]);
+        assert_eq!(all[2].id, promoted);
     }
 }
 
@@ -1508,7 +1729,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 22);
+        assert_eq!(versions, 23);
     }
 
     #[test]
@@ -1556,6 +1777,8 @@ mod migrations {
             description: String::new(),
             done: false,
             due: None,
+            link: None,
+            repeats: None,
         };
         assert!(store.add_subtask(&subtask).unwrap());
         assert_eq!(store.all_subtasks().unwrap(), [subtask]);

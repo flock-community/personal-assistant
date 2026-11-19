@@ -1,0 +1,14 @@
+{
+  "full_sync": false,
+  "sync_token": "token-2",
+  "projects": [],
+  "items": [
+    { "id": "6X7rM8997g3RQmvh", "project_id": "6Jf8VQXxpwv56VQ7", "parent_id": null, "content": "Buy oat milk",
+      "description": "", "checked": true, "is_deleted": false, "due": null,
+      "completed_at": "2026-11-19T08:00:00.000000Z" },
+    { "id": "6X7rfFVPjhvv84XG", "content": "", "is_deleted": true },
+    { "id": "6X8aaaaaaaaaaaaa", "project_id": "6Jf8VQXxpwv56VQ7", "parent_id": null, "content": "Call the plumber",
+      "description": "", "checked": false, "is_deleted": false,
+      "due": { "date": "2026-11-21T13:00:00.000000Z", "timezone": "Europe/Amsterdam", "string": "21 Nov 14:00", "lang": "en", "is_recurring": false } }
+  ]
+}

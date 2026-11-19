@@ -6,8 +6,8 @@ use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, DisclosureStore, ErasedData, FactStore,
     HarnessStore, MailAssistStore, PageSources, PersonalDataStore, RelationStore, RoundStore,
-    SessionRepository, SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore, VaultSettingStore,
-    WrittenPage,
+    SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore,
+    VaultSettingStore, WrittenPage,
 };
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
@@ -21,7 +21,7 @@ use pa_domain::model::{
     RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, RoundOutcome};
-use pa_domain::tasks::{Project, Subtask, Task};
+use pa_domain::tasks::{ExtensionSettings, Kept, Project, RemoteProject, RemoteTask, Subtask, Task};
 use pa_domain::vault::VaultChoice;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -34,6 +34,7 @@ const KEPT: &[&str] = &[
     "assistant_name",
     "modes",
     "mode_defaults",
+    "extension_settings",
     "schema_history",
 ];
 
@@ -240,6 +241,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         title: format!("Move {TOKEN}"),
         description: TOKEN.into(),
         archived: false,
+        link: None,
     };
     store.add_project(&project).unwrap();
     store
@@ -248,6 +250,7 @@ fn fill(store: &SqliteStore) -> SessionId {
             title: format!("Old {TOKEN}"),
             description: TOKEN.into(),
             archived: true,
+            link: None,
         })
         .unwrap();
     let task = Task {
@@ -257,6 +260,8 @@ fn fill(store: &SqliteStore) -> SessionId {
         description: TOKEN.into(),
         done: false,
         due: Some(chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
+        link: None,
+        repeats: None,
     };
     store.add_task(&task).unwrap();
     store
@@ -267,7 +272,46 @@ fn fill(store: &SqliteStore) -> SessionId {
             description: TOKEN.into(),
             done: false,
             due: None,
+            link: None,
+            repeats: None,
         })
+        .unwrap();
+    // Linked rows: the link and the rule text are Personal Data too.
+    store.save_sync_point("todoist", TOKEN).unwrap();
+    store
+        .put_connector_project(
+            "todoist",
+            &RemoteProject { id: TOKEN.into(), name: format!("Shop {TOKEN}"), archived: false },
+        )
+        .unwrap();
+    let linked = store
+        .put_linked_project(
+            "todoist",
+            &RemoteProject { id: TOKEN.into(), name: format!("Shop {TOKEN}"), archived: false },
+        )
+        .unwrap();
+    let remote = RemoteTask {
+        id: TOKEN.into(),
+        project_id: TOKEN.into(),
+        parent: None,
+        title: format!("Milk {TOKEN}"),
+        description: TOKEN.into(),
+        done: false,
+        due: None,
+        repeats: Some(format!("every {TOKEN}")),
+    };
+    let linked_task = store.put_linked_task("todoist", linked, &remote).unwrap();
+    let sub = RemoteTask { id: format!("sub-{TOKEN}"), parent: Some(TOKEN.into()), ..remote };
+    store.put_linked_subtask("todoist", linked_task, &sub).unwrap();
+    store
+        .save_extension_settings(
+            "todoist",
+            &ExtensionSettings {
+                connected_at: Some(at("2026-11-19T08:00:00Z")),
+                kept: Kept::Some(vec!["p1".into()]),
+                interval_minutes: 15,
+            },
+        )
         .unwrap();
     session
 }
@@ -316,6 +360,14 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
     assert_eq!(store.assistant_name().unwrap().as_deref(), Some("Juno"));
     assert_eq!(store.saved_vault().unwrap().unwrap().path, "~/Notes");
     assert_eq!(store.overrides().unwrap(), [("recall.limit".to_string(), "12".to_string())]);
+    assert_eq!(
+        store.extension_settings("todoist").unwrap(),
+        ExtensionSettings {
+            connected_at: Some(at("2026-11-19T08:00:00Z")),
+            kept: Kept::Some(vec!["p1".into()]),
+            interval_minutes: 15
+        }
+    );
     assert!(ThreadStore::all(&store).unwrap().is_empty());
     assert!(BlockedCallLog::all(&store).unwrap().is_empty());
 

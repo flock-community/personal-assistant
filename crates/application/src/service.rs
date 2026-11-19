@@ -17,6 +17,7 @@ mod relations;
 mod reply;
 mod round;
 mod sessions;
+mod sync;
 mod tasks;
 mod vault;
 mod voice_notes;
@@ -39,6 +40,7 @@ pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use round::RoundService;
 pub use sessions::SessionService;
+pub use sync::{MAX_DELETES_PER_SYNC, SyncService, SyncStatus};
 pub use tasks::TaskService;
 pub use vault::{VaultService, VaultTasks, VaultTools};
 pub use voice_notes::VoiceNoteService;
@@ -52,8 +54,8 @@ use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
     DisclosureStore, FactStore, HarnessStore, MailAssistStore, ModeStore, ModelGateway, NotebookFolder,
     PageSources, PersonalDataStore, RelationStore, ReplyStreams, RoundStore, SessionRepository,
-    SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder,
-    VaultSettingStore,
+    SessionStateStore, SyncStore, TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
+    Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -94,6 +96,10 @@ pub struct Ports {
     /// The user's Vault on this machine (ADR 0037).
     pub vault: Arc<dyn VaultFolder>,
     pub vault_settings: Arc<dyn VaultSettingStore>,
+    /// The Extension for Tasks. None without a token for its Connector: nothing is read.
+    pub task_extension: Option<Arc<dyn TaskExtension>>,
+    /// What the Sync reads and writes (ADR 0047).
+    pub sync: Arc<dyn SyncStore>,
 }
 
 /// A failure as a log line may show it. The ports' errors carry an operation, a status or a cause by contract, never
@@ -127,6 +133,7 @@ pub struct Services {
     pub rounds: Arc<RoundService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
+    pub sync: Arc<SyncService>,
 }
 
 impl Services {
@@ -234,6 +241,7 @@ impl Services {
             assistant.clone(),
             modes.clone(),
         ));
+        let sync = Arc::new(SyncService::new(&ports));
         Ok(Self {
             voice_notes: Arc::new(VoiceNoteService::new(
                 ports.transcriber.clone(),
@@ -248,10 +256,12 @@ impl Services {
                 notebook.clone(),
                 replies.clone(),
                 rounds.clone(),
+                sync.clone(),
                 vault.clone(),
                 settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
+            sync,
             tasks,
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),

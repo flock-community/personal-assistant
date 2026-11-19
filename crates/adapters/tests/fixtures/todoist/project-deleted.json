@@ -1,0 +1,9 @@
+{
+  "full_sync": false,
+  "sync_token": "token-3",
+  "projects": [ { "id": "6Jf8VQXxpwv56VQ7", "name": "", "is_deleted": true } ],
+  "items": [
+    { "id": "6X7rM8997g3RQmvh", "content": "", "is_deleted": true },
+    { "id": "6X8aaaaaaaaaaaaa", "content": "", "is_deleted": true }
+  ]
+}

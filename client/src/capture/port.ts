@@ -285,6 +285,8 @@ export interface Project {
   description: string;
   /** An archived Project and its Tasks are kept but hidden and unchangeable until it is brought back. */
   archived: boolean;
+  /** The Connector this Project is the local copy of, such as "todoist"; absent (or null on the wire) for none. */
+  linked?: string | null;
 }
 
 /** A Task, in at most one Project, ranked among every Task. */
@@ -298,6 +300,10 @@ export interface Task {
   done: boolean;
   /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
   due?: string | null;
+  /** The Connector this Linked Task comes from; absent (or null on the wire) for a Task that stays on this machine. */
+  linked?: string | null;
+  /** The Connector's rule as text, for a Linked Task that repeats. */
+  repeats?: string | null;
 }
 
 /** One piece of a Task: the fields of a Task but no Project and no place in the global rank. Ordered among the Subtasks
@@ -310,6 +316,8 @@ export interface Subtask {
   done: boolean;
   /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
   due?: string | null;
+  linked?: string | null;
+  repeats?: string | null;
 }
 
 /** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`

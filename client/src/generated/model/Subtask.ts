@@ -8,5 +8,7 @@ export type Subtask = {
   "title": string,
   "description": string,
   "done": boolean,
-  "due": string | undefined
+  "due": string | undefined,
+  "linked": string | undefined,
+  "repeats": string | undefined
 }

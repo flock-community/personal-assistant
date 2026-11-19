@@ -277,3 +277,19 @@ fn the_vault_is_off_by_default_and_the_environment_names_its_folder() {
         Some(VaultChoice { path: "/notes".into(), writable_folder: "Claude".into() })
     );
 }
+
+#[test]
+fn the_todoist_token_comes_from_the_environment_only_and_its_absence_does_not_stop_the_start() {
+    assert!(Config::parse("[connectors.todoist]\ntoken = \"x\"\n").is_err());
+    let config = Config::default();
+    assert_eq!(config.connectors.todoist.url, "https://api.todoist.com");
+    assert_eq!(config.todoist_setup(&none()), None);
+    assert_eq!(config.todoist_setup(&Vars(HashMap::from([("TODOIST_API_TOKEN", "  ")]))), None);
+
+    let set = Vars(HashMap::from([("TODOIST_API_TOKEN", "abc")]));
+    assert_eq!(config.todoist_setup(&set), Some(("https://api.todoist.com".to_string(), "abc".to_string())));
+    let secrets = config.secrets(&set);
+    let status = secrets.iter().find(|s| s.source == "TODOIST_API_TOKEN").unwrap();
+    assert!(status.set);
+    assert!(!config.secrets(&none()).iter().find(|s| s.source == "TODOIST_API_TOKEN").unwrap().set);
+}
