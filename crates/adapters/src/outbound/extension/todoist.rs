@@ -54,6 +54,10 @@ impl TodoistExtension {
         if status == 404 {
             return Ok(None);
         }
+        // 429 is the request limit; a 503 that says when to come back is the same ask.
+        if status == 429 || (status == 503 && response.headers().contains_key("retry-after")) {
+            return Err(ExtensionError::slow_down());
+        }
         if status != 200 {
             return Err(ExtensionError(format!("status {status}")));
         }

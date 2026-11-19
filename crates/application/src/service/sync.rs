@@ -57,6 +57,9 @@ pub struct SyncService {
     wake: tokio::sync::Notify,
     /// A Sync is requested and has not started.
     requested: AtomicBool,
+    /// A Sync ended because the Connector asked to slow down. Requests to sync at once are ignored until the next
+    /// interval tick (`run_if_due`) clears it.
+    slowed: AtomicBool,
     /// A Sync is under way.
     in_progress: AtomicBool,
 }
@@ -65,6 +68,8 @@ pub struct SyncService {
 struct Failure {
     problem: String,
     cause: String,
+    /// The Connector asked to slow down.
+    slow: bool,
 }
 
 fn capitalized(word: &str) -> String {
@@ -75,6 +80,9 @@ fn capitalized(word: &str) -> String {
 
 impl Failure {
     fn read(connector: &str, cause: &ExtensionError) -> Self {
+        if cause.is_slow_down() {
+            return Self::slow_down(connector);
+        }
         let name = capitalized(connector);
         // The Extension answers 401 or 403 when the Connector refuses the token.
         let problem = if matches!(cause.0.as_str(), "status 401" | "status 403") {
@@ -82,11 +90,22 @@ impl Failure {
         } else {
             format!("{name} did not answer.")
         };
-        Self { problem, cause: kind(cause) }
+        Self { problem, cause: kind(cause), slow: false }
+    }
+
+    fn slow_down(connector: &str) -> Self {
+        Self {
+            problem: format!(
+                "{} asked to slow down. The changes wait and are sent at a later Sync.",
+                capitalized(connector)
+            ),
+            cause: "asked to slow down".into(),
+            slow: true,
+        }
     }
 
     fn store(cause: &StoreError) -> Self {
-        Self { problem: "The changes could not be stored.".into(), cause: kind(cause) }
+        Self { problem: "The changes could not be stored.".into(), cause: kind(cause), slow: false }
     }
 }
 
@@ -102,6 +121,7 @@ impl SyncService {
             last_run: std::sync::Mutex::new(None),
             status: std::sync::Mutex::new(SyncStatus::default()),
             asked_last: std::sync::Mutex::new(HashSet::new()),
+            slowed: AtomicBool::new(false),
             wake: tokio::sync::Notify::new(),
             requested: AtomicBool::new(false),
             in_progress: AtomicBool::new(false),
@@ -129,6 +149,11 @@ impl SyncService {
     pub async fn run(&self) {
         let Some(extension) = &self.extension else { return };
         let _running = self.hold().await;
+        // A request made after the Connector asked to slow down (or woken before it) waits for the interval tick.
+        if self.slowed.load(Ordering::SeqCst) {
+            self.requested.store(false, Ordering::SeqCst);
+            return;
+        }
         // In progress is set before the request is taken, so `running` never drops between the two.
         self.in_progress.store(true, Ordering::SeqCst);
         self.requested.store(false, Ordering::SeqCst);
@@ -145,6 +170,7 @@ impl SyncService {
             }
             Err(failure) => {
                 tracing::warn!(error = failure.cause, "a Sync failed");
+                self.slowed.store(failure.slow, Ordering::SeqCst);
                 self.status.lock().expect("status lock").problem = Some(failure.problem);
             }
         }
@@ -158,15 +184,16 @@ impl SyncService {
             self.clock.now() - last >= chrono::Duration::minutes(i64::from(settings.interval_minutes))
         });
         if due {
+            self.slowed.store(false, Ordering::SeqCst);
             self.run().await;
         }
     }
 
-    /// A notice from the Extension that something changed at the Connector requests a Sync (ADR 0047). Todoist sends
-    /// none to a loopback backend, so only the interval and the user's requests make one. Returns at once: the loop
-    /// that waits on `woken` runs the Sync.
+    /// Requests a Sync (ADR 0047): the user saved the settings or asked to run now. No Extension sends a notice, so only
+    /// the interval and these requests make a Sync. Ignored after the Connector asked to slow down, until the next
+    /// interval tick. Returns at once: the loop that waits on `woken` runs the Sync.
     pub fn notice(&self) {
-        if self.extension.is_some() {
+        if self.extension.is_some() && !self.slowed.load(Ordering::SeqCst) {
             self.request();
         }
     }
@@ -188,14 +215,15 @@ impl SyncService {
         *self.last_run.lock().expect("last run lock") = Some(self.clock.now());
         // Changes stopped before this Sync: the read puts the Connector's state on their items and removes them. Its
         // point is cleared so the read holds every item.
-        let stopped: HashSet<String> = self
+        let stopped_rows: Vec<PendingChange> = self
             .store
             .pending_changes()
             .map_err(|e| stored(&e))?
             .into_iter()
             .filter(|c| c.connector == connector && c.stopped() && c.change != Change::Create)
-            .map(|c| c.key)
             .collect();
+        let stopped: HashSet<String> = stopped_rows.iter().map(|c| c.key.clone()).collect();
+        let stopped_items: HashSet<&str> = stopped_rows.iter().map(|c| c.external_id.as_str()).collect();
         if !stopped.is_empty() {
             self.store.clear_sync_point(connector).map_err(|e| stored(&e))?;
         }
@@ -231,7 +259,12 @@ impl SyncService {
             ask.extend(
                 linked
                     .iter()
-                    .filter(|item| !item.done && !delivered.contains(item.external_id.as_str()))
+                    // A read of everything lists no completed task, so an item with a stopped change is asked for
+                    // whatever its done mark: the read that names it removes the change.
+                    .filter(|item| {
+                        (!item.done || stopped_items.contains(item.external_id.as_str()))
+                            && !delivered.contains(item.external_id.as_str())
+                    })
                     .filter(|item| {
                         item.project.as_deref().is_some_and(|project| {
                             settings.kept.holds(project) && !archived.contains(project)
@@ -259,6 +292,7 @@ impl SyncService {
             match extension.task(&id).await {
                 Ok(Some(task)) => changes.tasks.push(task),
                 Ok(None) => changes.removed.push((id, Removal::Deleted)),
+                Err(error) if error.is_slow_down() => return Err(Failure::read(connector, &error)),
                 Err(error) => {
                     ask_failed = true;
                     tracing::debug!(error = kind(&error), "one task could not be asked for");
@@ -403,9 +437,19 @@ impl SyncService {
                 };
                 self.sent(connector, change, tasks, wrote).map_err(|e| stored(&e))?;
             }
+            Err(error) if error.is_slow_down() => return Err(self.slowed_down(connector, change)),
             Err(error) => tracing::warn!(error = kind(&error), "a change is sent again at the next Sync"),
         }
         Ok(())
+    }
+
+    /// The Connector refused the send and asked to slow down: the attempt `begin_*` counted is not counted (`change` is
+    /// the row as it was before), and the Sync ends with the problem for the settings page.
+    fn slowed_down(&self, connector: &str, change: &PendingChange) -> Failure {
+        match in_transaction(self.transactions.as_ref(), || self.store.restore_attempt(change)) {
+            Ok(()) => Failure::slow_down(connector),
+            Err(error) => Failure::store(&error),
+        }
     }
 
     /// Sends one stored create. True when a send was started. The Task or Subtask is linked in the transaction that
@@ -424,6 +468,7 @@ impl SyncService {
         match extension.create(&new, &change.key).await {
             Ok(Some(task)) => self.created(connector, change, &task).map_err(|e| stored(&e))?,
             Ok(None) => self.not_created(connector, change).map_err(|e| stored(&e))?,
+            Err(error) if error.is_slow_down() => return Err(self.slowed_down(connector, change)),
             Err(error) => tracing::warn!(error = kind(&error), "a create is sent again at the next Sync"),
         }
         Ok(true)
@@ -472,6 +517,7 @@ impl SyncService {
         }
         let seen = match extension.task(id).await {
             Ok(seen) => seen,
+            Err(error) if error.is_slow_down() => return Err(Failure::read(connector, &error)),
             Err(error) => {
                 tracing::warn!(error = kind(&error), "a delete waits for the next Sync");
                 return Ok(false);
@@ -507,6 +553,7 @@ impl SyncService {
         };
         match extension.delete(id, &change.key).await {
             Ok(()) => self.deleted(connector, change).map_err(|e| stored(&e))?,
+            Err(error) if error.is_slow_down() => return Err(self.slowed_down(connector, change)),
             Err(error) => tracing::warn!(error = kind(&error), "a delete is sent again at the next Sync"),
         }
         Ok(true)
@@ -768,54 +815,50 @@ impl SyncService {
             }
             let mut arguments = serde_json::json!({ "id": change.external_id, "key": change.key });
             let mut sent = Replaced::default();
-            let outgoing = match change.change {
-                Change::Done(done) => Outgoing::Done(done),
-                Change::Create => return Ok(None),
-                Change::Edit | Change::Delete => {
-                    let archived = self
-                        .store
-                        .linked_projects(connector)?
-                        .iter()
-                        .any(|p| p.archived && item.project.as_deref() == Some(p.external_id.as_str()));
-                    if archived {
-                        return Ok(None);
-                    }
-                    if change.change == Change::Delete {
-                        // Not part of what is sent: what the delete takes, so the record says what was deleted.
-                        let items = self.store.linked(connector)?;
-                        let subtasks = if item.task.is_none() {
-                            items.iter().filter(|i| i.task.as_deref() == Some(item.local_id.as_str())).count()
-                        } else {
-                            below_of(&items, &item.external_id).len()
-                        };
-                        arguments["described"] =
-                            serde_json::json!({ "title": item.title, "subtasks": subtasks });
-                        Outgoing::Delete
-                    } else {
-                        let local = fields_of(&item);
-                        let agreed = item.agreed.clone().unwrap_or_else(|| local.clone());
-                        let diff = TaskChange::between(&agreed, &local, item.repeats.is_none());
-                        if diff.is_empty() {
-                            self.store.remove_change(&change.key)?;
-                            return Ok(None);
-                        }
-                        if let Some(title) = &diff.title {
-                            arguments["title"] = title.now.clone().into();
-                        }
-                        if let Some(description) = &diff.description {
-                            arguments["description"] = description.now.clone().into();
-                        }
-                        if let Some(due) = &diff.due {
-                            arguments["due"] = due.now.map(|day| day.to_string()).into();
-                        }
-                        sent = Replaced {
-                            title: diff.title.as_ref().map(|t| t.now.clone()),
-                            description: diff.description.as_ref().map(|d| d.now.clone()),
-                            due: diff.due.as_ref().map(|d| d.now),
-                        };
-                        Outgoing::Edit(diff)
-                    }
+            let archived = self
+                .store
+                .linked_projects(connector)?
+                .iter()
+                .any(|p| p.archived && item.project.as_deref() == Some(p.external_id.as_str()));
+            if archived {
+                return Ok(None);
+            }
+            // Never a create: `send_create` has its own `begin_create`.
+            let (outgoing, tool) = if let Some(done) = change.done_value() {
+                (Outgoing::Done(done), if done { "complete" } else { "reopen" })
+            } else if change.change == Change::Delete {
+                // Not part of what is sent: what the delete takes, so the record says what was deleted.
+                let items = self.store.linked(connector)?;
+                let subtasks = if item.task.is_none() {
+                    items.iter().filter(|i| i.task.as_deref() == Some(item.local_id.as_str())).count()
+                } else {
+                    below_of(&items, &item.external_id).len()
+                };
+                arguments["described"] = serde_json::json!({ "title": item.title, "subtasks": subtasks });
+                (Outgoing::Delete, "delete")
+            } else {
+                let local = fields_of(&item);
+                let agreed = item.agreed.clone().unwrap_or_else(|| local.clone());
+                let diff = TaskChange::between(&agreed, &local, item.repeats.is_none());
+                if diff.is_empty() {
+                    self.store.remove_change(&change.key)?;
+                    return Ok(None);
                 }
+                if let Some(title) = &diff.title {
+                    arguments["title"] = title.now.clone().into();
+                }
+                if let Some(description) = &diff.description {
+                    arguments["description"] = description.now.clone().into();
+                }
+                if let Some(due) = &diff.due {
+                    arguments["due"] = due.now.map(|day| day.to_string()).into();
+                }
+                sent = Replaced {
+                    title: diff.title.as_ref().map(|t| t.now.clone()),
+                    description: diff.description.as_ref().map(|d| d.now.clone()),
+                    due: diff.due.as_ref().map(|d| d.now),
+                };
+                (Outgoing::Edit(diff), "change")
             };
             self.store.note_attempt(&change.key, &current.tried_edit.overlaid(&sent))?;
             self.disclosures.save(&Disclosure {
@@ -823,14 +866,7 @@ impl SyncService {
                 session_id: None,
                 reply_id: None,
                 connector: connector.to_string(),
-                tool: match change.change {
-                    Change::Done(true) => "complete",
-                    Change::Done(false) => "reopen",
-                    Change::Edit => "change",
-                    Change::Create => "create",
-                    Change::Delete => "delete",
-                }
-                .into(),
+                tool: tool.into(),
                 arguments: arguments.to_string(),
                 approval_id: approval.id,
                 choice: ApprovalChoice::Always,
@@ -1384,6 +1420,7 @@ impl SyncService {
                         changes.tasks.push(found);
                     }
                     Ok(None) => break,
+                    Err(error) if error.is_slow_down() => return Err(Failure::read(connector, &error)),
                     Err(error) => {
                         tracing::warn!(error = kind(&error), "a sub-task is left for the next Sync");
                         unreachable.insert(parent);

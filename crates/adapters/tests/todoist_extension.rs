@@ -424,16 +424,33 @@ async fn a_command_that_is_not_ok_fails_unless_the_task_is_already_in_the_state_
 async fn a_status_other_than_200_on_the_command_is_an_error_and_the_task_is_not_read() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(429).set_body_string("bad test-token"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("bad test-token"))
         .mount(&server)
         .await;
     let (todoist, _) = extension(&server);
 
     let error = todoist.complete("6X7rM8997g3RQmvh", true, KEY).await.unwrap_err();
 
-    assert_eq!(error.0, "status 429");
+    assert_eq!(error.0, "status 500");
     assert!(!error.to_string().contains("test-token"));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_429_and_a_503_with_retry_after_are_a_request_to_slow_down_and_a_503_alone_is_not() {
+    for (response, slow) in [
+        (ResponseTemplate::new(429), true),
+        (ResponseTemplate::new(503).insert_header("Retry-After", "120"), true),
+        (ResponseTemplate::new(503), false),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).respond_with(response).mount(&server).await;
+        let (todoist, _) = extension(&server);
+
+        let error = todoist.complete("6X7rM8997g3RQmvh", true, KEY).await.unwrap_err();
+
+        assert_eq!(error.is_slow_down(), slow);
+    }
 }
 
 #[tokio::test]

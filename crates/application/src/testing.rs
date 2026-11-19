@@ -1044,6 +1044,17 @@ impl SyncStore for InMemoryStore {
         Ok(())
     }
 
+    fn restore_attempt(&self, before: &pa_domain::tasks::PendingChange) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(change) = s.changes.iter_mut().find(|c| c.key == before.key) {
+                change.attempts = before.attempts;
+                change.tried = before.tried.clone();
+                change.tried_edit = before.tried_edit.clone();
+            }
+        });
+        Ok(())
+    }
+
     fn save_agreed(
         &self,
         connector: &str,
@@ -1473,6 +1484,11 @@ impl FakeTaskExtension {
 
     pub fn fail_read(&self, error: &str) {
         self.reads.lock().unwrap().push_back(Err(ExtensionError(error.into())));
+    }
+
+    /// The next read fails with this error (for one that is not a plain status, such as "slow down").
+    pub fn read_fails_with(&self, error: ExtensionError) {
+        self.reads.lock().unwrap().push_back(Err(error));
     }
 
     /// The answer to a request for the task `id`, kept for every later request. Without one the request fails.

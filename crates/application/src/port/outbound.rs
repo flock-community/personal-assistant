@@ -835,6 +835,18 @@ impl Calendar for NoCalendar {
 #[error("{0}")]
 pub struct ExtensionError(pub String);
 
+impl ExtensionError {
+    /// The Connector asks to slow down (its request limit is reached): the call was refused, not failed, and no more
+    /// calls should be made for a while.
+    pub fn slow_down() -> Self {
+        Self("asked to slow down".into())
+    }
+
+    pub fn is_slow_down(&self) -> bool {
+        self.0 == "asked to slow down"
+    }
+}
+
 /// The contract for Tasks (ADR 0046, ADR 0050), read part. A fixed Lookup: nothing from a Session is sent.
 #[async_trait]
 pub trait TaskExtension: Send + Sync {
@@ -977,6 +989,10 @@ pub trait SyncStore: Send + Sync {
     /// Counts a send started for the change with this key, and keeps the key and done value (of a completion) as the last
     /// tried, and for an edit the values `sent` carries.
     fn note_attempt(&self, key: &str, sent: &Replaced) -> Result<(), StoreError>;
+
+    /// Puts back the attempts, last tried and sent values of the change with this key, as `change` holds them: undoes
+    /// `note_attempt` for a send the Connector refused to take (it asked to slow down).
+    fn restore_attempt(&self, change: &PendingChange) -> Result<(), StoreError>;
 
     /// Stores the values both sides agree on for the linked item, and replaces the values a merge dropped (an empty
     /// `replaced` clears them). Nothing when no local item has this link.

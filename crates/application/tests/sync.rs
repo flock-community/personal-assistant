@@ -3857,3 +3857,142 @@ async fn no_delete_is_sent_in_a_sync_in_which_more_tasks_were_missing_than_can_b
 
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["t60"]);
 }
+
+// The Connector asks to slow down (its request limit): nothing is lost, nothing is counted, nothing more is sent.
+
+#[tokio::test]
+async fn a_slow_down_keeps_every_change_counts_no_attempt_makes_one_call_per_sync_and_the_changes_go_when_it_ends()
+ {
+    let sync = with_milk_and_bread().await;
+    // The Task and its Subtask: two changes wait.
+    sync.services.tasks.set_task_done(sync.id_of("Buy milk"), true).await.unwrap();
+
+    for n in 1..=3 {
+        sync.advance(5);
+        sync.fake.complete_with(Err(ExtensionError::slow_down()));
+        sync.services.sync.run_if_due().await;
+
+        assert_eq!(sync.fake.completed().len(), n, "one call per Sync");
+        let rows = sync.fakes.store.pending_changes().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|c| c.attempts == 0 && !c.stopped()));
+        let problem = sync.services.sync.status().problem.unwrap();
+        assert!(problem.contains("slow down") && problem.contains("wait"), "{problem}");
+    }
+    // The refused attempts were disclosed before the calls.
+    assert_eq!(sync.disclosed().len(), 3);
+
+    sync.advance(5);
+    sync.fake.complete_with(Ok(Some(done_at_todoist("s1", "Oat"))));
+    sync.fake.complete_with(Ok(Some(done_at_todoist("t1", "Buy milk"))));
+    sync.fake.read(changes("token-2"));
+    sync.services.sync.run_if_due().await;
+
+    assert!(sync.waiting().is_empty());
+    assert_eq!(sync.fake.completed().len(), 5);
+    assert_eq!(sync.services.sync.status().problem, None);
+}
+
+#[tokio::test]
+async fn a_request_to_sync_at_once_after_a_slow_down_is_ignored_until_the_next_interval_tick() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    sync.fake.complete_with(Err(ExtensionError::slow_down()));
+    sync.services.sync.run().await;
+    // A request made before the slow-down ended its Sync is still woken: it does not send.
+    sync.services.sync.run().await;
+    sync.services.sync.notice();
+
+    assert!(!sync.services.sync.status().running);
+    sync.services.sync.run().await;
+    assert_eq!(sync.fake.completed().len(), 1);
+}
+
+#[tokio::test]
+async fn a_read_that_asks_to_slow_down_keeps_everything_and_stores_no_point() {
+    let sync = with_milk_and_bread().await;
+    sync.fake.read_fails_with(ExtensionError::slow_down());
+
+    sync.services.sync.run().await;
+
+    assert_eq!(sync.point().as_deref(), Some("token-1"));
+    assert!(sync.services.sync.status().problem.unwrap().contains("slow down"));
+    assert_eq!(sync.titles().len(), 2);
+}
+
+#[tokio::test]
+async fn a_slow_down_on_a_create_and_on_a_delete_counts_no_attempt() {
+    let sync = with_milk_and_bread().await;
+    sync.fake.read(changes("token-2"));
+    sync.fake.create_with(Err(ExtensionError::slow_down()));
+    sync.add_task("Eggs").await;
+    sync.services.sync.run().await;
+    assert_eq!(sync.rows(Change::Create)[0].attempts, 0);
+    assert_eq!(sync.fake.created().len(), 1);
+
+    let milk = sync.id_of("Buy milk");
+    sync.services.tasks.delete_task(milk).await.unwrap();
+    sync.advance(5);
+    sync.fake.read(changes("token-3"));
+    sync.fake.create_with(Ok(None));
+    sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
+    sync.fake.delete_with(Err(ExtensionError::slow_down()));
+    sync.services.sync.run_if_due().await;
+
+    assert_eq!(sync.rows(Change::Delete)[0].attempts, 0);
+}
+
+#[tokio::test]
+async fn a_stopped_completion_whose_task_is_completed_at_todoist_is_asked_for_and_removed_and_the_next_sync_reads_the_changes()
+ {
+    let sync = with_milk_and_bread().await;
+    failing_sends(&sync, 3).await;
+    // A read of everything does not list a completed task.
+    sync.fake.read(everything(
+        vec![project("p1", "Shopping")],
+        vec![task("t1", "p1", "Buy milk"), under("s1", "t1", "Oat")],
+        "token-4",
+    ));
+    sync.fake.answer_task("t2", Ok(Some(RemoteTask { done: true, ..task("t2", "p1", "Buy bread") })));
+
+    sync.services.sync.run().await;
+
+    assert!(sync.waiting().is_empty());
+    assert!(sync.task("Buy bread").done);
+    assert_eq!(sync.fake.asked_ids(), ["t2"]);
+    assert_eq!(sync.services.sync.status().problem, None);
+
+    sync.fake.read(changes("token-5"));
+    sync.services.sync.run().await;
+
+    assert_eq!(sync.fake.asked_since().last().unwrap().as_deref(), Some("token-4"));
+}
+
+#[tokio::test]
+async fn a_completion_for_an_item_of_an_archived_project_waits() {
+    let sync = with_milk_and_bread().await;
+    sync.fake.read(TaskChanges { projects: vec![archived("p1", "Shopping", true)], ..changes("token-2") });
+    sync.services.sync.run().await;
+    // The Project is archived here, so the user cannot make the change: it was stored before.
+    sync.fakes
+        .store
+        .add_change(&PendingChange {
+            connector: "todoist".into(),
+            external_id: "t2".into(),
+            change: Change::Done(true),
+            key: "k-bread".into(),
+            author: Author::User,
+            made_at: sync.clock.now(),
+            attempts: 0,
+            tried: None,
+            tried_edit: Replaced::default(),
+        })
+        .unwrap();
+    sync.fake.read(changes("token-3"));
+
+    sync.services.sync.run().await;
+
+    assert!(sync.fake.completed().is_empty());
+    assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
+    assert_eq!(sync.fakes.store.pending_changes().unwrap()[0].attempts, 0);
+}

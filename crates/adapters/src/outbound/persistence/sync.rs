@@ -300,6 +300,23 @@ impl SyncStore for SqliteStore {
         .map(drop)
     }
 
+    fn restore_attempt(&self, change: &PendingChange) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE pending_changes SET attempts = ?2, tried_key = ?3, tried_flag = ?4, tried_edit = ?5
+                 WHERE write_key = ?1",
+                params![
+                    change.key,
+                    change.attempts,
+                    change.tried.as_ref().map(|(key, _)| key),
+                    change.tried.as_ref().map(|(_, done)| done),
+                    replaced_to_json(&change.tried_edit)
+                ],
+            )
+        })
+        .map(drop)
+    }
+
     fn save_agreed(
         &self,
         connector: &str,
