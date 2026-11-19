@@ -105,7 +105,7 @@ fn to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         due: due_day(row, 5)?,
         link: link(row, 6, Some(9), Some(10))?,
         repeats: row.get(8)?,
-        unsent: false,
+        unsent: None,
     })
 }
 
@@ -119,7 +119,7 @@ fn to_subtask(row: &Row<'_>) -> rusqlite::Result<Subtask> {
         due: due_day(row, 5)?,
         link: link(row, 6, Some(9), Some(10))?,
         repeats: row.get(8)?,
-        unsent: false,
+        unsent: None,
         below: Vec::new(),
     })
 }

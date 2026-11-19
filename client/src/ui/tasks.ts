@@ -88,20 +88,29 @@ export function completedNotice(task: Task, open: number): string {
   return open === 0 ? "" : `Marked ${task.title} done, and its ${open} open ${open === 1 ? "subtask" : "subtasks"} with it.`;
 }
 
-/** The name of the Connector a Linked Task or linked Subtask comes from, as the client says it: "Todoist". */
-function connectorName(item: { linked?: string | null }): string {
-  return item.linked ? item.linked.charAt(0).toUpperCase() + item.linked.slice(1) : "";
+/** What the user calls each task Extension, by the id a link holds: the names the settings list. */
+export type ExtensionNames = Record<string, string>;
+
+/** The name of the Connector a Linked Task, linked Subtask or linked Project comes from; the id when no Extension is listed under it. */
+export function nameOf(linked: string, names: ExtensionNames): string {
+  return names[linked] ?? linked;
+}
+
+/** The name of the Connector of the linked Project a Task is in: where a Task that is not linked yet waits to be added. */
+export function unsentTo(task: Pick<Task, "projectId">, projects: Project[], names: ExtensionNames): string {
+  const linked = projects.find((project) => project.projectId === task.projectId)?.linked;
+  return linked ? nameOf(linked, names) : "the Connector";
 }
 
 /** The question before a Task is deleted: how many Subtasks go with it. A Linked Task is deleted at its Connector too,
  * and the question names the Subtasks that go with it there. */
-export function deleteTaskQuestion(task: Task, subtasks: Subtask[]): string {
+export function deleteTaskQuestion(task: Task, subtasks: Subtask[], names: ExtensionNames = {}): string {
   const count = subtasks.length;
   if (task.linked) {
-    const where = `${connectorName(task)} too`;
+    const where = `${nameOf(task.linked, names)} too`;
     if (count === 0) return `Delete ${task.title}? It is deleted at ${where}.`;
-    const names = subtasks.map((subtask) => subtask.title).join(", ");
-    return `Delete ${task.title}? It is deleted at ${where}, with its ${count} ${count === 1 ? "sub-task" : "sub-tasks"}: ${names}.`;
+    const titles = subtasks.map((subtask) => subtask.title).join(", ");
+    return `Delete ${task.title}? It is deleted at ${where}, with its ${count} ${count === 1 ? "sub-task" : "sub-tasks"}: ${titles}.`;
   }
   if (count === 0) return `Delete ${task.title}?`;
   return `Delete ${task.title}? Its ${count} ${count === 1 ? "subtask is" : "subtasks are"} deleted with it.`;
@@ -121,9 +130,9 @@ export function withoutDeleted(subtasks: Subtask[], subtask: Subtask): Subtask[]
 
 /** The question before a Subtask is deleted. A linked Subtask is deleted at its Connector with the sub-tasks below it,
  * and the question names them. */
-export function deleteSubtaskQuestion(subtask: Subtask, below: Subtask[] = []): string {
+export function deleteSubtaskQuestion(subtask: Subtask, below: Subtask[] = [], names: ExtensionNames = {}): string {
   if (!subtask.linked) return `Delete ${subtask.title}?`;
-  const where = `Delete ${subtask.title}? It is deleted at ${connectorName(subtask)} too`;
+  const where = `Delete ${subtask.title}? It is deleted at ${nameOf(subtask.linked, names)} too`;
   if (below.length === 0) return `${where}.`;
   return `${where}, with its ${below.length} ${below.length === 1 ? "sub-task" : "sub-tasks"}: ${below.map((each) => each.title).join(", ")}.`;
 }
@@ -151,7 +160,7 @@ export function shownProjects(projects: Project[], showArchived: boolean): Proje
   return showArchived ? projects : projects.filter((project) => !project.archived);
 }
 
-/** The Tasks a list shows: done ones only when asked for; one the user deleted that Todoist has not answered is in no list. */
+/** The Tasks a list shows: done ones only when asked for; one the user deleted that the Connector has not answered is in no list. */
 export function visible(tasks: Task[], showDone: boolean): Task[] {
   return tasks.filter((task) => !task.deleting && (showDone || !task.done));
 }
@@ -174,8 +183,8 @@ export function today(now: Date = new Date()): string {
 }
 
 /** Where a Linked Task, linked Subtask or linked Project comes from, as the client says it; undefined for one that stays on this machine. */
-export function origin(item: { linked?: string | null }): string | undefined {
-  return item.linked ? `from ${item.linked.charAt(0).toUpperCase()}${item.linked.slice(1)}` : undefined;
+export function origin(item: { linked?: string | null }, names: ExtensionNames = {}): string | undefined {
+  return item.linked ? `from ${nameOf(item.linked, names)}` : undefined;
 }
 
 /** Whether the user can delete it, add a Subtask to it or put it in another Project here: not a Linked Task, a linked
@@ -186,7 +195,7 @@ export function changeable(item: { linked?: string | null }): boolean {
 }
 
 /** What to tell the user about the values a Sync replaced with the Connector's: undefined when none. */
-export function replacedNote(item: Pick<Task, "replaced" | "linked">): string | undefined {
+export function replacedNote(item: Pick<Task, "replaced" | "linked">, names: ExtensionNames = {}): string | undefined {
   const lost = item.replaced;
   if (!lost) return undefined;
   const yours = [
@@ -195,19 +204,19 @@ export function replacedNote(item: Pick<Task, "replaced" | "linked">): string | 
     lost.due != null && (lost.due ? `due day ${lost.due}` : "no due day"),
   ].filter(Boolean);
   if (yours.length === 0) return undefined;
-  const name = item.linked ? item.linked.charAt(0).toUpperCase() + item.linked.slice(1) : "The Connector";
+  const name = item.linked ? nameOf(item.linked, names) : "The Connector";
   return `A change here was not kept: ${name}'s value stands. Yours was: ${yours.join("; ")}.`;
 }
 
 /** A Task with no link in a linked Project whose create does not wait stays on this machine only: it was made before
- * Tasks were added at Todoist, or moved into the Project. One whose create waits is "not sent yet" instead (`pending`). */
+ * Tasks were added at the Connector, or moved into the Project. One whose create waits is "not sent yet" instead (`pending`). */
 export function notSent(task: Pick<Task, "linked" | "projectId" | "pending">, projects: Project[]): boolean {
   return !task.linked && !task.pending && projects.some((project) => project.projectId === task.projectId && !!project.linked);
 }
 
 /** What to tell the user about a delete they made that a Sync did not carry out: undefined when there is nothing. */
-export function noticeNote(item: Pick<Task, "notice" | "linked">): string | undefined {
-  const name = item.linked ? connectorName(item) : "The Connector";
+export function noticeNote(item: Pick<Task, "notice" | "linked">, names: ExtensionNames = {}): string | undefined {
+  const name = item.linked ? nameOf(item.linked, names) : "The Connector";
   switch (item.notice) {
     case "delete-failed":
       return `The delete was not carried out: ${name} did not accept it. It is back here.`;
@@ -242,8 +251,12 @@ export function overdue(task: Pick<Task, "done" | "due">, on: string): boolean {
   return !task.done && !!task.due && task.due < on;
 }
 
-/** The Problem codes the Projects and Tasks routes answer with, in words. */
-export function taskProblem(code: string, description?: string): string {
+/**
+ * The Problem codes the Projects and Tasks routes answer with, in words. The description of a refusal for a linked item
+ * is the id of its Extension: it is named by its listed name, and "its task manager" stands in for an id not listed.
+ */
+export function taskProblem(code: string, description?: string, names: ExtensionNames = {}): string {
+  const from = (description && names[description]) || "its task manager";
   switch (code) {
     case "invalid-fields":
       return description === "due" ? "Give the due date as a day." : "Give it a title.";
@@ -254,9 +267,9 @@ export function taskProblem(code: string, description?: string): string {
     case "linked-task":
     case "linked-subtask":
     case "linked-project":
-      return "That comes from Todoist and cannot be changed here yet.";
+      return `That comes from ${from} and cannot be changed here yet.`;
     case "repeating-task":
-      return "That repeats, so its due day is changed in Todoist.";
+      return `That repeats, so its due day is changed in ${from}.`;
     case "local-subtasks":
       return "This task has sub-tasks that exist only here. Delete or move them first, then delete the task.";
     case "task-not-found":

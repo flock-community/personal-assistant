@@ -30,22 +30,37 @@ pub struct Task {
     pub link: Option<Link>,
     /// The Connector's rule as text, for a Linked Task that repeats (ADR 0050).
     pub repeats: Option<String>,
-    /// A create waits to give it a counterpart at the Connector (ADR 0049). It has no link until the Sync sent it.
-    pub unsent: bool,
+    /// The Connector a create waits for, to give it a counterpart there (ADR 0049). It has no link until the Sync
+    /// sent it.
+    pub unsent: Option<String>,
 }
 
 impl Task {
-    /// A change of the user's to it, or its create, waits for the Sync.
+    /// The Connector whose Sync a change of the user's to it, or its create, waits for.
+    pub fn waiting_for(&self) -> Option<&str> {
+        waiting_for(&self.unsent, &self.link)
+    }
+
     pub fn waiting(&self) -> bool {
-        self.unsent || self.link.as_ref().is_some_and(|link| link.pending)
+        self.waiting_for().is_some()
     }
 }
 
 impl Subtask {
-    /// A change of the user's to it, or its create, waits for the Sync.
-    pub fn waiting(&self) -> bool {
-        self.unsent || self.link.as_ref().is_some_and(|link| link.pending)
+    /// The Connector whose Sync a change of the user's to it, or its create, waits for.
+    pub fn waiting_for(&self) -> Option<&str> {
+        waiting_for(&self.unsent, &self.link)
     }
+
+    pub fn waiting(&self) -> bool {
+        self.waiting_for().is_some()
+    }
+}
+
+fn waiting_for<'a>(unsent: &'a Option<String>, link: &'a Option<Link>) -> Option<&'a str> {
+    unsent
+        .as_deref()
+        .or_else(|| link.as_ref().filter(|link| link.pending).map(|link| link.connector.as_str()))
 }
 
 /// One piece of a Task. It is ordered among the Subtasks of its Task, has no place in the global rank and no Project.
@@ -60,8 +75,8 @@ pub struct Subtask {
     pub due: Option<NaiveDate>,
     pub link: Option<Link>,
     pub repeats: Option<String>,
-    /// A create waits to give it a counterpart at the Connector. It has no link until the Sync sent it.
-    pub unsent: bool,
+    /// The Connector a create waits for, to give it a counterpart there. It has no link until the Sync sent it.
+    pub unsent: Option<String>,
     /// The Subtasks whose chain of parents at the Connector leads to it. Levels below the first are Subtasks here, so
     /// the sub-tasks that a delete of this one takes with it at the Connector are these. Set by the service.
     pub below: Vec<SubtaskId>,
@@ -365,17 +380,10 @@ pub enum Unkept {
     Remove,
 }
 
-/// The title of a linked Project: the Connector's name for it, and the Connector's own name added when another local
+/// The title of a linked Project: the Connector's name for it, and the Extension's display name added when another local
 /// Project already has exactly that title.
-pub fn linked_title(connector: &str, name: &str, taken: bool) -> String {
-    if !taken {
-        return name.to_string();
-    }
-    let mut connector = connector.to_string();
-    if let Some(first) = connector.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    format!("{name} ({connector})")
+pub fn linked_title(extension_name: &str, name: &str, taken: bool) -> String {
+    if taken { format!("{name} ({extension_name})") } else { name.to_string() }
 }
 
 /// Which of a Connector's projects the user keeps. `Some(vec![])` is none.

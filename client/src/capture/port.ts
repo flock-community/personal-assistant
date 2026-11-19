@@ -318,7 +318,7 @@ export interface Project {
   description: string;
   /** An archived Project and its Tasks are kept but hidden and unchangeable until it is brought back. */
   archived: boolean;
-  /** The Connector this Project is the local copy of, such as "todoist"; absent (or null on the wire) for none. */
+  /** The Connector this Project is the local copy of, such as the id of a task Extension; absent (or null on the wire) for none. */
   linked?: string | null;
 }
 
@@ -516,12 +516,15 @@ export interface SyncProject {
 }
 
 /**
- * The task Extension and its Sync (ADR 0047). `tokenSet` false: the backend has no token for the Connector, so connect
+ * A task Extension and its Sync (ADR 0047). `id` is what a `linked` holds and what the calls name; `name` is what the user
+ * reads; `tokenVariable` is the environment variable the backend reads the token from. `tokenSet` false: the backend has no token for the Connector, so connect
  * is refused. `connected`: the user confirmed what the Extension reads and changes. `keepAll`: every project is kept.
  * `problem`: why the last Sync read nothing, one sentence. `deletesWaiting`: Tasks that the next Sync deletes.
  */
 export interface SyncView {
-  connector: string;
+  id: string;
+  name: string;
+  tokenVariable: string;
   tokenSet: boolean;
   connected: boolean;
   /** The user's answer covers what the dialog says now. False for an answer to an earlier text: nothing is sent until they confirm again. */
@@ -745,14 +748,15 @@ export interface Transport {
   chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
   /** Forgets the Vault chosen in the client: the configured one applies again. */
   forgetVault(): Promise<VaultView>;
-  getSync(): Promise<SyncView>;
+  /** Every task Extension the backend has, also one with no token. */
+  listSyncs(): Promise<SyncView[]>;
   /** The user's answer to what the Extension reads and changes. Requests a Sync. Rejects with "no-token". */
-  connectSync(): Promise<SyncView>;
+  connectSync(extension: string): Promise<SyncView>;
   /** Removes that answer. No Sync runs after it. */
-  disconnectSync(): Promise<SyncView>;
+  disconnectSync(extension: string): Promise<SyncView>;
   /** Saves the settings and requests a Sync. Rejects with "invalid-fields" or "not-connected". */
-  saveSync(settings: SyncSettings): Promise<SyncView>;
-  runSync(): Promise<SyncView>;
+  saveSync(extension: string, settings: SyncSettings): Promise<SyncView>;
+  runSync(extension: string): Promise<SyncView>;
   /** Where Rounds stand, with the newest Latest developments (ADR 0040). */
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */

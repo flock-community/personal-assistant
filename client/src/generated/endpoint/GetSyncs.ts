@@ -2,7 +2,7 @@
 import type {Wirespec} from '../Wirespec';
 
 import {type SyncView} from '../model'
-export namespace GetSync {
+export namespace GetSyncs {
   type Path = {}
   type Queries = {}
   type Headers = {}
@@ -16,7 +16,7 @@ export namespace GetSync {
   export type Response200 = {
     status: 200
     headers: {}
-    body: SyncView
+    body: SyncView[]
   }
   export type Response = Response200
   export type RequestParams = {}
@@ -27,14 +27,14 @@ export namespace GetSync {
     headers: {},
     body: undefined,
   })
-  export type Response200Params = {"body": SyncView}
+  export type Response200Params = {"body": SyncView[]}
   export const response200 = (params: Response200Params): Response200 => ({
     status: 200,
     headers: {},
     body: params.body,
   })
   export type Handler = {
-    getSync: (request:Request) => Promise<Response>
+    getSyncs: (request:Request) => Promise<Response>
   }
   export const client: Wirespec.Client<Request, Response> = (serialization: Wirespec.Serialization) => ({
     to: (it) => ({
@@ -50,7 +50,7 @@ export namespace GetSync {
           return {
             status: 200,
             headers: {},
-            body: serialization.deserialize<SyncView>(it.body)
+            body: serialization.deserialize<SyncView[]>(it.body)
           };
         default:
           throw new Error(`Cannot internalize response with status: ${it.status}`);
@@ -87,7 +87,7 @@ export namespace GetSync {
     }
   })
   export const api = {
-    name: "getSync",
+    name: "getSyncs",
     method: "GET",
     path: "sync",
     server,

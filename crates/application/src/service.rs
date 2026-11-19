@@ -42,7 +42,7 @@ pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use round::RoundService;
 pub use sessions::SessionService;
-pub use sync::{MAX_DELETES_PER_SYNC, SyncService};
+pub use sync::{MAX_DELETES_PER_SYNC, SyncService, Syncs};
 pub use tasks::{TaskService, TaskTaint};
 pub use vault::{VaultService, VaultTasks, VaultTools};
 pub use voice_notes::VoiceNoteService;
@@ -55,8 +55,8 @@ use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
     Connector, DisclosureStore, DocumentReader, FactStore, HarnessStore, MailAssistStore, ModeStore,
-    ModelGateway, NotebookFolder, PageSources, PersonalDataStore, RelationStore, ReplyStreams, RoundStore,
-    SessionRepository, SessionStateStore, SyncStore, TaskExtension, TaskStore, ThreadStore,
+    ModelGateway, NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension, RelationStore,
+    ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
     ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
@@ -102,8 +102,8 @@ pub struct Ports {
     /// The user's Vault on this machine (ADR 0037).
     pub vault: Arc<dyn VaultFolder>,
     pub vault_settings: Arc<dyn VaultSettingStore>,
-    /// The Extension for Tasks. None without a token for its Connector: nothing is read.
-    pub task_extension: Option<Arc<dyn TaskExtension>>,
+    /// The task Extensions the backend ships. One without a token has no client: nothing is read or sent.
+    pub task_extensions: Vec<RegisteredExtension>,
     /// What the Sync reads and writes (ADR 0047).
     pub sync: Arc<dyn SyncStore>,
 }
@@ -140,7 +140,7 @@ pub struct Services {
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
     pub attachments: Arc<AttachmentService>,
-    pub sync: Arc<SyncService>,
+    pub sync: Arc<Syncs>,
 }
 
 impl Services {
@@ -249,7 +249,7 @@ impl Services {
             modes.clone(),
             settings.clone(),
         ));
-        let sync = Arc::new(SyncService::new(&ports));
+        let sync = Arc::new(Syncs::new(&ports));
         Ok(Self {
             attachments: Arc::new(AttachmentService::new(
                 ports.attachments.clone(),

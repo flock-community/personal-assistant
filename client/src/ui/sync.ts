@@ -8,7 +8,7 @@ export function stage(view: SyncView): SyncStage {
   return view.connected ? "connected" : "offer";
 }
 
-/** Connected under an earlier text of the dialog: nothing is sent to Todoist until the user confirms the current one. */
+/** Connected under an earlier text of the dialog: nothing is sent to the Connector until the user confirms the current one. */
 export function needsConfirm(view: SyncView): boolean {
   return view.connected && !view.changesApproved;
 }

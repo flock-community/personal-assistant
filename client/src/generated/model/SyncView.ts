@@ -4,7 +4,9 @@ import type {Wirespec} from '../Wirespec';
 import type {Instant} from './Instant';
 import type {SyncProject} from './SyncProject';
 export type SyncView = {
-  "connector": string,
+  "id": string,
+  "name": string,
+  "tokenVariable": string,
   "tokenSet": boolean,
   "connected": boolean,
   "changesApproved": boolean,

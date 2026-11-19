@@ -1,6 +1,7 @@
 //! The composition root: configuration, wiring of the ports to their adapters, and start-up.
 
 pub mod config;
+mod extensions;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -11,7 +12,6 @@ use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
 use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector, WebSearchConnector};
 use pa_adapters::outbound::documents::DocumentText;
-use pa_adapters::outbound::extension::TodoistExtension;
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
 use pa_adapters::outbound::notebook::NotebookDirectory;
 #[cfg(target_os = "macos")]
@@ -23,7 +23,7 @@ use pa_application::harness::Harness;
 use pa_application::port::inbound::{Consolidation, Mail, Notebook};
 use pa_application::port::outbound::HarnessStore;
 use pa_application::port::outbound::{
-    Calendar, Connector, NoTranscriber, NotebookFolder, SystemClock, TaskExtension, Transcriber,
+    BlockedCallLog, Calendar, Connector, NoTranscriber, NotebookFolder, SystemClock, Transcriber,
 };
 use pa_application::service::{HarnessStart, Ports, Services};
 use topcoat::router::Router;
@@ -81,12 +81,8 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     });
     // The Notebook may lie inside the Vault; its pages reach the model through Recall only (ADR 0008).
     let vault = VaultDirectory::new(notebook_path, environment.var("HOME").map(Into::into));
-    let task_extension: Option<Arc<dyn TaskExtension>> = match config.todoist_setup(environment) {
-        Some((url, token)) => Some(Arc::new(
-            TodoistExtension::new(&url, &token, Arc::new(store.clone())).map_err(anyhow::Error::msg)?,
-        )),
-        None => None,
-    };
+    let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
+    let task_extensions = extensions::registered(config, environment, &blocked)?;
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),
@@ -118,7 +114,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         notebook,
         vault: Arc::new(vault),
         vault_settings: Arc::new(store.clone()),
-        task_extension,
+        task_extensions,
         sync: Arc::new(store),
     };
     let start = HarnessStart {
@@ -235,17 +231,20 @@ fn watch_rounds(services: Arc<Services>) {
 /// How often the Sync task looks whether a Sync is due. The interval itself is the Extension's setting (ADR 0047).
 const SYNC_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The Sync task (ADR 0047). With no token or while not connected, a wake reads nothing.
+/// The Sync task of each task Extension (ADR 0047). With no token or while not connected, a wake reads nothing.
 fn watch_sync(services: Arc<Services>) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(SYNC_TICK);
-        loop {
-            tokio::select! {
-                _ = tick.tick() => services.sync.run_if_due().await,
-                () = services.sync.woken() => services.sync.run().await,
+    for sync in services.sync.services() {
+        let sync = sync.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(SYNC_TICK);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => sync.run_if_due().await,
+                    () = sync.woken() => sync.run().await,
+                }
             }
-        }
-    });
+        });
+    }
 }
 
 fn watch_memory(services: Arc<Services>) {

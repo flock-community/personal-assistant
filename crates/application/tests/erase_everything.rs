@@ -4,7 +4,7 @@ mod support;
 
 use std::time::Duration;
 
-use pa_application::port::inbound::{Approvals, Erase, EverythingErasure, Notebook, Sessions, TaskSync};
+use pa_application::port::inbound::{Approvals, Erase, EverythingErasure, Notebook, Sessions};
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, ErasedData, ErasedVaultNotes, HarnessStore, SessionRepository,
     SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, VaultSettingStore,
@@ -249,7 +249,7 @@ async fn a_sync_under_way_is_waited_for_and_the_next_sync_brings_the_linked_task
         kept: Kept::Some(vec!["p1".into()]),
         interval_minutes: 15,
     };
-    app.fakes.store.save_extension_settings("todoist", &settings).unwrap();
+    app.fakes.store.save_extension_settings("acme", &settings).unwrap();
     let everything = || TaskChanges {
         everything: true,
         projects: vec![RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false }],
@@ -286,8 +286,8 @@ async fn a_sync_under_way_is_waited_for_and_the_next_sync_brings_the_linked_task
     // The Sync that was under way finished first, and the erase then removed what it wrote.
     assert!(app.fakes.store.all_tasks().unwrap().is_empty());
     assert!(app.fakes.store.projects().unwrap().is_empty());
-    assert_eq!(app.fakes.store.sync_point("todoist").unwrap(), None);
-    assert_eq!(app.fakes.store.extension_settings("todoist").unwrap(), settings);
+    assert_eq!(app.fakes.store.sync_point("acme").unwrap(), None);
+    assert_eq!(app.fakes.store.extension_settings("acme").unwrap(), settings);
     fake.read(everything());
     app.sync.run().await;
     assert_eq!(fake.asked_since().last(), Some(&None));
@@ -346,7 +346,7 @@ async fn erase_everything_sends_no_delete_and_removes_a_task_that_is_being_delet
     app.fakes
         .store
         .save_extension_settings(
-            "todoist",
+            "acme",
             &ExtensionSettings {
                 connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
                 consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),

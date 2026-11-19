@@ -10,8 +10,8 @@ use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
     AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, Linked, MailAssistError,
     MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange,
-    TaskAssignment, TaskCreation, TaskEdit, TaskError, Upload, UploadOutcome, VaultChange, VaultRefusal,
-    VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, Upload, UploadOutcome, VaultChange,
+    VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::attachment::SENT_TYPES;
@@ -41,6 +41,7 @@ use dto::{
 
 mod params {
     topcoat::router::path_param!(pub id);
+    topcoat::router::path_param!(pub extension);
 }
 
 /// Registers the API's routes. The router's app context must hold an [`Inbound`].
@@ -110,7 +111,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(save_mail_draft)
         .route(delete_mail_draft)
         .route(discuss_mail)
-        .route(get_sync)
+        .route(get_syncs)
         .route(connect_sync)
         .route(disconnect_sync)
         .route(save_sync_settings)
@@ -497,16 +498,21 @@ fn project_not_found() -> JsonResponse {
     problem(StatusCode::NOT_FOUND, "project-not-found", None)
 }
 
+/// The 409 for a change to a linked item: the description is the id of the item's Extension, so the client can name it.
+fn refused(code: &str, extension: String) -> JsonResponse {
+    problem(StatusCode::CONFLICT, code, Some(extension))
+}
+
 /// The answer to a change in an archived Project: 409, until the user brings it back.
 fn answer<T>(result: Result<T, TaskError>, on_done: impl FnOnce(T) -> JsonResponse) -> Result<JsonResponse> {
     match result {
         Ok(done) => Ok(on_done(done)),
         Err(TaskError::Archived) => Ok(problem(StatusCode::CONFLICT, "project-archived", None)),
-        Err(TaskError::Linked(Linked::Project)) => Ok(problem(StatusCode::CONFLICT, "linked-project", None)),
-        Err(TaskError::Linked(Linked::Task)) => Ok(problem(StatusCode::CONFLICT, "linked-task", None)),
-        Err(TaskError::Linked(Linked::Subtask)) => Ok(problem(StatusCode::CONFLICT, "linked-subtask", None)),
-        Err(TaskError::Repeats) => Ok(problem(StatusCode::CONFLICT, "repeating-task", None)),
-        Err(TaskError::LocalSubtasks) => Ok(problem(StatusCode::CONFLICT, "local-subtasks", None)),
+        Err(TaskError::Linked(Linked::Project, extension)) => Ok(refused("linked-project", extension)),
+        Err(TaskError::Linked(Linked::Task, extension)) => Ok(refused("linked-task", extension)),
+        Err(TaskError::Linked(Linked::Subtask, extension)) => Ok(refused("linked-subtask", extension)),
+        Err(TaskError::Repeats(extension)) => Ok(refused("repeating-task", extension)),
+        Err(TaskError::LocalSubtasks(extension)) => Ok(refused("local-subtasks", extension)),
         Err(TaskError::Store(failed)) => Err(failed.into()),
     }
 }
@@ -615,7 +621,7 @@ async fn create_task(cx: &Cx, JsonBody(body): JsonBody<TaskDraftDto>) -> Result<
     let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
     let created = inbound(cx).tasks.create_task(project, &body.title, &body.description, due).await;
     if let Ok(TaskCreation::Created(task)) = &created {
-        sync_soon(cx, task.waiting()).await;
+        sync_soon(cx, task.waiting_for()).await;
     }
     answer(created, |created| match created {
         TaskCreation::Created(task) => ok(dto::task(&task)),
@@ -658,7 +664,7 @@ async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<J
     let edit =
         inbound(cx).tasks.edit_task_with_base(id, &body.title, &body.description, due, base.as_ref()).await;
     if let Ok(TaskEdit::Edited(task)) = &edit {
-        sync_soon(cx, task.waiting()).await;
+        sync_soon(cx, task.waiting_for()).await;
     }
     answer(edit, |edit| match edit {
         TaskEdit::Edited(task) => ok(dto::task(&task)),
@@ -667,11 +673,13 @@ async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<J
     })
 }
 
-/// A change waits for the next Sync, which would be minutes away: ask for one now (it runs in the background, so
+/// A change waits for the next Sync of its Extension, which would be minutes away: ask for one now (it runs in the background, so
 /// nothing here waits on the Connector). The time in which both sides can change one task shrinks to seconds. The change
 /// is stored already, so a Sync view that cannot be read is no reason to fail the request: the next Sync sends it.
-async fn sync_soon(cx: &Cx, waiting: bool) {
-    if waiting && let Err(error) = inbound(cx).sync.run_now().await {
+async fn sync_soon(cx: &Cx, extension: Option<&str>) {
+    if let Some(extension) = extension
+        && let Err(error) = inbound(cx).sync.run_now(extension).await
+    {
         tracing::warn!(error = ?error, "a Sync could not be requested after a change");
     }
 }
@@ -692,7 +700,7 @@ async fn set_task_done(cx: &Cx, JsonBody(body): JsonBody<DoneDto>) -> Result<Jso
     let Some(id) = uuid_param(cx) else { return Ok(task_not_found()) };
     let done = inbound(cx).tasks.set_task_done(TaskId(id), body.done).await;
     if let Ok(Some(task)) = &done {
-        sync_soon(cx, task.waiting()).await;
+        sync_soon(cx, task.waiting_for()).await;
     }
     answer(done, |done| done.map_or_else(task_not_found, |task| ok(dto::task(&task))))
 }
@@ -702,7 +710,7 @@ async fn delete_task(cx: &Cx) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx) else { return Ok(task_not_found()) };
     let deleted = inbound(cx).tasks.delete_task(TaskId(id)).await;
     if let Ok(Some(task)) = &deleted {
-        sync_soon(cx, task.waiting()).await;
+        sync_soon(cx, task.waiting_for()).await;
     }
     answer(deleted, |deleted| deleted.map_or_else(task_not_found, |task| ok(dto::task(&task))))
 }
@@ -727,7 +735,7 @@ async fn create_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Res
     let Some(task) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
     let created = inbound(cx).tasks.create_subtask(task, &body.title, &body.description, due).await;
     if let Ok(SubtaskCreation::Created(subtask)) = &created {
-        sync_soon(cx, subtask.waiting()).await;
+        sync_soon(cx, subtask.waiting_for()).await;
     }
     answer(created, |created| match created {
         SubtaskCreation::Created(subtask) => ok(dto::subtask(&subtask)),
@@ -761,7 +769,7 @@ async fn edit_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Resul
         .edit_subtask_with_base(id, &body.title, &body.description, due, base.as_ref())
         .await;
     if let Ok(TaskEdit::Edited(subtask)) = &edit {
-        sync_soon(cx, subtask.waiting()).await;
+        sync_soon(cx, subtask.waiting_for()).await;
     }
     answer(edit, |edit| match edit {
         TaskEdit::Edited(subtask) => ok(dto::subtask(&subtask)),
@@ -785,7 +793,7 @@ async fn set_subtask_done(cx: &Cx, JsonBody(body): JsonBody<DoneDto>) -> Result<
     let Some(id) = uuid_param(cx) else { return Ok(subtask_not_found()) };
     let done = inbound(cx).tasks.set_subtask_done(SubtaskId(id), body.done).await;
     if let Ok(Some(subtask)) = &done {
-        sync_soon(cx, subtask.waiting()).await;
+        sync_soon(cx, subtask.waiting_for()).await;
     }
     answer(done, |done| done.map_or_else(subtask_not_found, |subtask| ok(dto::subtask(&subtask))))
 }
@@ -795,7 +803,7 @@ async fn delete_subtask(cx: &Cx) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx) else { return Ok(subtask_not_found()) };
     let deleted = inbound(cx).tasks.delete_subtask(SubtaskId(id)).await;
     if let Ok(Some(subtask)) = &deleted {
-        sync_soon(cx, subtask.waiting()).await;
+        sync_soon(cx, subtask.waiting_for()).await;
     }
     answer(deleted, |deleted| deleted.map_or_else(subtask_not_found, |subtask| ok(dto::subtask(&subtask))))
 }
@@ -1108,39 +1116,54 @@ async fn discuss_mail(cx: &Cx) -> Result<JsonResponse> {
     }
 }
 
-/// The task Extension and its Sync (ADR 0047): the settings, the projects at the Connector and the last Sync.
+/// The task Extensions and their Syncs (ADR 0047): for each the settings, the projects at the Connector and the last Sync.
 #[route(GET "/sync")]
-async fn get_sync(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(dto::sync(&inbound(cx).sync.view().await?)))
+async fn get_syncs(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(Value::Array(inbound(cx).sync.list().await?.iter().map(dto::sync).collect())))
+}
+
+fn extension_param(cx: &Cx) -> String {
+    path_param::<params::Extension>(cx).to_string()
+}
+
+fn extension_not_found() -> JsonResponse {
+    problem(StatusCode::NOT_FOUND, "extension-not-found", None)
 }
 
 /// The user's answer to what the Extension reads and changes: the standing Approval for the Sync. Starts a Sync.
-#[route(POST "/sync/connect")]
+#[route(POST "/sync/{extension}/connect")]
 async fn connect_sync(cx: &Cx) -> Result<JsonResponse> {
-    Ok(sync_change(inbound(cx).sync.connect().await?))
+    Ok(sync_change(inbound(cx).sync.connect(&extension_param(cx)).await?))
 }
 
-#[route(POST "/sync/disconnect")]
+#[route(POST "/sync/{extension}/disconnect")]
 async fn disconnect_sync(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(dto::sync(&inbound(cx).sync.disconnect().await?)))
+    Ok(sync_view(inbound(cx).sync.disconnect(&extension_param(cx)).await?))
 }
 
-#[route(PUT "/sync/settings")]
+#[route(PUT "/sync/{extension}/settings")]
 async fn save_sync_settings(cx: &Cx, JsonBody(body): JsonBody<SyncSettingsDto>) -> Result<JsonResponse> {
     let Ok(unkept) = body.unkept() else {
         return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("unkept".into())));
     };
-    Ok(sync_change(inbound(cx).sync.save(body.kept(), body.interval_minutes, unkept).await?))
+    let extension = extension_param(cx);
+    let saved = inbound(cx).sync.save(&extension, body.kept(), body.interval_minutes, unkept).await?;
+    Ok(sync_change(saved))
 }
 
-#[route(POST "/sync/run")]
+#[route(POST "/sync/{extension}/run")]
 async fn run_sync(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(dto::sync(&inbound(cx).sync.run_now().await?)))
+    Ok(sync_view(inbound(cx).sync.run_now(&extension_param(cx)).await?))
+}
+
+fn sync_view(view: Option<SyncView>) -> JsonResponse {
+    view.map_or_else(extension_not_found, |view| ok(dto::sync(&view)))
 }
 
 fn sync_change(change: SyncChange) -> JsonResponse {
     match change {
         SyncChange::Saved(view) => ok(dto::sync(&view)),
+        SyncChange::UnknownExtension => extension_not_found(),
         SyncChange::NoToken => problem(StatusCode::CONFLICT, "no-token", None),
         SyncChange::NotConnected => problem(StatusCode::CONFLICT, "not-connected", None),
         SyncChange::ChoiceNeeded => problem(StatusCode::CONFLICT, "choice-needed", None),

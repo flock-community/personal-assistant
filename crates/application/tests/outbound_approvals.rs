@@ -926,7 +926,8 @@ mod after_a_listing_of_linked_tasks {
         let store = &app.fakes.store;
         let project = store
             .put_linked_project(
-                "todoist",
+                "acme",
+                "Acme",
                 &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
             )
             .unwrap();
@@ -940,7 +941,7 @@ mod after_a_listing_of_linked_tasks {
             due: None,
             repeats: None,
         };
-        store.put_linked_task("todoist", project, &milk).unwrap();
+        store.put_linked_task("acme", project, &milk).unwrap();
     }
 
     #[tokio::test]

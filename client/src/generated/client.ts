@@ -37,7 +37,7 @@ import {DiscussMail} from "./endpoint/DiscussMail"
 import {GetVault} from "./endpoint/GetVault"
 import {ChooseVault} from "./endpoint/ChooseVault"
 import {ForgetVault} from "./endpoint/ForgetVault"
-import {GetSync} from "./endpoint/GetSync"
+import {GetSyncs} from "./endpoint/GetSyncs"
 import {ConnectSync} from "./endpoint/ConnectSync"
 import {DisconnectSync} from "./endpoint/DisconnectSync"
 import {SaveSyncSettings} from "./endpoint/SaveSyncSettings"
@@ -416,32 +416,32 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return ForgetVault.client(serialization).from(rawResponse)
   },
-  GetSync: async () => {
-    const req = GetSync.request()
-    const rawRequest = GetSync.client(serialization).to(req)
+  GetSyncs: async () => {
+    const req = GetSyncs.request()
+    const rawRequest = GetSyncs.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
-    return GetSync.client(serialization).from(rawResponse)
+    return GetSyncs.client(serialization).from(rawResponse)
   },
-  ConnectSync: async () => {
-    const req = ConnectSync.request()
+  ConnectSync: async (params: {"extension": string}) => {
+    const req = ConnectSync.request(params)
     const rawRequest = ConnectSync.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return ConnectSync.client(serialization).from(rawResponse)
   },
-  DisconnectSync: async () => {
-    const req = DisconnectSync.request()
+  DisconnectSync: async (params: {"extension": string}) => {
+    const req = DisconnectSync.request(params)
     const rawRequest = DisconnectSync.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return DisconnectSync.client(serialization).from(rawResponse)
   },
-  SaveSyncSettings: async (params: {"body": SyncSettings}) => {
+  SaveSyncSettings: async (params: {"extension": string, "body": SyncSettings}) => {
     const req = SaveSyncSettings.request(params)
     const rawRequest = SaveSyncSettings.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return SaveSyncSettings.client(serialization).from(rawResponse)
   },
-  RunSync: async () => {
-    const req = RunSync.request()
+  RunSync: async (params: {"extension": string}) => {
+    const req = RunSync.request(params)
     const rawRequest = RunSync.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return RunSync.client(serialization).from(rawResponse)

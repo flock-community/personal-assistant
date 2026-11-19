@@ -20,7 +20,8 @@ use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, 
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
-    ErasedData, ErasedVaultNotes, MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError,
+    ErasedData, ErasedVaultNotes, ExtensionDescription, MemoryShortfall, ModelError, ModelSwitch,
+    ServedModels, StoreError,
 };
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
@@ -316,7 +317,7 @@ pub enum TaskCreation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubtaskCreation {
-    Created(Subtask),
+    Created(Box<Subtask>),
     UnknownTask,
     Blank,
 }
@@ -335,16 +336,18 @@ pub enum TaskError {
     /// The Project it is in, or is put in, is archived: the user brings it back first.
     #[error("the project is archived")]
     Archived,
-    /// The Project, Task or Subtask comes from a Connector and is read-only here (ADR 0047).
+    /// The Project, Task or Subtask comes from a Connector and is read-only here (ADR 0047). The text is the id of its
+    /// Extension.
     #[error("it comes from a Connector and is read-only here")]
-    Linked(Linked),
-    /// The Task or Subtask repeats at its Connector, and its due day is changed there (ADR 0050).
+    Linked(Linked, String),
+    /// The Task or Subtask repeats at its Connector, and its due day is changed there (ADR 0050). The text is the id of
+    /// its Extension.
     #[error("it repeats, and its due day is changed at the Connector")]
-    Repeats,
+    Repeats(String),
     /// A Linked Task has a Subtask that exists only here, which the delete at the Connector would not mirror: the user
-    /// deletes or moves that Subtask first.
+    /// deletes or moves that Subtask first. The text is the id of the Task's Extension.
     #[error("it has a subtask that exists only here")]
-    LocalSubtasks,
+    LocalSubtasks(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -596,10 +599,10 @@ pub struct HarnessView {
 
 /// A secret the backend reads from outside the configuration file, as the client may see it: its name, where it comes
 /// from, and whether it is set. The composition root works out `set`; the value never reaches the application core.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretStatus {
-    pub name: &'static str,
-    pub source: &'static str,
+    pub name: String,
+    pub source: String,
     pub set: bool,
 }
 
@@ -865,7 +868,7 @@ pub trait Rounds: Send + Sync {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncStatus {
     pub synced_at: Option<DateTime<Utc>>,
-    /// Fixed text, such as "Todoist did not answer." Never text from the Connector.
+    /// Fixed text, such as "Acme did not answer." Never text from the Connector.
     pub problem: Option<String>,
     /// Deletes that the Connector named and this Sync left for the next one.
     pub deletes_waiting: usize,
@@ -873,12 +876,11 @@ pub struct SyncStatus {
     pub running: bool,
 }
 
-/// The task Extension as the settings show it.
+/// A task Extension as the settings show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyncView {
-    /// "todoist". The backend ships one task Extension.
-    pub connector: String,
-    /// False when the Connector's token is not set: the client then offers no connect.
+    pub extension: ExtensionDescription,
+    /// False when the Extension's token is not set: the client then offers no connect.
     pub token_set: bool,
     pub settings: ExtensionSettings,
     pub status: SyncStatus,
@@ -888,7 +890,9 @@ pub struct SyncView {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncChange {
-    Saved(SyncView),
+    Saved(Box<SyncView>),
+    /// No task Extension has this id.
+    UnknownExtension,
     NoToken,
     NotConnected,
     Invalid,
@@ -897,16 +901,19 @@ pub enum SyncChange {
     ChoiceNeeded,
 }
 
-/// The user's controls for the task Extension and its Sync (ADR 0047). The model has none of them.
+/// The user's controls for the task Extensions and their Syncs (ADR 0047). The model has none of them. Each call
+/// names the Extension by its id; one that is not registered answers `UnknownExtension` or None.
 #[async_trait]
 pub trait TaskSync: Send + Sync {
-    async fn view(&self) -> Result<SyncView, StoreError>;
+    /// Every registered task Extension, also one with no token.
+    async fn list(&self) -> Result<Vec<SyncView>, StoreError>;
 
     /// Stores the user's answer as the standing Approval and starts a Sync.
-    async fn connect(&self) -> Result<SyncChange, StoreError>;
+    async fn connect(&self, extension: &str) -> Result<SyncChange, StoreError>;
 
-    /// Removes the answer. No Sync runs after it. The kept projects, the interval and the Linked Tasks stay.
-    async fn disconnect(&self) -> Result<SyncView, StoreError>;
+    /// Removes the answer. No Sync runs after it. The kept projects, the interval and the Linked Tasks stay. Nothing
+    /// of another Extension changes.
+    async fn disconnect(&self, extension: &str) -> Result<Option<SyncView>, StoreError>;
 
     /// Saves the kept projects and the interval and starts a Sync. When the kept projects changed, the point is
     /// cleared first so that Sync reads everything. Invalid for an interval outside 1 to 1440. A project that has a
@@ -914,11 +921,12 @@ pub trait TaskSync: Send + Sync {
     /// the Project. Nothing is sent to the Connector either way.
     async fn save(
         &self,
+        extension: &str,
         kept: Kept,
         interval_minutes: u32,
         unkept: Option<Unkept>,
     ) -> Result<SyncChange, StoreError>;
 
-    /// Starts a Sync now, for the user's button.
-    async fn run_now(&self) -> Result<SyncView, StoreError>;
+    /// Starts a Sync now, for the user's button and after a change to a Linked item of this Extension.
+    async fn run_now(&self, extension: &str) -> Result<Option<SyncView>, StoreError>;
 }

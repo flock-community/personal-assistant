@@ -467,7 +467,7 @@ async fn the_model_does_not_create_a_second_project_with_the_same_title() {
 
 async fn subtask(app: &App, task: &Task, title: &str) -> Subtask {
     match app.tasks.create_subtask(task.id, title, "", None).await.unwrap() {
-        SubtaskCreation::Created(subtask) => subtask,
+        SubtaskCreation::Created(subtask) => *subtask,
         other => panic!("{title} was not created: {other:?}"),
     }
 }
@@ -952,17 +952,18 @@ mod linked {
     /// "Mine" that is not linked.
     async fn seeded(app: &App) -> (Project, Task, Subtask, Task) {
         let store = &app.fakes.store;
-        store.save_extension_settings("todoist", &connected()).unwrap();
+        store.save_extension_settings("acme", &connected()).unwrap();
         store
             .put_linked_project(
-                "todoist",
+                "acme",
+                "Acme",
                 &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
             )
             .unwrap();
         let milk_id = store
-            .put_linked_task("todoist", store.projects().unwrap()[0].id, &remote("t1", None, "Buy milk"))
+            .put_linked_task("acme", store.projects().unwrap()[0].id, &remote("t1", None, "Buy milk"))
             .unwrap();
-        store.put_linked_subtask("todoist", milk_id, &remote("s1", Some("t1"), "Oat")).unwrap();
+        store.put_linked_subtask("acme", milk_id, &remote("s1", Some("t1"), "Oat")).unwrap();
         let mine = task(app, None, "Mine").await;
         let project = store.projects().unwrap().remove(0);
         let milk = store.all_tasks().unwrap().into_iter().find(|t| t.id == milk_id).unwrap();
@@ -971,7 +972,9 @@ mod linked {
 
     fn refused<T>(outcome: Result<T, TaskError>, expected: Linked, what: &str) {
         match outcome {
-            Err(TaskError::Linked(kind)) => assert_eq!(kind, expected, "{what}"),
+            Err(TaskError::Linked(kind, extension)) => {
+                assert_eq!((kind, extension.as_str()), (expected, "acme"), "{what}")
+            }
             Err(other) => panic!("{what}: {other}"),
             Ok(_) => panic!("{what} was not refused"),
         }
@@ -995,7 +998,7 @@ mod linked {
 
     fn agree_on(app: &App, id: &str, title: &str, description: &str, due: Option<NaiveDate>) {
         let agreed = Fields { title: title.into(), description: description.into(), due };
-        app.fakes.store.save_agreed("todoist", id, &agreed, &Replaced::default()).unwrap();
+        app.fakes.store.save_agreed("acme", id, &agreed, &Replaced::default()).unwrap();
     }
 
     #[tokio::test]
@@ -1060,7 +1063,7 @@ mod linked {
         let (_, milk, _, _) = seeded(&app).await;
         let agreed = Fields { title: "Buy milk".into(), description: String::new(), due: None };
         let replaced = Replaced { title: Some("Mine".into()), ..Replaced::default() };
-        app.fakes.store.save_agreed("todoist", "t1", &agreed, &replaced).unwrap();
+        app.fakes.store.save_agreed("acme", "t1", &agreed, &replaced).unwrap();
         assert!(!app.tasks.all_tasks().await.unwrap()[0].link.as_ref().unwrap().replaced.is_empty());
 
         assert_eq!(app.tasks.edit_task(milk.id, " ", "", None).await.unwrap(), TaskEdit::Blank);
@@ -1078,8 +1081,8 @@ mod linked {
         let (_, milk, oat, mine) = seeded(&app).await;
         let agreed = Fields { title: "Buy milk".into(), description: String::new(), due: None };
         let replaced = Replaced { description: Some("mine".into()), ..Replaced::default() };
-        app.fakes.store.save_agreed("todoist", "t1", &agreed, &replaced).unwrap();
-        app.fakes.store.save_agreed("todoist", "s1", &agreed, &replaced).unwrap();
+        app.fakes.store.save_agreed("acme", "t1", &agreed, &replaced).unwrap();
+        app.fakes.store.save_agreed("acme", "s1", &agreed, &replaced).unwrap();
 
         let task = app.tasks.dismiss_replaced_task(milk.id).await.unwrap().unwrap();
         let subtask = app.tasks.dismiss_replaced_subtask(oat.id).await.unwrap().unwrap();
@@ -1115,20 +1118,21 @@ mod linked {
     async fn the_due_day_of_a_linked_task_that_repeats_cannot_be_changed_here_but_its_text_can() {
         let app = App::new();
         let store = &app.fakes.store;
-        store.save_extension_settings("todoist", &connected()).unwrap();
+        store.save_extension_settings("acme", &connected()).unwrap();
         store
             .put_linked_project(
-                "todoist",
+                "acme",
+                "Acme",
                 &RemoteProject { id: "p1".into(), name: "Home".into(), archived: false },
             )
             .unwrap();
         let repeating =
             RemoteTask { due: day(1), repeats: Some("every day".into()), ..remote("t9", None, "Water") };
         let project = store.projects().unwrap()[0].id;
-        let task = store.put_linked_task("todoist", project, &repeating).unwrap();
+        let task = store.put_linked_task("acme", project, &repeating).unwrap();
         let fern =
             RemoteTask { due: day(1), repeats: Some("every day".into()), ..remote("s9", Some("t9"), "Fill") };
-        store.put_linked_subtask("todoist", task, &fern).unwrap();
+        store.put_linked_subtask("acme", task, &fern).unwrap();
         agree_on(&app, "t9", "Water", "", day(1));
         let subtask = store.all_subtasks().unwrap()[0].id;
 
@@ -1137,7 +1141,7 @@ mod linked {
             app.tasks.edit_task(task, "Water", "", None).await.map(drop),
             app.tasks.edit_subtask(subtask, "Fill", "", day(2)).await.map(drop),
         ] {
-            assert!(matches!(outcome, Err(TaskError::Repeats)));
+            assert!(matches!(outcome, Err(TaskError::Repeats(_))));
         }
         assert!(edits(&app).is_empty());
         assert_eq!(store.all_tasks().unwrap()[0].due, day(1));
@@ -1241,7 +1245,8 @@ mod linked {
         let store = &app.fakes.store;
         let project = store
             .put_linked_project(
-                "todoist",
+                "acme",
+                "Acme",
                 &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
             )
             .unwrap();
@@ -1250,14 +1255,14 @@ mod linked {
             repeats: Some("every day".into()),
             ..remote("t1", None, "Water the plants")
         };
-        store.put_linked_task("todoist", project, &water).unwrap();
+        store.put_linked_task("acme", project, &water).unwrap();
 
         let listing = told(&app, TaskTaint::None, "list_tasks", "{}").await;
 
         assert!(listing.connector_content);
         assert!(listing.result.contains("<connector-data>"));
-        assert!(listing.result.contains("- Shopping (from todoist)"));
-        assert!(listing.result.contains("Water the plants, due 2026-11-20, repeats every day, from todoist"));
+        assert!(listing.result.contains("- Shopping (from Acme)"));
+        assert!(listing.result.contains("Water the plants, due 2026-11-20, repeats every day, from Acme"));
     }
 
     #[tokio::test]
@@ -1279,9 +1284,9 @@ mod linked {
 
         let listing = told(&app, TaskTaint::None, "list_tasks", "{}").await;
 
-        assert!(listing.result.contains("Eggs, not yet sent to todoist"), "{}", listing.result);
+        assert!(listing.result.contains("Eggs, not yet sent to Acme"), "{}", listing.result);
         assert!(!listing.result.contains("Mine, not yet"));
-        assert!(listing.result.contains("subtask Oat, from todoist"));
+        assert!(listing.result.contains("subtask Oat, from Acme"));
     }
 
     #[tokio::test]
@@ -1318,7 +1323,7 @@ mod linked {
             let exchange = told(&app, TaskTaint::LinkedListing, name, arguments).await;
             assert_eq!(
                 exchange.result,
-                "Not deleted: this turn holds tasks from Todoist. The user can delete it in Tasks."
+                "Not deleted: this turn holds tasks from a task manager. The user can delete it in Tasks."
             );
         }
 
@@ -1335,42 +1340,42 @@ mod linked {
             (
                 "edit_task",
                 r#"{"task":"Buy milk","title":"x"}"#,
-                "Not changed: Buy milk is from Todoist and read-only here. Tell the user to change it in Todoist.",
+                "Not changed: Buy milk is from Acme and read-only here. Tell the user to change it in Acme.",
             ),
             (
                 "mark_task_done",
                 r#"{"task":"Buy milk","done":true}"#,
-                "Not changed: Buy milk is from Todoist and read-only here. Tell the user to change it in Todoist.",
+                "Not changed: Buy milk is from Acme and read-only here. Tell the user to change it in Acme.",
             ),
             (
                 "delete_task",
                 r#"{"task":"Buy milk"}"#,
-                "Not changed: Buy milk is from Todoist and read-only here. Tell the user to change it in Todoist.",
+                "Not changed: Buy milk is from Acme and read-only here. Tell the user to change it in Acme.",
             ),
             (
                 "edit_task",
                 r#"{"task":"Buy milk","subtask":"Oat","title":"x"}"#,
-                "Not changed: Buy milk is from Todoist and read-only here. Tell the user to change it in Todoist.",
+                "Not changed: Buy milk is from Acme and read-only here. Tell the user to change it in Acme.",
             ),
             (
                 "create_task",
                 r#"{"title":"x","subtask_of":"Buy milk"}"#,
-                "Not created: Buy milk is from Todoist and read-only here. Tell the user to add it in Todoist.",
+                "Not created: Buy milk is from Acme and read-only here. Tell the user to add it in Acme.",
             ),
             (
                 "edit_project",
                 r#"{"project":"Shopping","title":"x"}"#,
-                "Not changed: Shopping is from Todoist and read-only here. Tell the user to change it in Todoist.",
+                "Not changed: Shopping is from Acme and read-only here. Tell the user to change it in Acme.",
             ),
             (
                 "delete_project",
                 r#"{"project":"Shopping"}"#,
-                "Not changed: Shopping is from Todoist and read-only here. Tell the user to change it in Todoist.",
+                "Not changed: Shopping is from Acme and read-only here. Tell the user to change it in Acme.",
             ),
             (
                 "archive_project",
                 r#"{"project":"Shopping","archived":true}"#,
-                "Not changed: Shopping is from Todoist and read-only here. Tell the user to change it in Todoist.",
+                "Not changed: Shopping is from Acme and read-only here. Tell the user to change it in Acme.",
             ),
         ];
 
@@ -1395,7 +1400,7 @@ mod linked {
 
         assert_eq!(
             refused.result,
-            "Not created: Buy milk is from Todoist and read-only here. Tell the user to add it in Todoist."
+            "Not created: Buy milk is from Acme and read-only here. Tell the user to add it in Acme."
         );
         assert_eq!(app.tasks.all_subtasks().await.unwrap(), [oat]);
         assert!(creates(&app).is_empty());
@@ -1438,7 +1443,7 @@ mod linked {
         let tasks = app.tasks.all_tasks().await.unwrap();
         assert_eq!(tasks.iter().find(|t| t.id == own.id).unwrap().title, "Buy soy milk");
         assert!(tasks.iter().any(|t| t.title == "Buy milk" && t.link.is_some()));
-        assert_eq!(created.result, "Added the task Eggs to Shopping. It is not yet sent to todoist.");
+        assert_eq!(created.result, "Added the task Eggs to Shopping. It is not yet sent to Acme.");
         assert_eq!(shopping.title, "Shopping");
     }
 
@@ -1449,26 +1454,26 @@ mod linked {
         let store = &app.fakes.store;
         let project = store.projects().unwrap()[0].id;
         let old = RemoteTask { done: true, ..remote("t2", None, "Old chore") };
-        store.put_linked_task("todoist", project, &old).unwrap();
+        store.put_linked_task("acme", project, &old).unwrap();
         let old_step = RemoteTask { done: true, ..remote("s2", Some("t1"), "Old step") };
-        store.put_linked_subtask("todoist", milk.id, &old_step).unwrap();
+        store.put_linked_subtask("acme", milk.id, &old_step).unwrap();
 
         let listing = told(&app, TaskTaint::None, "list_tasks", "{}").await;
 
         assert!(listing.result.contains("Buy milk") && listing.result.contains("subtask Oat"));
         assert!(!listing.result.contains("Old chore") && !listing.result.contains("Old step"));
-        assert!(listing.result.contains("2 done tasks and subtasks from todoist are left out."));
+        assert!(listing.result.contains("2 done tasks and subtasks from Acme are left out."));
     }
 
     #[tokio::test]
     async fn a_listing_with_a_linked_subtask_under_a_task_that_is_not_linked_is_connector_content() {
         let app = App::new();
         let mine = task(&app, None, "Mine").await;
-        app.fakes.store.put_linked_subtask("todoist", mine.id, &remote("s9", Some("gone"), "Moved")).unwrap();
+        app.fakes.store.put_linked_subtask("acme", mine.id, &remote("s9", Some("gone"), "Moved")).unwrap();
 
         let listing = told(&app, TaskTaint::None, "list_tasks", "{}").await;
 
-        assert!(listing.result.contains("subtask Moved, from todoist"), "{}", listing.result);
+        assert!(listing.result.contains("subtask Moved, from Acme"), "{}", listing.result);
         assert!(listing.connector_content);
         assert!(listing.result.contains("<connector-data>"));
     }
@@ -1479,13 +1484,13 @@ mod linked {
         let (_, _, _, _) = seeded(&app).await;
         let store = &app.fakes.store;
         let project = store.projects().unwrap()[0].id;
-        store.put_linked_task("todoist", project, &remote("t5", None, "Buy milk")).unwrap();
+        store.put_linked_task("acme", project, &remote("t5", None, "Buy milk")).unwrap();
 
         let exchange = told(&app, TaskTaint::None, "edit_task", r#"{"task":"Buy milk","title":"x"}"#).await;
 
         assert_eq!(
             exchange.result,
-            "Not changed: 2 tasks are called Buy milk, all from Todoist and read-only here. Tell the user to change them in Todoist."
+            "Not changed: 2 tasks are called Buy milk, all from Acme and read-only here. Tell the user to change them in Acme."
         );
     }
 
@@ -1516,7 +1521,7 @@ mod linked {
         let app = App::new();
         let (_, milk, oat, _) = seeded(&app).await;
         agree_on(&app, "t1", "Buy milk", "", None);
-        app.fakes.store.save_extension_settings("todoist", &ExtensionSettings::default()).unwrap();
+        app.fakes.store.save_extension_settings("acme", &ExtensionSettings::default()).unwrap();
 
         let ticked = app.tasks.set_task_done(milk.id, true).await.unwrap().unwrap();
         app.tasks.edit_subtask(oat.id, "Soy", "", None).await.unwrap();
@@ -1529,7 +1534,7 @@ mod linked {
         assert_eq!(edited.title, "Buy oat milk");
         assert!(!edited.link.unwrap().pending);
         assert!(app.fakes.store.pending_changes().unwrap().is_empty());
-        let agreed = app.fakes.store.linked("todoist").unwrap().into_iter().find(|i| i.external_id == "t1");
+        let agreed = app.fakes.store.linked("acme").unwrap().into_iter().find(|i| i.external_id == "t1");
         assert_eq!(
             agreed.unwrap().agreed.unwrap().title,
             "Buy oat milk",
@@ -1546,7 +1551,7 @@ mod linked {
             consent: Some(Consent { id: ApprovalId::mint(), version: 1 }),
             ..connected()
         };
-        app.fakes.store.save_extension_settings("todoist", &older).unwrap();
+        app.fakes.store.save_extension_settings("acme", &older).unwrap();
 
         app.tasks.set_task_done(milk.id, true).await.unwrap();
         app.tasks.edit_task(milk.id, "Buy oat milk", "", None).await.unwrap();
@@ -1564,7 +1569,7 @@ mod linked {
         app.fakes
             .store
             .put_linked_task(
-                "todoist",
+                "acme",
                 milk.project.unwrap(),
                 &RemoteTask { description: "organic".into(), ..remote("t1", None, "Buy milk") },
             )
@@ -1627,22 +1632,22 @@ mod linked {
             (waiting[0].external_id.clone(), waiting[0].author, waiting[0].attempts),
             (new.id.to_string(), pa_domain::tasks::Author::User, 0)
         );
-        assert!(new.unsent);
+        assert!(new.unsent.is_some());
         let listed = app.tasks.all_tasks().await.unwrap();
         let eggs = listed.iter().find(|t| t.id == new.id).unwrap();
-        assert!(eggs.unsent && eggs.link.is_none() && eggs.waiting());
-        assert!(listed.iter().filter(|t| t.id != new.id && t.link.is_none()).all(|t| !t.unsent));
+        assert!(eggs.unsent.is_some() && eggs.link.is_none() && eggs.waiting());
+        assert!(listed.iter().filter(|t| t.id != new.id && t.link.is_none()).all(|t| t.unsent.is_none()));
     }
 
     #[tokio::test]
     async fn a_task_created_while_not_connected_stores_no_create() {
         let app = App::new();
         let (shopping, ..) = seeded(&app).await;
-        app.fakes.store.save_extension_settings("todoist", &ExtensionSettings::default()).unwrap();
+        app.fakes.store.save_extension_settings("acme", &ExtensionSettings::default()).unwrap();
 
         let new = task(&app, Some(&shopping), "Eggs").await;
 
-        assert!(creates(&app).is_empty() && !new.unsent);
+        assert!(creates(&app).is_empty() && new.unsent.is_none());
     }
 
     #[tokio::test]
@@ -1658,7 +1663,7 @@ mod linked {
         app.tasks.answer(call, TaskTaint::None).await.unwrap();
 
         assert!(creates(&app).is_empty());
-        assert!(app.tasks.all_tasks().await.unwrap().iter().any(|t| t.title == "Eggs" && !t.unsent));
+        assert!(app.tasks.all_tasks().await.unwrap().iter().any(|t| t.title == "Eggs" && t.unsent.is_none()));
     }
 
     #[tokio::test]
@@ -1680,9 +1685,15 @@ mod linked {
 
         let waiting: Vec<String> = creates(&app).into_iter().map(|c| c.external_id).collect();
         assert_eq!(waiting, [soy.id.to_string(), eggs.id.to_string(), dozen.id.to_string()]);
-        assert!(soy.unsent && dozen.unsent);
+        assert!(soy.unsent.is_some() && dozen.unsent.is_some());
         assert!(
-            app.tasks.all_subtasks().await.unwrap().iter().filter(|s| s.link.is_none()).all(|s| s.unsent)
+            app.tasks
+                .all_subtasks()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|s| s.link.is_none())
+                .all(|s| s.unsent.is_some())
         );
     }
 
@@ -1813,12 +1824,12 @@ mod linked {
         let app = App::new();
         let (_, milk, ..) = seeded(&app).await;
         // Added while not connected: it has no counterpart and no create waits for it.
-        app.fakes.store.save_extension_settings("todoist", &ExtensionSettings::default()).unwrap();
+        app.fakes.store.save_extension_settings("acme", &ExtensionSettings::default()).unwrap();
         app.tasks.create_subtask(milk.id, "Only here", "", None).await.unwrap();
-        app.fakes.store.save_extension_settings("todoist", &connected()).unwrap();
+        app.fakes.store.save_extension_settings("acme", &connected()).unwrap();
 
         match app.tasks.delete_task(milk.id).await {
-            Err(TaskError::LocalSubtasks) => {}
+            Err(TaskError::LocalSubtasks(_)) => {}
             other => panic!("{other:?}"),
         }
 
@@ -1856,7 +1867,7 @@ mod linked {
     async fn deleting_while_not_connected_deletes_here_only_and_stores_nothing() {
         let app = App::new();
         let (_, milk, ..) = seeded(&app).await;
-        app.fakes.store.save_extension_settings("todoist", &ExtensionSettings::default()).unwrap();
+        app.fakes.store.save_extension_settings("acme", &ExtensionSettings::default()).unwrap();
 
         assert!(app.tasks.delete_task(milk.id).await.unwrap().is_some());
 

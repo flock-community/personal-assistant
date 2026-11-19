@@ -314,7 +314,7 @@ impl Backend {
             notebook: None,
             vault: Arc::new(NoVault),
             vault_settings: Arc::new(store.clone()),
-            task_extension: None,
+            task_extensions: Vec::new(),
             sync: Arc::new(store.clone()),
         };
         let services = Services::new(ports, settings.clone(), tokens())?;

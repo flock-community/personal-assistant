@@ -253,7 +253,8 @@ pub struct CalendarConfig {
 pub struct ConnectorsConfig {
     pub gmail: GmailConfig,
     pub web_search: WebSearchConfig,
-    pub todoist: TodoistConfig,
+    /// The section of the Todoist Extension; another task Extension adds its own next to it.
+    pub todoist: pa_extension_todoist::TodoistConfig,
 }
 
 /// The web search Connector (ADR 0034), off by default: a SearXNG instance at `url`.
@@ -267,20 +268,6 @@ pub struct WebSearchConfig {
 impl Default for WebSearchConfig {
     fn default() -> Self {
         Self { enabled: false, url: "http://127.0.0.1:8888".into() }
-    }
-}
-
-/// The Todoist Connector (ADR 0046, ADR 0047). The user connects it in the client. The token comes from
-/// TODOIST_API_TOKEN only.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct TodoistConfig {
-    pub url: String,
-}
-
-impl Default for TodoistConfig {
-    fn default() -> Self {
-        Self { url: "https://api.todoist.com".into() }
     }
 }
 
@@ -693,13 +680,6 @@ impl Config {
         search.enabled.then_some(search.url.as_str())
     }
 
-    /// The address and the token of the Todoist Connector, when TODOIST_API_TOKEN is set and not blank.
-    pub fn todoist_setup(&self, environment: &dyn Environment) -> Option<(String, String)> {
-        let token = environment.var("TODOIST_API_TOKEN")?;
-        let token = token.trim();
-        (!token.is_empty()).then(|| (self.connectors.todoist.url.clone(), token.to_string()))
-    }
-
     /// The application settings; fails on a budget without room for the current Message or an unknown time zone.
     pub fn settings(&self) -> anyhow::Result<Settings> {
         let c = &self.context;
@@ -822,7 +802,7 @@ impl Config {
     /// The configuration the client shows and never changes (ADR 0036). The server and database sections are left
     /// out, and so is every secret.
     pub fn fixed(&self, environment: &dyn Environment) -> Vec<(&'static str, Option<String>)> {
-        vec![
+        let mut fixed = vec![
             ("inference.engine", Some(self.inference.engine.clone())),
             ("inference.base_url", Some(self.inference.base_url.clone())),
             ("inference.embedding_base_url", Some(self.inference.embedding_base_url.clone())),
@@ -830,8 +810,14 @@ impl Config {
             ("inference.embedding_model", self.inference.embedding_model.clone()),
             ("notebook.path", self.notebook_folder(environment).map(|path| path.display().to_string())),
             ("connectors.web_search.url", Some(self.connectors.web_search.url.clone())),
-            ("connectors.todoist.url", Some(self.connectors.todoist.url.clone())),
-        ]
+        ];
+        fixed.extend(
+            crate::extensions::shipped(self)
+                .into_iter()
+                .flat_map(|e| e.settings)
+                .map(|(key, value)| (key, Some(value))),
+        );
+        fixed
     }
 
     /// Whether each secret is set, and where it comes from. Only presence is read here: no value leaves this function,
@@ -840,33 +826,40 @@ impl Config {
         let set = |name: &str| environment.var(name).is_some();
         let model_key = if self.inference.engine == "omlx" { "OMLX_API_KEY" } else { "LLAMA_API_KEY" };
         let mut secrets = vec![
-            SecretStatus { name: "Model server API key", source: model_key, set: set(model_key) },
             SecretStatus {
-                name: "Calendar address",
-                source: "CALENDAR_ICS_URL",
+                name: "Model server API key".into(),
+                source: model_key.into(),
+                set: set(model_key),
+            },
+            SecretStatus {
+                name: "Calendar address".into(),
+                source: "CALENDAR_ICS_URL".into(),
                 set: !self.calendar.ics_url.is_empty(),
             },
         ];
-        secrets.push(SecretStatus {
-            name: "Todoist API token",
-            source: "TODOIST_API_TOKEN",
-            set: self.todoist_setup(environment).is_some(),
-        });
-        secrets.extend(GMAIL_CREDENTIALS.map(|name| SecretStatus {
-            name: match name {
-                "GMAIL_CLIENT_ID" => "Gmail client id",
-                "GMAIL_CLIENT_SECRET" => "Gmail client secret",
-                _ => "Gmail refresh token",
-            },
-            source: name,
-            set: set(name),
+        secrets.extend(crate::extensions::shipped(self).into_iter().map(|extension| SecretStatus {
+            name: format!("{} API token", extension.description.name),
+            set: extension.token(environment).is_some(),
+            source: extension.description.token_variable,
+        }));
+        secrets.extend(GMAIL_CREDENTIALS.map(|name| {
+            SecretStatus {
+                name: match name {
+                    "GMAIL_CLIENT_ID" => "Gmail client id",
+                    "GMAIL_CLIENT_SECRET" => "Gmail client secret",
+                    _ => "Gmail refresh token",
+                }
+                .into(),
+                source: name.into(),
+                set: set(name),
+            }
         }));
         let (source, encrypted) = match self.database.encryption {
             Encryption::Off => ("none: database.encryption is off", false),
             Encryption::KeyFile => ("the file PA_DB_KEY_FILE (database.key_file) names", true),
             Encryption::Keychain => ("the macOS login Keychain", true),
         };
-        secrets.push(SecretStatus { name: "Database key", source, set: encrypted });
+        secrets.push(SecretStatus { name: "Database key".into(), source: source.into(), set: encrypted });
         secrets
     }
 }

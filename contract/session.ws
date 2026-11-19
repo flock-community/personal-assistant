@@ -718,7 +718,9 @@ type SyncProject {
   chosen: Boolean
 }
 
-/* The task Extension and its Sync (ADR 0047). tokenSet false: the backend has no token for the Connector and connect
+/* A task Extension and its Sync (ADR 0047). id is the Connector's name as a link stores it (the linked of a Project, Task
+   or Subtask) and what the paths below take; name is what the client shows the user. tokenVariable is the environment
+   variable the backend reads the token from. tokenSet false: the backend has no token for the Connector and connect
    is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
    the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
    and deletes included, until the user confirms again with ConnectSync. keepAll: every project is kept,
@@ -726,7 +728,9 @@ type SyncProject {
    longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
    deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. */
 type SyncView {
-  connector: String,
+  id: String,
+  name: String,
+  tokenVariable: String,
   tokenSet: Boolean,
   connected: Boolean,
   changesApproved: Boolean,
@@ -742,8 +746,8 @@ type SyncView {
 
 /* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds keeps none.
    intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local Project and is no
-   longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local Project. Todoist keeps
-   everything either way. Absent when no such project is dropped. */
+   longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local Project. The Connector
+   keeps everything either way. Absent when no such project is dropped. */
 type SyncSettings {
   keepAll: Boolean,
   projectIds: String[],
@@ -751,34 +755,42 @@ type SyncSettings {
   unkept: String?
 }
 
-endpoint GetSync GET /sync -> {
-  200 -> SyncView
+/* Every task Extension the backend has, also one with no token, each with its own Sync. An Extension the backend no
+   longer has but that stored Projects, Tasks, changes or an answer still name is listed after them: its id is its
+   name, tokenSet is false, it reads and sends nothing, and it can be disconnected and its projects stopped being kept.
+   The paths below name one by its id; an id no Extension has and nothing stored names is 404. */
+endpoint GetSyncs GET /sync -> {
+  200 -> SyncView[]
 }
 
 /* The user's answer to what the Extension reads and changes: the standing Approval for the Sync, and for what the
    dialog says now. Also the answer to the prompt that asks again after a text changed. Requests a Sync.
    409 with code no-token: the backend has no token for the Connector. */
-endpoint ConnectSync POST /sync/connect -> {
+endpoint ConnectSync POST /sync/{extension: String}/connect -> {
   200 -> SyncView
+  404 -> Problem
   409 -> Problem
 }
 
 /* Removes that answer. No Sync runs after it. The kept projects, the interval and the Linked Tasks stay. */
-endpoint DisconnectSync POST /sync/disconnect -> {
+endpoint DisconnectSync POST /sync/{extension: String}/disconnect -> {
   200 -> SyncView
+  404 -> Problem
 }
 
 /* Saves the settings and requests a Sync. 400 with code invalid-fields. 409 with code not-connected, or choice-needed when a
    project with a local Project is dropped and unkept is absent: nothing is saved. */
-endpoint SaveSyncSettings PUT SyncSettings /sync/settings -> {
+endpoint SaveSyncSettings PUT SyncSettings /sync/{extension: String}/settings -> {
   200 -> SyncView
   400 -> Problem
+  404 -> Problem
   409 -> Problem
 }
 
 /* Requests a Sync now and answers at once: running tells whether it is under way, syncedAt when one last finished. */
-endpoint RunSync POST /sync/run -> {
+endpoint RunSync POST /sync/{extension: String}/run -> {
   200 -> SyncView
+  404 -> Problem
 }
 
 /* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open note tasks, the
@@ -1176,7 +1188,7 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
 
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
    priority first. A Task is in at most one Project: projectId null is none. linked names the Connector a Project,
-   Task or Subtask is the local copy of, such as "todoist"; null for one that stays on this machine. repeats is that
+   Task or Subtask is the local copy of, such as the id of a task Extension; null for one that stays on this machine. repeats is that
    Connector's rule for a Linked Task that repeats, as text. pending: the user completed, reopened or edited the Linked
    Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask with linked null
    it says that its create waits, so it has no counterpart yet (a Task in a linked Project with linked null and pending
@@ -1309,7 +1321,8 @@ endpoint EditProject PUT ProjectDraft /projects/{id: String} -> {
    change to a Linked Task, a linked Subtask or a linked Project answers 409 with code linked-task, linked-subtask or
    linked-project, except moving in the order, marking a Linked Task or a linked Subtask done or not done, editing
    its title, description and due day, adding a Subtask to a Linked Task and deleting a Linked Task or a linked
-   Subtask (ADR 0049). */
+   Subtask (ADR 0049). The description of each of these 409s, and of repeating-task and local-subtasks, is the id of the
+   task Extension the item belongs to. */
 endpoint DeleteProject DELETE /projects/{id: String} -> {
   200 -> Project
   404 -> Problem

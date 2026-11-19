@@ -34,13 +34,13 @@ use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path}
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
-    Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData, ExtensionError, FactStore,
-    HarnessStore, LinkedItem, LinkedProject, ListedSession, MailAssistStore, ModeStore, ModelError,
-    ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction,
-    PersonalDataStore, RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore,
-    ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply, SyncStore, TaskExtension,
-    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError,
-    VaultFolder, VaultSettingStore, VaultText, WrittenNote, WrittenPage,
+    Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData, ExtensionDescription,
+    ExtensionError, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedSession, MailAssistStore,
+    ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
+    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, ReplyFailure,
+    ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError,
+    StreamedReply, SyncStore, TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
+    UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -898,7 +898,12 @@ impl SyncStore for InMemoryStore {
         Ok(())
     }
 
-    fn put_linked_project(&self, connector: &str, project: &RemoteProject) -> Result<ProjectId, StoreError> {
+    fn put_linked_project(
+        &self,
+        connector: &str,
+        connector_name: &str,
+        project: &RemoteProject,
+    ) -> Result<ProjectId, StoreError> {
         Ok(self.with(|s| {
             let linked = |p: &Project| {
                 p.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == project.id)
@@ -907,12 +912,15 @@ impl SyncStore for InMemoryStore {
                 let taken = s.projects.iter().enumerate().any(|(i, p)| i != at && p.title == project.name);
                 let known = &mut s.projects[at];
                 (known.title, known.archived) =
-                    (linked_title(connector, &project.name, taken), project.archived);
+                    (linked_title(connector_name, &project.name, taken), project.archived);
                 return known.id;
             }
             let id = ProjectId::mint();
-            let title =
-                linked_title(connector, &project.name, s.projects.iter().any(|p| p.title == project.name));
+            let title = linked_title(
+                connector_name,
+                &project.name,
+                s.projects.iter().any(|p| p.title == project.name),
+            );
             s.projects.push(Project {
                 id,
                 title,
@@ -1014,6 +1022,29 @@ impl SyncStore for InMemoryStore {
                 });
             }
             items
+        }))
+    }
+
+    fn stored_connectors(&self) -> Result<Vec<String>, StoreError> {
+        Ok(self.with(|s| {
+            let named = |link: &Option<Link>| link.as_ref().map(|l| l.connector.clone());
+            let mut found: Vec<String> = s
+                .projects
+                .iter()
+                .filter_map(|p| named(&p.link))
+                .chain(s.tasks.iter().filter_map(|t| named(&t.link)))
+                .chain(s.subtasks.iter().filter_map(|t| named(&t.link)))
+                .chain(s.changes.iter().map(|c| c.connector.clone()))
+                .chain(
+                    s.extension_settings
+                        .iter()
+                        .filter(|(_, settings)| settings.connected_at.is_some())
+                        .map(|(connector, _)| connector.clone()),
+                )
+                .collect();
+            found.sort();
+            found.dedup();
+            found
         }))
     }
 
@@ -1374,7 +1405,7 @@ impl SyncStore for InMemoryStore {
                     notice: None,
                 }),
                 repeats: task.repeats.clone(),
-                unsent: false,
+                unsent: None,
                 below: Vec::new(),
             });
             s.follow(connector, &task.id, parent);
@@ -1421,7 +1452,7 @@ impl SyncStore for InMemoryStore {
                     notice: None,
                 }),
                 repeats: task.repeats.clone(),
-                unsent: false,
+                unsent: None,
             });
             s.follow(connector, &task.id, id);
             id
@@ -1561,10 +1592,6 @@ impl FakeTaskExtension {
 
 #[async_trait]
 impl TaskExtension for FakeTaskExtension {
-    fn connector(&self) -> &str {
-        "todoist"
-    }
-
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
         self.asked_since.lock().unwrap().push(since.map(str::to_string));
         let hold = self.hold.lock().unwrap().take();
@@ -3050,6 +3077,8 @@ pub struct Fakes {
     pub gmail: Option<Arc<FakeGmail>>,
     pub vault: Arc<InMemoryVault>,
     pub task_extension: Option<Arc<FakeTaskExtension>>,
+    /// A second task Extension next to the first, with another id and name.
+    pub second_task_extension: Option<Arc<FakeTaskExtension>>,
 }
 
 impl Fakes {
@@ -3065,11 +3094,19 @@ impl Fakes {
             gmail: None,
             vault: Arc::new(InMemoryVault::default()),
             task_extension: None,
+            second_task_extension: None,
         }
     }
 
+    /// The task Extension "acme", named Acme. Without it the Extension is listed with no token.
     pub fn with_task_extension(mut self) -> Self {
         self.task_extension = Some(Arc::new(FakeTaskExtension::default()));
+        self
+    }
+
+    /// A second task Extension, "bolt", named "Bolt Tasks" (not its capitalised id), beside the first.
+    pub fn with_second_task_extension(mut self) -> Self {
+        self.second_task_extension = Some(Arc::new(FakeTaskExtension::default()));
         self
     }
 
@@ -3149,7 +3186,22 @@ impl Fakes {
             notebook: self.folder.as_ref().map(|f| f.clone() as Arc<dyn NotebookFolder>),
             vault: self.vault.clone(),
             vault_settings: self.store.clone(),
-            task_extension: self.task_extension.as_ref().map(|e| e.clone() as Arc<dyn TaskExtension>),
+            task_extensions: [
+                ("acme", "Acme", "ACME_API_TOKEN", &self.task_extension),
+                ("bolt", "Bolt Tasks", "BOLT_API_TOKEN", &self.second_task_extension),
+            ]
+            .into_iter()
+            // The second is listed only when asked for; the first always, as a token that is not set.
+            .filter(|(id, _, _, client)| *id == "acme" || client.is_some())
+            .map(|(id, name, token_variable, client)| RegisteredExtension {
+                description: ExtensionDescription {
+                    id: id.into(),
+                    name: name.into(),
+                    token_variable: token_variable.into(),
+                },
+                client: client.as_ref().map(|e| e.clone() as Arc<dyn TaskExtension>),
+            })
+            .collect(),
             sync: self.store.clone(),
         }
     }

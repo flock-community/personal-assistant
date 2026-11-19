@@ -15,8 +15,8 @@ use pa_domain::tasks::{
 use super::{Ports, kind};
 use crate::port::inbound::{SyncChange, SyncStatus, SyncView, TaskSync};
 use crate::port::outbound::{
-    Clock, DisclosureStore, ExtensionError, LinkedItem, StoreError, SyncStore, TaskExtension, Transactions,
-    in_transaction,
+    Clock, DisclosureStore, ExtensionDescription, ExtensionError, LinkedItem, RegisteredExtension,
+    StoreError, SyncStore, TaskExtension, Transactions, in_transaction,
 };
 
 /// The most Tasks one Sync deletes (ADR 0047). The rest wait for the next Sync.
@@ -36,12 +36,14 @@ enum Point {
     Clear,
 }
 
-/// The Sync (ADR 0047): a background pass, outside any Session and outside a Round, that reads the changes at a
+/// The Sync (ADR 0047) of one task Extension: a background pass, outside any Session and outside a Round, that reads the changes at a
 /// Connector through its Extension and applies them to the local Projects and Tasks. Before it reads it sends the
 /// completions the user made to a Linked Task, and after it reads and merges it sends the edits, under the Approval the
 /// user gave when connecting (ADR 0049). An edit is never sent before the read: it could overwrite a change made at the
 /// Connector that the Sync has not seen.
 pub struct SyncService {
+    description: ExtensionDescription,
+    /// None without a token: nothing is read or sent.
     extension: Option<Arc<dyn TaskExtension>>,
     store: Arc<dyn SyncStore>,
     transactions: Arc<dyn Transactions>,
@@ -72,20 +74,12 @@ struct Failure {
     slow: bool,
 }
 
-fn capitalized(word: &str) -> String {
-    let mut word = word.to_string();
-    word[..1].make_ascii_uppercase();
-    word
-}
-
 impl Failure {
-    fn read(connector: &str, cause: &ExtensionError) -> Self {
+    fn read(name: &str, cause: &ExtensionError) -> Self {
         if cause.is_slow_down() {
-            return Self::slow_down(connector);
+            return Self::slow_down(name);
         }
-        let name = capitalized(connector);
-        // The Extension answers 401 or 403 when the Connector refuses the token.
-        let problem = if matches!(cause.0.as_str(), "status 401" | "status 403") {
+        let problem = if cause.is_credentials_refused() {
             format!("{name} refused the token.")
         } else {
             format!("{name} did not answer.")
@@ -93,12 +87,9 @@ impl Failure {
         Self { problem, cause: kind(cause), slow: false }
     }
 
-    fn slow_down(connector: &str) -> Self {
+    fn slow_down(name: &str) -> Self {
         Self {
-            problem: format!(
-                "{} asked to slow down. The changes wait and are sent at a later Sync.",
-                capitalized(connector)
-            ),
+            problem: format!("{name} asked to slow down. The changes wait and are sent at a later Sync."),
             cause: "asked to slow down".into(),
             slow: true,
         }
@@ -110,9 +101,10 @@ impl Failure {
 }
 
 impl SyncService {
-    pub fn new(ports: &Ports) -> Self {
+    pub fn new(ports: &Ports, registered: &RegisteredExtension) -> Self {
         Self {
-            extension: ports.task_extension.clone(),
+            description: registered.description.clone(),
+            extension: registered.client.clone(),
             store: ports.sync.clone(),
             transactions: ports.transactions.clone(),
             disclosures: ports.disclosures.clone(),
@@ -178,8 +170,10 @@ impl SyncService {
 
     /// Runs a Sync when the Extension's interval has passed since the last one. The background loop calls this.
     pub async fn run_if_due(&self) {
-        let Some(extension) = &self.extension else { return };
-        let Ok(settings) = self.store.extension_settings(extension.connector()) else { return };
+        if self.extension.is_none() {
+            return;
+        }
+        let Ok(settings) = self.store.extension_settings(self.id()) else { return };
         let due = self.last_run.lock().expect("last run lock").is_none_or(|last| {
             self.clock.now() - last >= chrono::Duration::minutes(i64::from(settings.interval_minutes))
         });
@@ -206,7 +200,7 @@ impl SyncService {
     /// None when not connected or when the settings changed during the read; else how many named deletes were left for
     /// the next Sync.
     async fn sync(&self, extension: &dyn TaskExtension) -> Result<Option<usize>, Failure> {
-        let connector = extension.connector();
+        let connector = self.id();
         let stored = Failure::store;
         let settings = self.store.extension_settings(connector).map_err(|e| stored(&e))?;
         if settings.connected_at.is_none() {
@@ -231,7 +225,7 @@ impl SyncService {
         self.send(extension, &settings, false, &HashSet::new(), &HashSet::new(), false).await?;
         let since = self.store.sync_point(connector).map_err(|e| stored(&e))?;
         let mut changes =
-            extension.changes(since.as_deref()).await.map_err(|e| Failure::read(connector, &e))?;
+            extension.changes(since.as_deref()).await.map_err(|e| Failure::read(self.name(), &e))?;
         let linked = self.store.linked(connector).map_err(|e| stored(&e))?;
         let local_projects = self.store.linked_projects(connector).map_err(|e| stored(&e))?;
         // Archived as the Sync leaves them: an archived Project names none of its tasks, so none is asked for.
@@ -292,7 +286,7 @@ impl SyncService {
             match extension.task(&id).await {
                 Ok(Some(task)) => changes.tasks.push(task),
                 Ok(None) => changes.removed.push((id, Removal::Deleted)),
-                Err(error) if error.is_slow_down() => return Err(Failure::read(connector, &error)),
+                Err(error) if error.is_slow_down() => return Err(Failure::read(self.name(), &error)),
                 Err(error) => {
                     ask_failed = true;
                     tracing::debug!(error = kind(&error), "one task could not be asked for");
@@ -353,11 +347,17 @@ impl SyncService {
         touched: &HashSet<String>,
         partial: bool,
     ) -> Result<(), Failure> {
-        let connector = extension.connector();
+        let connector = self.id();
         let Some(approval) = settings.approves_changes() else { return Ok(()) };
         let stored = Failure::store;
         let going = {
-            let rows = self.store.pending_changes().map_err(|e| stored(&e))?;
+            let rows: Vec<PendingChange> = self
+                .store
+                .pending_changes()
+                .map_err(|e| stored(&e))?
+                .into_iter()
+                .filter(|c| c.connector == connector)
+                .collect();
             going_with_deletes(&self.store.linked(connector).map_err(|e| stored(&e))?, &rows)
         };
         let phases: &[Phase] =
@@ -414,7 +414,7 @@ impl SyncService {
         approval: Consent,
         change: &PendingChange,
     ) -> Result<(), Failure> {
-        let connector = extension.connector();
+        let connector = self.id();
         let stored = Failure::store;
         let Some(outgoing) = self.begin_send(connector, approval, change).map_err(|e| stored(&e))? else {
             return Ok(());
@@ -437,7 +437,7 @@ impl SyncService {
                 };
                 self.sent(connector, change, tasks, wrote).map_err(|e| stored(&e))?;
             }
-            Err(error) if error.is_slow_down() => return Err(self.slowed_down(connector, change)),
+            Err(error) if error.is_slow_down() => return Err(self.slowed_down(change)),
             Err(error) => tracing::warn!(error = kind(&error), "a change is sent again at the next Sync"),
         }
         Ok(())
@@ -445,9 +445,9 @@ impl SyncService {
 
     /// The Connector refused the send and asked to slow down: the attempt `begin_*` counted is not counted (`change` is
     /// the row as it was before), and the Sync ends with the problem for the settings page.
-    fn slowed_down(&self, connector: &str, change: &PendingChange) -> Failure {
+    fn slowed_down(&self, change: &PendingChange) -> Failure {
         match in_transaction(self.transactions.as_ref(), || self.store.restore_attempt(change)) {
-            Ok(()) => Failure::slow_down(connector),
+            Ok(()) => Failure::slow_down(self.name()),
             Err(error) => Failure::store(&error),
         }
     }
@@ -460,7 +460,7 @@ impl SyncService {
         approval: Consent,
         change: &PendingChange,
     ) -> Result<bool, Failure> {
-        let connector = extension.connector();
+        let connector = self.id();
         let stored = Failure::store;
         let Some(new) = self.begin_create(connector, approval, change).map_err(|e| stored(&e))? else {
             return Ok(false);
@@ -468,7 +468,7 @@ impl SyncService {
         match extension.create(&new, &change.key).await {
             Ok(Some(task)) => self.created(connector, change, &task).map_err(|e| stored(&e))?,
             Ok(None) => self.not_created(connector, change).map_err(|e| stored(&e))?,
-            Err(error) if error.is_slow_down() => return Err(self.slowed_down(connector, change)),
+            Err(error) if error.is_slow_down() => return Err(self.slowed_down(change)),
             Err(error) => tracing::warn!(error = kind(&error), "a create is sent again at the next Sync"),
         }
         Ok(true)
@@ -483,7 +483,7 @@ impl SyncService {
         change: &PendingChange,
         touched: &HashSet<String>,
     ) -> Result<bool, Failure> {
-        let connector = extension.connector();
+        let connector = self.id();
         let stored = Failure::store;
         let id = &change.external_id;
         // The delete names the id the link held when it was stored. An item that no longer has that link is not deleted
@@ -517,7 +517,7 @@ impl SyncService {
         }
         let seen = match extension.task(id).await {
             Ok(seen) => seen,
-            Err(error) if error.is_slow_down() => return Err(Failure::read(connector, &error)),
+            Err(error) if error.is_slow_down() => return Err(Failure::read(self.name(), &error)),
             Err(error) => {
                 tracing::warn!(error = kind(&error), "a delete waits for the next Sync");
                 return Ok(false);
@@ -553,7 +553,7 @@ impl SyncService {
         };
         match extension.delete(id, &change.key).await {
             Ok(()) => self.deleted(connector, change).map_err(|e| stored(&e))?,
-            Err(error) if error.is_slow_down() => return Err(self.slowed_down(connector, change)),
+            Err(error) if error.is_slow_down() => return Err(self.slowed_down(change)),
             Err(error) => tracing::warn!(error = kind(&error), "a delete is sent again at the next Sync"),
         }
         Ok(true)
@@ -568,7 +568,9 @@ impl SyncService {
             }
             self.store.remove_change(&change.key)?;
             // The Connector deletes the sub-tasks below a task with it, and here they are Subtasks next to it.
-            let rows = self.store.pending_changes()?;
+            // Only this Extension's rows: another may hold the same external ids.
+            let rows: Vec<PendingChange> =
+                self.store.pending_changes()?.into_iter().filter(|c| c.connector == connector).collect();
             for below in below_of(&self.store.linked(connector)?, &change.external_id) {
                 self.store.delete_linked(connector, &below.external_id)?;
                 // What the user changed there went with it.
@@ -1009,7 +1011,7 @@ impl SyncService {
             self.store.drop_connector_project(connector, id)?;
         }
         for project in changes.projects.iter().filter(|p| kept.holds(&p.id)) {
-            self.store.put_linked_project(connector, project)?;
+            self.store.put_linked_project(connector, self.name(), project)?;
         }
         let local: HashMap<String, ProjectId> = self
             .store
@@ -1385,7 +1387,7 @@ impl SyncService {
         kept: &Kept,
         changes: &mut TaskChanges,
     ) -> Result<(HashMap<String, RemoteTask>, HashSet<String>), Failure> {
-        let connector = extension.connector();
+        let connector = self.id();
         let mut index: HashMap<String, RemoteTask> =
             changes.tasks.iter().map(|t| (t.id.clone(), t.clone())).collect();
         let sub_tasks: Vec<RemoteTask> = changes
@@ -1420,7 +1422,7 @@ impl SyncService {
                         changes.tasks.push(found);
                     }
                     Ok(None) => break,
-                    Err(error) if error.is_slow_down() => return Err(Failure::read(connector, &error)),
+                    Err(error) if error.is_slow_down() => return Err(Failure::read(self.name(), &error)),
                     Err(error) => {
                         tracing::warn!(error = kind(&error), "a sub-task is left for the next Sync");
                         unreachable.insert(parent);
@@ -1434,10 +1436,113 @@ impl SyncService {
     }
 }
 
+/// Every task Extension's Sync, found by the Extension's id. Each has its own running flag, asked ids, slow-down state and
+/// interval; the store keeps their data apart by the id.
+pub struct Syncs {
+    ports: Ports,
+    services: Vec<Arc<SyncService>>,
+}
+
+impl Syncs {
+    pub fn new(ports: &Ports) -> Self {
+        Self {
+            ports: ports.clone(),
+            services: ports.task_extensions.iter().map(|e| Arc::new(SyncService::new(ports, e))).collect(),
+        }
+    }
+
+    /// A Sync for an Extension that stored rows name and the build does not register: listed under its id, with no
+    /// client, so it can be seen, disconnected and its Projects stopped being kept, and nothing is read or sent.
+    fn unregistered(&self, id: &str) -> SyncService {
+        let description =
+            ExtensionDescription { id: id.into(), name: id.into(), token_variable: String::new() };
+        SyncService::new(&self.ports, &RegisteredExtension { description, client: None })
+    }
+
+    /// The Sync of the Extension: a registered one, or one only stored rows name.
+    fn resolve(&self, extension: &str) -> Result<Option<Arc<SyncService>>, StoreError> {
+        if let Some(service) = self.get(extension) {
+            return Ok(Some(service.clone()));
+        }
+        let stored = self.ports.sync.stored_connectors()?;
+        Ok(stored.iter().any(|id| id == extension).then(|| Arc::new(self.unregistered(extension))))
+    }
+
+    pub fn services(&self) -> &[Arc<SyncService>] {
+        &self.services
+    }
+
+    pub fn get(&self, extension: &str) -> Option<&Arc<SyncService>> {
+        self.services.iter().find(|s| s.id() == extension)
+    }
+
+    /// Waits for every Sync under way and keeps the next from starting while the guards live (ADR 0041).
+    pub async fn hold(&self) -> Vec<tokio::sync::MutexGuard<'_, ()>> {
+        let mut guards = Vec::new();
+        for service in &self.services {
+            guards.push(service.hold().await);
+        }
+        guards
+    }
+}
+
 #[async_trait]
-impl TaskSync for SyncService {
-    async fn view(&self) -> Result<SyncView, StoreError> {
-        let connector = self.connector();
+impl TaskSync for Syncs {
+    async fn list(&self) -> Result<Vec<SyncView>, StoreError> {
+        let mut views = Vec::new();
+        for service in &self.services {
+            views.push(service.view().await?);
+        }
+        for id in self.ports.sync.stored_connectors()? {
+            if self.get(&id).is_none() {
+                views.push(self.unregistered(&id).view().await?);
+            }
+        }
+        Ok(views)
+    }
+
+    async fn connect(&self, extension: &str) -> Result<SyncChange, StoreError> {
+        match self.resolve(extension)? {
+            Some(service) => service.connect().await,
+            None => Ok(SyncChange::UnknownExtension),
+        }
+    }
+
+    async fn disconnect(&self, extension: &str) -> Result<Option<SyncView>, StoreError> {
+        match self.resolve(extension)? {
+            Some(service) => Ok(Some(service.disconnect().await?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn save(
+        &self,
+        extension: &str,
+        kept: Kept,
+        interval_minutes: u32,
+        unkept: Option<Unkept>,
+    ) -> Result<SyncChange, StoreError> {
+        match self.resolve(extension)? {
+            Some(service) => service.save(kept, interval_minutes, unkept).await,
+            None => Ok(SyncChange::UnknownExtension),
+        }
+    }
+
+    async fn run_now(&self, extension: &str) -> Result<Option<SyncView>, StoreError> {
+        match self.resolve(extension)? {
+            Some(service) => {
+                service.notice();
+                Ok(Some(service.view().await?))
+            }
+            None => Ok(None),
+        }
+    }
+}
+
+impl SyncService {
+    pub async fn view(&self) -> Result<SyncView, StoreError> {
+        let connector = self.id();
+        let name = self.name();
         let mut status = self.status();
         if status.problem.is_none() {
             let stopped = self
@@ -1448,20 +1553,20 @@ impl TaskSync for SyncService {
                 .count();
             status.problem = match stopped {
                 0 => None,
-                1 => Some(format!("A change could not be sent to {}.", capitalized(&connector))),
-                n => Some(format!("{n} changes could not be sent to {}.", capitalized(&connector))),
+                1 => Some(format!("A change could not be sent to {name}.")),
+                n => Some(format!("{n} changes could not be sent to {name}.")),
             };
         }
         Ok(SyncView {
-            connector: connector.clone(),
+            extension: self.description.clone(),
             token_set: self.extension.is_some(),
-            settings: self.store.extension_settings(&connector)?,
+            settings: self.store.extension_settings(connector)?,
             status,
-            projects: self.store.connector_projects(&connector)?,
+            projects: self.store.connector_projects(connector)?,
         })
     }
 
-    async fn connect(&self) -> Result<SyncChange, StoreError> {
+    pub async fn connect(&self) -> Result<SyncChange, StoreError> {
         if self.extension.is_none() {
             return Ok(SyncChange::NoToken);
         }
@@ -1470,17 +1575,17 @@ impl TaskSync for SyncService {
             settings.consent = Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION });
         })?;
         self.notice();
-        Ok(SyncChange::Saved(self.view().await?))
+        Ok(SyncChange::Saved(Box::new(self.view().await?)))
     }
 
-    async fn disconnect(&self) -> Result<SyncView, StoreError> {
+    pub async fn disconnect(&self) -> Result<SyncView, StoreError> {
         // The changes are not carried into a later Approval. The items keep their state here; the next read after a
         // reconnect is of everything and puts the Connector's state back.
-        let connector = self.connector();
+        let connector = self.id();
         in_transaction(self.transactions.as_ref(), || {
-            let mut settings = self.store.extension_settings(&connector)?;
+            let mut settings = self.store.extension_settings(connector)?;
             settings.connected_at = None;
-            self.store.save_extension_settings(&connector, &settings)?;
+            self.store.save_extension_settings(connector, &settings)?;
             for change in self.store.pending_changes()?.iter().filter(|c| c.connector == connector) {
                 self.store.remove_change(&change.key)?;
                 // An item the user deleted before its create linked is deleted here: no later send can do it.
@@ -1488,12 +1593,12 @@ impl TaskSync for SyncService {
                     self.store.delete_unsent(&change.external_id)?;
                 }
             }
-            self.store.clear_sync_point(&connector)
+            self.store.clear_sync_point(connector)
         })?;
         self.view().await
     }
 
-    async fn save(
+    pub async fn save(
         &self,
         kept: Kept,
         interval_minutes: u32,
@@ -1505,14 +1610,14 @@ impl TaskSync for SyncService {
         if self.connector_settings()?.connected_at.is_none() {
             return Ok(SyncChange::NotConnected);
         }
-        let connector = self.connector();
+        let connector = self.id();
         // Settings and the projects dropped are read and written in one transaction, not after a Sync under way: such a
         // Sync sees the change and applies nothing (see `sync`).
         let saved = in_transaction(self.transactions.as_ref(), || {
-            let mut settings = self.store.extension_settings(&connector)?;
+            let mut settings = self.store.extension_settings(connector)?;
             let dropped: Vec<String> = self
                 .store
-                .linked_projects(&connector)?
+                .linked_projects(connector)?
                 .into_iter()
                 .map(|project| project.external_id)
                 .filter(|id| !kept.holds(id))
@@ -1528,13 +1633,13 @@ impl TaskSync for SyncService {
             settings.interval_minutes = interval_minutes;
             for id in &dropped {
                 match unkept {
-                    Unkept::Keep => self.store.unlink_project(&connector, id)?,
-                    Unkept::Remove => self.store.remove_linked_project(&connector, id)?,
+                    Unkept::Keep => self.store.unlink_project(connector, id)?,
+                    Unkept::Remove => self.store.remove_linked_project(connector, id)?,
                 }
             }
-            self.store.save_extension_settings(&connector, &settings)?;
+            self.store.save_extension_settings(connector, &settings)?;
             if kept_changed {
-                self.store.clear_sync_point(&connector)?;
+                self.store.clear_sync_point(connector)?;
             }
             Ok(true)
         })?;
@@ -1542,31 +1647,31 @@ impl TaskSync for SyncService {
             return Ok(SyncChange::ChoiceNeeded);
         }
         self.notice();
-        Ok(SyncChange::Saved(self.view().await?))
-    }
-
-    async fn run_now(&self) -> Result<SyncView, StoreError> {
-        self.notice();
-        self.view().await
+        Ok(SyncChange::Saved(Box::new(self.view().await?)))
     }
 }
 
 impl SyncService {
-    /// The Connector's name; "todoist" also when the token is not set, so the settings can be read and kept.
-    fn connector(&self) -> String {
-        self.extension.as_ref().map_or_else(|| "todoist".to_string(), |e| e.connector().to_string())
+    /// The Extension's id, which is the Connector's name in every stored row; also when the token is not set, so the
+    /// settings can be read and kept.
+    pub fn id(&self) -> &str {
+        &self.description.id
+    }
+
+    fn name(&self) -> &str {
+        &self.description.name
     }
 
     fn connector_settings(&self) -> Result<ExtensionSettings, StoreError> {
-        self.store.extension_settings(&self.connector())
+        self.store.extension_settings(self.id())
     }
 
     fn change_settings(&self, change: impl FnOnce(&mut ExtensionSettings)) -> Result<(), StoreError> {
-        let connector = self.connector();
+        let connector = self.id();
         in_transaction(self.transactions.as_ref(), || {
-            let mut settings = self.store.extension_settings(&connector)?;
+            let mut settings = self.store.extension_settings(connector)?;
             change(&mut settings);
-            self.store.save_extension_settings(&connector, &settings)
+            self.store.save_extension_settings(connector, &settings)
         })
     }
 }

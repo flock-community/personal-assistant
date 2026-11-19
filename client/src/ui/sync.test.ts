@@ -3,7 +3,9 @@ import type { SyncView } from "../capture/port";
 import { dropped, modeOf, needsConfirm, settingsFor, settingsOf, stage, validInterval } from "./sync";
 
 const view: SyncView = {
-  connector: "todoist",
+  id: "acme",
+  name: "Acme",
+  tokenVariable: "ACME_API_TOKEN",
   tokenSet: true,
   connected: true,
   changesApproved: true,

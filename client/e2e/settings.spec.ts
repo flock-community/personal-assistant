@@ -122,7 +122,9 @@ test("an invalid advanced value is counted on Advanced settings, also while it i
 
 test.describe("Todoist", () => {
   const view = (patch: object) => ({
-    connector: "todoist",
+    id: "todoist",
+    name: "Todoist",
+    tokenVariable: "TODOIST_API_TOKEN",
     tokenSet: true,
     connected: false,
     changesApproved: false,
@@ -158,8 +160,8 @@ test.describe("Todoist", () => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       requests.push(`${request.method()} ${path}`);
-      if (path === "/sync/connect") current = view({ connected: true, changesApproved: true, syncedAt: "2026-11-19T08:00:00Z" });
-      if (path === "/sync/settings") {
+      if (path === "/sync/todoist/connect") current = view({ connected: true, changesApproved: true, syncedAt: "2026-11-19T08:00:00Z" });
+      if (path === "/sync/todoist/settings") {
         saved = request.postDataJSON();
         const { projectIds, intervalMinutes } = saved as { projectIds: string[]; intervalMinutes: number };
         current = view({
@@ -173,7 +175,7 @@ test.describe("Todoist", () => {
           ],
         });
       }
-      await route.fulfill({ json: current });
+      await route.fulfill({ json: route.request().method() === "GET" ? [current] : current });
     });
     await page.goto("/");
     await page.getByRole("button", { name: "Settings" }).click();
@@ -191,7 +193,7 @@ test.describe("Todoist", () => {
     await dialog.getByRole("button", { name: "Connect", exact: true }).click();
 
     await expect(section.getByRole("radio", { name: "No projects" })).toBeChecked();
-    expect(requests.filter((r) => r === "POST /sync/connect")).toHaveLength(1);
+    expect(requests.filter((r) => r === "POST /sync/todoist/connect")).toHaveLength(1);
     await section.getByRole("radio", { name: "These projects" }).check();
     await section.getByRole("checkbox", { name: "Shopping List" }).check();
     await section.getByLabel("Minutes between two Syncs").fill("10");
@@ -205,7 +207,9 @@ test.describe("Todoist", () => {
 
 test("a connection made under the earlier text asks the user to confirm the new one, and confirming connects again", async ({ page }) => {
   let current = {
-    connector: "todoist",
+    id: "todoist",
+    name: "Todoist",
+    tokenVariable: "TODOIST_API_TOKEN",
     tokenSet: true,
     connected: true,
     changesApproved: false,
@@ -222,8 +226,8 @@ test("a connection made under the earlier text asks the user to confirm the new 
   await page.route((url) => /^\/sync(\/|$)/.test(url.pathname), async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (route.request().method() === "POST") requests.push(path);
-    if (path === "/sync/connect") current = { ...current, changesApproved: true };
-    await route.fulfill({ json: current });
+    if (path === "/sync/todoist/connect") current = { ...current, changesApproved: true };
+    await route.fulfill({ json: route.request().method() === "GET" ? [current] : current });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Settings" }).click();
@@ -238,12 +242,14 @@ test("a connection made under the earlier text asks the user to confirm the new 
   await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
 
   await expect(section).not.toContainText("wait and are not sent");
-  expect(requests).toEqual(["/sync/connect"]);
+  expect(requests).toEqual(["/sync/todoist/connect"]);
 });
 
 test("the user stops keeping a project and chooses to keep its tasks", async ({ page }) => {
   const connected = {
-    connector: "todoist",
+    id: "todoist",
+    name: "Todoist",
+    tokenVariable: "TODOIST_API_TOKEN",
     tokenSet: true,
     connected: true,
     changesApproved: true,
@@ -262,7 +268,7 @@ test("the user stops keeping a project and chooses to keep its tasks", async ({ 
   const saved: unknown[] = [];
   await page.route((url) => /^\/sync(\/|$)/.test(url.pathname), async (route) => {
     if (route.request().method() === "PUT") saved.push(route.request().postDataJSON());
-    await route.fulfill({ json: connected });
+    await route.fulfill({ json: route.request().method() === "GET" ? [connected] : connected });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Settings" }).click();
@@ -283,7 +289,9 @@ test("the user stops keeping a project and chooses to keep its tasks", async ({ 
 
 test("saving only the interval keeps the kept projects when the list of projects is empty", async ({ page }) => {
   const erased = {
-    connector: "todoist",
+    id: "todoist",
+    name: "Todoist",
+    tokenVariable: "TODOIST_API_TOKEN",
     tokenSet: true,
     connected: true,
     syncedAt: null,
@@ -298,7 +306,7 @@ test("saving only the interval keeps the kept projects when the list of projects
   const saved: unknown[] = [];
   await page.route((url) => /^\/sync(\/|$)/.test(url.pathname), async (route) => {
     if (route.request().method() === "PUT") saved.push(route.request().postDataJSON());
-    await route.fulfill({ json: erased });
+    await route.fulfill({ json: route.request().method() === "GET" ? [erased] : erased });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Settings" }).click();

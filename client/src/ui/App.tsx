@@ -35,12 +35,12 @@ import { AttachedMail, UseAsDraft } from "./MailChat";
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
-import type { SyncActions, SyncOutcome } from "./SyncSection";
+import type { SyncActions, SyncListOutcome, SyncOutcome } from "./ExtensionSection";
 import type { VaultActions, VaultOutcome } from "./VaultSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
 import { TasksView } from "./TasksView";
-import { taskProblem } from "./tasks";
+import { taskProblem, type ExtensionNames } from "./tasks";
 import { eraseCommand } from "./erase";
 import { composerMode, heldMode, hold, loadCachedCatalog, loadHeldModes, menuModes, modeChanges, modeCommand, release, saveCachedCatalog, saveHeldModes, sessionMode, type HoldKeys } from "./modes";
 import type { ModeActions, ModesOutcome } from "./ModesSection";
@@ -154,6 +154,8 @@ export function App() {
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [mail, setMail] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
+  /** What the Tasks view calls each Connector its items come from: the names of the task Extensions, by id. */
+  const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
@@ -200,6 +202,18 @@ export function App() {
   const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
   const replyActive =
     replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
+  // The names are read each time the Tasks view opens. Without them an item shows its Connector's id.
+  useEffect(() => {
+    if (!tasksOpen) return;
+    let current = true;
+    transportRef.current.listSyncs().then(
+      (views) => current && setExtensionNames(Object.fromEntries(views.map((view) => [view.id, view.name]))),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [tasksOpen]);
   const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || tasksOpen || calendarOpen || settings !== undefined;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
@@ -813,6 +827,18 @@ export function App() {
       throw error;
     }
   }, []);
+  const listSyncs = useCallback(async (): Promise<SyncListOutcome> => {
+    try {
+      return { ok: true, value: await transportRef.current.listSyncs() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: error.message };
+      throw error;
+    }
+  }, []);
   const modeCall = useCallback(async (work: () => Promise<ModeCatalog>): Promise<ModesOutcome> => {
     try {
       return { ok: true, value: await work() };
@@ -847,11 +873,11 @@ export function App() {
 
   const syncActions = useMemo<SyncActions>(
     () => ({
-      onLoad: () => syncCall(() => transportRef.current.getSync()),
-      onConnect: () => syncCall(() => transportRef.current.connectSync()),
-      onDisconnect: () => syncCall(() => transportRef.current.disconnectSync()),
-      onSave: (settings) => syncCall(() => transportRef.current.saveSync(settings)),
-      onRunNow: () => syncCall(() => transportRef.current.runSync()),
+      onList: listSyncs,
+      onConnect: (extension) => syncCall(() => transportRef.current.connectSync(extension)),
+      onDisconnect: (extension) => syncCall(() => transportRef.current.disconnectSync(extension)),
+      onSave: (extension, settings) => syncCall(() => transportRef.current.saveSync(extension, settings)),
+      onRunNow: (extension) => syncCall(() => transportRef.current.runSync(extension)),
     }),
     [syncCall],
   );
@@ -1042,7 +1068,9 @@ export function App() {
         setBackend({ kind: "unreachable" });
         return { ok: false, problem: "Backend unreachable. Nothing was changed that the list does not show." };
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: taskProblem(error.code, error.message) };
+      if (error instanceof BackendRejected) {
+        return { ok: false, problem: taskProblem(error.code, error.message, extensionNames) };
+      }
       throw error;
     }
   }
@@ -1567,6 +1595,7 @@ export function App() {
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} assist={mailAssist} />
               ) : tasksOpen ? (
                 <TasksView
+                  names={extensionNames}
                   onListProjects={() => taskCall(() => transportRef.current.listProjects())}
                   onCreateProject={(title, description) => taskCall(() => transportRef.current.createProject(title, description))}
                   onMoveProject={(projectId, position) => taskCall(() => transportRef.current.moveProject(projectId, position))}

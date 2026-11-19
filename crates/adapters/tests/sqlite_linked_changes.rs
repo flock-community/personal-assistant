@@ -32,7 +32,7 @@ fn remote(id: &str, parent: Option<&str>, title: &str) -> RemoteTask {
 
 fn change(id: &str, done: bool, key: &str) -> PendingChange {
     PendingChange {
-        connector: "todoist".into(),
+        connector: "acme".into(),
         external_id: id.into(),
         change: Change::Done(done),
         key: key.into(),
@@ -51,13 +51,14 @@ fn seeded() -> (TempDir, SqliteStore, TaskService) {
     let store = SqliteStore::open(&dir.path().join("a.db")).unwrap();
     let project = store
         .put_linked_project(
-            "todoist",
+            "acme",
+            "Acme",
             &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
         )
         .unwrap();
     store
         .save_extension_settings(
-            "todoist",
+            "acme",
             &ExtensionSettings {
                 connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
                 consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),
@@ -66,8 +67,8 @@ fn seeded() -> (TempDir, SqliteStore, TaskService) {
             },
         )
         .unwrap();
-    let milk = store.put_linked_task("todoist", project, &remote("t1", None, "Milk")).unwrap();
-    store.put_linked_subtask("todoist", milk, &remote("s1", Some("t1"), "Oat")).unwrap();
+    let milk = store.put_linked_task("acme", project, &remote("t1", None, "Milk")).unwrap();
+    store.put_linked_subtask("acme", milk, &remote("s1", Some("t1"), "Oat")).unwrap();
     let ports = Ports {
         tasks: Arc::new(store.clone()),
         sync: Arc::new(store.clone()),
@@ -166,7 +167,7 @@ fn a_done_change_and_an_edit_change_wait_for_one_item_together_and_note_attempt_
 }
 
 fn local(store: &SqliteStore, id: &str) -> Fields {
-    let item = store.linked("todoist").unwrap().into_iter().find(|i| i.external_id == id).unwrap();
+    let item = store.linked("acme").unwrap().into_iter().find(|i| i.external_id == id).unwrap();
     Fields { title: item.title, description: item.description, due: item.due }
 }
 
@@ -176,7 +177,7 @@ async fn editing_a_linked_task_stores_the_edit_with_the_change_and_a_failed_stor
     let milk = store.all_tasks().unwrap().remove(0);
     store
         .save_agreed(
-            "todoist",
+            "acme",
             "t1",
             &Fields { title: "Milk".into(), description: String::new(), due: None },
             &Replaced { title: Some("old".into()), ..Replaced::default() },
@@ -190,7 +191,7 @@ async fn editing_a_linked_task_stores_the_edit_with_the_change_and_a_failed_stor
     );
     assert_eq!(store.pending_changes().unwrap().iter().map(|c| c.change).collect::<Vec<_>>(), [Change::Edit]);
     assert_eq!(local(&store, "t1").title, "Oat milk");
-    let item = store.linked("todoist").unwrap().remove(0);
+    let item = store.linked("acme").unwrap().remove(0);
     assert_eq!(item.agreed.unwrap().title, "Milk", "the agreed values are not the user's");
     assert!(item.replaced.is_empty(), "a new edit clears the mark");
 
@@ -211,7 +212,7 @@ async fn the_replaced_values_survive_a_reopen_and_dismissing_clears_them_and_a_c
     let (dir, store, service) = seeded();
     let replaced = Replaced { title: Some("mine".into()), description: None, due: Some(None) };
     let agreed = Fields { title: "Milk".into(), description: String::new(), due: None };
-    store.save_agreed("todoist", "s1", &agreed, &replaced).unwrap();
+    store.save_agreed("acme", "s1", &agreed, &replaced).unwrap();
 
     let reopened = SqliteStore::open(&dir.path().join("a.db")).unwrap();
     let subtask = reopened.all_subtasks().unwrap().remove(0);
@@ -269,7 +270,7 @@ fn add_unlinked_task(store: &SqliteStore, title: &str) -> pa_domain::tasks::Task
         due: "2026-12-01".parse().ok(),
         link: None,
         repeats: None,
-        unsent: false,
+        unsent: None,
     };
     assert!(store.add_task(&task).unwrap());
     task
@@ -289,7 +290,7 @@ fn an_unsent_item_gives_what_a_create_needs_and_a_linked_one_or_an_unknown_one_g
         due: None,
         link: None,
         repeats: None,
-        unsent: false,
+        unsent: None,
         below: Vec::new(),
     };
     store.add_subtask(&soy).unwrap();
@@ -297,7 +298,7 @@ fn an_unsent_item_gives_what_a_create_needs_and_a_linked_one_or_an_unknown_one_g
         pa_domain::tasks::Subtask { id: pa_domain::model::SubtaskId::mint(), task: eggs.id, ..soy.clone() };
     store.add_subtask(&under_eggs).unwrap();
 
-    let item = store.unsent_item("todoist", &eggs.id.to_string()).unwrap().unwrap();
+    let item = store.unsent_item("acme", &eggs.id.to_string()).unwrap().unwrap();
     assert_eq!(
         (
             item.title.as_str(),
@@ -309,15 +310,15 @@ fn an_unsent_item_gives_what_a_create_needs_and_a_linked_one_or_an_unknown_one_g
         ),
         ("Eggs", "a dozen", "2026-12-01".parse().ok(), Some("p1"), None, None)
     );
-    let sub = store.unsent_item("todoist", &soy.id.to_string()).unwrap().unwrap();
+    let sub = store.unsent_item("acme", &soy.id.to_string()).unwrap().unwrap();
     assert_eq!(
         (sub.task, sub.parent.as_deref(), sub.project.as_deref()),
         (Some(milk.id.to_string()), Some("t1"), Some("p1"))
     );
-    let waiting = store.unsent_item("todoist", &under_eggs.id.to_string()).unwrap().unwrap();
+    let waiting = store.unsent_item("acme", &under_eggs.id.to_string()).unwrap().unwrap();
     assert_eq!(waiting.parent, None, "its Task has no id yet");
-    assert_eq!(store.unsent_item("todoist", &milk.id.to_string()).unwrap(), None, "linked");
-    assert_eq!(store.unsent_item("todoist", &TaskId::mint().to_string()).unwrap(), None);
+    assert_eq!(store.unsent_item("acme", &milk.id.to_string()).unwrap(), None, "linked");
+    assert_eq!(store.unsent_item("acme", &TaskId::mint().to_string()).unwrap(), None);
 }
 
 #[test]
@@ -327,16 +328,16 @@ fn link_created_links_the_item_and_agrees_on_the_answer_and_keeps_its_place() {
     let answer =
         RemoteTask { title: "Eggs".into(), description: "a dozen".into(), ..remote("n1", None, "Eggs") };
 
-    assert!(store.link_created("todoist", &eggs.id.to_string(), &answer).unwrap());
+    assert!(store.link_created("acme", &eggs.id.to_string(), &answer).unwrap());
 
     let linked = store.all_tasks().unwrap();
     assert_eq!(linked.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Milk", "Eggs"]);
     assert_eq!(linked[1].link.as_ref().unwrap().external_id, "n1");
-    let item = store.linked("todoist").unwrap().into_iter().find(|i| i.external_id == "n1").unwrap();
+    let item = store.linked("acme").unwrap().into_iter().find(|i| i.external_id == "n1").unwrap();
     assert_eq!(item.agreed.unwrap().description, "a dozen");
     assert_eq!(item.local_id, eggs.id.to_string());
-    assert!(!store.link_created("todoist", &eggs.id.to_string(), &answer).unwrap(), "already linked");
-    assert!(!store.link_created("todoist", &TaskId::mint().to_string(), &answer).unwrap());
+    assert!(!store.link_created("acme", &eggs.id.to_string(), &answer).unwrap(), "already linked");
+    assert!(!store.link_created("acme", &TaskId::mint().to_string(), &answer).unwrap());
 }
 
 #[test]
@@ -346,11 +347,11 @@ fn link_created_removes_the_copy_a_read_made_and_keeps_the_rank_of_the_original(
     let other = add_unlinked_task(&store, "After");
     // A read brought the new task in before the answer: a second Task, last in the Rank, with a linked Subtask.
     let project = store.projects().unwrap()[0].id;
-    let copy = store.put_linked_task("todoist", project, &remote("n1", None, "Eggs")).unwrap();
-    store.put_linked_subtask("todoist", copy, &remote("n2", Some("n1"), "From Todoist")).unwrap();
+    let copy = store.put_linked_task("acme", project, &remote("n1", None, "Eggs")).unwrap();
+    store.put_linked_subtask("acme", copy, &remote("n2", Some("n1"), "From Acme")).unwrap();
     assert_eq!(store.all_tasks().unwrap().len(), 4);
 
-    assert!(store.link_created("todoist", &eggs.id.to_string(), &remote("n1", None, "Eggs")).unwrap());
+    assert!(store.link_created("acme", &eggs.id.to_string(), &remote("n1", None, "Eggs")).unwrap());
 
     let titles: Vec<String> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
     assert_eq!(titles, ["Milk", "Eggs", "After"], "one Eggs, in the place of the original");
@@ -358,7 +359,7 @@ fn link_created_removes_the_copy_a_read_made_and_keeps_the_rank_of_the_original(
     assert_eq!(tasks[1].id, eggs.id);
     assert_eq!(tasks[2].id, other.id);
     let subtasks = store.all_subtasks().unwrap();
-    let moved = subtasks.iter().find(|s| s.title == "From Todoist").unwrap();
+    let moved = subtasks.iter().find(|s| s.title == "From Acme").unwrap();
     assert_eq!(moved.task, eggs.id, "the copy's Subtasks follow to the original");
     assert!(store.all_tasks().unwrap().iter().all(|t| t.id != copy));
 }
@@ -376,14 +377,14 @@ fn link_created_for_a_subtask_removes_the_copy_a_read_made_and_sets_its_parent()
         due: None,
         link: None,
         repeats: None,
-        unsent: false,
+        unsent: None,
         below: Vec::new(),
     };
     store.add_subtask(&soy).unwrap();
-    store.put_linked_subtask("todoist", milk.id, &remote("n5", Some("t1"), "Soy")).unwrap();
+    store.put_linked_subtask("acme", milk.id, &remote("n5", Some("t1"), "Soy")).unwrap();
     assert_eq!(store.all_subtasks().unwrap().len(), 3);
 
-    assert!(store.link_created("todoist", &soy.id.to_string(), &remote("n5", Some("t1"), "Soy")).unwrap());
+    assert!(store.link_created("acme", &soy.id.to_string(), &remote("n5", Some("t1"), "Soy")).unwrap());
 
     let subtasks = store.all_subtasks().unwrap();
     assert_eq!(subtasks.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Oat", "Soy"]);
@@ -442,9 +443,9 @@ async fn deleting_a_linked_task_stores_a_delete_with_the_change_and_a_failed_sto
 async fn the_store_says_where_each_subtask_sits_and_deleting_one_hides_those_below_it() {
     let (_dir, store, service) = seeded();
     let milk = store.all_tasks().unwrap().remove(0);
-    store.put_linked_subtask("todoist", milk.id, &remote("s3", Some("s1"), "Barista")).unwrap();
+    store.put_linked_subtask("acme", milk.id, &remote("s3", Some("s1"), "Barista")).unwrap();
 
-    let items = store.linked("todoist").unwrap();
+    let items = store.linked("acme").unwrap();
     let place = |id: &str| {
         let item = items.iter().find(|i| i.external_id == id).unwrap();
         (item.task.clone(), item.parent.clone())
@@ -458,7 +459,7 @@ async fn the_store_says_where_each_subtask_sits_and_deleting_one_hides_those_bel
     service.delete_subtask(oat.id).await.unwrap();
 
     assert!(service.all_subtasks().await.unwrap().is_empty(), "Barista is hidden with Oat");
-    store.delete_linked("todoist", "s1").unwrap();
+    store.delete_linked("acme", "s1").unwrap();
     assert_eq!(store.all_subtasks().unwrap().len(), 1, "the store removes only the one it is told to");
 }
 
@@ -473,4 +474,56 @@ fn counting_an_attempt_keeps_what_a_delete_replaced() {
 
     let stored = store.pending_changes().unwrap().remove(0);
     assert_eq!((stored.attempts, stored.tried), (1, Some(("c1".into(), true))));
+}
+
+#[test]
+fn two_connectors_with_the_same_ids_keep_their_rows_points_settings_and_changes_apart() {
+    let (_dir, store, _) = seeded();
+    let project = store
+        .put_linked_project(
+            "bolt",
+            "Bolt",
+            &RemoteProject { id: "p1".into(), name: "Work".into(), archived: false },
+        )
+        .unwrap();
+    let report = store.put_linked_task("bolt", project, &remote("t1", None, "Report")).unwrap();
+    store.put_linked_subtask("bolt", report, &remote("s1", Some("t1"), "Draft")).unwrap();
+    let titles = |connector: &str| -> Vec<String> {
+        store.linked(connector).unwrap().into_iter().map(|item| item.title).collect()
+    };
+    assert_eq!(
+        (titles("acme"), titles("bolt")),
+        (vec!["Milk".to_string(), "Oat".to_string()], vec!["Report".to_string(), "Draft".to_string()])
+    );
+
+    store.save_sync_point("acme", "a1").unwrap();
+    store.save_sync_point("bolt", "b1").unwrap();
+    store.clear_sync_point("acme").unwrap();
+    assert_eq!(
+        (store.sync_point("acme").unwrap(), store.sync_point("bolt").unwrap()),
+        (None, Some("b1".to_string()))
+    );
+    let bolt = ExtensionSettings { interval_minutes: 15, ..ExtensionSettings::default() };
+    store.save_extension_settings("bolt", &bolt).unwrap();
+    assert_eq!(store.extension_settings("acme").unwrap().interval_minutes, 5);
+    assert_eq!(store.extension_settings("bolt").unwrap().interval_minutes, 15);
+    let work = RemoteProject { id: "p1".into(), name: "Work".into(), archived: false };
+    store.put_connector_project("bolt", &work).unwrap();
+    let listed = |connector: &str| store.connector_projects(connector).unwrap().len();
+    assert_eq!((listed("acme"), listed("bolt")), (0, 1));
+
+    store.add_change(&change("t1", true, "k-acme")).unwrap();
+    store.add_change(&PendingChange { connector: "bolt".into(), ..change("t1", true, "k-bolt") }).unwrap();
+    store.remove_change("k-acme").unwrap();
+    let waiting: Vec<String> = store.pending_changes().unwrap().into_iter().map(|c| c.connector).collect();
+    assert_eq!(waiting, ["bolt"]);
+
+    assert!(store.complete_linked("acme", "t1").unwrap());
+    let done = |title: &str| store.all_tasks().unwrap().into_iter().find(|t| t.title == title).unwrap().done;
+    assert!(done("Milk") && !done("Report"));
+    store.unlink_project("acme", "p1").unwrap();
+    assert_eq!(
+        (titles("acme"), titles("bolt")),
+        (Vec::<String>::new(), vec!["Report".to_string(), "Draft".to_string()])
+    );
 }

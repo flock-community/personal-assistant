@@ -52,6 +52,12 @@ impl Api {
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 
+    /// The view of the first task Extension in the list `GET /sync` answers.
+    async fn sync_view(&self) -> (u16, Value) {
+        let (status, list) = self.call("GET", "/sync", None).await;
+        (status, list[0].clone())
+    }
+
     async fn send(&self, session_id: Option<&str>, text: &str) -> (u16, Value) {
         let body = json!({
             "sessionId": session_id,
@@ -1054,7 +1060,7 @@ mod tasks {
             kept: Kept::All,
             interval_minutes: 5,
         };
-        store.save_extension_settings("todoist", &settings).unwrap();
+        store.save_extension_settings("acme", &settings).unwrap();
         let remote = |id: &str, parent: Option<&str>, title: &str| RemoteTask {
             id: id.into(),
             project_id: "p1".into(),
@@ -1067,13 +1073,13 @@ mod tasks {
         };
         let project = store
             .put_linked_project(
-                "todoist",
+                "acme",
+                "Acme",
                 &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
             )
             .unwrap();
-        let task =
-            store.put_linked_task("todoist", project, &remote("t1", None, "Water the plants")).unwrap();
-        store.put_linked_subtask("todoist", task, &remote("s1", Some("t1"), "Fill the can")).unwrap();
+        let task = store.put_linked_task("acme", project, &remote("t1", None, "Water the plants")).unwrap();
+        store.put_linked_subtask("acme", task, &remote("s1", Some("t1"), "Fill the can")).unwrap();
         let subtask = store.all_subtasks().unwrap()[0].id;
         (project.to_string(), task.to_string(), subtask.to_string())
     }
@@ -1097,6 +1103,8 @@ mod tasks {
         for (method, path, body, code) in refused {
             let (status, problem) = api.call(method, &path, body).await;
             assert_eq!((status, problem["code"].as_str()), (409, Some(code)), "{method} {path}");
+            // The refusal names the Extension the item belongs to.
+            assert_eq!(problem["description"], json!("acme"), "{method} {path}");
         }
     }
 
@@ -1146,6 +1154,7 @@ mod tasks {
                 .call("PUT", &path, Some(json!({ "title": "x", "description": "", "due": "2026-12-01" })))
                 .await;
             assert_eq!((status, problem["code"].clone()), (409, json!("repeating-task")), "{path}");
+            assert_eq!(problem["description"], json!("acme"), "{path}");
         }
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks[0]["title"], json!("Water the ferns"), "the refused edit changed nothing");
@@ -1156,7 +1165,7 @@ mod tasks {
      {
         let api = api_on(Fakes::new().with_task_extension());
         let (project, task, _) = linked(&api);
-        let running = || async { api.call("GET", "/sync", None).await.1["running"].clone() };
+        let running = || async { api.sync_view().await.1["running"].clone() };
         assert_eq!(running().await, json!(false));
 
         let (status, created) = api
@@ -1199,7 +1208,7 @@ mod tasks {
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         let (_, subtasks) = api.call("GET", "/subtasks", None).await;
         assert_eq!((tasks, subtasks), (json!([]), json!([])));
-        assert_eq!(api.call("GET", "/sync", None).await.1["running"], json!(true));
+        assert_eq!(api.sync_view().await.1["running"], json!(true));
         let (status, again) = api.call("DELETE", &format!("/tasks/{task}"), None).await;
         assert_eq!((status, again["code"].clone()), (404, json!("task-not-found")));
         let _ = subtask;
@@ -1229,7 +1238,7 @@ mod tasks {
         assert_eq!((status, deleted["deleting"].clone()), (200, json!(true)));
 
         // Added while the connection is off: no create waits for it.
-        api.call("POST", "/sync/disconnect", None).await;
+        api.call("POST", "/sync/acme/disconnect", None).await;
         let (status, _) = api
             .call(
                 "POST",
@@ -1249,7 +1258,7 @@ mod tasks {
         };
         pa_application::port::outbound::SyncStore::save_extension_settings(
             &*api.fakes.store,
-            "todoist",
+            "acme",
             &settings,
         )
         .unwrap();
@@ -1257,13 +1266,14 @@ mod tasks {
         let (status, problem) = api.call("DELETE", &format!("/tasks/{task}"), None).await;
 
         assert_eq!((status, problem["code"].clone()), (409, json!("local-subtasks")));
+        assert_eq!(problem["description"], json!("acme"));
     }
 
     #[tokio::test]
     async fn an_edit_that_stores_a_change_asks_for_a_sync_now() {
         let api = api_on(Fakes::new().with_task_extension());
         let (_, _, subtask) = linked(&api);
-        let running = || async { api.call("GET", "/sync", None).await.1["running"].clone() };
+        let running = || async { api.sync_view().await.1["running"].clone() };
         assert_eq!(running().await, json!(false));
 
         let (status, edited) = api
@@ -1287,12 +1297,12 @@ mod tasks {
             project_id: "p1".into(),
             parent: None,
             title: "Water the plants".into(),
-            description: "from Todoist".into(),
+            description: "from Acme".into(),
             done: false,
             due: None,
             repeats: Some("every day".into()),
         };
-        store.put_linked_task("todoist", project, &changed).unwrap();
+        store.put_linked_task("acme", project, &changed).unwrap();
         let base = json!({ "title": "Water the plants", "description": "", "due": null });
 
         let (status, edited) = api
@@ -1305,7 +1315,7 @@ mod tasks {
 
         assert_eq!(
             (status, edited["title"].clone(), edited["description"].clone()),
-            (200, json!("Water the ferns"), json!("from Todoist"))
+            (200, json!("Water the ferns"), json!("from Acme"))
         );
         let (status, edited) = api
             .call(
@@ -1333,7 +1343,7 @@ mod tasks {
         let (_, task, subtask) = linked(&api);
         let agreed = Fields { title: "Water the plants".into(), description: String::new(), due: None };
         let replaced = Replaced { title: Some("Mine".into()), ..Replaced::default() };
-        api.fakes.store.save_agreed("todoist", "t1", &agreed, &replaced).unwrap();
+        api.fakes.store.save_agreed("acme", "t1", &agreed, &replaced).unwrap();
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks[0]["replaced"], json!({ "title": "Mine", "description": null, "due": null }));
 
@@ -1388,7 +1398,7 @@ mod tasks {
             id: DisclosureId::mint(),
             session_id: None,
             reply_id: None,
-            connector: "todoist".into(),
+            connector: "acme".into(),
             tool: "complete".into(),
             arguments: r#"{"id":"t1","key":"k1"}"#.into(),
             approval_id: ApprovalId::mint(),
@@ -1418,12 +1428,12 @@ mod tasks {
 
         assert_eq!(
             (tasks[0]["linked"].clone(), tasks[0]["repeats"].clone()),
-            (json!("todoist"), json!("every day"))
+            (json!("acme"), json!("every day"))
         );
         assert_eq!((tasks[1]["linked"].clone(), tasks[1]["repeats"].clone()), (json!(null), json!(null)));
         assert_eq!(
             (subtasks[0]["linked"].clone(), subtasks[0]["repeats"].clone()),
-            (json!("todoist"), json!("every day"))
+            (json!("acme"), json!("every day"))
         );
     }
 }
@@ -2142,7 +2152,7 @@ mod sync {
 
     #[tokio::test]
     async fn the_sync_view_says_whether_a_token_is_set_and_lists_the_projects_with_the_choice() {
-        let (_, without) = api().call("GET", "/sync", None).await;
+        let (_, without) = api().sync_view().await;
         assert_eq!(without["tokenSet"], false);
         assert_eq!(
             (without["connected"].clone(), without["changesApproved"].clone()),
@@ -2150,7 +2160,7 @@ mod sync {
         );
         let api = with_extension();
 
-        let (status, connected) = api.call("POST", "/sync/connect", None).await;
+        let (status, connected) = api.call("POST", "/sync/acme/connect", None).await;
         assert_eq!(status, 200);
         assert_eq!(connected["tokenSet"], true);
         assert_eq!(
@@ -2158,8 +2168,8 @@ mod sync {
             (json!(true), json!(true))
         );
         assert_eq!((connected["running"].clone(), connected["syncedAt"].clone()), (json!(true), json!(null)));
-        api.services.sync.run().await;
-        let (_, connected) = api.call("GET", "/sync", None).await;
+        api.services.sync.get("acme").unwrap().run().await;
+        let (_, connected) = api.sync_view().await;
         assert_eq!(connected["running"], false);
         assert_eq!(connected["intervalMinutes"], 5);
         assert_eq!(connected["keepAll"], false);
@@ -2178,6 +2188,54 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn the_list_shows_every_task_extension_with_its_own_name_and_an_unknown_id_is_not_found() {
+        let api = api_on(Fakes::new().with_task_extension().with_second_task_extension());
+
+        let (status, list) = api.call("GET", "/sync", None).await;
+        assert_eq!(status, 200);
+        let shown: Vec<(&str, &str, &str, bool)> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                (
+                    v["id"].as_str().unwrap(),
+                    v["name"].as_str().unwrap(),
+                    v["tokenVariable"].as_str().unwrap(),
+                    v["tokenSet"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [("acme", "Acme", "ACME_API_TOKEN", true), ("bolt", "Bolt Tasks", "BOLT_API_TOKEN", true)]
+        );
+
+        let (status, connected) = api.call("POST", "/sync/bolt/connect", None).await;
+        assert_eq!(
+            (status, connected["name"].clone(), connected["connected"].clone()),
+            (200, json!("Bolt Tasks"), json!(true))
+        );
+        let (_, list) = api.call("GET", "/sync", None).await;
+        assert_eq!((list[0]["connected"].clone(), list[1]["connected"].clone()), (json!(false), json!(true)));
+
+        let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
+        for (method, path, body) in [
+            ("POST", "/sync/nope/connect", None),
+            ("POST", "/sync/nope/disconnect", None),
+            ("PUT", "/sync/nope/settings", Some(settings)),
+            ("POST", "/sync/nope/run", None),
+        ] {
+            let (status, problem) = api.call(method, path, body).await;
+            assert_eq!(
+                (status, problem["code"].clone()),
+                (404, json!("extension-not-found")),
+                "{method} {path}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn an_answer_given_to_the_first_text_is_connected_but_does_not_approve_changes_until_confirmed_again()
      {
         use pa_application::port::outbound::SyncStore;
@@ -2189,22 +2247,22 @@ mod sync {
             kept: Kept::All,
             interval_minutes: 5,
         };
-        api.fakes.store.save_extension_settings("todoist", &old).unwrap();
+        api.fakes.store.save_extension_settings("acme", &old).unwrap();
 
-        let (_, view) = api.call("GET", "/sync", None).await;
+        let (_, view) = api.sync_view().await;
         assert_eq!((view["connected"].clone(), view["changesApproved"].clone()), (json!(true), json!(false)));
-        let (_, view) = api.call("POST", "/sync/connect", None).await;
+        let (_, view) = api.call("POST", "/sync/acme/connect", None).await;
         assert_eq!((view["connected"].clone(), view["changesApproved"].clone()), (json!(true), json!(true)));
     }
 
     #[tokio::test]
     async fn connecting_with_no_token_is_a_conflict_and_saving_settings_while_not_connected_is_one_too() {
         let api = api();
-        let (status, problem) = api.call("POST", "/sync/connect", None).await;
+        let (status, problem) = api.call("POST", "/sync/acme/connect", None).await;
         assert_eq!((status, problem["code"].as_str()), (409, Some("no-token")));
 
         let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
-        let (status, problem) = api.call("PUT", "/sync/settings", Some(settings)).await;
+        let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(settings)).await;
         assert_eq!((status, problem["code"].as_str()), (409, Some("not-connected")));
     }
 
@@ -2212,28 +2270,28 @@ mod sync {
     async fn dropping_a_kept_project_with_no_choice_is_a_conflict_and_a_word_that_is_not_a_choice_is_a_bad_request()
      {
         let api = with_extension();
-        api.call("POST", "/sync/connect", None).await;
-        api.services.sync.run().await;
+        api.call("POST", "/sync/acme/connect", None).await;
+        api.services.sync.get("acme").unwrap().run().await;
         let keep = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 5 });
-        api.call("PUT", "/sync/settings", Some(keep)).await;
-        api.services.sync.run().await;
+        api.call("PUT", "/sync/acme/settings", Some(keep)).await;
+        api.services.sync.get("acme").unwrap().run().await;
 
         let drop = json!({ "keepAll": false, "projectIds": [], "intervalMinutes": 5 });
-        let (status, problem) = api.call("PUT", "/sync/settings", Some(drop.clone())).await;
+        let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(drop.clone())).await;
         assert_eq!((status, problem["code"].as_str()), (409, Some("choice-needed")));
-        let (_, view) = api.call("GET", "/sync", None).await;
+        let (_, view) = api.sync_view().await;
         assert_eq!(view["projects"].as_array().unwrap().iter().filter(|p| p["chosen"] == true).count(), 1);
 
         let mut bad = drop.clone();
         bad["unkept"] = json!("maybe");
-        let (status, problem) = api.call("PUT", "/sync/settings", Some(bad)).await;
+        let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
 
         let mut remove = drop;
         remove["unkept"] = json!("remove");
-        let (status, _) = api.call("PUT", "/sync/settings", Some(remove)).await;
+        let (status, _) = api.call("PUT", "/sync/acme/settings", Some(remove)).await;
         assert_eq!(status, 200);
-        api.services.sync.run().await;
+        api.services.sync.get("acme").unwrap().run().await;
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks, json!([]));
     }
@@ -2241,13 +2299,13 @@ mod sync {
     #[tokio::test]
     async fn saving_the_settings_answers_the_new_view_and_an_interval_out_of_range_is_a_bad_request() {
         let api = with_extension();
-        api.call("POST", "/sync/connect", None).await;
-        api.services.sync.run().await;
+        api.call("POST", "/sync/acme/connect", None).await;
+        api.services.sync.get("acme").unwrap().run().await;
 
         let settings = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 10 });
-        let (status, _) = api.call("PUT", "/sync/settings", Some(settings)).await;
-        api.services.sync.run().await;
-        let (_, view) = api.call("GET", "/sync", None).await;
+        let (status, _) = api.call("PUT", "/sync/acme/settings", Some(settings)).await;
+        api.services.sync.get("acme").unwrap().run().await;
+        let (_, view) = api.sync_view().await;
 
         assert_eq!(status, 200);
         assert_eq!((view["keepAll"].clone(), view["intervalMinutes"].clone()), (json!(false), json!(10)));
@@ -2263,12 +2321,12 @@ mod sync {
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks[0]["title"], "Buy milk");
         let bad = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 0 });
-        let (status, problem) = api.call("PUT", "/sync/settings", Some(bad)).await;
+        let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
 
-        let (status, view) = api.call("POST", "/sync/disconnect", None).await;
+        let (status, view) = api.call("POST", "/sync/acme/disconnect", None).await;
         assert_eq!((status, view["connected"].clone()), (200, json!(false)));
-        let (status, _) = api.call("POST", "/sync/run", None).await;
+        let (status, _) = api.call("POST", "/sync/acme/run", None).await;
         assert_eq!(status, 200);
     }
 
@@ -2276,17 +2334,17 @@ mod sync {
     async fn after_erase_everything_the_view_still_names_the_kept_projects_so_a_save_of_the_interval_keeps_them()
      {
         let api = with_extension();
-        api.call("POST", "/sync/connect", None).await;
-        api.services.sync.run().await;
+        api.call("POST", "/sync/acme/connect", None).await;
+        api.services.sync.get("acme").unwrap().run().await;
         let keep = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 5 });
-        api.call("PUT", "/sync/settings", Some(keep)).await;
-        api.services.sync.run().await;
+        api.call("PUT", "/sync/acme/settings", Some(keep)).await;
+        api.services.sync.get("acme").unwrap().run().await;
         api.call("POST", "/personal-data/erase", Some(json!({ "confirmation": "ERASE" }))).await;
 
-        let (_, view) = api.call("GET", "/sync", None).await;
+        let (_, view) = api.sync_view().await;
         assert_eq!((view["projects"].clone(), view["keptIds"].clone()), (json!([]), json!(["p1"])));
         let interval_only = json!({ "keepAll": false, "projectIds": view["keptIds"], "intervalMinutes": 10 });
-        let (status, saved) = api.call("PUT", "/sync/settings", Some(interval_only)).await;
+        let (status, saved) = api.call("PUT", "/sync/acme/settings", Some(interval_only)).await;
 
         assert_eq!(
             (status, saved["keptIds"].clone(), saved["intervalMinutes"].clone()),

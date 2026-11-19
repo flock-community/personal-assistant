@@ -356,7 +356,7 @@ async fn fake_todoist() -> MockServer {
         .and(path("/api/v1/sync"))
         .and(header("Authorization", "Bearer test-token"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(
-            include_str!("../../adapters/tests/fixtures/todoist/everything.json"),
+            include_str!("../../extension-todoist/tests/fixtures/everything.json"),
             "application/json",
         ))
         .mount(&server)
@@ -390,12 +390,12 @@ async fn a_task_at_a_fake_todoist_is_listed_as_a_linked_task() {
     let config = config_for(&todoist, &dir);
     let app = pa_app::compose(&config, &TodoistToken).unwrap();
 
-    call(&app.router, "POST", "/sync/connect", None).await;
+    call(&app.router, "POST", "/sync/todoist/connect", None).await;
     let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
-    let view = call(&app.router, "PUT", "/sync/settings", Some(settings)).await;
+    let view = call(&app.router, "PUT", "/sync/todoist/settings", Some(settings)).await;
     assert_eq!(view["keepAll"], true);
     // The request only asked for a Sync; the background loop is not started here, so the test runs it.
-    app.services.sync.run().await;
+    app.services.sync.get("todoist").unwrap().run().await;
 
     let tasks = call(&app.router, "GET", "/tasks", None).await;
     let linked: Vec<(&str, &str)> = tasks
@@ -425,15 +425,15 @@ async fn with_no_token_or_while_not_connected_nothing_is_sent_to_todoist() {
     // No token: the start works, and the Sync does nothing even when the user's answer is stored.
     let app = pa_app::compose(&config, &NoVars).unwrap();
     connected_keeping_all(&config);
-    app.services.sync.run().await;
-    app.services.sync.run_if_due().await;
+    app.services.sync.get("todoist").unwrap().run().await;
+    app.services.sync.get("todoist").unwrap().run_if_due().await;
     drop(app);
     std::fs::remove_file(&config.database.path).unwrap();
 
     // A token and no answer from the user.
     let app = pa_app::compose(&config, &TodoistToken).unwrap();
-    app.services.sync.run().await;
-    app.services.sync.run_if_due().await;
+    app.services.sync.get("todoist").unwrap().run().await;
+    app.services.sync.get("todoist").unwrap().run_if_due().await;
 
     assert!(todoist.received_requests().await.unwrap().is_empty());
 }

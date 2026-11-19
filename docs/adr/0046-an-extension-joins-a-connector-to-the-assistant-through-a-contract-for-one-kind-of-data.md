@@ -36,6 +36,12 @@ token for that Extension.
 
 The tools the model calls in a turn stay as they are (ADR 0021). An Extension is not offered to the model.
 
+Each Extension is a module of its own: a crate that holds its code, its configuration and its tests. The core
+names no Connector. An Extension describes itself with an id, which a link stores, and a name, which the user
+reads. The place where the app is put together lists the Extensions it ships, and that list is the only code
+outside an Extension's crate that names it. Each listed Extension has its own Sync, its own settings and its own
+connect answer, and two can be connected at the same time. A test fails when a Connector's name appears in the core.
+
 ## Why
 
 - A contract for each kind of data keeps the assistant's own model complete: every Extension must deliver the same
@@ -65,5 +71,13 @@ The tools the model calls in a turn stay as they are (ADR 0021). An Extension is
   no `Origin` header passes.
 - A contract for the calendar or mail is written when the first Extension for it is built. The fixed calendar read
   (ADR 0023) and the mail Connector (ADR 0022) stay until then.
+- Adding a task manager needs a new crate, one entry in the list of shipped Extensions and its section in the
+  configuration. Nothing in the domain, the services, the HTTP contract or the client changes.
+- The HTTP routes of a Sync take the Extension's id, and the settings page shows one section for each listed
+  Extension, written from its name.
+- An Extension that stored rows name but the build no longer lists is shown by its id. A change to one of its Tasks
+  stays here, and the user can disconnect it.
+- The core still expects this of every Connector: a delete takes the sub-tasks with it, an id is unique among the
+  tasks and sub-tasks of one Connector, and a sub-task names its parent by id.
 - The Todoist read uses `POST /api/v1/sync`. Todoist has announced a rework of that endpoint. The Extension is the
   only code that changes with it.

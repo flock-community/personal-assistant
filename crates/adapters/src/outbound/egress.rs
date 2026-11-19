@@ -1,5 +1,5 @@
 //! The one way an HTTP request leaves the backend (ADR 0031). Every HTTP client of the backend is built here, over an
-//! Egress Allowlist of origins that come from configuration: the model servers, the calendar host and the Todoist address. A request to
+//! Egress Allowlist of origins that come from configuration: the model servers, the calendar host and the address of a task Extension. A request to
 //! any other origin is not sent. No client follows a redirect, and a redirect to an origin outside the allowlist is
 //! recorded as well. No client uses a proxy from the environment, which would receive the plain-text model traffic
 //! to loopback. The egress test checks that no other module builds a client.

@@ -11,7 +11,7 @@ use super::sync::below_of;
 use crate::port::inbound::{
     Linked, SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks,
 };
-use crate::port::outbound::{StoreError, in_transaction};
+use crate::port::outbound::{RegisteredExtension, StoreError, in_transaction};
 use serde_json::{Value, json};
 
 /// The user's Projects in their order of priority, and every Task in one global rank across Projects. A Task has
@@ -24,6 +24,18 @@ impl TaskService {
     pub fn new(ports: Ports) -> Self {
         Self { ports }
     }
+
+    /// What the user calls the Connector with this id: its Extension's display name, else the id.
+    fn name_of(&self, connector: &str) -> String {
+        name_in(&self.ports.task_extensions, connector)
+    }
+}
+
+fn name_in(extensions: &[RegisteredExtension], connector: &str) -> String {
+    extensions
+        .iter()
+        .find(|e| e.description.id == connector)
+        .map_or_else(|| connector.to_string(), |e| e.description.name.clone())
 }
 
 /// The tools the model calls to see and change the user's Projects and Tasks. Not Connectors: nothing leaves the
@@ -60,12 +72,6 @@ pub enum TaskTaint {
     Outside,
 }
 
-fn capitalized(word: &str) -> String {
-    let mut word = word.to_string();
-    word[..1].make_ascii_uppercase();
-    word
-}
-
 /// The Task, Project or Subtask whose title is `wanted` in any case, among those that are not linked first. Err tells the
 /// model why there is not exactly one, or that the one there is comes from a Connector and cannot be changed here.
 fn one_named<T>(
@@ -74,6 +80,7 @@ fn one_named<T>(
     link: impl Fn(&T) -> Option<&Link>,
     wanted: &str,
     noun: &str,
+    name_of: impl Fn(&str) -> String,
 ) -> Result<T, String> {
     let lower = wanted.to_lowercase();
     let found: Vec<T> = items.into_iter().filter(|item| title(item).to_lowercase() == lower).collect();
@@ -88,13 +95,13 @@ fn one_named<T>(
                 Some(link) => Err(format!(
                     "Not changed: {} is from {name} and read-only here. Tell the user to change it in {name}.",
                     title(&item),
-                    name = capitalized(&link.connector)
+                    name = name_of(&link.connector)
                 )),
                 None => Ok(item),
             }
         }
         n if all_linked => {
-            let name = link(&found[0]).map(|l| capitalized(&l.connector)).unwrap_or_default();
+            let name = link(&found[0]).map(|l| name_of(&l.connector)).unwrap_or_default();
             Err(format!(
                 "Not changed: {n} {noun}s are called {wanted}, all from {name} and read-only here. Tell the user to change them in {name}."
             ))
@@ -160,14 +167,18 @@ fn deleting(changes: &[PendingChange], link: Option<&Link>, local_id: &str) -> b
 
 /// Marks what the stored changes say of the item: that one waits to be sent, that its delete waits, and for an item with
 /// no link that its create waits.
-fn mark(link: &mut Option<Link>, unsent: &mut bool, local_id: &str, changes: &[PendingChange]) {
+fn mark(link: &mut Option<Link>, unsent: &mut Option<String>, local_id: &str, changes: &[PendingChange]) {
     match link {
         Some(link) => {
             let pending = of_item(changes, Some(link), local_id).next().is_some();
             let deleting = deleting(changes, Some(link), local_id);
             (link.pending, link.deleting) = (pending, deleting);
         }
-        None => *unsent = of_item(changes, None, local_id).any(|c| c.change == Change::Create),
+        None => {
+            *unsent = of_item(changes, None, local_id)
+                .find(|c| c.change == Change::Create)
+                .map(|c| c.connector.clone());
+        }
     }
 }
 
@@ -176,16 +187,21 @@ fn task_line(task: &Task) -> String {
 }
 
 /// A line of the listing: where it comes from, its rule, and whether it waits to be sent.
-fn origin_suffix(link: Option<&Link>, repeats: Option<&str>, unsent_to: Option<&str>) -> String {
+fn origin_suffix(
+    link: Option<&Link>,
+    repeats: Option<&str>,
+    unsent_to: Option<&str>,
+    name_of: &dyn Fn(&str) -> String,
+) -> String {
     let mut suffix = String::new();
     if let Some(rule) = repeats {
         suffix.push_str(&format!(", repeats {rule}"));
     }
     if let Some(link) = link {
-        suffix.push_str(&format!(", from {}", link.connector));
+        suffix.push_str(&format!(", from {}", name_of(&link.connector)));
     }
     if let Some(connector) = unsent_to {
-        suffix.push_str(&format!(", not yet sent to {connector}"));
+        suffix.push_str(&format!(", not yet sent to {}", name_of(connector)));
     }
     suffix
 }
@@ -320,7 +336,7 @@ impl TaskService {
         {
             return Ok(ToolExchange::told(
                 call,
-                "Not deleted: this turn holds tasks from Todoist. The user can delete it in Tasks.",
+                "Not deleted: this turn holds tasks from a task manager. The user can delete it in Tasks.",
             ));
         }
         let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
@@ -329,7 +345,7 @@ impl TaskService {
             Err(TaskError::Archived) => {
                 "Not changed: the project is archived. Bring it back first, when the user asks.".into()
             }
-            Err(TaskError::Linked(_) | TaskError::Repeats | TaskError::LocalSubtasks) => {
+            Err(TaskError::Linked(..) | TaskError::Repeats(_) | TaskError::LocalSubtasks(_)) => {
                 let verb = if call.name == CREATE_TASK_TOOL { "created" } else { "changed" };
                 format!(
                     "Not {verb}: that is from another service and read-only here. Tell the user to change it there."
@@ -433,7 +449,7 @@ impl TaskService {
                         "Added the task {} to {}. It is not yet sent to {}.",
                         task_line(&task),
                         project.title,
-                        link.connector
+                        self.name_of(&link.connector)
                     ),
                     None => format!("Added the task {} to {}.", task_line(&task), project.title),
                 },
@@ -475,7 +491,7 @@ impl TaskService {
     /// The Subtask of `task` whose title is `wanted` in any case. Err tells the model why there is not exactly one.
     fn subtask_named(&self, task: &Task, wanted: &str) -> Result<Result<Subtask, String>, StoreError> {
         let subtasks = self.subtasks_marked()?.into_iter().filter(|s| s.task == task.id).collect();
-        Ok(one_named(subtasks, |s| &s.title, |s| s.link.as_ref(), wanted, "subtask"))
+        Ok(one_named(subtasks, |s| &s.title, |s| s.link.as_ref(), wanted, "subtask", |c| self.name_of(c)))
     }
 
     /// The Task of that title; one of an archived Project only when no other Task has it, so the model can be told the
@@ -484,11 +500,18 @@ impl TaskService {
         let (open, archived) = self.split_tasks()?;
         let wanted = title.to_lowercase();
         let pool = if open.iter().any(|t| t.title.to_lowercase() == wanted) { open } else { archived };
-        Ok(one_named(pool, |t| &t.title, |t| t.link.as_ref(), title, "task"))
+        Ok(one_named(pool, |t| &t.title, |t| t.link.as_ref(), title, "task", |c| self.name_of(c)))
     }
 
     fn project_named(&self, title: &str) -> Result<Result<Project, String>, StoreError> {
-        Ok(one_named(self.ports.tasks.projects()?, |p| &p.title, |p| p.link.as_ref(), title, "project"))
+        Ok(one_named(
+            self.ports.tasks.projects()?,
+            |p| &p.title,
+            |p| p.link.as_ref(),
+            title,
+            "project",
+            |c| self.name_of(c),
+        ))
     }
 
     async fn edit_task_named(
@@ -687,7 +710,9 @@ impl TaskService {
 
     fn ensure_task_unlinked(&self, id: TaskId) -> Result<(), TaskError> {
         match self.ports.tasks.all_tasks()?.iter().find(|t| t.id == id) {
-            Some(task) if task.link.is_some() => Err(TaskError::Linked(Linked::Task)),
+            Some(Task { link: Some(link), .. }) => {
+                Err(TaskError::Linked(Linked::Task, link.connector.clone()))
+            }
             _ => Ok(()),
         }
     }
@@ -782,7 +807,7 @@ impl TaskService {
         Ok(self.create_waiting(local_id)?.map(|waiting| {
             format!(
                 "Not changed: that is waiting to be added to {} and read-only here. Tell the user to change it in Tasks.",
-                capitalized(&waiting.connector)
+                self.name_of(&waiting.connector)
             )
         }))
     }
@@ -849,9 +874,11 @@ impl TaskService {
 
     /// Whether the user is connected to the Connector. A change made while not connected is not stored (ADR 0049: a later
     /// connect is a new Approval and sends none of the earlier changes): the item changes here, and the first read after
-    /// the connect puts the Connector's state back.
+    /// the connect puts the Connector's state back. An Extension the build does not register is never connected: no
+    /// Sync of it exists to send a change.
     fn connected(&self, link: &Link) -> Result<bool, StoreError> {
-        Ok(self.ports.sync.extension_settings(&link.connector)?.connected_at.is_some())
+        let registered = self.ports.task_extensions.iter().any(|e| e.description.id == link.connector);
+        Ok(registered && self.ports.sync.extension_settings(&link.connector)?.connected_at.is_some())
     }
 
     /// Stores the change to send for a linked item (ADR 0049). One change waits for an item: the same change again
@@ -981,8 +1008,10 @@ impl TaskService {
             {
                 return Ok(None);
             }
-            if found.as_ref().is_some_and(|t| t.link.is_some()) && author != Author::User {
-                return Err(TaskError::Linked(Linked::Task));
+            if let Some(link) = found.as_ref().and_then(|t| t.link.as_ref())
+                && author != Author::User
+            {
+                return Err(TaskError::Linked(Linked::Task, link.connector.clone()));
             }
             self.ensure_task_open(id)?;
             let linked = found.as_ref().is_some_and(|t| t.link.is_some());
@@ -1024,8 +1053,10 @@ impl TaskService {
             {
                 return Ok(None);
             }
-            if found.as_ref().is_some_and(|s| s.link.is_some()) && author != Author::User {
-                return Err(TaskError::Linked(Linked::Subtask));
+            if let Some(link) = found.as_ref().and_then(|s| s.link.as_ref())
+                && author != Author::User
+            {
+                return Err(TaskError::Linked(Linked::Subtask, link.connector.clone()));
             }
             self.ensure_subtask_open(id)?;
             let Some(mut subtask) = self.ports.tasks.set_subtask_done(id, done)? else { return Ok(None) };
@@ -1060,7 +1091,7 @@ impl TaskService {
             due,
             link: None,
             repeats: None,
-            unsent: false,
+            unsent: None,
         };
         self.guarded(|| {
             self.ensure_open(project)?;
@@ -1079,7 +1110,7 @@ impl TaskService {
                 && self.connected(&link)?
             {
                 self.record_create(&link.connector, task.id.to_string(), author)?;
-                task.unsent = true;
+                task.unsent = Some(link.connector);
             }
             Ok(TaskCreation::Created(task.clone()))
         })
@@ -1108,7 +1139,7 @@ impl TaskService {
             due,
             link: None,
             repeats: None,
-            unsent: false,
+            unsent: None,
             below: Vec::new(),
         };
         self.guarded(|| {
@@ -1119,8 +1150,10 @@ impl TaskService {
                 return Ok(SubtaskCreation::UnknownTask);
             }
             // Only the user adds a Subtask to a Linked Task: one the model made would block the user's delete.
-            if author != Author::User && parent.as_ref().is_some_and(|t| t.link.is_some()) {
-                return Err(TaskError::Linked(Linked::Task));
+            if author != Author::User
+                && let Some(link) = parent.as_ref().and_then(|t| t.link.as_ref())
+            {
+                return Err(TaskError::Linked(Linked::Task, link.connector.clone()));
             }
             if !self.ports.tasks.add_subtask(&subtask)? {
                 return Ok(SubtaskCreation::UnknownTask);
@@ -1135,9 +1168,9 @@ impl TaskService {
             };
             if let (Some(connector), Author::User) = (connector, author) {
                 self.record_create(&connector, subtask.id.to_string(), author)?;
-                subtask.unsent = true;
+                subtask.unsent = Some(connector);
             }
-            Ok(SubtaskCreation::Created(subtask.clone()))
+            Ok(SubtaskCreation::Created(Box::new(subtask.clone())))
         })
     }
 
@@ -1166,9 +1199,9 @@ impl TaskService {
             match (&task.link, sent_create) {
                 (Some(link), _) if self.connected(link)? => {
                     if author != Author::User {
-                        return Err(TaskError::Linked(Linked::Task));
+                        return Err(TaskError::Linked(Linked::Task, link.connector.clone()));
                     }
-                    // Todoist deletes a task with its sub-tasks. A Subtask that exists only here has nothing there to
+                    // The Connector deletes a task with its sub-tasks. A Subtask that exists only here has nothing there to
                     // mirror, so the user decides about it first.
                     let only_here = |s: &Subtask| {
                         s.link.is_none()
@@ -1177,7 +1210,7 @@ impl TaskService {
                                 .any(|c| c.change == Change::Create && c.external_id == s.id.to_string())
                     };
                     if subtasks.iter().any(only_here) {
-                        return Err(TaskError::LocalSubtasks);
+                        return Err(TaskError::LocalSubtasks(link.connector.clone()));
                     }
                     self.drop_creates(&local_ids)?;
                     self.record_delete(&link.connector, &link.external_id, author)?;
@@ -1188,7 +1221,7 @@ impl TaskService {
                 (None, Some(create)) => {
                     // A send of the create may have reached the Connector: the task is deleted there once it is linked.
                     if author != Author::User {
-                        return Err(TaskError::Linked(Linked::Task));
+                        return Err(TaskError::Linked(Linked::Task, create.connector.clone()));
                     }
                     let connector = create.connector.clone();
                     self.drop_creates(&local_ids)?;
@@ -1224,9 +1257,9 @@ impl TaskService {
             match (&subtask.link, sent_create) {
                 (Some(link), _) if self.connected(link)? => {
                     if author != Author::User {
-                        return Err(TaskError::Linked(Linked::Subtask));
+                        return Err(TaskError::Linked(Linked::Subtask, link.connector.clone()));
                     }
-                    // Todoist deletes the sub-tasks below it, which are Subtasks here: they go with it.
+                    // The Connector deletes the sub-tasks below it, which are Subtasks here: they go with it.
                     self.record_delete(&link.connector, &link.external_id, author)?;
                     let mut subtask = subtask;
                     self.mark_subtask(&mut subtask)?;
@@ -1234,7 +1267,7 @@ impl TaskService {
                 }
                 (None, Some(create)) => {
                     if author != Author::User {
-                        return Err(TaskError::Linked(Linked::Subtask));
+                        return Err(TaskError::Linked(Linked::Subtask, create.connector.clone()));
                     }
                     let connector = create.connector.clone();
                     self.record_delete(&connector, &local_id, author)?;
@@ -1252,7 +1285,9 @@ impl TaskService {
 
     fn ensure_project_unlinked(&self, id: ProjectId) -> Result<(), TaskError> {
         match self.ports.tasks.projects()?.iter().find(|p| p.id == id) {
-            Some(project) if project.link.is_some() => Err(TaskError::Linked(Linked::Project)),
+            Some(Project { link: Some(link), .. }) => {
+                Err(TaskError::Linked(Linked::Project, link.connector.clone()))
+            }
             _ => Ok(()),
         }
     }
@@ -1346,6 +1381,7 @@ impl TaskService {
             .or_else(|| tasks.iter().find_map(|t| t.link.as_ref()))
             .or_else(|| subtasks.iter().find_map(|s| s.link.as_ref()))
             .map(|link| link.connector.clone());
+        let name_of = |connector: &str| self.name_of(connector);
         let task_lines = |listed: &mut String, task: &Task, indent: &str| {
             let unsent = all_projects
                 .iter()
@@ -1356,13 +1392,13 @@ impl TaskService {
             listed.push_str(&format!(
                 "\n{indent}- {}{}",
                 task_line(task),
-                origin_suffix(task.link.as_ref(), task.repeats.as_deref(), unsent)
+                origin_suffix(task.link.as_ref(), task.repeats.as_deref(), unsent, &name_of)
             ));
             for subtask in subtasks.iter().filter(|s| s.task == task.id) {
                 listed.push_str(&format!(
                     "\n{indent}  - subtask {}{}",
                     line(&subtask.title, subtask.due, subtask.done),
-                    origin_suffix(subtask.link.as_ref(), subtask.repeats.as_deref(), None)
+                    origin_suffix(subtask.link.as_ref(), subtask.repeats.as_deref(), None, &name_of)
                 ));
             }
         };
@@ -1377,14 +1413,14 @@ impl TaskService {
         for project in &projects {
             listed.push_str(&format!("\n- {}", project.title));
             if let Some(link) = &project.link {
-                listed.push_str(&format!(" (from {})", link.connector));
+                listed.push_str(&format!(" (from {})", name_of(&link.connector)));
             }
             for task in tasks.iter().filter(|t| t.project == Some(project.id)) {
                 task_lines(&mut listed, task, "  ");
             }
         }
         if archived {
-            listed.push_str(&left_out_line(left_out, left_out_from));
+            listed.push_str(&left_out_line(left_out, left_out_from.map(|c| name_of(&c))));
             return Ok((listed, from));
         }
         listed.push_str("\nWithout a project:");
@@ -1395,7 +1431,7 @@ impl TaskService {
         for task in loose {
             task_lines(&mut listed, task, "");
         }
-        listed.push_str(&left_out_line(left_out, left_out_from));
+        listed.push_str(&left_out_line(left_out, left_out_from.map(|c| name_of(&c))));
         Ok((listed, from))
     }
 }
@@ -1542,8 +1578,10 @@ impl Tasks for TaskService {
                 }
                 None => (title.into(), description.into(), due),
             };
-            if before.as_ref().is_some_and(|t| t.link.is_some() && t.repeats.is_some() && t.due != due) {
-                return Err(TaskError::Repeats);
+            if let Some(link) =
+                before.as_ref().filter(|t| t.repeats.is_some() && t.due != due).and_then(|t| t.link.as_ref())
+            {
+                return Err(TaskError::Repeats(link.connector.clone()));
             }
             let Some(mut task) = self.ports.tasks.edit_task(id, &title, description.trim(), due)? else {
                 return Ok(TaskEdit::Unknown);
@@ -1623,8 +1661,10 @@ impl Tasks for TaskService {
                 }
                 None => (title.into(), description.into(), due),
             };
-            if before.as_ref().is_some_and(|s| s.link.is_some() && s.repeats.is_some() && s.due != due) {
-                return Err(TaskError::Repeats);
+            if let Some(link) =
+                before.as_ref().filter(|s| s.repeats.is_some() && s.due != due).and_then(|s| s.link.as_ref())
+            {
+                return Err(TaskError::Repeats(link.connector.clone()));
             }
             let Some(mut subtask) = self.ports.tasks.edit_subtask(id, &title, description.trim(), due)?
             else {

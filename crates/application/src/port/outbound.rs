@@ -2,6 +2,7 @@
 //! write is short. The model port is async: it is the only one that crosses a network (ADR 0002).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -845,14 +846,38 @@ impl ExtensionError {
     pub fn is_slow_down(&self) -> bool {
         self.0 == "asked to slow down"
     }
+
+    /// The Connector refused the credentials (the token is wrong, expired or without the right to do this).
+    pub fn credentials_refused() -> Self {
+        Self("credentials refused".into())
+    }
+
+    pub fn is_credentials_refused(&self) -> bool {
+        self.0 == "credentials refused"
+    }
+}
+
+/// How an Extension describes itself: what the core shows and stores, so it names no Connector of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtensionDescription {
+    /// Stable; the Connector's name as stored in a link, a setting, a Sync point and a pending change.
+    pub id: String,
+    /// What the user reads in texts.
+    pub name: String,
+    /// The environment variable that holds the token, for the hint shown while it is not set.
+    pub token_variable: String,
+}
+
+/// A task Extension the backend ships. Listed also without a token; then it has no client and sends nothing.
+#[derive(Clone)]
+pub struct RegisteredExtension {
+    pub description: ExtensionDescription,
+    pub client: Option<Arc<dyn TaskExtension>>,
 }
 
 /// The contract for Tasks (ADR 0046, ADR 0050), read part. A fixed Lookup: nothing from a Session is sent.
 #[async_trait]
 pub trait TaskExtension: Send + Sync {
-    /// The Connector's name, as stored in a link: "todoist".
-    fn connector(&self) -> &str;
-
     /// The changes since `since`, or every open task for None. The answer says which of the two it is: a point the
     /// Connector no longer accepts is answered with everything.
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError>;
@@ -962,9 +987,14 @@ pub trait SyncStore: Send + Sync {
     fn clear_sync_point(&self, connector: &str) -> Result<(), StoreError>;
 
     /// The local Project linked to `project`: stored last in the order when new; else its title and archived mark
-    /// rewritten and its position kept. The title is the Connector's name, with the Connector's own name added when
-    /// another local Project has that title (`linked_title`).
-    fn put_linked_project(&self, connector: &str, project: &RemoteProject) -> Result<ProjectId, StoreError>;
+    /// rewritten and its position kept. The title is the Connector's name for it, with `connector_name` (the Extension's
+    /// display name) added when another local Project has that title (`linked_title`).
+    fn put_linked_project(
+        &self,
+        connector: &str,
+        connector_name: &str,
+        project: &RemoteProject,
+    ) -> Result<ProjectId, StoreError>;
 
     /// Remembers a project the Connector holds, by name, so it can be listed before it is kept.
     fn put_connector_project(&self, connector: &str, project: &RemoteProject) -> Result<(), StoreError>;
@@ -977,6 +1007,9 @@ pub trait SyncStore: Send + Sync {
 
     /// The Linked Tasks and linked Subtasks of the Connector.
     fn linked(&self, connector: &str) -> Result<Vec<LinkedItem>, StoreError>;
+
+    /// The ids of the Connectors named by a link of a Project, Task or Subtask, by a stored change or by saved settings.
+    fn stored_connectors(&self) -> Result<Vec<String>, StoreError>;
 
     /// Every change not yet sent, of every Connector, oldest first.
     fn pending_changes(&self) -> Result<Vec<PendingChange>, StoreError>;

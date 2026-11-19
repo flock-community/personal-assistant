@@ -6,7 +6,7 @@ use pa_domain::model::{Fact, FactId, RelationId};
 use pa_domain::recall::fuse;
 
 use super::{
-    ConsolidationService, NotebookService, Ports, ReplyService, RoundService, SyncService, VaultService, kind,
+    ConsolidationService, NotebookService, Ports, ReplyService, RoundService, Syncs, VaultService, kind,
 };
 use crate::port::inbound::{
     Consolidation, ERASE_EVERYTHING_CONFIRMATION, Erase, EverythingErasure, Notebook, SubjectErasure,
@@ -20,7 +20,7 @@ pub struct EraseService {
     notebook: Arc<NotebookService>,
     replies: Arc<ReplyService>,
     rounds: Arc<RoundService>,
-    sync: Arc<SyncService>,
+    sync: Arc<Syncs>,
     vault: Arc<VaultService>,
     settings: LiveSettings,
 }
@@ -33,7 +33,7 @@ impl EraseService {
         notebook: Arc<NotebookService>,
         replies: Arc<ReplyService>,
         rounds: Arc<RoundService>,
-        sync: Arc<SyncService>,
+        sync: Arc<Syncs>,
         vault: Arc<VaultService>,
         settings: LiveSettings,
     ) -> Self {

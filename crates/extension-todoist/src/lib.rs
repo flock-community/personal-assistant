@@ -10,14 +10,35 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
-use pa_application::port::outbound::{BlockedCallLog, ExtensionError, TaskExtension};
+use pa_adapters::outbound::egress::{Egress, GuardedClient};
+use pa_application::port::outbound::{BlockedCallLog, ExtensionDescription, ExtensionError, TaskExtension};
 use pa_domain::tasks::{Completion, NewTask, RemoteProject, RemoteTask, Removal, TaskChange, TaskChanges};
 use serde::Deserialize;
 
-use crate::outbound::egress::{Egress, GuardedClient};
-
 const MAX_BODY_BYTES: usize = 20_000_000;
-const CONNECTOR: &str = "todoist";
+
+/// How Todoist describes itself to the core. The id is what a link, a setting and a Sync point store.
+pub fn description() -> ExtensionDescription {
+    ExtensionDescription {
+        id: "todoist".into(),
+        name: "Todoist".into(),
+        token_variable: "TODOIST_API_TOKEN".into(),
+    }
+}
+
+/// The configuration of the Todoist Extension, the section `[connectors.todoist]`. The token comes from the environment
+/// variable the description names, never from a file.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct TodoistConfig {
+    pub url: String,
+}
+
+impl Default for TodoistConfig {
+    fn default() -> Self {
+        Self { url: "https://api.todoist.com".into() }
+    }
+}
 
 pub struct TodoistExtension {
     client: GuardedClient,
@@ -57,6 +78,9 @@ impl TodoistExtension {
         // 429 is the request limit; a 503 that says when to come back is the same ask.
         if status == 429 || (status == 503 && response.headers().contains_key("retry-after")) {
             return Err(ExtensionError::slow_down());
+        }
+        if status == 401 || status == 403 {
+            return Err(ExtensionError::credentials_refused());
         }
         if status != 200 {
             return Err(ExtensionError(format!("status {status}")));
@@ -266,10 +290,6 @@ impl From<Item> for RemoteTask {
 
 #[async_trait]
 impl TaskExtension for TodoistExtension {
-    fn connector(&self) -> &str {
-        CONNECTOR
-    }
-
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
         // reqwest is built without its form feature, so the form body is written with the URL serializer.
         let mut form = reqwest::Url::parse("http://form.invalid/").expect("a fixed address");

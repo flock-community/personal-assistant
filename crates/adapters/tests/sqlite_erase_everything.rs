@@ -279,7 +279,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         due: Some(chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
         link: None,
         repeats: None,
-        unsent: false,
+        unsent: None,
     };
     store.add_task(&task).unwrap();
     store
@@ -292,21 +292,22 @@ fn fill(store: &SqliteStore) -> SessionId {
             due: None,
             link: None,
             repeats: None,
-            unsent: false,
+            unsent: None,
             below: Vec::new(),
         })
         .unwrap();
     // Linked rows: the link and the rule text are Personal Data too.
-    store.save_sync_point("todoist", TOKEN).unwrap();
+    store.save_sync_point("acme", TOKEN).unwrap();
     store
         .put_connector_project(
-            "todoist",
+            "acme",
             &RemoteProject { id: TOKEN.into(), name: format!("Shop {TOKEN}"), archived: false },
         )
         .unwrap();
     let linked = store
         .put_linked_project(
-            "todoist",
+            "acme",
+            "Acme",
             &RemoteProject { id: TOKEN.into(), name: format!("Shop {TOKEN}"), archived: false },
         )
         .unwrap();
@@ -320,18 +321,18 @@ fn fill(store: &SqliteStore) -> SessionId {
         due: None,
         repeats: Some(format!("every {TOKEN}")),
     };
-    let linked_task = store.put_linked_task("todoist", linked, &remote).unwrap();
+    let linked_task = store.put_linked_task("acme", linked, &remote).unwrap();
     let sub = RemoteTask { id: format!("sub-{TOKEN}"), parent: Some(TOKEN.into()), ..remote };
-    store.put_linked_subtask("todoist", linked_task, &sub).unwrap();
+    store.put_linked_subtask("acme", linked_task, &sub).unwrap();
     // The values both sides last agreed on, and the user's values a merge replaced, hold Personal Data too.
     let agreed = Fields { title: format!("Agreed {TOKEN}"), description: TOKEN.into(), due: None };
     let replaced =
         Replaced { title: Some(format!("Mine {TOKEN}")), description: Some(TOKEN.into()), due: Some(None) };
-    store.save_agreed("todoist", TOKEN, &agreed, &replaced).unwrap();
-    store.save_agreed("todoist", &format!("sub-{TOKEN}"), &agreed, &replaced).unwrap();
+    store.save_agreed("acme", TOKEN, &agreed, &replaced).unwrap();
+    store.save_agreed("acme", &format!("sub-{TOKEN}"), &agreed, &replaced).unwrap();
     store
         .save_extension_settings(
-            "todoist",
+            "acme",
             &ExtensionSettings {
                 connected_at: Some(at("2026-11-19T08:00:00Z")),
                 consent: Some(CONSENT),
@@ -343,7 +344,7 @@ fn fill(store: &SqliteStore) -> SessionId {
     // A change waiting to be sent, and the Disclosure of an earlier send, which belongs to no Session (ADR 0049).
     store
         .add_change(&PendingChange {
-            connector: "todoist".into(),
+            connector: "acme".into(),
             external_id: format!("t-{TOKEN}"),
             change: Change::Done(true),
             key: format!("key-{TOKEN}"),
@@ -356,7 +357,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         .unwrap();
     store
         .add_change(&PendingChange {
-            connector: "todoist".into(),
+            connector: "acme".into(),
             external_id: format!("t-{TOKEN}"),
             change: Change::Edit,
             key: format!("edit-{TOKEN}"),
@@ -371,7 +372,7 @@ fn fill(store: &SqliteStore) -> SessionId {
     for (kind, id) in [(Change::Create, format!("local-{TOKEN}")), (Change::Delete, TOKEN.to_string())] {
         store
             .add_change(&PendingChange {
-                connector: "todoist".into(),
+                connector: "acme".into(),
                 external_id: id,
                 change: kind,
                 key: format!("{kind:?}-{TOKEN}"),
@@ -383,16 +384,14 @@ fn fill(store: &SqliteStore) -> SessionId {
             })
             .unwrap();
     }
-    store
-        .set_notice("todoist", &format!("sub-{TOKEN}"), Some(pa_domain::tasks::Notice::DeleteFailed))
-        .unwrap();
+    store.set_notice("acme", &format!("sub-{TOKEN}"), Some(pa_domain::tasks::Notice::DeleteFailed)).unwrap();
     DisclosureStore::save(
         store,
         &Disclosure {
             id: DisclosureId::mint(),
             session_id: None,
             reply_id: None,
-            connector: "todoist".into(),
+            connector: "acme".into(),
             tool: "item_close".into(),
             arguments: format!("{{\"id\":\"t-{TOKEN}\",\"title\":\"Milk {TOKEN}\"}}"),
             approval_id: CONSENT.id,
@@ -452,7 +451,7 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
     assert_eq!(store.saved_vault().unwrap().unwrap().path, "~/Notes");
     assert_eq!(store.overrides().unwrap(), [("recall.limit".to_string(), "12".to_string())]);
     assert_eq!(
-        store.extension_settings("todoist").unwrap(),
+        store.extension_settings("acme").unwrap(),
         ExtensionSettings {
             connected_at: Some(at("2026-11-19T08:00:00Z")),
             consent: Some(CONSENT),

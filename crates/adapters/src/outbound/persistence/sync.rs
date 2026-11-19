@@ -101,7 +101,12 @@ impl SyncStore for SqliteStore {
         self.with(|c| c.execute("DELETE FROM sync_points WHERE connector = ?1", [connector])).map(drop)
     }
 
-    fn put_linked_project(&self, connector: &str, project: &RemoteProject) -> Result<ProjectId, StoreError> {
+    fn put_linked_project(
+        &self,
+        connector: &str,
+        connector_name: &str,
+        project: &RemoteProject,
+    ) -> Result<ProjectId, StoreError> {
         self.atomic(|c| {
             let known: Option<Id> = c
                 .query_row(
@@ -115,7 +120,7 @@ impl SyncStore for SqliteStore {
                 params![project.name, known],
                 |r| r.get(0),
             )?;
-            let title = linked_title(connector, &project.name, taken);
+            let title = linked_title(connector_name, &project.name, taken);
             if let Some(id) = known {
                 c.execute(
                     "UPDATE projects SET title = ?1, archived = ?2 WHERE id = ?3",
@@ -208,6 +213,21 @@ impl SyncStore for SqliteStore {
                              FROM subtasks s JOIN tasks t ON t.id = s.task_id LEFT JOIN projects p ON p.id = t.project_id
                              WHERE s.connector = ?1 ORDER BY t.position, s.position")?);
             Ok(items)
+        })
+    }
+
+    fn stored_connectors(&self) -> Result<Vec<String>, StoreError> {
+        self.with(|c| {
+            c.prepare(
+                "SELECT connector FROM projects WHERE connector IS NOT NULL
+                 UNION SELECT connector FROM tasks WHERE connector IS NOT NULL
+                 UNION SELECT connector FROM subtasks WHERE connector IS NOT NULL
+                 UNION SELECT connector FROM pending_changes
+                 UNION SELECT connector FROM extension_settings WHERE connected_at IS NOT NULL
+                 ORDER BY 1",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect()
         })
     }
 

@@ -14,6 +14,7 @@ path = "src/main.rs"
 pa-domain.workspace = true
 pa-application.workspace = true
 pa-adapters.workspace = true
+pa-extension-todoist.workspace = true
 pa-web.workspace = true
 anyhow.workspace = true
 serde.workspace = true

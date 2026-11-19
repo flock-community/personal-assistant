@@ -5,7 +5,19 @@ import { dropped, modeOf, needsConfirm, settingsFor, settingsOf, stage, validInt
 
 export type SyncOutcome = { ok: true; value: SyncView } | { ok: false; problem: string; code?: string };
 
+export type SyncListOutcome = { ok: true; value: SyncView[] } | { ok: false; problem: string };
+
+/** What the settings page asks of the backend for the task Extensions: the list, and one call per Extension, by its id. */
 export interface SyncActions {
+  onList: () => Promise<SyncListOutcome>;
+  onConnect: (extension: string) => Promise<SyncOutcome>;
+  onDisconnect: (extension: string) => Promise<SyncOutcome>;
+  onSave: (extension: string, settings: SyncSettings) => Promise<SyncOutcome>;
+  onRunNow: (extension: string) => Promise<SyncOutcome>;
+}
+
+/** What one section calls: the same, for the one Extension it shows. `onLoad` reads its view again. */
+interface SectionActions {
   onLoad: () => Promise<SyncOutcome>;
   onConnect: () => Promise<SyncOutcome>;
   onDisconnect: () => Promise<SyncOutcome>;
@@ -13,14 +25,19 @@ export interface SyncActions {
   onRunNow: () => Promise<SyncOutcome>;
 }
 
-export const NO_TOKEN_TEXT = "Todoist needs a token. Set TODOIST_API_TOKEN in the environment of the backend and start it again.";
+export function noTokenText(view: SyncView): string {
+  return `${view.name} needs a token. Set ${view.tokenVariable} in the environment of the backend and start it again.`;
+}
 
 /** What the user decides when a saved choice stops keeping projects whose tasks are here (ADR 0047). */
 export function UnkeptQuestion({
+  name,
   names,
   onAnswer,
   onCancel,
 }: {
+  /** The task manager. */
+  name: string;
   names: string[];
   onAnswer: (answer: "keep" | "remove") => void;
   onCancel: () => void;
@@ -28,7 +45,7 @@ export function UnkeptQuestion({
   return (
     <>
       <p className="m-0">
-        You stop keeping {names.length > 0 ? names.join(", ") : "some projects"}. Todoist keeps everything.
+        You stop keeping {names.length > 0 ? names.join(", ") : "some projects"}. {name} keeps everything.
       </p>
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => onAnswer("keep")} className="hud-button hud-button-primary">
@@ -47,11 +64,14 @@ export function UnkeptQuestion({
 
 /** What the user confirms once to connect (ADR 0047, ADR 0049): what the Extension reads and what it changes. */
 export function ConnectQuestion({
+  name,
   intervalMinutes,
   confirmLabel = "Connect",
   onConnect,
   onCancel,
 }: {
+  /** The task manager. */
+  name: string;
   intervalMinutes: number;
   confirmLabel?: string;
   onConnect: () => void;
@@ -60,11 +80,11 @@ export function ConnectQuestion({
   return (
     <>
       <p className="m-0">
-        It reads: your Todoist projects and all their tasks and sub-tasks, every {intervalMinutes} minutes. It keeps here
+        It reads: your {name} projects and all their tasks and sub-tasks, every {intervalMinutes} minutes. It keeps here
         only those of the projects you choose.
       </p>
       <p className="m-0">
-        It changes: a task you complete or reopen here is completed or reopened at Todoist. The title, description and due day you change here are changed at Todoist; a due day you set keeps the time of day the task has there, and the due day of a task that repeats is changed in Todoist only. When you changed a field here and it was also changed at Todoist, Todoist's value is kept and you are told. A task or sub-task you add to a kept project here is added at Todoist, and one you delete here is deleted at Todoist, with its sub-tasks.
+        It changes: a task you complete or reopen here is completed or reopened at {name}. The title, description and due day you change here are changed at {name}; a due day you set keeps the time of day the task has there, and the due day of a task that repeats is changed in {name} only. When you changed a field here and it was also changed at {name}, {name}'s value is kept and you are told. A task or sub-task you add to a kept project here is added at {name}, and one you delete here is deleted at {name}, with its sub-tasks.
       </p>
       <p className="m-0">It sends nothing from your conversations.</p>
       <div className="flex flex-wrap gap-2">
@@ -86,16 +106,71 @@ const MODES: { mode: KeepMode; label: string }[] = [
 ];
 
 /**
- * The Todoist section of the settings page (ADR 0047): connect, which projects are kept, how often the Sync runs. With
- * no token there is nothing to connect. The token and the address never reach the client.
+ * The task Extensions of the settings page (ADR 0046, ADR 0047): one section for each the backend lists. Each section
+ * has its own connect, kept projects and Sync interval.
  */
-export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow, initial }: SyncActions & { initial?: SyncView }) {
-  const id = useId();
-  const [view, setView] = useState<SyncView | undefined>(initial);
+export function ExtensionSections({ onList, onConnect, onDisconnect, onSave, onRunNow, initial }: SyncActions & { initial?: SyncView[] }) {
+  const [views, setViews] = useState<SyncView[] | undefined>(initial);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
-  const [mode, setMode] = useState<KeepMode>(initial ? modeOf(initial) : "none");
-  const [ticked, setTicked] = useState<string[]>(initial ? settingsOf({ ...initial, keepAll: false }).projectIds : []);
-  const [minutes, setMinutes] = useState(initial?.intervalMinutes ?? 5);
+
+  useEffect(() => {
+    if (initial) return;
+    let current = true;
+    void onList().then((outcome) => {
+      if (!current) return;
+      if (outcome.ok) setViews(outcome.value);
+      else setLoadError(outcome.problem);
+    });
+    return () => {
+      current = false;
+    };
+  }, [initial, onList]);
+
+  async function reload(extension: string): Promise<SyncOutcome> {
+    const outcome = await onList();
+    if (!outcome.ok) return outcome;
+    const found = outcome.value.find((view) => view.id === extension);
+    return found ? { ok: true, value: found } : { ok: false, problem: "That task manager is no longer there." };
+  }
+
+  if (!views) {
+    return loadError ? (
+      <p role="alert" className="m-0 text-sm text-danger">
+        {loadError}
+      </p>
+    ) : (
+      <p className="m-0 text-sm text-muted">Loading task managers.</p>
+    );
+  }
+  return (
+    <>
+      {views.map((view) => (
+        <div key={view.id} className="mt-8">
+          <ExtensionSection
+            initial={view}
+            onLoad={() => reload(view.id)}
+            onConnect={() => onConnect(view.id)}
+            onDisconnect={() => onDisconnect(view.id)}
+            onSave={(settings) => onSave(view.id, settings)}
+            onRunNow={() => onRunNow(view.id)}
+          />
+        </div>
+      ))}
+    </>
+  );
+}
+
+/**
+ * The section of one task Extension (ADR 0047): connect, which projects are kept, how often the Sync runs. Every text names
+ * the Extension by the name its view carries. With no token there is nothing to connect. The token and the address never
+ * reach the client.
+ */
+export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow, initial }: SectionActions & { initial: SyncView }) {
+  const id = useId();
+  const [view, setView] = useState<SyncView>(initial);
+  const [mode, setMode] = useState<KeepMode>(modeOf(initial));
+  const [ticked, setTicked] = useState<string[]>(settingsOf({ ...initial, keepAll: false }).projectIds);
+  const [minutes, setMinutes] = useState(initial.intervalMinutes);
   const [confirming, setConfirming] = useState(false);
   const [asking, setAsking] = useState<string[] | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -108,22 +183,9 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
     setMinutes(next.intervalMinutes);
   }
 
-  useEffect(() => {
-    if (initial) return;
-    let current = true;
-    void onLoad().then((outcome) => {
-      if (!current) return;
-      if (outcome.ok) show(outcome.value);
-      else setLoadError(outcome.problem);
-    });
-    return () => {
-      current = false;
-    };
-  }, [initial, onLoad]);
-
   // A Sync runs in the background: read the status again until it has finished.
   useEffect(() => {
-    if (!view?.running) return;
+    if (!view.running) return;
     const timer = setTimeout(() => void onLoad().then((outcome) => outcome.ok && setView(outcome.value)), 2000);
     return () => clearTimeout(timer);
   }, [view, onLoad]);
@@ -137,22 +199,12 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
       setProblem(undefined);
     } else if (outcome.code === "choice-needed") {
       // The backend knows a project that the client did not: ask now, with the names the client has.
-      setAsking(view ? dropped(view, wanted) : []);
+      setAsking(dropped(view, wanted));
     } else setProblem(outcome.problem);
   }
 
-  if (!view) {
-    return (
-      <section aria-label="Todoist" className="settings-section">
-        <h2 className="page-heading">Todoist</h2>
-        <p role={loadError ? "alert" : undefined} className={`m-0 text-sm ${loadError ? "text-danger" : "text-muted"}`}>
-          {loadError ?? "Loading Todoist."}
-        </p>
-      </section>
-    );
-  }
-
   const here = view;
+  const name = view.name;
   const where = stage(here);
   const wanted = settingsFor(mode, ticked, minutes);
 
@@ -169,32 +221,32 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
   }
 
   return (
-    <section aria-label="Todoist" className="settings-section">
-      <h2 className="page-heading">Todoist</h2>
-      {where === "no-token" && <p className="m-0 text-sm text-muted">{NO_TOKEN_TEXT}</p>}
+    <section aria-label={name} className="settings-section">
+      <h2 className="page-heading">{name}</h2>
+      {where === "no-token" && <p className="m-0 text-sm text-muted">{noTokenText(view)}</p>}
       {where === "offer" && (
         <>
           <p className="m-0 mb-2 text-sm text-muted">
-            Keep tasks from your Todoist projects here as Linked Tasks. A task you complete or reopen here is completed or
-            reopened at Todoist, and the title, description and due day you change here are changed at Todoist. A task or
-            sub-task you add to a kept project here is added at Todoist, and one you delete here is deleted at Todoist.
+            Keep tasks from your {name} projects here as Linked Tasks. A task you complete or reopen here is completed or
+            reopened at {name}, and the title, description and due day you change here are changed at {name}. A task or
+            sub-task you add to a kept project here is added at {name}, and one you delete here is deleted at {name}.
           </p>
           <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="hud-button hud-button-primary">
-            Connect Todoist
+            Connect {name}
           </button>
         </>
       )}
       {where === "connected" && (
-        <form onSubmit={save} aria-label="Todoist settings" noValidate>
+        <form onSubmit={save} aria-label={`${name} settings`} noValidate>
           {needsConfirm(view) && (
             <div role="alert" className="mb-2 text-sm text-warn">
               <p className="m-0">
-                What Todoist changes has grown since you connected: a task or sub-task you add to a kept project here is
-                now added at Todoist, and one you delete here is deleted at Todoist. Until you confirm the new text,
-                changes you make to Todoist tasks here wait and are not sent.
+                What {name} changes has grown since you connected: a task or sub-task you add to a kept project here is
+                now added at {name}, and one you delete here is deleted at {name}. Until you confirm the new text,
+                changes you make to {name} tasks here wait and are not sent.
               </p>
               <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="hud-button mt-1">
-                Confirm what Todoist changes
+                Confirm what {name} changes
               </button>
             </div>
           )}
@@ -259,8 +311,9 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
         </form>
       )}
       {confirming && (
-        <ConfirmDialog label={where === "offer" ? "Connect Todoist" : "Confirm Todoist"} onClose={() => setConfirming(false)}>
+        <ConfirmDialog label={where === "offer" ? `Connect ${name}` : `Confirm ${name}`} onClose={() => setConfirming(false)}>
           <ConnectQuestion
+            name={name}
             intervalMinutes={view.intervalMinutes}
             confirmLabel={where === "offer" ? "Connect" : "Confirm"}
             onCancel={() => setConfirming(false)}
@@ -274,6 +327,7 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
       {asking && (
         <ConfirmDialog label="Stop keeping projects" onClose={() => setAsking(undefined)}>
           <UnkeptQuestion
+            name={name}
             names={asking}
             onCancel={() => setAsking(undefined)}
             onAnswer={(unkept) => {

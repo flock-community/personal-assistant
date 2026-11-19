@@ -1,7 +1,7 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
 //! calendar adapter reaches its configured host (ADR 0023), and so does the web search adapter its search origin
-//! (ADR 0034), and the Todoist Extension its Todoist origin (ADR 0046). The Gmail Connector is a program
+//! (ADR 0034), and each task Extension its own origin (ADR 0046). The Todoist Extension is a crate of its own. The Gmail Connector is a program
 //! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). The
 //! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
 //! libraries that open their own connections, and a base URL overridden at start-up.
@@ -75,7 +75,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
             "crates/adapters/src/outbound/calendar.rs",
             "crates/adapters/src/outbound/transcription.rs",
             "crates/adapters/src/outbound/connector/web_search.rs",
-            "crates/adapters/src/outbound/extension/todoist.rs",
+            "crates/extension-todoist/src/lib.rs",
             "crates/connector-gmail/src/http.rs",
         ],
     );
@@ -110,7 +110,7 @@ fn the_model_gateway_the_calendar_adapter_and_the_todoist_extension_get_their_cl
         "crates/adapters/src/outbound/model/endpoint.rs",
         "crates/adapters/src/outbound/calendar.rs",
         "crates/adapters/src/outbound/transcription.rs",
-        "crates/adapters/src/outbound/extension/todoist.rs",
+        "crates/extension-todoist/src/lib.rs",
     ] {
         let source = std::fs::read_to_string(workspace().join(file)).unwrap();
         assert!(source.contains("Egress::allowing("), "{file}");
@@ -195,9 +195,7 @@ fn only_the_connector_adapters_and_the_wiring_name_them_so_the_application_reach
 #[test]
 fn the_todoist_extension_sends_only_the_two_reads_and_the_commands_that_complete_reopen_update_add_or_delete()
 {
-    let source =
-        std::fs::read_to_string(workspace().join("crates/adapters/src/outbound/extension/todoist.rs"))
-            .unwrap();
+    let source = std::fs::read_to_string(workspace().join("crates/extension-todoist/src/lib.rs")).unwrap();
     assert!(!source.contains(".put(") && !source.contains(".delete(") && !source.contains(".patch("));
     // The read and the command.
     let calls =
@@ -241,8 +239,8 @@ fn only_the_sync_service_reads_from_a_task_extension() {
         "crates/application/src/service/sync.rs",
         "crates/application/src/service.rs",
         "crates/application/src/testing.rs",
-        "crates/adapters/src/outbound/extension",
-        "crates/app/src/lib.rs",
+        "crates/extension-todoist/src",
+        "crates/app/src/extensions.rs",
     ]
     .map(|path| root.join(path));
     let found: Vec<String> = all_sources()
@@ -255,7 +253,7 @@ fn only_the_sync_service_reads_from_a_task_extension() {
 }
 
 #[test]
-fn only_the_adapters_crate_depends_on_an_http_client() {
+fn only_the_adapters_crate_and_the_extension_crates_depend_on_an_http_client() {
     let root = workspace();
     for krate in ["domain", "application", "web", "app"] {
         let manifest = std::fs::read_to_string(root.join("crates").join(krate).join("Cargo.toml")).unwrap();

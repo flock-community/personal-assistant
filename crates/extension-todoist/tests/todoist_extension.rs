@@ -1,19 +1,19 @@
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use pa_adapters::outbound::extension::TodoistExtension;
 use pa_application::port::outbound::TaskExtension;
 use pa_application::testing::InMemoryStore;
 use pa_domain::tasks::{Removal, TaskChange, Was};
+use pa_extension_todoist::{TodoistConfig, TodoistExtension, description};
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const EVERYTHING: &str = include_str!("fixtures/todoist/everything.json");
-const CHANGES: &str = include_str!("fixtures/todoist/changes.json");
-const TASK_COMPLETED: &str = include_str!("fixtures/todoist/task-completed.json");
-const SUBTASKS: &str = include_str!("fixtures/todoist/subtasks.json");
-const PROJECT_ARCHIVED: &str = include_str!("fixtures/todoist/project-archived.json");
-const PROJECT_DELETED: &str = include_str!("fixtures/todoist/project-deleted.json");
+const EVERYTHING: &str = include_str!("fixtures/everything.json");
+const CHANGES: &str = include_str!("fixtures/changes.json");
+const TASK_COMPLETED: &str = include_str!("fixtures/task-completed.json");
+const SUBTASKS: &str = include_str!("fixtures/subtasks.json");
+const PROJECT_ARCHIVED: &str = include_str!("fixtures/project-archived.json");
+const PROJECT_DELETED: &str = include_str!("fixtures/project-deleted.json");
 
 fn extension(server: &MockServer) -> (TodoistExtension, Arc<InMemoryStore>) {
     let blocked = Arc::new(InMemoryStore::default());
@@ -72,7 +72,7 @@ async fn it_reaches_only_its_own_origin_and_records_any_other_as_a_blocked_call(
 }
 
 #[tokio::test]
-async fn a_status_other_than_200_is_an_error_that_names_the_status_and_not_the_token() {
+async fn a_refused_token_is_that_kind_of_error_and_does_not_carry_the_token() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(401).set_body_string("bad test-token"))
@@ -82,8 +82,21 @@ async fn a_status_other_than_200_is_an_error_that_names_the_status_and_not_the_t
 
     let error = todoist.changes(None).await.unwrap_err();
 
-    assert_eq!(error.0, "status 401");
+    assert!(error.is_credentials_refused());
     assert!(!error.to_string().contains("test-token"));
+}
+
+#[tokio::test]
+async fn a_401_and_a_403_are_the_credentials_refused_and_a_500_is_not() {
+    for (status, refused) in [(401, true), (403, true), (500, false)] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(status)).mount(&server).await;
+        let (todoist, _) = extension(&server);
+
+        let error = todoist.changes(None).await.unwrap_err();
+
+        assert_eq!(error.is_credentials_refused(), refused, "{status}");
+    }
 }
 
 #[test]
@@ -876,4 +889,14 @@ async fn a_delete_sends_one_item_delete_and_a_task_already_gone_counts_as_delete
     assert_eq!(todoist.delete(ITEM, CREATE_KEY).await.unwrap_err().0, "command refused");
     assert!(todoist.delete("../sync", CREATE_KEY).await.is_err());
     assert!(todoist.delete(ITEM, "").await.is_err());
+}
+
+#[test]
+fn it_describes_itself_with_the_id_a_link_stores_its_name_and_the_variable_that_holds_the_token() {
+    let description = description();
+
+    assert_eq!(description.id, "todoist");
+    assert_eq!(description.name, "Todoist");
+    assert_eq!(description.token_variable, "TODOIST_API_TOKEN");
+    assert_eq!(TodoistConfig::default().url, "https://api.todoist.com");
 }

@@ -140,13 +140,16 @@ expect() { # what, the JSON, a jq filter that must be true
   jq -e "$3" <<<"$2" >/dev/null || fail "$1: $2"
 }
 
-synced_at() { api GET /sync | jq -r .syncedAt; }
+# The view of the Todoist Extension in the list GET /sync answers.
+sync_view() { api GET /sync | jq -c '.[] | select(.id == "todoist")'; }
+
+synced_at() { sync_view | jq -r .syncedAt; }
 
 # Waits for the Sync that was requested after `$1` (the syncedAt of before) to finish.
 wait_sync() {
   local deadline=$((SECONDS + 120)) view
   while ((SECONDS < deadline)); do
-    view=$(api GET /sync)
+    view=$(sync_view)
     if [ "$(jq -r .running <<<"$view")" = false ]; then
       [ "$(jq -r .problem <<<"$view")" = null ] || fail "the Sync failed: $(jq -r .problem <<<"$view")"
       [ "$(jq -r .syncedAt <<<"$view")" != "$1" ] && return 0
@@ -159,7 +162,7 @@ wait_sync() {
 sync_now() {
   local before
   before=$(synced_at)
-  api POST /sync/run >/dev/null
+  api POST /sync/todoist/run >/dev/null
   wait_sync "$before"
 }
 
@@ -207,21 +210,21 @@ until curl -sS --fail -o /dev/null "http://127.0.0.1:$PORT/sync" 2>/dev/null; do
 done
 
 echo "3. a token and no answer from the user: nothing comes in"
-expect "the view" "$(api GET /sync)" '.tokenSet == true and .connected == false and .changesApproved == false'
+expect "the view" "$(sync_view)" '.tokenSet == true and .connected == false and .changesApproved == false'
 expect "the tasks" "$(api GET /tasks)" '. == []'
 
 echo "4. connect: none is kept at the start"
 before=$(synced_at)
-api POST /sync/connect >/dev/null
+api POST /sync/todoist/connect >/dev/null
 wait_sync "$before"
 # The answer to the dialog that says a completed or reopened task is changed at Todoist: its version is stored with it.
-expect "the answer covers the changes" "$(api GET /sync)" '.connected == true and .changesApproved == true'
+expect "the answer covers the changes" "$(sync_view)" '.connected == true and .changesApproved == true'
 expect "the tasks after connect" "$(api GET /tasks)" '. == []'
-expect "the projects at Todoist are listed" "$(api GET /sync)" ".projects | map(.projectId) | index(\"$PROJECT\") != null"
+expect "the projects at Todoist are listed" "$(sync_view)" ".projects | map(.projectId) | index(\"$PROJECT\") != null"
 
 echo "5. keep the project: its tasks and sub-task arrive, nothing else"
 before=$(synced_at)
-api PUT /sync/settings "$(jq -nc --arg p "$PROJECT" '{keepAll: false, projectIds: [$p], intervalMinutes: 5}')" >/dev/null
+api PUT /sync/todoist/settings "$(jq -nc --arg p "$PROJECT" '{keepAll: false, projectIds: [$p], intervalMinutes: 5}')" >/dev/null
 wait_sync "$before"
 expect "the projects" "$(api GET /projects)" ". | length == 1 and .[0].linked == \"todoist\" and .[0].title == \"$NAME\""
 tasks=$(api GET /tasks)
@@ -301,16 +304,16 @@ due_twice=$(todoist_task "$TWICE" | jq -r '.due.date[0:10]')
 echo "11. in the app: disconnect, then tick a task; nothing is sent, also not after the reconnect"
 # A change asks for a Sync at once, so the disconnect comes first: a tick made while not connected must never be sent.
 NEW=$(id_of new)
-api POST /sync/disconnect >/dev/null
+api POST /sync/todoist/disconnect >/dev/null
 ticked=$(api PUT "/tasks/$(local_id new)/done" '{"done": true}')
 expect "the tick is taken here" "$ticked" '.done == true'
-api POST /sync/run >/dev/null
-until [ "$(api GET /sync | jq -r .running)" = false ]; do sleep 1; done
+api POST /sync/todoist/run >/dev/null
+until [ "$(sync_view | jq -r .running)" = false ]; do sleep 1; done
 sleep 3
 expect "new is still open at Todoist" "$(todoist_task "$NEW")" '.checked == false'
 expect "no Disclosure was written for it" "$(api GET /disclosures)" "all(.arguments | contains(\"$NEW\") | not)"
 before=$(synced_at)
-api POST /sync/connect >/dev/null
+api POST /sync/todoist/connect >/dev/null
 wait_sync "$before"
 expect "new is still open at Todoist after the reconnect" "$(todoist_task "$NEW")" '.checked == false'
 expect "after the reconnect the read puts Todoist's state back" "$(api GET /tasks)" \

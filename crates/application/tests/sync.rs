@@ -61,7 +61,7 @@ impl Sync {
             kept: Kept::All,
             interval_minutes: 5,
         };
-        self.fakes.store.save_extension_settings("todoist", &settings).unwrap();
+        self.fakes.store.save_extension_settings("acme", &settings).unwrap();
     }
 
     fn advance(&self, minutes: i64) {
@@ -107,7 +107,7 @@ async fn a_sync_brings_each_task_in_as_a_linked_task_in_a_local_project_and_stor
     let sync = Sync::new();
     first_read(&sync);
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let projects = sync.fakes.store.projects().unwrap();
     assert_eq!(projects.len(), 1);
@@ -115,7 +115,7 @@ async fn a_sync_brings_each_task_in_as_a_linked_task_in_a_local_project_and_stor
     assert_eq!(
         projects[0].link,
         Some(Link {
-            connector: "todoist".into(),
+            connector: "acme".into(),
             external_id: "p1".into(),
             pending: false,
             replaced: Box::default(),
@@ -126,7 +126,7 @@ async fn a_sync_brings_each_task_in_as_a_linked_task_in_a_local_project_and_stor
     let tasks = sync.fakes.store.all_tasks().unwrap();
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
     assert!(tasks.iter().all(|t| t.project == Some(projects[0].id) && t.link.is_some()));
-    assert_eq!(sync.fakes.store.sync_point("todoist").unwrap().as_deref(), Some("token-1"));
+    assert_eq!(sync.fakes.store.sync_point("acme").unwrap().as_deref(), Some("token-1"));
 }
 
 #[tokio::test]
@@ -135,37 +135,37 @@ async fn the_next_sync_asks_for_the_changes_since_the_stored_point() {
     first_read(&sync);
     sync.fake.read(TaskChanges { next: "token-2".into(), ..TaskChanges::default() });
 
-    sync.services.sync.run().await;
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.asked_since(), [None, Some("token-1".to_string())]);
-    assert_eq!(sync.fakes.store.sync_point("todoist").unwrap().as_deref(), Some("token-2"));
+    assert_eq!(sync.fakes.store.sync_point("acme").unwrap().as_deref(), Some("token-2"));
 }
 
 #[tokio::test]
 async fn a_failed_read_changes_nothing_and_keeps_the_point() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.fail_read("status 500");
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
-    assert_eq!(sync.fakes.store.sync_point("todoist").unwrap().as_deref(), Some("token-1"));
+    assert_eq!(sync.fakes.store.sync_point("acme").unwrap().as_deref(), Some("token-1"));
 }
 
 #[tokio::test]
 async fn with_no_extension_or_while_not_connected_a_sync_asks_the_extension_nothing() {
     let without = Sync::on(Fakes::new());
-    without.services.sync.run().await;
-    without.services.sync.run_if_due().await;
+    without.services.sync.get("acme").unwrap().run().await;
+    without.services.sync.get("acme").unwrap().run_if_due().await;
     assert!(without.fakes.store.all_tasks().unwrap().is_empty());
 
     let not_connected = Sync::not_connected();
     first_read(&not_connected);
-    not_connected.services.sync.run().await;
-    not_connected.services.sync.run_if_due().await;
+    not_connected.services.sync.get("acme").unwrap().run().await;
+    not_connected.services.sync.get("acme").unwrap().run_if_due().await;
     assert!(not_connected.fake.asked_since().is_empty());
     assert!(not_connected.fakes.store.all_tasks().unwrap().is_empty());
 }
@@ -177,13 +177,13 @@ async fn a_sync_runs_when_the_interval_has_passed_and_not_before() {
         sync.fake.read(TaskChanges { next: point.into(), ..TaskChanges::default() });
     }
 
-    sync.services.sync.run_if_due().await;
+    sync.services.sync.get("acme").unwrap().run_if_due().await;
     assert_eq!(sync.fake.asked_since().len(), 1);
     sync.advance(4);
-    sync.services.sync.run_if_due().await;
+    sync.services.sync.get("acme").unwrap().run_if_due().await;
     assert_eq!(sync.fake.asked_since().len(), 1);
     sync.advance(1);
-    sync.services.sync.run_if_due().await;
+    sync.services.sync.get("acme").unwrap().run_if_due().await;
     assert_eq!(sync.fake.asked_since().len(), 2);
 }
 
@@ -201,7 +201,7 @@ impl Sync {
     }
 
     fn point(&self) -> Option<String> {
-        self.fakes.store.sync_point("todoist").unwrap()
+        self.fakes.store.sync_point("acme").unwrap()
     }
 }
 
@@ -209,7 +209,7 @@ impl Sync {
 async fn a_task_changed_at_the_connector_is_rewritten_and_keeps_its_rank() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     let bread = sync.task("Buy bread").id;
     sync.services.tasks.move_task(bread, 0).await.unwrap();
     sync.fake.read(TaskChanges {
@@ -217,7 +217,7 @@ async fn a_task_changed_at_the_connector_is_rewritten_and_keeps_its_rank() {
         ..changes("token-2")
     });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Buy rye bread", "Buy milk"]);
     assert_eq!(sync.task("Buy rye bread").description, "wholegrain");
@@ -228,14 +228,14 @@ async fn a_task_changed_at_the_connector_is_rewritten_and_keeps_its_rank() {
 async fn a_task_completed_at_the_connector_is_marked_done() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges {
         tasks: vec![RemoteTask { done: true, ..task("t1", "p1", "Buy milk") }],
         removed: vec![("t2".into(), Removal::Completed)],
         ..changes("token-2")
     });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.task("Buy milk").done);
     assert!(sync.task("Buy bread").done);
@@ -245,10 +245,10 @@ async fn a_task_completed_at_the_connector_is_marked_done() {
 async fn a_task_the_connector_names_as_deleted_is_deleted() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(removing("token-2", vec![("t1".into(), Removal::Deleted)]));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Buy bread"]);
     assert_eq!(sync.point().as_deref(), Some("token-2"));
@@ -261,11 +261,11 @@ async fn a_repeating_task_carries_the_rule_text_and_a_completion_at_the_connecto
     let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 11, d);
     let watering = |due| RemoteTask { due, repeats: Some("every day".into()), ..task("t1", "p1", "Water") };
     sync.fake.read(everything(vec![project("p1", "Home")], vec![watering(day(20))], "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.task("Water").repeats.as_deref(), Some("every day"));
     sync.fake.read(TaskChanges { tasks: vec![watering(day(21))], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let water = sync.task("Water");
     assert_eq!((water.done, water.due, water.repeats.as_deref()), (false, day(21), Some("every day")));
@@ -275,9 +275,9 @@ async fn a_repeating_task_carries_the_rule_text_and_a_completion_at_the_connecto
 async fn a_new_linked_task_goes_last_in_the_rank_and_moving_it_asks_the_extension_nothing() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges { tasks: vec![task("t3", "p1", "Buy eggs")], ..changes("token-2") });
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread", "Buy eggs"]);
     let asked = sync.fake.asked_since().len();
 
@@ -287,7 +287,7 @@ async fn a_new_linked_task_goes_last_in_the_rank_and_moving_it_asks_the_extensio
     assert!(sync.fake.asked_ids().is_empty());
     sync.fake
         .read(TaskChanges { tasks: vec![task("t3", "p1", "Buy free-range eggs")], ..changes("token-3") });
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.titles(), ["Buy free-range eggs", "Buy milk", "Buy bread"]);
 }
 
@@ -297,20 +297,20 @@ async fn a_sync_deletes_at_most_the_set_number_and_the_next_sync_deletes_the_res
     let tasks: Vec<RemoteTask> =
         (0..60).map(|n| task(&format!("t{n}"), "p1", &format!("Task {n}"))).collect();
     sync.fake.read(everything(vec![project("p1", "Shopping")], tasks, "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     let named: Vec<(String, Removal)> = (0..60).map(|n| (format!("t{n}"), Removal::Deleted)).collect();
     sync.fake.read(removing("token-2", named.clone()));
     sync.fake.read(removing("token-2", named));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fakes.store.all_tasks().unwrap().len(), 10);
     assert_eq!(sync.point().as_deref(), Some("token-1"));
-    assert_eq!(sync.services.sync.status().deletes_waiting, 10);
-    sync.services.sync.run().await;
+    assert_eq!(sync.services.sync.get("acme").unwrap().status().deletes_waiting, 10);
+    sync.services.sync.get("acme").unwrap().run().await;
     assert!(sync.fakes.store.all_tasks().unwrap().is_empty());
     assert_eq!(sync.point().as_deref(), Some("token-2"));
-    assert_eq!(sync.services.sync.status().deletes_waiting, 0);
+    assert_eq!(sync.services.sync.get("acme").unwrap().status().deletes_waiting, 0);
 }
 
 fn three_open(sync: &Sync) {
@@ -325,13 +325,13 @@ fn three_open(sync: &Sync) {
 async fn a_task_missing_from_a_read_of_everything_is_asked_for_and_follows_the_answer() {
     let sync = Sync::new();
     three_open(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.answer_task("tA", Ok(Some(RemoteTask { done: true, ..task("tA", "p1", "A") })));
     sync.fake.answer_task("tB", Ok(None));
     sync.fake.answer_task("tC", Err(ExtensionError("status 500".into())));
     sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["A", "C"]);
     assert!(sync.task("A").done);
@@ -347,10 +347,10 @@ async fn a_done_linked_task_missing_from_a_read_of_everything_is_not_asked_for()
         vec![RemoteTask { done: true, ..task("tA", "p1", "A") }],
         "token-1",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.asked_ids().is_empty());
     assert_eq!(sync.titles(), ["A"]);
@@ -365,11 +365,11 @@ async fn a_point_that_is_no_longer_accepted_gives_a_read_of_everything_and_delet
         vec![task("t1", "p1", "Kept"), task("t2", "p1", "Missing")],
         "token-1",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.answer_task("t2", Ok(None));
     sync.fake.read(everything(vec![project("p1", "Shopping")], vec![task("t1", "p1", "Kept")], "token-9"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.asked_since(), [None, Some("token-1".to_string())]);
     assert_eq!(sync.fake.asked_ids(), ["t2"]);
@@ -380,13 +380,13 @@ async fn a_point_that_is_no_longer_accepted_gives_a_read_of_everything_and_delet
 async fn a_removal_for_an_unknown_reason_is_asked_for_before_anything_changes() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.answer_task("t1", Err(ExtensionError("status 500".into())));
     sync.fake.answer_task("t2", Ok(Some(RemoteTask { done: true, ..task("t2", "p1", "Buy bread") })));
     sync.fake
         .read(removing("token-2", vec![("t1".into(), Removal::Unknown), ("t2".into(), Removal::Unknown)]));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.asked_ids(), ["t1", "t2"]);
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
@@ -399,7 +399,7 @@ async fn a_project_deleted_at_the_connector_goes_after_its_tasks_and_a_task_that
  {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     let shopping = sync.fakes.store.projects().unwrap()[0].id;
     let mine = sync.services.tasks.create_task(Some(shopping), "Mine", "", None).await.unwrap();
     assert!(matches!(mine, pa_application::port::inbound::TaskCreation::Created(_)));
@@ -409,12 +409,12 @@ async fn a_project_deleted_at_the_connector_goes_after_its_tasks_and_a_task_that
         ..changes("token-2")
     });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fakes.store.projects().unwrap().is_empty());
     assert_eq!(sync.titles(), ["Mine"]);
     assert_eq!(sync.task("Mine").project, None);
-    assert!(sync.fakes.store.connector_projects("todoist").unwrap().is_empty());
+    assert!(sync.fakes.store.connector_projects("acme").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -426,17 +426,17 @@ async fn every_project_of_the_connector_is_stored_by_id_and_name_whether_kept_or
         kept: Kept::Some(vec!["p1".into()]),
         interval_minutes: 5,
     };
-    sync.fakes.store.save_extension_settings("todoist", &settings).unwrap();
+    sync.fakes.store.save_extension_settings("acme", &settings).unwrap();
     sync.fake.read(everything(
         vec![project("p1", "Shopping"), project("p2", "Inbox")],
         vec![task("t1", "p1", "Buy milk"), task("t2", "p2", "Elsewhere")],
         "token-1",
     ));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let stored: Vec<(String, String)> =
-        sync.fakes.store.connector_projects("todoist").unwrap().into_iter().map(|p| (p.id, p.name)).collect();
+        sync.fakes.store.connector_projects("acme").unwrap().into_iter().map(|p| (p.id, p.name)).collect();
     assert_eq!(stored, [("p2".into(), "Inbox".into()), ("p1".into(), "Shopping".into())]);
     assert_eq!(sync.titles(), ["Buy milk"]);
 }
@@ -447,13 +447,13 @@ async fn a_failed_read_sets_the_problem_and_a_later_read_clears_it() {
     sync.fake.fail_read("status 500");
     sync.fake.read(changes("token-1"));
 
-    sync.services.sync.run().await;
-    let failed = sync.services.sync.status();
-    assert_eq!(failed.problem.as_deref(), Some("Todoist did not answer."));
+    sync.services.sync.get("acme").unwrap().run().await;
+    let failed = sync.services.sync.get("acme").unwrap().status();
+    assert_eq!(failed.problem.as_deref(), Some("Acme did not answer."));
     assert_eq!(failed.synced_at, None);
 
-    sync.services.sync.run().await;
-    let status = sync.services.sync.status();
+    sync.services.sync.get("acme").unwrap().run().await;
+    let status = sync.services.sync.get("acme").unwrap().status();
     assert_eq!((status.problem, status.synced_at), (None, Some(sync.clock.now())));
 }
 
@@ -491,7 +491,7 @@ async fn a_sub_task_is_a_subtask_of_its_task_and_is_not_in_the_rank() {
         "token-1",
     ));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Plan the trip"]);
     assert_eq!(sync.subtasks(), pairs(&[("Plan the trip", "Pack"), ("Plan the trip", "Book the train")]));
@@ -499,7 +499,7 @@ async fn a_sub_task_is_a_subtask_of_its_task_and_is_not_in_the_rank() {
     assert_eq!(
         subtask.link,
         Some(Link {
-            connector: "todoist".into(),
+            connector: "acme".into(),
             external_id: "t-pack".into(),
             pending: false,
             replaced: Box::default(),
@@ -523,7 +523,7 @@ async fn a_deeper_task_is_a_subtask_of_its_top_level_task() {
         "token-1",
     ));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Plan the trip"]);
     assert_eq!(
@@ -548,13 +548,13 @@ fn plan_with_pack(sync: &Sync) {
 async fn a_sub_task_delivered_alone_finds_its_task_among_the_local_tasks() {
     let sync = Sync::new();
     plan_with_pack(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges {
         tasks: vec![under("t-train", "t-plan", "Book the train")],
         ..changes("token-2")
     });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.subtasks(), pairs(&[("Plan the trip", "Pack"), ("Plan the trip", "Book the train")]));
     assert!(sync.fake.asked_ids().is_empty());
@@ -564,10 +564,10 @@ async fn a_sub_task_delivered_alone_finds_its_task_among_the_local_tasks() {
 async fn a_sub_task_under_a_local_subtask_goes_to_that_subtasks_task() {
     let sync = Sync::new();
     plan_with_pack(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges { tasks: vec![under("t-shoes", "t-pack", "Shoes")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.subtasks(), pairs(&[("Plan the trip", "Pack"), ("Plan the trip", "Shoes")]));
 }
@@ -576,11 +576,11 @@ async fn a_sub_task_under_a_local_subtask_goes_to_that_subtasks_task() {
 async fn a_parent_that_is_not_local_and_not_in_the_read_is_asked_for_by_id() {
     let sync = Sync::new();
     sync.fake.read(everything(vec![project("p1", "Holiday")], vec![], "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.answer_task("t-plan", Ok(Some(task("t-plan", "p1", "Plan the trip"))));
     sync.fake.read(TaskChanges { tasks: vec![under("t-pack", "t-plan", "Pack")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.asked_ids(), ["t-plan"]);
     assert_eq!(sync.titles(), ["Plan the trip"]);
@@ -591,11 +591,11 @@ async fn a_parent_that_is_not_local_and_not_in_the_read_is_asked_for_by_id() {
 async fn a_parent_that_is_gone_makes_the_sub_task_a_task() {
     let sync = Sync::new();
     sync.fake.read(everything(vec![project("p1", "Holiday")], vec![], "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.answer_task("t-gone", Ok(None));
     sync.fake.read(TaskChanges { tasks: vec![under("t-a", "t-gone", "Orphan")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Orphan"]);
     assert_eq!(sync.point().as_deref(), Some("token-2"));
@@ -605,7 +605,7 @@ async fn a_parent_that_is_gone_makes_the_sub_task_a_task() {
 async fn a_sub_task_whose_parent_cannot_be_asked_is_skipped_the_rest_is_applied_and_the_point_stays() {
     let sync = Sync::new();
     sync.fake.read(everything(vec![project("p1", "Holiday")], vec![], "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.answer_task("t-down", Err(ExtensionError("status 500".into())));
     let delta = TaskChanges {
         tasks: vec![under("t-b", "t-down", "Unsure"), task("t-ok", "p1", "Fine")],
@@ -614,13 +614,13 @@ async fn a_sub_task_whose_parent_cannot_be_asked_is_skipped_the_rest_is_applied_
     sync.fake.read(delta.clone());
     sync.fake.read(delta);
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Fine"]);
     assert_eq!(sync.point().as_deref(), Some("token-1"));
     // The same delta is read again, and it is harmless to apply twice.
     sync.fake.answer_task("t-down", Ok(Some(task("t-down", "p1", "Down"))));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.titles(), ["Fine", "Down"]);
     assert_eq!(sync.subtasks(), pairs(&[("Down", "Unsure")]));
     assert_eq!(sync.point().as_deref(), Some("token-2"));
@@ -639,13 +639,13 @@ async fn a_sub_task_completed_or_deleted_at_the_connector_is_done_or_gone() {
         ],
         "token-1",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(removing(
         "token-2",
         vec![("t-pack".into(), Removal::Completed), ("t-train".into(), Removal::Deleted)],
     ));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let left = sync.fakes.store.all_subtasks().unwrap();
     assert_eq!(left.iter().map(|s| (s.title.as_str(), s.done)).collect::<Vec<_>>(), [("Pack", true)]);
@@ -659,11 +659,11 @@ fn archived(id: &str, name: &str, archived: bool) -> RemoteProject {
 async fn a_project_archived_at_the_connector_is_an_archived_project_and_its_tasks_are_kept() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     let before = sync.fakes.store.all_tasks().unwrap();
     sync.fake.read(TaskChanges { projects: vec![archived("p1", "Shopping", true)], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let projects = sync.fakes.store.projects().unwrap();
     assert!(projects[0].archived);
@@ -674,13 +674,13 @@ async fn a_project_archived_at_the_connector_is_an_archived_project_and_its_task
 async fn in_a_read_of_everything_the_tasks_of_an_archived_project_are_not_asked_for() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     // The archived mark comes with the same read that leaves its tasks out, and also from an earlier read.
     sync.fake.read(everything(vec![archived("p1", "Shopping", true)], vec![], "token-2"));
     sync.fake.read(everything(vec![], vec![], "token-3"));
 
-    sync.services.sync.run().await;
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.asked_ids(), Vec::<String>::new());
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
@@ -690,9 +690,9 @@ async fn in_a_read_of_everything_the_tasks_of_an_archived_project_are_not_asked_
 async fn a_project_brought_back_at_the_connector_is_not_archived_and_the_next_sync_reads_everything() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges { projects: vec![archived("p1", "Shopping", true)], ..changes("token-2") });
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges { projects: vec![archived("p1", "Shopping", false)], ..changes("token-3") });
     sync.fake.read(everything(
         vec![project("p1", "Shopping")],
@@ -700,9 +700,9 @@ async fn a_project_brought_back_at_the_connector_is_not_archived_and_the_next_sy
         "token-4",
     ));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert!(!sync.fakes.store.projects().unwrap()[0].archived);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.asked_since().last(), Some(&None));
 }
@@ -722,15 +722,15 @@ async fn when_more_tasks_are_missing_than_one_sync_asks_for_the_point_is_cleared
 {
     let sync = Sync::new();
     sixty_open(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
     sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fakes.store.all_tasks().unwrap().len(), 10);
     assert_eq!(sync.point(), None);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert!(sync.fakes.store.all_tasks().unwrap().is_empty());
     assert_eq!(sync.point().as_deref(), Some("token-2"));
     assert_eq!(sync.fake.asked_since(), [None, Some("token-1".to_string()), None]);
@@ -740,15 +740,15 @@ async fn when_more_tasks_are_missing_than_one_sync_asks_for_the_point_is_cleared
 async fn ids_that_keep_answering_an_error_do_not_keep_the_ones_after_them_from_being_asked() {
     let sync = Sync::new();
     let ids = sixty_open(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     for id in &ids[..50] {
         sync.fake.answer_task(id, Err(ExtensionError("status 403".into())));
     }
     sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
     sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
 
-    sync.services.sync.run().await;
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fakes.store.all_tasks().unwrap().len(), 50);
 }
@@ -759,14 +759,14 @@ async fn of_130_ids_the_first_120_always_failing_the_last_10_are_asked_by_the_th
     let ids: Vec<String> = (0..130).map(|n| format!("t{n}")).collect();
     let tasks = ids.iter().map(|id| task(id, "p1", id)).collect();
     sync.fake.read(everything(vec![project("p1", "Shopping")], tasks, "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     for (n, id) in ids.iter().enumerate() {
         let answer = if n < 120 { Err(ExtensionError("status 403".into())) } else { Ok(None) };
         sync.fake.answer_task(id, answer);
     }
     for _ in 0..3 {
         sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
-        sync.services.sync.run().await;
+        sync.services.sync.get("acme").unwrap().run().await;
     }
 
     assert_eq!(sync.fakes.store.all_tasks().unwrap().len(), 120);
@@ -775,14 +775,19 @@ async fn of_130_ids_the_first_120_always_failing_the_last_10_are_asked_by_the_th
 #[tokio::test]
 async fn a_token_the_extension_refuses_is_named_and_any_other_failure_is_not_answered() {
     let sync = Sync::new();
+    // The kind says the Connector refused the credentials; the text of an error says nothing of it.
     for (failure, shown) in [
-        ("status 401", "Todoist refused the token."),
-        ("status 403", "Todoist refused the token."),
-        ("status 500", "Todoist did not answer."),
+        (ExtensionError::credentials_refused(), "Acme refused the token."),
+        (ExtensionError("status 401".into()), "Acme did not answer."),
+        (ExtensionError("status 500".into()), "Acme did not answer."),
     ] {
-        sync.fake.fail_read(failure);
-        sync.services.sync.run().await;
-        assert_eq!(sync.services.sync.status().problem.as_deref(), Some(shown), "{failure}");
+        sync.fake.read_fails_with(failure.clone());
+        sync.services.sync.get("acme").unwrap().run().await;
+        assert_eq!(
+            sync.services.sync.get("acme").unwrap().status().problem.as_deref(),
+            Some(shown),
+            "{failure}"
+        );
     }
 }
 
@@ -792,32 +797,32 @@ async fn a_sync_requested_during_a_sync_keeps_running_true_until_the_second_one_
     first_read(&sync);
     let hold = sync.fake.hold_next_read();
     let syncing = sync.services.clone();
-    let first = tokio::spawn(async move { syncing.sync.run().await });
+    let first = tokio::spawn(async move { syncing.sync.get("acme").unwrap().run().await });
     hold.started.notified().await;
-    sync.services.sync.notice();
+    sync.services.sync.get("acme").unwrap().notice();
 
     hold.released.notify_one();
     first.await.unwrap();
 
-    assert!(sync.services.sync.status().running);
-    sync.services.sync.woken().await;
+    assert!(sync.services.sync.get("acme").unwrap().status().running);
+    sync.services.sync.get("acme").unwrap().woken().await;
     first_read(&sync);
-    sync.services.sync.run().await;
-    assert!(!sync.services.sync.status().running);
+    sync.services.sync.get("acme").unwrap().run().await;
+    assert!(!sync.services.sync.get("acme").unwrap().status().running);
 }
 
 #[tokio::test]
 async fn removals_for_an_unknown_reason_beyond_one_syncs_asks_clear_the_point_too() {
     let sync = Sync::new();
     let ids = sixty_open(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(removing("token-2", ids.iter().map(|id| (id.clone(), Removal::Unknown)).collect()));
     sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-3"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fakes.store.all_tasks().unwrap().len(), 10);
     assert_eq!(sync.point(), None);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fakes.store.all_tasks().unwrap().is_empty());
 }
@@ -828,7 +833,7 @@ async fn a_sub_task_that_becomes_top_level_takes_its_own_sub_tasks_along_when_on
     nested(&sync).await;
     sync.fake.read(TaskChanges { tasks: vec![task("t-x", "p1", "X")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["P", "Q", "X"]);
     assert_eq!(sync.subtasks(), pairs(&[("X", "Y"), ("X", "Z")]));
@@ -840,7 +845,7 @@ async fn a_sub_task_that_moves_under_another_top_level_task_takes_its_own_sub_ta
     nested(&sync).await;
     sync.fake.read(TaskChanges { tasks: vec![under("t-x", "t-q", "X")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["P", "Q"]);
     assert_eq!(sync.subtasks(), pairs(&[("Q", "X"), ("Q", "Y"), ("Q", "Z")]));
@@ -859,7 +864,7 @@ async fn nested(sync: &Sync) {
         ],
         "token-1",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 }
 
 fn shopping_and_inbox(sync: &Sync) {
@@ -878,11 +883,11 @@ fn keeping(ids: &[&str]) -> Kept {
 async fn connecting_with_no_token_is_refused_and_stores_nothing() {
     let sync = Sync::on(Fakes::new());
 
-    let change = sync.services.sync.connect().await.unwrap();
+    let change = sync.services.sync.get("acme").unwrap().connect().await.unwrap();
 
     assert_eq!(change, SyncChange::NoToken);
-    assert_eq!(sync.fakes.store.extension_settings("todoist").unwrap(), ExtensionSettings::default());
-    let view = sync.services.sync.view().await.unwrap();
+    assert_eq!(sync.fakes.store.extension_settings("acme").unwrap(), ExtensionSettings::default());
+    let view = sync.services.sync.get("acme").unwrap().view().await.unwrap();
     assert!(!view.token_set);
 }
 
@@ -891,13 +896,13 @@ async fn connecting_stores_the_answer_and_starts_a_sync_that_keeps_nothing_and_l
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
 
-    let SyncChange::Saved(answered) = sync.services.sync.connect().await.unwrap() else {
+    let SyncChange::Saved(answered) = sync.services.sync.get("acme").unwrap().connect().await.unwrap() else {
         panic!("not saved")
     };
     assert!(answered.status.running);
     assert_eq!(answered.status.synced_at, None);
-    sync.services.sync.run().await;
-    let view = sync.services.sync.view().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
+    let view = sync.services.sync.get("acme").unwrap().view().await.unwrap();
 
     assert!(!view.status.running);
     assert!(view.token_set);
@@ -915,13 +920,13 @@ async fn connecting_stores_the_answer_and_starts_a_sync_that_keeps_nothing_and_l
 async fn a_project_the_user_did_not_choose_brings_in_nothing() {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
-    sync.services.sync.connect().await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     shopping_and_inbox(&sync);
 
-    sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p1"]), 5, None).await.unwrap();
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Buy milk"]);
     let projects: Vec<String> = sync.fakes.store.projects().unwrap().into_iter().map(|p| p.title).collect();
@@ -932,22 +937,22 @@ async fn a_project_the_user_did_not_choose_brings_in_nothing() {
 async fn each_chosen_project_is_a_local_project_and_keeping_all_takes_a_project_created_later() {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
-    sync.services.sync.connect().await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     shopping_and_inbox(&sync);
-    sync.services.sync.save(keeping(&["p1", "p2"]), 5, None).await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p1", "p2"]), 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fakes.store.projects().unwrap().len(), 2);
 
     shopping_and_inbox(&sync);
-    sync.services.sync.save(Kept::All, 5, None).await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().save(Kept::All, 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges {
         projects: vec![project("p3", "Garden")],
         tasks: vec![task("t3", "p3", "Mow")],
         ..changes("token-2")
     });
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let projects: Vec<String> = sync.fakes.store.projects().unwrap().into_iter().map(|p| p.title).collect();
     assert_eq!(projects, ["Shopping List", "Inbox", "Garden"]);
@@ -957,13 +962,13 @@ async fn each_chosen_project_is_a_local_project_and_keeping_all_takes_a_project_
 async fn the_inbox_is_kept_like_any_other_project() {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
-    sync.services.sync.connect().await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     shopping_and_inbox(&sync);
 
-    sync.services.sync.save(keeping(&["p2"]), 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p2"]), 5, None).await.unwrap();
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Water the plants"]);
     assert_eq!(sync.fakes.store.projects().unwrap()[0].title, "Inbox");
@@ -973,14 +978,14 @@ async fn the_inbox_is_kept_like_any_other_project() {
 async fn saving_the_settings_reads_everything_again_so_the_tasks_of_a_newly_chosen_project_come_in() {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
-    sync.services.sync.connect().await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.point().as_deref(), Some("token-1"));
     shopping_and_inbox(&sync);
 
-    sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p1"]), 5, None).await.unwrap();
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.asked_since().last(), Some(&None));
     assert_eq!(sync.titles(), ["Buy milk"]);
@@ -990,14 +995,14 @@ async fn saving_the_settings_reads_everything_again_so_the_tasks_of_a_newly_chos
 async fn a_task_moved_at_the_connector_to_a_project_that_is_not_kept_loses_its_link_and_stays() {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
-    sync.services.sync.connect().await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     shopping_and_inbox(&sync);
-    sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges { tasks: vec![task("t1", "p2", "Buy milk")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let milk = sync.task("Buy milk");
     assert_eq!(milk.link, None);
@@ -1008,12 +1013,12 @@ async fn a_task_moved_at_the_connector_to_a_project_that_is_not_kept_loses_its_l
 async fn after_a_disconnect_no_sync_asks_the_extension_and_the_linked_tasks_stay() {
     let sync = Sync::new();
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
-    let view = sync.services.sync.disconnect().await.unwrap();
-    sync.services.sync.run().await;
+    let view = sync.services.sync.get("acme").unwrap().disconnect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.advance(60);
-    sync.services.sync.run_if_due().await;
+    sync.services.sync.get("acme").unwrap().run_if_due().await;
 
     assert_eq!(view.settings.connected_at, None);
     assert_eq!(view.settings.kept, Kept::All);
@@ -1027,15 +1032,15 @@ async fn the_interval_the_user_saved_is_the_one_the_loop_waits() {
     for point in ["a", "b", "c", "d"] {
         sync.fake.read(TaskChanges { next: point.into(), ..TaskChanges::default() });
     }
-    sync.services.sync.save(Kept::All, 15, None).await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().save(Kept::All, 15, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fake.asked_since().len(), 1);
 
     sync.advance(5);
-    sync.services.sync.run_if_due().await;
+    sync.services.sync.get("acme").unwrap().run_if_due().await;
     assert_eq!(sync.fake.asked_since().len(), 1);
     sync.advance(10);
-    sync.services.sync.run_if_due().await;
+    sync.services.sync.get("acme").unwrap().run_if_due().await;
     assert_eq!(sync.fake.asked_since().len(), 2);
 }
 
@@ -1043,40 +1048,46 @@ async fn the_interval_the_user_saved_is_the_one_the_loop_waits() {
 async fn an_interval_outside_one_minute_to_one_day_is_refused_and_so_is_a_save_while_not_connected() {
     let sync = Sync::new();
     for minutes in [0, 1441] {
-        assert_eq!(sync.services.sync.save(Kept::All, minutes, None).await.unwrap(), SyncChange::Invalid);
+        assert_eq!(
+            sync.services.sync.get("acme").unwrap().save(Kept::All, minutes, None).await.unwrap(),
+            SyncChange::Invalid
+        );
     }
-    assert_eq!(sync.fakes.store.extension_settings("todoist").unwrap().interval_minutes, 5);
+    assert_eq!(sync.fakes.store.extension_settings("acme").unwrap().interval_minutes, 5);
     for minutes in [1, 1440] {
         assert!(matches!(
-            sync.services.sync.save(Kept::All, minutes, None).await.unwrap(),
+            sync.services.sync.get("acme").unwrap().save(Kept::All, minutes, None).await.unwrap(),
             SyncChange::Saved(_)
         ));
     }
     let not_connected = Sync::not_connected();
-    assert_eq!(not_connected.services.sync.save(Kept::All, 5, None).await.unwrap(), SyncChange::NotConnected);
+    assert_eq!(
+        not_connected.services.sync.get("acme").unwrap().save(Kept::All, 5, None).await.unwrap(),
+        SyncChange::NotConnected
+    );
 }
 
 /// Connected, with "Shopping List" kept: "Buy milk" is a Linked Task in a linked Project.
 async fn keeping_shopping() -> Sync {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
-    sync.services.sync.connect().await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     shopping_and_inbox(&sync);
-    sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     sync
 }
 
 #[tokio::test]
 async fn dropping_a_project_with_no_answer_saves_nothing_and_asks_for_the_choice() {
     let sync = keeping_shopping().await;
-    let before = sync.fakes.store.extension_settings("todoist").unwrap();
+    let before = sync.fakes.store.extension_settings("acme").unwrap();
 
-    let change = sync.services.sync.save(keeping(&["p2"]), 30, None).await.unwrap();
+    let change = sync.services.sync.get("acme").unwrap().save(keeping(&["p2"]), 30, None).await.unwrap();
 
     assert_eq!(change, SyncChange::ChoiceNeeded);
-    assert_eq!(sync.fakes.store.extension_settings("todoist").unwrap(), before);
+    assert_eq!(sync.fakes.store.extension_settings("acme").unwrap(), before);
     assert_eq!(sync.titles(), ["Buy milk"]);
     assert_eq!(sync.point().as_deref(), Some("token-1"));
     assert_eq!(sync.fake.asked_since().len(), 2);
@@ -1092,9 +1103,9 @@ async fn keeping_the_tasks_removes_the_link_and_the_user_can_then_change_them() 
         "token-2",
     ));
 
-    sync.services.sync.save(keeping(&["p2"]), 5, Some(Unkept::Keep)).await.unwrap();
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p2"]), 5, Some(Unkept::Keep)).await.unwrap();
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let edited = sync.services.tasks.edit_task(milk.id, "Buy oat milk", "", None).await.unwrap();
     assert!(matches!(edited, pa_application::port::inbound::TaskEdit::Edited(_)));
@@ -1113,17 +1124,17 @@ async fn removing_the_tasks_deletes_more_than_the_cap_of_one_sync_at_once() {
     let tasks =
         |n: usize| (0..n).map(|n| task(&format!("t{n}"), "p1", &format!("Task {n}"))).collect::<Vec<_>>();
     sync.fake.read(everything(vec![project("p1", "Shopping List")], vec![], "token-1"));
-    sync.services.sync.connect().await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(everything(vec![project("p1", "Shopping List")], tasks(60), "token-2"));
-    sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fakes.store.all_tasks().unwrap().len(), 60);
     sync.fake.read(everything(vec![project("p1", "Shopping List")], vec![], "token-3"));
 
-    sync.services.sync.save(keeping(&[]), 5, Some(Unkept::Remove)).await.unwrap();
+    sync.services.sync.get("acme").unwrap().save(keeping(&[]), 5, Some(Unkept::Remove)).await.unwrap();
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fakes.store.all_tasks().unwrap().is_empty());
     assert!(sync.fakes.store.projects().unwrap().is_empty());
@@ -1136,9 +1147,9 @@ async fn neither_answer_asks_the_extension_for_anything_but_the_read() {
         let sync = keeping_shopping().await;
         sync.fake.read(everything(vec![project("p1", "Shopping List")], vec![], "token-2"));
 
-        sync.services.sync.save(keeping(&[]), 5, Some(answer)).await.unwrap();
+        sync.services.sync.get("acme").unwrap().save(keeping(&[]), 5, Some(answer)).await.unwrap();
 
-        sync.services.sync.run().await;
+        sync.services.sync.get("acme").unwrap().run().await;
 
         assert_eq!(sync.fake.asked_since(), [None, None, None]);
         assert!(sync.fake.asked_ids().is_empty());
@@ -1149,13 +1160,13 @@ async fn neither_answer_asks_the_extension_for_anything_but_the_read() {
 async fn keeping_the_project_again_brings_its_tasks_in_as_new_linked_tasks_next_to_the_ones_that_stayed() {
     let sync = keeping_shopping().await;
     sync.fake.read(everything(vec![project("p1", "Shopping List")], vec![], "token-2"));
-    sync.services.sync.save(keeping(&[]), 5, Some(Unkept::Keep)).await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().save(keeping(&[]), 5, Some(Unkept::Keep)).await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     shopping_and_inbox(&sync);
 
-    sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p1"]), 5, None).await.unwrap();
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let tasks = sync.fakes.store.all_tasks().unwrap();
     assert_eq!(
@@ -1165,7 +1176,7 @@ async fn keeping_the_project_again_brings_its_tasks_in_as_new_linked_tasks_next_
     let projects = sync.fakes.store.projects().unwrap();
     assert_eq!(
         projects.iter().map(|p| (p.title.as_str(), p.link.is_some())).collect::<Vec<_>>(),
-        [("Shopping List", false), ("Shopping List (Todoist)", true)]
+        [("Shopping List", false), ("Shopping List (Acme)", true)]
     );
     assert_eq!(tasks[1].project, Some(projects[1].id));
 }
@@ -1174,16 +1185,16 @@ async fn keeping_the_project_again_brings_its_tasks_in_as_new_linked_tasks_next_
 async fn dropping_a_project_that_was_never_brought_in_needs_no_answer() {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
-    sync.services.sync.connect().await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     // The Sync that follows the choice fails, so no local Project comes of it.
     sync.fake.fail_read("status 500");
-    sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
     assert!(sync.fakes.store.projects().unwrap().is_empty());
     sync.fake.fail_read("status 500");
 
-    let change = sync.services.sync.save(keeping(&[]), 5, None).await.unwrap();
+    let change = sync.services.sync.get("acme").unwrap().save(keeping(&[]), 5, None).await.unwrap();
 
     assert!(matches!(change, SyncChange::Saved(_)));
 }
@@ -1195,13 +1206,18 @@ async fn saving_and_running_now_answer_while_a_read_is_under_way_and_the_read_ma
     first_read(&sync);
     let hold = sync.fake.hold_next_read();
     let syncing = sync.services.clone();
-    let under_way = tokio::spawn(async move { syncing.sync.run().await });
+    let under_way = tokio::spawn(async move { syncing.sync.get("acme").unwrap().run().await });
     hold.started.notified().await;
 
-    let saved =
-        within_five_seconds(sync.services.sync.save(keeping(&["p1"]), 10, None)).await.expect("save waited");
+    let saved = within_five_seconds(sync.services.sync.get("acme").unwrap().save(keeping(&["p1"]), 10, None))
+        .await
+        .expect("save waited");
     assert!(matches!(saved.unwrap(), SyncChange::Saved(_)));
-    let view = within_five_seconds(sync.services.sync.run_now()).await.expect("run now waited").unwrap();
+    let view = within_five_seconds(sync.services.sync.run_now("acme"))
+        .await
+        .expect("run now waited")
+        .unwrap()
+        .unwrap();
     assert!(view.status.running);
     hold.released.notify_one();
     under_way.await.unwrap();
@@ -1209,9 +1225,9 @@ async fn saving_and_running_now_answer_while_a_read_is_under_way_and_the_read_ma
     assert!(sync.titles().is_empty());
     assert_eq!(sync.point(), None);
     // The save asked for a Sync: the one that was woken reads again with the new settings.
-    sync.services.sync.woken().await;
+    sync.services.sync.get("acme").unwrap().woken().await;
     first_read(&sync);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
 }
 
@@ -1225,11 +1241,11 @@ async fn with_milk_and_bread() -> Sync {
         vec![task("t1", "p1", "Buy milk"), under("s1", "t1", "Oat"), task("t2", "p1", "Buy bread")],
         "token-1",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync
 }
 
-fn done_at_todoist(id: &str, title: &str) -> Completion {
+fn done_at_acme(id: &str, title: &str) -> Completion {
     Completion { task: RemoteTask { done: true, ..task(id, "p1", title) }, next: None }
 }
 
@@ -1267,7 +1283,7 @@ async fn ticking_a_linked_task_stores_a_change_with_a_key_who_made_it_and_when_i
         .iter()
         .map(|c| (c.connector.as_str(), c.external_id.as_str(), c.done_value().unwrap(), c.author))
         .collect();
-    assert_eq!(seen, [("todoist", "s1", true, Author::User), ("todoist", "t1", true, Author::User)]);
+    assert_eq!(seen, [("acme", "s1", true, Author::User), ("acme", "t1", true, Author::User)]);
     assert!(stored.iter().all(|c| c.made_at == sync.clock.now() && c.key.len() == 36));
     assert_ne!(stored[0].key, stored[1].key);
     let listed = sync.services.tasks.all_tasks().await.unwrap();
@@ -1327,12 +1343,12 @@ async fn a_sync_sends_the_stored_changes_before_it_reads_oldest_first_and_then_r
     let sync = with_milk_and_bread().await;
     sync.services.tasks.set_task_done(sync.id_of("Buy milk"), true).await.unwrap();
     let keys: Vec<String> = sync.fakes.store.pending_changes().unwrap().into_iter().map(|c| c.key).collect();
-    sync.fake.complete_with(Ok(Some(done_at_todoist("s1", "Oat"))));
-    sync.fake.complete_with(Ok(Some(done_at_todoist("t1", "Buy milk"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("s1", "Oat"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("t1", "Buy milk"))));
     // A failed read does not keep the sends from happening: they come first.
     sync.fake.fail_read("status 500");
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(
         sync.fake.completed(),
@@ -1346,17 +1362,17 @@ async fn a_sync_sends_the_stored_changes_before_it_reads_oldest_first_and_then_r
 async fn each_send_writes_a_disclosure_before_the_call_with_no_session_naming_the_command_the_task_and_the_approval()
  {
     let sync = with_milk_and_bread().await;
-    let approval = sync.fakes.store.extension_settings("todoist").unwrap().consent.unwrap().id;
+    let approval = sync.fakes.store.extension_settings("acme").unwrap().consent.unwrap().id;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
     // The call fails, and the Disclosure is there all the same: it is written before the call.
     sync.fake.complete_with(Err(ExtensionError("timed out".into())));
     sync.fake.fail_read("status 500");
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let [disclosure] = &sync.disclosed()[..] else { panic!("{:?}", sync.disclosed()) };
     assert_eq!((disclosure.session_id.clone(), disclosure.reply_id), (None, None));
-    assert_eq!((disclosure.connector.as_str(), disclosure.tool.as_str()), ("todoist", "complete"));
+    assert_eq!((disclosure.connector.as_str(), disclosure.tool.as_str()), ("acme", "complete"));
     // What leaves the machine: the id and the key. The title is not sent, so it is not recorded.
     let key = sync.fakes.store.pending_changes().unwrap()[0].key.clone();
     let sent: serde_json::Value = serde_json::from_str(&disclosure.arguments).unwrap();
@@ -1373,17 +1389,17 @@ async fn a_send_that_fails_keeps_the_change_sends_it_again_with_the_same_key_and
     sync.fake.complete_with(Err(ExtensionError("status 503".into())));
     sync.fake.read(TaskChanges { tasks: vec![task("t3", "p1", "Buy eggs")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     // The read ran: its task came in, and the point moved. The change waits.
     assert!(sync.titles().contains(&"Buy eggs".to_string()));
     assert_eq!(sync.point().as_deref(), Some("token-2"));
     assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
-    assert_eq!(sync.services.sync.status().problem, None);
+    assert_eq!(sync.services.sync.get("acme").unwrap().status().problem, None);
 
-    sync.fake.complete_with(Ok(Some(done_at_todoist("t2", "Buy bread"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("t2", "Buy bread"))));
     sync.fake.read(changes("token-3"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.completed(), [("t2".to_string(), true, key.clone()), ("t2".to_string(), true, key)]);
     assert!(sync.waiting().is_empty());
@@ -1396,10 +1412,10 @@ async fn a_read_does_not_undo_a_completion_that_is_waiting_to_be_sent() {
     let sync = with_milk_and_bread().await;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
     sync.fake.complete_with(Err(ExtensionError("timed out".into())));
-    // Todoist still has it open, and changed its title.
+    // Acme still has it open, and changed its title.
     sync.fake.read(TaskChanges { tasks: vec![task("t2", "p1", "Buy rye bread")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let bread = sync.task("Buy rye bread");
     assert!(bread.done, "the read took the done mark back");
@@ -1410,12 +1426,12 @@ async fn a_read_does_not_undo_a_completion_that_is_waiting_to_be_sent() {
 async fn a_read_that_says_completed_does_not_undo_a_reopen_that_is_waiting() {
     let sync = with_milk_and_bread().await;
     let bread = sync.id_of("Buy bread");
-    sync.fakes.store.complete_linked("todoist", "t2").unwrap();
+    sync.fakes.store.complete_linked("acme", "t2").unwrap();
     sync.services.tasks.set_task_done(bread, false).await.unwrap();
     sync.fake.complete_with(Err(ExtensionError("timed out".into())));
     sync.fake.read(removing("token-2", vec![("t2".into(), Removal::Completed)]));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(!sync.task("Buy bread").done);
 }
@@ -1429,7 +1445,7 @@ async fn after_the_send_a_repeating_linked_task_is_not_done_with_its_new_due_day
         ..task("t1", "p1", "Water the plants")
     };
     sync.fake.read(everything(vec![project("p1", "Home")], vec![repeating.clone()], "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     let ticked =
         sync.services.tasks.set_task_done(sync.id_of("Water the plants"), true).await.unwrap().unwrap();
     assert!(ticked.done, "the user sees it done until the send");
@@ -1439,7 +1455,7 @@ async fn after_the_send_a_repeating_linked_task_is_not_done_with_its_new_due_day
     })));
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let water = sync.task("Water the plants");
     assert_eq!(
@@ -1451,13 +1467,13 @@ async fn after_the_send_a_repeating_linked_task_is_not_done_with_its_new_due_day
 }
 
 #[tokio::test]
-async fn a_task_the_user_completed_here_that_is_gone_at_todoist_stays_as_a_local_task_without_its_link() {
+async fn a_task_the_user_completed_here_that_is_gone_at_acme_stays_as_a_local_task_without_its_link() {
     let sync = with_milk_and_bread().await;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
     sync.fake.complete_with(Ok(None));
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
     let bread = sync.task("Buy bread");
@@ -1473,7 +1489,7 @@ async fn a_task_the_user_completed_here_that_a_read_names_as_deleted_stays_as_a_
     sync.fake.complete_with(Err(ExtensionError("timed out".into())));
     sync.fake.read(removing("token-2", vec![("t2".into(), Removal::Deleted)]));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let bread = sync.task("Buy bread");
     assert!(bread.done && bread.link.is_none());
@@ -1485,30 +1501,32 @@ async fn nothing_is_sent_under_an_answer_to_the_first_text_and_the_change_goes_w
     let sync = with_milk_and_bread().await;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
 
-    // An answer given when the dialog said "nothing at Todoist": connected, but it covers no send.
+    // An answer given when the dialog said "nothing at Acme": connected, but it covers no send.
     let old = ExtensionSettings {
         connected_at: Some(sync.clock.now()),
         consent: None,
         kept: Kept::All,
         interval_minutes: 5,
     };
-    sync.fakes.store.save_extension_settings("todoist", &old).unwrap();
+    sync.fakes.store.save_extension_settings("acme", &old).unwrap();
     sync.fake.read(changes("token-2"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert!(sync.fake.completed().is_empty());
     assert!(sync.disclosed().is_empty());
     assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
-    assert!(sync.services.sync.view().await.unwrap().settings.approves_changes().is_none());
+    assert!(
+        sync.services.sync.get("acme").unwrap().view().await.unwrap().settings.approves_changes().is_none()
+    );
 
     // The user confirms the new text: the same answer is asked again, and the change goes.
-    sync.services.sync.connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
     assert_eq!(
-        sync.fakes.store.extension_settings("todoist").unwrap().consent.map(|c| c.version),
+        sync.fakes.store.extension_settings("acme").unwrap().consent.map(|c| c.version),
         Some(CONSENT_VERSION)
     );
-    sync.fake.complete_with(Ok(Some(done_at_todoist("t2", "Buy bread"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("t2", "Buy bread"))));
     sync.fake.read(changes("token-3"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fake.completed().len(), 1);
     assert!(sync.waiting().is_empty());
 }
@@ -1519,21 +1537,21 @@ async fn disconnecting_removes_the_stored_changes_keeps_the_items_as_they_are_an
     let sync = with_milk_and_bread().await;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
 
-    sync.services.sync.disconnect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().disconnect().await.unwrap();
 
     assert!(sync.waiting().is_empty());
     assert!(sync.task("Buy bread").done);
     assert_eq!(sync.point(), None, "the next read after a reconnect is of everything");
-    sync.services.sync.run().await;
-    sync.services.sync.connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().run().await;
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
     sync.fake.read(everything(
         vec![project("p1", "Shopping")],
         vec![task("t1", "p1", "Buy milk"), task("t2", "p1", "Buy bread")],
         "token-2",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert!(sync.fake.completed().is_empty());
-    assert!(!sync.task("Buy bread").done, "the read after the reconnect puts Todoist's state back");
+    assert!(!sync.task("Buy bread").done, "the read after the reconnect puts Acme's state back");
 }
 
 #[tokio::test]
@@ -1542,14 +1560,13 @@ async fn a_disconnect_during_a_sync_stops_the_sends_after_the_one_under_way() {
     sync.services.tasks.set_task_done(sync.id_of("Buy milk"), true).await.unwrap();
     let store = sync.fakes.store.clone();
     sync.fake.during_complete(move || {
-        let settings =
-            ExtensionSettings { connected_at: None, ..store.extension_settings("todoist").unwrap() };
-        store.save_extension_settings("todoist", &settings).unwrap();
+        let settings = ExtensionSettings { connected_at: None, ..store.extension_settings("acme").unwrap() };
+        store.save_extension_settings("acme", &settings).unwrap();
     });
-    sync.fake.complete_with(Ok(Some(done_at_todoist("s1", "Oat"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("s1", "Oat"))));
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent: Vec<String> = sync.fake.completed().into_iter().map(|(id, ..)| id).collect();
     assert_eq!(sent, ["s1"]);
@@ -1569,10 +1586,10 @@ async fn a_change_the_user_replaced_during_a_sync_is_not_sent_with_its_old_key()
             .add_change(&PendingChange { change: Change::Done(false), key: "new-key".into(), ..old })
             .unwrap();
     });
-    sync.fake.complete_with(Ok(Some(done_at_todoist("s1", "Oat"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("s1", "Oat"))));
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent: Vec<String> = sync.fake.completed().into_iter().map(|(id, ..)| id).collect();
     assert_eq!(sent, ["s1"]);
@@ -1586,26 +1603,26 @@ async fn failing_sends(sync: &Sync, syncs: usize) {
     for n in 0..syncs {
         sync.fake.complete_with(Err(ExtensionError("timed out".into())));
         sync.fake.read(changes(&format!("token-{n}")));
-        sync.services.sync.run().await;
+        sync.services.sync.get("acme").unwrap().run().await;
     }
 }
 
 #[tokio::test]
 async fn a_change_that_fails_three_times_is_not_sent_again_and_the_settings_page_says_so() {
     let sync = with_milk_and_bread().await;
-    assert_eq!(sync.services.sync.view().await.unwrap().status.problem, None);
+    assert_eq!(sync.services.sync.get("acme").unwrap().view().await.unwrap().status.problem, None);
 
     failing_sends(&sync, 3).await;
     // The fourth Sync reads nothing about the item: the change stays, unsent.
     sync.fake.read(changes("token-4"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.completed().len(), 3);
     assert_eq!(sync.disclosed().len(), 3, "no fourth Disclosure");
     assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
     assert_eq!(
-        sync.services.sync.view().await.unwrap().status.problem.as_deref(),
-        Some("A change could not be sent to Todoist.")
+        sync.services.sync.get("acme").unwrap().view().await.unwrap().status.problem.as_deref(),
+        Some("A change could not be sent to Acme.")
     );
     let listed = sync.services.tasks.all_tasks().await.unwrap();
     assert!(listed.iter().find(|t| t.title == "Buy bread").unwrap().link.as_ref().unwrap().pending);
@@ -1619,17 +1636,17 @@ async fn the_problem_names_how_many_changes_were_stopped() {
         sync.fake.complete_with(Err(ExtensionError("status 503".into())));
         sync.fake.complete_with(Err(ExtensionError("status 503".into())));
         sync.fake.read(changes(&format!("token-{n}")));
-        sync.services.sync.run().await;
+        sync.services.sync.get("acme").unwrap().run().await;
     }
 
     assert_eq!(
-        sync.services.sync.view().await.unwrap().status.problem.as_deref(),
-        Some("2 changes could not be sent to Todoist.")
+        sync.services.sync.get("acme").unwrap().view().await.unwrap().status.problem.as_deref(),
+        Some("2 changes could not be sent to Acme.")
     );
 }
 
 #[tokio::test]
-async fn a_stopped_change_is_removed_when_a_later_read_names_its_item_and_the_item_follows_todoist() {
+async fn a_stopped_change_is_removed_when_a_later_read_names_its_item_and_the_item_follows_acme() {
     let sync = with_milk_and_bread().await;
     failing_sends(&sync, 3).await;
     assert!(sync.task("Buy bread").done);
@@ -1639,11 +1656,11 @@ async fn a_stopped_change_is_removed_when_a_later_read_names_its_item_and_the_it
         vec![task("t1", "p1", "Buy milk"), task("t2", "p1", "Buy bread")],
         "token-4",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(!sync.task("Buy bread").done);
     assert!(sync.waiting().is_empty());
-    assert_eq!(sync.services.sync.view().await.unwrap().status.problem, None);
+    assert_eq!(sync.services.sync.get("acme").unwrap().view().await.unwrap().status.problem, None);
     assert_eq!(sync.fake.completed().len(), 3);
 }
 
@@ -1656,7 +1673,7 @@ async fn the_user_changing_a_stopped_item_again_stores_a_new_change_with_no_atte
 
     let [change] = &sync.fakes.store.pending_changes().unwrap()[..] else { panic!() };
     assert_eq!((change.done_value().unwrap(), change.attempts, change.stopped()), (false, 0, false));
-    assert_eq!(sync.services.sync.view().await.unwrap().status.problem, None);
+    assert_eq!(sync.services.sync.get("acme").unwrap().view().await.unwrap().status.problem, None);
 }
 
 #[tokio::test]
@@ -1674,9 +1691,9 @@ async fn a_repeated_value_after_a_send_whose_answer_was_lost_reuses_the_key_so_i
 
     let [again] = &sync.fakes.store.pending_changes().unwrap()[..] else { panic!() };
     assert_eq!((again.done_value().unwrap(), again.key.as_str(), again.attempts), (true, first.as_str(), 0));
-    sync.fake.complete_with(Ok(Some(done_at_todoist("t2", "Buy bread"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("t2", "Buy bread"))));
     sync.fake.read(changes("token-9"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fake.completed()[1], ("t2".to_string(), true, first));
 }
 
@@ -1684,14 +1701,12 @@ async fn a_repeated_value_after_a_send_whose_answer_was_lost_reuses_the_key_so_i
 async fn a_change_for_an_item_whose_project_is_no_longer_kept_is_dropped_and_not_sent() {
     let sync = with_milk_and_bread().await;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
-    let settings = ExtensionSettings {
-        kept: keeping(&["p9"]),
-        ..sync.fakes.store.extension_settings("todoist").unwrap()
-    };
-    sync.fakes.store.save_extension_settings("todoist", &settings).unwrap();
+    let settings =
+        ExtensionSettings { kept: keeping(&["p9"]), ..sync.fakes.store.extension_settings("acme").unwrap() };
+    sync.fakes.store.save_extension_settings("acme", &settings).unwrap();
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.completed().is_empty());
     assert!(sync.disclosed().is_empty());
@@ -1707,7 +1722,7 @@ async fn completing_a_linked_task_that_repeats_leaves_its_subtasks_open_and_stor
         vec![repeating, under("s1", "t1", "Fill the can")],
         "token-1",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     sync.services.tasks.set_task_done(sync.id_of("Water the plants"), true).await.unwrap();
 
@@ -1738,7 +1753,7 @@ async fn a_change_the_model_makes_to_a_linked_task_is_refused_as_before_and_one_
     sync.fakes
         .store
         .add_change(&PendingChange {
-            connector: "todoist".into(),
+            connector: "acme".into(),
             external_id: "t2".into(),
             change: Change::Done(true),
             key: "model-key".into(),
@@ -1750,7 +1765,7 @@ async fn a_change_the_model_makes_to_a_linked_task_is_refused_as_before_and_one_
         })
         .unwrap();
     sync.fake.read(changes("token-2"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert!(sync.fake.completed().is_empty());
     assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
 }
@@ -1759,10 +1774,10 @@ async fn a_change_the_model_makes_to_a_linked_task_is_refused_as_before_and_one_
 async fn a_change_whose_item_is_no_longer_linked_is_dropped_and_sent_to_no_one() {
     let sync = with_milk_and_bread().await;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
-    sync.fakes.store.unlink_linked("todoist", "t2").unwrap();
+    sync.fakes.store.unlink_linked("acme", "t2").unwrap();
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.completed().is_empty());
     assert!(sync.waiting().is_empty());
@@ -1772,10 +1787,10 @@ async fn a_change_whose_item_is_no_longer_linked_is_dropped_and_sent_to_no_one()
 async fn connecting_stores_the_version_of_the_text_and_an_approval_id_that_a_new_answer_replaces() {
     let sync = Sync::not_connected();
 
-    sync.services.sync.connect().await.unwrap();
-    let first = sync.fakes.store.extension_settings("todoist").unwrap().consent.unwrap();
-    sync.services.sync.connect().await.unwrap();
-    let second = sync.fakes.store.extension_settings("todoist").unwrap().consent.unwrap();
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    let first = sync.fakes.store.extension_settings("acme").unwrap().consent.unwrap();
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
+    let second = sync.fakes.store.extension_settings("acme").unwrap().consent.unwrap();
 
     assert_eq!((first.version, second.version), (CONSENT_VERSION, CONSENT_VERSION));
     assert_ne!(first.id, second.id);
@@ -1804,7 +1819,7 @@ impl Sync {
     }
 
     fn item(&self, id: &str) -> pa_application::port::outbound::LinkedItem {
-        self.fakes.store.linked("todoist").unwrap().into_iter().find(|i| i.external_id == id).unwrap()
+        self.fakes.store.linked("acme").unwrap().into_iter().find(|i| i.external_id == id).unwrap()
     }
 }
 
@@ -1835,7 +1850,7 @@ async fn an_edit_is_sent_after_the_read_with_only_the_fields_that_differ_and_the
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Ok(Some(task("t1", "p1", "Buy oat milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.changed(), [("t1".to_string(), titled("Buy oat milk"), key)]);
     assert_eq!(sync.fake.asked_since().len(), 2, "the read came first");
@@ -1852,7 +1867,7 @@ async fn when_the_read_fails_no_edit_is_sent_and_it_waits() {
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     sync.fake.fail_read("status 500");
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.changed().is_empty());
     assert_eq!(sync.edit_rows().len(), 1);
@@ -1863,14 +1878,14 @@ async fn when_the_read_fails_no_edit_is_sent_and_it_waits() {
 async fn a_title_changed_here_and_a_description_changed_at_the_connector_are_both_kept_on_both_sides() {
     let sync = with_milk_and_bread().await;
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
-    let at_todoist = RemoteTask { description: "2 litres".into(), ..task("t1", "p1", "Buy milk") };
-    sync.fake.read(TaskChanges { tasks: vec![at_todoist], ..changes("token-2") });
+    let at_acme = RemoteTask { description: "2 litres".into(), ..task("t1", "p1", "Buy milk") };
+    sync.fake.read(TaskChanges { tasks: vec![at_acme], ..changes("token-2") });
     sync.fake.change_with(Ok(Some(RemoteTask {
         description: "2 litres".into(),
         ..task("t1", "p1", "Buy oat milk")
     })));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.changed().len(), 1);
     assert_eq!(sync.fake.changed()[0].1, titled("Buy oat milk"), "only the title is sent");
@@ -1891,7 +1906,7 @@ async fn a_title_changed_on_both_sides_takes_the_connectors_and_stores_the_users
     sync.edit("Buy milk", "Mine", "", None).await;
     sync.fake.read(TaskChanges { tasks: vec![task("t1", "p1", "Theirs")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.changed().is_empty());
     let item = sync.item("t1");
@@ -1914,7 +1929,7 @@ async fn a_title_changed_on_both_sides_to_the_same_value_replaces_nothing_and_en
     sync.edit("Buy milk", "Same", "", None).await;
     sync.fake.read(TaskChanges { tasks: vec![task("t1", "p1", "Same")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.changed().is_empty() && sync.edit_rows().is_empty());
     assert!(sync.item("t1").replaced.is_empty());
@@ -1926,12 +1941,12 @@ async fn an_edit_whose_send_timed_out_and_was_carried_out_is_not_sent_again_afte
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fake.changed().len(), 1);
     assert_eq!(sync.edit_rows()[0].attempts, 1);
 
     sync.fake.read(TaskChanges { tasks: vec![task("t1", "p1", "Buy oat milk")], ..changes("token-3") });
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.changed().len(), 1, "no second send");
     assert!(sync.edit_rows().is_empty());
@@ -1948,8 +1963,8 @@ async fn a_send_that_timed_out_is_sent_again_with_the_same_key_when_the_read_doe
     sync.fake.change_with(Err(ExtensionError("timed out".into())));
     sync.fake.change_with(Ok(Some(task("t1", "p1", "Buy oat milk"))));
 
-    sync.services.sync.run().await;
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let keys: Vec<String> = sync.fake.changed().into_iter().map(|(_, _, key)| key).collect();
     assert_eq!(keys.len(), 2);
@@ -1963,10 +1978,10 @@ async fn the_syncs_own_write_coming_back_in_the_next_read_changes_nothing_and_ma
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Ok(Some(task("t1", "p1", "Buy oat milk"))));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     sync.fake.read(TaskChanges { tasks: vec![task("t1", "p1", "Buy oat milk")], ..changes("token-3") });
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.changed().len(), 1);
     let item = sync.item("t1");
@@ -1981,7 +1996,7 @@ async fn what_the_connector_made_of_the_text_is_what_both_sides_then_hold() {
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Ok(Some(task("t1", "p1", "Buy oat milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.item("t1").title, "Buy oat milk");
     assert_eq!(sync.item("t1").agreed.unwrap().title, "Buy oat milk");
@@ -2002,7 +2017,7 @@ async fn an_edit_made_while_its_send_was_under_way_survives_the_answer() {
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Ok(Some(task("t1", "p1", "First"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.item("t1").title, "Second");
     assert_eq!(sync.item("t1").agreed.unwrap().title, "First");
@@ -2025,23 +2040,23 @@ async fn an_edit_back_to_the_old_value_made_while_its_send_was_under_way_is_stor
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Ok(Some(task("t1", "p1", "First"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.item("t1").title, "Buy milk");
-    assert_eq!(sync.edit_rows().len(), 1, "Todoist holds First, so the old title is still to be sent");
+    assert_eq!(sync.edit_rows().len(), 1, "Acme holds First, so the old title is still to be sent");
 }
 
 #[tokio::test]
 async fn the_disclosure_of_an_edit_is_written_before_the_call_names_change_and_holds_only_the_fields_sent() {
     let sync = with_milk_and_bread().await;
-    let approval = sync.fakes.store.extension_settings("todoist").unwrap().consent.unwrap().id;
+    let approval = sync.fakes.store.extension_settings("acme").unwrap().consent.unwrap().id;
     sync.edit("Buy milk", "Buy oat milk", "", day(3)).await;
     let key = sync.edit_rows()[0].key.clone();
     sync.fake.read(changes("token-2"));
     // The call fails, and the Disclosure is there all the same.
     sync.fake.change_with(Err(ExtensionError("timed out".into())));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let disclosed = sync.disclosed();
     assert_eq!(disclosed.len(), 1);
@@ -2050,7 +2065,7 @@ async fn the_disclosure_of_an_edit_is_written_before_the_call_names_change_and_h
         (d.tool.as_str(), d.session_id.is_none(), d.reply_id.is_none(), d.approval_id),
         ("change", true, true, approval)
     );
-    assert_eq!((d.connector.as_str(), d.choice), ("todoist", ApprovalChoice::Always));
+    assert_eq!((d.connector.as_str(), d.choice), ("acme", ApprovalChoice::Always));
     let arguments: serde_json::Value = serde_json::from_str(&d.arguments).unwrap();
     assert_eq!(
         arguments,
@@ -2064,7 +2079,7 @@ async fn an_edit_and_a_delete_at_the_connector_keep_the_task_here_without_its_li
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     sync.fake.read(removing("token-2", vec![("t1".into(), Removal::Deleted)]));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let kept = sync.task("Buy oat milk");
     assert!(kept.link.is_none());
@@ -2078,7 +2093,7 @@ async fn a_send_that_says_the_task_is_gone_keeps_the_task_here_without_its_link(
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Ok(None));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.task("Buy oat milk").link.is_none());
     assert!(sync.edit_rows().is_empty());
@@ -2095,11 +2110,11 @@ async fn an_edit_the_connector_refuses_three_times_is_left_unsent_and_the_item_t
     }
 
     for _ in 0..3 {
-        sync.services.sync.run().await;
+        sync.services.sync.get("acme").unwrap().run().await;
     }
     assert_eq!(sync.fake.changed().len(), 3);
     assert!(sync.edit_rows()[0].stopped());
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fake.changed().len(), 3, "not sent a fourth time");
 
     sync.fake.read(everything(
@@ -2107,7 +2122,7 @@ async fn an_edit_the_connector_refuses_three_times_is_left_unsent_and_the_item_t
         vec![task("t1", "p1", "Buy milk")],
         "token-9",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.item("t1").title, "Buy milk");
     assert!(sync.edit_rows().is_empty());
     assert_eq!(sync.fake.changed().len(), 3);
@@ -2118,23 +2133,23 @@ async fn under_the_answer_to_an_older_text_nothing_is_sent_until_the_user_confir
     let sync = with_milk_and_bread().await;
     let old = Consent { id: ApprovalId::mint(), version: 1 };
     let settings =
-        ExtensionSettings { consent: Some(old), ..sync.fakes.store.extension_settings("todoist").unwrap() };
-    sync.fakes.store.save_extension_settings("todoist", &settings).unwrap();
+        ExtensionSettings { consent: Some(old), ..sync.fakes.store.extension_settings("acme").unwrap() };
+    sync.fakes.store.save_extension_settings("acme", &settings).unwrap();
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.completed().is_empty() && sync.fake.changed().is_empty());
     assert!(sync.disclosed().is_empty());
     assert_eq!(sync.fakes.store.pending_changes().unwrap().len(), 2);
 
-    sync.services.sync.connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
     sync.fake.read(changes("token-3"));
-    sync.fake.complete_with(Ok(Some(done_at_todoist("t2", "Buy bread"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("t2", "Buy bread"))));
     sync.fake.change_with(Ok(Some(task("t1", "p1", "Buy oat milk"))));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!((sync.fake.completed().len(), sync.fake.changed().len()), (1, 1));
 }
@@ -2145,12 +2160,12 @@ async fn an_edit_whose_item_is_no_longer_in_a_kept_project_is_dropped_and_sends_
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     let settings = ExtensionSettings {
         kept: Kept::Some(vec!["p2".into()]),
-        ..sync.fakes.store.extension_settings("todoist").unwrap()
+        ..sync.fakes.store.extension_settings("acme").unwrap()
     };
-    sync.fakes.store.save_extension_settings("todoist", &settings).unwrap();
+    sync.fakes.store.save_extension_settings("acme", &settings).unwrap();
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.changed().is_empty() && sync.disclosed().is_empty());
     assert!(sync.edit_rows().is_empty());
@@ -2165,7 +2180,7 @@ async fn a_model_edit_in_a_kept_project_is_never_sent() {
     sync.fakes.store.add_change(&PendingChange { author: Author::Model, ..row }).unwrap();
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.changed().is_empty() && sync.disclosed().is_empty());
 }
@@ -2176,7 +2191,7 @@ async fn disconnecting_removes_the_waiting_edits_with_the_completions() {
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
 
-    sync.services.sync.disconnect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().disconnect().await.unwrap();
 
     assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
 }
@@ -2194,7 +2209,7 @@ async fn a_due_day_changed_here_is_sent_and_one_changed_on_both_sides_takes_the_
     });
     sync.fake.change_with(Ok(Some(RemoteTask { due: day(3), ..task("t1", "p1", "Buy milk") })));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent = sync.fake.changed();
     assert_eq!(sent.len(), 1);
@@ -2215,12 +2230,12 @@ async fn clearing_a_due_day_here_is_sent_as_a_change_to_no_day() {
         vec![RemoteTask { due: day(2), ..task("t1", "p1", "Buy milk") }],
         "token-1",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.edit("Buy milk", "Buy milk", "", None).await;
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Ok(Some(task("t1", "p1", "Buy milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(
         sync.fake.changed()[0].1,
@@ -2238,7 +2253,7 @@ async fn no_due_day_is_sent_for_a_task_that_became_repeating_at_the_connector_si
     let answer = RemoteTask { repeats: Some("every day".into()), ..task("t1", "p1", "Buy oat milk") };
     sync.fake.change_with(Ok(Some(answer)));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent = sync.fake.changed();
     assert_eq!(sent.len(), 1);
@@ -2262,14 +2277,14 @@ async fn a_stopped_completion_does_not_hold_back_a_newer_edit_of_the_same_item()
     ));
     sync.fake.change_with(Ok(Some(task("t2", "p1", "Buy rye bread"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent = sync.fake.changed();
     assert_eq!(sent.len(), 1, "the edit is sent");
     assert_eq!(sent[0].1.title, Some(Was { was: "Buy bread".into(), now: "Buy rye bread".into() }));
     assert_eq!(sync.item("t2").title, "Buy rye bread");
     assert!(sync.item("t2").replaced.is_empty());
-    assert!(!sync.task("Buy rye bread").done, "the stopped completion is gone and the item follows Todoist");
+    assert!(!sync.task("Buy rye bread").done, "the stopped completion is gone and the item follows Acme");
 }
 
 #[tokio::test]
@@ -2279,7 +2294,7 @@ async fn an_edit_that_stopped_names_the_users_text_as_replaced_when_the_item_tak
     for n in 0..3 {
         sync.fake.read(changes(&format!("token-{n}")));
         sync.fake.change_with(Err(ExtensionError("command refused".into())));
-        sync.services.sync.run().await;
+        sync.services.sync.get("acme").unwrap().run().await;
     }
 
     sync.fake.read(everything(
@@ -2287,7 +2302,7 @@ async fn an_edit_that_stopped_names_the_users_text_as_replaced_when_the_item_tak
         vec![task("t1", "p1", "Buy milk")],
         "token-9",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let item = sync.item("t1");
     assert_eq!((item.title.as_str(), item.description.as_str(), item.due), ("Buy milk", "", None));
@@ -2310,7 +2325,7 @@ async fn a_due_day_the_connector_refuses_for_good_is_replaced_at_once_and_the_ot
     // The Extension wrote the title and left the due day out: its answer still has no due day.
     sync.fake.change_with(Ok(Some(task("t1", "p1", "Buy oat milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.changed().len(), 1, "refused once, not tried three times");
     let item = sync.item("t1");
@@ -2318,7 +2333,7 @@ async fn a_due_day_the_connector_refuses_for_good_is_replaced_at_once_and_the_ot
     assert_eq!(item.replaced, Replaced { due: Some(day(5)), ..Replaced::default() });
     assert!(sync.edit_rows().is_empty());
     sync.fake.read(changes("token-3"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fake.changed().len(), 1, "nothing more is sent");
 }
 
@@ -2328,13 +2343,13 @@ async fn the_syncs_own_write_whose_answer_was_lost_is_not_a_conflict_with_the_ne
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.edit("Buy oat milk", "Buy soy milk", "", None).await;
-    // The first write did reach Todoist: the read delivers it.
+    // The first write did reach Acme: the read delivers it.
     sync.fake.read(TaskChanges { tasks: vec![task("t1", "p1", "Buy oat milk")], ..changes("token-3") });
     sync.fake.change_with(Ok(Some(task("t1", "p1", "Buy soy milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let item = sync.item("t1");
     assert_eq!(item.title, "Buy soy milk");
@@ -2349,21 +2364,21 @@ async fn the_syncs_own_write_whose_answer_was_lost_is_not_a_conflict_with_the_ne
 async fn an_edit_of_a_sub_task_that_the_read_skipped_waits_for_the_next_sync() {
     let sync = Sync::new();
     sync.fake.read(everything(vec![project("p1", "Holiday")], vec![task("t-b", "p1", "Unsure")], "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.edit("Unsure", "Sure", "", None).await;
     sync.fake.answer_task("t-down", Err(ExtensionError("status 500".into())));
     sync.fake.read(TaskChanges { tasks: vec![under("t-b", "t-down", "Unsure")], ..changes("token-2") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
-    assert!(sync.fake.changed().is_empty(), "not sent while its changes at Todoist are not merged");
+    assert!(sync.fake.changed().is_empty(), "not sent while its changes at Acme are not merged");
     assert_eq!(sync.edit_rows().len(), 1);
     // The parent can be read at the next Sync: the same read comes again, is merged, and the edit goes.
     sync.fake.answer_task("t-down", Ok(Some(task("t-down", "p1", "Parent"))));
     sync.fake.read(TaskChanges { tasks: vec![under("t-b", "t-down", "Unsure")], ..changes("token-3") });
     sync.fake.change_with(Ok(Some(under("t-b", "t-down", "Sure"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent = sync.fake.changed();
     assert_eq!(sent.len(), 1, "sent at the next Sync");
@@ -2381,7 +2396,7 @@ async fn saving_a_title_with_the_values_the_form_opened_with_keeps_what_a_sync_c
         tasks: vec![RemoteTask { description: "organic".into(), ..task("t1", "p1", "Buy milk") }],
         ..changes("token-2")
     });
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.item("t1").description, "organic");
 
     sync.services.tasks.edit_task_with_base(milk, "Buy oat milk", "", None, Some(&opened)).await.unwrap();
@@ -2392,7 +2407,7 @@ async fn saving_a_title_with_the_values_the_form_opened_with_keeps_what_a_sync_c
         description: "organic".into(),
         ..task("t1", "p1", "Buy oat milk")
     })));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fake.changed().len(), 1);
     assert_eq!(sync.fake.changed()[0].1, titled("Buy oat milk"), "only the title is sent");
 }
@@ -2400,22 +2415,22 @@ async fn saving_a_title_with_the_values_the_form_opened_with_keeps_what_a_sync_c
 #[tokio::test]
 async fn a_change_made_while_not_connected_changes_the_item_and_is_not_sent_after_a_connect() {
     let sync = with_milk_and_bread().await;
-    sync.services.sync.disconnect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().disconnect().await.unwrap();
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     assert!(sync.fakes.store.pending_changes().unwrap().is_empty(), "nothing is stored to send");
     assert!(sync.task("Buy bread").done && sync.task("Buy oat milk").link.is_some());
 
-    sync.services.sync.connect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().connect().await.unwrap();
     sync.fake.read(everything(
         vec![project("p1", "Shopping")],
         vec![task("t1", "p1", "Buy milk"), task("t2", "p1", "Buy bread")],
         "token-2",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.completed().is_empty() && sync.fake.changed().is_empty());
-    assert!(!sync.task("Buy bread").done, "Todoist's state is back");
+    assert!(!sync.task("Buy bread").done, "Acme's state is back");
     assert_eq!(sync.item("t1").title, "Buy milk");
     assert!(sync.item("t1").replaced.is_empty());
 }
@@ -2437,7 +2452,7 @@ impl Sync {
 
     async fn add_subtask(&self, task: pa_domain::model::TaskId, title: &str) -> pa_domain::tasks::Subtask {
         match self.services.tasks.create_subtask(task, title, "", None).await.unwrap() {
-            pa_application::port::inbound::SubtaskCreation::Created(subtask) => subtask,
+            pa_application::port::inbound::SubtaskCreation::Created(subtask) => *subtask,
             other => panic!("{other:?}"),
         }
     }
@@ -2451,7 +2466,7 @@ impl Sync {
     }
 
     fn linked_count(&self, id: &str) -> usize {
-        self.fakes.store.linked("todoist").unwrap().iter().filter(|i| i.external_id == id).count()
+        self.fakes.store.linked("acme").unwrap().iter().filter(|i| i.external_id == id).count()
     }
 }
 
@@ -2479,7 +2494,7 @@ async fn a_create_is_sent_after_the_read_with_the_project_and_no_rank_and_the_ta
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.created(), [(new_task("p1", "Eggs"), key)]);
     assert_eq!(sync.fake.asked_since().len(), 2, "the read came first");
@@ -2507,12 +2522,12 @@ async fn the_disclosure_of_a_create_is_written_before_the_call_names_create_and_
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let before_the_call = seen.lock().unwrap().clone();
     assert_eq!(before_the_call.len(), 1);
     let disclosure = &before_the_call[0];
-    assert_eq!((disclosure.tool.as_str(), disclosure.connector.as_str()), ("create", "todoist"));
+    assert_eq!((disclosure.tool.as_str(), disclosure.connector.as_str()), ("create", "acme"));
     assert!(disclosure.session_id.is_none() && disclosure.reply_id.is_none());
     let arguments: serde_json::Value = serde_json::from_str(&disclosure.arguments).unwrap();
     assert_eq!(
@@ -2529,7 +2544,7 @@ async fn a_create_whose_answer_was_lost_is_sent_again_with_the_same_key_and_link
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.rows(Change::Create).len(), 1);
     assert_eq!(sync.rows(Change::Create)[0].attempts, 1);
@@ -2537,7 +2552,7 @@ async fn a_create_whose_answer_was_lost_is_sent_again_with_the_same_key_and_link
     sync.fake.read(changes("token-3"));
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent = sync.fake.created();
     assert_eq!(sent.len(), 2);
@@ -2554,12 +2569,12 @@ async fn a_read_that_delivers_the_new_task_before_the_link_is_written_makes_one_
     let eggs = sync.add_task("Eggs").await;
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     // The create was carried out although its answer was lost: the read now brings the task in as a new one.
     sync.fake.read(TaskChanges { tasks: vec![task("n1", "p1", "Eggs")], ..changes("token-3") });
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread", "Eggs"]);
     assert_eq!(sync.linked_count("n1"), 1);
@@ -2573,10 +2588,10 @@ async fn a_read_that_delivers_the_new_task_after_the_link_is_written_changes_not
     let eggs = sync.add_task("Eggs").await;
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges { tasks: vec![task("n1", "p1", "Eggs")], ..changes("token-3") });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread", "Eggs"]);
     assert_eq!(sync.item("n1").local_id, eggs.id.to_string());
@@ -2595,7 +2610,7 @@ async fn a_task_edited_while_its_create_waits_is_created_with_the_latest_values(
         ..task("n1", "p1", "Free range eggs")
     })));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent = sync.fake.created();
     assert_eq!((sent[0].0.title.as_str(), sent[0].0.description.as_str()), ("Free range eggs", "a dozen"));
@@ -2616,7 +2631,7 @@ async fn a_task_edited_while_its_create_was_under_way_gets_an_edit_after_the_lin
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
     sync.fake.change_with(Ok(Some(task("n1", "p1", "Eggs, free range"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.created()[0].0.title, "Eggs");
     let changed = sync.fake.changed();
@@ -2634,15 +2649,15 @@ async fn a_task_completed_while_its_create_waits_gets_a_completion_after_the_lin
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.rows(Change::Done(true)).len(), 1);
     assert_eq!(sync.rows(Change::Done(true))[0].external_id, "n1");
     assert!(sync.fake.completed().is_empty(), "completions go before the read: the next Sync sends it");
-    sync.fake.complete_with(Ok(Some(done_at_todoist("n1", "Eggs"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("n1", "Eggs"))));
     sync.fake.read(changes("token-3"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(
         sync.fake.completed().iter().map(|(id, done, _)| (id.as_str(), *done)).collect::<Vec<_>>(),
@@ -2657,7 +2672,7 @@ async fn a_task_deleted_before_its_create_is_sent_sends_nothing() {
     sync.services.tasks.delete_task(eggs.id).await.unwrap();
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.created().is_empty() && sync.fake.deleted().is_empty());
     assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
@@ -2670,7 +2685,7 @@ async fn a_task_deleted_while_its_create_may_have_been_sent_is_deleted_at_the_co
     let eggs = sync.add_task("Eggs").await;
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.services.tasks.delete_task(eggs.id).await.unwrap();
     assert!(!sync.visible_titles().contains(&"Eggs".to_string()), "hidden");
     sync.fake.read(changes("token-3"));
@@ -2678,7 +2693,7 @@ async fn a_task_deleted_while_its_create_may_have_been_sent_is_deleted_at_the_co
     sync.fake.answer_task("n1", Ok(Some(task("n1", "p1", "Eggs"))));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.created().len(), 2);
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["n1"]);
@@ -2693,12 +2708,12 @@ async fn a_create_that_never_succeeded_for_a_task_the_user_deleted_meanwhile_del
     let eggs = sync.add_task("Eggs").await;
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.services.tasks.delete_task(eggs.id).await.unwrap();
     sync.fake.read(changes("token-3"));
     sync.fake.create_with(Ok(None));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
@@ -2712,12 +2727,12 @@ async fn a_task_deleted_while_its_create_fails_again_stays_hidden_and_is_deleted
     let eggs = sync.add_task("Eggs").await;
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.services.tasks.delete_task(eggs.id).await.unwrap();
     sync.fake.read(changes("token-3"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.rows(Change::Delete).len(), 1, "the delete is kept while the create is");
     assert_eq!(sync.rows(Change::Create).len(), 1);
@@ -2727,7 +2742,7 @@ async fn a_task_deleted_while_its_create_fails_again_stays_hidden_and_is_deleted
     sync.fake.answer_task("n1", Ok(Some(task("n1", "p1", "Eggs"))));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["n1"]);
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"], "gone here too");
@@ -2741,13 +2756,13 @@ async fn a_task_deleted_while_its_create_waits_is_removed_here_when_the_create_i
     let eggs = sync.add_task("Eggs").await;
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.services.tasks.delete_task(eggs.id).await.unwrap();
     assert!(!sync.visible_titles().contains(&"Eggs".to_string()), "hidden from the delete on");
-    sync.services.sync.save(Kept::Some(vec![]), 5, Some(Unkept::Keep)).await.unwrap();
+    sync.services.sync.get("acme").unwrap().save(Kept::Some(vec![]), 5, Some(Unkept::Keep)).await.unwrap();
     sync.fake.read(changes("token-3"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.created().len(), 1, "no second try");
     assert!(sync.fake.deleted().is_empty());
@@ -2762,11 +2777,11 @@ async fn a_task_deleted_while_its_create_is_stored_is_removed_here_when_the_user
     let eggs = sync.add_task("Eggs").await;
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.services.tasks.delete_task(eggs.id).await.unwrap();
     assert!(!sync.visible_titles().contains(&"Eggs".to_string()), "hidden from the delete on");
 
-    sync.services.sync.disconnect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().disconnect().await.unwrap();
 
     assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
@@ -2784,7 +2799,7 @@ async fn a_subtask_waits_until_its_task_has_an_id_and_names_it_as_parent() {
     sync.fake.create_with(Ok(Some(under("n2", "n1", "A dozen"))));
     sync.fake.create_with(Ok(Some(under("s9", "t1", "Soy"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent: Vec<(Option<String>, String)> =
         sync.fake.created().into_iter().map(|(n, _)| (n.parent, n.title)).collect();
@@ -2806,7 +2821,7 @@ async fn a_subtask_is_not_created_while_its_task_has_no_id() {
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("status 500".into())));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.created().len(), 1, "only the Task was tried");
     assert_eq!(sync.rows(Change::Create).len(), 2);
@@ -2816,10 +2831,10 @@ async fn a_subtask_is_not_created_while_its_task_has_no_id() {
 async fn a_create_for_a_project_that_is_no_longer_kept_is_dropped_and_the_task_stays() {
     let sync = with_milk_and_bread().await;
     let eggs = sync.add_task("Eggs").await;
-    sync.services.sync.save(Kept::Some(vec![]), 5, Some(Unkept::Keep)).await.unwrap();
+    sync.services.sync.get("acme").unwrap().save(Kept::Some(vec![]), 5, Some(Unkept::Keep)).await.unwrap();
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.created().is_empty());
     assert!(sync.rows(Change::Create).is_empty());
@@ -2837,7 +2852,7 @@ async fn a_create_for_a_project_that_was_archived_waits() {
         ..changes("token-2")
     });
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.created().is_empty());
     assert_eq!(sync.rows(Change::Create).len(), 1);
@@ -2850,12 +2865,12 @@ async fn a_create_the_connector_cannot_place_ends_and_the_task_stays_here_not_wa
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Ok(None));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.rows(Change::Create).is_empty());
     let kept =
         futures_lite_block(sync.services.tasks.all_tasks()).into_iter().find(|t| t.id == eggs.id).unwrap();
-    assert!(kept.link.is_none() && !kept.unsent && !kept.waiting());
+    assert!(kept.link.is_none() && kept.unsent.is_none() && !kept.waiting());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2865,15 +2880,15 @@ async fn a_create_that_fails_three_times_stops_and_the_task_still_shows_as_not_s
     for n in 2..=5 {
         sync.fake.read(changes(&format!("token-{n}")));
         sync.fake.create_with(Err(ExtensionError("status 500".into())));
-        sync.services.sync.run().await;
+        sync.services.sync.get("acme").unwrap().run().await;
     }
 
     assert_eq!(sync.fake.created().len(), 3, "the fourth Sync sends nothing");
     let shown =
         futures_lite_block(sync.services.tasks.all_tasks()).into_iter().find(|t| t.id == eggs.id).unwrap();
-    assert!(shown.unsent);
-    let view = sync.services.sync.view().await.unwrap();
-    assert_eq!(view.status.problem.as_deref(), Some("A change could not be sent to Todoist."));
+    assert!(shown.unsent.is_some());
+    let view = sync.services.sync.get("acme").unwrap().view().await.unwrap();
+    assert_eq!(view.status.problem.as_deref(), Some("A change could not be sent to Acme."));
     assert_eq!(
         sync.fake.asked_since().len(),
         5,
@@ -2892,13 +2907,13 @@ async fn a_task_moved_into_a_linked_project_by_the_user_is_never_created_there()
     sync.services.tasks.assign_task(own.id, Some(sync.project_id())).await.unwrap();
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
     assert!(sync.fake.created().is_empty());
     let shown =
         futures_lite_block(sync.services.tasks.all_tasks()).into_iter().find(|t| t.id == own.id).unwrap();
-    assert!(!shown.unsent && shown.link.is_none(), "the client says 'only here' for it");
+    assert!(shown.unsent.is_none() && shown.link.is_none(), "the client says 'only here' for it");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2908,13 +2923,13 @@ async fn under_an_older_answer_to_the_dialog_no_create_or_delete_is_sent_until_t
     sync.services.tasks.delete_task(sync.id_of("Buy bread")).await.unwrap();
     let stale = ExtensionSettings {
         consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION - 1 }),
-        ..sync.fakes.store.extension_settings("todoist").unwrap()
+        ..sync.fakes.store.extension_settings("acme").unwrap()
     };
-    sync.fakes.store.save_extension_settings("todoist", &stale).unwrap();
+    sync.fakes.store.save_extension_settings("acme", &stale).unwrap();
     sync.fake.read(changes("token-2"));
     sync.fake.answer_task("t2", Ok(Some(task("t2", "p1", "Buy bread"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.created().is_empty() && sync.fake.deleted().is_empty());
     assert!(sync.disclosed().is_empty());
@@ -2944,7 +2959,7 @@ async fn a_create_or_delete_a_model_made_is_never_sent() {
     sync.fake.read(changes("token-2"));
     sync.fake.answer_task("t2", Ok(Some(task("t2", "p1", "Buy bread"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.created().is_empty() && sync.fake.deleted().is_empty());
     assert!(sync.disclosed().is_empty());
@@ -2958,13 +2973,13 @@ async fn a_disconnect_removes_the_creates_and_the_deletes_and_a_hidden_task_show
     sync.services.tasks.delete_task(sync.id_of("Buy bread")).await.unwrap();
     assert!(!sync.visible_titles().contains(&"Buy bread".to_string()));
 
-    sync.services.sync.disconnect().await.unwrap();
+    sync.services.sync.get("acme").unwrap().disconnect().await.unwrap();
 
     assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
     let shown = futures_lite_block(sync.services.tasks.all_tasks());
     assert!(shown.iter().any(|t| t.title == "Buy bread"), "it comes back visible");
     let kept = shown.iter().find(|t| t.id == eggs.id).unwrap();
-    assert!(!kept.unsent && kept.link.is_none());
+    assert!(kept.unsent.is_none() && kept.link.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2975,7 +2990,7 @@ async fn an_edited_task_deleted_at_the_connector_is_created_again_with_the_value
     sync.fake.read(removing("token-2", vec![("t2".into(), Removal::Deleted)]));
     sync.fake.create_with(Ok(Some(task("n7", "p1", "Buy rye bread"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent = sync.fake.created();
     assert_eq!(sent.len(), 1);
@@ -2992,13 +3007,13 @@ async fn an_edit_answered_with_gone_creates_the_task_again() {
     sync.edit("Buy milk", "Buy oat milk", "", None).await;
     sync.fake.read(changes("token-2"));
     sync.fake.change_with(Ok(None));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.linked_count("t1"), 0, "kept here, without its link");
     assert_eq!(sync.rows(Change::Create).len(), 1);
     sync.fake.read(changes("token-3"));
     sync.fake.create_with(Ok(Some(task("n8", "p1", "Buy oat milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.created().len(), 1);
     assert_eq!(sync.fake.created()[0].0.title, "Buy oat milk");
@@ -3026,7 +3041,7 @@ async fn a_delete_is_sent_after_the_task_was_read_and_found_unchanged_and_then_d
     sync.fake.answer_task("t2", unchanged_bread());
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.asked_since().len(), 2);
     assert_eq!(sync.fake.asked_ids(), ["t2"], "read again just before");
@@ -3050,12 +3065,12 @@ async fn the_disclosure_of_a_delete_describes_what_went_with_it_apart_from_what_
     sync.fake.read(changes("token-2"));
     sync.fake.answer_task("s1", Ok(Some(under("s1", "t1", "Oat"))));
     sync.fake.delete_with(Ok(()));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.services.tasks.delete_task(sync.id_of("Buy milk")).await.unwrap();
     sync.fake.read(changes("token-3"));
     sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
     sync.fake.delete_with(Ok(()));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let mut described: Vec<serde_json::Value> = sync
         .disclosed()
@@ -3085,7 +3100,7 @@ async fn deleting_a_linked_task_deletes_its_subtasks_here_as_the_connector_does(
     sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().len(), 1);
     assert_eq!(sync.titles(), ["Buy bread"]);
@@ -3100,7 +3115,7 @@ async fn a_delete_here_and_a_field_changed_at_the_connector_in_the_same_read_kee
     sync.fake.read(TaskChanges { tasks: vec![task("t2", "p1", "Buy rye bread")], ..changes("token-2") });
     sync.fake.answer_task("t2", Ok(Some(task("t2", "p1", "Buy rye bread"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert!(sync.rows(Change::Delete).is_empty());
@@ -3121,7 +3136,7 @@ async fn a_delete_here_and_a_change_found_by_reading_the_one_task_keep_the_task_
         Ok(Some(RemoteTask { description: "rye".into(), ..task("t2", "p1", "Buy bread") })),
     );
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     let shown = futures_lite_block(sync.services.tasks.all_tasks());
@@ -3136,7 +3151,7 @@ async fn a_delete_here_and_a_completion_at_the_connector_keep_the_task_done_and_
     sync.services.tasks.delete_task(sync.id_of("Buy bread")).await.unwrap();
     sync.fake.read(removing("token-2", vec![("t2".into(), Removal::Completed)]));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     let shown = futures_lite_block(sync.services.tasks.all_tasks());
@@ -3151,7 +3166,7 @@ async fn a_delete_here_and_a_delete_at_the_connector_delete_it_here_and_send_not
     sync.services.tasks.delete_task(sync.id_of("Buy bread")).await.unwrap();
     sync.fake.read(removing("token-2", vec![("t2".into(), Removal::Deleted)]));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert_eq!(sync.titles(), ["Buy milk"]);
@@ -3165,7 +3180,7 @@ async fn a_delete_for_a_task_the_connector_no_longer_has_deletes_it_here_and_sen
     sync.fake.read(changes("token-2"));
     sync.fake.answer_task("t2", Ok(None));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert_eq!(sync.titles(), ["Buy milk"]);
@@ -3179,7 +3194,7 @@ async fn a_delete_whose_task_cannot_be_read_waits_and_the_task_stays_hidden() {
     sync.fake.read(changes("token-2"));
     sync.fake.answer_task("t2", Err(ExtensionError("status 500".into())));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert_eq!(sync.rows(Change::Delete).len(), 1);
@@ -3194,12 +3209,12 @@ async fn a_delete_whose_answer_was_lost_is_not_sent_again_once_the_task_is_gone(
     sync.fake.read(changes("token-2"));
     sync.fake.answer_task("t2", unchanged_bread());
     sync.fake.delete_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.rows(Change::Delete)[0].attempts, 1);
     sync.fake.read(changes("token-3"));
     sync.fake.answer_task("t2", Ok(None));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().len(), 1);
     assert_eq!(sync.titles(), ["Buy milk"]);
@@ -3215,7 +3230,7 @@ async fn a_delete_that_fails_three_times_brings_the_task_back_with_a_notice_and_
         if n <= 4 {
             sync.fake.delete_with(Err(ExtensionError("status 500".into())));
         }
-        sync.services.sync.run().await;
+        sync.services.sync.get("acme").unwrap().run().await;
     }
 
     assert_eq!(sync.fake.deleted().len(), 3);
@@ -3235,7 +3250,7 @@ async fn more_than_fifty_deletes_send_fifty_and_the_rest_wait() {
     let sync = Sync::new();
     let many: Vec<RemoteTask> = (0..60).map(|n| task(&format!("t{n}"), "p1", &format!("Task {n}"))).collect();
     sync.fake.read(everything(vec![project("p1", "Shopping")], many.clone(), "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     for task in sync.fakes.store.all_tasks().unwrap() {
         sync.services.tasks.delete_task(task.id).await.unwrap();
     }
@@ -3245,7 +3260,7 @@ async fn more_than_fifty_deletes_send_fifty_and_the_rest_wait() {
         sync.fake.delete_with(Ok(()));
     }
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().len(), 50);
     assert_eq!(sync.titles().len(), 10);
@@ -3257,10 +3272,10 @@ async fn more_than_fifty_deletes_send_fifty_and_the_rest_wait() {
 async fn removing_the_tasks_of_a_project_that_is_no_longer_kept_sends_no_delete() {
     for unkept in [Unkept::Remove, Unkept::Keep] {
         let sync = with_milk_and_bread().await;
-        sync.services.sync.save(Kept::Some(vec![]), 5, Some(unkept)).await.unwrap();
+        sync.services.sync.get("acme").unwrap().save(Kept::Some(vec![]), 5, Some(unkept)).await.unwrap();
         sync.fake.read(changes("token-2"));
 
-        sync.services.sync.run().await;
+        sync.services.sync.get("acme").unwrap().run().await;
 
         assert!(sync.fake.deleted().is_empty(), "{unkept:?}");
         assert!(sync.disclosed().is_empty());
@@ -3271,10 +3286,10 @@ async fn removing_the_tasks_of_a_project_that_is_no_longer_kept_sends_no_delete(
 async fn a_delete_for_a_task_whose_project_is_no_longer_kept_is_dropped_and_the_task_shows_again() {
     let sync = with_milk_and_bread().await;
     sync.services.tasks.delete_task(sync.id_of("Buy bread")).await.unwrap();
-    sync.services.sync.save(Kept::Some(vec![]), 5, Some(Unkept::Keep)).await.unwrap();
+    sync.services.sync.get("acme").unwrap().save(Kept::Some(vec![]), 5, Some(Unkept::Keep)).await.unwrap();
     sync.fake.read(changes("token-2"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert!(sync.rows(Change::Delete).is_empty());
@@ -3286,11 +3301,11 @@ async fn a_delete_for_a_task_whose_project_is_no_longer_kept_is_dropped_and_the_
 async fn a_delete_is_never_sent_for_an_item_whose_link_was_removed() {
     let sync = with_milk_and_bread().await;
     sync.services.tasks.delete_task(sync.id_of("Buy bread")).await.unwrap();
-    sync.fakes.store.unlink_linked("todoist", "t2").unwrap();
+    sync.fakes.store.unlink_linked("acme", "t2").unwrap();
     sync.fake.read(changes("token-2"));
     sync.fake.answer_task("t2", unchanged_bread());
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert!(sync.fake.asked_ids().is_empty(), "nothing is even asked for an unlinked item");
@@ -3306,7 +3321,7 @@ async fn a_delete_is_sent_for_the_subtask_only() {
     sync.fake.answer_task("s1", Ok(Some(under("s1", "t1", "Oat"))));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["s1"]);
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
@@ -3323,7 +3338,7 @@ async fn nested_milk() -> Sync {
         vec![task("t1", "p1", "Buy milk"), under("s1", "t1", "Oat"), under("s3", "s1", "Barista")],
         "token-1",
     ));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync
 }
 
@@ -3351,7 +3366,7 @@ async fn a_delete_of_a_task_whose_sub_task_was_edited_at_the_connector_is_not_se
     sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty(), "the sub-tasks would have gone with it");
     assert!(sync.rows(Change::Delete).is_empty());
@@ -3366,7 +3381,7 @@ async fn a_delete_of_a_task_that_got_a_new_sub_task_at_the_connector_is_not_sent
     sync.fake.read(TaskChanges { tasks: vec![under("s9", "t1", "Soy")], ..changes("token-2") });
     sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert_eq!(sync.notice_of("Buy milk"), Some(pa_domain::tasks::Notice::ChangedAtConnector));
@@ -3380,7 +3395,7 @@ async fn a_change_two_levels_below_a_deleted_task_keeps_it_too() {
     sync.fake.read(TaskChanges { tasks: vec![under("s3", "s1", "Barista oat")], ..changes("token-2") });
     sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert_eq!(sync.notice_of("Buy milk"), Some(pa_domain::tasks::Notice::ChangedAtConnector));
@@ -3395,7 +3410,7 @@ async fn a_delete_of_a_sub_task_whose_child_changed_at_the_connector_is_not_sent
     sync.fake.read(TaskChanges { tasks: vec![under("s3", "s1", "Barista oat")], ..changes("token-2") });
     sync.fake.answer_task("s1", Ok(Some(under("s1", "t1", "Oat"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert!(sync.rows(Change::Delete).is_empty());
@@ -3404,7 +3419,7 @@ async fn a_delete_of_a_sub_task_whose_child_changed_at_the_connector_is_not_sent
     assert_eq!(
         shown[0].link.as_ref().unwrap().notice,
         Some(pa_domain::tasks::Notice::ChangedAtConnector),
-        "it says it changed at Todoist"
+        "it says it changed at Acme"
     );
 }
 
@@ -3420,7 +3435,7 @@ async fn a_read_of_everything_that_delivers_the_sub_tasks_unchanged_does_not_hol
     sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().len(), 1);
     assert!(sync.titles().is_empty());
@@ -3455,7 +3470,7 @@ async fn the_subtasks_below_a_deleted_subtask_are_removed_here_when_the_connecto
     sync.fake.answer_task("s1", Ok(Some(under("s1", "t1", "Oat"))));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["s1"]);
     assert!(sync.subtask_titles().is_empty(), "Barista went with Oat, at the Connector and here");
@@ -3476,11 +3491,11 @@ async fn a_completion_waiting_for_a_subtask_below_a_deleted_subtask_is_not_sent_
     sync.fake.answer_task("s1", Ok(Some(under("s1", "t1", "Oat"))));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.completed().is_empty(), "it goes with its parent");
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["s1"]);
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
 }
 
@@ -3497,7 +3512,7 @@ async fn completing_a_task_and_deleting_it_before_the_sync_sends_the_delete() {
     sync.fake.answer_task("t2", unchanged_bread());
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["t2"]);
     assert_eq!(sync.titles(), ["Buy milk"]);
@@ -3512,13 +3527,13 @@ async fn completing_a_subtask_and_deleting_it_before_the_sync_sends_the_delete_e
     sync.fake.read(changes("token-2"));
     sync.fake.answer_task("s1", Ok(Some(under("s1", "t1", "Oat"))));
     sync.fake.delete_with(Err(ExtensionError("status 500".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(changes("token-3"));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
-    assert_eq!(sync.fake.deleted().len(), 2, "the second try is not refused as a change at Todoist");
+    assert_eq!(sync.fake.deleted().len(), 2, "the second try is not refused as a change at Acme");
     assert!(sync.subtask_titles().is_empty());
 }
 
@@ -3531,11 +3546,11 @@ async fn deleting_the_visible_copy_of_a_task_whose_create_answer_was_lost_keeps_
     let eggs = sync.add_task("Eggs").await;
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
-    // The create was carried out: the read shows Todoist's copy next to the original.
+    sync.services.sync.get("acme").unwrap().run().await;
+    // The create was carried out: the read shows Acme's copy next to the original.
     sync.fake.read(TaskChanges { tasks: vec![task("n1", "p1", "Eggs")], ..changes("token-3") });
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     let copy = sync
         .fakes
         .store
@@ -3549,7 +3564,7 @@ async fn deleting_the_visible_copy_of_a_task_whose_create_answer_was_lost_keeps_
     sync.fake.read(changes("token-4"));
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty(), "the user wanted one of the two gone, not the only one");
     assert!(sync.rows(Change::Delete).is_empty());
@@ -3566,19 +3581,15 @@ async fn a_create_answered_after_the_user_disconnected_links_the_item_and_writes
     let eggs = sync.add_task("Eggs").await;
     let services = sync.services.clone();
     sync.fake.during_complete(move || {
-        futures_lite_block(services.sync.disconnect());
+        futures_lite_block(services.sync.get("acme").unwrap().disconnect());
     });
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.created().len(), 1);
-    assert_eq!(
-        sync.linked_count("n1"),
-        1,
-        "the task exists at Todoist: a later connect must not make another"
-    );
+    assert_eq!(sync.linked_count("n1"), 1, "the task exists at Acme: a later connect must not make another");
     assert_eq!(sync.item("n1").local_id, eggs.id.to_string());
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread", "Eggs"]);
     assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
@@ -3595,7 +3606,7 @@ async fn a_subtask_added_here_to_a_task_that_is_deleted_at_the_connector_keeps_b
     sync.fake.create_with(Ok(Some(task("n7", "p1", "Buy bread"))));
     sync.fake.create_with(Ok(Some(under("n8", "n7", "Rye"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent: Vec<(Option<String>, String)> =
         sync.fake.created().into_iter().map(|(n, _)| (n.parent, n.title)).collect();
@@ -3618,7 +3629,7 @@ async fn a_subtask_edited_here_under_a_task_that_is_deleted_at_the_connector_kee
     sync.fake.create_with(Ok(Some(task("n7", "p1", "Buy milk"))));
     sync.fake.create_with(Ok(Some(under("n8", "n7", "Oat drink"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent: Vec<(Option<String>, String)> =
         sync.fake.created().into_iter().map(|(n, _)| (n.parent, n.title)).collect();
@@ -3646,7 +3657,7 @@ async fn the_subtasks_follow_a_task_that_is_created_again_after_an_edit_and_a_de
     sync.fake.create_with(Ok(Some(under("n8", "n7", "Oat"))));
     sync.fake.create_with(Ok(Some(under("n9", "n7", "Barista"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent: Vec<(Option<String>, String)> =
         sync.fake.created().into_iter().map(|(n, _)| (n.parent, n.title)).collect();
@@ -3677,7 +3688,7 @@ async fn a_subtask_the_user_deleted_is_not_created_again_when_its_task_is_delete
         .read(removing("token-2", vec![("t1".into(), Removal::Deleted), ("s1".into(), Removal::Deleted)]));
     sync.fake.create_with(Ok(Some(task("n7", "p1", "Buy oat milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent: Vec<String> = sync.fake.created().into_iter().map(|(n, _)| n.title).collect();
     assert_eq!(sent, ["Buy oat milk"], "the Task only");
@@ -3702,7 +3713,7 @@ async fn the_subtasks_below_a_deleted_subtask_are_not_created_again_either() {
     ));
     sync.fake.create_with(Ok(Some(task("n7", "p1", "Buy oat milk"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     let sent: Vec<String> = sync.fake.created().into_iter().map(|(n, _)| n.title).collect();
     assert_eq!(sent, ["Buy oat milk"]);
@@ -3720,16 +3731,16 @@ async fn a_completion_replaced_by_a_delete_is_sent_when_the_delete_is_not_carrie
     sync.fake.read(TaskChanges { tasks: vec![under("s9", "t2", "Rye")], ..changes("token-2") });
     sync.fake.answer_task("t2", unchanged_bread());
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert_eq!(sync.notice_of("Buy bread"), Some(pa_domain::tasks::Notice::ChangedAtConnector));
     assert!(sync.task("Buy bread").done, "done here");
     assert_eq!(sync.rows(Change::Done(true)).len(), 1);
     sync.fake.read(changes("token-3"));
-    sync.fake.complete_with(Ok(Some(done_at_todoist("t2", "Buy bread"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("t2", "Buy bread"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.completed(), [("t2".to_string(), true, key)]);
     assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
@@ -3745,7 +3756,7 @@ async fn an_edit_of_a_subtask_that_went_with_a_deleted_task_is_sent_when_the_del
     sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
     sync.fake.change_with(Ok(Some(under("s1", "t1", "Oat drink"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     let sent = sync.fake.changed();
@@ -3753,16 +3764,16 @@ async fn an_edit_of_a_subtask_that_went_with_a_deleted_task_is_sent_when_the_del
     assert_eq!((sent[0].0.as_str(), sent[0].1.title.as_ref().unwrap().now.as_str()), ("s1", "Oat drink"));
 }
 
-/// "Eggs" was created here, its answer was lost and the read shows Todoist's copy "n1" next to it.
+/// "Eggs" was created here, its answer was lost and the read shows Acme's copy "n1" next to it.
 async fn eggs_with_a_copy() -> (Sync, pa_domain::tasks::Task, pa_domain::model::TaskId) {
     let sync = with_milk_and_bread().await;
     let eggs = sync.add_task("Eggs").await;
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.fake.read(TaskChanges { tasks: vec![task("n1", "p1", "Eggs")], ..changes("token-3") });
     sync.fake.create_with(Err(ExtensionError("timed out".into())));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     let copy = sync
         .fakes
         .store
@@ -3782,7 +3793,7 @@ async fn deleting_the_original_of_two_visible_duplicates_keeps_one_task_and_send
     sync.fake.read(changes("token-4"));
     sync.fake.create_with(Ok(Some(task("n1", "p1", "Eggs"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty());
     assert!(sync.rows(Change::Delete).is_empty());
@@ -3800,7 +3811,7 @@ async fn deleting_both_duplicates_deletes_the_task_at_the_connector() {
     sync.fake.answer_task("n1", Ok(Some(task("n1", "p1", "Eggs"))));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["n1"]);
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
@@ -3810,7 +3821,7 @@ async fn deleting_both_duplicates_deletes_the_task_at_the_connector() {
 async fn no_delete_is_sent_in_a_sync_in_which_an_ask_for_a_missing_task_failed() {
     let sync = with_milk_and_bread().await;
     sync.services.tasks.delete_task(sync.id_of("Buy bread")).await.unwrap();
-    // Oat is not in the read of everything: it may be completed at Todoist, so it is asked for.
+    // Oat is not in the read of everything: it may be completed at Acme, so it is asked for.
     sync.fake.read(everything(
         vec![project("p1", "Shopping")],
         vec![task("t1", "p1", "Buy milk"), task("t2", "p1", "Buy bread")],
@@ -3820,14 +3831,14 @@ async fn no_delete_is_sent_in_a_sync_in_which_an_ask_for_a_missing_task_failed()
     sync.fake.answer_task("t2", unchanged_bread());
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty(), "the picture is incomplete");
     assert_eq!(sync.rows(Change::Delete).len(), 1);
     sync.fake.read(changes("token-3"));
     sync.fake.answer_task("s1", Ok(Some(under("s1", "t1", "Oat"))));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["t2"]);
 }
@@ -3839,7 +3850,7 @@ async fn no_delete_is_sent_in_a_sync_in_which_more_tasks_were_missing_than_can_b
         (0..60).map(|n| task(&format!("t{n}"), "p1", &format!("Task {n}"))).collect();
     all.push(task("t60", "p1", "Buy bread"));
     sync.fake.read(everything(vec![project("p1", "Shopping")], all.clone(), "token-1"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     sync.services.tasks.delete_task(sync.id_of("Buy bread")).await.unwrap();
     for task in &all {
         sync.fake.answer_task(&task.id, Ok(Some(task.clone())));
@@ -3847,13 +3858,13 @@ async fn no_delete_is_sent_in_a_sync_in_which_more_tasks_were_missing_than_can_b
     sync.fake.read(everything(vec![project("p1", "Shopping")], vec![all[60].clone()], "token-2"));
     sync.fake.delete_with(Ok(()));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.deleted().is_empty(), "the picture is incomplete");
     assert_eq!(sync.rows(Change::Delete).len(), 1);
     sync.fake.read(changes("token-3"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.deleted().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["t60"]);
 }
@@ -3870,27 +3881,27 @@ async fn a_slow_down_keeps_every_change_counts_no_attempt_makes_one_call_per_syn
     for n in 1..=3 {
         sync.advance(5);
         sync.fake.complete_with(Err(ExtensionError::slow_down()));
-        sync.services.sync.run_if_due().await;
+        sync.services.sync.get("acme").unwrap().run_if_due().await;
 
         assert_eq!(sync.fake.completed().len(), n, "one call per Sync");
         let rows = sync.fakes.store.pending_changes().unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|c| c.attempts == 0 && !c.stopped()));
-        let problem = sync.services.sync.status().problem.unwrap();
+        let problem = sync.services.sync.get("acme").unwrap().status().problem.unwrap();
         assert!(problem.contains("slow down") && problem.contains("wait"), "{problem}");
     }
     // The refused attempts were disclosed before the calls.
     assert_eq!(sync.disclosed().len(), 3);
 
     sync.advance(5);
-    sync.fake.complete_with(Ok(Some(done_at_todoist("s1", "Oat"))));
-    sync.fake.complete_with(Ok(Some(done_at_todoist("t1", "Buy milk"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("s1", "Oat"))));
+    sync.fake.complete_with(Ok(Some(done_at_acme("t1", "Buy milk"))));
     sync.fake.read(changes("token-2"));
-    sync.services.sync.run_if_due().await;
+    sync.services.sync.get("acme").unwrap().run_if_due().await;
 
     assert!(sync.waiting().is_empty());
     assert_eq!(sync.fake.completed().len(), 5);
-    assert_eq!(sync.services.sync.status().problem, None);
+    assert_eq!(sync.services.sync.get("acme").unwrap().status().problem, None);
 }
 
 #[tokio::test]
@@ -3898,13 +3909,13 @@ async fn a_request_to_sync_at_once_after_a_slow_down_is_ignored_until_the_next_i
     let sync = with_milk_and_bread().await;
     sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
     sync.fake.complete_with(Err(ExtensionError::slow_down()));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     // A request made before the slow-down ended its Sync is still woken: it does not send.
-    sync.services.sync.run().await;
-    sync.services.sync.notice();
+    sync.services.sync.get("acme").unwrap().run().await;
+    sync.services.sync.get("acme").unwrap().notice();
 
-    assert!(!sync.services.sync.status().running);
-    sync.services.sync.run().await;
+    assert!(!sync.services.sync.get("acme").unwrap().status().running);
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.fake.completed().len(), 1);
 }
 
@@ -3913,10 +3924,10 @@ async fn a_read_that_asks_to_slow_down_keeps_everything_and_stores_no_point() {
     let sync = with_milk_and_bread().await;
     sync.fake.read_fails_with(ExtensionError::slow_down());
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.point().as_deref(), Some("token-1"));
-    assert!(sync.services.sync.status().problem.unwrap().contains("slow down"));
+    assert!(sync.services.sync.get("acme").unwrap().status().problem.unwrap().contains("slow down"));
     assert_eq!(sync.titles().len(), 2);
 }
 
@@ -3926,7 +3937,7 @@ async fn a_slow_down_on_a_create_and_on_a_delete_counts_no_attempt() {
     sync.fake.read(changes("token-2"));
     sync.fake.create_with(Err(ExtensionError::slow_down()));
     sync.add_task("Eggs").await;
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.rows(Change::Create)[0].attempts, 0);
     assert_eq!(sync.fake.created().len(), 1);
 
@@ -3937,13 +3948,13 @@ async fn a_slow_down_on_a_create_and_on_a_delete_counts_no_attempt() {
     sync.fake.create_with(Ok(None));
     sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
     sync.fake.delete_with(Err(ExtensionError::slow_down()));
-    sync.services.sync.run_if_due().await;
+    sync.services.sync.get("acme").unwrap().run_if_due().await;
 
     assert_eq!(sync.rows(Change::Delete)[0].attempts, 0);
 }
 
 #[tokio::test]
-async fn a_stopped_completion_whose_task_is_completed_at_todoist_is_asked_for_and_removed_and_the_next_sync_reads_the_changes()
+async fn a_stopped_completion_whose_task_is_completed_at_acme_is_asked_for_and_removed_and_the_next_sync_reads_the_changes()
  {
     let sync = with_milk_and_bread().await;
     failing_sends(&sync, 3).await;
@@ -3955,15 +3966,15 @@ async fn a_stopped_completion_whose_task_is_completed_at_todoist_is_asked_for_an
     ));
     sync.fake.answer_task("t2", Ok(Some(RemoteTask { done: true, ..task("t2", "p1", "Buy bread") })));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.waiting().is_empty());
     assert!(sync.task("Buy bread").done);
     assert_eq!(sync.fake.asked_ids(), ["t2"]);
-    assert_eq!(sync.services.sync.status().problem, None);
+    assert_eq!(sync.services.sync.get("acme").unwrap().status().problem, None);
 
     sync.fake.read(changes("token-5"));
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert_eq!(sync.fake.asked_since().last().unwrap().as_deref(), Some("token-4"));
 }
@@ -3972,12 +3983,12 @@ async fn a_stopped_completion_whose_task_is_completed_at_todoist_is_asked_for_an
 async fn a_completion_for_an_item_of_an_archived_project_waits() {
     let sync = with_milk_and_bread().await;
     sync.fake.read(TaskChanges { projects: vec![archived("p1", "Shopping", true)], ..changes("token-2") });
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
     // The Project is archived here, so the user cannot make the change: it was stored before.
     sync.fakes
         .store
         .add_change(&PendingChange {
-            connector: "todoist".into(),
+            connector: "acme".into(),
             external_id: "t2".into(),
             change: Change::Done(true),
             key: "k-bread".into(),
@@ -3990,7 +4001,7 @@ async fn a_completion_for_an_item_of_an_archived_project_waits() {
         .unwrap();
     sync.fake.read(changes("token-3"));
 
-    sync.services.sync.run().await;
+    sync.services.sync.get("acme").unwrap().run().await;
 
     assert!(sync.fake.completed().is_empty());
     assert_eq!(sync.waiting(), [("t2".to_string(), true)]);

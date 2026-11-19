@@ -4,7 +4,7 @@ import type { HarnessView } from "../capture/port";
 import type { ReactElement, ReactNode } from "react";
 import type { SyncView } from "../capture/port";
 import { SettingsView } from "./SettingsView";
-import { ConnectQuestion, NO_TOKEN_TEXT, SyncSection, UnkeptQuestion } from "./SyncSection";
+import { ConnectQuestion, ExtensionSection, ExtensionSections, noTokenText, UnkeptQuestion } from "./ExtensionSection";
 
 const view: HarnessView = {
   settings: { "inference.enable_thinking": true, "place.zone": "Europe/Amsterdam", "context.window": 16000, "connectors.gmail.enabled": true },
@@ -124,25 +124,27 @@ describe("SettingsView with Rounds", () => {
   });
 });
 
-describe("the Todoist section", () => {
-  const todoist: SyncView = { connector: "todoist", tokenSet: false, connected: false, changesApproved: false, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
+describe("the section of a task Extension", () => {
+  const acme: SyncView = { id: "acme", name: "Acme", tokenVariable: "ACME_API_TOKEN", tokenSet: false, connected: false, changesApproved: false, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
   const unused = async () => ({ ok: false as const, problem: "unused" });
   const actions = { onLoad: unused, onConnect: unused, onDisconnect: unused, onSave: unused, onRunNow: unused };
+  const listing = { onList: async () => ({ ok: true as const, value: [] as SyncView[] }), onConnect: unused, onDisconnect: unused, onSave: unused, onRunNow: unused };
 
   it("with no token says so and has no Connect button", () => {
-    const html = renderToStaticMarkup(<SyncSection {...actions} initial={todoist} />);
+    const html = renderToStaticMarkup(<ExtensionSection {...actions} initial={acme} />);
 
-    expect(html).toContain(NO_TOKEN_TEXT);
+    expect(html).toContain("Acme needs a token. Set ACME_API_TOKEN in the environment of the backend and start it again.");
+    expect(html).toContain(noTokenText(acme));
     expect(html).not.toContain("Connect");
   });
 
   it("with a token offers Connect, and once connected shows the projects, the interval and the buttons", () => {
-    expect(renderToStaticMarkup(<SyncSection {...actions} initial={{ ...todoist, tokenSet: true }} />)).toContain("Connect Todoist");
+    expect(renderToStaticMarkup(<ExtensionSection {...actions} initial={{ ...acme, tokenSet: true }} />)).toContain("Connect Acme");
 
     const html = renderToStaticMarkup(
-      <SyncSection
+      <ExtensionSection
         {...actions}
-        initial={{ ...todoist, tokenSet: true, connected: true, changesApproved: true, deletesWaiting: 3, keptIds: ["a"], projects: [{ projectId: "a", name: "Shopping List", chosen: true }] }}
+        initial={{ ...acme, tokenSet: true, connected: true, changesApproved: true, deletesWaiting: 3, keptIds: ["a"], projects: [{ projectId: "a", name: "Shopping List", chosen: true }] }}
       />,
     );
 
@@ -153,8 +155,20 @@ describe("the Todoist section", () => {
     expect(html).toContain("3 deleted tasks are removed at the next Sync.");
   });
 
+  it("shows one section for each task Extension listed, each with its own name", () => {
+    const bolt = { ...acme, id: "bolt", name: "Bolt", tokenVariable: "BOLT_API_TOKEN", tokenSet: true };
+
+    const html = renderToStaticMarkup(<ExtensionSections {...listing} initial={[acme, bolt]} />);
+
+    expect(html).toContain('aria-label="Acme"');
+    expect(html).toContain('aria-label="Bolt"');
+    expect(html).toContain("Acme needs a token. Set ACME_API_TOKEN");
+    expect(html).toContain("Connect Bolt");
+    expect(html).not.toContain("Connect Acme");
+  });
+
   it("says a Sync is under way while the backend runs one", () => {
-    const html = renderToStaticMarkup(<SyncSection {...actions} initial={{ ...todoist, tokenSet: true, connected: true, changesApproved: true, running: true }} />);
+    const html = renderToStaticMarkup(<ExtensionSection {...actions} initial={{ ...acme, tokenSet: true, connected: true, changesApproved: true, running: true }} />);
 
     expect(html).toContain("A Sync is under way.");
   });
@@ -171,16 +185,16 @@ describe("the Todoist section", () => {
 
   it("Connect shows what is read and what is changed and connects only on confirm", () => {
     const calls: string[] = [];
-    const question = <ConnectQuestion intervalMinutes={10} onConnect={() => calls.push("connect")} onCancel={() => calls.push("cancel")} />;
+    const question = <ConnectQuestion name="Acme" intervalMinutes={10} onConnect={() => calls.push("connect")} onCancel={() => calls.push("cancel")} />;
     const html = renderToStaticMarkup(question);
 
-    expect(html).toContain("It reads: your Todoist projects and all their tasks and sub-tasks, every 10 minutes. It keeps here only those of the projects you choose.");
-    expect(html).toContain("It changes: a task you complete or reopen here is completed or reopened at Todoist. The title, description and due day you change here are changed at Todoist");
-    expect(html).toContain("A task or sub-task you add to a kept project here is added at Todoist, and one you delete here is deleted at Todoist");
-    expect(html).not.toContain("nothing at Todoist");
+    expect(html).toContain("It reads: your Acme projects and all their tasks and sub-tasks, every 10 minutes. It keeps here only those of the projects you choose.");
+    expect(html).toContain("It changes: a task you complete or reopen here is completed or reopened at Acme. The title, description and due day you change here are changed at Acme");
+    expect(html).toContain("A task or sub-task you add to a kept project here is added at Acme, and one you delete here is deleted at Acme");
+    expect(html).not.toContain("nothing at Acme");
     expect(html).toContain("It sends nothing from your conversations.");
     expect(calls).toEqual([]);
-    const [connect, cancel] = buttons(ConnectQuestion({ intervalMinutes: 10, onConnect: () => calls.push("connect"), onCancel: () => calls.push("cancel") }));
+    const [connect, cancel] = buttons(ConnectQuestion({ name: "Acme", intervalMinutes: 10, onConnect: () => calls.push("connect"), onCancel: () => calls.push("cancel") }));
     cancel?.props.onClick?.();
     expect(calls).toEqual(["cancel"]);
     connect?.props.onClick?.();
@@ -188,28 +202,28 @@ describe("the Todoist section", () => {
   });
 
   it("a connection made under the earlier text says nothing is sent and offers to confirm the new one; a current one does not", () => {
-    const connected = { ...todoist, tokenSet: true, connected: true };
+    const connected = { ...acme, tokenSet: true, connected: true };
 
-    const old = renderToStaticMarkup(<SyncSection {...actions} initial={{ ...connected, changesApproved: false }} />);
-    const current = renderToStaticMarkup(<SyncSection {...actions} initial={{ ...connected, changesApproved: true }} />);
+    const old = renderToStaticMarkup(<ExtensionSection {...actions} initial={{ ...connected, changesApproved: false }} />);
+    const current = renderToStaticMarkup(<ExtensionSection {...actions} initial={{ ...connected, changesApproved: true }} />);
 
-    expect(old).toContain("changes you make to Todoist tasks here wait and are not sent");
-    expect(old).toContain("a task or sub-task you add to a kept project here is now added at Todoist, and one you delete here is deleted at Todoist");
-    expect(old).toContain(">Confirm what Todoist changes</button>");
-    expect(current).not.toContain("Confirm what Todoist changes");
+    expect(old).toContain("changes you make to Acme tasks here wait and are not sent");
+    expect(old).toContain("a task or sub-task you add to a kept project here is now added at Acme, and one you delete here is deleted at Acme");
+    expect(old).toContain(">Confirm what Acme changes</button>");
+    expect(current).not.toContain("Confirm what Acme changes");
   });
 
   it("the question to confirm again carries its own button text", () => {
-    const html = renderToStaticMarkup(<ConnectQuestion intervalMinutes={5} confirmLabel="Confirm" onConnect={() => {}} onCancel={() => {}} />);
+    const html = renderToStaticMarkup(<ConnectQuestion name="Acme" intervalMinutes={5} confirmLabel="Confirm" onConnect={() => {}} onCancel={() => {}} />);
 
     expect(html).toContain(">Confirm</button>");
     expect(html).not.toContain(">Connect</button>");
   });
 
   it("asks what to do with the tasks of the projects it stops keeping, by name", () => {
-    const html = renderToStaticMarkup(<UnkeptQuestion names={["Shopping List", "Inbox"]} onAnswer={() => {}} onCancel={() => {}} />);
+    const html = renderToStaticMarkup(<UnkeptQuestion name="Acme" names={["Shopping List", "Inbox"]} onAnswer={() => {}} onCancel={() => {}} />);
 
-    expect(html).toContain("You stop keeping Shopping List, Inbox. Todoist keeps everything.");
+    expect(html).toContain("You stop keeping Shopping List, Inbox. Acme keeps everything.");
     for (const name of ["Keep the tasks here, not linked", "Remove the tasks and the project here", "Cancel"]) expect(html).toContain(`>${name}</button>`);
   });
 });

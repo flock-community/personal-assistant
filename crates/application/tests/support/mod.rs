@@ -76,7 +76,7 @@ impl App {
             backlog: services.backlog,
             vault: services.vault,
             attachments: services.attachments,
-            sync: services.sync,
+            sync: services.sync.get("acme").unwrap().clone(),
             clock: std::sync::Mutex::new("2026-09-20T08:00:00Z".parse().unwrap()),
         }
     }

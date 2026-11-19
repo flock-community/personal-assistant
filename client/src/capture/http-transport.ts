@@ -699,28 +699,32 @@ export function httpTransport(): Transport {
       return toVaultView((await answered(() => api.ForgetVault())).body);
     },
 
-    async getSync(): Promise<SyncView> {
-      return toSyncView((await answered(() => api.GetSync())).body);
+    async listSyncs(): Promise<SyncView[]> {
+      return (await answered(() => api.GetSyncs())).body.map(toSyncView);
     },
 
-    async connectSync(): Promise<SyncView> {
-      const response = await answered(() => api.ConnectSync());
+    async connectSync(extension: string): Promise<SyncView> {
+      const response = await answered(() => api.ConnectSync({ extension }));
       if (response.status === 200) return toSyncView(response.body);
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
-    async disconnectSync(): Promise<SyncView> {
-      return toSyncView((await answered(() => api.DisconnectSync())).body);
-    },
-
-    async saveSync(settings: SyncSettings): Promise<SyncView> {
-      const response = await answered(() => api.SaveSyncSettings({ body: { ...settings, unkept: settings.unkept } }));
+    async disconnectSync(extension: string): Promise<SyncView> {
+      const response = await answered(() => api.DisconnectSync({ extension }));
       if (response.status === 200) return toSyncView(response.body);
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
-    async runSync(): Promise<SyncView> {
-      return toSyncView((await answered(() => api.RunSync())).body);
+    async saveSync(extension: string, settings: SyncSettings): Promise<SyncView> {
+      const response = await answered(() => api.SaveSyncSettings({ extension, body: { ...settings, unkept: settings.unkept } }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async runSync(extension: string): Promise<SyncView> {
+      const response = await answered(() => api.RunSync({ extension }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getRounds(): Promise<RoundStatus> {

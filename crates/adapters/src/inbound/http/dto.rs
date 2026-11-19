@@ -719,7 +719,9 @@ pub(super) fn sync(view: &SyncView) -> Value {
         .map(|p| json!({ "projectId": p.id, "name": p.name, "chosen": view.settings.kept.holds(&p.id) }))
         .collect();
     json!({
-        "connector": view.connector,
+        "id": view.extension.id,
+        "name": view.extension.name,
+        "tokenVariable": view.extension.token_variable,
         "tokenSet": view.token_set,
         "connected": view.settings.connected_at.is_some(),
         "changesApproved": view.settings.approves_changes().is_some(),

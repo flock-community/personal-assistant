@@ -444,7 +444,7 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
         id: DisclosureId(uuid("d15c0001")),
         session_id: None,
         reply_id: None,
-        connector: "todoist".into(),
+        connector: "acme".into(),
         tool: "item_close".into(),
         arguments: r#"{"id":"t1","title":"Buy milk"}"#.into(),
         approval_id: ApprovalId(uuid("a0a00001")),
@@ -466,7 +466,7 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
     });
 
     assert!(page(&pages, "Disclosures").contains(
-        "- 2026-09-16 08:02 · todoist item_close · {\"id\":\"t1\",\"title\":\"Buy milk\"} · always · no Session\n"
+        "- 2026-09-16 08:02 · acme item_close · {\"id\":\"t1\",\"title\":\"Buy milk\"} · always · no Session\n"
     ));
     assert!(page(&pages, "Index").contains("## Disclosures (1)\n\n- [[Disclosures]]"));
     for title in ["Session 2026-09-16 aaaa", "Session 2026-09-23 bbbb"] {
