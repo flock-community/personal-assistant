@@ -103,6 +103,8 @@ describe("settings", () => {
       "rounds.sources.note_tasks",
       "rounds.sources.calendar",
       "rounds.sources.mail",
+      "attachments.vision",
+      "attachments.video",
       "connectors.gmail.enabled",
       "connectors.web_search.enabled",
     ]);

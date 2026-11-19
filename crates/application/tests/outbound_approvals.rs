@@ -593,6 +593,7 @@ async fn a_message_sent_while_a_turn_is_still_being_asked_for_withdraws_the_requ
         let message = app.message(text);
         app.sessions
             .send(SendMessages {
+                attached: Default::default(),
                 session_id: Some(id.clone()),
                 client_group_ref: None,
                 messages: vec![message],

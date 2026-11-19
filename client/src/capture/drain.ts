@@ -41,8 +41,8 @@ export async function settled(buffer: CaptureBuffer): Promise<void> {
   await inFlight.get(buffer)?.result;
 }
 
-/** The part of the Transport a drain uses. */
-export type DrainTransport = Pick<Transport, "postMessages">;
+/** The part of the Transport a drain uses. A transport without uploads can drain captures without attachments. */
+export type DrainTransport = Pick<Transport, "postMessages"> & Partial<Pick<Transport, "uploadAttachment">>;
 
 export async function drain(buffer: CaptureBuffer, transport: DrainTransport): Promise<DrainResult> {
   const running = inFlight.get(buffer);
@@ -79,12 +79,26 @@ async function sendGroups(buffer: CaptureBuffer, transport: DrainTransport, capt
 
   for (const batch of groupBySessionOrRef(captures)) {
     try {
-      const receipt = await transport.postMessages(batch);
-      await buffer.ack(receipt.accepted);
-      if (batch.clientGroupRef) {
-        await buffer.assignSession(batch.clientGroupRef, receipt.sessionId);
+      // A Message whose file the backend refused stays pending; the rest of its Session still goes.
+      const refused = await uploadEach(batch, transport);
+      rejected ||= refused.size > 0;
+      const messages = batch.messages.filter((message) => !refused.has(message.messageId));
+      if (messages.length === 0) continue;
+      const sendable = { ...batch, messages };
+      try {
+        receipts.push(await post(buffer, transport, sendable));
+      } catch (error) {
+        if (!(error instanceof BackendRejected && error.code === "invalid-attachments" && messages.length > 1)) throw error;
+        // The backend does not say which Message it refused for its files: each goes on its own.
+        rejected = true;
+        for (const message of messages) {
+          try {
+            receipts.push(await post(buffer, transport, { ...batch, messages: [message] }));
+          } catch (single) {
+            if (!(single instanceof BackendRejected)) throw single;
+          }
+        }
       }
-      receipts.push(receipt);
     } catch (error) {
       if (error instanceof Unreachable) {
         unreachable = true;
@@ -102,6 +116,35 @@ async function sendGroups(buffer: CaptureBuffer, transport: DrainTransport, capt
   return { receipts, unreachable, rejected };
 }
 
+/**
+ * Uploads come first and are idempotent: one sent before a lost answer is stored once (ADR 0044). Returns the Messages
+ * with a file the backend refused; Unreachable ends the batch.
+ */
+async function uploadEach(batch: Batch, transport: DrainTransport): Promise<Set<MessageId>> {
+  const refused = new Set<MessageId>();
+  for (const message of batch.messages) {
+    try {
+      for (const attachment of message.attachments ?? []) {
+        if (!transport.uploadAttachment) throw new BackendRejected("no-uploads", "This transport cannot upload files");
+        await transport.uploadAttachment(attachment);
+      }
+    } catch (error) {
+      if (!(error instanceof BackendRejected)) throw error;
+      refused.add(message.messageId);
+    }
+  }
+  return refused;
+}
+
+async function post(buffer: CaptureBuffer, transport: DrainTransport, batch: Batch): Promise<Receipt> {
+  const receipt = await transport.postMessages(batch);
+  await buffer.ack(receipt.accepted);
+  if (batch.clientGroupRef) {
+    await buffer.assignSession(batch.clientGroupRef, receipt.sessionId);
+  }
+  return receipt;
+}
+
 /** The Mode a capture is sent in; one buffered with the old braindump flag is Braindump (ADR 0042). */
 function captureMode(capture: Capture): Capture["mode"] {
   return capture.mode ?? (capture.braindump ? "BRAINDUMP" : undefined);
@@ -116,7 +159,13 @@ function groupBySessionOrRef(captures: Capture[]): Batch[] {
       batch = { sessionId: capture.sessionId, clientGroupRef: capture.clientGroupRef, messages: [] };
       byKey.set(key, batch);
     }
-    batch.messages.push({ messageId: capture.messageId, authoredAt: capture.authoredAt, text: capture.text, mode: captureMode(capture) });
+    batch.messages.push({
+      messageId: capture.messageId,
+      authoredAt: capture.authoredAt,
+      text: capture.text,
+      mode: captureMode(capture),
+      ...(capture.attachments?.length ? { attachments: capture.attachments } : {}),
+    });
   }
   return [...byKey.values()];
 }

@@ -83,8 +83,12 @@ impl VoiceNotes for VoiceNoteService {
             mode: self.modes.current()?.voice_note_default,
             ..UserMessage::new(note.message_id, note.authored_at, text)
         };
-        let command =
-            SendMessages { session_id: None, client_group_ref: Some(group.clone()), messages: vec![message] };
+        let command = SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: Some(group.clone()),
+            messages: vec![message],
+        };
         match self.sessions.send(command).await? {
             SendOutcome::Accepted { session_id, .. } => Ok(VoiceNoteOutcome::Stored { session_id }),
             SendOutcome::UnknownSession(id) | SendOutcome::ClosedSession(id) => {
@@ -93,6 +97,9 @@ impl VoiceNotes for VoiceNoteService {
                     Some(session_id) => Ok(VoiceNoteOutcome::Stored { session_id }),
                     None => Err(StoreError(format!("session {id} minted for a voice note is not open"))),
                 }
+            }
+            SendOutcome::InvalidAttachments(_) => {
+                Err(StoreError("a voice note carries no attachments".into()))
             }
         }
     }

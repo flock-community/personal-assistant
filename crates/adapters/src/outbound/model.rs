@@ -293,7 +293,17 @@ fn conversation(context: &Context) -> Vec<ChatMessage<'_>> {
     let mut messages = vec![ChatMessage::text("system", &context.system)];
     for message in &context.messages {
         match message {
-            Message::User(m) => messages.push(ChatMessage::text("user", &m.text)),
+            Message::User(m) => {
+                let media = m
+                    .attachments
+                    .iter()
+                    .filter_map(|a| {
+                        let bytes = context.media.get(&a.id)?;
+                        wire::Part::media(a.kind, &a.media_type, bytes)
+                    })
+                    .collect();
+                messages.push(ChatMessage::with_media(&m.text, media));
+            }
             Message::Assistant(m) => messages.push(ChatMessage::text("assistant", &m.text)),
             Message::Exchange(m) => messages.extend(ChatMessage::exchange(&m.exchange)),
         }

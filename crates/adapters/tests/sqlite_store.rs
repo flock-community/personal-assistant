@@ -764,6 +764,7 @@ mod sessions {
             authored_at: instant(at),
             text: text.into(),
             mode: Mode::Sparring.id(),
+            attachments: Vec::new(),
         }
     }
 
@@ -1364,7 +1365,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 20);
+        assert_eq!(versions, 21);
     }
 
     #[test]

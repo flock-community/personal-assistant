@@ -22,6 +22,7 @@ import {
   type ModeCatalog,
   type ModelHealth,
   type ModelList,
+  type PendingAttachment,
   type ReplyStats,
   type SessionId,
   type SessionSummary,
@@ -77,6 +78,7 @@ import { modelProblem } from "./models";
 import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
 import { Meters } from "./Meters";
 import { applyReplyUpdate, onReconnect, showsDraft, type Draft } from "./streaming";
+import { localInfo } from "./attachments";
 import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
 
 // FullCalendar is most of a bundle; only the Calendar tab loads it.
@@ -225,7 +227,11 @@ export function App() {
     void bufferReady.then(async (buffer) => {
       const leftover = await buffer.pending();
       if (cancelled) return;
-      setMessages(leftover.map((capture) => toLocalMessage({ ...capture, role: "user" }, "pending")));
+      setMessages(
+        leftover.map((capture) =>
+          toLocalMessage({ ...capture, role: "user", attachments: capture.attachments?.map((a) => localInfo(a)) }, "pending"),
+        ),
+      );
       if (!(await resumeSession())) await openSession(false);
       if (cancelled) return;
       setStarted(true);
@@ -590,13 +596,13 @@ export function App() {
   }
 
   /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
-  async function onCapture(text: string, mode: Mode): Promise<boolean> {
-    const eraseRequest = eraseCommand(text);
+  async function onCapture(text: string, mode: Mode, attachments: PendingAttachment[] = []): Promise<boolean> {
+    const eraseRequest = attachments.length === 0 ? eraseCommand(text) : undefined;
     if (eraseRequest !== undefined) {
       openErase(eraseRequest);
       return true;
     }
-    const switchTo = modeCommand(text, modeCatalog);
+    const switchTo = attachments.length === 0 ? modeCommand(text, modeCatalog) : undefined;
     if (switchTo !== undefined) {
       onModeChange(switchTo);
       return true;
@@ -614,6 +620,7 @@ export function App() {
         mode,
         sessionId: sessionIdRef.current,
         clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
+        attachments,
       });
     } catch (error) {
       if (error instanceof BufferFull) setBufferFull(true);
@@ -640,7 +647,17 @@ export function App() {
     // it is never suppressed or delayed.
     setMessages((current) => [
       ...current,
-      toLocalMessage({ messageId: capture.messageId, authoredAt: capture.authoredAt, text, role: "user", mode }, "pending"),
+      toLocalMessage(
+        {
+          messageId: capture.messageId,
+          authoredAt: capture.authoredAt,
+          text,
+          role: "user",
+          mode,
+          ...(attachments.length ? { attachments: attachments.map((a) => localInfo(a)) } : {}),
+        },
+        "pending",
+      ),
     ]);
 
     void runDrain();
@@ -1666,7 +1683,7 @@ export function App() {
               </div>
               {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
               <div hidden={pageOpen}>
-                <Composer onCapture={onCapture} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} offered={offered} />
+                <Composer onCapture={onCapture} onUpload={(a) => transportRef.current.uploadAttachment(a)} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} offered={offered} />
               </div>
             </div>
             {/*

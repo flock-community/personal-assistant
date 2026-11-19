@@ -8,6 +8,7 @@ import type {ContextSettings} from './ContextSettings';
 import type {CalendarSettings} from './CalendarSettings';
 import type {MailAssistSettings} from './MailAssistSettings';
 import type {RoundSettings} from './RoundSettings';
+import type {AttachmentSettings} from './AttachmentSettings';
 import type {ConnectorSettings} from './ConnectorSettings';
 export type HarnessSettings = {
   "inference": InferenceSettings | undefined,
@@ -17,5 +18,6 @@ export type HarnessSettings = {
   "calendar": CalendarSettings | undefined,
   "mailAssist": MailAssistSettings | undefined,
   "rounds": RoundSettings | undefined,
+  "attachments": AttachmentSettings | undefined,
   "connectors": ConnectorSettings | undefined
 }

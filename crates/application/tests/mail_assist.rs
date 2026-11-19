@@ -308,7 +308,12 @@ async fn send(services: &Services, text: &str) -> pa_domain::model::SessionId {
     let message = UserMessage::new(MessageId::mint(), "2026-11-01T08:00:00Z".parse().unwrap(), text);
     let outcome = services
         .sessions
-        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .send(SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![message],
+        })
         .await
         .unwrap();
     let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };
@@ -668,8 +673,12 @@ async fn a_prefetch_limit_of_zero_from_the_configuration_takes_no_mail() {
 
 async fn say(services: &Services, session: &SessionId, text: &str) {
     let message = UserMessage::new(MessageId::mint(), "2026-11-01T09:00:00Z".parse().unwrap(), text);
-    let command =
-        SendMessages { session_id: Some(session.clone()), client_group_ref: None, messages: vec![message] };
+    let command = SendMessages {
+        session_id: Some(session.clone()),
+        client_group_ref: None,
+        messages: vec![message],
+        attached: Default::default(),
+    };
     assert!(matches!(services.sessions.send(command).await.unwrap(), SendOutcome::Accepted { .. }));
     services.replies.idle(session).await;
 }

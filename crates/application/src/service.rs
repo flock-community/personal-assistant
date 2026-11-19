@@ -1,5 +1,6 @@
 mod approvals;
 mod assistant;
+mod attachments;
 mod backfill;
 mod background;
 mod calendar;
@@ -23,6 +24,7 @@ mod voice_notes;
 
 pub use approvals::ApprovalService;
 pub use assistant::AssistantService;
+pub use attachments::{AttachmentService, MAX_STORED_TEXT};
 pub use backfill::EmbeddingBackfill;
 pub use calendar::CalendarService;
 pub use consolidation::ConsolidationService;
@@ -49,11 +51,11 @@ use pa_domain::context::TokenCounter;
 
 use crate::harness::Harness;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
-    DisclosureStore, FactStore, HarnessStore, MailAssistStore, ModeStore, ModelGateway, NotebookFolder,
-    PageSources, PersonalDataStore, RelationStore, ReplyStreams, RoundStore, SessionRepository,
-    SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder,
-    VaultSettingStore,
+    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
+    Connector, DisclosureStore, DocumentReader, FactStore, HarnessStore, MailAssistStore, ModeStore,
+    ModelGateway, NotebookFolder, PageSources, PersonalDataStore, RelationStore, ReplyStreams, RoundStore,
+    SessionRepository, SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
+    Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -81,6 +83,10 @@ pub struct Ports {
     pub pages: Arc<dyn PageSources>,
     /// Erase Everything (ADR 0041).
     pub personal_data: Arc<dyn PersonalDataStore>,
+    /// The files the user sent with their Messages (ADR 0044).
+    pub attachments: Arc<dyn AttachmentStore>,
+    /// Reads the text of a PDF or a Word document.
+    pub documents: Arc<dyn DocumentReader>,
     pub model: Arc<dyn ModelGateway>,
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
@@ -127,6 +133,7 @@ pub struct Services {
     pub rounds: Arc<RoundService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
+    pub attachments: Arc<AttachmentService>,
 }
 
 impl Services {
@@ -233,8 +240,15 @@ impl Services {
             notebook.clone(),
             assistant.clone(),
             modes.clone(),
+            settings.clone(),
         ));
         Ok(Self {
+            attachments: Arc::new(AttachmentService::new(
+                ports.attachments.clone(),
+                ports.documents.clone(),
+                ports.clock.clone(),
+                settings.clone(),
+            )),
             voice_notes: Arc::new(VoiceNoteService::new(
                 ports.transcriber.clone(),
                 sessions.clone(),

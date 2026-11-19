@@ -51,6 +51,9 @@ pub struct Spec {
 
 const MAX_TOKENS: f64 = 1_048_576.0;
 
+/// The largest upload any setting allows, in MiB; the HTTP body limit of uploads is this size (ADR 0044).
+pub const MAX_UPLOAD_MB: f64 = 512.0;
+
 const fn spec(key: &'static str, kind: Kind, min: f64, max: f64, applies: Applies) -> Spec {
     Spec { key, kind, min, max, applies }
 }
@@ -64,7 +67,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 54] = [
+pub const SPECS: [Spec; 60] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -117,6 +120,12 @@ pub const SPECS: [Spec; 54] = [
     switch("rounds.sources.note_tasks", Applies::Live),
     switch("rounds.sources.calendar", Applies::Live),
     switch("rounds.sources.mail", Applies::Live),
+    switch("attachments.vision", Applies::Live),
+    switch("attachments.video", Applies::Live),
+    spec("attachments.max_per_message", Kind::Count, 1.0, 50.0, Applies::Live),
+    spec("attachments.max_file_mb", Kind::Count, 1.0, MAX_UPLOAD_MB, Applies::Live),
+    spec("attachments.max_video_mb", Kind::Count, 1.0, MAX_UPLOAD_MB, Applies::Live),
+    tokens("attachments.document_tokens", 0.0),
     switch("connectors.gmail.enabled", Applies::AtRestart),
     switch("connectors.web_search.enabled", Applies::AtRestart),
 ];
@@ -218,6 +227,12 @@ impl Harness {
             "rounds.sources.note_tasks" => Slot::Switch(&mut s.rounds.sources.note_tasks),
             "rounds.sources.calendar" => Slot::Switch(&mut s.rounds.sources.calendar),
             "rounds.sources.mail" => Slot::Switch(&mut s.rounds.sources.mail),
+            "attachments.vision" => Slot::Switch(&mut s.attachments.vision),
+            "attachments.video" => Slot::Switch(&mut s.attachments.video),
+            "attachments.max_per_message" => Slot::Small(&mut s.attachments.max_per_message),
+            "attachments.max_file_mb" => Slot::Small(&mut s.attachments.max_file_mb),
+            "attachments.max_video_mb" => Slot::Small(&mut s.attachments.max_video_mb),
+            "attachments.document_tokens" => Slot::Size(&mut s.attachments.document_tokens),
             "connectors.gmail.enabled" => Slot::Switch(&mut self.connectors.gmail),
             "connectors.web_search.enabled" => Slot::Switch(&mut self.connectors.web_search),
             _ => return None,
@@ -293,6 +308,7 @@ impl Harness {
             ("context.calendar", b.calendar),
             ("context.vault", b.vault),
             ("context.connector_result", b.connector_result),
+            ("attachments.document_tokens", self.settings.attachments.document_tokens),
         ];
         if let Some((key, _)) = parts.iter().find(|(_, tokens)| *tokens > b.window) {
             return Err(InvalidSetting::new(key, "must not exceed context.window"));

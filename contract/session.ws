@@ -12,13 +12,36 @@ enum Role {
   ASSISTANT
 }
 
+type AttachmentId = String(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/g)
+
+/* What the assistant does with an Attachment (ADR 0044). IMAGE and VIDEO reach the model when it takes them; the text
+   of a DOCUMENT (PDF, Word, plain text, Markdown, code) reaches it between attachment markers; of a FILE the model reads
+   only its name, type and size. */
+enum AttachmentKind {
+  IMAGE,
+  VIDEO,
+  DOCUMENT,
+  FILE
+}
+
+/* A file the user sent with a Message (ADR 0044). The backend recognises the type from the bytes: mediaType and kind
+   are what it stored, not what the client declared. The bytes are at GET /attachments/{attachmentId}. */
+type Attachment {
+  attachmentId: AttachmentId,
+  name: String,
+  mediaType: String,
+  size: Integer,
+  kind: AttachmentKind
+}
+
 /* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. */
 type UserMessage {
   role: Role,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
-  mode: String?
+  mode: String?,
+  attachments: Attachment[]?
 }
 
 /* An earlier Fact that was in the model input for a reply. validFrom is when the Fact became true. */
@@ -99,10 +122,30 @@ type Problem {
   description: String?
 }
 
-/* The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011). A closed session takes no new messages: 400 with code session-closed. */
+/* The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011). A closed session takes no new messages: 400 with code session-closed. A UserMessage names its uploads in attachments; only attachmentId is read. 400 with code invalid-attachments: an upload is unknown, was sent with another message, or the message names more than attachments.maxPerMessage; nothing of the batch is stored. */
 endpoint PostMessages POST SendMessages /messages -> {
   200 -> SendMessagesReceipt
   400 -> Problem
+}
+
+/* A file the user sends with a message, uploaded before the message (ADR 0044). The client mints the id; an upload
+   sent again under the same id is stored once and answered with what was stored. Content-Type is the type the client
+   declares, Attachment-Name the file name, percent-encoded UTF-8. 400 invalid-fields: a bad id or an empty body.
+   413 attachment-too-large: over attachments.maxFileMb, or attachments.maxVideoMb for a video. 415
+   unsupported-media-type: declared an image or a video and the bytes are not one the assistant sends. An upload no
+   message names is erased after 7 days. */
+endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachment-Name`: String} -> {
+  200 -> Attachment
+  400 -> Problem
+  413 -> Problem
+  415 -> Problem
+}
+
+/* The bytes of an Attachment. An image or a video comes inline with its type; any other file as a download of type
+   application/octet-stream, so it never runs as a page of the client's origin. */
+endpoint GetAttachment GET /attachments/{id: AttachmentId} -> {
+  200 -> Bytes
+  404 -> Problem
 }
 
 /* A voice note the Android app recorded (ADR 0034). sessionId is the Session minted for its transcript; absent when nothing was said in the audio, so nothing was stored. Either way the phone deletes the voice note. */
@@ -378,6 +421,17 @@ type RoundSettings {
   sources: RoundSources?
 }
 
+/* Attachments (ADR 0044). vision and video say whether the chat model takes images and videos; the model server does
+   not tell. Sizes in MiB, at most 512. documentTokens: the most tokens of one document's text the model reads. */
+type AttachmentSettings {
+  vision: Boolean?,
+  video: Boolean?,
+  maxPerMessage: Integer?,
+  maxFileMb: Integer?,
+  maxVideoMb: Integer?,
+  documentTokens: Integer?
+}
+
 type ConnectorSwitch {
   enabled: Boolean?
 }
@@ -395,6 +449,7 @@ type HarnessSettings {
   calendar: CalendarSettings?,
   mailAssist: MailAssistSettings?,
   rounds: RoundSettings?,
+  attachments: AttachmentSettings?,
   connectors: ConnectorSettings?
 }
 

@@ -47,7 +47,12 @@ async fn a_saved_place_reaches_the_next_reply_and_only_the_difference_from_the_c
     let message = UserMessage::new(MessageId::mint(), "2026-09-24T10:00:00Z".parse().unwrap(), "hi");
     let outcome = services
         .sessions
-        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .send(SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![message],
+        })
         .await
         .unwrap();
     let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };

@@ -442,4 +442,37 @@ describe("httpTransport", () => {
     ]);
     await expect(httpTransport().renameRelation("r1", "Al")).rejects.toMatchObject({ code: "name-taken" });
   });
+
+  describe("uploadAttachment", () => {
+    const attachment = { attachmentId: "a-1", name: "Café.png", mediaType: "image/png", size: 3, blob: new Blob(["png"]) };
+
+    it("puts the file with its declared type and its name percent-encoded", async () => {
+      const fetch = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ attachmentId: "a-1", name: "Café.png", mediaType: "image/png", size: 3, kind: "IMAGE" }), {
+          status: 200,
+        }),
+      );
+      vi.stubGlobal("fetch", fetch);
+
+      const stored = await httpTransport().uploadAttachment(attachment);
+
+      expect(stored).toEqual({ attachmentId: "a-1", name: "Café.png", mediaType: "image/png", size: 3, kind: "IMAGE" });
+      const [url, init] = fetch.mock.calls[0]!;
+      expect(url).toBe("/attachments/a-1");
+      expect(init.method).toBe("PUT");
+      expect(init.headers).toEqual({ "Content-Type": "image/png", "Attachment-Name": "Caf%C3%A9.png" });
+      expect(init.body).toBe(attachment.blob);
+    });
+
+    it("rejects with the backend's code when it refuses the file, and Unreachable when it is not there", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "attachment-too-large", description: "At most 25 MiB" }), { status: 413 })),
+      );
+      await expect(httpTransport().uploadAttachment(attachment)).rejects.toMatchObject({ code: "attachment-too-large" });
+
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+      await expect(httpTransport().uploadAttachment(attachment)).rejects.toBeInstanceOf(Unreachable);
+    });
+  });
 });

@@ -4,10 +4,12 @@ import type {Wirespec} from '../Wirespec';
 import type {Role} from './Role';
 import type {MessageId} from './MessageId';
 import type {Instant} from './Instant';
+import type {Attachment} from './Attachment';
 export type UserMessage = {
   "role": Role,
   "messageId": MessageId,
   "authoredAt": Instant,
   "text": string,
-  "mode": string | undefined
+  "mode": string | undefined,
+  "attachments": Attachment[] | undefined
 }

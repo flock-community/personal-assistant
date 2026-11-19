@@ -85,6 +85,7 @@ async fn a_reply_the_model_fails_is_void_the_stream_is_told_and_nothing_is_store
 async fn a_client_group_ref_maps_to_one_session() {
     let app = App::new();
     let send = |text: &str| SendMessages {
+        attached: Default::default(),
         session_id: None,
         client_group_ref: Some(ClientGroupRef("capture-1".into())),
         messages: vec![app.message(text)],
@@ -119,6 +120,7 @@ async fn an_unknown_session_is_refused() {
     let outcome = app
         .sessions
         .send(SendMessages {
+            attached: Default::default(),
             session_id: Some(unknown.clone()),
             client_group_ref: None,
             messages: vec![app.message("hi")],
@@ -138,6 +140,7 @@ async fn a_closed_session_takes_no_new_messages() {
     let outcome = app
         .sessions
         .send(SendMessages {
+            attached: Default::default(),
             session_id: Some(id.clone()),
             client_group_ref: None,
             messages: vec![app.message("again")],
@@ -331,7 +334,12 @@ async fn two_batches_run_in_order_and_reply_2_sees_the_session_state_extraction_
     }));
     let id = app.send(None, "Find a bike under 800 euros").await;
     let (a, b) = (app.message("road or gravel?"), app.message("and colour?"));
-    let send = |m| SendMessages { session_id: Some(id.clone()), client_group_ref: None, messages: vec![m] };
+    let send = |m| SendMessages {
+        attached: Default::default(),
+        session_id: Some(id.clone()),
+        client_group_ref: None,
+        messages: vec![m],
+    };
     app.sessions.send(send(a)).await.unwrap();
     app.sessions.send(send(b)).await.unwrap();
     app.replies.idle(&id).await;
@@ -691,7 +699,12 @@ async fn the_turn_counter_is_one_while_a_reply_runs_and_zero_after_it() {
     let message = app.message("hi");
     let outcome = app
         .sessions
-        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .send(SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![message],
+        })
         .await
         .unwrap();
     let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };
@@ -713,7 +726,12 @@ async fn a_failed_turn_counts_while_it_runs_and_ends_at_zero() {
     let message = app.message("hi");
     let outcome = app
         .sessions
-        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .send(SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![message],
+        })
         .await
         .unwrap();
     let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };

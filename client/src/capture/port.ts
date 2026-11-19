@@ -47,6 +47,35 @@ export interface ModeCatalog {
   voiceNoteDefault: Mode;
 }
 
+/** What the assistant does with an Attachment (ADR 0044). */
+export type AttachmentKind = "IMAGE" | "VIDEO" | "DOCUMENT" | "FILE";
+
+/** A file the backend stored. `mediaType` and `kind` are what it recognised from the bytes. */
+export interface AttachmentInfo {
+  attachmentId: string;
+  name: string;
+  mediaType: string;
+  size: number;
+  kind: AttachmentKind;
+  /** A blob: URL of the bytes on this device, while the file is not stored yet. */
+  localUrl?: string;
+}
+
+/** A file the user attached, with its bytes, until the Message it goes with is acknowledged. */
+export interface PendingAttachment {
+  attachmentId: string;
+  name: string;
+  /** The type the browser declared; the backend decides from the bytes. */
+  mediaType: string;
+  size: number;
+  blob: Blob;
+}
+
+/** Where the client reads an Attachment's bytes. */
+export function attachmentUrl(attachmentId: string): string {
+  return `/attachments/${encodeURIComponent(attachmentId)}`;
+}
+
 /** An utterance the backend has not yet acknowledged. */
 export interface Capture {
   messageId: MessageId;
@@ -62,12 +91,14 @@ export interface Capture {
   braindump?: boolean;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
+  /** The files sent with it (ADR 0044), uploaded before the Message. */
+  attachments?: PendingAttachment[];
 }
 
 export interface Batch {
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
-  messages: { messageId: MessageId; authoredAt: string; text: string; mode?: Mode }[];
+  messages: { messageId: MessageId; authoredAt: string; text: string; mode?: Mode; attachments?: PendingAttachment[] }[];
 }
 
 export interface Receipt {
@@ -82,6 +113,8 @@ export interface Message {
   role: "user" | "assistant";
   /** On a user message: the Mode it was sent in. */
   mode?: Mode;
+  /** On a user message: the files sent with it. */
+  attachments?: AttachmentInfo[];
   /** Present on an assistant message: the user messages it answers. */
   answers?: MessageId[];
   /** Present on an assistant message: the earlier Facts the reply was given. */
@@ -476,6 +509,11 @@ export class BackendRejected extends Error {
 
 export interface Transport {
   postMessages(batch: Batch): Promise<Receipt>;
+  /**
+   * Uploads a file before the Message that names it (ADR 0044). Sending it again is harmless. Rejects with
+   * BackendRejected "attachment-too-large" or "unsupported-media-type".
+   */
+  uploadAttachment(attachment: PendingAttachment): Promise<AttachmentInfo>;
   /** The user opens a Session (ADR 0011). An Onboarding Session starts with the assistant's opening Message. */
   openSession(onboarding: boolean): Promise<SessionView>;
   /** Every Session the user said something in, open and closed, newest first. */

@@ -1,5 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import type { Mode, ModeCatalog } from "../capture/port";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { BackendRejected, type AttachmentInfo, type Mode, type ModeCatalog, type PendingAttachment } from "../capture/port";
+import { MAX_ATTACHMENTS, filesOf, localInfo, pendingAttachment, readableSize, refusalText } from "./attachments";
 import { useAssistantName } from "./assistantName";
 import { menuModes, modeInfo } from "./modes";
 import { ariaKeys, isMac, keysLabel } from "./shortcuts";
@@ -7,8 +8,17 @@ import { ariaKeys, isMac, keysLabel } from "./shortcuts";
 /** Mod+. opens the Mode menu from the field. */
 const MODE_KEY = ".";
 
+/** A file in the composer. A "local" one sends fine: the drain uploads it again before the Message. */
+interface Attached {
+  pending: PendingAttachment;
+  info: AttachmentInfo;
+  state: "uploading" | "stored" | "local" | "refused";
+  refusal?: string;
+}
+
 export function Composer({
   onCapture,
+  onUpload,
   mode,
   catalog,
   onModeChange,
@@ -16,8 +26,10 @@ export function Composer({
   onHasTextChange,
   offered,
 }: {
-  /** Resolves true once the text is captured, or a command in it ran; the field clears only then. */
-  onCapture: (text: string, mode: Mode) => Promise<boolean>;
+  /** Resolves true once the text and files are captured, or a command in it ran; the field clears only then. */
+  onCapture: (text: string, mode: Mode, attachments: PendingAttachment[]) => Promise<boolean>;
+  /** Uploads a file as soon as it is added, so a refusal shows before Send (ADR 0044). */
+  onUpload?: (attachment: PendingAttachment) => Promise<AttachmentInfo>;
   /** The Mode the next Message is sent in (ADR 0042). */
   mode: Mode;
   /** The Modes the user set up (ADR 0043). */
@@ -36,7 +48,11 @@ export function Composer({
   const name = useAssistantName();
   const [text, setText] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [attached, setAttached] = useState<Attached[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [notice, setNotice] = useState<string>();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
@@ -63,7 +79,41 @@ export function Composer({
 
   function setTextAndReportEmptiness(value: string) {
     setText(value);
-    onHasTextChange(value.length > 0);
+    onHasTextChange(value.length > 0 || attached.length > 0);
+  }
+
+  function settle(id: string, change: (a: Attached) => Attached) {
+    setAttached((current) => current.map((a) => (a.pending.attachmentId === id ? change(a) : a)));
+  }
+
+  function addFiles(files: File[]) {
+    if (files.length === 0) return;
+    const room = MAX_ATTACHMENTS - attached.length;
+    setNotice(files.length > room ? `At most ${MAX_ATTACHMENTS} files per message` : undefined);
+    const added = files.slice(0, Math.max(room, 0)).map((file) => {
+      const pending = pendingAttachment(file);
+      return { pending, info: localInfo(pending), state: onUpload ? "uploading" : "local" } satisfies Attached;
+    });
+    setAttached((current) => [...current, ...added]);
+    onHasTextChange(true);
+    for (const { pending } of added) {
+      if (!onUpload) continue;
+      onUpload(pending).then(
+        (stored) => settle(pending.attachmentId, (a) => ({ ...a, state: "stored", info: { ...stored, localUrl: a.info.localUrl } })),
+        (error: unknown) =>
+          settle(pending.attachmentId, (a) =>
+            error instanceof BackendRejected
+              ? { ...a, state: "refused", refusal: refusalText(error.code, error.message) }
+              : { ...a, state: "local" },
+          ),
+      );
+    }
+  }
+
+  function remove(id: string) {
+    const next = attached.filter((a) => a.pending.attachmentId !== id);
+    setAttached(next);
+    onHasTextChange(text.length > 0 || next.length > 0);
   }
 
   const offeredKey = useRef<number | undefined>(undefined);
@@ -78,11 +128,34 @@ export function Composer({
 
   async function capture() {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed && attached.length === 0) return;
+    const blocked = sendBlocked(attached.map((a) => a.state));
+    if (blocked) {
+      setNotice(blocked);
+      return;
+    }
+    const sending = attached;
     // The utterance is on screen before the capture resolves, so the user may already be typing the next one: clear
     // the field only while it still holds what was sent.
-    if ((await onCapture(trimmed, mode)) && fieldRef.current?.value.trim() === trimmed) setTextAndReportEmptiness("");
+    if (await onCapture(trimmed, mode, sending.map((a) => a.pending))) {
+      if (fieldRef.current?.value.trim() === trimmed) setTextAndReportEmptiness("");
+      setAttached((current) => current.filter((a) => !sending.includes(a)));
+      setNotice(undefined);
+    }
     fieldRef.current?.focus();
+  }
+
+  function onDragOver(event: DragEvent) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    setDragging(true);
+  }
+
+  function onDrop(event: DragEvent) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    setDragging(false);
+    addFiles(filesOf(event.dataTransfer));
   }
 
   function onSubmit(event: FormEvent) {
@@ -126,7 +199,15 @@ export function Composer({
   // follows), and is never suppressed. Send is never dimmed for an empty
   // field; capture() itself is the no-op guard.
   return (
-    <form aria-label="Composer" onSubmit={onSubmit} className="composer relative z-20 flex-none px-4 pt-2">
+    <form
+      aria-label="Composer"
+      onSubmit={onSubmit}
+      onDragOver={onDragOver}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+      data-dragging={dragging || undefined}
+      className="composer relative z-20 flex-none px-4 pt-2"
+    >
       {/* The menu sits outside the command bar: the bar's cut corners clip whatever overflows it. */}
       <div
         className="relative mx-auto max-w-[76ch]"
@@ -168,6 +249,44 @@ export function Composer({
             ))}
           </div>
         )}
+        {(attached.length > 0 || notice) && (
+          <div className="composer-attachments mb-2 flex flex-col gap-1">
+            {attached.length > 0 && (
+              <ul aria-label="Files to send" className="m-0 flex list-none flex-wrap gap-2 p-0">
+                {attached.map(({ pending, info, state, refusal }) => (
+                  <li key={pending.attachmentId} className="attachment-chip hud-chip" data-state={state} data-kind={info.kind}>
+                    {info.kind === "IMAGE" && info.localUrl ? (
+                      <img src={info.localUrl} alt="" className="attachment-thumb" />
+                    ) : (
+                      <span aria-hidden="true" className="attachment-thumb attachment-thumb-icon">
+                        {info.kind === "VIDEO" ? "▶" : info.kind === "DOCUMENT" ? "▤" : "▢"}
+                      </span>
+                    )}
+                    <span className="attachment-chip-text">
+                      <span className="attachment-chip-name">{pending.name}</span>
+                      <span className="attachment-chip-meta">
+                        {state === "refused" ? refusal : state === "uploading" ? "Uploading…" : readableSize(pending.size)}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="attachment-remove"
+                      aria-label={`Remove ${pending.name}`}
+                      onClick={() => remove(pending.attachmentId)}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {notice && (
+              <p role="status" className="m-0 text-sm text-muted">
+                {notice}
+              </p>
+            )}
+          </div>
+        )}
         <div className="command-bar hud-frame flex items-end gap-2 py-1.5 pr-1.5 pl-1.5" data-mode={mode}>
           <button
             ref={switchRef}
@@ -185,6 +304,29 @@ export function Composer({
               {current.symbol}
             </span>
           </button>
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            hidden
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(event) => {
+              addFiles(Array.from(event.target.files ?? []));
+              event.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            aria-label="Attach files"
+            title="Attach images, videos or files (or drop or paste them)"
+            onClick={() => fileRef.current?.click()}
+            className="attach-button flex-none self-stretch"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2" />
+            </svg>
+          </button>
           <div className="min-w-0 flex-1">
             <textarea
               ref={fieldRef}
@@ -195,6 +337,12 @@ export function Composer({
               autoFocus={autoFocus}
               value={text}
               onChange={(event) => setTextAndReportEmptiness(event.target.value)}
+              onPaste={(event) => {
+                const files = filesOf(event.clipboardData);
+                if (files.length === 0) return;
+                event.preventDefault();
+                addFiles(files);
+              }}
               onKeyDown={(event) => {
                 if (isModeKey(event)) {
                   event.preventDefault();
@@ -214,7 +362,7 @@ export function Composer({
           aria-hidden="true"
           className="composer-hint hidden justify-between gap-4 pt-1 font-mono text-[0.625rem] tracking-[0.14em] text-muted uppercase md:flex"
         >
-          <span>⏎ send · ⇧⏎ newline · /erase what to forget</span>
+          <span>⏎ send · ⇧⏎ newline · drop or paste files · /erase what to forget</span>
           <span className="whitespace-nowrap">
             {keysLabel(MODE_KEY)} Mode: <span className="mode-hint-name">{current.name}</span>
           </span>
@@ -227,4 +375,14 @@ export function Composer({
 /** The field's text with [offered] in it: on a line of its own after what the user already typed. */
 export function takeOffered(typed: string, offered: string): string {
   return typed.trim().length === 0 ? offered : `${typed.replace(/\s+$/, "")}\n${offered}`;
+}
+
+/**
+ * Why Send waits, if it does. A file still uploading may yet be refused, and a refused one would hold its Message in
+ * the buffer for good; one that could not reach the backend ("local") goes up with the drain.
+ */
+export function sendBlocked(states: Attached["state"][]): string | undefined {
+  if (states.includes("refused")) return "Remove the files that were refused before sending";
+  if (states.includes("uploading")) return "Wait for the files to finish uploading";
+  return undefined;
 }

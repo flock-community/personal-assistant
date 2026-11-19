@@ -38,6 +38,7 @@ fn reads_part_2_from_the_system_text_and_part_4_from_the_first_current_message()
             DateTime::UNIX_EPOCH,
             "It is Monday.\n\nFacts the user stated earlier, one per line (date · provenance · statement):\n2026-01-01 · asserted · Mila plays piano · with Marloes.\n\nWhat was her name?",
         ))],
+        media: Default::default(),
     };
     let (shown, recalled) = shown_and_recalled(&context);
     assert_eq!(shown, keys(&["I live in Utrecht.", "I have a dog."]));
@@ -46,7 +47,7 @@ fn reads_part_2_from_the_system_text_and_part_4_from_the_first_current_message()
 
 #[test]
 fn a_context_without_either_part_has_empty_lists() {
-    let context = Context { system: "framing".into(), messages: Vec::new() };
+    let context = Context { system: "framing".into(), messages: Vec::new(), media: Default::default() };
     assert_eq!(shown_and_recalled(&context), (Vec::new(), Vec::new()));
 }
 

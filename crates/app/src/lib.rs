@@ -10,6 +10,7 @@ use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
 use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector, WebSearchConnector};
+use pa_adapters::outbound::documents::DocumentText;
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
 use pa_adapters::outbound::notebook::NotebookDirectory;
 #[cfg(target_os = "macos")]
@@ -99,6 +100,8 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         harness: Arc::new(store.clone()),
         pages: Arc::new(store.clone()),
         personal_data: Arc::new(store.clone()),
+        attachments: Arc::new(store.clone()),
+        documents: Arc::new(DocumentText),
         model: model.clone(),
         streams: streams.clone(),
         clock: Arc::new(SystemClock),

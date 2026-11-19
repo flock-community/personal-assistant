@@ -63,6 +63,7 @@ fn records() -> Records {
         authored_at: at(16, 0),
         text: "we move in march".into(),
         mode: Mode::Sparring.id(),
+        attachments: Vec::new(),
     };
     let march_fact = fact(
         "The move is planned for March.",
@@ -84,6 +85,7 @@ fn records() -> Records {
         authored_at: at(23, 0),
         text: "it's april now, and I dread it".into(),
         mode: Mode::Sparring.id(),
+        attachments: Vec::new(),
     };
     let april_fact = fact(
         "The move is planned for April.",
@@ -574,6 +576,7 @@ fn check_in(id: &str, opened_at: DateTime<Utc>, answer: Option<(&str, &str)>) ->
             authored_at: opened_at + chrono::Duration::minutes(1),
             text: text.into(),
             mode: Mode::Sparring.id(),
+            attachments: Vec::new(),
         }));
     }
     Session { messages, ..Session::new(SessionId(uuid(id).to_string()), opened_at, None) }
