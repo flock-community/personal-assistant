@@ -811,6 +811,129 @@ mod tasks {
         let (status, reopened) = api.call("PUT", &path, Some(json!({ "done": false }))).await;
         assert_eq!((status, &reopened["done"]), (200, &json!(false)));
     }
+
+    async fn subtask(api: &Api, task: &str, title: &str) -> String {
+        post(
+            api,
+            &format!("/tasks/{task}/subtasks"),
+            json!({ "title": title, "description": "" }),
+            "subtaskId",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn the_user_adds_edits_completes_moves_and_deletes_subtasks_of_a_task_and_they_are_not_tasks() {
+        let api = api();
+        let work = project(&api, "Work").await;
+        let rent = task(&api, "Rent", Some(&work)).await;
+        let gas = task(&api, "Gas", None).await;
+        let call = subtask(&api, &rent, "Call").await;
+        let pay = subtask(&api, &rent, "Pay").await;
+        let other = subtask(&api, &gas, "Meter").await;
+        let (_, ranked) = api.call("GET", "/tasks", None).await;
+
+        let (status, created) = api
+            .call(
+                "POST",
+                &format!("/tasks/{rent}/subtasks"),
+                Some(json!({ "title": " Sign ", "description": "lease", "due": "2026-11-20" })),
+            )
+            .await;
+        assert_eq!(
+            (status, &created["taskId"], &created["title"], &created["due"], &created["done"]),
+            (200, &json!(rent), &json!("Sign"), &json!("2026-11-20"), &json!(false))
+        );
+        let (status, edited) = api
+            .call(
+                "PUT",
+                &format!("/subtasks/{call}"),
+                Some(json!({ "title": "Phone", "description": "now", "due": "2026-12-01" })),
+            )
+            .await;
+        assert_eq!(
+            edited,
+            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01" })
+        );
+        assert_eq!(status, 200);
+        let (status, done) =
+            api.call("PUT", &format!("/subtasks/{pay}/done"), Some(json!({ "done": true }))).await;
+        assert_eq!((status, &done["done"]), (200, &json!(true)));
+        let (_, undone) =
+            api.call("PUT", &format!("/subtasks/{pay}/done"), Some(json!({ "done": false }))).await;
+        assert_eq!(undone["done"], json!(false));
+        let (status, moved) =
+            api.call("PUT", &format!("/subtasks/{pay}/position"), Some(json!({ "position": 0 }))).await;
+        assert_eq!((status, titles(&moved)), (200, vec!["Pay", "Phone", "Sign"]));
+        let (status, deleted) = api.call("DELETE", &format!("/subtasks/{other}"), None).await;
+        assert_eq!((status, &deleted["title"]), (200, &json!("Meter")));
+
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+        assert_eq!(titles(&subtasks), ["Pay", "Phone", "Sign"]);
+        let (_, after) = api.call("GET", "/tasks", None).await;
+        assert_eq!(after, ranked);
+        assert_eq!(titles(&after), ["Rent", "Gas"]);
+    }
+
+    #[tokio::test]
+    async fn completing_a_task_completes_its_open_subtasks_and_deleting_it_deletes_them() {
+        let api = api();
+        let rent = task(&api, "Rent", None).await;
+        let gas = task(&api, "Gas", None).await;
+        subtask(&api, &rent, "Call").await;
+        subtask(&api, &gas, "Meter").await;
+
+        api.call("PUT", &format!("/tasks/{rent}/done"), Some(json!({ "done": true }))).await;
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+        let mut done: Vec<(&str, bool)> = subtasks
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (s["title"].as_str().unwrap(), s["done"].as_bool().unwrap()))
+            .collect();
+        done.sort();
+        assert_eq!(done, [("Call", true), ("Meter", false)]);
+
+        api.call("DELETE", &format!("/tasks/{rent}"), None).await;
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+        assert_eq!(titles(&subtasks), ["Meter"]);
+    }
+
+    #[tokio::test]
+    async fn a_subtask_needs_a_title_and_a_well_formed_due_day_and_an_unknown_task_or_subtask_is_not_found() {
+        let api = api();
+        let rent = task(&api, "Rent", None).await;
+        let unknown = "00000000-0000-4000-8000-000000000009";
+        let known = subtask(&api, &rent, "Call").await;
+
+        for (method, path, body, status, code) in [
+            ("POST", format!("/tasks/{rent}/subtasks"), json!({ "title": " " }), 400, "invalid-fields"),
+            (
+                "POST",
+                format!("/tasks/{rent}/subtasks"),
+                json!({ "title": "x", "due": "tomorrow" }),
+                400,
+                "invalid-fields",
+            ),
+            ("POST", format!("/tasks/{unknown}/subtasks"), json!({ "title": "x" }), 404, "task-not-found"),
+            ("PUT", format!("/subtasks/{known}"), json!({ "title": " " }), 400, "invalid-fields"),
+            ("PUT", format!("/subtasks/{unknown}"), json!({ "title": "x" }), 404, "subtask-not-found"),
+            ("PUT", format!("/subtasks/{unknown}/done"), json!({ "done": true }), 404, "subtask-not-found"),
+            (
+                "PUT",
+                format!("/subtasks/{unknown}/position"),
+                json!({ "position": 0 }),
+                404,
+                "subtask-not-found",
+            ),
+            ("DELETE", format!("/subtasks/{unknown}"), Value::Null, 404, "subtask-not-found"),
+        ] {
+            let (got, problem) = api.call(method, &path, Some(body).filter(|b| !b.is_null())).await;
+            assert_eq!((got, problem["code"].as_str()), (status, Some(code)), "{method} {path}");
+        }
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+        assert_eq!(titles(&subtasks), ["Call"]);
+    }
 }
 
 #[tokio::test]

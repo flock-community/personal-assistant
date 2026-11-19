@@ -96,6 +96,7 @@ export type {RelationName} from './RelationName';
 export type {RenamedRelation} from './RenamedRelation';
 export type {Project} from './Project';
 export type {Task} from './Task';
+export type {Subtask} from './Subtask';
 export type {ProjectDraft} from './ProjectDraft';
 export type {TaskDraft} from './TaskDraft';
 export type {TaskChange} from './TaskChange';

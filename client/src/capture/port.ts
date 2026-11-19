@@ -298,6 +298,18 @@ export interface Task {
   due?: string | null;
 }
 
+/** One piece of a Task: the fields of a Task but no Project and no place in the global rank. Ordered among the Subtasks
+ * of its Task. */
+export interface Subtask {
+  subtaskId: string;
+  taskId: string;
+  title: string;
+  description: string;
+  done: boolean;
+  /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
+  due?: string | null;
+}
+
 /** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
  * is exclusive. */
 export interface CalendarEvent {
@@ -539,6 +551,15 @@ export interface Transport {
   deleteTask(taskId: string): Promise<void>;
   /** Marks the Task done or not done, keeping its place in the global rank. Resolves to the Task. */
   setTaskDone(taskId: string, done: boolean): Promise<Task>;
+  /** Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks. */
+  listSubtasks(): Promise<Subtask[]>;
+  /** A new Subtask, last among the Subtasks of the Task. Rejects with invalid-fields for a blank title. */
+  createSubtask(taskId: string, title: string, description: string, due?: string): Promise<Subtask>;
+  editSubtask(subtaskId: string, title: string, description: string, due?: string): Promise<Subtask>;
+  setSubtaskDone(subtaskId: string, done: boolean): Promise<Subtask>;
+  /** Moves the Subtask to `position` among the Subtasks of its Task. Resolves to those Subtasks in the new order. */
+  moveSubtask(subtaskId: string, position: number): Promise<Subtask[]>;
+  deleteSubtask(subtaskId: string): Promise<void>;
   /** The assistant's name (ADR 0035). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */

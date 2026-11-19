@@ -64,6 +64,12 @@ import {DeleteTask} from "./endpoint/DeleteTask"
 import {SetTaskDone} from "./endpoint/SetTaskDone"
 import {MoveTask} from "./endpoint/MoveTask"
 import {AssignTask} from "./endpoint/AssignTask"
+import {ListSubtasks} from "./endpoint/ListSubtasks"
+import {CreateSubtask} from "./endpoint/CreateSubtask"
+import {EditSubtask} from "./endpoint/EditSubtask"
+import {DeleteSubtask} from "./endpoint/DeleteSubtask"
+import {SetSubtaskDone} from "./endpoint/SetSubtaskDone"
+import {MoveSubtask} from "./endpoint/MoveSubtask"
 
 import {type Role} from "./model/Role"
 import {type MessageId} from "./model/MessageId"
@@ -168,6 +174,7 @@ import {type TaskDraft} from "./model/TaskDraft"
 import {type TaskChange} from "./model/TaskChange"
 import {type TaskDone} from "./model/TaskDone"
 import {type TaskProject} from "./model/TaskProject"
+import {type Subtask} from "./model/Subtask"
 
 type RawHandler = (req: Wirespec.RawRequest) => Promise<Wirespec.RawResponse>
 
@@ -549,5 +556,41 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = AssignTask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return AssignTask.client(serialization).from(rawResponse)
+  },
+  ListSubtasks: async () => {
+    const req = ListSubtasks.request()
+    const rawRequest = ListSubtasks.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListSubtasks.client(serialization).from(rawResponse)
+  },
+  CreateSubtask: async (params: {"id": string, "body": TaskChange}) => {
+    const req = CreateSubtask.request(params)
+    const rawRequest = CreateSubtask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return CreateSubtask.client(serialization).from(rawResponse)
+  },
+  EditSubtask: async (params: {"id": string, "body": TaskChange}) => {
+    const req = EditSubtask.request(params)
+    const rawRequest = EditSubtask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return EditSubtask.client(serialization).from(rawResponse)
+  },
+  DeleteSubtask: async (params: {"id": string}) => {
+    const req = DeleteSubtask.request(params)
+    const rawRequest = DeleteSubtask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DeleteSubtask.client(serialization).from(rawResponse)
+  },
+  SetSubtaskDone: async (params: {"id": string, "body": TaskDone}) => {
+    const req = SetSubtaskDone.request(params)
+    const rawRequest = SetSubtaskDone.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SetSubtaskDone.client(serialization).from(rawResponse)
+  },
+  MoveSubtask: async (params: {"id": string, "body": Position}) => {
+    const req = MoveSubtask.request(params)
+    const rawRequest = MoveSubtask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return MoveSubtask.client(serialization).from(rawResponse)
   },
 })

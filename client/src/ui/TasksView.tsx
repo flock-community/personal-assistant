@@ -14,10 +14,10 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { Project, Task } from "../capture/port";
+import type { Project, Subtask, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { close, failed, globalMove, initialTasksState, replaced, unassigned, listedProjects, listedTasks, moveTo, open, showTab, overdue, tasksOf, today, visible, type TasksState, type TasksTab } from "./tasks";
+import { close, completedNotice, completedWith, deleteTaskQuestion, failed, globalMove, initialTasksState, replaced, replacedSubtask, unassigned, listedProjects, listedSubtasks, listedTasks, moveTo, open, showTab, overdue, subtasksOf, tasksOf, today, visible, withSubtasksOf, type TasksState, type TasksTab } from "./tasks";
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
@@ -32,17 +32,32 @@ export interface TasksActions {
   onEditTask: (taskId: string, title: string, description: string, due?: string) => Promise<Outcome<Task>>;
   onDeleteTask: (taskId: string) => Promise<Outcome<void>>;
   onSetTaskDone: (taskId: string, done: boolean) => Promise<Outcome<Task>>;
+  onListSubtasks: () => Promise<Outcome<Subtask[]>>;
+  onCreateSubtask: (taskId: string, title: string, description: string, due?: string) => Promise<Outcome<Subtask>>;
+  onEditSubtask: (subtaskId: string, title: string, description: string, due?: string) => Promise<Outcome<Subtask>>;
+  onSetSubtaskDone: (subtaskId: string, done: boolean) => Promise<Outcome<Subtask>>;
+  onMoveSubtask: (subtaskId: string, position: number) => Promise<Outcome<Subtask[]>>;
+  onDeleteSubtask: (subtaskId: string) => Promise<Outcome<void>>;
 }
 
-/** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. */
-export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone }: TasksActions) {
+/** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. A
+ * Task shows its Subtasks under it. */
+export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone, onListSubtasks, onCreateSubtask, onEditSubtask, onSetSubtaskDone, onMoveSubtask, onDeleteSubtask }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [editing, setEditing] = useState<string | undefined>(undefined);
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [showDone, setShowDone] = useState(false);
+  const [addingSubtaskTo, setAddingSubtaskTo] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState("");
   const returnTo = useRef<string | undefined>(undefined);
+
+  /** Every action but reading starts here: the notice of the last one is gone, as `problem` is. */
+  function begin() {
+    setBusy(true);
+    setNotice("");
+  }
 
   async function readProjects() {
     const outcome = await onListProjects();
@@ -54,9 +69,15 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setState((current) => (outcome.ok ? listedTasks(current, outcome.value) : failed(current, outcome.problem)));
   }
 
+  async function readSubtasks() {
+    const outcome = await onListSubtasks();
+    setState((current) => (outcome.ok ? listedSubtasks(current, outcome.value) : failed(current, outcome.problem)));
+  }
+
   useEffect(() => {
     void readProjects();
     void readTasks();
+    void readSubtasks();
   }, []);
 
   useEffect(() => {
@@ -82,7 +103,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   async function addProject({ title, description }: Draft) {
-    setBusy(true);
+    begin();
     const outcome = await onCreateProject(title, description);
     setBusy(false);
     if (!outcome.ok) {
@@ -94,7 +115,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   async function addTask({ title, description, projectId, due }: Draft) {
-    setBusy(true);
+    begin();
     const outcome = await onCreateTask(projectId, title, description, due);
     setBusy(false);
     setState((current) => (outcome.ok ? listedTasks(current, [...(current.tasks ?? []), outcome.value]) : failed(current, outcome.problem)));
@@ -102,14 +123,14 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   async function assignTask(taskId: string, projectId: string | undefined) {
-    setBusy(true);
+    begin();
     const outcome = await onAssignTask(taskId, projectId);
     setBusy(false);
     setState((current) => (outcome.ok ? listedTasks(current, replaced(current.tasks ?? [], outcome.value)) : failed(current, outcome.problem)));
   }
 
   async function editProject(projectId: string, { title, description }: Draft) {
-    setBusy(true);
+    begin();
     const outcome = await onEditProject(projectId, title, description);
     setBusy(false);
     if (!outcome.ok) {
@@ -123,7 +144,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
 
   async function deleteProject(projectId: string) {
     setConfirming(undefined);
-    setBusy(true);
+    begin();
     const outcome = await onDeleteProject(projectId);
     setBusy(false);
     if (!outcome.ok) {
@@ -134,7 +155,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   async function editTask(taskId: string, { title, description, due }: Draft) {
-    setBusy(true);
+    begin();
     const outcome = await onEditTask(taskId, title, description, due);
     setBusy(false);
     if (!outcome.ok) {
@@ -148,17 +169,123 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
 
   async function deleteTask(taskId: string) {
     setConfirming(undefined);
-    setBusy(true);
+    begin();
     const outcome = await onDeleteTask(taskId);
     setBusy(false);
-    setState((current) => (outcome.ok ? listedTasks(current, (current.tasks ?? []).filter((each) => each.taskId !== taskId)) : failed(current, outcome.problem)));
+    setState((current) => {
+      if (!outcome.ok) return failed(current, outcome.problem);
+      const left = listedSubtasks(current, (current.subtasks ?? []).filter((each) => each.taskId !== taskId));
+      return listedTasks(left, (current.tasks ?? []).filter((each) => each.taskId !== taskId));
+    });
   }
 
-  async function setDone(taskId: string, done: boolean) {
-    setBusy(true);
-    const outcome = await onSetTaskDone(taskId, done);
+  async function setDone(task: Task, done: boolean) {
+    const open = done ? subtasksOf(state.subtasks ?? [], task.taskId).filter((each) => !each.done).length : 0;
+    begin();
+    const outcome = await onSetTaskDone(task.taskId, done);
     setBusy(false);
-    setState((current) => (outcome.ok ? listedTasks(current, replaced(current.tasks ?? [], outcome.value)) : failed(current, outcome.problem)));
+    setNotice(outcome.ok ? completedNotice(task, open) : "");
+    setState((current) => {
+      if (!outcome.ok) return failed(current, outcome.problem);
+      const completed = done && current.subtasks ? listedSubtasks(current, completedWith(current.subtasks, task.taskId)) : current;
+      return listedTasks(completed, replaced(current.tasks ?? [], outcome.value));
+    });
+  }
+
+  async function addSubtask(taskId: string, { title, description, due }: Draft) {
+    begin();
+    const outcome = await onCreateSubtask(taskId, title, description, due);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedSubtasks(current, [...(current.subtasks ?? []), outcome.value]) : failed(current, outcome.problem)));
+    return outcome.ok;
+  }
+
+  async function editSubtask(subtaskId: string, { title, description, due }: Draft) {
+    begin();
+    const outcome = await onEditSubtask(subtaskId, title, description, due);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return false;
+    }
+    setEditing(undefined);
+    setState((current) => listedSubtasks(current, replacedSubtask(current.subtasks ?? [], outcome.value)));
+    return true;
+  }
+
+  async function setSubtaskDone(subtaskId: string, done: boolean) {
+    begin();
+    const outcome = await onSetSubtaskDone(subtaskId, done);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedSubtasks(current, replacedSubtask(current.subtasks ?? [], outcome.value)) : failed(current, outcome.problem)));
+  }
+
+  async function moveSubtask(taskId: string, subtaskId: string, to: number) {
+    begin();
+    const outcome = await onMoveSubtask(subtaskId, to);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedSubtasks(current, withSubtasksOf(current.subtasks ?? [], taskId, outcome.value)) : failed(current, outcome.problem)));
+  }
+
+  async function deleteSubtask(subtaskId: string) {
+    setConfirming(undefined);
+    begin();
+    const outcome = await onDeleteSubtask(subtaskId);
+    setBusy(false);
+    setState((current) => (outcome.ok ? listedSubtasks(current, (current.subtasks ?? []).filter((each) => each.subtaskId !== subtaskId)) : failed(current, outcome.problem)));
+  }
+
+  function subtaskBlock(task: Task) {
+    const own = subtasksOf(state.subtasks ?? [], task.taskId);
+    return (
+      <div className="mt-2" onPointerDown={keepFromRow} onKeyDown={(event) => event.stopPropagation()}>
+        {own.length > 0 && (
+          <ul aria-label={`Subtasks of ${task.title}`} className="m-0 list-none space-y-1 p-0">
+            {own.map((subtask, index) => (
+              <li key={subtask.subtaskId} className="flex items-start gap-2">
+                {editing === subtask.subtaskId ? (
+                  <DraftForm label={`Edit ${subtask.title}`} busy={busy} initial={subtask} dated onSubmit={(draft) => editSubtask(subtask.subtaskId, draft)} onClose={() => setEditing(undefined)} />
+                ) : (
+                  <>
+                    <input
+                      type="checkbox"
+                      aria-label={`Mark ${subtask.title} done`}
+                      checked={subtask.done}
+                      disabled={busy}
+                      onChange={(event) => void setSubtaskDone(subtask.subtaskId, event.target.checked)}
+                      className="task-done"
+                    />
+                    <Entry title={subtask.done ? <s className="text-muted">{subtask.title}</s> : subtask.title} description={subtask.description}>
+                      {subtask.due && <DueDay task={subtask} />}
+                      {confirming === subtask.subtaskId && (
+                        <ConfirmDelete question={`Delete ${subtask.title}?`} onDelete={() => void deleteSubtask(subtask.subtaskId)} onCancel={() => setConfirming(undefined)} />
+                      )}
+                    </Entry>
+                    <div className="flex flex-none gap-1">
+                      <button type="button" aria-label={`Move ${subtask.title} up`} title="Move up" disabled={busy || index === 0} onClick={() => void moveSubtask(task.taskId, subtask.subtaskId, index - 1)} className="task-action">
+                        <Icon name="chevron" className="h-4 w-4 rotate-180" />
+                      </button>
+                      <button type="button" aria-label={`Move ${subtask.title} down`} title="Move down" disabled={busy || index === own.length - 1} onClick={() => void moveSubtask(task.taskId, subtask.subtaskId, index + 1)} className="task-action">
+                        <Icon name="chevron" />
+                      </button>
+                    </div>
+                    <RowActions title={subtask.title} disabled={busy} onEdit={() => startEditing(subtask.subtaskId)} onDelete={() => setConfirming(subtask.subtaskId)} />
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {addingSubtaskTo === task.taskId ? (
+          <DraftForm label={`New subtask of ${task.title}`} busy={busy} dated onSubmit={(draft) => addSubtask(task.taskId, draft)} onClose={() => setAddingSubtaskTo(undefined)} />
+        ) : (
+          <button type="button" aria-label={`Add subtask to ${task.title}`} disabled={busy} onClick={() => setAddingSubtaskTo(task.taskId)} className="hud-button mt-2">
+            <Icon name="plus" />
+            Subtask
+          </button>
+        )}
+      </div>
+    );
   }
 
   function taskRow(task: Task) {
@@ -172,7 +299,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           aria-label={`Mark ${task.title} done`}
           checked={task.done}
           disabled={busy}
-          onChange={(event) => void setDone(task.taskId, event.target.checked)}
+          onChange={(event) => void setDone(task, event.target.checked)}
           onPointerDown={keepFromRow}
           onKeyDown={(event) => event.stopPropagation()}
           className="task-done"
@@ -180,8 +307,9 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
           {task.due && <DueDay task={task} />}
           {confirming === task.taskId && (
-            <ConfirmDelete question={`Delete ${task.title}?`} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
+            <ConfirmDelete question={deleteTaskQuestion(task, subtasksOf(state.subtasks ?? [], task.taskId).length)} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
           )}
+          {subtaskBlock(task)}
         </Entry>
         <ProjectPicker task={task} projects={projects ?? []} disabled={busy} onPick={assignTask} />
         <RowActions title={task.title} disabled={busy} onEdit={() => startEditing(task.taskId)} onDelete={() => setConfirming(task.taskId)} />
@@ -195,7 +323,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   async function moveProject(projects: Project[], projectId: string, from: number, to: number) {
-    setBusy(true);
+    begin();
     setState((current) => ({ ...current, projects: moveTo(projects, from, to) }));
     const outcome = await onMoveProject(projectId, to);
     setBusy(false);
@@ -203,7 +331,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   async function moveTask(tasks: Task[], taskId: string, from: number, to: number) {
-    setBusy(true);
+    begin();
     setState((current) => listedTasks(current, moveTo(tasks, from, to)));
     const outcome = await onMoveTask(taskId, to);
     setBusy(false);
@@ -213,10 +341,16 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   const { projects, tasks } = state;
   const shownAll = tasks && visible(tasks, showDone);
   const opened = projects?.find((project) => project.projectId === state.opened);
-  const problem = state.problem && (
+  const problem = state.problem ? (
     <p role="alert" className="m-0 mb-4 break-words text-danger">
       {state.problem}
     </p>
+  ) : (
+    notice && (
+      <p role="status" className="m-0 mb-4 break-words text-muted">
+        {notice}
+      </p>
+    )
   );
 
   if (opened) {
@@ -563,8 +697,8 @@ function ProjectOptions({ projects }: { projects: Project[] }) {
   );
 }
 
-/** The due day of a Task on its row, marked when it has passed and the Task is not done. */
-function DueDay({ task }: { task: Task }) {
+/** The due day of a Task or Subtask on its row, marked when it has passed and the Task is not done. */
+function DueDay({ task }: { task: Pick<Task, "done" | "due"> }) {
   const late = overdue(task, today());
   const shown = new Date(`${task.due}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   return (

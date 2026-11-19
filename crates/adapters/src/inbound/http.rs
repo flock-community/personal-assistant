@@ -8,12 +8,15 @@ pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
     AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, MailAssistError,
-    MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure, TaskAssignment, TaskCreation,
-    TaskEdit, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure, SubtaskCreation,
+    TaskAssignment, TaskCreation, TaskEdit, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent,
+    VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
-use pa_domain::model::{ApprovalId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, TaskId};
+use pa_domain::model::{
+    ApprovalId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId, TaskId,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -68,6 +71,12 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(edit_task)
         .route(set_task_done)
         .route(delete_task)
+        .route(list_subtasks)
+        .route(create_subtask)
+        .route(move_subtask)
+        .route(edit_subtask)
+        .route(set_subtask_done)
+        .route(delete_subtask)
         .route(reply_stream)
         .route(get_assistant)
         .route(rename_assistant)
@@ -516,6 +525,72 @@ async fn delete_task(cx: &Cx) -> Result<JsonResponse> {
         None => None,
     };
     Ok(deleted.map_or_else(task_not_found, |task| ok(dto::task(&task))))
+}
+
+fn subtask_not_found() -> JsonResponse {
+    problem(StatusCode::NOT_FOUND, "subtask-not-found", None)
+}
+
+/// Every Subtask of every Task, grouped by Task. None is a Task: they are not in `/tasks`.
+#[route(GET "/subtasks")]
+async fn list_subtasks(cx: &Cx) -> Result<JsonResponse> {
+    let subtasks = inbound(cx).tasks.all_subtasks().await?;
+    Ok(ok(Value::Array(subtasks.iter().map(dto::subtask).collect())))
+}
+
+#[route(POST "/tasks/{id}/subtasks")]
+async fn create_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<JsonResponse> {
+    let due = match due_day(body.due) {
+        Ok(due) => due,
+        Err(invalid) => return Ok(invalid),
+    };
+    let Some(task) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
+    Ok(match inbound(cx).tasks.create_subtask(task, &body.title, &body.description, due).await? {
+        SubtaskCreation::Created(subtask) => ok(dto::subtask(&subtask)),
+        SubtaskCreation::UnknownTask => task_not_found(),
+        SubtaskCreation::Blank => blank_title(),
+    })
+}
+
+#[route(PUT "/subtasks/{id}/position")]
+async fn move_subtask(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(SubtaskId) else { return Ok(subtask_not_found()) };
+    Ok(match inbound(cx).tasks.move_subtask(id, body.position).await? {
+        Some(subtasks) => ok(Value::Array(subtasks.iter().map(dto::subtask).collect())),
+        None => subtask_not_found(),
+    })
+}
+
+#[route(PUT "/subtasks/{id}")]
+async fn edit_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<JsonResponse> {
+    let due = match due_day(body.due) {
+        Ok(due) => due,
+        Err(invalid) => return Ok(invalid),
+    };
+    let Some(id) = uuid_param(cx).map(SubtaskId) else { return Ok(subtask_not_found()) };
+    Ok(match inbound(cx).tasks.edit_subtask(id, &body.title, &body.description, due).await? {
+        TaskEdit::Edited(subtask) => ok(dto::subtask(&subtask)),
+        TaskEdit::Unknown => subtask_not_found(),
+        TaskEdit::Blank => blank_title(),
+    })
+}
+
+#[route(PUT "/subtasks/{id}/done")]
+async fn set_subtask_done(cx: &Cx, JsonBody(body): JsonBody<DoneDto>) -> Result<JsonResponse> {
+    let done = match uuid_param(cx) {
+        Some(id) => inbound(cx).tasks.set_subtask_done(SubtaskId(id), body.done).await?,
+        None => None,
+    };
+    Ok(done.map_or_else(subtask_not_found, |subtask| ok(dto::subtask(&subtask))))
+}
+
+#[route(DELETE "/subtasks/{id}")]
+async fn delete_subtask(cx: &Cx) -> Result<JsonResponse> {
+    let deleted = match uuid_param(cx) {
+        Some(id) => inbound(cx).tasks.delete_subtask(SubtaskId(id)).await?,
+        None => None,
+    };
+    Ok(deleted.map_or_else(subtask_not_found, |subtask| ok(dto::subtask(&subtask))))
 }
 
 /// The ReplyStream channel. A client that connects mid-reply gets a SNAPSHOT first; one that falls behind is closed

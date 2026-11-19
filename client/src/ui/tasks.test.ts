@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Project, Task } from "../capture/port";
-import { close, failed, globalMove, overdue, today, visible, replaced, unassigned, initialTasksState, listedProjects, listedTasks, moveTo, open, showTab, taskProblem, tasksOf } from "./tasks";
+import type { Project, Subtask, Task } from "../capture/port";
+import { close, failed, globalMove, overdue, today, visible, replaced, unassigned, initialTasksState, listedProjects, listedSubtasks, listedTasks, moveTo, open, showTab, taskProblem, tasksOf, completedNotice, completedWith, deleteTaskQuestion, replacedSubtask, subtasksOf, withSubtasksOf } from "./tasks";
 
 const work: Project = { projectId: "p1", title: "Work", description: "" };
 const home: Project = { projectId: "p2", title: "Home", description: "Weekends" };
@@ -153,5 +153,41 @@ describe("deleting a Project", () => {
   it("leaves its Tasks in no Project at their places in the rank, and the others as they are", () => {
     const tasks = [task("a", "p1"), task("b", "p2"), task("c", "p1"), task("d")];
     expect(unassigned(tasks, "p1")).toEqual([task("a"), task("b", "p2"), task("c"), task("d")]);
+  });
+});
+
+describe("Subtasks", () => {
+  const sub = (subtaskId: string, taskId: string, done = false): Subtask => ({ subtaskId, taskId, title: subtaskId, description: "", done });
+  const all = [sub("a", "t1"), sub("b", "t1", true), sub("c", "t2")];
+
+  it("lists those of one Task in their order and keeps them out of the Tasks", () => {
+    expect(subtasksOf(all, "t1").map((s) => s.subtaskId)).toEqual(["a", "b"]);
+    expect(listedSubtasks(initialTasksState, all).tasks).toBeUndefined();
+    expect(visible([task("t1")], false)).toHaveLength(1);
+  });
+
+  it("replaces one Subtask, and the Subtasks of one Task after a move, leaving the others", () => {
+    expect(replacedSubtask(all, { ...sub("a", "t1"), title: "x" }).map((s) => s.title)).toEqual(["x", "b", "c"]);
+    const moved = withSubtasksOf(all, "t1", [sub("b", "t1", true), sub("a", "t1")]);
+    expect(subtasksOf(moved, "t1").map((s) => s.subtaskId)).toEqual(["b", "a"]);
+    expect(subtasksOf(moved, "t2")).toEqual([sub("c", "t2")]);
+  });
+
+  it("completes the Subtasks of a completed Task only", () => {
+    const completed = completedWith(all, "t1");
+    expect(completed.map((s) => s.done)).toEqual([true, true, false]);
+  });
+
+  it("says how many open Subtasks a completed Task took with it, and how many a deleted Task loses", () => {
+    expect(completedNotice(task("t1"), 0)).toBe("");
+    expect(completedNotice(task("t1"), 1)).toBe("Marked t1 done, and its 1 open subtask with it.");
+    expect(completedNotice(task("t1"), 2)).toBe("Marked t1 done, and its 2 open subtasks with it.");
+    expect(deleteTaskQuestion(task("t1"), 0)).toBe("Delete t1?");
+    expect(deleteTaskQuestion(task("t1"), 1)).toBe("Delete t1? Its 1 subtask is deleted with it.");
+    expect(deleteTaskQuestion(task("t1"), 3)).toBe("Delete t1? Its 3 subtasks are deleted with it.");
+  });
+
+  it("words a Subtask that is gone", () => {
+    expect(taskProblem("subtask-not-found")).toBe("That subtask is no longer there.");
   });
 });

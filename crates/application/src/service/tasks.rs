@@ -1,15 +1,16 @@
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
-use pa_domain::model::{ProjectId, TaskId};
-use pa_domain::tasks::{Project, Task};
+use pa_domain::model::{ProjectId, SubtaskId, TaskId};
+use pa_domain::tasks::{Project, Subtask, Task};
 
 use super::Ports;
-use crate::port::inbound::{TaskAssignment, TaskCreation, TaskEdit, Tasks};
+use crate::port::inbound::{SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, Tasks};
 use crate::port::outbound::StoreError;
 use serde_json::{Value, json};
 
-/// The user's Projects in their order of priority, and every Task in one global rank across Projects.
+/// The user's Projects in their order of priority, and every Task in one global rank across Projects. A Task has
+/// Subtasks; the model reaches them through the task tools' optional `subtask` and `subtask_of` arguments.
 pub struct TaskService {
     ports: Ports,
 }
@@ -69,11 +70,15 @@ fn due_argument(arguments: &Value) -> Result<Option<Option<NaiveDate>>, String> 
 }
 
 fn task_line(task: &Task) -> String {
-    let mut line = task.title.clone();
-    if let Some(due) = task.due {
+    line(&task.title, task.due, task.done)
+}
+
+fn line(title: &str, due: Option<NaiveDate>, done: bool) -> String {
+    let mut line = title.to_string();
+    if let Some(due) = due {
         line.push_str(&format!(", due {due}"));
     }
-    if task.done {
+    if done {
         line.push_str(", done");
     }
     line
@@ -86,10 +91,13 @@ impl TaskService {
         let due = || text_property("The day it is due as YYYY-MM-DD");
         let new_title = || text_property("The new title");
         let new_description = || text_property("The new description");
+        let subtask = || {
+            text_property("The current title of a subtask of that task; leave out to change the task itself")
+        };
         vec![
             tool(
                 LIST_TASKS_TOOL,
-                "List the user's projects in order of priority with their tasks in rank order, and the tasks without a project, each with its due day and whether it is done.",
+                "List the user's projects in order of priority with their tasks in rank order, and the tasks without a project, each with its due day and whether it is done and, indented under it, its subtasks.",
                 json!({}),
                 &[],
             ),
@@ -106,24 +114,25 @@ impl TaskService {
                     "title": text_property("The task's title"),
                     "project": text_property("The title of an existing project to put it in; leave out for no project"),
                     "due": due(),
+                    "subtask_of": text_property("The title of an existing task to add this to as a subtask, instead of a project; leave out for a task"),
                 }),
                 &["title"],
             ),
             tool(
                 EDIT_TASK_TOOL,
-                "Change a task's title, description or due day, only when the user asks. Leave out what stays the same; an empty due removes the due day.",
-                json!({ "task": task(), "title": new_title(), "description": new_description(), "due": due() }),
+                "Change a task's, or one of its subtasks', title, description or due day, only when the user asks. Leave out what stays the same; an empty due removes the due day.",
+                json!({ "task": task(), "subtask": subtask(), "title": new_title(), "description": new_description(), "due": due() }),
                 &["task"],
             ),
             tool(
                 MARK_TASK_DONE_TOOL,
-                "Mark a task done, or not done to reopen it, only when the user says so. It keeps its rank.",
-                json!({ "task": task(), "done": { "type": "boolean", "description": "false reopens the task" } }),
+                "Mark a task, or one of its subtasks, done, or not done to reopen it, only when the user says so. It keeps its rank. Marking a task done marks its open subtasks done.",
+                json!({ "task": task(), "subtask": subtask(), "done": { "type": "boolean", "description": "false reopens it" } }),
                 &["task", "done"],
             ),
             tool(
                 DELETE_TASK_TOOL,
-                "Delete a task, only when the user asks for it to be deleted. It cannot be undone.",
+                "Delete a task and its subtasks, only when the user asks for it to be deleted. It cannot be undone. A subtask is deleted by the user in Tasks.",
                 json!({ "task": task() }),
                 &["task"],
             ),
@@ -179,6 +188,13 @@ impl TaskService {
         let result = match call.name.as_str() {
             CREATE_PROJECT_TOOL => self.create_project_named(&argument("title")).await?,
             CREATE_TASK_TOOL => match due_argument(&arguments) {
+                Ok(_) if !argument("subtask_of").is_empty() && !argument("project").is_empty() => {
+                    "Not created: give subtask_of or project, not both.".into()
+                }
+                Ok(due) if !argument("subtask_of").is_empty() => {
+                    self.create_subtask_named(&argument("subtask_of"), &argument("title"), due.flatten())
+                        .await?
+                }
                 Ok(due) => {
                     self.create_task_named(&argument("title"), &argument("project"), due.flatten()).await?
                 }
@@ -186,12 +202,22 @@ impl TaskService {
             },
             EDIT_TASK_TOOL => {
                 let due = due_argument(&arguments);
-                self.edit_task_named(&argument("task"), text("title"), text("description"), due).await?
+                self.edit_task_named(
+                    &argument("task"),
+                    &argument("subtask"),
+                    text("title"),
+                    text("description"),
+                    due,
+                )
+                .await?
             }
             MARK_TASK_DONE_TOOL => match arguments.get("done").and_then(Value::as_bool) {
-                Some(done) => self.mark_task_named(&argument("task"), done).await?,
+                Some(done) => self.mark_task_named(&argument("task"), &argument("subtask"), done).await?,
                 None => "Not changed: say done true or false.".into(),
             },
+            DELETE_TASK_TOOL if !argument("subtask").is_empty() => {
+                "Not changed: the user deletes a subtask in Tasks.".into()
+            }
             DELETE_TASK_TOOL => self.delete_task_named(&argument("task")).await?,
             EDIT_PROJECT_TOOL => {
                 self.edit_project_named(&argument("project"), text("title"), text("description")).await?
@@ -248,6 +274,33 @@ impl TaskService {
         })
     }
 
+    async fn create_subtask_named(
+        &self,
+        parent: &str,
+        title: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<String, StoreError> {
+        let task = match self.task_named(parent)? {
+            Ok(task) => task,
+            Err(why) => return Ok(why.replacen("Not changed", "Not created", 1)),
+        };
+        Ok(match self.create_subtask(task.id, title, "", due).await? {
+            SubtaskCreation::Created(subtask) => format!(
+                "Added the subtask {} to {}.",
+                line(&subtask.title, subtask.due, subtask.done),
+                task.title
+            ),
+            SubtaskCreation::Blank => "Not created: a subtask needs a title.".into(),
+            SubtaskCreation::UnknownTask => format!("Not created: the task {parent} is gone."),
+        })
+    }
+
+    /// The Subtask of `task` whose title is `wanted` in any case. Err tells the model why there is not exactly one.
+    fn subtask_named(&self, task: &Task, wanted: &str) -> Result<Result<Subtask, String>, StoreError> {
+        let subtasks = self.ports.tasks.all_subtasks()?.into_iter().filter(|s| s.task == task.id).collect();
+        Ok(one_named(subtasks, |s| &s.title, wanted, "subtask"))
+    }
+
     fn task_named(&self, title: &str) -> Result<Result<Task, String>, StoreError> {
         Ok(one_named(self.ports.tasks.all_tasks()?, |t| &t.title, title, "task"))
     }
@@ -259,6 +312,7 @@ impl TaskService {
     async fn edit_task_named(
         &self,
         named: &str,
+        subtask: &str,
         title: Option<String>,
         description: Option<String>,
         due: Result<Option<Option<NaiveDate>>, String>,
@@ -267,6 +321,9 @@ impl TaskService {
             Ok(task) => task,
             Err(why) => return Ok(why),
         };
+        if !subtask.is_empty() {
+            return self.edit_subtask_named(&task, subtask, title, description, due).await;
+        }
         let due = match due {
             Ok(due) => due.unwrap_or(task.due),
             Err(malformed) => return Ok(format!("Not changed: {malformed}")),
@@ -280,12 +337,60 @@ impl TaskService {
         })
     }
 
-    async fn mark_task_named(&self, named: &str, done: bool) -> Result<String, StoreError> {
+    async fn edit_subtask_named(
+        &self,
+        task: &Task,
+        named: &str,
+        title: Option<String>,
+        description: Option<String>,
+        due: Result<Option<Option<NaiveDate>>, String>,
+    ) -> Result<String, StoreError> {
+        let subtask = match self.subtask_named(task, named)? {
+            Ok(subtask) => subtask,
+            Err(why) => return Ok(why),
+        };
+        let due = match due {
+            Ok(due) => due.unwrap_or(subtask.due),
+            Err(malformed) => return Ok(format!("Not changed: {malformed}")),
+        };
+        let title = title.filter(|t| !t.is_empty()).unwrap_or_else(|| subtask.title.clone());
+        let description = description.unwrap_or_else(|| subtask.description.clone());
+        Ok(match self.edit_subtask(subtask.id, &title, &description, due).await? {
+            TaskEdit::Edited(edited) => {
+                format!("Changed the subtask to {}.", line(&edited.title, edited.due, edited.done))
+            }
+            TaskEdit::Unknown => format!("Not changed: the subtask {named} is gone."),
+            TaskEdit::Blank => "Not changed: a subtask needs a title.".into(),
+        })
+    }
+
+    async fn mark_task_named(&self, named: &str, subtask: &str, done: bool) -> Result<String, StoreError> {
         let task = match self.task_named(named)? {
             Ok(task) => task,
             Err(why) => return Ok(why),
         };
+        if !subtask.is_empty() {
+            let found = match self.subtask_named(&task, subtask)? {
+                Ok(found) => found,
+                Err(why) => return Ok(why),
+            };
+            return Ok(match self.set_subtask_done(found.id, done).await? {
+                Some(found) if done => format!("Marked the subtask {} done.", found.title),
+                Some(found) => format!("Reopened the subtask {}.", found.title),
+                None => format!("Not changed: the subtask {subtask} is gone."),
+            });
+        }
+        let open = if done {
+            self.ports.tasks.all_subtasks()?.iter().filter(|s| s.task == task.id && !s.done).count()
+        } else {
+            0
+        };
         Ok(match self.set_task_done(task.id, done).await? {
+            Some(task) if done && open > 0 => format!(
+                "Marked the task {} done, and its {open} open {} with it.",
+                task.title,
+                if open == 1 { "subtask" } else { "subtasks" }
+            ),
             Some(task) if done => format!("Marked the task {} done.", task.title),
             Some(task) => format!("Reopened the task {}.", task.title),
             None => format!("Not changed: the task {named} is gone."),
@@ -297,7 +402,13 @@ impl TaskService {
             Ok(task) => task,
             Err(why) => return Ok(why),
         };
+        let went = self.ports.tasks.all_subtasks()?.iter().filter(|s| s.task == task.id).count();
         Ok(match self.delete_task(task.id).await? {
+            Some(task) if went > 0 => format!(
+                "Deleted the task {} and its {went} {}.",
+                task.title,
+                if went == 1 { "subtask" } else { "subtasks" }
+            ),
             Some(task) => format!("Deleted the task {}.", task.title),
             None => format!("Not changed: the task {named} is gone."),
         })
@@ -347,9 +458,19 @@ impl TaskService {
     fn listed(&self) -> Result<String, StoreError> {
         let projects = self.ports.tasks.projects()?;
         let tasks = self.ports.tasks.all_tasks()?;
+        let subtasks = self.ports.tasks.all_subtasks()?;
         if projects.is_empty() && tasks.is_empty() {
             return Ok("No projects and no tasks yet.".into());
         }
+        let task_lines = |listed: &mut String, task: &Task, indent: &str| {
+            listed.push_str(&format!("\n{indent}- {}", task_line(task)));
+            for subtask in subtasks.iter().filter(|s| s.task == task.id) {
+                listed.push_str(&format!(
+                    "\n{indent}  - subtask {}",
+                    line(&subtask.title, subtask.due, subtask.done)
+                ));
+            }
+        };
         let mut listed = String::from("Projects, most important first:");
         if projects.is_empty() {
             listed.push_str(" none");
@@ -357,7 +478,7 @@ impl TaskService {
         for project in &projects {
             listed.push_str(&format!("\n- {}", project.title));
             for task in tasks.iter().filter(|t| t.project == Some(project.id)) {
-                listed.push_str(&format!("\n  - {}", task_line(task)));
+                task_lines(&mut listed, task, "  ");
             }
         }
         listed.push_str("\nWithout a project:");
@@ -366,7 +487,7 @@ impl TaskService {
             listed.push_str(" none");
         }
         for task in loose {
-            listed.push_str(&format!("\n- {}", task_line(task)));
+            task_lines(&mut listed, task, "");
         }
         Ok(listed)
     }
@@ -485,5 +606,65 @@ impl Tasks for TaskService {
 
     async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
         self.ports.tasks.delete_task(id)
+    }
+
+    async fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError> {
+        self.ports.tasks.all_subtasks()
+    }
+
+    async fn create_subtask(
+        &self,
+        task: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<SubtaskCreation, StoreError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(SubtaskCreation::Blank);
+        }
+        let subtask = Subtask {
+            id: SubtaskId::mint(),
+            task,
+            title: title.into(),
+            description: description.trim().into(),
+            done: false,
+            due,
+        };
+        Ok(if self.ports.tasks.add_subtask(&subtask)? {
+            SubtaskCreation::Created(subtask)
+        } else {
+            SubtaskCreation::UnknownTask
+        })
+    }
+
+    async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, StoreError> {
+        self.ports.tasks.move_subtask(id, position)
+    }
+
+    async fn edit_subtask(
+        &self,
+        id: SubtaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<TaskEdit<Subtask>, StoreError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(TaskEdit::Blank);
+        }
+        Ok(self
+            .ports
+            .tasks
+            .edit_subtask(id, title, description.trim(), due)?
+            .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+    }
+
+    async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, StoreError> {
+        self.ports.tasks.set_subtask_done(id, done)
+    }
+
+    async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError> {
+        self.ports.tasks.delete_subtask(id)
     }
 }
