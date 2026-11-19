@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use chrono::{DateTime, Utc};
 use pa_domain::attachment::{Media, noted, shown};
 use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
@@ -265,18 +266,14 @@ impl Core {
     }
 
     /// The Latest developments a Round wrote (ADR 0040), while they are current, outside Onboarding.
-    fn developments(
-        &self,
-        session: &Session,
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> Result<Option<RoundBrief>, StoreError> {
+    fn developments(&self, session: &Session, now: DateTime<Utc>) -> Result<Option<RoundBrief>, StoreError> {
         if session.is_onboarding() {
             return Ok(None);
         }
         Ok(self.ports.briefs.latest_brief()?.filter(|brief| brief.is_current(now, &self.settings().place)))
     }
 
-    fn todays_focus(&self, now: chrono::DateTime<chrono::Utc>) -> Result<Option<String>, StoreError> {
+    fn todays_focus(&self, now: DateTime<Utc>) -> Result<Option<String>, StoreError> {
         let zone = self.settings().place.zone;
         let today = now.with_timezone(&zone).date_naive();
         let mut sessions = Vec::new();
@@ -313,18 +310,6 @@ impl Core {
         shown(message, attachments.support(), attachments.document_tokens, self.tokens.as_ref())
     }
 
-    /// A Message of the Context as Extraction reads it: a note per Attachment in place of what the model was shown,
-    /// after the time line Context Assembly may have put before it.
-    fn noted_turn(&self, turn: &UserMessage, stored: Option<&UserMessage>) -> UserMessage {
-        let Some(original) = stored.filter(|m| !m.attachments.is_empty()) else { return turn.clone() };
-        let noted = noted(original);
-        let text = match turn.text.strip_suffix(self.shown(original).text.as_str()) {
-            Some(before) => format!("{before}{}", noted.text),
-            None => noted.text.clone(),
-        };
-        UserMessage { text, ..noted }
-    }
-
     fn shown_history(&self, history: &[Message]) -> Vec<Message> {
         history
             .iter()
@@ -333,6 +318,46 @@ impl Core {
                 other => other.clone(),
             })
             .collect()
+    }
+
+    /// The Context Extraction reads, assembled from the noted Messages: a note per Attachment and never what a file
+    /// holds (ADR 0044).
+    #[allow(clippy::too_many_arguments)]
+    fn extraction_context(
+        &self,
+        session: &Session,
+        history: &[Message],
+        state: Option<&SessionState>,
+        read_back: &[String],
+        batch: &[UserMessage],
+        known: &DurableParts,
+        recalled: &[Fact],
+        now: DateTime<Utc>,
+        calendar: Option<&str>,
+        vault: Option<&str>,
+    ) -> Result<(Context, Vec<Message>), Failure> {
+        let history: Vec<Message> = history
+            .iter()
+            .map(|message| match message {
+                Message::User(user) => Message::User(noted(user)),
+                other => other.clone(),
+            })
+            .collect();
+        let verbatim_turns = self.assembler().verbatim_turns(&history, state, batch, read_back);
+        let context = self.assemble(
+            session,
+            &history,
+            state,
+            read_back,
+            batch,
+            known,
+            recalled,
+            now,
+            calendar,
+            vault,
+            Reader::Extraction,
+        )?;
+        Ok((context, verbatim_turns))
     }
 
     /// The bytes of the images and videos the Context's Messages carry. One that cannot be read leaves the model with
@@ -422,7 +447,8 @@ impl Core {
                 .collect();
         let state = self.session_state(session_id)?;
         let read_back = self.read_back(&session, &history)?;
-        let history = self.shown_history(&history);
+        let stored_history = history;
+        let history = self.shown_history(&stored_history);
         let shown_batch: Vec<UserMessage> = batch.iter().map(|m| self.shown(m)).collect();
         let noted_batch: Vec<UserMessage> = batch.iter().map(noted).collect();
         let verbatim_turns =
@@ -449,7 +475,7 @@ impl Core {
             now,
             calendar.as_deref(),
             vault.as_deref(),
-            developments.as_ref().map(|brief| brief.text.as_str()),
+            Reader::Model { developments: developments.as_ref().map(|brief| brief.text.as_str()) },
         )?;
         context.media = self.media_of(&context)?;
         tracing::debug!(
@@ -564,10 +590,18 @@ impl Core {
             tokens_per_second = format!("{:.1}", stats.tokens_per_second),
             "model replied"
         );
-        let context = match &developments {
-            Some(brief) => without_developments(&context, &brief.text),
-            None => context,
-        };
+        let (context, verbatim_turns) = self.extraction_context(
+            &session,
+            &stored_history,
+            state.as_ref(),
+            &read_back,
+            &noted_batch,
+            &known,
+            &recalled,
+            now,
+            calendar.as_deref(),
+            vault.as_deref(),
+        )?;
         self.extract(&session, &reply, &context, &verbatim_turns, &known.shown, &recalled, &noted_batch, 0)
             .await
     }
@@ -634,7 +668,7 @@ impl Core {
     }
 
     /// The calendar block after the time line (ADR 0023), or None when no calendar is configured.
-    async fn calendar_block(&self, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+    async fn calendar_block(&self, now: DateTime<Utc>) -> Option<String> {
         let calendar = &self.ports.calendar;
         if !calendar.enabled() {
             return None;
@@ -692,26 +726,21 @@ impl Core {
             .collect();
         let state = self.session_state(&as_of_reply.id)?;
         let read_back = self.read_back(&as_of_reply, &history)?;
-        let history = self.shown_history(&history);
-        let shown_batch: Vec<UserMessage> = batch.iter().map(|m| self.shown(m)).collect();
         let batch: Vec<UserMessage> = batch.iter().map(noted).collect();
-        let verbatim_turns =
-            self.assembler().verbatim_turns(&history, state.as_ref(), &shown_batch, &read_back);
         let known = self.durable_parts(as_of_reply.thread_id)?;
         let mut recalled = Vec::new();
         for id in &reply.recalled {
             recalled.extend(ports.facts.find_by_id(*id)?);
         }
-        let context = self.assemble(
+        let (context, verbatim_turns) = self.extraction_context(
             &as_of_reply,
             &history,
             state.as_ref(),
             &read_back,
-            &shown_batch,
+            &batch,
             &known,
             &recalled,
             reply.authored_at,
-            None,
             None,
             None,
         )?;
@@ -759,10 +788,10 @@ impl Core {
         batch: &[UserMessage],
         known: &DurableParts,
         recalled: &[Fact],
-        now: chrono::DateTime<chrono::Utc>,
+        now: DateTime<Utc>,
         calendar: Option<&str>,
         vault: Option<&str>,
-        developments: Option<&str>,
+        reader: Reader<'_>,
     ) -> Result<Context, Failure> {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
         // The Stance is the one of the Mode the batch was sent in (ADR 0043): that of its last Message.
@@ -782,7 +811,7 @@ impl Core {
         {
             time = format!("{time}\n{}", focus_line(&focus));
         }
-        if let Some(brief) = developments {
+        if let Reader::Model { developments: Some(brief) } = reader {
             time = format!("{time}\n{}", developments_lines(brief));
         }
         let turn = Turn {
@@ -801,7 +830,7 @@ impl Core {
         };
         let assembler = self.assembler();
         let cuts = assembler.cap_cuts(&turn);
-        if cuts.any() {
+        if cuts.any() && matches!(reader, Reader::Model { .. }) {
             // A count and a part name only, never the Fact or line a cap drops.
             tracing::debug!(
                 session = %session.id,
@@ -832,18 +861,12 @@ impl Core {
     ) -> Result<(), Failure> {
         let inputs = self.assembler().extraction_inputs(batch);
         // ADR 0021: Extraction writes no Facts from what a Connector returned, so it does not read it. Nor does it
-        // read what a file holds, a Document's text or an image: a file is not something the user said (ADR 0044).
-        let stored: HashMap<MessageId, &UserMessage> = session.user_messages().map(|m| (m.id, m)).collect();
-        let noted_turn = |message: &Message| match message {
-            Message::User(user) => Message::User(self.noted_turn(user, stored.get(&user.id).copied())),
-            other => other.clone(),
-        };
+        // look at images or videos: a file is not something the user said (ADR 0044).
         let context = &Context {
             system: context.system.clone(),
-            messages: context.messages.iter().filter(|m| m.as_exchange().is_none()).map(noted_turn).collect(),
+            messages: context.messages.iter().filter(|m| m.as_exchange().is_none()).cloned().collect(),
             media: Media::new(),
         };
-        let verbatim_turns: &[Message] = &verbatim_turns.iter().map(noted_turn).collect::<Vec<_>>();
         for (index, input) in inputs.iter().enumerate().skip(chunks_done) {
             let chunk = (inputs.len() > 1).then_some(ChunkPosition { number: index + 1, of: inputs.len() });
             let run =
@@ -1307,21 +1330,10 @@ impl ReplyMeter {
     }
 }
 
-/// The Context without the Latest developments: Extraction writes no Facts from what a Round wrote (ADR 0040).
-fn without_developments(context: &Context, brief: &str) -> Context {
-    let framed = format!("\n{}", developments_lines(brief));
-    Context {
-        system: context.system.clone(),
-        messages: context
-            .messages
-            .iter()
-            .map(|message| match message {
-                Message::User(user) if user.text.contains(&framed) => {
-                    Message::User(UserMessage { text: user.text.replacen(&framed, "", 1), ..user.clone() })
-                }
-                other => other.clone(),
-            })
-            .collect(),
-        media: context.media.clone(),
-    }
+/// Who reads an assembled Context: the model, with the Latest developments if any, or Extraction, which writes no
+/// Facts from what a Round wrote (ADR 0040).
+#[derive(Clone, Copy)]
+enum Reader<'a> {
+    Model { developments: Option<&'a str> },
+    Extraction,
 }
