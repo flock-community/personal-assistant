@@ -69,6 +69,7 @@ export type {VaultChoice} from './VaultChoice';
 export type {SyncProject} from './SyncProject';
 export type {SyncView} from './SyncView';
 export type {SyncSettings} from './SyncSettings';
+export type {SyncToken} from './SyncToken';
 export type {RoundOutcome} from './RoundOutcome';
 export type {Round} from './Round';
 export type {RoundBrief} from './RoundBrief';

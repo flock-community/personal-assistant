@@ -4,17 +4,19 @@
 use std::sync::Arc;
 
 use pa_application::port::outbound::{
-    BlockedCallLog, ExtensionDescription, RegisteredExtension, TaskExtension,
+    BlockedCallLog, ExtensionDescription, ExtensionStorage, ExtensionStore, RegisteredExtension,
+    TaskExtension,
 };
 use pa_extension_todoist::TodoistExtension;
 
-use crate::config::{Config, Environment};
+use crate::config::Config;
 
-/// Builds the client of an Extension from its token and the log that blocked calls are recorded in.
-type Connect = Box<dyn Fn(&str, Arc<dyn BlockedCallLog>) -> Result<Arc<dyn TaskExtension>, String>>;
+/// Builds the client of an Extension from its storage and the log that blocked calls are recorded in.
+type Connect =
+    Box<dyn Fn(ExtensionStorage, Arc<dyn BlockedCallLog>) -> Result<Arc<dyn TaskExtension>, String>>;
 
 /// An Extension as the composition root knows it: how it describes itself, the settings of its configuration the client
-/// may show, and how to build its client once a token is set.
+/// may show, and how to build its client.
 pub struct Shipped {
     pub description: ExtensionDescription,
     /// Configuration key and value; never a secret.
@@ -28,37 +30,25 @@ pub fn shipped(config: &Config) -> Vec<Shipped> {
     vec![Shipped {
         description: pa_extension_todoist::description(),
         settings: vec![("connectors.todoist.url", todoist.url.clone())],
-        connect: Box::new(move |token, blocked| {
-            Ok(Arc::new(TodoistExtension::new(&todoist.url, token, blocked)?))
+        connect: Box::new(move |storage, blocked| {
+            Ok(Arc::new(TodoistExtension::new(&todoist.url, storage, blocked)?))
         }),
     }]
 }
 
-impl Shipped {
-    /// The token, when its environment variable is set and not blank.
-    pub fn token(&self, environment: &dyn Environment) -> Option<String> {
-        let token = environment.var(&self.description.token_variable)?;
-        let token = token.trim();
-        (!token.is_empty()).then(|| token.to_string())
-    }
-}
-
-/// The shipped Extensions as the core takes them. One without a token is listed and has no client.
+/// The shipped Extensions as the core takes them, each built once with the storage bound to its id. One without a token
+/// stored is listed and answers that its credentials are refused.
 pub fn registered(
     config: &Config,
-    environment: &dyn Environment,
+    store: &Arc<dyn ExtensionStore>,
     blocked: &Arc<dyn BlockedCallLog>,
 ) -> anyhow::Result<Vec<RegisteredExtension>> {
     shipped(config)
         .into_iter()
         .map(|extension| {
-            let client = match extension.token(environment) {
-                Some(token) => {
-                    Some((extension.connect)(&token, blocked.clone()).map_err(anyhow::Error::msg)?)
-                }
-                None => None,
-            };
-            Ok(RegisteredExtension { description: extension.description, client })
+            let storage = ExtensionStorage::new(store.clone(), &extension.description.id);
+            let client = (extension.connect)(storage, blocked.clone()).map_err(anyhow::Error::msg)?;
+            Ok(RegisteredExtension { description: extension.description, client: Some(client) })
         })
         .collect()
 }

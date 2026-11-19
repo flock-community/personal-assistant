@@ -685,6 +685,12 @@ pub(super) struct VaultChoiceDto {
     pub writable_folder: Option<String>,
 }
 
+/// The token the user enters for an Extension (ADR 0051). No Debug: nothing prints it.
+#[derive(Deserialize)]
+pub(super) struct TokenDto {
+    pub token: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SyncSettingsDto {
@@ -721,7 +727,6 @@ pub(super) fn sync(view: &SyncView) -> Value {
     json!({
         "id": view.extension.id,
         "name": view.extension.name,
-        "tokenVariable": view.extension.token_variable,
         "tokenSet": view.token_set,
         "connected": view.settings.connected_at.is_some(),
         "changesApproved": view.settings.approves_changes().is_some(),

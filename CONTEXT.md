@@ -209,6 +209,10 @@ _Avoid_: Integration, MCP server, plugin, source
 What joins one Connector to the assistant for one kind of data, such as Tasks, by delivering that Connector's items in the form the assistant keeps them and carrying changes back. The assistant ships some; the user can add another for a Connector the assistant does not know. It is not the Connector: the Connector is the outside service, the Extension is what speaks to it. It is not a tool the model calls.
 _Avoid_: Plugin, provider, adapter, integration
 
+**Extension storage**:
+A key-value store in the database that belongs to one Extension, where it keeps what it needs between requests, such as the token for its Connector. An Extension reaches only its own keys. Every value is secret: no route, log line or export shows one. It is setup, so Erase Everything leaves it.
+_Avoid_: Settings, config, vault
+
 **Sync**:
 Bringing the Linked Tasks and their counterparts at a Connector into agreement, in the background and outside any Session: the assistant takes in what changed at the Connector with a fixed Lookup, and sends each change the user made to a Linked Task as an Outward Act, under the Approval the user gave when they connected that Connector. A change the model made asks the user first. The model never starts one and never reads the Connector in a turn: it reads the local Tasks. It is not a Round: a Round only reads and never acts.
 _Avoid_: Import, mirror, write-back, replication
@@ -256,7 +260,7 @@ Destroying a memory and everything derived from it, so that the user is right to
 _Avoid_: Delete, remove, forget
 
 **Erase Everything**:
-Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault and the assistant's name. What a Connector holds is not reached, so the next Sync brings the Linked Tasks back. The user confirms it by typing a word, in a control the model cannot reach.
+Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault, the assistant's name and the Extensions' storage. What a Connector holds is not reached, so the next Sync brings the Linked Tasks back. The user confirms it by typing a word, in a control the model cannot reach.
 _Avoid_: Reset, factory reset, wipe, delete account
 
 **Suppress**:

@@ -517,14 +517,13 @@ export interface SyncProject {
 
 /**
  * A task Extension and its Sync (ADR 0047). `id` is what a `linked` holds and what the calls name; `name` is what the user
- * reads; `tokenVariable` is the environment variable the backend reads the token from. `tokenSet` false: the backend has no token for the Connector, so connect
- * is refused. `connected`: the user confirmed what the Extension reads and changes. `keepAll`: every project is kept.
+ * reads. `tokenSet`: a token is stored for the Extension (ADR 0051); its value never reaches the client. False: connect is
+ * refused. `connected`: the user confirmed what the Extension reads and changes. `keepAll`: every project is kept.
  * `problem`: why the last Sync read nothing, one sentence. `deletesWaiting`: Tasks that the next Sync deletes.
  */
 export interface SyncView {
   id: string;
   name: string;
-  tokenVariable: string;
   tokenSet: boolean;
   connected: boolean;
   /** The user's answer covers what the dialog says now. False for an answer to an earlier text: nothing is sent until they confirm again. */
@@ -757,6 +756,10 @@ export interface Transport {
   /** Saves the settings and requests a Sync. Rejects with "invalid-fields" or "not-connected". */
   saveSync(extension: string, settings: SyncSettings): Promise<SyncView>;
   runSync(extension: string): Promise<SyncView>;
+  /** Stores the token for the Extension, in place of one stored before. Rejects with "invalid-fields" for a blank one, "connected" while connected. */
+  setSyncToken(extension: string, token: string): Promise<SyncView>;
+  /** Removes the Extension's token. Rejects with "connected" while connected. */
+  removeSyncToken(extension: string): Promise<SyncView>;
   /** Where Rounds stand, with the newest Latest developments (ADR 0040). */
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */

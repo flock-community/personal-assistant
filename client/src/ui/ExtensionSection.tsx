@@ -14,6 +14,9 @@ export interface SyncActions {
   onDisconnect: (extension: string) => Promise<SyncOutcome>;
   onSave: (extension: string, settings: SyncSettings) => Promise<SyncOutcome>;
   onRunNow: (extension: string) => Promise<SyncOutcome>;
+  /** Stores the token (ADR 0051). The backend never sends it back. */
+  onSetToken: (extension: string, token: string) => Promise<SyncOutcome>;
+  onRemoveToken: (extension: string) => Promise<SyncOutcome>;
 }
 
 /** What one section calls: the same, for the one Extension it shows. `onLoad` reads its view again. */
@@ -23,10 +26,12 @@ interface SectionActions {
   onDisconnect: () => Promise<SyncOutcome>;
   onSave: (settings: SyncSettings) => Promise<SyncOutcome>;
   onRunNow: () => Promise<SyncOutcome>;
+  onSetToken: (token: string) => Promise<SyncOutcome>;
+  onRemoveToken: () => Promise<SyncOutcome>;
 }
 
 export function noTokenText(view: SyncView): string {
-  return `${view.name} needs a token. Set ${view.tokenVariable} in the environment of the backend and start it again.`;
+  return `${view.name} needs a token. The token is stored in the assistant's database and is not shown again.`;
 }
 
 /** What the user decides when a saved choice stops keeping projects whose tasks are here (ADR 0047). */
@@ -109,7 +114,7 @@ const MODES: { mode: KeepMode; label: string }[] = [
  * The task Extensions of the settings page (ADR 0046, ADR 0047): one section for each the backend lists. Each section
  * has its own connect, kept projects and Sync interval.
  */
-export function ExtensionSections({ onList, onConnect, onDisconnect, onSave, onRunNow, initial }: SyncActions & { initial?: SyncView[] }) {
+export function ExtensionSections({ onList, onConnect, onDisconnect, onSave, onRunNow, onSetToken, onRemoveToken, initial }: SyncActions & { initial?: SyncView[] }) {
   const [views, setViews] = useState<SyncView[] | undefined>(initial);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
 
@@ -153,6 +158,8 @@ export function ExtensionSections({ onList, onConnect, onDisconnect, onSave, onR
             onDisconnect={() => onDisconnect(view.id)}
             onSave={(settings) => onSave(view.id, settings)}
             onRunNow={() => onRunNow(view.id)}
+            onSetToken={(token) => onSetToken(view.id, token)}
+            onRemoveToken={() => onRemoveToken(view.id)}
           />
         </div>
       ))}
@@ -162,10 +169,10 @@ export function ExtensionSections({ onList, onConnect, onDisconnect, onSave, onR
 
 /**
  * The section of one task Extension (ADR 0047): connect, which projects are kept, how often the Sync runs. Every text names
- * the Extension by the name its view carries. With no token there is nothing to connect. The token and the address never
- * reach the client.
+ * the Extension by the name its view carries. With no token the section asks for one and there is nothing to connect. The
+ * token is sent to the backend and never comes back.
  */
-export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow, initial }: SectionActions & { initial: SyncView }) {
+export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow, onSetToken, onRemoveToken, initial }: SectionActions & { initial: SyncView }) {
   const id = useId();
   const [view, setView] = useState<SyncView>(initial);
   const [mode, setMode] = useState<KeepMode>(modeOf(initial));
@@ -175,6 +182,7 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
   const [asking, setAsking] = useState<string[] | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [token, setToken] = useState("");
 
   function show(next: SyncView) {
     setView(next);
@@ -216,14 +224,43 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
     else void run(() => onSave(wanted));
   }
 
+  function saveToken(event: FormEvent) {
+    event.preventDefault();
+    const entered = token.trim();
+    if (busy || entered === "") return;
+    // The field is emptied at once: the value is not kept in the page.
+    setToken("");
+    void run(() => onSetToken(entered));
+  }
+
   function toggle(projectId: string, on: boolean) {
     setTicked((current) => (on ? [...current, projectId] : current.filter((other) => other !== projectId)));
   }
 
+  const tokenForm = (
+    <form onSubmit={saveToken} aria-label={`${name} token`} noValidate>
+      <label htmlFor={`${id}-token`} className="mr-2">
+        API token
+      </label>
+      <input
+        id={`${id}-token`}
+        type="password"
+        autoComplete="new-password"
+        value={token}
+        onChange={(event) => setToken(event.target.value)}
+        className="hud-input w-72 font-mono text-sm"
+      />
+      <button type="submit" disabled={busy || token.trim() === ""} className="hud-button hud-button-primary ml-2">
+        Save token
+      </button>
+    </form>
+  );
+
   return (
     <section aria-label={name} className="settings-section">
       <h2 className="page-heading">{name}</h2>
-      {where === "no-token" && <p className="m-0 text-sm text-muted">{noTokenText(view)}</p>}
+      {where === "no-token" && <p className="m-0 mb-2 text-sm text-muted">{noTokenText(view)}</p>}
+      {(where === "no-token" || (where === "connected" && !view.tokenSet)) && tokenForm}
       {where === "offer" && (
         <>
           <p className="m-0 mb-2 text-sm text-muted">
@@ -231,9 +268,14 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
             reopened at {name}, and the title, description and due day you change here are changed at {name}. A task or
             sub-task you add to a kept project here is added at {name}, and one you delete here is deleted at {name}.
           </p>
-          <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="hud-button hud-button-primary">
-            Connect {name}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="hud-button hud-button-primary">
+              Connect {name}
+            </button>
+            <button type="button" disabled={busy} onClick={() => void run(onRemoveToken)} className="hud-button hud-button-warn">
+              Remove token
+            </button>
+          </div>
         </>
       )}
       {where === "connected" && (
@@ -250,7 +292,7 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
               </button>
             </div>
           )}
-          {!view.tokenSet && <p className="m-0 mb-2 text-sm text-warn">The backend has no token now, so nothing is read.</p>}
+          {!view.tokenSet && <p className="m-0 mb-2 text-sm text-warn">No token is stored now, so nothing is read.</p>}
           <fieldset className="settings-section">
             <legend className="hud-label">Projects to keep</legend>
             <div role="radiogroup" aria-label="Projects to keep" className="flex flex-wrap gap-4">

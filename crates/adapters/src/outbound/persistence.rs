@@ -8,6 +8,7 @@ mod attachments;
 mod blocked;
 mod codec;
 mod encryption;
+mod extension_storage;
 mod facts;
 mod fts;
 mod harness;

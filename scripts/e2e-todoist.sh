@@ -28,8 +28,9 @@
 # delete or duplicate fails the run. It removes the project at Todoist and stops the
 # backend on every exit path.
 #
-# The token is read from the file where it is needed: into the environment of the backend, and into the configuration
-# that curl reads from a pipe. It is not an argument of any command, not in a file and not printed.
+# The token is read from the file where it is needed: into the body of the request that gives it to the backend (ADR 0051),
+# which jq builds from the file and curl reads from a pipe, and into the configuration that curl reads from a pipe for
+# Todoist. It is not an argument of any command, not in another file and not printed.
 # The backend needs no model server to start: with no model address configured it listens and only the work that
 # needs a model fails later. The script runs it with an environment cleared but PATH, a scratch HOME, an empty
 # configuration file and PA_DB_ENCRYPTION=off, so it reads none of the user's files and never asks the Keychain.
@@ -191,14 +192,14 @@ echo "2. the backend on port $PORT, scratch database $SCRATCH/e2e.db"
 cargo build --quiet --bin personal-assistant --manifest-path "$(dirname "$0")/../Cargo.toml"
 BIN=$(cargo metadata --format-version 1 --no-deps --manifest-path "$(dirname "$0")/../Cargo.toml" |
   jq -r .target_directory)/debug/personal-assistant
-# A subshell, not `env -i VAR=value`: the token is exported with the shell builtin, so no process has it as an argument.
+# A subshell, not `env -i`: it clears the environment with shell builtins, so the backend gets PATH, HOME and the PA_ variables only.
 (
-  _e2e_path=$PATH _e2e_scratch=$SCRATCH _e2e_port=$PORT _e2e_bin=$BIN _e2e_token=$(cat "$TOKEN_FILE")
+  _e2e_path=$PATH _e2e_scratch=$SCRATCH _e2e_port=$PORT _e2e_bin=$BIN
   for _e2e_name in $(compgen -e); do
     case $_e2e_name in _e2e_*) ;; *) unset "$_e2e_name" 2>/dev/null || true ;; esac
   done
   export PATH=$_e2e_path HOME=$_e2e_scratch PA_CONFIG="$_e2e_scratch/config.toml" PA_DB_PATH="$_e2e_scratch/e2e.db" \
-    PA_DB_ENCRYPTION=off PA_PORT=$_e2e_port NOTEBOOK_PATH="$_e2e_scratch/notebook" TODOIST_API_TOKEN=$_e2e_token
+    PA_DB_ENCRYPTION=off PA_PORT=$_e2e_port NOTEBOOK_PATH="$_e2e_scratch/notebook"
   exec "$_e2e_bin" >"$_e2e_scratch/backend.log" 2>&1
 ) &
 BACKEND_PID=$!
@@ -209,7 +210,10 @@ until curl -sS --fail -o /dev/null "http://127.0.0.1:$PORT/sync" 2>/dev/null; do
   sleep 1
 done
 
-echo "3. a token and no answer from the user: nothing comes in"
+echo "3. the token is stored through the API; with no answer from the user nothing comes in"
+jq -Rs '{token: (. | rtrimstr("\n"))}' <"$TOKEN_FILE" |
+  curl -sS --fail -X PUT -H 'content-type: application/json' --data-binary @- \
+    "http://127.0.0.1:$PORT/sync/todoist/token" >/dev/null
 expect "the view" "$(sync_view)" '.tokenSet == true and .connected == false and .changesApproved == false'
 expect "the tasks" "$(api GET /tasks)" '. == []'
 

@@ -288,6 +288,13 @@ async fn a_sync_under_way_is_waited_for_and_the_next_sync_brings_the_linked_task
     assert!(app.fakes.store.projects().unwrap().is_empty());
     assert_eq!(app.fakes.store.sync_point("acme").unwrap(), None);
     assert_eq!(app.fakes.store.extension_settings("acme").unwrap(), settings);
+    // The token is setup, like the chosen projects, and stays (ADR 0041, ADR 0051).
+    assert_eq!(
+        pa_application::port::outbound::ExtensionStore::get(&*app.fakes.store, "acme", "token")
+            .unwrap()
+            .as_deref(),
+        Some("acme-token")
+    );
     fake.read(everything());
     app.sync.run().await;
     assert_eq!(fake.asked_since().last(), Some(&None));

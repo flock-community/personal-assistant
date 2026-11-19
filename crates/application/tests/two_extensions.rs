@@ -453,4 +453,11 @@ async fn an_extension_the_build_does_not_register_is_listed_and_its_items_change
     // And the disconnect is answered, also for an id nothing stores.
     assert!(two.services.sync.disconnect("gone").await.unwrap().is_some());
     assert!(two.services.sync.disconnect("nope").await.unwrap().is_none());
+
+    // Its token can be removed, and it is not listed from the token alone once removed.
+    use pa_application::port::outbound::ExtensionStore;
+    store.set("gone", "token", "t").unwrap();
+    assert!(two.services.sync.list().await.unwrap().iter().any(|v| v.extension.id == "gone" && v.token_set));
+    assert!(matches!(two.services.sync.remove_token("gone").await.unwrap(), SyncChange::Saved(_)));
+    assert_eq!(store.get("gone", "token").unwrap(), None);
 }

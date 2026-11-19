@@ -35,12 +35,13 @@ use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
     Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData, ExtensionDescription,
-    ExtensionError, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedSession, MailAssistStore,
-    ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder, PageSources,
-    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, ReplyFailure,
-    ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError,
-    StreamedReply, SyncStore, TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
-    UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WrittenNote, WrittenPage,
+    ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedSession,
+    MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder,
+    PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore,
+    ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
+    StoreError, StreamedReply, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore,
+    ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore,
+    VaultText, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -67,6 +68,8 @@ struct State {
     sync_points: HashMap<String, String>,
     connector_projects: Vec<(String, RemoteProject)>,
     extension_settings: HashMap<String, ExtensionSettings>,
+    /// (extension, key) to value.
+    extension_storage: HashMap<(String, String), String>,
     changes: Vec<PendingChange>,
     summaries: HashMap<ThreadId, ThreadSummary>,
     pending_consolidations: Vec<ThreadId>,
@@ -368,6 +371,7 @@ impl PersonalDataStore for InMemoryStore {
                 modes: s.modes.take(),
                 vault: s.vault.take(),
                 extension_settings: std::mem::take(&mut s.extension_settings),
+                extension_storage: std::mem::take(&mut s.extension_storage),
                 ..State::default()
             };
             erased
@@ -870,6 +874,22 @@ impl TaskStore for InMemoryStore {
     }
 }
 
+impl ExtensionStore for InMemoryStore {
+    fn get(&self, extension: &str, key: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.with(|s| s.extension_storage.get(&(extension.into(), key.into())).cloned()))
+    }
+
+    fn set(&self, extension: &str, key: &str, value: &str) -> Result<(), StoreError> {
+        self.with(|s| s.extension_storage.insert((extension.into(), key.into()), value.into()));
+        Ok(())
+    }
+
+    fn remove(&self, extension: &str, key: &str) -> Result<(), StoreError> {
+        self.with(|s| s.extension_storage.remove(&(extension.into(), key.into())));
+        Ok(())
+    }
+}
+
 impl SyncStore for InMemoryStore {
     fn extension_settings(&self, connector: &str) -> Result<ExtensionSettings, StoreError> {
         Ok(self.with(|s| s.extension_settings.get(connector).cloned().unwrap_or_default()))
@@ -1035,6 +1055,7 @@ impl SyncStore for InMemoryStore {
                 .chain(s.tasks.iter().filter_map(|t| named(&t.link)))
                 .chain(s.subtasks.iter().filter_map(|t| named(&t.link)))
                 .chain(s.changes.iter().map(|c| c.connector.clone()))
+                .chain(s.extension_storage.keys().map(|(extension, _)| extension.clone()))
                 .chain(
                     s.extension_settings
                         .iter()
@@ -3098,15 +3119,17 @@ impl Fakes {
         }
     }
 
-    /// The task Extension "acme", named Acme. Without it the Extension is listed with no token.
+    /// The task Extension "acme", named Acme, with a token stored. Without it the Extension is listed with no token.
     pub fn with_task_extension(mut self) -> Self {
         self.task_extension = Some(Arc::new(FakeTaskExtension::default()));
+        self.store.set("acme", TOKEN_KEY, "acme-token").expect("in memory");
         self
     }
 
     /// A second task Extension, "bolt", named "Bolt Tasks" (not its capitalised id), beside the first.
     pub fn with_second_task_extension(mut self) -> Self {
         self.second_task_extension = Some(Arc::new(FakeTaskExtension::default()));
+        self.store.set("bolt", TOKEN_KEY, "bolt-token").expect("in memory");
         self
     }
 
@@ -3187,22 +3210,19 @@ impl Fakes {
             vault: self.vault.clone(),
             vault_settings: self.store.clone(),
             task_extensions: [
-                ("acme", "Acme", "ACME_API_TOKEN", &self.task_extension),
-                ("bolt", "Bolt Tasks", "BOLT_API_TOKEN", &self.second_task_extension),
+                ("acme", "Acme", &self.task_extension),
+                ("bolt", "Bolt Tasks", &self.second_task_extension),
             ]
             .into_iter()
             // The second is listed only when asked for; the first always, as a token that is not set.
-            .filter(|(id, _, _, client)| *id == "acme" || client.is_some())
-            .map(|(id, name, token_variable, client)| RegisteredExtension {
-                description: ExtensionDescription {
-                    id: id.into(),
-                    name: name.into(),
-                    token_variable: token_variable.into(),
-                },
+            .filter(|(id, _, client)| *id == "acme" || client.is_some())
+            .map(|(id, name, client)| RegisteredExtension {
+                description: ExtensionDescription { id: id.into(), name: name.into() },
                 client: client.as_ref().map(|e| e.clone() as Arc<dyn TaskExtension>),
             })
             .collect(),
             sync: self.store.clone(),
+            extension_storage: self.store.clone(),
         }
     }
 }

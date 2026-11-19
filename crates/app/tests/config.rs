@@ -279,18 +279,11 @@ fn the_vault_is_off_by_default_and_the_environment_names_its_folder() {
 }
 
 #[test]
-fn the_todoist_token_comes_from_the_environment_only_and_its_absence_does_not_stop_the_start() {
+fn the_todoist_token_is_in_no_configuration_and_the_address_is_fixed() {
     assert!(Config::parse("[connectors.todoist]\ntoken = \"x\"\n").is_err());
     let config = Config::default();
     assert_eq!(config.connectors.todoist.url, "https://api.todoist.com");
-    let token_set = |environment: &dyn Environment| {
-        config.secrets(environment).iter().find(|s| s.source == "TODOIST_API_TOKEN").map(|s| s.set)
-    };
-    assert_eq!(token_set(&none()), Some(false));
-    assert_eq!(token_set(&Vars(HashMap::from([("TODOIST_API_TOKEN", "  ")]))), Some(false));
-    assert_eq!(token_set(&Vars(HashMap::from([("TODOIST_API_TOKEN", "abc")]))), Some(true));
-    let name = config.secrets(&none()).into_iter().find(|s| s.source == "TODOIST_API_TOKEN").unwrap().name;
-    assert_eq!(name, "Todoist API token");
+    assert!(config.secrets(&none()).iter().all(|s| !s.source.contains("TODOIST")));
     let fixed = config.fixed(&none());
     assert!(fixed.contains(&("connectors.todoist.url", Some("https://api.todoist.com".to_string()))));
 }

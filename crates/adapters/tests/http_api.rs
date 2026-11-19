@@ -2193,23 +2193,15 @@ mod sync {
 
         let (status, list) = api.call("GET", "/sync", None).await;
         assert_eq!(status, 200);
-        let shown: Vec<(&str, &str, &str, bool)> = list
+        let shown: Vec<(&str, &str, bool)> = list
             .as_array()
             .unwrap()
             .iter()
             .map(|v| {
-                (
-                    v["id"].as_str().unwrap(),
-                    v["name"].as_str().unwrap(),
-                    v["tokenVariable"].as_str().unwrap(),
-                    v["tokenSet"].as_bool().unwrap(),
-                )
+                (v["id"].as_str().unwrap(), v["name"].as_str().unwrap(), v["tokenSet"].as_bool().unwrap())
             })
             .collect();
-        assert_eq!(
-            shown,
-            [("acme", "Acme", "ACME_API_TOKEN", true), ("bolt", "Bolt Tasks", "BOLT_API_TOKEN", true)]
-        );
+        assert_eq!(shown, [("acme", "Acme", true), ("bolt", "Bolt Tasks", true)]);
 
         let (status, connected) = api.call("POST", "/sync/bolt/connect", None).await;
         assert_eq!(
@@ -2225,6 +2217,8 @@ mod sync {
             ("POST", "/sync/nope/disconnect", None),
             ("PUT", "/sync/nope/settings", Some(settings)),
             ("POST", "/sync/nope/run", None),
+            ("PUT", "/sync/nope/token", Some(json!({ "token": "secret-value" }))),
+            ("DELETE", "/sync/nope/token", None),
         ] {
             let (status, problem) = api.call(method, path, body).await;
             assert_eq!(
@@ -2233,6 +2227,60 @@ mod sync {
                 "{method} {path}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn the_token_is_stored_and_removed_and_no_answer_shows_its_value() {
+        let api = with_extension();
+        let (status, view) = api.call("DELETE", "/sync/acme/token", None).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(false)));
+
+        let (status, view) =
+            api.call("PUT", "/sync/acme/token", Some(json!({ "token": "  secret-value\n" }))).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(true)));
+        assert!(!view.to_string().contains("secret-value"));
+        let (_, list) = api.call("GET", "/sync", None).await;
+        assert_eq!(list[0]["tokenSet"], true);
+        assert!(!list.to_string().contains("secret-value"));
+        assert_eq!(
+            pa_application::port::outbound::ExtensionStore::get(&*api.fakes.store, "acme", "token").unwrap(),
+            Some("secret-value".to_string())
+        );
+
+        let (status, view) = api.call("DELETE", "/sync/acme/token", None).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(false)));
+    }
+
+    #[tokio::test]
+    async fn a_blank_token_is_a_bad_request_and_changes_nothing() {
+        let api = with_extension();
+        for token in ["", "   \n"] {
+            let (status, problem) =
+                api.call("PUT", "/sync/acme/token", Some(json!({ "token": token }))).await;
+            assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        }
+        let (_, view) = api.sync_view().await;
+        assert_eq!(view["tokenSet"], true);
+    }
+
+    #[tokio::test]
+    async fn the_token_cannot_be_replaced_or_removed_while_connected_and_disconnecting_keeps_it() {
+        let api = with_extension();
+        api.call("POST", "/sync/acme/connect", None).await;
+
+        let (status, problem) = api.call("PUT", "/sync/acme/token", Some(json!({ "token": "other" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("connected")));
+        assert_eq!(problem["description"], "Disconnect before the token is replaced or removed.");
+        let (status, problem) = api.call("DELETE", "/sync/acme/token", None).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("connected")));
+        let (_, view) = api.sync_view().await;
+        assert_eq!(view["tokenSet"], true);
+
+        api.call("POST", "/sync/acme/disconnect", None).await;
+        let (_, view) = api.sync_view().await;
+        assert_eq!((view["connected"].clone(), view["tokenSet"].clone()), (json!(false), json!(true)));
+        let (status, view) = api.call("DELETE", "/sync/acme/token", None).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(false)));
     }
 
     #[tokio::test]

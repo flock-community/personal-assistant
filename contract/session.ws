@@ -719,9 +719,8 @@ type SyncProject {
 }
 
 /* A task Extension and its Sync (ADR 0047). id is the Connector's name as a link stores it (the linked of a Project, Task
-   or Subtask) and what the paths below take; name is what the client shows the user. tokenVariable is the environment
-   variable the backend reads the token from. tokenSet false: the backend has no token for the Connector and connect
-   is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
+   or Subtask) and what the paths below take; name is what the client shows the user. tokenSet: a token is stored for the
+   Extension (ADR 0051); the value is never in a view. False: connect is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
    the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
    and deletes included, until the user confirms again with ConnectSync. keepAll: every project is kept,
    also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
@@ -730,7 +729,6 @@ type SyncProject {
 type SyncView {
   id: String,
   name: String,
-  tokenVariable: String,
   tokenSet: Boolean,
   connected: Boolean,
   changesApproved: Boolean,
@@ -757,7 +755,7 @@ type SyncSettings {
 
 /* Every task Extension the backend has, also one with no token, each with its own Sync. An Extension the backend no
    longer has but that stored Projects, Tasks, changes or an answer still name is listed after them: its id is its
-   name, tokenSet is false, it reads and sends nothing, and it can be disconnected and its projects stopped being kept.
+   name, it reads and sends nothing, and it can be disconnected and its projects stopped being kept.
    The paths below name one by its id; an id no Extension has and nothing stored names is 404. */
 endpoint GetSyncs GET /sync -> {
   200 -> SyncView[]
@@ -783,6 +781,29 @@ endpoint DisconnectSync POST /sync/{extension: String}/disconnect -> {
 endpoint SaveSyncSettings PUT SyncSettings /sync/{extension: String}/settings -> {
   200 -> SyncView
   400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* The token the user enters for an Extension (ADR 0051). It is stored in the Extension's own storage and shown nowhere. */
+type SyncToken {
+  token: String
+}
+
+/* Stores the token for the Extension, trimmed, in place of one stored before. 400 with code invalid-fields when it is
+   blank. 409 with code connected while the Extension is connected: a different token can be a different account, and the
+   links would then point at the wrong tasks. Disconnect first. */
+endpoint SetSyncToken PUT SyncToken /sync/{extension: String}/token -> {
+  200 -> SyncView
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Removes the Extension's token, also for an Extension the backend no longer has. 409 with code connected, as above.
+   Disconnecting keeps the token. Erase Everything keeps it. */
+endpoint RemoveSyncToken DELETE /sync/{extension: String}/token -> {
+  200 -> SyncView
   404 -> Problem
   409 -> Problem
 }

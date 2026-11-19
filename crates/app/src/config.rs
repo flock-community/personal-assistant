@@ -837,11 +837,6 @@ impl Config {
                 set: !self.calendar.ics_url.is_empty(),
             },
         ];
-        secrets.extend(crate::extensions::shipped(self).into_iter().map(|extension| SecretStatus {
-            name: format!("{} API token", extension.description.name),
-            set: extension.token(environment).is_some(),
-            source: extension.description.token_variable,
-        }));
         secrets.extend(GMAIL_CREDENTIALS.map(|name| {
             SecretStatus {
                 name: match name {

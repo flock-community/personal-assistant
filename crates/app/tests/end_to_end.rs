@@ -342,12 +342,11 @@ async fn a_gmail_connector_switched_on_in_the_client_without_credentials_does_no
     assert_eq!(view["restartPending"], json!(["connectors.gmail.enabled"]));
 }
 
-struct TodoistToken;
-
-impl Environment for TodoistToken {
-    fn var(&self, name: &str) -> Option<String> {
-        (name == "TODOIST_API_TOKEN").then(|| "test-token".to_string())
-    }
+/// The user enters the token in Settings (ADR 0051).
+async fn enter_token(app: &pa_app::App) {
+    let view = call(&app.router, "PUT", "/sync/todoist/token", Some(json!({ "token": "test-token" }))).await;
+    assert_eq!(view["tokenSet"], true);
+    assert!(!view.to_string().contains("test-token"));
 }
 
 async fn fake_todoist() -> MockServer {
@@ -388,7 +387,8 @@ async fn a_task_at_a_fake_todoist_is_listed_as_a_linked_task() {
     let todoist = fake_todoist().await;
     let dir = tempfile::TempDir::new().unwrap();
     let config = config_for(&todoist, &dir);
-    let app = pa_app::compose(&config, &TodoistToken).unwrap();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    enter_token(&app).await;
 
     call(&app.router, "POST", "/sync/todoist/connect", None).await;
     let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
@@ -422,7 +422,7 @@ async fn with_no_token_or_while_not_connected_nothing_is_sent_to_todoist() {
     let dir = tempfile::TempDir::new().unwrap();
     let config = config_for(&todoist, &dir);
 
-    // No token: the start works, and the Sync does nothing even when the user's answer is stored.
+    // No token stored: the start works, and the Sync does nothing even when the user's answer is stored.
     let app = pa_app::compose(&config, &NoVars).unwrap();
     connected_keeping_all(&config);
     app.services.sync.get("todoist").unwrap().run().await;
@@ -431,7 +431,8 @@ async fn with_no_token_or_while_not_connected_nothing_is_sent_to_todoist() {
     std::fs::remove_file(&config.database.path).unwrap();
 
     // A token and no answer from the user.
-    let app = pa_app::compose(&config, &TodoistToken).unwrap();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    enter_token(&app).await;
     app.services.sync.get("todoist").unwrap().run().await;
     app.services.sync.get("todoist").unwrap().run_if_due().await;
 

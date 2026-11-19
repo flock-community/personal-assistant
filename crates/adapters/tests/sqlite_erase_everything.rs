@@ -5,9 +5,9 @@ use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, DisclosureStore,
-    ErasedData, FactStore, HarnessStore, MailAssistStore, PageSources, PersonalDataStore, RelationStore,
-    RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore,
-    VaultSettingStore, WrittenPage,
+    ErasedData, ExtensionStore, FactStore, HarnessStore, MailAssistStore, PageSources, PersonalDataStore,
+    RelationStore, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
+    ThreadSummaryStore, VaultSettingStore, WrittenPage,
 };
 use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
@@ -40,6 +40,7 @@ const KEPT: &[&str] = &[
     "modes",
     "mode_defaults",
     "extension_settings",
+    "extension_storage",
     "schema_history",
 ];
 
@@ -341,6 +342,8 @@ fn fill(store: &SqliteStore) -> SessionId {
             },
         )
         .unwrap();
+    // The Extension's storage is setup and stays.
+    store.set("acme", "token", "stored-secret-value").unwrap();
     // A change waiting to be sent, and the Disclosure of an earlier send, which belongs to no Session (ADR 0049).
     store
         .add_change(&PendingChange {
@@ -459,6 +462,7 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
             interval_minutes: 15
         }
     );
+    assert_eq!(store.get("acme", "token").unwrap().as_deref(), Some("stored-secret-value"));
     assert!(ThreadStore::all(&store).unwrap().is_empty());
     assert!(BlockedCallLog::all(&store).unwrap().is_empty());
 

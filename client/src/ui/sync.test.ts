@@ -5,7 +5,6 @@ import { dropped, modeOf, needsConfirm, settingsFor, settingsOf, stage, validInt
 const view: SyncView = {
   id: "acme",
   name: "Acme",
-  tokenVariable: "ACME_API_TOKEN",
   tokenSet: true,
   connected: true,
   changesApproved: true,

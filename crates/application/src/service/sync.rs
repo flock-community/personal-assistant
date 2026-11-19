@@ -15,8 +15,8 @@ use pa_domain::tasks::{
 use super::{Ports, kind};
 use crate::port::inbound::{SyncChange, SyncStatus, SyncView, TaskSync};
 use crate::port::outbound::{
-    Clock, DisclosureStore, ExtensionDescription, ExtensionError, LinkedItem, RegisteredExtension,
-    StoreError, SyncStore, TaskExtension, Transactions, in_transaction,
+    Clock, DisclosureStore, ExtensionDescription, ExtensionError, ExtensionStorage, LinkedItem,
+    RegisteredExtension, StoreError, SyncStore, TOKEN_KEY, TaskExtension, Transactions, in_transaction,
 };
 
 /// The most Tasks one Sync deletes (ADR 0047). The rest wait for the next Sync.
@@ -43,8 +43,10 @@ enum Point {
 /// Connector that the Sync has not seen.
 pub struct SyncService {
     description: ExtensionDescription,
-    /// None without a token: nothing is read or sent.
+    /// None when the build does not have the Extension: nothing is read or sent.
     extension: Option<Arc<dyn TaskExtension>>,
+    /// Where the token is stored (ADR 0051). Without one nothing is read or sent either.
+    storage: ExtensionStorage,
     store: Arc<dyn SyncStore>,
     transactions: Arc<dyn Transactions>,
     disclosures: Arc<dyn DisclosureStore>,
@@ -105,6 +107,7 @@ impl SyncService {
         Self {
             description: registered.description.clone(),
             extension: registered.client.clone(),
+            storage: ExtensionStorage::new(ports.extension_storage.clone(), &registered.description.id),
             store: ports.sync.clone(),
             transactions: ports.transactions.clone(),
             disclosures: ports.disclosures.clone(),
@@ -136,10 +139,30 @@ impl SyncService {
         self.wake.notified().await;
     }
 
-    /// One Sync. Does nothing with no Extension (no token) or while not connected. A failed read is logged by kind and
+    /// Whether a token is stored for the Extension.
+    fn token_stored(&self) -> Result<bool, StoreError> {
+        Ok(self.storage.get(TOKEN_KEY)?.is_some())
+    }
+
+    /// Whether there is an Extension to call and a token to call it with. A failed read of the storage counts as no and
+    /// is logged by kind.
+    fn ready(&self) -> bool {
+        if self.extension.is_none() {
+            return false;
+        }
+        self.token_stored().unwrap_or_else(|error| {
+            tracing::warn!(error = kind(&error), "the token could not be looked up");
+            false
+        })
+    }
+
+    /// One Sync. Does nothing with no Extension or no token, or while not connected. A failed read is logged by kind and
     /// changes nothing.
     pub async fn run(&self) {
         let Some(extension) = &self.extension else { return };
+        if !self.ready() {
+            return;
+        }
         let _running = self.hold().await;
         // A request made after the Connector asked to slow down (or woken before it) waits for the interval tick.
         if self.slowed.load(Ordering::SeqCst) {
@@ -170,7 +193,7 @@ impl SyncService {
 
     /// Runs a Sync when the Extension's interval has passed since the last one. The background loop calls this.
     pub async fn run_if_due(&self) {
-        if self.extension.is_none() {
+        if !self.ready() {
             return;
         }
         let Ok(settings) = self.store.extension_settings(self.id()) else { return };
@@ -187,7 +210,7 @@ impl SyncService {
     /// the interval and these requests make a Sync. Ignored after the Connector asked to slow down, until the next
     /// interval tick. Returns at once: the loop that waits on `woken` runs the Sync.
     pub fn notice(&self) {
-        if self.extension.is_some() && !self.slowed.load(Ordering::SeqCst) {
+        if self.ready() && !self.slowed.load(Ordering::SeqCst) {
             self.request();
         }
     }
@@ -1454,8 +1477,7 @@ impl Syncs {
     /// A Sync for an Extension that stored rows name and the build does not register: listed under its id, with no
     /// client, so it can be seen, disconnected and its Projects stopped being kept, and nothing is read or sent.
     fn unregistered(&self, id: &str) -> SyncService {
-        let description =
-            ExtensionDescription { id: id.into(), name: id.into(), token_variable: String::new() };
+        let description = ExtensionDescription { id: id.into(), name: id.into() };
         SyncService::new(&self.ports, &RegisteredExtension { description, client: None })
     }
 
@@ -1528,6 +1550,20 @@ impl TaskSync for Syncs {
         }
     }
 
+    async fn set_token(&self, extension: &str, token: &str) -> Result<SyncChange, StoreError> {
+        match self.resolve(extension)? {
+            Some(service) => service.set_token(token).await,
+            None => Ok(SyncChange::UnknownExtension),
+        }
+    }
+
+    async fn remove_token(&self, extension: &str) -> Result<SyncChange, StoreError> {
+        match self.resolve(extension)? {
+            Some(service) => service.remove_token().await,
+            None => Ok(SyncChange::UnknownExtension),
+        }
+    }
+
     async fn run_now(&self, extension: &str) -> Result<Option<SyncView>, StoreError> {
         match self.resolve(extension)? {
             Some(service) => {
@@ -1559,7 +1595,7 @@ impl SyncService {
         }
         Ok(SyncView {
             extension: self.description.clone(),
-            token_set: self.extension.is_some(),
+            token_set: self.token_stored()?,
             settings: self.store.extension_settings(connector)?,
             status,
             projects: self.store.connector_projects(connector)?,
@@ -1570,11 +1606,62 @@ impl SyncService {
         if self.extension.is_none() {
             return Ok(SyncChange::NoToken);
         }
-        self.change_settings(|settings| {
+        // The token is looked up in the transaction that writes the answer, so a removal cannot come between.
+        let connector = self.id();
+        let connected = in_transaction(self.transactions.as_ref(), || {
+            if !self.token_stored()? {
+                return Ok(false);
+            }
+            let mut settings = self.store.extension_settings(connector)?;
             settings.connected_at = Some(self.clock.now());
             settings.consent = Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION });
+            self.store.save_extension_settings(connector, &settings)?;
+            Ok(true)
         })?;
+        if !connected {
+            return Ok(SyncChange::NoToken);
+        }
         self.notice();
+        Ok(SyncChange::Saved(Box::new(self.view().await?)))
+    }
+
+    /// Stores the token (ADR 0051), trimmed. Refused for an Extension the build does not have. While connected it is
+    /// refused when a token is stored, because a different token can be a different account and the links would then
+    /// point at the wrong tasks; it is accepted when none is stored, so a connected Extension can be given its token.
+    pub async fn set_token(&self, token: &str) -> Result<SyncChange, StoreError> {
+        if self.extension.is_none() {
+            return Ok(SyncChange::UnknownExtension);
+        }
+        let token = token.trim();
+        if token.is_empty() {
+            return Ok(SyncChange::Invalid);
+        }
+        let stored = in_transaction(self.transactions.as_ref(), || {
+            if self.connector_settings()?.connected_at.is_some() && self.token_stored()? {
+                return Ok(false);
+            }
+            self.storage.set(TOKEN_KEY, token)?;
+            Ok(true)
+        })?;
+        if !stored {
+            return Ok(SyncChange::Connected);
+        }
+        self.notice();
+        Ok(SyncChange::Saved(Box::new(self.view().await?)))
+    }
+
+    /// Removes the token, also for an Extension the build does not have. Refused while connected.
+    pub async fn remove_token(&self) -> Result<SyncChange, StoreError> {
+        let removed = in_transaction(self.transactions.as_ref(), || {
+            if self.connector_settings()?.connected_at.is_some() {
+                return Ok(false);
+            }
+            self.storage.remove(TOKEN_KEY)?;
+            Ok(true)
+        })?;
+        if !removed {
+            return Ok(SyncChange::Connected);
+        }
         Ok(SyncChange::Saved(Box::new(self.view().await?)))
     }
 
@@ -1664,15 +1751,6 @@ impl SyncService {
 
     fn connector_settings(&self) -> Result<ExtensionSettings, StoreError> {
         self.store.extension_settings(self.id())
-    }
-
-    fn change_settings(&self, change: impl FnOnce(&mut ExtensionSettings)) -> Result<(), StoreError> {
-        let connector = self.id();
-        in_transaction(self.transactions.as_ref(), || {
-            let mut settings = self.store.extension_settings(connector)?;
-            change(&mut settings);
-            self.store.save_extension_settings(connector, &settings)
-        })
     }
 }
 

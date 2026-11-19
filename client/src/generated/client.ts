@@ -41,6 +41,8 @@ import {GetSyncs} from "./endpoint/GetSyncs"
 import {ConnectSync} from "./endpoint/ConnectSync"
 import {DisconnectSync} from "./endpoint/DisconnectSync"
 import {SaveSyncSettings} from "./endpoint/SaveSyncSettings"
+import {SetSyncToken} from "./endpoint/SetSyncToken"
+import {RemoveSyncToken} from "./endpoint/RemoveSyncToken"
 import {RunSync} from "./endpoint/RunSync"
 import {GetRounds} from "./endpoint/GetRounds"
 import {RunRound} from "./endpoint/RunRound"
@@ -152,6 +154,7 @@ import {type VaultChoice} from "./model/VaultChoice"
 import {type SyncProject} from "./model/SyncProject"
 import {type SyncView} from "./model/SyncView"
 import {type SyncSettings} from "./model/SyncSettings"
+import {type SyncToken} from "./model/SyncToken"
 import {type RoundOutcome} from "./model/RoundOutcome"
 import {type Round} from "./model/Round"
 import {type RoundBrief} from "./model/RoundBrief"
@@ -439,6 +442,18 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = SaveSyncSettings.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return SaveSyncSettings.client(serialization).from(rawResponse)
+  },
+  SetSyncToken: async (params: {"extension": string, "body": SyncToken}) => {
+    const req = SetSyncToken.request(params)
+    const rawRequest = SetSyncToken.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SetSyncToken.client(serialization).from(rawResponse)
+  },
+  RemoveSyncToken: async (params: {"extension": string}) => {
+    const req = RemoveSyncToken.request(params)
+    const rawRequest = RemoveSyncToken.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RemoveSyncToken.client(serialization).from(rawResponse)
   },
   RunSync: async (params: {"extension": string}) => {
     const req = RunSync.request(params)

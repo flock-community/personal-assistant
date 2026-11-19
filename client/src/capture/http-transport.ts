@@ -727,6 +727,18 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async setSyncToken(extension: string, token: string): Promise<SyncView> {
+      const response = await answered(() => api.SetSyncToken({ extension, body: { token } }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async removeSyncToken(extension: string): Promise<SyncView> {
+      const response = await answered(() => api.RemoveSyncToken({ extension }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
     async getRounds(): Promise<RoundStatus> {
       const { body } = await answered(() => api.GetRounds());
       return {

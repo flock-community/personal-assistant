@@ -878,6 +878,8 @@ export function App() {
       onDisconnect: (extension) => syncCall(() => transportRef.current.disconnectSync(extension)),
       onSave: (extension, settings) => syncCall(() => transportRef.current.saveSync(extension, settings)),
       onRunNow: (extension) => syncCall(() => transportRef.current.runSync(extension)),
+      onSetToken: (extension, token) => syncCall(() => transportRef.current.setSyncToken(extension, token)),
+      onRemoveToken: (extension) => syncCall(() => transportRef.current.removeSyncToken(extension)),
     }),
     [syncCall],
   );

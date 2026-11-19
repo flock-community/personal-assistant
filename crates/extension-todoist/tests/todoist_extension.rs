@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use pa_application::port::outbound::TaskExtension;
+use pa_application::port::outbound::{ExtensionStorage, ExtensionStore, TOKEN_KEY, TaskExtension};
 use pa_application::testing::InMemoryStore;
 use pa_domain::tasks::{Removal, TaskChange, Was};
 use pa_extension_todoist::{TodoistConfig, TodoistExtension, description};
@@ -15,9 +15,15 @@ const SUBTASKS: &str = include_str!("fixtures/subtasks.json");
 const PROJECT_ARCHIVED: &str = include_str!("fixtures/project-archived.json");
 const PROJECT_DELETED: &str = include_str!("fixtures/project-deleted.json");
 
+/// The store holds the token under the key and is also the log of blocked calls.
 fn extension(server: &MockServer) -> (TodoistExtension, Arc<InMemoryStore>) {
-    let blocked = Arc::new(InMemoryStore::default());
-    (TodoistExtension::new(&server.uri(), "test-token", blocked.clone()).unwrap(), blocked)
+    let store = Arc::new(InMemoryStore::default());
+    store.set("todoist", TOKEN_KEY, "test-token").unwrap();
+    (TodoistExtension::new(&server.uri(), storage(&store), store.clone()).unwrap(), store)
+}
+
+fn storage(store: &Arc<InMemoryStore>) -> ExtensionStorage {
+    ExtensionStorage::new(store.clone(), "todoist")
 }
 
 fn json(body: &str) -> ResponseTemplate {
@@ -87,6 +93,35 @@ async fn a_refused_token_is_that_kind_of_error_and_does_not_carry_the_token() {
 }
 
 #[tokio::test]
+async fn with_no_token_stored_it_sends_nothing_and_answers_that_the_credentials_are_refused() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(json(EVERYTHING)).mount(&server).await;
+    let (todoist, store) = extension(&server);
+    store.remove("todoist", TOKEN_KEY).unwrap();
+
+    let error = todoist.changes(None).await.unwrap_err();
+
+    assert!(error.is_credentials_refused());
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_token_is_read_from_the_storage_on_each_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(header("Authorization", "Bearer second"))
+        .respond_with(json(EVERYTHING))
+        .mount(&server)
+        .await;
+    let (todoist, store) = extension(&server);
+    store.set("todoist", TOKEN_KEY, "second").unwrap();
+
+    todoist.changes(None).await.unwrap();
+
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_401_and_a_403_are_the_credentials_refused_and_a_500_is_not() {
     for (status, refused) in [(401, true), (403, true), (500, false)] {
         let server = MockServer::start().await;
@@ -101,11 +136,12 @@ async fn a_401_and_a_403_are_the_credentials_refused_and_a_500_is_not() {
 
 #[test]
 fn an_address_that_is_not_https_or_loopback_is_refused() {
-    let blocked = Arc::new(InMemoryStore::default());
-    assert!(TodoistExtension::new("http://example.invalid", "t", blocked.clone()).is_err());
-    assert!(TodoistExtension::new("not an address", "t", blocked.clone()).is_err());
-    assert!(TodoistExtension::new("https://api.todoist.com", "t", blocked.clone()).is_ok());
-    assert!(TodoistExtension::new("http://127.0.0.1:8080", "t", blocked).is_ok());
+    let store = Arc::new(InMemoryStore::default());
+    let new = |url: &str| TodoistExtension::new(url, storage(&store), store.clone());
+    assert!(new("http://example.invalid").is_err());
+    assert!(new("not an address").is_err());
+    assert!(new("https://api.todoist.com").is_ok());
+    assert!(new("http://127.0.0.1:8080").is_ok());
 }
 
 #[tokio::test]
@@ -892,11 +928,10 @@ async fn a_delete_sends_one_item_delete_and_a_task_already_gone_counts_as_delete
 }
 
 #[test]
-fn it_describes_itself_with_the_id_a_link_stores_its_name_and_the_variable_that_holds_the_token() {
+fn it_describes_itself_with_the_id_a_link_stores_and_its_name() {
     let description = description();
 
     assert_eq!(description.id, "todoist");
     assert_eq!(description.name, "Todoist");
-    assert_eq!(description.token_variable, "TODOIST_API_TOKEN");
     assert_eq!(TodoistConfig::default().url, "https://api.todoist.com");
 }

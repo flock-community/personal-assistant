@@ -880,7 +880,8 @@ pub struct SyncStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyncView {
     pub extension: ExtensionDescription,
-    /// False when the Extension's token is not set: the client then offers no connect.
+    /// Whether a token is stored for the Extension (ADR 0051); the value is never in a view. False: the client then
+    /// offers no connect.
     pub token_set: bool,
     pub settings: ExtensionSettings,
     pub status: SyncStatus,
@@ -895,6 +896,8 @@ pub enum SyncChange {
     UnknownExtension,
     NoToken,
     NotConnected,
+    /// The Extension is connected: a stored token cannot be replaced or removed.
+    Connected,
     Invalid,
     /// A project that has a local Project is no longer kept, and the answer for its Tasks is missing. Nothing was
     /// saved.
@@ -926,6 +929,13 @@ pub trait TaskSync: Send + Sync {
         interval_minutes: u32,
         unkept: Option<Unkept>,
     ) -> Result<SyncChange, StoreError>;
+
+    /// Stores the token for the Extension, trimmed (ADR 0051). Invalid for a blank one. Connected while the Extension is
+    /// connected. The token is never read back out through this port.
+    async fn set_token(&self, extension: &str, token: &str) -> Result<SyncChange, StoreError>;
+
+    /// Removes the Extension's token, also for one the build no longer registers. Connected while connected.
+    async fn remove_token(&self, extension: &str) -> Result<SyncChange, StoreError>;
 
     /// Starts a Sync now, for the user's button and after a change to a Linked item of this Extension.
     async fn run_now(&self, extension: &str) -> Result<Option<SyncView>, StoreError>;

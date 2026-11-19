@@ -270,5 +270,5 @@ fn the_calendar_address_and_the_gmail_credentials_are_in_no_committed_file() {
     assert!(example.contains("[connectors.gmail]\nenabled = false"));
     assert!(example.contains("[connectors.web_search]\nenabled = false"));
     assert!(example.contains("[connectors.todoist]"));
-    assert!(!example.contains("TODOIST_API_TOKEN="));
+    assert!(!example.contains("TODOIST_API_TOKEN"));
 }

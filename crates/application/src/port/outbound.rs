@@ -864,8 +864,52 @@ pub struct ExtensionDescription {
     pub id: String,
     /// What the user reads in texts.
     pub name: String,
-    /// The environment variable that holds the token, for the hint shown while it is not set.
-    pub token_variable: String,
+}
+
+/// The key under which an Extension's storage holds the token for its Connector (ADR 0051). Part of the contract.
+pub const TOKEN_KEY: &str = "token";
+
+/// The key-value rows of every Extension (ADR 0051). Every value is secret: nothing that reads one shows it, and no
+/// error names one. Reached through an `ExtensionStorage`, which names the Extension.
+pub trait ExtensionStore: Send + Sync {
+    fn get(&self, extension: &str, key: &str) -> Result<Option<String>, StoreError>;
+
+    /// Inserts the value or replaces the one under the key.
+    fn set(&self, extension: &str, key: &str, value: &str) -> Result<(), StoreError>;
+
+    fn remove(&self, extension: &str, key: &str) -> Result<(), StoreError>;
+}
+
+/// The storage of one Extension: bound to its id when made, so an Extension has no way to name another one's rows.
+#[derive(Clone)]
+pub struct ExtensionStorage {
+    store: Arc<dyn ExtensionStore>,
+    extension: String,
+}
+
+impl ExtensionStorage {
+    pub fn new(store: Arc<dyn ExtensionStore>, extension: &str) -> Self {
+        Self { store, extension: extension.into() }
+    }
+
+    pub fn get(&self, key: &str) -> Result<Option<String>, StoreError> {
+        self.store.get(&self.extension, key)
+    }
+
+    pub fn set(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        self.store.set(&self.extension, key, value)
+    }
+
+    pub fn remove(&self, key: &str) -> Result<(), StoreError> {
+        self.store.remove(&self.extension, key)
+    }
+}
+
+// A derived Debug would print the store's values; the handle shows only whose it is.
+impl std::fmt::Debug for ExtensionStorage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtensionStorage").field("extension", &self.extension).finish_non_exhaustive()
+    }
 }
 
 /// A task Extension the backend ships. Listed also without a token; then it has no client and sends nothing.

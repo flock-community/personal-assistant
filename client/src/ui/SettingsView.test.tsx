@@ -125,21 +125,27 @@ describe("SettingsView with Rounds", () => {
 });
 
 describe("the section of a task Extension", () => {
-  const acme: SyncView = { id: "acme", name: "Acme", tokenVariable: "ACME_API_TOKEN", tokenSet: false, connected: false, changesApproved: false, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
+  const acme: SyncView = { id: "acme", name: "Acme", tokenSet: false, connected: false, changesApproved: false, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
   const unused = async () => ({ ok: false as const, problem: "unused" });
-  const actions = { onLoad: unused, onConnect: unused, onDisconnect: unused, onSave: unused, onRunNow: unused };
-  const listing = { onList: async () => ({ ok: true as const, value: [] as SyncView[] }), onConnect: unused, onDisconnect: unused, onSave: unused, onRunNow: unused };
+  const actions = { onLoad: unused, onConnect: unused, onDisconnect: unused, onSave: unused, onRunNow: unused, onSetToken: unused, onRemoveToken: unused };
+  const listing = { onList: async () => ({ ok: true as const, value: [] as SyncView[] }), onConnect: unused, onDisconnect: unused, onSave: unused, onRunNow: unused, onSetToken: unused, onRemoveToken: unused };
 
-  it("with no token says so and has no Connect button", () => {
+  it("with no token asks for one in a password field and has no Connect button", () => {
     const html = renderToStaticMarkup(<ExtensionSection {...actions} initial={acme} />);
 
-    expect(html).toContain("Acme needs a token. Set ACME_API_TOKEN in the environment of the backend and start it again.");
-    expect(html).toContain(noTokenText(acme));
+    expect(html).toContain("Acme needs a token. The token is stored in the assistant&#x27;s database and is not shown again.");
+    expect(html).toContain(noTokenText(acme).replace("'", "&#x27;"));
+    expect(html).toMatch(/<label[^>]*>API token<\/label><input[^>]*type="password"[^>]*autoComplete="new-password"/);
+    expect(html).toContain(">Save token</button>");
     expect(html).not.toContain("Connect");
+    expect(html).not.toContain("Remove token");
   });
 
   it("with a token offers Connect, and once connected shows the projects, the interval and the buttons", () => {
-    expect(renderToStaticMarkup(<ExtensionSection {...actions} initial={{ ...acme, tokenSet: true }} />)).toContain("Connect Acme");
+    const offered = renderToStaticMarkup(<ExtensionSection {...actions} initial={{ ...acme, tokenSet: true }} />);
+    expect(offered).toContain("Connect Acme");
+    expect(offered).toContain(">Remove token</button>");
+    expect(offered).not.toContain('type="password"');
 
     const html = renderToStaticMarkup(
       <ExtensionSection
@@ -155,14 +161,22 @@ describe("the section of a task Extension", () => {
     expect(html).toContain("3 deleted tasks are removed at the next Sync.");
   });
 
+  it("when connected with no token stored it shows the token field and says nothing is read", () => {
+    const html = renderToStaticMarkup(<ExtensionSection {...actions} initial={{ ...acme, connected: true, changesApproved: true }} />);
+
+    expect(html).toContain('type="password"');
+    expect(html).toContain("No token is stored now, so nothing is read.");
+    expect(html).toContain(">Save token</button>");
+  });
+
   it("shows one section for each task Extension listed, each with its own name", () => {
-    const bolt = { ...acme, id: "bolt", name: "Bolt", tokenVariable: "BOLT_API_TOKEN", tokenSet: true };
+    const bolt = { ...acme, id: "bolt", name: "Bolt", tokenSet: true };
 
     const html = renderToStaticMarkup(<ExtensionSections {...listing} initial={[acme, bolt]} />);
 
     expect(html).toContain('aria-label="Acme"');
     expect(html).toContain('aria-label="Bolt"');
-    expect(html).toContain("Acme needs a token. Set ACME_API_TOKEN");
+    expect(html).toContain("Acme needs a token.");
     expect(html).toContain("Connect Bolt");
     expect(html).not.toContain("Connect Acme");
   });

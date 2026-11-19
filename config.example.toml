@@ -164,8 +164,8 @@ url = "http://127.0.0.1:8888"
 
 # The Todoist Extension (ADR 0046, ADR 0047), one of the task Extensions the backend ships; each has its own section.
 # You connect it in the client's settings, and choose there which projects are kept as Linked Tasks. A Sync in the
-# background reads them. The token comes from TODOIST_API_TOKEN only; without it the client says so and offers no
-# connect.
+# background reads them. You enter the token in the same place; the assistant keeps it in its database (ADR 0051), never in
+# this file. Without a token the client offers no connect.
 [connectors.todoist]
 url = "https://api.todoist.com"
 

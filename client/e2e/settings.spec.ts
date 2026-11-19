@@ -124,7 +124,6 @@ test.describe("Todoist", () => {
   const view = (patch: object) => ({
     id: "todoist",
     name: "Todoist",
-    tokenVariable: "TODOIST_API_TOKEN",
     tokenSet: true,
     connected: false,
     changesApproved: false,
@@ -142,13 +141,29 @@ test.describe("Todoist", () => {
     ...patch,
   });
 
-  test("with no token the section says so and offers no connect", async ({ page }) => {
+  test("with no token the section asks for one and offers no connect; the token is saved, the field is emptied and the token can be removed", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: "Settings" }).click();
     const section = page.getByRole("region", { name: "Todoist" });
 
-    await expect(section).toContainText("Todoist needs a token. Set TODOIST_API_TOKEN");
-    await expect(section.getByRole("button")).toHaveCount(0);
+    await expect(section).toContainText("Todoist needs a token. The token is stored in the assistant's database and is not shown again.");
+    await expect(section.getByRole("button", { name: /Connect/ })).toHaveCount(0);
+    const field = section.getByLabel("API token");
+    await expect(field).toHaveAttribute("type", "password");
+    await expect(field).toHaveAttribute("autocomplete", "new-password");
+
+    await field.fill("secret-value");
+    await section.getByRole("button", { name: "Save token" }).click();
+
+    await expect(section.getByRole("button", { name: "Connect Todoist" })).toBeVisible();
+    await expect(section.getByRole("button", { name: "Remove token" })).toBeVisible();
+    await expect(section.getByLabel("API token")).toHaveCount(0);
+    await expect(page.getByText("secret-value")).toHaveCount(0);
+
+    await section.getByRole("button", { name: "Remove token" }).click();
+
+    await expect(section.getByLabel("API token")).toHaveValue("");
+    await expect(section.getByRole("button", { name: /Connect/ })).toHaveCount(0);
   });
 
   test("the user connects Todoist, chooses a project and sets the interval", async ({ page }) => {
@@ -209,7 +224,6 @@ test("a connection made under the earlier text asks the user to confirm the new 
   let current = {
     id: "todoist",
     name: "Todoist",
-    tokenVariable: "TODOIST_API_TOKEN",
     tokenSet: true,
     connected: true,
     changesApproved: false,
@@ -249,7 +263,6 @@ test("the user stops keeping a project and chooses to keep its tasks", async ({ 
   const connected = {
     id: "todoist",
     name: "Todoist",
-    tokenVariable: "TODOIST_API_TOKEN",
     tokenSet: true,
     connected: true,
     changesApproved: true,
@@ -291,7 +304,6 @@ test("saving only the interval keeps the kept projects when the list of projects
   const erased = {
     id: "todoist",
     name: "Todoist",
-    tokenVariable: "TODOIST_API_TOKEN",
     tokenSet: true,
     connected: true,
     syncedAt: null,

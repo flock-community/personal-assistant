@@ -951,6 +951,13 @@ function scheduleReply(store: Store, sessionId: string, answers: string[]): void
   }, store.replyDelayMs);
 }
 
+// The fake's one task Extension. It keeps only whether a token is set, never the value (ADR 0051); it is never connected.
+let todoistTokenSet = false;
+
+function todoistView() {
+  return { id: "todoist", name: "Todoist", tokenSet: todoistTokenSet, connected: false, changesApproved: false, syncedAt: null, problem: null, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
+}
+
 function log(fields: Record<string, unknown>): void {
   // Threat model requirement 1: method, path, messageId(s), counts and
   // timings. Never text, not once, not behind a flag.
@@ -1230,9 +1237,21 @@ export function fakeBackend(): Plugin {
           } else next();
           return;
         }
+        if (url === "/sync/todoist/token" && (method === "PUT" || method === "DELETE") && !asleep) {
+          // The fake keeps whether a token is set, never the value.
+          void readBody(req).then((body) => {
+            const blank = method === "PUT" && (JSON.parse(body) as { token: string }).token.trim() === "";
+            if (blank) sendJson(res, 400, { code: "invalid-fields", description: "token" });
+            else {
+              todoistTokenSet = method === "PUT";
+              sendJson(res, 200, todoistView());
+            }
+            log({ method, path: url, status: blank ? 400 : 200 });
+          });
+          return;
+        }
         if (url === "/sync" && method === "GET" && !asleep) {
-          // The fake has no Todoist token, so the settings page shows the no-token text.
-          sendJson(res, 200, [{ id: "todoist", name: "Todoist", tokenVariable: "TODOIST_API_TOKEN", tokenSet: false, connected: false, changesApproved: false, syncedAt: null, problem: null, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] }]);
+          sendJson(res, 200, [todoistView()]);
           return;
         }
         if (url === "/harness" || url === "/vault") {

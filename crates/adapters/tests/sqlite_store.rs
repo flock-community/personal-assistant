@@ -1896,7 +1896,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 28);
+        assert_eq!(versions, 29);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.

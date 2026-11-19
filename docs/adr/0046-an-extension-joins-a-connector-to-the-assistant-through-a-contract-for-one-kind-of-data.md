@@ -2,6 +2,7 @@
 
 Amends ADR 0022.
 Amended by ADR 0050: the completion returns the task, and a removed task has a reason.
+Amended by ADR 0051: the Extension keeps its token in its own storage in the database, not in an environment variable.
 
 ## Context
 

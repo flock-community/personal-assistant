@@ -6,7 +6,6 @@ import type {SyncProject} from './SyncProject';
 export type SyncView = {
   "id": string,
   "name": string,
-  "tokenVariable": string,
   "tokenSet": boolean,
   "connected": boolean,
   "changesApproved": boolean,

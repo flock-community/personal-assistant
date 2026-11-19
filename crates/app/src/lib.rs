@@ -21,10 +21,10 @@ use pa_adapters::outbound::transcription::WhisperServer;
 use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
 use pa_application::port::inbound::{Consolidation, Mail, Notebook};
-use pa_application::port::outbound::HarnessStore;
 use pa_application::port::outbound::{
     BlockedCallLog, Calendar, Connector, NoTranscriber, NotebookFolder, SystemClock, Transcriber,
 };
+use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{HarnessStart, Ports, Services};
 use topcoat::router::Router;
 
@@ -82,7 +82,8 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     // The Notebook may lie inside the Vault; its pages reach the model through Recall only (ADR 0008).
     let vault = VaultDirectory::new(notebook_path, environment.var("HOME").map(Into::into));
     let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
-    let task_extensions = extensions::registered(config, environment, &blocked)?;
+    let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
+    let task_extensions = extensions::registered(config, &extension_storage, &blocked)?;
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),
@@ -116,6 +117,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         vault_settings: Arc::new(store.clone()),
         task_extensions,
         sync: Arc::new(store),
+        extension_storage,
     };
     let start = HarnessStart {
         defaults,

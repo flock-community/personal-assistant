@@ -1,6 +1,6 @@
 //! The Extension for Todoist (ADR 0046, ADR 0047, ADR 0049): one read of the changes through the Sync endpoint, one read
 //! of one task, and the writes: a command `item_close`, `item_uncomplete`, `item_update`, `item_add` or `item_delete`
-//! through the Sync endpoint. The token is a
+//! through the Sync endpoint. The token is read from the Extension's storage on each request (ADR 0051). It is a
 //! credential, so no log line and no error names it, and its client reaches only the origin of the configured address,
 //! over HTTPS (or loopback, for tests), without redirects.
 
@@ -11,7 +11,9 @@ use async_trait::async_trait;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use pa_adapters::outbound::egress::{Egress, GuardedClient};
-use pa_application::port::outbound::{BlockedCallLog, ExtensionDescription, ExtensionError, TaskExtension};
+use pa_application::port::outbound::{
+    BlockedCallLog, ExtensionDescription, ExtensionError, ExtensionStorage, TOKEN_KEY, TaskExtension,
+};
 use pa_domain::tasks::{Completion, NewTask, RemoteProject, RemoteTask, Removal, TaskChange, TaskChanges};
 use serde::Deserialize;
 
@@ -19,15 +21,11 @@ const MAX_BODY_BYTES: usize = 20_000_000;
 
 /// How Todoist describes itself to the core. The id is what a link, a setting and a Sync point store.
 pub fn description() -> ExtensionDescription {
-    ExtensionDescription {
-        id: "todoist".into(),
-        name: "Todoist".into(),
-        token_variable: "TODOIST_API_TOKEN".into(),
-    }
+    ExtensionDescription { id: "todoist".into(), name: "Todoist".into() }
 }
 
-/// The configuration of the Todoist Extension, the section `[connectors.todoist]`. The token comes from the environment
-/// variable the description names, never from a file.
+/// The configuration of the Todoist Extension, the section `[connectors.todoist]`. The token is not here: the user sets it,
+/// and it is kept in the Extension's storage (ADR 0051).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct TodoistConfig {
@@ -43,12 +41,16 @@ impl Default for TodoistConfig {
 pub struct TodoistExtension {
     client: GuardedClient,
     base: String,
-    token: String,
+    storage: ExtensionStorage,
 }
 
 impl TodoistExtension {
     /// `base_url` must be https, or http on a loopback host (for tests). The client reaches that origin only.
-    pub fn new(base_url: &str, token: &str, blocked: Arc<dyn BlockedCallLog>) -> Result<Self, String> {
+    pub fn new(
+        base_url: &str,
+        storage: ExtensionStorage,
+        blocked: Arc<dyn BlockedCallLog>,
+    ) -> Result<Self, String> {
         let url = reqwest::Url::parse(base_url).map_err(|_| "connectors.todoist.url is not an address")?;
         let loopback = url.host_str().is_some_and(|host| {
             host == "localhost"
@@ -62,13 +64,19 @@ impl TodoistExtension {
                 builder.connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(30))
             })
             .map_err(|_| "could not build the HTTP client".to_string())?;
-        Ok(Self { client, base: base_url.trim_end_matches('/').into(), token: token.into() })
+        Ok(Self { client, base: base_url.trim_end_matches('/').into(), storage })
     }
 
     /// The body of a 200 answer. No error carries the token or a body.
     async fn body(&self, request: reqwest::RequestBuilder) -> Result<Option<Vec<u8>>, ExtensionError> {
+        // No token stored is the same as one the Connector refused.
+        let token = self
+            .storage
+            .get(TOKEN_KEY)
+            .map_err(|_| ExtensionError("storage failed".into()))?
+            .ok_or_else(ExtensionError::credentials_refused)?;
         let mut response =
-            request.header("Authorization", format!("Bearer {}", self.token)).send().await.map_err(|e| {
+            request.header("Authorization", format!("Bearer {token}")).send().await.map_err(|e| {
                 ExtensionError(if e.is_timeout() { "timed out" } else { "not reached" }.into())
             })?;
         let status = response.status().as_u16();

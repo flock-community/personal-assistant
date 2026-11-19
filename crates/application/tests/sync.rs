@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SyncChange, TaskSync, Tasks};
-use pa_application::port::outbound::{Clock, DisclosureStore, ExtensionError, SyncStore, TaskStore};
+use pa_application::port::outbound::{
+    Clock, DisclosureStore, ExtensionError, ExtensionStore, SyncStore, TOKEN_KEY, TaskStore,
+};
 use pa_application::service::TaskTaint;
 use pa_application::service::{Ports, Services};
 use pa_application::testing::{FakeTaskExtension, Fakes};
@@ -889,6 +891,123 @@ async fn connecting_with_no_token_is_refused_and_stores_nothing() {
     assert_eq!(sync.fakes.store.extension_settings("acme").unwrap(), ExtensionSettings::default());
     let view = sync.services.sync.get("acme").unwrap().view().await.unwrap();
     assert!(!view.token_set);
+}
+
+#[tokio::test]
+async fn with_no_token_stored_nothing_is_read_and_connect_is_refused_though_the_extension_is_there() {
+    let sync = Sync::not_connected();
+    sync.fakes.store.remove("acme", TOKEN_KEY).unwrap();
+    shopping_and_inbox(&sync);
+    // The user's answer was stored while a token was there; the token is gone since.
+    sync.connected_keeping_all();
+    let acme = sync.services.sync.get("acme").unwrap();
+
+    acme.run().await;
+    acme.run_if_due().await;
+    acme.notice();
+
+    assert!(sync.fake.asked_since().is_empty());
+    assert!(!acme.view().await.unwrap().status.running);
+    assert!(sync.titles().is_empty());
+    assert_eq!(sync.services.sync.connect("acme").await.unwrap(), SyncChange::NoToken);
+}
+
+#[tokio::test]
+async fn a_token_is_stored_trimmed_and_removed_and_a_blank_one_is_refused() {
+    let sync = Sync::not_connected();
+    sync.fakes.store.remove("acme", TOKEN_KEY).unwrap();
+    let service = &sync.services.sync;
+
+    assert_eq!(service.set_token("acme", "  ").await.unwrap(), SyncChange::Invalid);
+    assert_eq!(sync.fakes.store.get("acme", TOKEN_KEY).unwrap(), None);
+    let SyncChange::Saved(view) = service.set_token("acme", " abc\n").await.unwrap() else {
+        panic!("not saved")
+    };
+    assert!(view.token_set);
+    assert_eq!(sync.fakes.store.get("acme", TOKEN_KEY).unwrap().as_deref(), Some("abc"));
+    // The next token replaces it.
+    service.set_token("acme", "def").await.unwrap();
+    assert_eq!(sync.fakes.store.get("acme", TOKEN_KEY).unwrap().as_deref(), Some("def"));
+    let SyncChange::Saved(view) = service.remove_token("acme").await.unwrap() else { panic!("not saved") };
+    assert!(!view.token_set);
+    assert_eq!(sync.fakes.store.get("acme", TOKEN_KEY).unwrap(), None);
+    assert_eq!(service.set_token("nope", "abc").await.unwrap(), SyncChange::UnknownExtension);
+    assert_eq!(service.remove_token("nope").await.unwrap(), SyncChange::UnknownExtension);
+}
+
+#[tokio::test]
+async fn a_connected_extension_with_no_token_takes_one_and_keeps_its_waiting_changes() {
+    let sync = Sync::new();
+    shopping_and_inbox(&sync);
+    sync.services.sync.get("acme").unwrap().run().await;
+    let item = sync.fakes.store.all_tasks().unwrap().into_iter().find(|t| t.title == "Buy milk").unwrap().id;
+    sync.services.tasks.set_task_done(item, true).await.unwrap();
+    let waiting = sync.fakes.store.pending_changes().unwrap().len();
+    assert_eq!(waiting, 1);
+    sync.fakes.store.remove("acme", TOKEN_KEY).unwrap();
+
+    let SyncChange::Saved(view) = sync.services.sync.set_token("acme", "new").await.unwrap() else {
+        panic!("refused")
+    };
+
+    assert!(view.token_set && view.settings.connected_at.is_some());
+    assert_eq!(sync.fakes.store.pending_changes().unwrap().len(), waiting);
+    shopping_and_inbox(&sync);
+    sync.services.sync.get("acme").unwrap().run().await;
+    assert!(sync.fake.completed().iter().any(|(id, done, _)| id == "t1" && *done), "the next Sync sent it");
+    // With a token stored it is refused again.
+    assert_eq!(sync.services.sync.set_token("acme", "other").await.unwrap(), SyncChange::Connected);
+}
+
+#[tokio::test]
+async fn a_token_for_an_extension_the_build_does_not_have_is_not_taken_but_can_be_removed() {
+    let sync = Sync::on(Fakes::new());
+    sync.fakes.store.set("gone", TOKEN_KEY, "old").unwrap();
+
+    assert_eq!(sync.services.sync.set_token("gone", "new").await.unwrap(), SyncChange::UnknownExtension);
+    assert_eq!(sync.fakes.store.get("gone", TOKEN_KEY).unwrap().as_deref(), Some("old"));
+    assert!(matches!(sync.services.sync.remove_token("gone").await.unwrap(), SyncChange::Saved(_)));
+    assert_eq!(sync.fakes.store.get("gone", TOKEN_KEY).unwrap(), None);
+}
+
+struct BrokenStorage;
+
+impl ExtensionStore for BrokenStorage {
+    fn get(&self, _: &str, _: &str) -> Result<Option<String>, pa_application::port::outbound::StoreError> {
+        Err(pa_application::port::outbound::StoreError("storage down".into()))
+    }
+    fn set(&self, _: &str, _: &str, _: &str) -> Result<(), pa_application::port::outbound::StoreError> {
+        unreachable!()
+    }
+    fn remove(&self, _: &str, _: &str) -> Result<(), pa_application::port::outbound::StoreError> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn a_store_error_on_the_token_check_is_not_taken_for_no_token() {
+    let fakes = Fakes::new().with_task_extension();
+    let ports = Ports { extension_storage: Arc::new(BrokenStorage), ..fakes.ports() };
+    let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
+    let services = Services::new(ports, support::settings(), tokens).unwrap();
+
+    assert!(services.sync.connect("acme").await.is_err());
+    assert_eq!(fakes.store.extension_settings("acme").unwrap(), ExtensionSettings::default());
+}
+
+#[tokio::test]
+async fn while_connected_the_token_stays_and_disconnecting_keeps_it() {
+    let sync = Sync::new();
+    let service = &sync.services.sync;
+
+    assert_eq!(service.set_token("acme", "other").await.unwrap(), SyncChange::Connected);
+    assert_eq!(service.remove_token("acme").await.unwrap(), SyncChange::Connected);
+    assert_eq!(sync.fakes.store.get("acme", TOKEN_KEY).unwrap().as_deref(), Some("acme-token"));
+
+    service.disconnect("acme").await.unwrap();
+
+    assert_eq!(sync.fakes.store.get("acme", TOKEN_KEY).unwrap().as_deref(), Some("acme-token"));
+    assert!(service.get("acme").unwrap().view().await.unwrap().token_set);
 }
 
 #[tokio::test]

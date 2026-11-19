@@ -54,10 +54,10 @@ use pa_domain::context::TokenCounter;
 use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
-    Connector, DisclosureStore, DocumentReader, FactStore, HarnessStore, MailAssistStore, ModeStore,
-    ModelGateway, NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension, RelationStore,
-    ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
-    ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
+    Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore, MailAssistStore,
+    ModeStore, ModelGateway, NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension,
+    RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore,
+    ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -106,6 +106,8 @@ pub struct Ports {
     pub task_extensions: Vec<RegisteredExtension>,
     /// What the Sync reads and writes (ADR 0047).
     pub sync: Arc<dyn SyncStore>,
+    /// The Extensions' storage (ADR 0051): the Sync reads whether a token is stored, and the user sets and removes it.
+    pub extension_storage: Arc<dyn ExtensionStore>,
 }
 
 /// A failure as a log line may show it. The ports' errors carry an operation, a status or a cause by contract, never

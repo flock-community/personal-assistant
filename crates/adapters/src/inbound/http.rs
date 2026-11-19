@@ -36,7 +36,7 @@ use dto::{
     ApprovalAnswerDto, ArchivedDto, AssignmentDto, DoneDto, DraftDto, DraftRevisionDto, EraseEverythingDto,
     EraseFactsDto, FindFactsDto, MailDraftBodyDto, ModeCatalogDto, ModelChoiceDto, NameDto,
     OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, SyncSettingsDto, TaskBaseDto,
-    TaskChangeDto, TaskDraftDto, VaultChoiceDto,
+    TaskChangeDto, TaskDraftDto, TokenDto, VaultChoiceDto,
 };
 
 mod params {
@@ -115,6 +115,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(connect_sync)
         .route(disconnect_sync)
         .route(save_sync_settings)
+        .route(set_sync_token)
+        .route(remove_sync_token)
         .route(run_sync)
         .route(get_vault)
         .route(choose_vault)
@@ -1151,6 +1153,20 @@ async fn save_sync_settings(cx: &Cx, JsonBody(body): JsonBody<SyncSettingsDto>) 
     Ok(sync_change(saved))
 }
 
+/// Stores the token for the Extension (ADR 0051). The answer is the view, which says only that a token is set.
+#[route(PUT "/sync/{extension}/token")]
+async fn set_sync_token(cx: &Cx, JsonBody(body): JsonBody<TokenDto>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).sync.set_token(&extension_param(cx), &body.token).await? {
+        SyncChange::Invalid => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("token".into())),
+        change => sync_change(change),
+    })
+}
+
+#[route(DELETE "/sync/{extension}/token")]
+async fn remove_sync_token(cx: &Cx) -> Result<JsonResponse> {
+    Ok(sync_change(inbound(cx).sync.remove_token(&extension_param(cx)).await?))
+}
+
 #[route(POST "/sync/{extension}/run")]
 async fn run_sync(cx: &Cx) -> Result<JsonResponse> {
     Ok(sync_view(inbound(cx).sync.run_now(&extension_param(cx)).await?))
@@ -1166,6 +1182,11 @@ fn sync_change(change: SyncChange) -> JsonResponse {
         SyncChange::UnknownExtension => extension_not_found(),
         SyncChange::NoToken => problem(StatusCode::CONFLICT, "no-token", None),
         SyncChange::NotConnected => problem(StatusCode::CONFLICT, "not-connected", None),
+        SyncChange::Connected => problem(
+            StatusCode::CONFLICT,
+            "connected",
+            Some("Disconnect before the token is replaced or removed.".into()),
+        ),
         SyncChange::ChoiceNeeded => problem(StatusCode::CONFLICT, "choice-needed", None),
         SyncChange::Invalid => {
             problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("intervalMinutes".into()))
