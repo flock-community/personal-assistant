@@ -294,4 +294,46 @@ describe("drain", () => {
     expect(postMessages).not.toHaveBeenCalled();
     expect((await buffer.pending()).map((c) => c.text)).toEqual(["watch"]);
   });
+
+  it("does not hold back the session's later messages behind a file the backend refused", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    const attachment = { attachmentId: "a-3", name: "big.mp4", mediaType: "video/mp4", size: 3, blob: new Blob(["mp4"]) };
+    await buffer.capture("watch", { now: fixedClock("2026-09-23T08:00:00Z"), sessionId: "s", attachments: [attachment] });
+    await buffer.capture("and later this", { now: fixedClock("2026-09-23T08:01:00Z"), sessionId: "s" });
+    const posted: string[] = [];
+
+    await drain(buffer, {
+      uploadAttachment: async () => {
+        throw new BackendRejected("attachment-too-large");
+      },
+      postMessages: async (batch: Batch): Promise<Receipt> => {
+        posted.push(...batch.messages.map((m) => m.text));
+        return { sessionId: "s", accepted: batch.messages.map((m) => m.messageId) };
+      },
+    });
+
+    expect(posted).toContain("and later this");
+    expect((await buffer.pending()).map((c) => c.text)).toEqual(["watch"]);
+  });
+
+  it("sends a session's messages one by one when the backend refuses the batch for a file it names", async () => {
+    const buffer = await CaptureBuffer.open(dbName());
+    const attachment = { attachmentId: "a-4", name: "gone.png", mediaType: "image/png", size: 3, blob: new Blob(["png"]) };
+    await buffer.capture("look", { now: fixedClock("2026-09-23T08:00:00Z"), sessionId: "s", attachments: [attachment] });
+    await buffer.capture("and this", { now: fixedClock("2026-09-23T08:01:00Z"), sessionId: "s" });
+    const posted: string[] = [];
+
+    const result = await drain(buffer, {
+      uploadAttachment: async (a) => ({ attachmentId: a.attachmentId, name: a.name, mediaType: a.mediaType, size: a.size, kind: "IMAGE" }),
+      postMessages: async (batch: Batch): Promise<Receipt> => {
+        if (batch.messages.some((m) => m.attachments?.length)) throw new BackendRejected("invalid-attachments");
+        posted.push(...batch.messages.map((m) => m.text));
+        return { sessionId: "s", accepted: batch.messages.map((m) => m.messageId) };
+      },
+    });
+
+    expect(result.rejected).toBe(true);
+    expect(posted).toEqual(["and this"]);
+    expect((await buffer.pending()).map((c) => c.text)).toEqual(["look"]);
+  });
 });
