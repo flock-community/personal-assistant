@@ -4,6 +4,7 @@ import type { Outcome } from "./EraseView";
 import { NameControl } from "./NameControl";
 import { SECTIONS, changes, draftOf, formatValue, refusedKey, type Draft, type Field } from "./settings";
 import { RoundsLine, type RoundActions } from "./RoundsLine";
+import { SyncSection, type SyncActions } from "./SyncSection";
 import { VaultSection, type VaultActions } from "./VaultSection";
 import { ModesSection, type ModeActions } from "./ModesSection";
 
@@ -124,6 +125,7 @@ export function SettingsView({
   onRenameAssistant,
   modes,
   vault,
+  sync,
   rounds,
 }: {
   view?: HarnessView;
@@ -135,6 +137,8 @@ export function SettingsView({
   /** The Modes have their own route and store (ADR 0043). */
   modes?: ModeActions;
   vault?: VaultActions;
+  /** The task Extension and its Sync have their own routes (ADR 0045). */
+  sync?: SyncActions;
   /** The last Round and its brief, read-only, under the Rounds settings (ADR 0040). */
   rounds?: RoundActions;
 }) {
@@ -302,6 +306,11 @@ export function SettingsView({
       {vault && (
         <div className="mt-8">
           <VaultSection {...vault} />
+        </div>
+      )}
+      {sync && (
+        <div className="mt-8">
+          <SyncSection {...sync} />
         </div>
       )}
       <h2 className="page-heading mt-8">Fixed by configuration</h2>

@@ -21,6 +21,7 @@ export const apiPrefixes = [
   "/rounds",
   "/sessions",
   "/subtasks",
+  "/sync",
   "/tasks",
   "/vault",
   "/voice-notes",

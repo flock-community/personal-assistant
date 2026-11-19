@@ -159,6 +159,10 @@ impl TaskExtension for TodoistExtension {
         let body = self.body(request).await?.ok_or_else(|| ExtensionError("status 404".into()))?;
         let answer: Answer =
             serde_json::from_slice(&body).map_err(|_| ExtensionError("unreadable answer".into()))?;
+        // An answer with no point would be stored as the point and make the next read start from nothing.
+        if answer.sync_token.is_empty() {
+            return Err(ExtensionError("unreadable answer".into()));
+        }
         let mut changes =
             TaskChanges { everything: answer.full_sync, next: answer.sync_token, ..Default::default() };
         for project in answer.projects {

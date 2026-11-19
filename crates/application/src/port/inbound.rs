@@ -14,7 +14,7 @@ use pa_domain::model::{
     Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, Skip};
-use pa_domain::tasks::{Project, Subtask, Task};
+use pa_domain::tasks::{ExtensionSettings, Kept, Project, RemoteProject, Subtask, Task, Unkept};
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
@@ -694,4 +694,64 @@ pub trait Rounds: Send + Sync {
     /// Runs a Round now. It ignores the switch, the interval, the idle time and the quiet hours, and still gives way
     /// to a turn.
     async fn run(&self) -> Result<RoundRun, StoreError>;
+}
+
+/// What the last Sync did, for the settings page. Kept in memory, not stored.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyncStatus {
+    pub synced_at: Option<DateTime<Utc>>,
+    /// Fixed text, such as "Todoist did not answer." Never text from the Connector.
+    pub problem: Option<String>,
+    /// Deletes that the Connector named and this Sync left for the next one.
+    pub deletes_waiting: usize,
+}
+
+/// The task Extension as the settings show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncView {
+    /// "todoist". The backend ships one task Extension.
+    pub connector: String,
+    /// False when the Connector's token is not set: the client then offers no connect.
+    pub token_set: bool,
+    pub settings: ExtensionSettings,
+    pub status: SyncStatus,
+    /// Every project at the Connector, kept or not, by name.
+    pub projects: Vec<RemoteProject>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyncChange {
+    Saved(SyncView),
+    NoToken,
+    NotConnected,
+    Invalid,
+    /// A project that has a local Project is no longer kept, and the answer for its Tasks is missing. Nothing was
+    /// saved.
+    ChoiceNeeded,
+}
+
+/// The user's controls for the task Extension and its Sync (ADR 0045). The model has none of them.
+#[async_trait]
+pub trait TaskSync: Send + Sync {
+    async fn view(&self) -> Result<SyncView, StoreError>;
+
+    /// Stores the user's answer as the standing Approval and starts a Sync.
+    async fn connect(&self) -> Result<SyncChange, StoreError>;
+
+    /// Removes the answer. No Sync runs after it. The kept projects, the interval and the Linked Tasks stay.
+    async fn disconnect(&self) -> Result<SyncView, StoreError>;
+
+    /// Saves the kept projects and the interval and starts a Sync. When the kept projects changed, the point is
+    /// cleared first so that Sync reads everything. Invalid for an interval outside 1 to 1440. A project that has a
+    /// local Project and is no longer kept needs `unkept`: its Tasks stay as Tasks that are not linked, or go with
+    /// the Project. Nothing is sent to the Connector either way.
+    async fn save(
+        &self,
+        kept: Kept,
+        interval_minutes: u32,
+        unkept: Option<Unkept>,
+    ) -> Result<SyncChange, StoreError>;
+
+    /// Starts a Sync now, for the user's button.
+    async fn run_now(&self) -> Result<SyncView, StoreError>;
 }

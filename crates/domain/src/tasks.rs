@@ -94,6 +94,28 @@ pub struct TaskChanges {
     pub next: String,
 }
 
+/// What happens to the Tasks of a project the user stops keeping (ADR 0045).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unkept {
+    /// They stay as Tasks that are not linked.
+    Keep,
+    /// They are removed with the local Project.
+    Remove,
+}
+
+/// The title of a linked Project: the Connector's name for it, and the Connector's own name added when another local
+/// Project already has exactly that title.
+pub fn linked_title(connector: &str, name: &str, taken: bool) -> String {
+    if !taken {
+        return name.to_string();
+    }
+    let mut connector = connector.to_string();
+    if let Some(first) = connector.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    format!("{name} ({connector})")
+}
+
 /// Which of a Connector's projects the user keeps. `Some(vec![])` is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kept {

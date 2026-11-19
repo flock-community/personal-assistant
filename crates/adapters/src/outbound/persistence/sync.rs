@@ -1,6 +1,6 @@
 use pa_application::port::outbound::{LinkedItem, LinkedProject, StoreError, SyncStore};
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
-use pa_domain::tasks::{ExtensionSettings, Kept, RemoteProject, RemoteTask};
+use pa_domain::tasks::{ExtensionSettings, Kept, RemoteProject, RemoteTask, linked_title};
 use rusqlite::{OptionalExtension, params};
 
 use super::SqliteStore;
@@ -82,10 +82,16 @@ impl SyncStore for SqliteStore {
                     |r| r.get(0),
                 )
                 .optional()?;
+            let taken: bool = c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM projects WHERE title = ?1 AND id IS NOT ?2)",
+                params![project.name, known],
+                |r| r.get(0),
+            )?;
+            let title = linked_title(connector, &project.name, taken);
             if let Some(id) = known {
                 c.execute(
                     "UPDATE projects SET title = ?1, archived = ?2 WHERE id = ?3",
-                    params![project.name, project.archived, id],
+                    params![title, project.archived, id],
                 )?;
                 return Ok(project_id(id));
             }
@@ -93,7 +99,7 @@ impl SyncStore for SqliteStore {
             c.execute(
                 "INSERT INTO projects (id, title, description, archived, position, connector, external_id)
                  SELECT ?1, ?2, '', ?3, coalesce(max(position) + 1, 0), ?4, ?5 FROM projects",
-                params![Id(id.0), project.name, project.archived, connector, project.id],
+                params![Id(id.0), title, project.archived, connector, project.id],
             )?;
             Ok(id)
         })
@@ -190,6 +196,60 @@ impl SyncStore for SqliteStore {
         })
     }
 
+    fn unlink_project(&self, connector: &str, external_id: &str) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            let Some(project) = linked_project_id(c, connector, external_id)? else { return Ok(()) };
+            c.execute(
+                "UPDATE subtasks SET connector = NULL, external_id = NULL, repeats = NULL, parent_external_id = NULL
+                 WHERE connector = ?1 AND task_id IN (SELECT id FROM tasks WHERE project_id = ?2)",
+                params![connector, project],
+            )?;
+            c.execute(
+                "UPDATE tasks SET connector = NULL, external_id = NULL, repeats = NULL
+                 WHERE connector = ?1 AND project_id = ?2",
+                params![connector, project],
+            )?;
+            c.execute("UPDATE projects SET connector = NULL, external_id = NULL WHERE id = ?1", [project])?;
+            Ok(())
+        })
+    }
+
+    fn remove_linked_project(&self, connector: &str, external_id: &str) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            let Some(project) = linked_project_id(c, connector, external_id)? else { return Ok(()) };
+            let tasks: Vec<Id> = c
+                .prepare(
+                    "SELECT id FROM tasks WHERE connector = ?1 AND project_id = ?2 ORDER BY position DESC",
+                )?
+                .query_map(params![connector, project], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for task in tasks {
+                c.execute("DELETE FROM subtasks WHERE task_id = ?1", [&task])?;
+                remove(c, "tasks", task.0)?;
+            }
+            c.execute("UPDATE tasks SET project_id = NULL WHERE project_id = ?1", [&project])?;
+            remove(c, "projects", project.0)?;
+            Ok(())
+        })
+    }
+
+    fn unlink_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
+        self.atomic(|c| {
+            let link = params![connector, external_id];
+            let tasks = c.execute(
+                "UPDATE tasks SET connector = NULL, external_id = NULL, repeats = NULL
+                 WHERE connector = ?1 AND external_id = ?2",
+                link,
+            )?;
+            let subtasks = c.execute(
+                "UPDATE subtasks SET connector = NULL, external_id = NULL, repeats = NULL, parent_external_id = NULL
+                 WHERE connector = ?1 AND external_id = ?2",
+                link,
+            )?;
+            Ok(tasks + subtasks > 0)
+        })
+    }
+
     fn delete_linked_project(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
         self.atomic(|c| {
             let project: Option<Id> = c
@@ -269,16 +329,18 @@ impl SyncStore for SqliteStore {
                     remove_subtask(c, &known)?;
                 } else {
                     c.execute(
-                        "UPDATE subtasks SET title = ?1, description = ?2, done = ?3, due = ?4, repeats = ?5 WHERE id = ?6",
-                        params![task.title, task.description, task.done, due, task.repeats, Id(known.id.0)],
+                        "UPDATE subtasks SET title = ?1, description = ?2, done = ?3, due = ?4, repeats = ?5, parent_external_id = ?6
+                         WHERE id = ?7",
+                        params![task.title, task.description, task.done, due, task.repeats, task.parent, Id(known.id.0)],
                     )?;
+                    follow(c, connector, &task.id, Id(parent.0))?;
                     return Ok(known.id);
                 }
             }
             let id = SubtaskId::mint();
             c.execute(
-                "INSERT INTO subtasks (id, task_id, title, description, done, due, position, connector, external_id, repeats)
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, coalesce(max(position) + 1, 0), ?7, ?8, ?9 FROM subtasks WHERE task_id = ?2",
+                "INSERT INTO subtasks (id, task_id, title, description, done, due, position, connector, external_id, repeats, parent_external_id)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, coalesce(max(position) + 1, 0), ?7, ?8, ?9, ?10 FROM subtasks WHERE task_id = ?2",
                 params![
                     Id(id.0),
                     Id(parent.0),
@@ -288,9 +350,11 @@ impl SyncStore for SqliteStore {
                     due,
                     connector,
                     task.id,
-                    task.repeats
+                    task.repeats,
+                    task.parent
                 ],
             )?;
+            follow(c, connector, &task.id, Id(parent.0))?;
             Ok(id)
         })
     }
@@ -338,9 +402,23 @@ impl SyncStore for SqliteStore {
                     task.repeats
                 ],
             )?;
+            follow(c, connector, &task.id, Id(id.0))?;
             Ok(id)
         })
     }
+}
+
+fn linked_project_id(
+    c: &rusqlite::Connection,
+    connector: &str,
+    external_id: &str,
+) -> rusqlite::Result<Option<Id>> {
+    c.query_row(
+        "SELECT id FROM projects WHERE connector = ?1 AND external_id = ?2",
+        params![connector, external_id],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 fn linked_subtask(
@@ -356,4 +434,27 @@ fn linked_subtask(
         )
         .optional()?;
     id.map_or(Ok(None), |id| select_subtask(c, subtask_id(id)))
+}
+
+/// The Subtasks below the task `external_id` at the Connector (by `parent_external_id`, at any depth) that are not
+/// under the Task `under` go there, after the Subtasks it has, in their order. Used when that task changed kind or
+/// moved: a delta names it and not the tasks below it.
+fn follow(c: &rusqlite::Connection, connector: &str, external_id: &str, under: Id) -> rusqlite::Result<()> {
+    let next: i64 = c.query_row(
+        "SELECT coalesce(max(position) + 1, 0) FROM subtasks WHERE task_id = ?1",
+        [&under],
+        |r| r.get(0),
+    )?;
+    c.execute(
+        "WITH RECURSIVE below(id, ext) AS (
+             SELECT id, external_id FROM subtasks WHERE connector = ?1 AND parent_external_id = ?2
+             UNION
+             SELECT s.id, s.external_id FROM subtasks s JOIN below b ON s.parent_external_id = b.ext
+             WHERE s.connector = ?1
+         )
+         UPDATE subtasks SET task_id = ?3, position = position + ?4
+         WHERE id IN (SELECT id FROM below) AND task_id != ?3",
+        params![connector, external_id, under, next],
+    )?;
+    Ok(())
 }

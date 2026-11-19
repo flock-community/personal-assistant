@@ -541,6 +541,69 @@ endpoint ForgetVault DELETE /vault -> {
   200 -> VaultSetting
 }
 
+/* A project at the Connector. chosen: the Sync keeps its tasks as Linked Tasks. */
+type SyncProject {
+  projectId: String,
+  name: String,
+  chosen: Boolean
+}
+
+/* The task Extension and its Sync (ADR 0045). tokenSet false: the backend has no token for the Connector and connect
+   is refused. connected: the user confirmed what the Extension reads and changes. keepAll: every project is kept,
+   also one created later. problem: why the last Sync read nothing, one sentence. deletesWaiting: Tasks the
+   Connector named as deleted that the next Sync deletes. */
+type SyncView {
+  connector: String,
+  tokenSet: Boolean,
+  connected: Boolean,
+  syncedAt: Instant?,
+  problem: String?,
+  deletesWaiting: Integer,
+  intervalMinutes: Integer,
+  keepAll: Boolean,
+  projects: SyncProject[]
+}
+
+/* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds keeps none.
+   intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local Project and is no
+   longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local Project. Todoist keeps
+   everything either way. Absent when no such project is dropped. */
+type SyncSettings {
+  keepAll: Boolean,
+  projectIds: String[],
+  intervalMinutes: Integer,
+  unkept: String?
+}
+
+endpoint GetSync GET /sync -> {
+  200 -> SyncView
+}
+
+/* The user's answer to what the Extension reads and changes: the standing Approval for the Sync. Starts a Sync.
+   409 with code no-token: the backend has no token for the Connector. */
+endpoint ConnectSync POST /sync/connect -> {
+  200 -> SyncView
+  409 -> Problem
+}
+
+/* Removes that answer. No Sync runs after it. The kept projects, the interval and the Linked Tasks stay. */
+endpoint DisconnectSync POST /sync/disconnect -> {
+  200 -> SyncView
+}
+
+/* Saves the settings and starts a Sync. 400 with code invalid-fields. 409 with code not-connected, or choice-needed when a
+   project with a local Project is dropped and unkept is absent: nothing is saved. */
+endpoint SaveSyncSettings PUT SyncSettings /sync/settings -> {
+  200 -> SyncView
+  400 -> Problem
+  409 -> Problem
+}
+
+/* Starts a Sync now. */
+endpoint RunSync POST /sync/run -> {
+  200 -> SyncView
+}
+
 /* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open note tasks, the
    calendar of the next 24 hours and, when switched on, the newest inbox mails. It writes the Latest developments, a
    short brief the next turn reads next to today's focus. It never acts. 
