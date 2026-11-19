@@ -13,8 +13,8 @@ Single-context: `CONTEXT.md` at the root, ADRs in `docs/adr/`. See `docs/agents/
 
 ## Verification
 
-No CI runs on a push or a pull request: the workflows in `.github/workflows/` are paused and start only by hand. Local
-verification is therefore the only check a change gets. Every change must be supported by some form of verification:
+CI (`.github/workflows/rust.yml`) runs `make check` on pushes to `main` and on pull requests that touch the Rust side.
+Nothing in CI checks `client/`. Every change must still be supported by some form of local verification:
 automated tests (`make check`, and `npm run check` in `client/`), a manual test, or a dry run. Say in the report which
 one you ran and what it showed.
 
