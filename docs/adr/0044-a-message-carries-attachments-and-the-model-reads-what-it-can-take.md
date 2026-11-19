@@ -22,8 +22,11 @@
 A Message from the user carries Attachments, in order. The client uploads each file to `PUT /attachments/{id}` before
 the Message, under an id it mints, and the Message names the ids. The backend recognises the kind from the bytes: an
 Image (PNG, JPEG, GIF, WebP), a Video (MP4, WebM, QuickTime), a Document (PDF, Word, or UTF-8 text such as Markdown or
-code), or a File (anything else). A declared image or video that the bytes do not bear out is refused. The backend
-stores the bytes, the kind and the text it reads from a Document in the `attachments` table of the database.
+code), or a File (anything else, an image or a video of another type such as HEIC, BMP or AVI among them). An MP4
+container is a Video only under a video brand, so M4A audio and HEIF photos are Files. A file declared one of the
+image or video types above that the bytes do not bear out is refused. The backend stores the bytes, the kind and the
+text it reads from a Document in the `attachments` table of the database. A batch that names an upload it cannot send,
+or names one upload twice, is refused whole and opens no Session.
 
 Context Assembly puts after the text of the Message one block for each Attachment. A Document gives its text between
 `<attachment>` markers, cut to `attachments.document_tokens` with a note. An Image or a Video gives a line that names
@@ -68,7 +71,9 @@ Extraction reads one line per Attachment that names it, and never its content or
   default) limits it; the HTTP limit of an upload is 512 MiB.
 - An upload that no Message names is erased after seven days.
 - `GET /attachments/{id}` serves an Image or a Video inline and any other file as a download, so a file never runs as a
-  page of the client's origin.
+  page of the client's origin. It answers `Cache-Control: no-store`, so no browser keeps a file past Erase Everything.
+- A Message whose file the backend refuses stays in the client's buffer; the later Messages of its Session are still
+  sent.
 - The text of a Document counts as part of the Message for Recall's window and for the chunking of a long input (ADR
   0015).
 - Open this decision again when a model server says which inputs a model takes, or when a local server takes PDF or
