@@ -79,7 +79,35 @@ fn text_is_a_document_typed_by_its_name_and_anything_else_a_file() {
 fn a_declared_image_or_video_the_bytes_do_not_bear_out_is_refused() {
     assert_eq!(recognise("a.png", "image/png", b"hello").map(|_| ()), Err(Unrecognised::NotTheDeclaredType));
     assert_eq!(recognise("a.mp4", "video/mp4", b"\0\x01").map(|_| ()), Err(Unrecognised::NotTheDeclaredType));
-    assert!(recognise("a.heic", "image/heic", b"\0\0\0\x18ftypheic").is_err());
+}
+
+#[test]
+fn a_heic_photo_is_kept_as_a_file_and_never_sent_as_an_image() {
+    assert_eq!(
+        recognise("a.heic", "image/heic", b"\0\0\0\x18ftypheic").map(|r| (r.kind, r.media_type)),
+        Ok((AttachmentKind::File, "image/heic".into()))
+    );
+}
+
+#[test]
+fn an_mp4_container_of_audio_or_of_a_still_image_is_not_a_video() {
+    let kind = |name: &str, declared: &str, bytes: &[u8]| recognise(name, declared, bytes).map(|r| r.kind);
+
+    assert_ne!(
+        kind("memo.m4a", "audio/mp4", b"\0\0\0\x1cftypM4A \0\0\0\0M4A isom"),
+        Ok(AttachmentKind::Video)
+    );
+    assert_ne!(kind("photo.heic", "image/heic", b"\0\0\0\x18ftypheix\0\0\0\0"), Ok(AttachmentKind::Video));
+}
+
+#[test]
+fn an_image_of_a_type_the_model_does_not_take_is_kept_as_a_file() {
+    let bmp = b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0";
+
+    assert_eq!(
+        recognise("scan.bmp", "image/bmp", bmp).map(|r| (r.kind, r.media_type)),
+        Ok((AttachmentKind::File, "image/bmp".into()))
+    );
 }
 
 #[test]

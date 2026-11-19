@@ -103,9 +103,10 @@ pub enum Unrecognised {
     NotTheDeclaredType,
 }
 
-/// Recognises an upload. The bytes decide an image, a video, a PDF and a Word document; a declared image or video type
-/// the bytes do not bear out is refused, so a model is never sent a file as an image. Text in UTF-8 is a Document. Any
-/// other file is a File under the type the client declared.
+/// Recognises an upload. The bytes decide an image, a video, a PDF and a Word document; a declared image or video of a
+/// type the assistant sends that the bytes do not bear out is refused, so a model is never sent a file as an image.
+/// Text in UTF-8 is a Document. Any other file, an image or a video of another type among them, is a File under the
+/// type the client declared.
 pub fn recognise(name: &str, declared: &str, bytes: &[u8]) -> Result<Recognised, Unrecognised> {
     let declared = declared.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
     let sniffed = sniff(bytes, name);
@@ -114,7 +115,7 @@ pub fn recognise(name: &str, declared: &str, bytes: &[u8]) -> Result<Recognised,
     {
         return Ok(Recognised { kind, media_type: media_type.into(), format: None });
     }
-    if declared.starts_with("image/") && declared != "image/svg+xml" || declared.starts_with("video/") {
+    if SENT_TYPES.contains(&declared.as_str()) {
         return Err(Unrecognised::NotTheDeclaredType);
     }
     match sniffed {
@@ -150,6 +151,17 @@ pub fn recognise(name: &str, declared: &str, bytes: &[u8]) -> Result<Recognised,
     Ok(Recognised { kind: AttachmentKind::File, media_type, format: None })
 }
 
+/// The image and video types the assistant recognises and sends to a model.
+pub const SENT_TYPES: [&str; 7] =
+    ["image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4", "video/webm", "video/quicktime"];
+
+/// The major brands of an ISO media file that hold a video. Audio (`M4A `) and still images (HEIF, AVIF) share the
+/// container, so a brand not listed is not a Video.
+const VIDEO_BRANDS: [&[u8; 4]; 12] = [
+    b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ", b"M4VP", b"mmp4",
+    b"dash",
+];
+
 const TEXT_TYPES: [&str; 8] = [
     "application/json",
     "application/xml",
@@ -178,10 +190,10 @@ fn sniff(bytes: &[u8], name: &str) -> Option<(AttachmentKind, &'static str)> {
     if bytes.get(4..8) == Some(b"ftyp") {
         return match bytes.get(8..12) {
             Some(b"qt  ") => Some((AttachmentKind::Video, "video/quicktime")),
-            Some(brand) if brand.starts_with(b"heic") || brand.starts_with(b"mif1") || brand == b"avif" => {
-                None
+            Some(brand) if VIDEO_BRANDS.iter().any(|video| brand == video.as_slice()) => {
+                Some((AttachmentKind::Video, "video/mp4"))
             }
-            _ => Some((AttachmentKind::Video, "video/mp4")),
+            _ => None,
         };
     }
     if starts(b"\x1a\x45\xdf\xa3") {
