@@ -69,6 +69,7 @@ import {ListTasks} from "./endpoint/ListTasks"
 import {ListArchivedTasks} from "./endpoint/ListArchivedTasks"
 import {CreateTask} from "./endpoint/CreateTask"
 import {EditTask} from "./endpoint/EditTask"
+import {DismissReplaced} from "./endpoint/DismissReplaced"
 import {DeleteTask} from "./endpoint/DeleteTask"
 import {SetTaskDone} from "./endpoint/SetTaskDone"
 import {MoveTask} from "./endpoint/MoveTask"
@@ -76,6 +77,7 @@ import {AssignTask} from "./endpoint/AssignTask"
 import {ListSubtasks} from "./endpoint/ListSubtasks"
 import {CreateSubtask} from "./endpoint/CreateSubtask"
 import {EditSubtask} from "./endpoint/EditSubtask"
+import {DismissReplacedSubtask} from "./endpoint/DismissReplacedSubtask"
 import {DeleteSubtask} from "./endpoint/DeleteSubtask"
 import {SetSubtaskDone} from "./endpoint/SetSubtaskDone"
 import {MoveSubtask} from "./endpoint/MoveSubtask"
@@ -182,6 +184,8 @@ import {type RelationLink} from "./model/RelationLink"
 import {type RelationSummary} from "./model/RelationSummary"
 import {type RelationName} from "./model/RelationName"
 import {type RenamedRelation} from "./model/RenamedRelation"
+import {type ReplacedFields} from "./model/ReplacedFields"
+import {type TaskBase} from "./model/TaskBase"
 import {type Project} from "./model/Project"
 import {type ProjectDraft} from "./model/ProjectDraft"
 import {type ProjectArchived} from "./model/ProjectArchived"
@@ -604,6 +608,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return EditTask.client(serialization).from(rawResponse)
   },
+  DismissReplaced: async (params: {"id": string}) => {
+    const req = DismissReplaced.request(params)
+    const rawRequest = DismissReplaced.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DismissReplaced.client(serialization).from(rawResponse)
+  },
   DeleteTask: async (params: {"id": string}) => {
     const req = DeleteTask.request(params)
     const rawRequest = DeleteTask.client(serialization).to(req)
@@ -645,6 +655,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = EditSubtask.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return EditSubtask.client(serialization).from(rawResponse)
+  },
+  DismissReplacedSubtask: async (params: {"id": string}) => {
+    const req = DismissReplacedSubtask.request(params)
+    const rawRequest = DismissReplacedSubtask.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DismissReplacedSubtask.client(serialization).from(rawResponse)
   },
   DeleteSubtask: async (params: {"id": string}) => {
     const req = DeleteSubtask.request(params)

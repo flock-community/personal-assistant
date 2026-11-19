@@ -2,7 +2,7 @@ use chrono::NaiveDate;
 use pa_application::port::inbound::TaskAssignment;
 use pa_application::port::outbound::{StoreError, TaskStore};
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
-use pa_domain::tasks::{Link, Project, Subtask, Task, moved};
+use pa_domain::tasks::{Link, Notice, Project, Replaced, Subtask, Task, moved};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
@@ -16,19 +16,76 @@ fn to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
         title: row.get(1)?,
         description: row.get(2)?,
         archived: row.get(3)?,
-        link: link(row, 4)?,
+        link: link(row, 4, None, None)?,
     })
 }
 
-/// The Link in two columns, `column` and the one after it.
-fn link(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Link>> {
+/// The Link in two columns, `column` and the one after it; `replaced` is the column of the replaced values and `notice`
+/// the column of the notice, if any.
+fn link(
+    row: &Row<'_>,
+    column: usize,
+    replaced: Option<usize>,
+    notice: Option<usize>,
+) -> rusqlite::Result<Option<Link>> {
     let connector: Option<String> = row.get(column)?;
     let external_id: Option<String> = row.get(column + 1)?;
+    let replaced = match replaced {
+        Some(column) => Box::new(replaced_from_json(row.get(column)?)),
+        None => Box::default(),
+    };
+    let notice = match notice {
+        Some(column) => row.get::<_, Option<String>>(column)?.and_then(|text| match text.as_str() {
+            "delete-failed" => Some(Notice::DeleteFailed),
+            "changed-at-connector" => Some(Notice::ChangedAtConnector),
+            _ => None,
+        }),
+        None => None,
+    };
     Ok(connector.zip(external_id).map(|(connector, external_id)| Link {
         connector,
         external_id,
         pending: false,
+        replaced,
+        deleting: false,
+        notice,
     }))
+}
+
+/// The user's replaced values as stored: a JSON object with the fields that were replaced. A due day cleared by the
+/// user is `null`. Text that does not read leaves nothing to show.
+pub(super) fn replaced_from_json(text: Option<String>) -> Replaced {
+    let Some(serde_json::Value::Object(fields)) = text.and_then(|text| serde_json::from_str(&text).ok())
+    else {
+        return Replaced::default();
+    };
+    let text = |key: &str| fields.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    Replaced {
+        title: text("title"),
+        description: text("description"),
+        due: fields.get("due").and_then(|v| match v {
+            serde_json::Value::Null => Some(None),
+            serde_json::Value::String(day) => day.parse().ok().map(Some),
+            _ => None,
+        }),
+    }
+}
+
+pub(super) fn replaced_to_json(replaced: &Replaced) -> Option<String> {
+    if replaced.is_empty() {
+        return None;
+    }
+    let mut fields = serde_json::Map::new();
+    if let Some(title) = &replaced.title {
+        fields.insert("title".into(), title.clone().into());
+    }
+    if let Some(description) = &replaced.description {
+        fields.insert("description".into(), description.clone().into());
+    }
+    if let Some(due) = &replaced.due {
+        fields.insert("due".into(), due.map(|day| day.to_string()).into());
+    }
+    Some(serde_json::Value::Object(fields).to_string())
 }
 
 fn due_day(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<NaiveDate>> {
@@ -46,8 +103,9 @@ fn to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         description: row.get(3)?,
         done: row.get(4)?,
         due: due_day(row, 5)?,
-        link: link(row, 6)?,
+        link: link(row, 6, Some(9), Some(10))?,
         repeats: row.get(8)?,
+        unsent: false,
     })
 }
 
@@ -59,13 +117,14 @@ fn to_subtask(row: &Row<'_>) -> rusqlite::Result<Subtask> {
         description: row.get(3)?,
         done: row.get(4)?,
         due: due_day(row, 5)?,
-        link: link(row, 6)?,
+        link: link(row, 6, Some(9), Some(10))?,
         repeats: row.get(8)?,
+        unsent: false,
+        below: Vec::new(),
     })
 }
 
-const SELECT_SUBTASK: &str =
-    "SELECT id, task_id, title, description, done, due, connector, external_id, repeats FROM subtasks";
+const SELECT_SUBTASK: &str = "SELECT id, task_id, title, description, done, due, connector, external_id, repeats, replaced, notice FROM subtasks";
 
 pub(super) fn select_subtask(c: &Connection, id: SubtaskId) -> rusqlite::Result<Option<Subtask>> {
     c.query_row(&format!("{SELECT_SUBTASK} WHERE id = ?1"), [Id(id.0)], to_subtask).optional()
@@ -83,8 +142,7 @@ fn project_known(c: &Connection, id: ProjectId) -> rusqlite::Result<bool> {
         .map(|row| row.is_some())
 }
 
-const SELECT_TASK: &str =
-    "SELECT id, project_id, title, description, done, due, connector, external_id, repeats FROM tasks";
+const SELECT_TASK: &str = "SELECT id, project_id, title, description, done, due, connector, external_id, repeats, replaced, notice FROM tasks";
 
 const SELECT_PROJECT: &str = "SELECT id, title, description, archived, connector, external_id FROM projects";
 
@@ -251,7 +309,7 @@ impl TaskStore for SqliteStore {
     ) -> Result<Option<Task>, StoreError> {
         self.atomic(|c| {
             c.execute(
-                "UPDATE tasks SET title = ?1, description = ?2, due = ?3 WHERE id = ?4",
+                "UPDATE tasks SET title = ?1, description = ?2, due = ?3, replaced = NULL, notice = NULL WHERE id = ?4",
                 params![title, description, due.map(|day| day.to_string()), Id(id.0)],
             )?;
             select_task(c, id)
@@ -325,7 +383,7 @@ impl TaskStore for SqliteStore {
     ) -> Result<Option<Subtask>, StoreError> {
         self.atomic(|c| {
             c.execute(
-                "UPDATE subtasks SET title = ?1, description = ?2, due = ?3 WHERE id = ?4",
+                "UPDATE subtasks SET title = ?1, description = ?2, due = ?3, replaced = NULL, notice = NULL WHERE id = ?4",
                 params![title, description, due.map(|day| day.to_string()), Id(id.0)],
             )?;
             select_subtask(c, id)

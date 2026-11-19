@@ -71,5 +71,23 @@ the client shows that a local change was replaced. A change on one side and a de
 - A change that failed three times is not sent again. The settings page says so, and the item then follows the
   Connector. Each attempt writes a Disclosure.
 - A Disclosure of a send holds the id and the key that were sent, not the title.
-- Only complete and reopen are built. A change the model made to a Linked Task is still refused.
+- Built: complete, reopen, a change of title, description and due day, create and delete, for a change the user
+  made in the client. Not built: the request that a change the model made asks the user. Until then a change the
+  model makes to a Linked Task is refused, and a Task the model creates in a linked Project stays here.
+- A completion is sent before the read of a Sync. A change, a create and a delete are sent after the read and the
+  merge, so they cannot overwrite what the Sync has not seen.
+- The done mark is not merged: a completion or reopening that waits is not undone by a read.
+- The user's own Task is never matched to a task at the Connector by its title. A create is matched by the id the
+  Connector returns for its key.
+- A delete is not sent when the Connector changed the task, or anything below it, since both sides last agreed. The
+  Task then comes back with a note. A change made at the Connector between the read of that Sync and the send is
+  not seen and is lost with the delete.
+- A Task deleted here stays hidden until the Connector answered. A Linked Task that has a Subtask which exists only
+  here cannot be deleted.
+- A Task edited here that the Connector deleted is created again at the Connector, with its open Subtasks.
+- A new due day keeps the time of day the task has at the Connector, or the change is refused.
+- While the Connector is not connected, a change to a Linked Task changes it here and stores nothing to send.
+- Each kind of change added raises the version of the connect answer. Until the user confirms the new text, nothing
+  is sent.
+- Archiving a linked Project here is not sent. It stays refused.
 - Open this again when a user loses an edit to the rule for one field changed on both sides.

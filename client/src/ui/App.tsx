@@ -1576,14 +1576,16 @@ export function App() {
                   onAssignTask={(taskId, projectId) => taskCall(() => transportRef.current.assignTask(taskId, projectId))}
                   onEditProject={(projectId, title, description) => taskCall(() => transportRef.current.editProject(projectId, title, description))}
                   onDeleteProject={(projectId) => taskCall(() => transportRef.current.deleteProject(projectId))}
-                  onEditTask={(taskId, title, description, due) => taskCall(() => transportRef.current.editTask(taskId, title, description, due))}
+                  onEditTask={(taskId, title, description, due, base) => taskCall(() => transportRef.current.editTask(taskId, title, description, due, base))}
                   onDeleteTask={(taskId) => taskCall(() => transportRef.current.deleteTask(taskId))}
                   onSetTaskDone={(taskId, done) => taskCall(() => transportRef.current.setTaskDone(taskId, done))}
                   onListArchivedTasks={() => taskCall(() => transportRef.current.listArchivedTasks())}
                   onArchiveProject={(projectId, archived) => taskCall(() => transportRef.current.archiveProject(projectId, archived))}
                   onListSubtasks={() => taskCall(() => transportRef.current.listSubtasks())}
                   onCreateSubtask={(taskId, title, description, due) => taskCall(() => transportRef.current.createSubtask(taskId, title, description, due))}
-                  onEditSubtask={(subtaskId, title, description, due) => taskCall(() => transportRef.current.editSubtask(subtaskId, title, description, due))}
+                  onEditSubtask={(subtaskId, title, description, due, base) => taskCall(() => transportRef.current.editSubtask(subtaskId, title, description, due, base))}
+                  onDismissReplaced={(taskId) => taskCall(() => transportRef.current.dismissReplacedTask(taskId))}
+                  onDismissReplacedSubtask={(subtaskId) => taskCall(() => transportRef.current.dismissReplacedSubtask(subtaskId))}
                   onSetSubtaskDone={(subtaskId, done) => taskCall(() => transportRef.current.setSubtaskDone(subtaskId, done))}
                   onMoveSubtask={(subtaskId, position) => taskCall(() => transportRef.current.moveSubtask(subtaskId, position))}
                   onDeleteSubtask={(subtaskId) => taskCall(() => transportRef.current.deleteSubtask(subtaskId))}

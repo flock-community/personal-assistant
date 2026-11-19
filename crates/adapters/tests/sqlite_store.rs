@@ -445,6 +445,7 @@ mod tasks {
             due: None,
             link: None,
             repeats: None,
+            unsent: false,
         };
         assert!(db.store.add_task(&task).unwrap());
         task
@@ -529,6 +530,7 @@ mod tasks {
             due: None,
             link: None,
             repeats: None,
+            unsent: false,
         };
 
         assert!(!db.store.add_task(&orphan).unwrap());
@@ -620,6 +622,7 @@ mod tasks {
             due: Some(day),
             link: None,
             repeats: None,
+            unsent: false,
         };
         assert!(db.store.add_task(&dated).unwrap());
         assert_eq!(db.store.all_tasks().unwrap()[0], dated);
@@ -670,6 +673,8 @@ mod tasks {
             due: None,
             link: None,
             repeats: None,
+            unsent: false,
+            below: Vec::new(),
         };
         assert!(db.store.add_subtask(&subtask).unwrap());
         subtask
@@ -736,6 +741,8 @@ mod tasks {
             due: None,
             link: None,
             repeats: None,
+            unsent: false,
+            below: Vec::new(),
         };
         assert!(!db.store.add_subtask(&stray).unwrap());
         let a = subtask(&db, &one, "a");
@@ -815,14 +822,28 @@ mod tasks {
         assert_eq!(titles(&all, |t| &t.title), ["one", "two", "Buy milk"]);
         assert_eq!(
             all[2].link,
-            Some(Link { connector: "todoist".into(), external_id: "t1".into(), pending: false })
+            Some(Link {
+                connector: "todoist".into(),
+                external_id: "t1".into(),
+                pending: false,
+                replaced: Default::default(),
+                deleting: false,
+                notice: None,
+            })
         );
         assert_eq!(all[2].project, Some(shopping));
         assert_eq!(all[0].link, None);
         let projects = db.store.projects().unwrap();
         assert_eq!(
             projects[0].link,
-            Some(Link { connector: "todoist".into(), external_id: "p1".into(), pending: false })
+            Some(Link {
+                connector: "todoist".into(),
+                external_id: "p1".into(),
+                pending: false,
+                replaced: Default::default(),
+                deleting: false,
+                notice: None,
+            })
         );
     }
 
@@ -960,7 +981,14 @@ mod tasks {
         let stored = db.store.all_subtasks().unwrap().into_iter().find(|s| s.id == id).unwrap();
         assert_eq!(
             stored.link,
-            Some(Link { connector: "todoist".into(), external_id: "s1".into(), pending: false })
+            Some(Link {
+                connector: "todoist".into(),
+                external_id: "s1".into(),
+                pending: false,
+                replaced: Default::default(),
+                deleting: false,
+                notice: None,
+            })
         );
         assert_eq!(own.link, None);
         assert_eq!(db.store.top_level_of("todoist", "t1").unwrap(), Some(milk));
@@ -1870,7 +1898,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 26);
+        assert_eq!(versions, 28);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -1913,6 +1941,126 @@ mod migrations {
         assert!(settings.connected_at.is_some());
         assert_eq!((settings.consent, settings.approves_changes()), (None, None));
         assert!(store.pending_changes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn v27_keeps_the_linked_items_and_the_waiting_completions_of_a_database_of_v26_and_agrees_on_what_they_hold()
+     {
+        use pa_application::port::outbound::SyncStore;
+        use pa_domain::tasks::{Change, Fields, PendingChange};
+        let (_dir, path, raw) = database_at(26);
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position, connector, external_id)
+                 VALUES ('00000000-0000-4000-8000-000000000001', 'Shopping', '', 0, 'todoist', 'p1');
+             INSERT INTO tasks (id, project_id, title, description, done, due, position, connector, external_id, repeats) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Milk', 'two litres', 0, '2026-11-20', 0, 'todoist', 't1', NULL),
+                 ('00000000-0000-4000-8000-000000000003', NULL, 'Mine', 'only here', 0, NULL, 1, NULL, NULL, NULL);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position, connector, external_id, repeats) VALUES
+                 ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002', 'Oat', '', 0, NULL, 0, 'todoist', 's1', NULL);
+             INSERT INTO pending_changes (write_key, connector, external_id, done, made_by, made_at, attempts, tried_key, tried_done) VALUES
+                 ('k1', 'todoist', 't1', 1, 'user', 10, 2, 'k1', 1),
+                 ('k2', 'todoist', 's1', 0, 'user', 11, 0, NULL, NULL);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let stored = store.pending_changes().unwrap();
+        assert_eq!(
+            stored
+                .iter()
+                .map(|c| (c.key.as_str(), c.change, c.attempts, c.tried.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("k1", Change::Done(true), 2, Some(("k1".to_string(), true))),
+                ("k2", Change::Done(false), 0, None)
+            ]
+        );
+        let linked = store.linked("todoist").unwrap();
+        assert_eq!(
+            linked.iter().map(|i| (i.external_id.as_str(), i.agreed.clone())).collect::<Vec<_>>(),
+            [
+                (
+                    "t1",
+                    Some(Fields {
+                        title: "Milk".into(),
+                        description: "two litres".into(),
+                        due: "2026-11-20".parse().ok()
+                    })
+                ),
+                ("s1", Some(Fields { title: "Oat".into(), description: String::new(), due: None }))
+            ]
+        );
+        assert!(linked.iter().all(|i| i.replaced.is_empty()));
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(tasks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Milk", "Mine"]);
+        assert!(tasks[0].link.is_some() && tasks[1].link.is_none());
+        let raw = Connection::open(&path).unwrap();
+        let unlinked: Option<String> =
+            raw.query_row("SELECT agreed_title FROM tasks WHERE title = 'Mine'", [], |r| r.get(0)).unwrap();
+        assert_eq!(unlinked, None, "an item that is not linked has agreed on nothing");
+        // One row per item and kind: an edit and a completion of one item wait together, two completions do not.
+        let edit = PendingChange { change: Change::Edit, key: "k3".into(), ..stored[0].clone() };
+        store.add_change(&edit).unwrap();
+        assert!(store.add_change(&PendingChange { key: "k4".into(), ..stored[0].clone() }).is_err());
+    }
+
+    #[test]
+    fn v28_keeps_the_linked_items_and_every_stored_change_of_a_database_of_v27_and_adds_the_notice() {
+        use pa_application::port::outbound::SyncStore;
+        use pa_domain::tasks::{Change, Notice, PendingChange};
+        let (_dir, path, raw) = database_at(27);
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position, connector, external_id)
+                 VALUES ('00000000-0000-4000-8000-000000000001', 'Shopping', '', 0, 'todoist', 'p1');
+             INSERT INTO tasks (id, project_id, title, description, done, due, position, connector, external_id, repeats,
+                                agreed_title, agreed_description, agreed_due, replaced) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Milk', '', 0, NULL, 0, 'todoist', 't1', NULL,
+                  'Milk', '', NULL, '{\"title\":\"mine\"}'),
+                 ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000001', 'Eggs', '', 0, NULL, 1, NULL, NULL, NULL,
+                  NULL, NULL, NULL, NULL);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position, connector, external_id, repeats) VALUES
+                 ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002', 'Oat', '', 0, NULL, 0, 'todoist', 's1', NULL);
+             INSERT INTO pending_changes (write_key, connector, external_id, kind, flag, made_by, made_at, attempts, tried_edit) VALUES
+                 ('k1', 'todoist', 't1', 'done', 1, 'user', 10, 2, NULL),
+                 ('k2', 'todoist', 't1', 'edit', NULL, 'user', 11, 0, '{\"title\":\"x\"}'),
+                 ('k3', 'todoist', '00000000-0000-4000-8000-000000000003', 'create', NULL, 'user', 12, 1, NULL),
+                 ('k4', 'todoist', 's1', 'delete', NULL, 'user', 13, 0, NULL);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let stored = store.pending_changes().unwrap();
+        assert_eq!(
+            stored.iter().map(|c| (c.key.as_str(), c.change, c.attempts)).collect::<Vec<_>>(),
+            [
+                ("k1", Change::Done(true), 2),
+                ("k2", Change::Edit, 0),
+                ("k3", Change::Create, 1),
+                ("k4", Change::Delete, 0)
+            ]
+        );
+        assert_eq!(stored[1].tried_edit.title.as_deref(), Some("x"));
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(tasks[0].link.as_ref().unwrap().replaced.title.as_deref(), Some("mine"));
+        assert!(tasks.iter().all(|t| t.link.as_ref().is_none_or(|l| l.notice.is_none() && !l.deleting)));
+        assert_eq!(store.linked("todoist").unwrap().len(), 2);
+        // The new column takes the notices and rejects any other text.
+        store.set_notice("todoist", "t1", Some(Notice::DeleteFailed)).unwrap();
+        store.set_notice("todoist", "s1", Some(Notice::ChangedAtConnector)).unwrap();
+        assert_eq!(store.all_tasks().unwrap()[0].link.as_ref().unwrap().notice, Some(Notice::DeleteFailed));
+        assert_eq!(
+            store.all_subtasks().unwrap()[0].link.as_ref().unwrap().notice,
+            Some(Notice::ChangedAtConnector)
+        );
+        let raw = Connection::open(&path).unwrap();
+        assert!(raw.execute("UPDATE tasks SET notice = 'other'", []).is_err());
+        let kinds: i64 = raw.query_row("SELECT count(*) FROM pending_changes", [], |r| r.get(0)).unwrap();
+        assert_eq!(kinds, 4);
+        let _ = PendingChange::new_key;
     }
 
     #[test]
@@ -1996,6 +2144,8 @@ mod migrations {
             due: None,
             link: None,
             repeats: None,
+            unsent: false,
+            below: Vec::new(),
         };
         assert!(store.add_subtask(&subtask).unwrap());
         assert_eq!(store.all_subtasks().unwrap(), [subtask]);

@@ -192,6 +192,14 @@ pub(super) struct TaskChangeDto {
     #[serde(default)]
     pub description: String,
     pub due: Option<String>,
+    pub base: Option<TaskBaseDto>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct TaskBaseDto {
+    pub title: String,
+    pub description: String,
+    pub due: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -228,8 +236,11 @@ pub(super) fn task(task: &Task) -> Value {
         "done": task.done,
         "due": task.due.map(|day| day.to_string()),
         "linked": task.link.as_ref().map(|l| &l.connector),
-        "pending": task.link.as_ref().is_some_and(|l| l.pending),
+        "pending": task.waiting(),
+        "deleting": task.link.as_ref().is_some_and(|l| l.deleting),
+        "notice": notice(task.link.as_ref()),
         "repeats": task.repeats,
+        "replaced": replaced(task.link.as_ref()),
     })
 }
 
@@ -242,8 +253,31 @@ pub(super) fn subtask(subtask: &Subtask) -> Value {
         "done": subtask.done,
         "due": subtask.due.map(|day| day.to_string()),
         "linked": subtask.link.as_ref().map(|l| &l.connector),
-        "pending": subtask.link.as_ref().is_some_and(|l| l.pending),
+        "pending": subtask.waiting(),
+        "deleting": subtask.link.as_ref().is_some_and(|l| l.deleting),
+        "notice": notice(subtask.link.as_ref()),
         "repeats": subtask.repeats,
+        "replaced": replaced(subtask.link.as_ref()),
+        "below": subtask.below.iter().map(ToString::to_string).collect::<Vec<_>>(),
+    })
+}
+
+/// What a Sync tells the user about a delete they made, or null.
+fn notice(link: Option<&pa_domain::tasks::Link>) -> Value {
+    match link.and_then(|l| l.notice) {
+        Some(pa_domain::tasks::Notice::DeleteFailed) => "delete-failed".into(),
+        Some(pa_domain::tasks::Notice::ChangedAtConnector) => "changed-at-connector".into(),
+        None => Value::Null,
+    }
+}
+
+/// The user's replaced values, or null when none. A due day the user had cleared is the empty string.
+fn replaced(link: Option<&pa_domain::tasks::Link>) -> Value {
+    let Some(replaced) = link.map(|l| &l.replaced).filter(|r| !r.is_empty()) else { return Value::Null };
+    json!({
+        "title": replaced.title,
+        "description": replaced.description,
+        "due": replaced.due.map(|due| due.map(|day| day.to_string()).unwrap_or_default()),
     })
 }
 

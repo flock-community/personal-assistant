@@ -63,7 +63,9 @@ export function ConnectQuestion({
         It reads: your Todoist projects and all their tasks and sub-tasks, every {intervalMinutes} minutes. It keeps here
         only those of the projects you choose.
       </p>
-      <p className="m-0">It changes: a task you complete or reopen here is completed or reopened at Todoist.</p>
+      <p className="m-0">
+        It changes: a task you complete or reopen here is completed or reopened at Todoist. The title, description and due day you change here are changed at Todoist; a due day you set keeps the time of day the task has there, and the due day of a task that repeats is changed in Todoist only. When you changed a field here and it was also changed at Todoist, Todoist's value is kept and you are told. A task or sub-task you add to a kept project here is added at Todoist, and one you delete here is deleted at Todoist, with its sub-tasks.
+      </p>
       <p className="m-0">It sends nothing from your conversations.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={onConnect} className="hud-button hud-button-primary">
@@ -174,7 +176,8 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
         <>
           <p className="m-0 mb-2 text-sm text-muted">
             Keep tasks from your Todoist projects here as Linked Tasks. A task you complete or reopen here is completed or
-            reopened at Todoist.
+            reopened at Todoist, and the title, description and due day you change here are changed at Todoist. A task or
+            sub-task you add to a kept project here is added at Todoist, and one you delete here is deleted at Todoist.
           </p>
           <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="hud-button hud-button-primary">
             Connect Todoist
@@ -186,8 +189,9 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
           {needsConfirm(view) && (
             <div role="alert" className="mb-2 text-sm text-warn">
               <p className="m-0">
-                You connected Todoist when it changed nothing at Todoist. Until you confirm the new text, changes you make
-                to Todoist tasks here wait and are not sent.
+                What Todoist changes has grown since you connected: a task or sub-task you add to a kept project here is
+                now added at Todoist, and one you delete here is deleted at Todoist. Until you confirm the new text,
+                changes you make to Todoist tasks here wait and are not sent.
               </p>
               <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="hud-button mt-1">
                 Confirm what Todoist changes

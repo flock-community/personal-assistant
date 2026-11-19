@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use pa_adapters::outbound::extension::TodoistExtension;
 use pa_application::port::outbound::TaskExtension;
 use pa_application::testing::InMemoryStore;
-use pa_domain::tasks::Removal;
+use pa_domain::tasks::{Removal, TaskChange, Was};
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -445,4 +445,418 @@ async fn an_id_or_a_key_that_could_change_the_request_is_refused_before_anything
     assert!(todoist.complete("a", true, "k\",\"x").await.is_err());
     assert!(todoist.complete("a", true, "").await.is_err());
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+const ITEM: &str = "6X7rM8997g3RQmvh";
+
+fn item(due: &str) -> String {
+    format!(
+        r#"{{ "id": "{ITEM}", "project_id": "p", "content": "Buy milk", "description": "", "checked": false, "is_deleted": false, "due": {due} }}"#
+    )
+}
+
+fn titled(title: &str) -> TaskChange {
+    TaskChange { title: Some(Was { was: "Buy milk".into(), now: title.into() }), ..TaskChange::default() }
+}
+
+fn dated(day: Option<NaiveDate>) -> TaskChange {
+    TaskChange { due: Some(Was { was: None, now: day }), ..TaskChange::default() }
+}
+
+fn day(y: i32, m: u32, d: u32) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(y, m, d)
+}
+
+/// What each request was: the method and path, and for a POST the commands sent.
+async fn seen(server: &MockServer) -> Vec<(String, serde_json::Value)> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let commands = if r.method == wiremock::http::Method::POST {
+                serde_json::from_str(&sent_form(r)["commands"]).unwrap()
+            } else {
+                serde_json::Value::Null
+            };
+            (r.method.to_string(), commands)
+        })
+        .collect()
+}
+
+async fn serving(task: &str, answer: ResponseTemplate) -> (MockServer, TodoistExtension) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(answer).mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v1/tasks/{ITEM}")))
+        .respond_with(json(task))
+        .mount(&server)
+        .await;
+    let (todoist, _) = extension(&server);
+    (server, todoist)
+}
+
+#[tokio::test]
+async fn a_change_sends_one_item_update_with_only_the_fields_given_and_reads_the_task_back() {
+    let (server, todoist) = serving(&item("null").replace("Buy milk", "Buy oat milk"), command_ok(KEY)).await;
+    let change = TaskChange {
+        description: Some(Was { was: String::new(), now: "two litres".into() }),
+        ..titled("Buy oat milk")
+    };
+
+    let task = todoist.change(ITEM, &change, KEY).await.unwrap().unwrap();
+
+    assert_eq!(task.title, "Buy oat milk");
+    let requests = seen(&server).await;
+    assert_eq!(requests.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["POST", "GET"]);
+    assert_eq!(
+        requests[0].1,
+        serde_json::json!([{
+            "type": "item_update", "uuid": KEY,
+            "args": { "id": ITEM, "content": "Buy oat milk", "description": "two litres" }
+        }])
+    );
+    let fields = sent_form(&server.received_requests().await.unwrap()[0]);
+    assert_eq!(fields.keys().collect::<Vec<_>>(), ["commands"]);
+}
+
+#[tokio::test]
+async fn a_change_todoist_refuses_is_refused_unless_the_task_already_has_the_new_values() {
+    let refused = json(&format!(
+        r#"{{"sync_token":"t","sync_status":{{"{KEY}":{{"error_code":22,"error":"Invalid argument value"}}}}}}"#
+    ));
+    let (_server, todoist) = serving(&item("null"), refused).await;
+
+    // The task holds "Buy milk": the new title is not there, the old one is.
+    assert_eq!(todoist.change(ITEM, &titled("Buy oat milk"), KEY).await.unwrap_err().0, "command refused");
+    let already =
+        TaskChange { title: Some(Was { was: "x".into(), now: "Buy milk".into() }), ..TaskChange::default() };
+    assert_eq!(todoist.change(ITEM, &already, KEY).await.unwrap().unwrap().title, "Buy milk");
+}
+
+#[tokio::test]
+async fn a_change_to_a_task_that_is_gone_answers_gone() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(command_ok(KEY)).mount(&server).await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
+    let (todoist, _) = extension(&server);
+
+    assert_eq!(todoist.change(ITEM, &titled("x"), KEY).await.unwrap(), None);
+    // A due day reads the task first and sends nothing for a task that is gone.
+    assert_eq!(todoist.change(ITEM, &dated(day(2026, 12, 1)), KEY).await.unwrap(), None);
+    assert!(seen(&server).await.iter().filter(|(m, _)| m == "POST").count() == 1);
+}
+
+#[tokio::test]
+async fn a_due_day_is_sent_as_a_plain_date_for_a_task_with_no_time() {
+    let (server, todoist) = serving(
+        &item(r#"{ "date": "2026-11-20", "timezone": null, "string": "20 Nov", "is_recurring": false }"#),
+        command_ok(KEY),
+    )
+    .await;
+
+    todoist.change(ITEM, &dated(day(2026, 12, 1)), KEY).await.unwrap();
+
+    let requests = seen(&server).await;
+    assert_eq!(requests.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["GET", "POST", "GET"]);
+    assert_eq!(
+        requests[1].1,
+        serde_json::json!([{ "type": "item_update", "uuid": KEY, "args": { "id": ITEM, "due": { "date": "2026-12-01" } } }])
+    );
+}
+
+#[tokio::test]
+async fn a_new_due_day_keeps_the_time_of_day_a_floating_time_has() {
+    let (server, todoist) = serving(
+        &item(r#"{ "date": "2026-11-20T10:30:00", "timezone": null, "string": "x", "is_recurring": false }"#),
+        command_ok(KEY),
+    )
+    .await;
+
+    todoist.change(ITEM, &dated(day(2026, 12, 1)), KEY).await.unwrap();
+
+    assert_eq!(
+        seen(&server).await[1].1[0]["args"]["due"],
+        serde_json::json!({ "date": "2026-12-01T10:30:00" })
+    );
+}
+
+#[tokio::test]
+async fn a_new_due_day_keeps_the_local_time_a_time_in_a_fixed_zone_has_across_a_change_of_offset() {
+    // 10:00 in Amsterdam in summer is 08:00 UTC; on 1 December the same local time is 09:00 UTC.
+    let (server, todoist) = serving(
+        &item(
+            r#"{ "date": "2026-07-01T08:00:00.000000Z", "timezone": "Europe/Amsterdam", "string": "x", "is_recurring": false }"#,
+        ),
+        command_ok(KEY),
+    )
+    .await;
+
+    todoist.change(ITEM, &dated(day(2026, 12, 1)), KEY).await.unwrap();
+
+    assert_eq!(
+        seen(&server).await[1].1[0]["args"]["due"],
+        serde_json::json!({ "date": "2026-12-01T09:00:00Z", "timezone": "Europe/Amsterdam" })
+    );
+}
+
+#[tokio::test]
+async fn a_time_that_cannot_be_kept_is_left_out_and_the_task_answered_keeps_its_day_and_nothing_is_sent() {
+    // 02:30 in Amsterdam does not exist on 28 March 2027; an unknown zone has no local time at all.
+    for due in [
+        r#"{ "date": "2026-11-20T01:30:00Z", "timezone": "Europe/Amsterdam", "is_recurring": false }"#,
+        r#"{ "date": "2026-11-20T01:30:00Z", "timezone": "Nowhere/Land", "is_recurring": false }"#,
+        r#"{ "date": "2026-11-20T01:30:00Z", "timezone": null, "is_recurring": false }"#,
+    ] {
+        let (server, todoist) = serving(&item(due), command_ok(KEY)).await;
+
+        let task = todoist.change(ITEM, &dated(day(2027, 3, 28)), KEY).await.unwrap().unwrap();
+
+        assert_ne!(task.due, day(2027, 3, 28), "{due}");
+        assert_eq!(seen(&server).await.iter().filter(|(m, _)| m == "POST").count(), 0, "{due}");
+    }
+}
+
+#[tokio::test]
+async fn a_due_change_to_a_task_that_repeats_is_left_out_so_no_rule_is_removed_and_the_other_fields_are_written()
+ {
+    let (server, todoist) = serving(
+        &item(r#"{ "date": "2026-11-20", "timezone": null, "string": "every day", "is_recurring": true }"#),
+        command_ok(KEY),
+    )
+    .await;
+
+    let change =
+        TaskChange { title: Some(Was { was: "a".into(), now: "b".into() }), ..dated(day(2026, 12, 1)) };
+    let task = todoist.change(ITEM, &change, KEY).await.unwrap().unwrap();
+    assert_eq!((task.due, task.repeats.as_deref()), (day(2026, 11, 20), Some("every day")));
+    let written = seen(&server).await;
+    assert_eq!(written.iter().filter(|(m, _)| m == "POST").count(), 1, "{written:?}");
+    let args = &written.iter().find(|(m, _)| m == "POST").unwrap().1[0]["args"];
+    assert_eq!(*args, serde_json::json!({ "id": ITEM, "content": "b" }));
+
+    // Only the due day: nothing is sent at all.
+    let (server, todoist) = serving(
+        &item(r#"{ "date": "2026-11-20", "timezone": null, "string": "every day", "is_recurring": true }"#),
+        command_ok(KEY),
+    )
+    .await;
+    assert!(todoist.change(ITEM, &dated(None), KEY).await.unwrap().is_some());
+    let requests = seen(&server).await;
+    assert!(requests.iter().all(|(m, _)| m == "GET"), "{requests:?}");
+}
+
+#[tokio::test]
+async fn removing_the_due_day_sends_null() {
+    let (server, todoist) = serving(
+        &item(r#"{ "date": "2026-11-20", "timezone": null, "string": "20 Nov", "is_recurring": false }"#),
+        command_ok(KEY),
+    )
+    .await;
+
+    todoist.change(ITEM, &dated(None), KEY).await.unwrap();
+
+    assert_eq!(
+        seen(&server).await[1].1,
+        serde_json::json!([{ "type": "item_update", "uuid": KEY, "args": { "id": ITEM, "due": null } }])
+    );
+}
+
+#[tokio::test]
+async fn an_id_or_a_key_that_could_change_a_change_is_refused_before_anything_is_sent() {
+    let server = MockServer::start().await;
+    let (todoist, _) = extension(&server);
+
+    assert!(todoist.change("../sync", &titled("x"), KEY).await.is_err());
+    assert!(todoist.change(ITEM, &titled("x"), "k\",\"x").await.is_err());
+    assert!(todoist.change(ITEM, &titled("x"), "").await.is_err());
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+// ---- create and delete (ADR 0049)
+
+const CREATE_KEY: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+fn new_task(title: &str) -> pa_domain::tasks::NewTask {
+    pa_domain::tasks::NewTask {
+        project_id: "6X7fqH39MwjmwV4q".into(),
+        parent: None,
+        title: title.into(),
+        description: String::new(),
+        due: None,
+    }
+}
+
+/// The temp id the extension makes of a key: the one it sent, read from the request.
+fn temp_id_of(commands: &serde_json::Value) -> String {
+    commands[0]["temp_id"].as_str().unwrap().to_string()
+}
+
+fn created_answer(temp_id: &str) -> ResponseTemplate {
+    json(&format!(
+        r#"{{"sync_token":"t","sync_status":{{"{CREATE_KEY}":"ok"}},"temp_id_mapping":{{"{temp_id}":"{ITEM}"}}}}"#
+    ))
+}
+
+/// A server that answers a create with the id for the temp id it was sent, and the task by id.
+async fn creating() -> (MockServer, TodoistExtension) {
+    let server = MockServer::start().await;
+    let temp = {
+        // The extension derives the temp id from the key; ask it once to learn it.
+        let probe = MockServer::start().await;
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(500)).mount(&probe).await;
+        let (todoist, _) = extension(&probe);
+        let _ = todoist.create(&new_task("probe"), CREATE_KEY).await;
+        temp_id_of(&seen(&probe).await[0].1)
+    };
+    Mock::given(method("POST")).respond_with(created_answer(&temp)).mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v1/tasks/{ITEM}")))
+        .respond_with(json(&item("null").replace("Buy milk", "Eggs")))
+        .mount(&server)
+        .await;
+    let (todoist, _) = extension(&server);
+    (server, todoist)
+}
+
+#[tokio::test]
+async fn a_create_sends_item_add_with_a_temp_id_and_reads_the_mapped_task() {
+    let (server, todoist) = creating().await;
+
+    let task = todoist.create(&new_task("Eggs"), CREATE_KEY).await.unwrap().unwrap();
+
+    assert_eq!((task.id.as_str(), task.title.as_str()), (ITEM, "Eggs"));
+    let requests = seen(&server).await;
+    assert_eq!(requests.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["POST", "GET"]);
+    let command = &requests[0].1[0];
+    assert_eq!(command["type"], "item_add");
+    assert_eq!(command["uuid"], CREATE_KEY);
+    let temp = temp_id_of(&requests[0].1);
+    assert_ne!(temp, CREATE_KEY, "the temp id is made from the key, not the key");
+    assert_eq!(
+        command["args"],
+        serde_json::json!({ "content": "Eggs", "description": "", "project_id": "6X7fqH39MwjmwV4q" })
+    );
+    // Sending it again carries the same command, uuid and temp id included.
+    todoist.create(&new_task("Eggs"), CREATE_KEY).await.unwrap();
+    let again = seen(&server).await;
+    assert_eq!(temp_id_of(&again[2].1), temp);
+    assert_eq!(again[2].1, requests[0].1, "the whole command is the same on the retry");
+}
+
+#[tokio::test]
+async fn a_create_never_sends_child_order_priority_labels_or_anything_else_but_its_values_and_places() {
+    let (server, todoist) = creating().await;
+    let with_everything = pa_domain::tasks::NewTask {
+        parent: Some("6X7rfFVPjhvv84XG".into()),
+        description: "a dozen".into(),
+        due: NaiveDate::from_ymd_opt(2026, 12, 1),
+        ..new_task("Eggs")
+    };
+
+    todoist.create(&with_everything, CREATE_KEY).await.unwrap();
+
+    let requests = seen(&server).await;
+    let args = requests[0].1[0]["args"].as_object().unwrap();
+    let mut keys: Vec<&str> = args.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["content", "description", "due", "parent_id", "project_id"]);
+    assert_eq!(args["due"], serde_json::json!({ "date": "2026-12-01" }));
+    assert_eq!(args["parent_id"], "6X7rfFVPjhvv84XG");
+    let command = requests[0].1[0].as_object().unwrap();
+    let mut top: Vec<&str> = command.keys().map(String::as_str).collect();
+    top.sort_unstable();
+    assert_eq!(top, ["args", "temp_id", "type", "uuid"]);
+    let fields = sent_form(&server.received_requests().await.unwrap()[0]);
+    assert_eq!(fields.keys().collect::<Vec<_>>(), ["commands"]);
+}
+
+#[tokio::test]
+async fn a_create_that_is_refused_is_an_error_and_one_that_names_a_missing_project_answers_none() {
+    let refused = |tag: &str| {
+        json(&format!(
+            r#"{{"sync_token":"t","sync_status":{{"{CREATE_KEY}":{{"error_code":22,"error":"x","error_tag":"{tag}"}}}}}}"#
+        ))
+    };
+    for (tag, expected) in
+        [("INVALID_ARGUMENT_VALUE", Err("command refused")), ("PROJECT_NOT_FOUND", Ok(None))]
+    {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).respond_with(refused(tag)).mount(&server).await;
+        let (todoist, _) = extension(&server);
+
+        let answer = todoist.create(&new_task("Eggs"), CREATE_KEY).await;
+
+        match expected {
+            Err(text) => assert_eq!(answer.unwrap_err().0, text),
+            Ok(none) => assert_eq!(answer.unwrap(), none),
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 1, "the task is not read");
+    }
+}
+
+#[tokio::test]
+async fn a_create_answered_ok_with_no_id_is_an_error_and_an_id_that_could_change_the_request_is_refused_first()
+ {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(json(&format!(r#"{{"sync_token":"t","sync_status":{{"{CREATE_KEY}":"ok"}}}}"#)))
+        .mount(&server)
+        .await;
+    let (todoist, _) = extension(&server);
+
+    assert_eq!(todoist.create(&new_task("Eggs"), CREATE_KEY).await.unwrap_err().0, "unreadable answer");
+    let before = server.received_requests().await.unwrap().len();
+    let bad_project = pa_domain::tasks::NewTask { project_id: "../x".into(), ..new_task("Eggs") };
+    assert!(todoist.create(&bad_project, CREATE_KEY).await.is_err());
+    let bad_parent = pa_domain::tasks::NewTask { parent: Some("a b".into()), ..new_task("Eggs") };
+    assert!(todoist.create(&bad_parent, CREATE_KEY).await.is_err());
+    assert!(todoist.create(&new_task("Eggs"), "k\",\"x").await.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn a_delete_sends_one_item_delete_and_a_task_already_gone_counts_as_deleted() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(command_ok(CREATE_KEY)).mount(&server).await;
+    let (todoist, _) = extension(&server);
+
+    todoist.delete(ITEM, CREATE_KEY).await.unwrap();
+
+    let requests = seen(&server).await;
+    assert_eq!(requests.len(), 1, "no read after an ok");
+    assert_eq!(
+        requests[0].1,
+        serde_json::json!([{ "type": "item_delete", "uuid": CREATE_KEY, "args": { "id": ITEM } }])
+    );
+    // A retry sends the same command, uuid included.
+    todoist.delete(ITEM, CREATE_KEY).await.unwrap();
+    let again = seen(&server).await;
+    assert_eq!(again.len(), 2);
+    assert_eq!(again[1].1, requests[0].1, "the whole command is the same on the retry");
+    // Not ok, and the task is gone: deleted. Not ok, and it is there: refused.
+    let refused = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(json(&format!(
+            r#"{{"sync_token":"t","sync_status":{{"{CREATE_KEY}":{{"error_code":22,"error":"x"}}}}}}"#
+        )))
+        .mount(&refused)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/tasks/gone"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&refused)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v1/tasks/{ITEM}")))
+        .respond_with(json(&item("null")))
+        .mount(&refused)
+        .await;
+    let (todoist, _) = extension(&refused);
+
+    todoist.delete("gone", CREATE_KEY).await.unwrap();
+    assert_eq!(todoist.delete(ITEM, CREATE_KEY).await.unwrap_err().0, "command refused");
+    assert!(todoist.delete("../sync", CREATE_KEY).await.is_err());
+    assert!(todoist.delete(ITEM, "").await.is_err());
 }

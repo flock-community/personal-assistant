@@ -335,14 +335,37 @@ export interface Task {
   due?: string | null;
   /** The Connector this Linked Task comes from; absent (or null on the wire) for a Task that stays on this machine. */
   linked?: string | null;
-  /** The user completed or reopened it here and the Sync has not sent that to the Connector yet. */
+  /** The user completed, reopened or edited it here and the Sync has not sent that to the Connector yet; for a Task that is
+   * not linked, its create waits: it has no counterpart yet. */
   pending?: boolean;
+  /** The user deleted it here and the Connector has not answered: true only in the answer to the delete. */
+  deleting?: boolean;
+  /** What a Sync tells about a delete the user made, until dismissed: it was not carried out, or the Connector's copy had
+   * changed. The item is here again. */
+  notice?: "delete-failed" | "changed-at-connector" | string | null;
   /** The Connector's rule as text, for a Linked Task that repeats. */
   repeats?: string | null;
+  /** The user's values a Sync replaced with the Connector's because both sides changed the field, until dismissed. */
+  replaced?: ReplacedFields | null;
+}
+
+/** The fields a Sync replaced; a field that was not replaced is absent (or null on the wire). `due` is the empty string
+ * for a due day the user had cleared. */
+export interface ReplacedFields {
+  title?: string | null;
+  description?: string | null;
+  due?: string | null;
 }
 
 /** One piece of a Task: the fields of a Task but no Project and no place in the global rank. Ordered among the Subtasks
  * of its Task. */
+/** The values an edit form was opened with. */
+export interface TaskBase {
+  title: string;
+  description: string;
+  due?: string;
+}
+
 export interface Subtask {
   subtaskId: string;
   taskId: string;
@@ -354,7 +377,12 @@ export interface Subtask {
   linked?: string | null;
   /** As for a Task: the change waits to be sent. */
   pending?: boolean;
+  deleting?: boolean;
+  notice?: "delete-failed" | "changed-at-connector" | string | null;
   repeats?: string | null;
+  replaced?: ReplacedFields | null;
+  /** The ids of the Subtasks that are deleted with it: those below it at the Connector. */
+  below?: string[];
 }
 
 /** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
@@ -644,8 +672,8 @@ export interface Transport {
   /** Puts the Task in the Project, or in none, keeping its place in the global rank. Resolves to the Task. */
   assignTask(taskId: string, projectId: string | undefined): Promise<Task>;
   /** Replaces the title, description and due day: `due` undefined clears it. Rejects with invalid-fields for a blank
-   * title. */
-  editTask(taskId: string, title: string, description: string, due?: string): Promise<Task>;
+   * title. `base`: the values the edit form was opened with; a field sent unchanged from it keeps the value stored now. */
+  editTask(taskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
   /** Marks the Task done or not done, keeping its place in the global rank. Resolves to the Task. */
   setTaskDone(taskId: string, done: boolean): Promise<Task>;
@@ -653,7 +681,11 @@ export interface Transport {
   listSubtasks(): Promise<Subtask[]>;
   /** A new Subtask, last among the Subtasks of the Task. Rejects with invalid-fields for a blank title. */
   createSubtask(taskId: string, title: string, description: string, due?: string): Promise<Subtask>;
-  editSubtask(subtaskId: string, title: string, description: string, due?: string): Promise<Subtask>;
+  /** As `editTask`. */
+  editSubtask(subtaskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Subtask>;
+  /** Clears the mark that a Sync replaced a change here with the Connector's value. Resolves to the Task or Subtask. */
+  dismissReplacedTask(taskId: string): Promise<Task>;
+  dismissReplacedSubtask(subtaskId: string): Promise<Subtask>;
   setSubtaskDone(subtaskId: string, done: boolean): Promise<Subtask>;
   /** Moves the Subtask to `position` among the Subtasks of its Task. Resolves to those Subtasks in the new order. */
   moveSubtask(subtaskId: string, position: number): Promise<Subtask[]>;

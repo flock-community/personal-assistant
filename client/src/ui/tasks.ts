@@ -88,10 +88,44 @@ export function completedNotice(task: Task, open: number): string {
   return open === 0 ? "" : `Marked ${task.title} done, and its ${open} open ${open === 1 ? "subtask" : "subtasks"} with it.`;
 }
 
-/** The question before a Task is deleted: how many Subtasks go with it. */
-export function deleteTaskQuestion(task: Task, subtaskCount: number): string {
-  if (subtaskCount === 0) return `Delete ${task.title}?`;
-  return `Delete ${task.title}? Its ${subtaskCount} ${subtaskCount === 1 ? "subtask is" : "subtasks are"} deleted with it.`;
+/** The name of the Connector a Linked Task or linked Subtask comes from, as the client says it: "Todoist". */
+function connectorName(item: { linked?: string | null }): string {
+  return item.linked ? item.linked.charAt(0).toUpperCase() + item.linked.slice(1) : "";
+}
+
+/** The question before a Task is deleted: how many Subtasks go with it. A Linked Task is deleted at its Connector too,
+ * and the question names the Subtasks that go with it there. */
+export function deleteTaskQuestion(task: Task, subtasks: Subtask[]): string {
+  const count = subtasks.length;
+  if (task.linked) {
+    const where = `${connectorName(task)} too`;
+    if (count === 0) return `Delete ${task.title}? It is deleted at ${where}.`;
+    const names = subtasks.map((subtask) => subtask.title).join(", ");
+    return `Delete ${task.title}? It is deleted at ${where}, with its ${count} ${count === 1 ? "sub-task" : "sub-tasks"}: ${names}.`;
+  }
+  if (count === 0) return `Delete ${task.title}?`;
+  return `Delete ${task.title}? Its ${count} ${count === 1 ? "subtask is" : "subtasks are"} deleted with it.`;
+}
+
+/** The Subtasks that go with `subtask` when it is deleted: the sub-tasks below it at its Connector. */
+export function subtasksBelow(subtasks: Subtask[], subtask: Subtask): Subtask[] {
+  const below = subtask.below ?? [];
+  return subtasks.filter((each) => below.includes(each.subtaskId));
+}
+
+/** The Subtasks after `subtask` is deleted: it and those below it are gone. */
+export function withoutDeleted(subtasks: Subtask[], subtask: Subtask): Subtask[] {
+  const gone = new Set([subtask.subtaskId, ...(subtask.below ?? [])]);
+  return subtasks.filter((each) => !gone.has(each.subtaskId));
+}
+
+/** The question before a Subtask is deleted. A linked Subtask is deleted at its Connector with the sub-tasks below it,
+ * and the question names them. */
+export function deleteSubtaskQuestion(subtask: Subtask, below: Subtask[] = []): string {
+  if (!subtask.linked) return `Delete ${subtask.title}?`;
+  const where = `Delete ${subtask.title}? It is deleted at ${connectorName(subtask)} too`;
+  if (below.length === 0) return `${where}.`;
+  return `${where}, with its ${below.length} ${below.length === 1 ? "sub-task" : "sub-tasks"}: ${below.map((each) => each.title).join(", ")}.`;
 }
 
 /** The Tasks with `task` in place of the one with its id, as an assignment to a Project leaves the rank. */
@@ -117,9 +151,9 @@ export function shownProjects(projects: Project[], showArchived: boolean): Proje
   return showArchived ? projects : projects.filter((project) => !project.archived);
 }
 
-/** The Tasks a list shows: done ones only when asked for. */
+/** The Tasks a list shows: done ones only when asked for; one the user deleted that Todoist has not answered is in no list. */
 export function visible(tasks: Task[], showDone: boolean): Task[] {
-  return showDone ? tasks : tasks.filter((task) => !task.done);
+  return tasks.filter((task) => !task.deleting && (showDone || !task.done));
 }
 
 /** A drag in a list that shows part of the global rank (a Project's backlog, or the Tasks not done) lands next to the
@@ -144,14 +178,44 @@ export function origin(item: { linked?: string | null }): string | undefined {
   return item.linked ? `from ${item.linked.charAt(0).toUpperCase()}${item.linked.slice(1)}` : undefined;
 }
 
-/** Whether the user can change it here: a Linked Task, a linked Subtask and a linked Project are read-only. */
+/** Whether the user can delete it, add a Subtask to it or put it in another Project here: not a Linked Task, a linked
+ * Subtask or a linked Project. The title, description and due day of a Linked Task or linked Subtask are changed here
+ * and sent to the Connector; so is the done mark. */
 export function changeable(item: { linked?: string | null }): boolean {
   return !item.linked;
 }
 
-/** A Task that is not linked in a linked Project stays on this machine until a later version sends it. */
-export function notSent(task: Pick<Task, "linked" | "projectId">, projects: Project[]): boolean {
-  return !task.linked && projects.some((project) => project.projectId === task.projectId && !!project.linked);
+/** What to tell the user about the values a Sync replaced with the Connector's: undefined when none. */
+export function replacedNote(item: Pick<Task, "replaced" | "linked">): string | undefined {
+  const lost = item.replaced;
+  if (!lost) return undefined;
+  const yours = [
+    lost.title != null && `title "${lost.title}"`,
+    lost.description != null && (lost.description ? `description "${lost.description}"` : "an empty description"),
+    lost.due != null && (lost.due ? `due day ${lost.due}` : "no due day"),
+  ].filter(Boolean);
+  if (yours.length === 0) return undefined;
+  const name = item.linked ? item.linked.charAt(0).toUpperCase() + item.linked.slice(1) : "The Connector";
+  return `A change here was not kept: ${name}'s value stands. Yours was: ${yours.join("; ")}.`;
+}
+
+/** A Task with no link in a linked Project whose create does not wait stays on this machine only: it was made before
+ * Tasks were added at Todoist, or moved into the Project. One whose create waits is "not sent yet" instead (`pending`). */
+export function notSent(task: Pick<Task, "linked" | "projectId" | "pending">, projects: Project[]): boolean {
+  return !task.linked && !task.pending && projects.some((project) => project.projectId === task.projectId && !!project.linked);
+}
+
+/** What to tell the user about a delete they made that a Sync did not carry out: undefined when there is nothing. */
+export function noticeNote(item: Pick<Task, "notice" | "linked">): string | undefined {
+  const name = item.linked ? connectorName(item) : "The Connector";
+  switch (item.notice) {
+    case "delete-failed":
+      return `The delete was not carried out: ${name} did not accept it. It is back here.`;
+    case "changed-at-connector":
+      return `It was changed at ${name} since the last Sync, so it was not deleted. ${name}'s version is shown.`;
+    default:
+      return undefined;
+  }
 }
 
 /** What stops the lists from being read again in the background: the read must not replace what the user is working on. */
@@ -191,6 +255,10 @@ export function taskProblem(code: string, description?: string): string {
     case "linked-subtask":
     case "linked-project":
       return "That comes from Todoist and cannot be changed here yet.";
+    case "repeating-task":
+      return "That repeats, so its due day is changed in Todoist.";
+    case "local-subtasks":
+      return "This task has sub-tasks that exist only here. Delete or move them first, then delete the task.";
     case "task-not-found":
       return "That task is no longer there.";
     case "subtask-not-found":

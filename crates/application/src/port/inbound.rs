@@ -16,7 +16,7 @@ use pa_domain::model::{
     RelationId, Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, Skip};
-use pa_domain::tasks::{ExtensionSettings, Kept, Project, RemoteProject, Subtask, Task, Unkept};
+use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, Subtask, Task, Unkept};
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
@@ -338,14 +338,28 @@ pub enum TaskError {
     /// The Project, Task or Subtask comes from a Connector and is read-only here (ADR 0047).
     #[error("it comes from a Connector and is read-only here")]
     Linked(Linked),
+    /// The Task or Subtask repeats at its Connector, and its due day is changed there (ADR 0050).
+    #[error("it repeats, and its due day is changed at the Connector")]
+    Repeats,
+    /// A Linked Task has a Subtask that exists only here, which the delete at the Connector would not mirror: the user
+    /// deletes or moves that Subtask first.
+    #[error("it has a subtask that exists only here")]
+    LocalSubtasks,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
 /// The user's Projects in their order of priority, and every Task in one global rank across Projects. Every write to a
 /// Task or Subtask of an archived Project, or into one, is refused with `TaskError::Archived`; so is editing the Project.
-/// Every change to a Linked Task, a linked Subtask or a linked Project is refused with `TaskError::Linked`, except moving
-/// in the order, and adding a Task that is not linked to a linked Project (ADR 0047, read-only in this phase).
+/// Every change to a linked Project is refused with `TaskError::Linked`, and so is every change to a Linked Task or a
+/// linked Subtask except moving in the order, completing, editing the title, description and due day, adding a Subtask
+/// and deleting it (ADR 0047, ADR 0049). Only the user changes a linked item: an edit of the title, description or due
+/// day is stored in the same transaction and sent by the next Sync. The due day of an item that repeats is refused with
+/// `TaskError::Repeats`. A Task the user adds to a linked Project, and a Subtask the user adds to a Linked Task, is
+/// stored with a create the Sync sends after it has read (`Task::unsent`). A delete of a Linked Task or linked Subtask
+/// keeps the item, hidden from every listing, until the Sync has the Connector's answer (decision D6); the answer to the
+/// delete is the item with `Link::deleting` set. A Linked Task with a Subtask that exists only here is refused with
+/// `TaskError::LocalSubtasks`.
 #[async_trait]
 pub trait Tasks: Send + Sync {
     /// Every Project, first priority first.
@@ -403,6 +417,19 @@ pub trait Tasks: Send + Sync {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
+    ) -> Result<TaskEdit<Task>, TaskError> {
+        self.edit_task_with_base(id, title, description, due, None).await
+    }
+
+    /// As `edit_task`, with the values the form was opened with: a field submitted unchanged from `base` keeps the value
+    /// stored now, so a Sync's change in the meantime is not written back.
+    async fn edit_task_with_base(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+        base: Option<&Fields>,
     ) -> Result<TaskEdit<Task>, TaskError>;
 
     /// Marks the Task done or not done, keeping its place in the global rank. Done also completes its open Subtasks;
@@ -410,7 +437,8 @@ pub trait Tasks: Send + Sync {
     /// Subtask it is stored in the same transaction, to be sent by the next Sync (ADR 0049).
     async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, TaskError>;
 
-    /// The deleted Task and its Subtasks, or None for an unknown one.
+    /// The deleted Task and its Subtasks, or None for an unknown one or one that is being deleted. A Linked Task of a
+    /// connected Connector is deleted at the Connector too, with its sub-tasks, and here when it has answered.
     async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, TaskError>;
 
     /// Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks. None are in `all_tasks`.
@@ -435,6 +463,19 @@ pub trait Tasks: Send + Sync {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
+    ) -> Result<TaskEdit<Subtask>, TaskError> {
+        self.edit_subtask_with_base(id, title, description, due, None).await
+    }
+
+    /// As `edit_subtask`, with the values the form was opened with: a field submitted unchanged from `base` keeps the value
+    /// stored now, so a Sync's change in the meantime is not written back.
+    async fn edit_subtask_with_base(
+        &self,
+        id: SubtaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+        base: Option<&Fields>,
     ) -> Result<TaskEdit<Subtask>, TaskError>;
 
     /// Marks the Subtask done or not done. None for an unknown Subtask. For a linked Subtask the change is stored to be
@@ -443,6 +484,13 @@ pub trait Tasks: Send + Sync {
 
     /// The deleted Subtask, or None for an unknown one.
     async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, TaskError>;
+
+    /// Clears the mark that a Sync replaced a change here with the Connector's value. None for an unknown Task, or one
+    /// that is not linked.
+    async fn dismiss_replaced_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+
+    /// As `dismiss_replaced_task`, for a Subtask.
+    async fn dismiss_replaced_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError>;
 }
 
 #[async_trait]

@@ -1,13 +1,16 @@
-use pa_application::port::outbound::{LinkedItem, LinkedProject, StoreError, SyncStore};
+use chrono::NaiveDate;
+use pa_application::port::outbound::{LinkedItem, LinkedProject, StoreError, SyncStore, UnsentItem};
 use pa_domain::model::{ApprovalId, ProjectId, SubtaskId, TaskId};
 use pa_domain::tasks::{
-    Author, Consent, ExtensionSettings, Kept, PendingChange, RemoteProject, RemoteTask, linked_title,
+    Author, Change, Consent, ExtensionSettings, Fields, Kept, Notice, PendingChange, RemoteProject,
+    RemoteTask, Replaced, linked_title,
 };
 use rusqlite::{OptionalExtension, params};
+use uuid::Uuid;
 
 use super::SqliteStore;
 use super::codec::{Id, decode_instant, encode_instant, project_id, subtask_id, task_id};
-use super::tasks::{remove, remove_subtask, select_subtask};
+use super::tasks::{remove, remove_subtask, replaced_from_json, replaced_to_json, select_subtask};
 
 impl SyncStore for SqliteStore {
     fn extension_settings(&self, connector: &str) -> Result<ExtensionSettings, StoreError> {
@@ -168,19 +171,40 @@ impl SyncStore for SqliteStore {
             let of = |sql: &str| -> rusqlite::Result<Vec<LinkedItem>> {
                 c.prepare(sql)?
                     .query_map([connector], |r| {
+                        let agreed_title: Option<String> = r.get(7)?;
+                        let agreed = match agreed_title {
+                            Some(title) => Some(Fields {
+                                title,
+                                description: r.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                                due: day(r.get(9)?)?,
+                            }),
+                            None => None,
+                        };
                         Ok(LinkedItem {
+                            local_id: r.get::<_, Id>(11)?.0.to_string(),
                             external_id: r.get(0)?,
                             title: r.get(1)?,
                             done: r.get(2)?,
                             project: r.get(3)?,
+                            description: r.get(4)?,
+                            due: day(r.get(5)?)?,
+                            repeats: r.get(6)?,
+                            agreed,
+                            replaced: replaced_from_json(r.get(10)?),
+                            task: r.get::<_, Option<Id>>(12)?.map(|id| id.0.to_string()),
+                            parent: r.get(13)?,
                         })
                     })?
                     .collect()
             };
-            let mut items = of("SELECT t.external_id, t.title, t.done, CASE WHEN p.connector = ?1 THEN p.external_id END
+            let mut items = of("SELECT t.external_id, t.title, t.done, CASE WHEN p.connector = ?1 THEN p.external_id END,
+                                       t.description, t.due, t.repeats, t.agreed_title, t.agreed_description, t.agreed_due, t.replaced, t.id,
+                                       NULL, NULL
                                 FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
                                 WHERE t.connector = ?1 ORDER BY t.position")?;
-            items.extend(of("SELECT s.external_id, s.title, s.done, CASE WHEN p.connector = ?1 THEN p.external_id END
+            items.extend(of("SELECT s.external_id, s.title, s.done, CASE WHEN p.connector = ?1 THEN p.external_id END,
+                                    s.description, s.due, s.repeats, s.agreed_title, s.agreed_description, s.agreed_due, s.replaced, s.id,
+                                    s.task_id, s.parent_external_id
                              FROM subtasks s JOIN tasks t ON t.id = s.task_id LEFT JOIN projects p ON p.id = t.project_id
                              WHERE s.connector = ?1 ORDER BY t.position, s.position")?);
             Ok(items)
@@ -190,19 +214,37 @@ impl SyncStore for SqliteStore {
     fn pending_changes(&self) -> Result<Vec<PendingChange>, StoreError> {
         self.with(|c| {
             c.prepare(
-                "SELECT connector, external_id, done, write_key, made_by, made_at, attempts, tried_key, tried_done
+                "SELECT connector, external_id, kind, flag, write_key, made_by, made_at, attempts, tried_key, tried_flag,
+                        tried_edit
                  FROM pending_changes ORDER BY rowid",
             )?
             .query_map([], |r| {
+                let kind: String = r.get(2)?;
+                let flag: Option<bool> = r.get(3)?;
+                let change = match (kind.as_str(), flag) {
+                    ("done", Some(done)) => Change::Done(done),
+                    ("edit", _) => Change::Edit,
+                    ("create", _) => Change::Create,
+                    ("delete", _) => Change::Delete,
+                    // A kind a later version stores, or a row the table's check does not allow.
+                    _ => {
+                        return Err(rusqlite::Error::FromSqlConversionFailure(
+                            2,
+                            rusqlite::types::Type::Text,
+                            format!("an unknown kind of change: {kind}").into(),
+                        ));
+                    }
+                };
                 Ok(PendingChange {
                     connector: r.get(0)?,
                     external_id: r.get(1)?,
-                    done: r.get(2)?,
-                    key: r.get(3)?,
-                    author: if r.get::<_, String>(4)? == "user" { Author::User } else { Author::Model },
-                    made_at: decode_instant(r.get(5)?),
-                    attempts: r.get(6)?,
-                    tried: r.get::<_, Option<String>>(7)?.zip(r.get::<_, Option<bool>>(8)?),
+                    change,
+                    key: r.get(4)?,
+                    author: if r.get::<_, String>(5)? == "user" { Author::User } else { Author::Model },
+                    made_at: decode_instant(r.get(6)?),
+                    attempts: r.get(7)?,
+                    tried: r.get::<_, Option<String>>(8)?.zip(r.get::<_, Option<bool>>(9)?),
+                    tried_edit: replaced_from_json(r.get(10)?),
                 })
             })?
             .collect()
@@ -210,21 +252,30 @@ impl SyncStore for SqliteStore {
     }
 
     fn add_change(&self, change: &PendingChange) -> Result<(), StoreError> {
+        let (kind, flag) = match change.change {
+            Change::Done(done) => ("done", Some(done)),
+            Change::Edit => ("edit", None),
+            Change::Create => ("create", None),
+            Change::Delete => ("delete", None),
+        };
         self.with(|c| {
             c.execute(
                 "INSERT INTO pending_changes
-                     (write_key, connector, external_id, done, made_by, made_at, attempts, tried_key, tried_done)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                     (write_key, connector, external_id, kind, flag, made_by, made_at, attempts, tried_key, tried_flag,
+                      tried_edit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     change.key,
                     change.connector,
                     change.external_id,
-                    change.done,
+                    kind,
+                    flag,
                     if change.author == Author::User { "user" } else { "model" },
                     encode_instant(change.made_at),
                     change.attempts,
                     change.tried.as_ref().map(|(key, _)| key),
-                    change.tried.as_ref().map(|(_, done)| done)
+                    change.tried.as_ref().map(|(_, done)| done),
+                    replaced_to_json(&change.tried_edit)
                 ],
             )
         })
@@ -235,15 +286,215 @@ impl SyncStore for SqliteStore {
         self.with(|c| c.execute("DELETE FROM pending_changes WHERE write_key = ?1", [key])).map(drop)
     }
 
-    fn note_attempt(&self, key: &str) -> Result<(), StoreError> {
+    fn note_attempt(&self, key: &str, sent: &Replaced) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(
-                "UPDATE pending_changes SET attempts = attempts + 1, tried_key = write_key, tried_done = done
+                "UPDATE pending_changes SET attempts = attempts + 1,
+                     tried_key = CASE WHEN kind = 'delete' THEN tried_key WHEN flag IS NULL THEN NULL ELSE write_key END,
+                     tried_flag = CASE WHEN kind = 'delete' THEN tried_flag ELSE flag END,
+                     tried_edit = ?2
                  WHERE write_key = ?1",
-                [key],
+                params![key, replaced_to_json(sent)],
             )
         })
         .map(drop)
+    }
+
+    fn save_agreed(
+        &self,
+        connector: &str,
+        external_id: &str,
+        agreed: &Fields,
+        replaced: &Replaced,
+    ) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            for table in ["tasks", "subtasks"] {
+                c.execute(
+                    &format!(
+                        "UPDATE {table} SET agreed_title = ?3, agreed_description = ?4, agreed_due = ?5, replaced = ?6
+                         WHERE connector = ?1 AND external_id = ?2"
+                    ),
+                    params![
+                        connector,
+                        external_id,
+                        agreed.title,
+                        agreed.description,
+                        agreed.due.map(|d| d.to_string()),
+                        replaced_to_json(replaced)
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    fn unsent_item(&self, connector: &str, local_id: &str) -> Result<Option<UnsentItem>, StoreError> {
+        self.with(|c| {
+            let task = c
+                .query_row(
+                    "SELECT t.title, t.description, t.due, t.done, CASE WHEN p.connector = ?1 THEN p.external_id END
+                     FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
+                     WHERE t.id = ?2 AND t.connector IS NULL",
+                    params![connector, local_id],
+                    |r| {
+                        Ok(UnsentItem {
+                            title: r.get(0)?,
+                            description: r.get(1)?,
+                            due: day(r.get(2)?)?,
+                            done: r.get(3)?,
+                            project: r.get(4)?,
+                            task: None,
+                            parent: None,
+                        })
+                    },
+                )
+                .optional()?;
+            if task.is_some() {
+                return Ok(task);
+            }
+            c.query_row(
+                "SELECT s.title, s.description, s.due, s.done, CASE WHEN p.connector = ?1 THEN p.external_id END,
+                        s.task_id, CASE WHEN t.connector = ?1 THEN t.external_id END
+                 FROM subtasks s JOIN tasks t ON t.id = s.task_id LEFT JOIN projects p ON p.id = t.project_id
+                 WHERE s.id = ?2 AND s.connector IS NULL",
+                params![connector, local_id],
+                |r| {
+                    Ok(UnsentItem {
+                        title: r.get(0)?,
+                        description: r.get(1)?,
+                        due: day(r.get(2)?)?,
+                        done: r.get(3)?,
+                        project: r.get(4)?,
+                        task: Some(r.get::<_, Id>(5)?.0.to_string()),
+                        parent: r.get(6)?,
+                    })
+                },
+            )
+            .optional()
+        })
+    }
+
+    fn link_created(&self, connector: &str, local_id: &str, task: &RemoteTask) -> Result<bool, StoreError> {
+        self.atomic(|c| {
+            let agreed_due = task.due.map(|d| d.to_string());
+            let is_task: bool = c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND connector IS NULL)",
+                [local_id],
+                |r| r.get(0),
+            )?;
+            let is_subtask: bool = c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM subtasks WHERE id = ?1 AND connector IS NULL)",
+                [local_id],
+                |r| r.get(0),
+            )?;
+            if !is_task && !is_subtask {
+                return Ok(false);
+            }
+            // A read brought the new task in before this answer: that copy goes, and the original takes its place.
+            let copy_task: Option<Id> = c
+                .query_row(
+                    "SELECT id FROM tasks WHERE connector = ?1 AND external_id = ?2 AND id != ?3",
+                    params![connector, task.id, local_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let copy_subtask = linked_subtask(c, connector, &task.id)?.filter(|s| s.id.to_string() != local_id);
+            if let Some(copy) = &copy_subtask {
+                remove_subtask(c, copy)?;
+            }
+            if let Some(copy) = copy_task {
+                // Its linked Subtasks belong to the original; the rest of its rows go with it.
+                if is_task {
+                    let under = Id(Uuid::parse_str(local_id).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+                    })?);
+                    c.execute(
+                        "UPDATE subtasks SET position = position + (SELECT count(*) FROM subtasks WHERE task_id = ?2),
+                                task_id = ?2
+                         WHERE task_id = ?1 AND connector = ?3",
+                        params![copy, under, connector],
+                    )?;
+                }
+                c.execute("DELETE FROM subtasks WHERE task_id = ?1", [&copy])?;
+                remove(c, "tasks", copy.0)?;
+            }
+            if is_task {
+                c.execute(
+                    "UPDATE tasks SET connector = ?1, external_id = ?2, repeats = ?3, agreed_title = ?4,
+                         agreed_description = ?5, agreed_due = ?6, replaced = NULL WHERE id = ?7",
+                    params![
+                        connector,
+                        task.id,
+                        task.repeats,
+                        task.title,
+                        task.description,
+                        agreed_due,
+                        local_id
+                    ],
+                )?;
+            } else {
+                c.execute(
+                    "UPDATE subtasks SET connector = ?1, external_id = ?2, repeats = ?3, agreed_title = ?4,
+                         agreed_description = ?5, agreed_due = ?6, replaced = NULL, parent_external_id = ?8 WHERE id = ?7",
+                    params![
+                        connector,
+                        task.id,
+                        task.repeats,
+                        task.title,
+                        task.description,
+                        agreed_due,
+                        local_id,
+                        task.parent
+                    ],
+                )?;
+            }
+            Ok(true)
+        })
+    }
+
+    fn delete_unsent(&self, local_id: &str) -> Result<bool, StoreError> {
+        self.atomic(|c| {
+            let task: Option<Id> = c
+                .query_row("SELECT id FROM tasks WHERE id = ?1 AND connector IS NULL", [local_id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if let Some(id) = task {
+                c.execute("DELETE FROM subtasks WHERE task_id = ?1", [&id])?;
+                remove(c, "tasks", id.0)?;
+                return Ok(true);
+            }
+            let subtask: Option<Id> = c
+                .query_row("SELECT id FROM subtasks WHERE id = ?1 AND connector IS NULL", [local_id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            match subtask.and_then(|id| select_subtask(c, subtask_id(id)).transpose()) {
+                Some(subtask) => remove_subtask(c, &subtask?).map(|()| true),
+                None => Ok(false),
+            }
+        })
+    }
+
+    fn set_notice(
+        &self,
+        connector: &str,
+        external_id: &str,
+        notice: Option<Notice>,
+    ) -> Result<(), StoreError> {
+        let text = notice.map(|notice| match notice {
+            Notice::DeleteFailed => "delete-failed",
+            Notice::ChangedAtConnector => "changed-at-connector",
+        });
+        self.atomic(|c| {
+            for table in ["tasks", "subtasks"] {
+                c.execute(
+                    &format!("UPDATE {table} SET notice = ?3 WHERE connector = ?1 AND external_id = ?2"),
+                    params![connector, external_id, text],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     fn complete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
@@ -546,4 +797,10 @@ fn follow(c: &rusqlite::Connection, connector: &str, external_id: &str, under: I
         params![connector, external_id, under, next],
     )?;
     Ok(())
+}
+
+fn day(text: Option<String>) -> rusqlite::Result<Option<NaiveDate>> {
+    text.map(|day| day.parse::<NaiveDate>())
+        .transpose()
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e)))
 }

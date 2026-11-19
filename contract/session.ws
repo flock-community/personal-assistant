@@ -720,8 +720,8 @@ type SyncProject {
 
 /* The task Extension and its Sync (ADR 0047). tokenSet false: the backend has no token for the Connector and connect
    is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
-   the text that says a task completed or reopened here is completed or reopened at the Connector; false for an answer
-   given to an earlier text, and then nothing is sent until the user confirms again with ConnectSync. keepAll: every project is kept,
+   the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
+   and deletes included, until the user confirms again with ConnectSync. keepAll: every project is kept,
    also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
    longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
    deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. */
@@ -1177,8 +1177,16 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
    priority first. A Task is in at most one Project: projectId null is none. linked names the Connector a Project,
    Task or Subtask is the local copy of, such as "todoist"; null for one that stays on this machine. repeats is that
-   Connector's rule for a Linked Task that repeats, as text. pending: the user completed or reopened the Linked Task or
-   linked Subtask here and the Sync has not sent it to the Connector yet. */
+   Connector's rule for a Linked Task that repeats, as text. pending: the user completed, reopened or edited the Linked
+   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask with linked null
+   it says that its create waits, so it has no counterpart yet (a Task in a linked Project with linked null and pending
+   false stays on this machine only). deleting: the user deleted the Linked Task or linked Subtask here and the
+   Connector has not answered: it is in no list, and is true only in the answer to the delete. notice: what the Sync
+   tells about a delete the user made, until the user dismisses it or changes the item: "delete-failed" (the Connector
+   did not carry it out in three tries; the item is here again) or "changed-at-connector" (the Connector's copy was
+   changed since the last Sync, so the delete was not sent; the item is here again with the Connector's values).
+   replaced: the user's values that a Sync replaced with the Connector's because both sides changed the field; until
+   the user dismisses it or changes the item again. */
 type Project {
   projectId: String,
   title: String,
@@ -1196,11 +1204,24 @@ type Task {
   due: String?,
   linked: String?,
   pending: Boolean,
-  repeats: String?
+  deleting: Boolean,
+  notice: String?,
+  repeats: String?,
+  replaced: ReplacedFields?
+}
+
+/* The user's values that were replaced. A field that was not replaced is null; due is the day, or the empty string for a
+   due day the user had cleared. */
+type ReplacedFields {
+  title: String?,
+  description: String?,
+  due: String?
 }
 
 /* One piece of a Task, with the fields of a Task but no Project: it shows under its Task. It is ordered among the
-   Subtasks of its Task and has no place in the global rank. A Subtask has no Subtasks. */
+   Subtasks of its Task and has no place in the global rank. A Subtask has no Subtasks. below: the ids of the Subtasks
+   that go with it when it is deleted: a linked Subtask is deleted at the Connector with the sub-tasks below it, which
+   are Subtasks next to it here; empty for any other. */
 type Subtask {
   subtaskId: String,
   taskId: String,
@@ -1210,7 +1231,11 @@ type Subtask {
   due: String?,
   linked: String?,
   pending: Boolean,
-  repeats: String?
+  deleting: Boolean,
+  notice: String?,
+  repeats: String?,
+  replaced: ReplacedFields?,
+  below: String[]
 }
 
 /* title must not be blank; both are trimmed. An edit of a Task takes TaskChange. */
@@ -1228,8 +1253,17 @@ type TaskDraft {
   due: String?
 }
 
-/* Replaces all three: a due left out or null clears the due day. */
+/* Replaces all three: a due left out or null clears the due day. base: the values the edit form was opened with. A field
+   sent unchanged from base keeps the value stored now, so a Sync's change made while the form was open is not written
+   back; left out, every field sent counts as changed. Only EditTask and EditSubtask read it. */
 type TaskChange {
+  title: String,
+  description: String,
+  due: String?,
+  base: TaskBase?
+}
+
+type TaskBase {
   title: String,
   description: String,
   due: String?
@@ -1273,7 +1307,9 @@ endpoint EditProject PUT ProjectDraft /projects/{id: String} -> {
 /* Deletes the Project, not its Tasks: they are in none after, keeping their place in the global rank. Answers the
    deleted Project. 409 with code linked-project: the Project comes from a Connector and is read-only here. Every
    change to a Linked Task, a linked Subtask or a linked Project answers 409 with code linked-task, linked-subtask or
-   linked-project, except moving in the order and marking a Linked Task or a linked Subtask done or not done (ADR 0049). */
+   linked-project, except moving in the order, marking a Linked Task or a linked Subtask done or not done, editing
+   its title, description and due day, adding a Subtask to a Linked Task and deleting a Linked Task or a linked
+   Subtask (ADR 0049). */
 endpoint DeleteProject DELETE /projects/{id: String} -> {
   200 -> Project
   404 -> Problem
@@ -1306,7 +1342,8 @@ endpoint ListArchivedTasks GET /archived-tasks -> {
 }
 
 /* A new Task, last in the global rank, in the Project or in none. 400 with code invalid-fields: the title is blank.
-   404: the Project is unknown. */
+   404: the Project is unknown. In a linked Project of a connected Connector the Task is added at the Connector by the
+   next Sync, so the answer has pending true and linked null until then (ADR 0049). */
 endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
@@ -1315,7 +1352,9 @@ endpoint CreateTask POST TaskDraft /tasks -> {
 }
 
 /* Rewrites the title, description and due day, keeping its Project, done state and place in the global rank. 400 with
-   code invalid-fields: the title is blank or the due day malformed. */
+   code invalid-fields: the title is blank or the due day malformed. A Linked Task is changed too: the change is stored
+   and the next Sync sends the fields that changed, so the answer has pending true until then (ADR 0049). 409 with
+   code repeating-task: the due day of a Linked Task that repeats is changed at the Connector. */
 endpoint EditTask PUT TaskChange /tasks/{id: String} -> {
   200 -> Task
   400 -> Problem
@@ -1323,7 +1362,17 @@ endpoint EditTask PUT TaskChange /tasks/{id: String} -> {
   409 -> Problem
 }
 
-/* Answers the deleted Task. Its Subtasks are deleted with it. */
+/* Clears the mark that a Sync replaced a change of the user's with the Connector's value. Answers the Task. 404 for an
+   unknown Task or one that is not linked. */
+endpoint DismissReplaced DELETE /tasks/{id: String}/replaced -> {
+  200 -> Task
+  404 -> Problem
+}
+
+/* Answers the deleted Task. Its Subtasks are deleted with it. A Linked Task is deleted at the Connector too, with its
+   sub-tasks: the answer is 200 with deleting true, the Task and its Subtasks are in no list from then on, and the
+   Sync deletes them here when the Connector has answered. 409 with code local-subtasks: it has a Subtask that exists
+   only here, which the user deletes first. */
 endpoint DeleteTask DELETE /tasks/{id: String} -> {
   200 -> Task
   404 -> Problem
@@ -1360,7 +1409,8 @@ endpoint ListSubtasks GET /subtasks -> {
 }
 
 /* A new Subtask, last among the Subtasks of the Task, not done. 400 with code invalid-fields: the title is blank or
-   the due day malformed. 404: the Task is unknown. */
+   the due day malformed. 404: the Task is unknown. Under a Linked Task, or a Task whose create waits, the Subtask is
+   added at the Connector by the Sync after its Task, so the answer has pending true and linked null until then. */
 endpoint CreateSubtask POST TaskChange /tasks/{id: String}/subtasks -> {
   200 -> Subtask
   400 -> Problem
@@ -1369,7 +1419,8 @@ endpoint CreateSubtask POST TaskChange /tasks/{id: String}/subtasks -> {
 }
 
 /* Rewrites the title, description and due day, keeping the done mark and the place. 400 with code invalid-fields: the
-   title is blank or the due day malformed. 404 with code subtask-not-found. */
+   title is blank or the due day malformed. 404 with code subtask-not-found. A linked Subtask is sent as a Linked Task
+   is (pending); 409 with code repeating-task as for EditTask. */
 endpoint EditSubtask PUT TaskChange /subtasks/{id: String} -> {
   200 -> Subtask
   400 -> Problem
@@ -1377,7 +1428,14 @@ endpoint EditSubtask PUT TaskChange /subtasks/{id: String} -> {
   409 -> Problem
 }
 
-/* Answers the deleted Subtask. */
+/* As DismissReplaced, for a Subtask. */
+endpoint DismissReplacedSubtask DELETE /subtasks/{id: String}/replaced -> {
+  200 -> Subtask
+  404 -> Problem
+}
+
+/* Answers the deleted Subtask. A linked Subtask is deleted at the Connector too: the answer is 200 with deleting true,
+   and it is in no list from then on. */
 endpoint DeleteSubtask DELETE /subtasks/{id: String} -> {
   200 -> Subtask
   404 -> Problem

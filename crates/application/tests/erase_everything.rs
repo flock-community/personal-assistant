@@ -334,3 +334,56 @@ async fn after_erase_everything_the_extension_is_still_connected_and_the_next_sy
     app.sync.run().await;
     assert_eq!(app.fakes.store.all_tasks().unwrap()[0].title, "Buy milk");
 }
+
+#[tokio::test]
+async fn erase_everything_sends_no_delete_and_removes_a_task_that_is_being_deleted() {
+    use pa_application::port::inbound::Tasks;
+    use pa_domain::tasks::{
+        CONSENT_VERSION, Consent, ExtensionSettings, Kept, RemoteProject, RemoteTask, TaskChanges,
+    };
+    let app = App::on(Fakes::new().with_folder().with_task_extension(), settings());
+    let fake = app.fakes.task_extension.clone().unwrap();
+    app.fakes
+        .store
+        .save_extension_settings(
+            "todoist",
+            &ExtensionSettings {
+                connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+                consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),
+                kept: Kept::All,
+                interval_minutes: 5,
+            },
+        )
+        .unwrap();
+    let milk = RemoteTask {
+        id: "t1".into(),
+        project_id: "p1".into(),
+        parent: None,
+        title: "Buy milk".into(),
+        description: String::new(),
+        done: false,
+        due: None,
+        repeats: None,
+    };
+    fake.read(TaskChanges {
+        everything: true,
+        projects: vec![RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false }],
+        tasks: vec![milk.clone()],
+        next: "token-1".into(),
+        ..TaskChanges::default()
+    });
+    app.sync.run().await;
+    let id = app.fakes.store.all_tasks().unwrap()[0].id;
+    app.tasks.delete_task(id).await.unwrap();
+    assert_eq!(app.fakes.store.pending_changes().unwrap().len(), 1);
+    assert!(app.fakes.store.all_tasks().unwrap().len() == 1, "kept, hidden, until the Connector answers");
+
+    app.erase_everything().await;
+
+    assert!(app.fakes.store.all_tasks().unwrap().is_empty());
+    assert!(app.fakes.store.pending_changes().unwrap().is_empty());
+    fake.read(TaskChanges { next: "token-2".into(), ..TaskChanges::default() });
+    fake.answer_task("t1", Ok(Some(milk)));
+    app.sync.run().await;
+    assert!(fake.deleted().is_empty(), "nothing is deleted at the Connector");
+}

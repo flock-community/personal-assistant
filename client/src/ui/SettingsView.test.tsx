@@ -175,7 +175,8 @@ describe("the Todoist section", () => {
     const html = renderToStaticMarkup(question);
 
     expect(html).toContain("It reads: your Todoist projects and all their tasks and sub-tasks, every 10 minutes. It keeps here only those of the projects you choose.");
-    expect(html).toContain("It changes: a task you complete or reopen here is completed or reopened at Todoist.");
+    expect(html).toContain("It changes: a task you complete or reopen here is completed or reopened at Todoist. The title, description and due day you change here are changed at Todoist");
+    expect(html).toContain("A task or sub-task you add to a kept project here is added at Todoist, and one you delete here is deleted at Todoist");
     expect(html).not.toContain("nothing at Todoist");
     expect(html).toContain("It sends nothing from your conversations.");
     expect(calls).toEqual([]);
@@ -193,6 +194,7 @@ describe("the Todoist section", () => {
     const current = renderToStaticMarkup(<SyncSection {...actions} initial={{ ...connected, changesApproved: true }} />);
 
     expect(old).toContain("changes you make to Todoist tasks here wait and are not sent");
+    expect(old).toContain("a task or sub-task you add to a kept project here is now added at Todoist, and one you delete here is deleted at Todoist");
     expect(old).toContain(">Confirm what Todoist changes</button>");
     expect(current).not.toContain("Confirm what Todoist changes");
   });

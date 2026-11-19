@@ -2,11 +2,12 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange, wrap_connector_content};
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
-use pa_domain::tasks::{Author, Link, PendingChange, Project, Subtask, Task};
+use pa_domain::tasks::{Author, Change, Fields, Link, PendingChange, Project, Replaced, Subtask, Task};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::Ports;
+use super::sync::below_of;
 use crate::port::inbound::{
     Linked, SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks,
 };
@@ -122,6 +123,51 @@ fn due_argument(arguments: &Value) -> Result<Option<Option<NaiveDate>>, String> 
         Some(day) => NaiveDate::parse_from_str(day, "%Y-%m-%d")
             .map(|day| Some(Some(day)))
             .map_err(|_| format!("{day} is not a day written YYYY-MM-DD.")),
+    }
+}
+
+/// The values an edit stores: for each field whose submitted value is the one the form was opened with (`base`), the
+/// value stored now, which a Sync may have changed meanwhile. Without a base, the submitted values.
+fn against_base(base: Option<&Fields>, submitted: Fields, stored: Fields) -> Fields {
+    let Some(base) = base else { return submitted };
+    Fields {
+        title: if submitted.title.trim() == base.title.trim() { stored.title } else { submitted.title },
+        description: if submitted.description.trim() == base.description.trim() {
+            stored.description
+        } else {
+            submitted.description
+        },
+        due: if submitted.due == base.due { stored.due } else { submitted.due },
+    }
+}
+
+/// The changes stored for an item: those keyed by its id at the Connector when it is linked, else by its local id.
+fn of_item<'a>(
+    changes: &'a [PendingChange],
+    link: Option<&'a Link>,
+    local_id: &'a str,
+) -> impl Iterator<Item = &'a PendingChange> {
+    changes.iter().filter(move |c| match link {
+        Some(link) => c.connector == link.connector && c.external_id == link.external_id,
+        None => c.external_id == local_id,
+    })
+}
+
+/// The user deleted the item here and the Connector has not answered, and the send was not given up.
+fn deleting(changes: &[PendingChange], link: Option<&Link>, local_id: &str) -> bool {
+    of_item(changes, link, local_id).any(|c| c.change == Change::Delete && !c.stopped())
+}
+
+/// Marks what the stored changes say of the item: that one waits to be sent, that its delete waits, and for an item with
+/// no link that its create waits.
+fn mark(link: &mut Option<Link>, unsent: &mut bool, local_id: &str, changes: &[PendingChange]) {
+    match link {
+        Some(link) => {
+            let pending = of_item(changes, Some(link), local_id).next().is_some();
+            let deleting = deleting(changes, Some(link), local_id);
+            (link.pending, link.deleting) = (pending, deleting);
+        }
+        None => *unsent = of_item(changes, None, local_id).any(|c| c.change == Change::Create),
     }
 }
 
@@ -283,7 +329,7 @@ impl TaskService {
             Err(TaskError::Archived) => {
                 "Not changed: the project is archived. Bring it back first, when the user asks.".into()
             }
-            Err(TaskError::Linked(_)) => {
+            Err(TaskError::Linked(_) | TaskError::Repeats | TaskError::LocalSubtasks) => {
                 let verb = if call.name == CREATE_TASK_TOOL { "created" } else { "changed" };
                 format!(
                     "Not {verb}: that is from another service and read-only here. Tell the user to change it there."
@@ -380,7 +426,7 @@ impl TaskService {
                 }
             }
         };
-        Ok(match self.create_task(found.map(|p| p.id), title, "", due).await? {
+        Ok(match self.create_task_by(found.map(|p| p.id), title, "", due, Author::Model).await? {
             TaskCreation::Created(task) => match found {
                 Some(project) => match &project.link {
                     Some(link) => format!(
@@ -412,7 +458,10 @@ impl TaskService {
                     .replace("change it in", "add it in"));
             }
         };
-        Ok(match self.create_subtask(task.id, title, "", due).await? {
+        if let Some(why) = self.unsent_refusal(&task.id.to_string())? {
+            return Ok(why.replacen("Not changed", "Not created", 1));
+        }
+        Ok(match self.create_subtask_by(task.id, title, "", due, Author::Model).await? {
             SubtaskCreation::Created(subtask) => format!(
                 "Added the subtask {} to {}.",
                 line(&subtask.title, subtask.due, subtask.done),
@@ -425,7 +474,7 @@ impl TaskService {
 
     /// The Subtask of `task` whose title is `wanted` in any case. Err tells the model why there is not exactly one.
     fn subtask_named(&self, task: &Task, wanted: &str) -> Result<Result<Subtask, String>, StoreError> {
-        let subtasks = self.ports.tasks.all_subtasks()?.into_iter().filter(|s| s.task == task.id).collect();
+        let subtasks = self.subtasks_marked()?.into_iter().filter(|s| s.task == task.id).collect();
         Ok(one_named(subtasks, |s| &s.title, |s| s.link.as_ref(), wanted, "subtask"))
     }
 
@@ -454,6 +503,9 @@ impl TaskService {
             Ok(task) => task,
             Err(why) => return Ok(why),
         };
+        if let Some(why) = self.unsent_refusal(&task.id.to_string())? {
+            return Ok(why);
+        }
         if !subtask.is_empty() {
             return self.edit_subtask_named(&task, subtask, title, description, due).await;
         }
@@ -482,6 +534,9 @@ impl TaskService {
             Ok(subtask) => subtask,
             Err(why) => return Ok(why),
         };
+        if let Some(why) = self.unsent_refusal(&subtask.id.to_string())? {
+            return Ok(why);
+        }
         let due = match due {
             Ok(due) => due.unwrap_or(subtask.due),
             Err(malformed) => return Ok(format!("Not changed: {malformed}")),
@@ -502,11 +557,17 @@ impl TaskService {
             Ok(task) => task,
             Err(why) => return Ok(why),
         };
+        if let Some(why) = self.unsent_refusal(&task.id.to_string())? {
+            return Ok(why);
+        }
         if !subtask.is_empty() {
             let found = match self.subtask_named(&task, subtask)? {
                 Ok(found) => found,
                 Err(why) => return Ok(why),
             };
+            if let Some(why) = self.unsent_refusal(&found.id.to_string())? {
+                return Ok(why);
+            }
             return Ok(match self.subtask_done_by(found.id, done, Author::Model).await? {
                 Some(found) if done => format!("Marked the subtask {} done.", found.title),
                 Some(found) => format!("Reopened the subtask {}.", found.title),
@@ -535,8 +596,11 @@ impl TaskService {
             Ok(task) => task,
             Err(why) => return Ok(why),
         };
+        if let Some(why) = self.unsent_refusal(&task.id.to_string())? {
+            return Ok(why);
+        }
         let went = self.ports.tasks.all_subtasks()?.iter().filter(|s| s.task == task.id).count();
-        Ok(match self.delete_task(task.id).await? {
+        Ok(match self.delete_task_by(task.id, Author::Model).await? {
             Some(task) if went > 0 => format!(
                 "Deleted the task {} and its {went} {}.",
                 task.title,
@@ -602,14 +666,22 @@ impl TaskService {
         })
     }
 
-    /// The Tasks of the Projects that are not archived, and those of the ones that are, each in the global rank.
+    /// The Tasks of the Projects that are not archived, and those of the ones that are, each in the global rank. A Task
+    /// the user deleted that the Connector has not answered yet is in neither (decision D6).
     fn split_tasks(&self) -> Result<(Vec<Task>, Vec<Task>), StoreError> {
         let projects = self.ports.tasks.projects()?;
-        Ok(self
+        let changes = self.ports.sync.pending_changes()?;
+        let tasks = self
             .ports
             .tasks
             .all_tasks()?
             .into_iter()
+            .filter(|t| !deleting(&changes, t.link.as_ref(), &t.id.to_string()))
+            .map(|mut t| {
+                mark(&mut t.link, &mut t.unsent, &t.id.to_string(), &changes);
+                t
+            });
+        Ok(tasks
             .partition(|t| !t.project.is_some_and(|id| projects.iter().any(|p| p.id == id && p.archived))))
     }
 
@@ -620,28 +692,166 @@ impl TaskService {
         }
     }
 
-    fn ensure_subtask_unlinked(&self, id: SubtaskId) -> Result<(), TaskError> {
-        match self.ports.tasks.all_subtasks()?.iter().find(|s| s.id == id) {
-            Some(subtask) if subtask.link.is_some() => Err(TaskError::Linked(Linked::Subtask)),
-            _ => Ok(()),
-        }
+    fn mark_task(&self, task: &mut Task) -> Result<(), StoreError> {
+        let changes = self.ports.sync.pending_changes()?;
+        mark(&mut task.link, &mut task.unsent, &task.id.to_string(), &changes);
+        Ok(())
     }
 
-    /// The (connector, id) of every linked item with a change waiting to be sent.
-    fn waiting(&self) -> Result<HashSet<(String, String)>, StoreError> {
-        Ok(self.ports.sync.pending_changes()?.into_iter().map(|c| (c.connector, c.external_id)).collect())
+    fn mark_subtask(&self, subtask: &mut Subtask) -> Result<(), StoreError> {
+        let changes = self.ports.sync.pending_changes()?;
+        mark(&mut subtask.link, &mut subtask.unsent, &subtask.id.to_string(), &changes);
+        let all = self.ports.tasks.all_subtasks()?;
+        subtask.below = self.below(&all)?.remove(&subtask.id).unwrap_or_default();
+        Ok(())
     }
 
-    fn marked(&self, link: &mut Option<Link>, waiting: &HashSet<(String, String)>) {
-        if let Some(link) = link {
-            link.pending = waiting.contains(&(link.connector.clone(), link.external_id.clone()));
+    /// For each linked Subtask, the Subtasks below it at the Connector (see `Subtask::below`).
+    fn below(&self, subtasks: &[Subtask]) -> Result<HashMap<SubtaskId, Vec<SubtaskId>>, StoreError> {
+        let connectors: HashSet<&str> =
+            subtasks.iter().filter_map(|s| s.link.as_ref().map(|l| l.connector.as_str())).collect();
+        let mut below = HashMap::new();
+        for connector in connectors {
+            let items = self.ports.sync.linked(connector)?;
+            for (subtask, link) in subtasks
+                .iter()
+                .filter_map(|s| s.link.as_ref().filter(|l| l.connector == connector).map(|l| (s, l)))
+            {
+                let ids = below_of(&items, &link.external_id)
+                    .into_iter()
+                    .filter_map(|item| subtasks.iter().find(|s| s.id.to_string() == item.local_id))
+                    .map(|s| s.id)
+                    .collect();
+                below.insert(subtask.id, ids);
+            }
         }
+        Ok(below)
     }
 
     fn tasks_marked(&self, mut tasks: Vec<Task>) -> Result<Vec<Task>, StoreError> {
-        let waiting = self.waiting()?;
-        tasks.iter_mut().for_each(|t| self.marked(&mut t.link, &waiting));
+        let changes = self.ports.sync.pending_changes()?;
+        tasks.iter_mut().for_each(|t| mark(&mut t.link, &mut t.unsent, &t.id.to_string(), &changes));
         Ok(tasks)
+    }
+
+    /// The Subtasks that are not hidden, marked: those of a Task that is being deleted are hidden with it.
+    fn subtasks_marked(&self) -> Result<Vec<Subtask>, StoreError> {
+        let changes = self.ports.sync.pending_changes()?;
+        let tasks = self.ports.tasks.all_tasks()?;
+        let hidden: HashSet<TaskId> = tasks
+            .iter()
+            .filter(|t| deleting(&changes, t.link.as_ref(), &t.id.to_string()))
+            .map(|t| t.id)
+            .collect();
+        let all = self.ports.tasks.all_subtasks()?;
+        let mut below = self.below(&all)?;
+        // The Subtasks below one that is being deleted go with it at the Connector: they are hidden with it.
+        let going: HashSet<SubtaskId> = all
+            .iter()
+            .filter(|s| deleting(&changes, s.link.as_ref(), &s.id.to_string()))
+            .flat_map(|s| below.get(&s.id).cloned().unwrap_or_default())
+            .collect();
+        Ok(all
+            .into_iter()
+            .filter(|s| {
+                !hidden.contains(&s.task)
+                    && !going.contains(&s.id)
+                    && !deleting(&changes, s.link.as_ref(), &s.id.to_string())
+            })
+            .map(|mut s| {
+                mark(&mut s.link, &mut s.unsent, &s.id.to_string(), &changes);
+                s.below = below.remove(&s.id).unwrap_or_default();
+                s
+            })
+            .collect())
+    }
+
+    /// The Create change waiting for the Task or Subtask with this local id.
+    fn create_waiting(&self, local_id: &str) -> Result<Option<PendingChange>, StoreError> {
+        Ok(self
+            .ports
+            .sync
+            .pending_changes()?
+            .into_iter()
+            .find(|c| c.change == Change::Create && c.external_id == local_id))
+    }
+
+    /// What the model is told when the Task or Subtask is waiting to be added at the Connector: it is the user's, and
+    /// the model's change would go out with the create.
+    fn unsent_refusal(&self, local_id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.create_waiting(local_id)?.map(|waiting| {
+            format!(
+                "Not changed: that is waiting to be added to {} and read-only here. Tell the user to change it in Tasks.",
+                capitalized(&waiting.connector)
+            )
+        }))
+    }
+
+    fn is_deleting(&self, link: Option<&Link>, local_id: &str) -> Result<bool, StoreError> {
+        Ok(deleting(&self.ports.sync.pending_changes()?, link, local_id))
+    }
+
+    /// Stores the create of the Task or Subtask with this local id.
+    fn record_create(&self, connector: &str, local_id: String, author: Author) -> Result<(), StoreError> {
+        self.ports.sync.add_change(&PendingChange {
+            connector: connector.to_string(),
+            external_id: local_id,
+            change: Change::Create,
+            key: PendingChange::new_key(),
+            author,
+            made_at: self.ports.clock.now(),
+            attempts: 0,
+            tried: None,
+            tried_edit: Replaced::default(),
+        })
+    }
+
+    /// Stores the delete of the item and drops the Done and Edit changes of it: a delete replaces them. The delete keeps
+    /// the completion it replaced in `tried`: the done mark here is then the user's, not what both sides agreed on, so
+    /// the Sync does not compare it with the Connector's, and it is stored again when the delete is not carried out.
+    /// The changes of the Subtasks that go with the item stay and are not sent while the delete waits (see
+    /// `SyncService::send`), so they are still there when the delete is not carried out. `id` is the id at the
+    /// Connector, or the local id of an item whose create may have been sent.
+    fn record_delete(&self, connector: &str, id: &str, author: Author) -> Result<(), StoreError> {
+        let mut completion = None;
+        for stored in self.ports.sync.pending_changes()? {
+            let item = stored.external_id == id && matches!(stored.change, Change::Done(_) | Change::Edit);
+            if stored.connector == connector && item {
+                if let Change::Done(done) = stored.change {
+                    completion = Some((stored.key.clone(), done));
+                }
+                self.ports.sync.remove_change(&stored.key)?;
+            }
+        }
+        self.ports.sync.add_change(&PendingChange {
+            connector: connector.to_string(),
+            external_id: id.to_string(),
+            change: Change::Delete,
+            key: PendingChange::new_key(),
+            author,
+            made_at: self.ports.clock.now(),
+            attempts: 0,
+            tried: completion,
+            tried_edit: Replaced::default(),
+        })
+    }
+
+    /// Removes the Create changes of these Subtasks (by local id): nothing is added at the Connector under a Task that is
+    /// going.
+    fn drop_creates(&self, local_ids: &[String]) -> Result<(), StoreError> {
+        for stored in self.ports.sync.pending_changes()? {
+            if stored.change == Change::Create && local_ids.contains(&stored.external_id) {
+                self.ports.sync.remove_change(&stored.key)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the user is connected to the Connector. A change made while not connected is not stored (ADR 0049: a later
+    /// connect is a new Approval and sends none of the earlier changes): the item changes here, and the first read after
+    /// the connect puts the Connector's state back.
+    fn connected(&self, link: &Link) -> Result<bool, StoreError> {
+        Ok(self.ports.sync.extension_settings(&link.connector)?.connected_at.is_some())
     }
 
     /// Stores the change to send for a linked item (ADR 0049). One change waits for an item: the same change again
@@ -654,14 +864,21 @@ impl TaskService {
         done: bool,
         author: Author,
     ) -> Result<(), StoreError> {
+        if !self.connected(link)? {
+            return Ok(());
+        }
         let waiting = self.ports.sync.pending_changes()?;
-        let here = |c: &&PendingChange| c.connector == link.connector && c.external_id == link.external_id;
+        let here = |c: &&PendingChange| {
+            c.connector == link.connector
+                && c.external_id == link.external_id
+                && matches!(c.change, Change::Done(_))
+        };
         let tried = match waiting.iter().find(here) {
-            Some(stored) if stored.done == done => return Ok(()),
+            Some(stored) if stored.change == Change::Done(done) => return Ok(()),
             Some(stored) => {
                 self.ports.sync.remove_change(&stored.key)?;
                 if stored.attempts > 0 {
-                    Some((stored.key.clone(), stored.done))
+                    stored.done_value().map(|sent| (stored.key.clone(), sent))
                 } else {
                     stored.tried.clone()
                 }
@@ -678,13 +895,80 @@ impl TaskService {
         self.ports.sync.add_change(&PendingChange {
             connector: link.connector.clone(),
             external_id: link.external_id.clone(),
-            done,
+            change: Change::Done(done),
             key,
             author,
             made_at: self.ports.clock.now(),
             attempts: 0,
             tried,
+            tried_edit: Replaced::default(),
         })
+    }
+
+    /// Stores the edit of a linked item to send (ADR 0049): the title, description and due day it now holds against the
+    /// values both sides last agreed on. One edit waits for an item. A new edit replaces it under a new key: the
+    /// Connector carries a key out once, so a second edit sent under the key of an earlier send that may have reached
+    /// it would be dropped. An item back at the agreed values has nothing to send. Whoever calls it has cleared the
+    /// item's `replaced`, as the user has changed it again.
+    fn record_edit(
+        &self,
+        link: &Link,
+        before: &Fields,
+        now: &Fields,
+        author: Author,
+    ) -> Result<(), StoreError> {
+        let item = self
+            .ports
+            .sync
+            .linked(&link.connector)?
+            .into_iter()
+            .find(|item| item.external_id == link.external_id);
+        if !self.connected(link)? {
+            // Not connected: no change is stored, and the agreed values become these, so the next read takes the
+            // Connector's.
+            return match item {
+                Some(_) => {
+                    self.ports.sync.save_agreed(&link.connector, &link.external_id, now, &Replaced::default())
+                }
+                None => Ok(()),
+            };
+        }
+        let agreed = item.and_then(|item| item.agreed).unwrap_or_else(|| before.clone());
+        let mut tried_edit = Replaced::default();
+        for stored in self.ports.sync.pending_changes()?.iter().filter(|c| {
+            c.connector == link.connector && c.external_id == link.external_id && c.change == Change::Edit
+        }) {
+            self.ports.sync.remove_change(&stored.key)?;
+            tried_edit = stored.tried_edit.clone();
+        }
+        if *now == agreed {
+            return Ok(());
+        }
+        self.ports.sync.add_change(&PendingChange {
+            connector: link.connector.clone(),
+            external_id: link.external_id.clone(),
+            change: Change::Edit,
+            key: PendingChange::new_key(),
+            author,
+            made_at: self.ports.clock.now(),
+            attempts: 0,
+            tried: None,
+            tried_edit,
+        })
+    }
+
+    /// Clears the `replaced` mark of the linked item and leaves its agreed values as they are.
+    fn dismiss(&self, link: &Link, local: Fields) -> Result<(), StoreError> {
+        let agreed = self
+            .ports
+            .sync
+            .linked(&link.connector)?
+            .into_iter()
+            .find(|item| item.external_id == link.external_id)
+            .and_then(|item| item.agreed)
+            .unwrap_or(local);
+        self.ports.sync.set_notice(&link.connector, &link.external_id, None)?;
+        self.ports.sync.save_agreed(&link.connector, &link.external_id, &agreed, &Replaced::default())
     }
 
     /// Marks a Task done or not done, as `author`. Only the user changes a Linked Task: the change is stored with the
@@ -692,6 +976,11 @@ impl TaskService {
     async fn task_done_by(&self, id: TaskId, done: bool, author: Author) -> Result<Option<Task>, TaskError> {
         self.guarded(|| {
             let found = self.ports.tasks.all_tasks()?.into_iter().find(|t| t.id == id);
+            if let Some(t) = &found
+                && self.is_deleting(t.link.as_ref(), &t.id.to_string())?
+            {
+                return Ok(None);
+            }
             if found.as_ref().is_some_and(|t| t.link.is_some()) && author != Author::User {
                 return Err(TaskError::Linked(Linked::Task));
             }
@@ -699,7 +988,7 @@ impl TaskService {
             let linked = found.as_ref().is_some_and(|t| t.link.is_some());
             let open: Vec<Subtask> = if done && linked {
                 // Each linked Subtask the cascade completes is a change of its own, stored before its Task's.
-                self.ports.tasks.all_subtasks()?.into_iter().filter(|s| s.task == id && !s.done).collect()
+                self.subtasks_marked()?.into_iter().filter(|s| s.task == id && !s.done).collect()
             } else {
                 Vec::new()
             };
@@ -717,7 +1006,7 @@ impl TaskService {
             if let (Some(link), Some(before)) = (&task.link, &found) {
                 self.record_change(link, before.done, done, author)?;
             }
-            self.marked(&mut task.link, &self.waiting()?);
+            self.mark_task(&mut task)?;
             Ok(Some(task))
         })
     }
@@ -730,6 +1019,11 @@ impl TaskService {
     ) -> Result<Option<Subtask>, TaskError> {
         self.guarded(|| {
             let found = self.ports.tasks.all_subtasks()?.into_iter().find(|s| s.id == id);
+            if let Some(s) = &found
+                && self.is_deleting(s.link.as_ref(), &s.id.to_string())?
+            {
+                return Ok(None);
+            }
             if found.as_ref().is_some_and(|s| s.link.is_some()) && author != Author::User {
                 return Err(TaskError::Linked(Linked::Subtask));
             }
@@ -738,8 +1032,221 @@ impl TaskService {
             if let (Some(link), Some(before)) = (&subtask.link, &found) {
                 self.record_change(link, before.done, done, author)?;
             }
-            self.marked(&mut subtask.link, &self.waiting()?);
+            self.mark_subtask(&mut subtask)?;
             Ok(Some(subtask))
+        })
+    }
+
+    /// A new Task, as `author`. The user's Task in a linked Project of a connected Connector is stored with a create to
+    /// send (ADR 0049); a Task the model makes stays here (a later change asks the user first).
+    async fn create_task_by(
+        &self,
+        project: Option<ProjectId>,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+        author: Author,
+    ) -> Result<TaskCreation, TaskError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(TaskCreation::Blank);
+        }
+        let mut task = Task {
+            id: TaskId::mint(),
+            project,
+            title: title.into(),
+            description: description.trim().into(),
+            done: false,
+            due,
+            link: None,
+            repeats: None,
+            unsent: false,
+        };
+        self.guarded(|| {
+            self.ensure_open(project)?;
+            if !self.ports.tasks.add_task(&task)? {
+                return Ok(TaskCreation::UnknownProject);
+            }
+            let link = self
+                .ports
+                .tasks
+                .projects()?
+                .into_iter()
+                .find(|p| Some(p.id) == project)
+                .and_then(|p| p.link)
+                .filter(|_| author == Author::User);
+            if let Some(link) = link
+                && self.connected(&link)?
+            {
+                self.record_create(&link.connector, task.id.to_string(), author)?;
+                task.unsent = true;
+            }
+            Ok(TaskCreation::Created(task.clone()))
+        })
+    }
+
+    /// A new Subtask, as `author`. The user's Subtask of a Linked Task, or of a Task whose create waits, is stored with
+    /// a create to send, after its Task's.
+    async fn create_subtask_by(
+        &self,
+        task: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+        author: Author,
+    ) -> Result<SubtaskCreation, TaskError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(SubtaskCreation::Blank);
+        }
+        let mut subtask = Subtask {
+            id: SubtaskId::mint(),
+            task,
+            title: title.into(),
+            description: description.trim().into(),
+            done: false,
+            due,
+            link: None,
+            repeats: None,
+            unsent: false,
+            below: Vec::new(),
+        };
+        self.guarded(|| {
+            self.ensure_task_open(task)?;
+            let parent = self.ports.tasks.all_tasks()?.into_iter().find(|t| t.id == task);
+            let changes = self.ports.sync.pending_changes()?;
+            if parent.as_ref().is_some_and(|t| deleting(&changes, t.link.as_ref(), &t.id.to_string())) {
+                return Ok(SubtaskCreation::UnknownTask);
+            }
+            // Only the user adds a Subtask to a Linked Task: one the model made would block the user's delete.
+            if author != Author::User && parent.as_ref().is_some_and(|t| t.link.is_some()) {
+                return Err(TaskError::Linked(Linked::Task));
+            }
+            if !self.ports.tasks.add_subtask(&subtask)? {
+                return Ok(SubtaskCreation::UnknownTask);
+            }
+            let connector = match &parent {
+                Some(Task { link: Some(link), .. }) => self.connected(link)?.then(|| link.connector.clone()),
+                Some(parent) => changes
+                    .iter()
+                    .find(|c| c.change == Change::Create && c.external_id == parent.id.to_string())
+                    .map(|c| c.connector.clone()),
+                None => None,
+            };
+            if let (Some(connector), Author::User) = (connector, author) {
+                self.record_create(&connector, subtask.id.to_string(), author)?;
+                subtask.unsent = true;
+            }
+            Ok(SubtaskCreation::Created(subtask.clone()))
+        })
+    }
+
+    /// Deletes the Task and its Subtasks. A Linked Task of a connected Connector is kept, marked as being deleted and
+    /// hidden, with a delete to send (decision D6): the Sync deletes it here when the Connector answered. One whose
+    /// create waits is deleted here and its create dropped, unless a send of the create may have reached the Connector:
+    /// then it is hidden and deleted at the Connector once linked. Only the user's delete is sent.
+    async fn delete_task_by(&self, id: TaskId, author: Author) -> Result<Option<Task>, TaskError> {
+        self.guarded(|| {
+            self.ensure_task_open(id)?;
+            let Some(task) = self.ports.tasks.all_tasks()?.into_iter().find(|t| t.id == id) else {
+                return Ok(None);
+            };
+            let changes = self.ports.sync.pending_changes()?;
+            let local_id = id.to_string();
+            if deleting(&changes, task.link.as_ref(), &local_id) {
+                return Ok(None);
+            }
+            let subtasks: Vec<Subtask> =
+                self.ports.tasks.all_subtasks()?.into_iter().filter(|s| s.task == id).collect();
+            let local_ids: Vec<String> = subtasks.iter().map(|s| s.id.to_string()).collect();
+            let sent_create = changes
+                .iter()
+                .find(|c| c.change == Change::Create && c.external_id == local_id && c.attempts > 0)
+                .cloned();
+            match (&task.link, sent_create) {
+                (Some(link), _) if self.connected(link)? => {
+                    if author != Author::User {
+                        return Err(TaskError::Linked(Linked::Task));
+                    }
+                    // Todoist deletes a task with its sub-tasks. A Subtask that exists only here has nothing there to
+                    // mirror, so the user decides about it first.
+                    let only_here = |s: &Subtask| {
+                        s.link.is_none()
+                            && !changes
+                                .iter()
+                                .any(|c| c.change == Change::Create && c.external_id == s.id.to_string())
+                    };
+                    if subtasks.iter().any(only_here) {
+                        return Err(TaskError::LocalSubtasks);
+                    }
+                    self.drop_creates(&local_ids)?;
+                    self.record_delete(&link.connector, &link.external_id, author)?;
+                    let mut task = task;
+                    self.mark_task(&mut task)?;
+                    Ok(Some(task))
+                }
+                (None, Some(create)) => {
+                    // A send of the create may have reached the Connector: the task is deleted there once it is linked.
+                    if author != Author::User {
+                        return Err(TaskError::Linked(Linked::Task));
+                    }
+                    let connector = create.connector.clone();
+                    self.drop_creates(&local_ids)?;
+                    self.record_delete(&connector, &local_id, author)?;
+                    let mut task = task;
+                    self.mark_task(&mut task)?;
+                    Ok(Some(task))
+                }
+                _ => {
+                    self.drop_creates(&[vec![local_id.clone()], local_ids].concat())?;
+                    Ok(self.ports.tasks.delete_task(id)?)
+                }
+            }
+        })
+    }
+
+    /// Deletes the Subtask: as `delete_task_by` does for a Task.
+    async fn delete_subtask_by(&self, id: SubtaskId, author: Author) -> Result<Option<Subtask>, TaskError> {
+        self.guarded(|| {
+            self.ensure_subtask_open(id)?;
+            let Some(subtask) = self.ports.tasks.all_subtasks()?.into_iter().find(|s| s.id == id) else {
+                return Ok(None);
+            };
+            let changes = self.ports.sync.pending_changes()?;
+            let local_id = id.to_string();
+            if deleting(&changes, subtask.link.as_ref(), &local_id) {
+                return Ok(None);
+            }
+            let sent_create = changes
+                .iter()
+                .find(|c| c.change == Change::Create && c.external_id == local_id && c.attempts > 0)
+                .cloned();
+            match (&subtask.link, sent_create) {
+                (Some(link), _) if self.connected(link)? => {
+                    if author != Author::User {
+                        return Err(TaskError::Linked(Linked::Subtask));
+                    }
+                    // Todoist deletes the sub-tasks below it, which are Subtasks here: they go with it.
+                    self.record_delete(&link.connector, &link.external_id, author)?;
+                    let mut subtask = subtask;
+                    self.mark_subtask(&mut subtask)?;
+                    Ok(Some(subtask))
+                }
+                (None, Some(create)) => {
+                    if author != Author::User {
+                        return Err(TaskError::Linked(Linked::Subtask));
+                    }
+                    let connector = create.connector.clone();
+                    self.record_delete(&connector, &local_id, author)?;
+                    let mut subtask = subtask;
+                    self.mark_subtask(&mut subtask)?;
+                    Ok(Some(subtask))
+                }
+                _ => {
+                    self.drop_creates(&[local_id])?;
+                    Ok(self.ports.tasks.delete_subtask(id)?)
+                }
+            }
         })
     }
 
@@ -816,9 +1323,7 @@ impl TaskService {
             .collect();
         let shown: std::collections::HashSet<TaskId> = tasks.iter().map(|t| t.id).collect();
         let subtasks: Vec<Subtask> = self
-            .ports
-            .tasks
-            .all_subtasks()?
+            .subtasks_marked()?
             .into_iter()
             .filter(|s| shown.contains(&s.task))
             .filter(|s| {
@@ -960,11 +1465,11 @@ impl Tasks for TaskService {
     }
 
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
-        self.tasks_marked(self.split_tasks()?.0)
+        Ok(self.split_tasks()?.0)
     }
 
     async fn archived_tasks(&self) -> Result<Vec<Task>, StoreError> {
-        self.tasks_marked(self.split_tasks()?.1)
+        Ok(self.split_tasks()?.1)
     }
 
     async fn create_task(
@@ -974,28 +1479,7 @@ impl Tasks for TaskService {
         description: &str,
         due: Option<NaiveDate>,
     ) -> Result<TaskCreation, TaskError> {
-        let title = title.trim();
-        if title.is_empty() {
-            return Ok(TaskCreation::Blank);
-        }
-        let task = Task {
-            id: TaskId::mint(),
-            project,
-            title: title.into(),
-            description: description.trim().into(),
-            done: false,
-            due,
-            link: None,
-            repeats: None,
-        };
-        self.guarded(|| {
-            self.ensure_open(project)?;
-            Ok(if self.ports.tasks.add_task(&task)? {
-                TaskCreation::Created(task)
-            } else {
-                TaskCreation::UnknownProject
-            })
-        })
+        self.create_task_by(project, title, description, due, Author::User).await
     }
 
     async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, TaskError> {
@@ -1025,25 +1509,55 @@ impl Tasks for TaskService {
             Ok(self.ports.tasks.assign_task(id, project)?)
         })
     }
-    async fn edit_task(
+    async fn edit_task_with_base(
         &self,
         id: TaskId,
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
+        base: Option<&Fields>,
     ) -> Result<TaskEdit<Task>, TaskError> {
         let title = title.trim();
         if title.is_empty() {
             return Ok(TaskEdit::Blank);
         }
         self.guarded(|| {
-            self.ensure_task_unlinked(id)?;
             self.ensure_task_open(id)?;
-            Ok(self
-                .ports
-                .tasks
-                .edit_task(id, title, description.trim(), due)?
-                .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+            let before = self.ports.tasks.all_tasks()?.into_iter().find(|t| t.id == id);
+            if let Some(t) = &before
+                && self.is_deleting(t.link.as_ref(), &t.id.to_string())?
+            {
+                return Ok(TaskEdit::Unknown);
+            }
+            let (title, description, due) = match &before {
+                Some(t) => {
+                    let stored =
+                        Fields { title: t.title.clone(), description: t.description.clone(), due: t.due };
+                    let kept = against_base(
+                        base,
+                        Fields { title: title.into(), description: description.into(), due },
+                        stored,
+                    );
+                    (kept.title, kept.description, kept.due)
+                }
+                None => (title.into(), description.into(), due),
+            };
+            if before.as_ref().is_some_and(|t| t.link.is_some() && t.repeats.is_some() && t.due != due) {
+                return Err(TaskError::Repeats);
+            }
+            let Some(mut task) = self.ports.tasks.edit_task(id, &title, description.trim(), due)? else {
+                return Ok(TaskEdit::Unknown);
+            };
+            if let (Some(link), Some(before)) = (&task.link, &before) {
+                let fields = |t: &Task| Fields {
+                    title: t.title.clone(),
+                    description: t.description.clone(),
+                    due: t.due,
+                };
+                self.record_edit(link, &fields(before), &fields(&task), Author::User)?;
+            }
+            self.mark_task(&mut task)?;
+            Ok(TaskEdit::Edited(task))
         })
     }
 
@@ -1052,18 +1566,11 @@ impl Tasks for TaskService {
     }
 
     async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
-        self.guarded(|| {
-            self.ensure_task_unlinked(id)?;
-            self.ensure_task_open(id)?;
-            Ok(self.ports.tasks.delete_task(id)?)
-        })
+        self.delete_task_by(id, Author::User).await
     }
 
     async fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError> {
-        let waiting = self.waiting()?;
-        let mut subtasks = self.ports.tasks.all_subtasks()?;
-        subtasks.iter_mut().for_each(|s| self.marked(&mut s.link, &waiting));
-        Ok(subtasks)
+        self.subtasks_marked()
     }
 
     async fn create_subtask(
@@ -1073,29 +1580,7 @@ impl Tasks for TaskService {
         description: &str,
         due: Option<NaiveDate>,
     ) -> Result<SubtaskCreation, TaskError> {
-        let title = title.trim();
-        if title.is_empty() {
-            return Ok(SubtaskCreation::Blank);
-        }
-        let subtask = Subtask {
-            id: SubtaskId::mint(),
-            task,
-            title: title.into(),
-            description: description.trim().into(),
-            done: false,
-            due,
-            link: None,
-            repeats: None,
-        };
-        self.guarded(|| {
-            self.ensure_task_unlinked(task)?;
-            self.ensure_task_open(task)?;
-            Ok(if self.ports.tasks.add_subtask(&subtask)? {
-                SubtaskCreation::Created(subtask)
-            } else {
-                SubtaskCreation::UnknownTask
-            })
-        })
+        self.create_subtask_by(task, title, description, due, Author::User).await
     }
 
     async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, TaskError> {
@@ -1105,25 +1590,56 @@ impl Tasks for TaskService {
         })
     }
 
-    async fn edit_subtask(
+    async fn edit_subtask_with_base(
         &self,
         id: SubtaskId,
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
+        base: Option<&Fields>,
     ) -> Result<TaskEdit<Subtask>, TaskError> {
         let title = title.trim();
         if title.is_empty() {
             return Ok(TaskEdit::Blank);
         }
         self.guarded(|| {
-            self.ensure_subtask_unlinked(id)?;
             self.ensure_subtask_open(id)?;
-            Ok(self
-                .ports
-                .tasks
-                .edit_subtask(id, title, description.trim(), due)?
-                .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+            let before = self.ports.tasks.all_subtasks()?.into_iter().find(|s| s.id == id);
+            if let Some(s) = &before
+                && self.is_deleting(s.link.as_ref(), &s.id.to_string())?
+            {
+                return Ok(TaskEdit::Unknown);
+            }
+            let (title, description, due) = match &before {
+                Some(s) => {
+                    let stored =
+                        Fields { title: s.title.clone(), description: s.description.clone(), due: s.due };
+                    let kept = against_base(
+                        base,
+                        Fields { title: title.into(), description: description.into(), due },
+                        stored,
+                    );
+                    (kept.title, kept.description, kept.due)
+                }
+                None => (title.into(), description.into(), due),
+            };
+            if before.as_ref().is_some_and(|s| s.link.is_some() && s.repeats.is_some() && s.due != due) {
+                return Err(TaskError::Repeats);
+            }
+            let Some(mut subtask) = self.ports.tasks.edit_subtask(id, &title, description.trim(), due)?
+            else {
+                return Ok(TaskEdit::Unknown);
+            };
+            if let (Some(link), Some(before)) = (&subtask.link, &before) {
+                let fields = |s: &Subtask| Fields {
+                    title: s.title.clone(),
+                    description: s.description.clone(),
+                    due: s.due,
+                };
+                self.record_edit(link, &fields(before), &fields(&subtask), Author::User)?;
+            }
+            self.mark_subtask(&mut subtask)?;
+            Ok(TaskEdit::Edited(subtask))
         })
     }
 
@@ -1132,10 +1648,33 @@ impl Tasks for TaskService {
     }
 
     async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, TaskError> {
-        self.guarded(|| {
-            self.ensure_subtask_unlinked(id)?;
-            self.ensure_subtask_open(id)?;
-            Ok(self.ports.tasks.delete_subtask(id)?)
-        })
+        self.delete_subtask_by(id, Author::User).await
+    }
+
+    async fn dismiss_replaced_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
+        let found = self.ports.tasks.all_tasks()?.into_iter().find(|t| t.id == id);
+        let Some(task) = found else { return Ok(None) };
+        let Some(link) = &task.link else { return Ok(None) };
+        let local =
+            Fields { title: task.title.clone(), description: task.description.clone(), due: task.due };
+        self.dismiss(link, local)?;
+        Ok(self
+            .tasks_marked(self.ports.tasks.all_tasks()?.into_iter().filter(|t| t.id == id).collect())?
+            .pop())
+    }
+
+    async fn dismiss_replaced_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError> {
+        let found = self.ports.tasks.all_subtasks()?.into_iter().find(|s| s.id == id);
+        let Some(subtask) = found else { return Ok(None) };
+        let Some(link) = &subtask.link else { return Ok(None) };
+        let local = Fields {
+            title: subtask.title.clone(),
+            description: subtask.description.clone(),
+            due: subtask.due,
+        };
+        self.dismiss(link, local)?;
+        let mut subtasks = self.all_subtasks().await?;
+        subtasks.retain(|s| s.id == id);
+        Ok(subtasks.pop())
     }
 }

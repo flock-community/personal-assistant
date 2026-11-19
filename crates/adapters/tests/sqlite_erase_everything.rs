@@ -24,8 +24,8 @@ use pa_domain::model::{
 };
 use pa_domain::round::{Round, RoundBrief, RoundOutcome};
 use pa_domain::tasks::{
-    Author, Consent, ExtensionSettings, Kept, PendingChange, Project, RemoteProject, RemoteTask, Subtask,
-    Task,
+    Author, Change, Consent, ExtensionSettings, Fields, Kept, PendingChange, Project, RemoteProject,
+    RemoteTask, Replaced, Subtask, Task,
 };
 use pa_domain::vault::VaultChoice;
 use rusqlite::Connection;
@@ -279,6 +279,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         due: Some(chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
         link: None,
         repeats: None,
+        unsent: false,
     };
     store.add_task(&task).unwrap();
     store
@@ -291,6 +292,8 @@ fn fill(store: &SqliteStore) -> SessionId {
             due: None,
             link: None,
             repeats: None,
+            unsent: false,
+            below: Vec::new(),
         })
         .unwrap();
     // Linked rows: the link and the rule text are Personal Data too.
@@ -320,6 +323,12 @@ fn fill(store: &SqliteStore) -> SessionId {
     let linked_task = store.put_linked_task("todoist", linked, &remote).unwrap();
     let sub = RemoteTask { id: format!("sub-{TOKEN}"), parent: Some(TOKEN.into()), ..remote };
     store.put_linked_subtask("todoist", linked_task, &sub).unwrap();
+    // The values both sides last agreed on, and the user's values a merge replaced, hold Personal Data too.
+    let agreed = Fields { title: format!("Agreed {TOKEN}"), description: TOKEN.into(), due: None };
+    let replaced =
+        Replaced { title: Some(format!("Mine {TOKEN}")), description: Some(TOKEN.into()), due: Some(None) };
+    store.save_agreed("todoist", TOKEN, &agreed, &replaced).unwrap();
+    store.save_agreed("todoist", &format!("sub-{TOKEN}"), &agreed, &replaced).unwrap();
     store
         .save_extension_settings(
             "todoist",
@@ -336,13 +345,46 @@ fn fill(store: &SqliteStore) -> SessionId {
         .add_change(&PendingChange {
             connector: "todoist".into(),
             external_id: format!("t-{TOKEN}"),
-            done: true,
+            change: Change::Done(true),
             key: format!("key-{TOKEN}"),
             author: Author::User,
             made_at: at("2026-11-19T08:00:00Z"),
             attempts: 0,
             tried: None,
+            tried_edit: Replaced::default(),
         })
+        .unwrap();
+    store
+        .add_change(&PendingChange {
+            connector: "todoist".into(),
+            external_id: format!("t-{TOKEN}"),
+            change: Change::Edit,
+            key: format!("edit-{TOKEN}"),
+            author: Author::User,
+            made_at: at("2026-11-19T08:00:00Z"),
+            attempts: 0,
+            tried: None,
+            tried_edit: Replaced::default(),
+        })
+        .unwrap();
+    // A create waiting for a Task with no link, a delete that is hiding a Linked Task, and the notice of an earlier delete.
+    for (kind, id) in [(Change::Create, format!("local-{TOKEN}")), (Change::Delete, TOKEN.to_string())] {
+        store
+            .add_change(&PendingChange {
+                connector: "todoist".into(),
+                external_id: id,
+                change: kind,
+                key: format!("{kind:?}-{TOKEN}"),
+                author: Author::User,
+                made_at: at("2026-11-19T08:00:00Z"),
+                attempts: 0,
+                tried: None,
+                tried_edit: Replaced::default(),
+            })
+            .unwrap();
+    }
+    store
+        .set_notice("todoist", &format!("sub-{TOKEN}"), Some(pa_domain::tasks::Notice::DeleteFailed))
         .unwrap();
     DisclosureStore::save(
         store,

@@ -115,6 +115,7 @@ async fn an_archive_from_the_background_waits_for_a_user_write_that_has_passed_i
         due: None,
         link: None,
         repeats: None,
+        unsent: false,
     };
     store.add_task(&task).unwrap();
     // The archive is what a Sync does: a transaction on another thread, started while the edit is between its check

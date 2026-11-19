@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end check of the Todoist Extension against the real Todoist API (PER-156). Run by hand, never in CI.
+# End-to-end check of the Todoist Extension against the real Todoist API (PER-156, PER-157, PER-158). Run by hand, never in
+# CI.
 #
 #   scripts/e2e-todoist.sh /path/to/token-file
 #
@@ -8,8 +9,24 @@
 # Todoist and asserts that each change arrives locally after one Sync. Through the backend's HTTP API (PER-157) it then
 # ticks a Linked Task with a sub-task, unticks it, and ticks a repeating Linked Task, and asserts at Todoist, by the read
 # of one task, that each change was sent. It checks at Todoist that a command sent twice with one uuid is carried out
-# once, and that a task ticked here and followed by a disconnect before the Sync stays open at Todoist. It removes the
-# project at Todoist and stops the backend on every exit path.
+# once, and that a task ticked here and followed by a disconnect before the Sync stays open at Todoist. Then (PER-158) it
+# changes a title here and sees it at Todoist; changes a due day at Todoist and a description here in one interval and
+# sees both survive on both sides; changes one title on both sides and sees Todoist's value win here with the mark, and
+# dismisses the mark; changes the due day here of tasks that have a time at Todoist and sees the time kept; removes a due
+# day here; saves a title with the old description as value and base after Todoist changed the description, and sees
+# Todoist keep its description; and tries the due day of a repeating task and gets the refusal. After each edit the whole
+# task is read back from Todoist and every field but the ones changed must be as before. Then (PER-158, c and d) it
+# creates a Task and a Subtask here and sees each once at Todoist, under the right parent, also when the same item_add
+# is sent twice; creates a Task and edits it before the Sync and sees one task with the edited title; deletes a Linked Task
+# with its sub-task here and sees both gone at Todoist (404) and here; deletes here a task that was changed at Todoist
+# since the last Sync and sees it kept at Todoist and back here with a note; and edits here a task that was deleted at
+# Todoist and sees it created again there. Then it deletes here a task that got a sub-task at Todoist since the last Sync
+# and sees both kept at Todoist; deletes here a sub-task that has a child at Todoist, checks through the API that the
+# child is listed as going with it, and sees both gone at both sides; adds a Subtask here to a task that is then deleted at
+# Todoist and sees both created again there; and completes a task here and deletes it before a Sync, and sees it gone at
+# Todoist. The open tasks of the project at Todoist are counted before and after each of these steps, so an unexpected
+# delete or duplicate fails the run. It removes the project at Todoist and stops the
+# backend on every exit path.
 #
 # The token is read from the file where it is needed: into the environment of the backend, and into the configuration
 # that curl reads from a pipe. It is not an argument of any command, not in a file and not printed.
@@ -100,6 +117,23 @@ api() { # method, path, optional JSON body
   else
     curl -sS --fail -X "$1" -H 'content-type: application/json' "http://127.0.0.1:$PORT$2"
   fi
+}
+
+# The fields of a task at Todoist that an edit here could change by mistake, as one JSON object.
+snapshot() { # id at Todoist
+  todoist_task "$1" | jq -cS \
+    '{content, description, date: (.due.date // null), timezone: (.due.timezone // null),
+      recurring: (.due.is_recurring // false), checked, parent: .parent_id}'
+}
+
+# Reads the whole task back from Todoist and fails unless it is the snapshot `$3` with the keys of the JSON object `$4`
+# replaced and no other field different. The keys in the optional JSON array `$5` are not compared.
+task_is() { # what, id at Todoist, snapshot before, the changed keys as JSON, optional keys to leave out
+  local now
+  now=$(snapshot "$2")
+  jq -e --argjson before "$3" --argjson changes "$4" --argjson skip "${5:-[]}" \
+    'def bare: delpaths([$skip[] | [.]]); (. | bare) == (($before + $changes) | bare)' <<<"$now" >/dev/null ||
+    fail "$1: Todoist has $now, expected $3 with $4 changed"
 }
 
 expect() { # what, the JSON, a jq filter that must be true
@@ -264,14 +298,13 @@ due_twice=$(todoist_task "$TWICE" | jq -r '.due.date[0:10]')
 [ "$due_once" != "$due_start" ] || fail "the first close did not move the due day ($due_start)"
 [ "$due_twice" = "$due_once" ] || fail "the same uuid was carried out twice ($due_once, then $due_twice)"
 
-echo "11. in the app: tick a task, disconnect before the Sync; the Sync sends nothing and Todoist still has it open"
+echo "11. in the app: disconnect, then tick a task; nothing is sent, also not after the reconnect"
+# A change asks for a Sync at once, so the disconnect comes first: a tick made while not connected must never be sent.
 NEW=$(id_of new)
-ticked=$(api PUT "/tasks/$(local_id new)/done" '{"done": true}')
-expect "the tick waits" "$ticked" '.done == true and .pending == true'
 api POST /sync/disconnect >/dev/null
-expect "no change waits after the disconnect" "$(api GET /tasks)" 'all(.pending == false)'
+ticked=$(api PUT "/tasks/$(local_id new)/done" '{"done": true}')
+expect "the tick is taken here" "$ticked" '.done == true'
 api POST /sync/run >/dev/null
-# A Sync that is not connected does nothing and keeps no time, so wait for it to be over and then a little longer.
 until [ "$(api GET /sync | jq -r .running)" = false ]; do sleep 1; done
 sleep 3
 expect "new is still open at Todoist" "$(todoist_task "$NEW")" '.checked == false'
@@ -279,14 +312,333 @@ expect "no Disclosure was written for it" "$(api GET /disclosures)" "all(.argume
 before=$(synced_at)
 api POST /sync/connect >/dev/null
 wait_sync "$before"
+expect "new is still open at Todoist after the reconnect" "$(todoist_task "$NEW")" '.checked == false'
 expect "after the reconnect the read puts Todoist's state back" "$(api GET /tasks)" \
   'any(.title == "new" and .done == false and .pending == false)'
 
-echo "12. at Todoist: archive the project"
+echo "12. in the app: change a title; the Sync sends it and Todoist has the new title and nothing else changed"
+before=$(snapshot "$NEW")
+edited=$(api PUT "/tasks/$(local_id new)" '{"title": "new, renamed", "description": ""}')
+expect "the edit waits" "$edited" '.title == "new, renamed" and .pending == true'
+sync_now
+expect "nothing waits after the Sync" "$(api GET /tasks)" 'all(.pending == false)'
+task_is "the title edit leaves description and due as they were" "$NEW" "$before" '{"content": "new, renamed"}'
+# shellcheck disable=SC2016 # the jq filter holds $sent, not a shell variable
+expect "the edit has a Disclosure with no Session that holds the text and no due day" "$(api GET /disclosures)" \
+  '(map(select(.tool == "change")) as $sent
+    | ($sent | length) >= 1
+      and ($sent | all(.sessionId == null and .connector == "todoist"))
+      and ($sent | any((.arguments | fromjson) | .title == "new, renamed" and has("due") == false)))'
+
+# A day n days from today, as YYYY-MM-DD.
+day_in() { python3 -I -c 'import datetime, sys; print(datetime.date.today() + datetime.timedelta(days=int(sys.argv[1])))' "$1"; }
+DAY1=$(day_in 7)
+DAY2=$(day_in 14)
+
+echo "13. a due day changed at Todoist and a description changed here in one interval: both survive on both sides"
+todoist_commands "$(command_json item_update "$(jq -nc --arg id "$KEEP" --arg d "$DAY1" '{id: $id, due: {date: $d}}')")" >/dev/null
+before=$(snapshot "$KEEP")
+edited=$(api PUT "/tasks/$(local_id keep)" '{"title": "keep", "description": "written here"}')
+expect "the edit waits" "$edited" '.description == "written here"'
+sync_now
+expect "both changes are here and nothing is marked" "$(api GET /tasks)" \
+  "any(.title == \"keep\" and .description == \"written here\" and .due == \"$DAY1\" and .pending == false and .replaced == null)"
+task_is "both changes are at Todoist, the title and the day are as they were" "$KEEP" "$before" '{"description": "written here"}'
+expect "the day is the one set at Todoist" "$before" ".date[0:10] == \"$DAY1\"" 
+
+echo "14. one title changed on both sides: Todoist's value wins here, with the mark, and is not overwritten at Todoist"
+todoist_commands "$(command_json item_update "$(jq -nc --arg id "$KEEP" '{id: $id, content: "keep: theirs"}')")" >/dev/null
+before=$(snapshot "$KEEP")
+edited=$(api PUT "/tasks/$(local_id keep)" "$(jq -nc --arg d "$DAY1" '{title: "keep: mine", description: "written here", due: $d}')")
+expect "the edit waits" "$edited" '.title == "keep: mine"'
+sync_now
+tasks=$(api GET /tasks)
+expect "Todoist's title is kept here and the user's is named" "$tasks" \
+  'any(.title == "keep: theirs" and .pending == false and .replaced.title == "keep: mine")'
+task_is "nothing at Todoist was overwritten" "$KEEP" "$before" '{}'
+expect "Todoist's title is the one it had" "$before" '.content == "keep: theirs" and .description == "written here"'
+dismissed=$(api DELETE "/tasks/$(local_id "keep: theirs")/replaced")
+expect "dismissing clears the mark" "$dismissed" '.replaced == null and .title == "keep: theirs"'
+expect "it stays cleared" "$(api GET /tasks)" 'all(.replaced == null)'
+
+echo "15. a due day changed here for tasks that have a time at Todoist: the time of day stays"
+todoist_commands \
+  "$(command_json item_add "$(jq -nc --arg p "$PROJECT" '{content: "timed", project_id: $p, due: {string: "tomorrow at 10:00"}}')" "$(uuidgen)")" \
+  "$(command_json item_add "$(jq -nc --arg p "$PROJECT" '{content: "zoned", project_id: $p, due: {string: "tomorrow at 10:00", timezone: "Europe/Amsterdam"}}')" "$(uuidgen)")" >/dev/null
+sync_now
+TIMED=$(id_of timed)
+ZONED=$(id_of zoned)
+expect "timed has a floating time" "$(todoist_task "$TIMED")" '.due.date | test("T10:00:00")'
+expect "zoned has a time in a zone" "$(todoist_task "$ZONED")" '.due.timezone == "Europe/Amsterdam"'
+timed_before=$(snapshot "$TIMED")
+zoned_before=$(snapshot "$ZONED")
+for title in timed zoned; do
+  edited=$(api PUT "/tasks/$(local_id "$title")" "$(jq -nc --arg t "$title" --arg d "$DAY2" '{title: $t, description: "", due: $d}')")
+  expect "the due day waits" "$edited" ".due == \"$DAY2\" and .pending == true"
+done
+sync_now
+expect "nothing waits" "$(api GET /tasks)" 'all(.pending == false)'
+task_is "timed keeps its title and description, its time zone, and is open" "$TIMED" "$timed_before" '{}' '["date"]'
+expect "timed has the new day at 10:00" "$(todoist_task "$TIMED")" ".due.date | test(\"^${DAY2}T10:00:00\")"
+task_is "zoned keeps its title and description, its zone, and is open" "$ZONED" "$zoned_before" '{}' '["date"]'
+zoned=$(todoist_task "$ZONED")
+expect "zoned keeps its zone" "$zoned" '.due.timezone == "Europe/Amsterdam"'
+local_time=$(python3 -I -c 'import datetime, sys, zoneinfo
+due = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+print(due.astimezone(zoneinfo.ZoneInfo(sys.argv[2])).strftime("%Y-%m-%dT%H:%M"))' "$(jq -r .due.date <<<"$zoned")" "$(jq -r .due.timezone <<<"$zoned")")
+[ "$local_time" = "${DAY2}T10:00" ] || fail "zoned is due $local_time in its zone, not ${DAY2}T10:00"
+expect "the local copies have the new day" "$(api GET /tasks)" \
+  "(map(select(.title == \"timed\" or .title == \"zoned\")) | length == 2) and all(.title != \"timed\" and .title != \"zoned\" or .due == \"$DAY2\")"
+
+echo "16. in the app: remove a due day; Todoist has none and nothing else changed"
+before=$(snapshot "$KEEP")
+expect "keep has a due day to remove" "$before" '.date != null'
+edited=$(api PUT "/tasks/$(local_id "keep: theirs")" '{"title": "keep: theirs", "description": "written here"}')
+expect "the removal waits" "$edited" '.due == null and .pending == true'
+sync_now
+expect "nothing waits and no mark is shown" "$(api GET /tasks)" 'all(.pending == false and .replaced == null)'
+expect "Todoist has no due day" "$(todoist_task "$KEEP")" '.due == null'
+task_is "the removal leaves title, description and the rest as they were" "$KEEP" "$before" \
+  '{"date": null, "timezone": null, "recurring": false}'
+
+echo "17. a description changed at Todoist while an edit form was open: saving a new title does not write the old one back"
+todoist_commands "$(command_json item_update "$(jq -nc --arg id "$KEEP" '{id: $id, description: "from Todoist"}')")" >/dev/null
+sync_now
+expect "the new description is here" "$(api GET /tasks)" 'any(.title == "keep: theirs" and .description == "from Todoist")'
+before=$(snapshot "$KEEP")
+# The form was opened before the Sync: it holds the old description as its value and as its base.
+base='{"title": "keep: theirs", "description": "written here", "due": null}'
+edited=$(api PUT "/tasks/$(local_id "keep: theirs")" \
+  "$(jq -nc --argjson base "$base" '{title: "keep: saved", description: "written here", due: null, base: $base}')")
+expect "the new description is kept here" "$edited" '.title == "keep: saved" and .description == "from Todoist"'
+sync_now
+task_is "Todoist has the new title and still its own description" "$KEEP" "$before" '{"content": "keep: saved"}'
+expect "the description at Todoist is Todoist's" "$before" '.description == "from Todoist"'
+
+echo "18. the due day of a repeating task cannot be changed here: refused, and Todoist still has its rule"
+before=$(snapshot "$REPEAT")
+rule=$(todoist_task "$REPEAT" | jq -c '.due | {string, is_recurring}')
+code=$(curl -sS -o "$SCRATCH/refused.json" -w '%{http_code}' -X PUT -H 'content-type: application/json' \
+  --data "$(jq -nc --arg d "$DAY2" '{title: "repeat me", description: "", due: $d}')" \
+  "http://127.0.0.1:$PORT/tasks/$(local_id "repeat me")")
+[ "$code" = 409 ] || fail "the due day of a repeating task answered $code, not 409"
+expect "the refusal names the repeat" "$(cat "$SCRATCH/refused.json")" '.code == "repeating-task"'
+sync_now
+expect "nothing waits" "$(api GET /tasks)" 'all(.pending == false)'
+task_is "the repeating task is as it was" "$REPEAT" "$before" '{}'
+[ "$(todoist_task "$REPEAT" | jq -c '.due | {string, is_recurring}')" = "$rule" ] || fail "the repeat rule at Todoist changed: $rule"
+expect "the rule is still at Todoist" "$(todoist_task "$REPEAT")" '.due.is_recurring == true and (.due.string | test("every day"; "i"))'
+
+# How many open tasks the project has at Todoist, and how many of them have this content.
+open_count() {
+  todoist --data-urlencode "sync_token=*" --data-urlencode 'resource_types=["items"]' |
+    jq -r --arg p "$PROJECT" '[.items[] | select(.project_id == $p and (.is_deleted | not) and (.checked | not))] | length'
+}
+titled_count() { # content
+  todoist --data-urlencode "sync_token=*" --data-urlencode 'resource_types=["items"]' |
+    jq -r --arg p "$PROJECT" --arg c "$1" '[.items[] | select(.project_id == $p and .content == $c and (.is_deleted | not))] | length'
+}
+expect_count() { # what, the number of open tasks expected at Todoist
+  local now
+  now=$(open_count)
+  [ "$now" = "$2" ] || fail "$1: the project has $now open tasks at Todoist, expected $2 (an unexpected delete or duplicate)"
+}
+# The HTTP status of the read of one task by id: 404 for a task that is deleted.
+todoist_status() {
+  printf 'header = "Authorization: Bearer %s"\n' "$(cat "$TOKEN_FILE")" |
+    curl -sS -o /dev/null -w '%{http_code}' -K - "$TODOIST_API/tasks/$1"
+}
+local_project() { api GET /projects | jq -r '.[] | select(.linked == "todoist") | .projectId'; }
+
+COUNT=$(open_count)
+echo "19. in the app: add a Task to the kept project; the Sync adds it at Todoist once, and it is linked here"
+created=$(api POST /tasks "$(jq -nc --arg p "$(local_project)" '{title: "made here", description: "", projectId: $p}')")
+expect "the new task waits and has no link yet" "$created" '.pending == true and .linked == null'
+sync_now
+COUNT=$((COUNT + 1))
+[ "$(titled_count "made here")" = 1 ] || fail "'made here' is not at Todoist exactly once"
+expect_count "after the create" "$COUNT"
+expect "the task is linked and nothing waits" "$(api GET /tasks)" '[.[] | select(.title == "made here")] | length == 1 and all(.linked == "todoist" and .pending == false)'
+MADE=$(id_of "made here")
+expect "it is in the kept project at Todoist and not a sub-task" "$(todoist_task "$MADE")" ".project_id == \"$PROJECT\" and .parent_id == null"
+# shellcheck disable=SC2016 # the jq filter holds $sent, not a shell variable
+expect "the create has a Disclosure with no Session that holds what was sent" "$(api GET /disclosures)" \
+  '(map(select(.tool == "create")) as $sent
+    | ($sent | length) >= 1
+      and ($sent | all(.sessionId == null and .connector == "todoist"))
+      and ($sent | any((.arguments | fromjson) | .title == "made here" and has("child_order") == false and has("priority") == false)))'
+
+echo "20. in the app: add a Subtask to it; Todoist has it under that task"
+created=$(api POST "/tasks/$(local_id "made here")/subtasks" '{"title": "made sub", "description": ""}')
+expect "the new sub-task waits and has no link yet" "$created" '.pending == true and .linked == null'
+sync_now
+COUNT=$((COUNT + 1))
+[ "$(titled_count "made sub")" = 1 ] || fail "'made sub' is not at Todoist exactly once"
+MADE_SUB=$(id_of "made sub")
+expect "the sub-task is under the right parent" "$(todoist_task "$MADE_SUB")" ".parent_id == \"$MADE\" and .project_id == \"$PROJECT\""
+expect_count "after the sub-task" "$COUNT"
+expect "the sub-task is linked" "$(api GET /subtasks)" 'any(.title == "made sub" and .linked == "todoist" and .pending == false)'
+
+echo "21. in the app: add a Task and rename it at once; Todoist has one task, with the new title"
+created=$(api POST /tasks "$(jq -nc --arg p "$(local_project)" '{title: "first title", description: "", projectId: $p}')")
+api PUT "/tasks/$(jq -r .taskId <<<"$created")" '{"title": "edited title", "description": ""}' >/dev/null
+sync_now
+COUNT=$((COUNT + 1))
+[ "$(titled_count "edited title")" = 1 ] || fail "'edited title' is not at Todoist exactly once"
+[ "$(titled_count "first title")" = 0 ] || fail "'first title' is at Todoist"
+expect_count "after the create and the rename" "$COUNT"
+expect "one linked task here with the edited title and nothing waits" "$(api GET /tasks)" \
+  '[.[] | select(.title == "edited title")] | length == 1 and all(.title != "first title") and all(.pending == false)'
+
+echo "22. at Todoist: the same item_add sent twice with one uuid makes one task, and the same id"
+command=$(command_json item_add "$(jq -nc --arg p "$PROJECT" '{content: "replayed", project_id: $p}')" "$(uuidgen)")
+temp=$(jq -r .temp_id <<<"$command")
+first=$(todoist_commands "$command")
+second=$(todoist_commands "$command")
+[ "$(jq -r --arg t "$temp" '.temp_id_mapping[$t]' <<<"$first")" = "$(jq -r --arg t "$temp" '.temp_id_mapping[$t]' <<<"$second")" ] ||
+  fail "the second item_add answered another id: $first, $second"
+[ "$(titled_count replayed)" = 1 ] || fail "'replayed' is not at Todoist exactly once"
+COUNT=$((COUNT + 1))
+expect_count "after the replayed create" "$COUNT"
+sync_now
+expect "the replayed task is here once" "$(api GET /tasks)" '[.[] | select(.title == "replayed")] | length == 1'
+expect_count "after the Sync that read it" "$COUNT"
+
+echo "23. in the app: delete a Linked Task with a sub-task; both are gone at Todoist (404) and here"
+deleted=$(api DELETE "/tasks/$(local_id "made here")")
+expect "the delete is marked and hidden" "$deleted" '.deleting == true'
+expect "no list shows the Task or its Subtask" "$(api GET /tasks)" 'all(.title != "made here")'
+expect "nor the Subtask" "$(api GET /subtasks)" 'all(.title != "made sub")'
+sync_now
+COUNT=$((COUNT - 2))
+[ "$(todoist_status "$MADE")" = 404 ] || fail "'made here' is still at Todoist"
+[ "$(todoist_status "$MADE_SUB")" = 404 ] || fail "'made sub' is still at Todoist"
+expect_count "after the delete" "$COUNT"
+expect "they are gone here too" "$(api GET /tasks)" 'all(.title != "made here")'
+expect "and the sub-task" "$(api GET /subtasks)" 'all(.title != "made sub")'
+# shellcheck disable=SC2016 # the jq filter holds $sent, not a shell variable
+expect "the delete has a Disclosure with no Session" "$(api GET /disclosures)" \
+  '(map(select(.tool == "delete")) as $sent
+    | ($sent | length) >= 1 and ($sent | all(.sessionId == null and .connector == "todoist")))'
+
+echo "24. in the app: delete a task that was changed at Todoist since the last Sync; it stays at Todoist and comes back here"
+TIMED_LOCAL=$(local_id timed)
+todoist_commands "$(command_json item_update "$(jq -nc --arg id "$TIMED" '{id: $id, content: "timed: theirs"}')")" >/dev/null
+api DELETE "/tasks/$TIMED_LOCAL" >/dev/null
+sync_now
+[ "$(todoist_status "$TIMED")" = 200 ] || fail "'timed' was deleted at Todoist although it was changed there"
+expect "Todoist still has it, with its own title" "$(todoist_task "$TIMED")" '.content == "timed: theirs" and .checked == false'
+expect_count "after the delete that was not sent" "$COUNT"
+expect "it is back here with Todoist's title and a note" "$(api GET /tasks)" \
+  'any(.title == "timed: theirs" and .linked == "todoist" and .pending == false and .notice == "changed-at-connector")'
+dismissed=$(api DELETE "/tasks/$(local_id "timed: theirs")/replaced")
+expect "dismissing clears the note" "$dismissed" '.notice == null'
+
+echo "25. in the app: edit a task that was deleted at Todoist; it is created again there, linked here to the new id"
+todoist_commands "$(item doomed "$(uuidgen)")" >/dev/null
+sync_now
+COUNT=$((COUNT + 1))
+DOOMED=$(id_of doomed)
+DOOMED_LOCAL=$(local_id doomed)
+expect_count "after the task was added at Todoist" "$COUNT"
+todoist_commands "$(command_json item_delete "$(jq -nc --arg id "$DOOMED" '{id: $id}')")" >/dev/null
+api PUT "/tasks/$DOOMED_LOCAL" '{"title": "doomed, edited", "description": ""}' >/dev/null
+sync_now
+[ "$(titled_count "doomed, edited")" = 1 ] || fail "'doomed, edited' is not at Todoist exactly once"
+[ "$(todoist_status "$DOOMED")" = 404 ] || fail "the old task is still at Todoist"
+expect_count "after the task was created again" "$COUNT"
+expect "the same task here is linked to the new id and nothing waits" "$(api GET /tasks)" \
+  "[.[] | select(.title == \"doomed, edited\")] | length == 1 and all(.taskId == \"$DOOMED_LOCAL\" and .linked == \"todoist\" and .pending == false)"
+[ "$(id_of "doomed, edited")" != "$DOOMED" ] || fail "the new task has the old id"
+
+sub_local() { api GET /subtasks | jq -r --arg t "$1" '.[] | select(.title == $t) | .subtaskId'; }
+
+echo "26. in the app: delete a task after a sub-task was added to it at Todoist; both stay at Todoist and the task is back here"
+todoist_commands "$(item "parent two" "$(uuidgen)")" >/dev/null
+sync_now
+COUNT=$((COUNT + 1))
+PARENT2=$(id_of "parent two")
+PARENT2_LOCAL=$(local_id "parent two")
+expect_count "after the task was added at Todoist" "$COUNT"
+# The sub-task is added at Todoist first: a delete here asks for a Sync at once.
+todoist_commands "$(item "late child" "$(uuidgen)" "$PARENT2")" >/dev/null
+COUNT=$((COUNT + 1))
+deleted=$(api DELETE "/tasks/$PARENT2_LOCAL")
+expect "the delete is marked and hidden" "$deleted" '.deleting == true'
+sync_now
+[ "$(todoist_status "$PARENT2")" = 200 ] || fail "'parent two' was deleted at Todoist although a sub-task was added to it there"
+CHILD2=$(id_of "late child")
+[ "$(todoist_status "$CHILD2")" = 200 ] || fail "'late child' was deleted at Todoist"
+expect_count "after the delete that was not sent" "$COUNT"
+expect "the task is back here with a note" "$(api GET /tasks)" \
+  'any(.title == "parent two" and .linked == "todoist" and .pending == false and .notice == "changed-at-connector")'
+expect "the new sub-task is here" "$(api GET /subtasks)" 'any(.title == "late child" and .linked == "todoist")'
+api DELETE "/tasks/$PARENT2_LOCAL/replaced" >/dev/null
+
+echo "27. in the app: delete a sub-task that has a child at Todoist; the question lists the child, and both are gone on both sides"
+todoist_commands "$(item "grandchild" "$(uuidgen)" "$CHILD2")" >/dev/null
+sync_now
+COUNT=$((COUNT + 1))
+GRAND=$(id_of grandchild)
+expect_count "after the grandchild was added at Todoist" "$COUNT"
+# shellcheck disable=SC2016 # the jq filter holds $below, not a shell variable
+expect "the sub-task lists the one below it, which goes with it" "$(api GET /subtasks)" \
+  '([.[] | select(.title == "grandchild") | .subtaskId]) as $below
+   | any(.[]; .title == "late child" and .below == $below and ($below | length) == 1)'
+deleted=$(api DELETE "/subtasks/$(sub_local "late child")")
+expect "the answer lists what goes with it" "$deleted" '.deleting == true and (.below | length) == 1'
+expect "no list shows either" "$(api GET /subtasks)" 'all(.title != "late child" and .title != "grandchild")'
+sync_now
+COUNT=$((COUNT - 2))
+[ "$(todoist_status "$CHILD2")" = 404 ] || fail "'late child' is still at Todoist"
+[ "$(todoist_status "$GRAND")" = 404 ] || fail "'grandchild' is still at Todoist"
+expect_count "after the delete" "$COUNT"
+expect "both are gone here" "$(api GET /subtasks)" 'all(.title != "late child" and .title != "grandchild")'
+expect "the parent stays" "$(api GET /tasks)" 'any(.title == "parent two")'
+
+echo "28. in the app: add a Subtask to a task that is deleted at Todoist; the task and the Subtask are created again there"
+todoist_commands "$(item "orphan parent" "$(uuidgen)")" >/dev/null
+sync_now
+COUNT=$((COUNT + 1))
+ORPHAN=$(id_of "orphan parent")
+ORPHAN_LOCAL=$(local_id "orphan parent")
+expect_count "after the task was added at Todoist" "$COUNT"
+todoist_commands "$(command_json item_delete "$(jq -nc --arg id "$ORPHAN" '{id: $id}')")" >/dev/null
+COUNT=$((COUNT - 1))
+expect_count "after the task was deleted at Todoist" "$COUNT"
+api POST "/tasks/$ORPHAN_LOCAL/subtasks" '{"title": "orphan child", "description": ""}' >/dev/null
+sync_now
+COUNT=$((COUNT + 2))
+[ "$(todoist_status "$ORPHAN")" = 404 ] || fail "the old task is still at Todoist"
+[ "$(titled_count "orphan parent")" = 1 ] || fail "'orphan parent' is not at Todoist exactly once"
+[ "$(titled_count "orphan child")" = 1 ] || fail "'orphan child' is not at Todoist exactly once"
+expect_count "after both were created again" "$COUNT"
+expect "the child is under the new task" "$(todoist_task "$(id_of "orphan child")")" ".parent_id == \"$(id_of "orphan parent")\""
+expect "the same task here is linked to the new id and nothing waits" "$(api GET /tasks)" \
+  "[.[] | select(.title == \"orphan parent\")] | length == 1 and all(.taskId == \"$ORPHAN_LOCAL\" and .linked == \"todoist\" and .pending == false)"
+expect "its Subtask is linked and nothing waits" "$(api GET /subtasks)" \
+  'any(.title == "orphan child" and .linked == "todoist" and .pending == false)'
+
+echo "29. in the app: complete a task and delete it before the Sync; it is gone at Todoist"
+todoist_commands "$(item "tick then delete" "$(uuidgen)")" >/dev/null
+sync_now
+COUNT=$((COUNT + 1))
+TICKED=$(id_of "tick then delete")
+TICKED_LOCAL=$(local_id "tick then delete")
+expect_count "after the task was added at Todoist" "$COUNT"
+api PUT "/tasks/$TICKED_LOCAL/done" '{"done": true}' >/dev/null
+api DELETE "/tasks/$TICKED_LOCAL" >/dev/null
+sync_now
+COUNT=$((COUNT - 1))
+[ "$(todoist_status "$TICKED")" = 404 ] || fail "'tick then delete' is still at Todoist"
+expect_count "after the delete" "$COUNT"
+expect "it is gone here, with no note about a change at Todoist" "$(api GET /tasks)" 'all(.title != "tick then delete")'
+
+echo "30. at Todoist: archive the project"
 todoist_commands "$(command_json project_archive "$(jq -nc --arg id "$PROJECT" '{id: $id}')")" >/dev/null
 sync_now
 expect "the Project is archived" "$(api GET /projects)" "any(.title == \"$NAME\" and .archived == true)"
 # shellcheck disable=SC2016 # the jq filter holds $t, not a shell variable
-expect "its tasks are kept" "$(api GET /archived-tasks)" 'map(.title) as $t | (["keep", "complete me", "new"] - $t) == []'
+expect "its tasks are kept" "$(api GET /archived-tasks)" 'map(.title) as $t | (["keep: saved", "complete me", "new, renamed"] - $t) == []'
 
 echo ok

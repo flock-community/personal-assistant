@@ -182,7 +182,8 @@ test.describe("Todoist", () => {
     await section.getByRole("button", { name: "Connect Todoist" }).click();
     const dialog = page.getByRole("dialog", { name: "Connect Todoist" });
     await expect(dialog).toContainText("It reads:");
-    await expect(dialog).toContainText("It changes: a task you complete or reopen here is completed or reopened at Todoist.");
+    await expect(dialog).toContainText("It changes: a task you complete or reopen here is completed or reopened at Todoist. The title, description and due day you change here are changed at Todoist");
+    await expect(dialog).toContainText("A task or sub-task you add to a kept project here is added at Todoist, and one you delete here is deleted at Todoist");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(section.getByRole("button", { name: "Connect Todoist" })).toBeFocused();
     expect(requests.filter((r) => r.startsWith("POST"))).toEqual([]);
@@ -229,9 +230,10 @@ test("a connection made under the earlier text asks the user to confirm the new 
   const section = page.getByRole("region", { name: "Todoist" });
 
   await expect(section).toContainText("changes you make to Todoist tasks here wait and are not sent");
+  await expect(section).toContainText("a task or sub-task you add to a kept project here is now added at Todoist, and one you delete here is deleted at Todoist");
   await section.getByRole("button", { name: "Confirm what Todoist changes" }).click();
   const dialog = page.getByRole("dialog", { name: "Confirm Todoist" });
-  await expect(dialog).toContainText("It changes: a task you complete or reopen here is completed or reopened at Todoist.");
+  await expect(dialog).toContainText("It changes: a task you complete or reopen here is completed or reopened at Todoist. The title, description and due day you change here are changed at Todoist");
   expect(requests).toEqual([]);
   await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
 

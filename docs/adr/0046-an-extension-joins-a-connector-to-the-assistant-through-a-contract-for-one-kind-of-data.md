@@ -26,7 +26,9 @@ The contract for Tasks has one read and four writes. The read returns the tasks 
 the Connector names, the ids of the deleted ones, and the next point. A task names its project and, for a
 sub-task, its parent task. A project says whether it is archived. The read says when it returns everything. The writes
 complete, change, create and delete one task. Each write carries a key, and a repeated write with the same key
-changes nothing.
+changes nothing. A change names, next to each new value, the value both sides last agreed on, so an Extension whose
+Connector has no such key can skip a write that was already carried out. A write answers the task as the Connector
+now has it, or that it is gone.
 
 A later Extension that we do not ship is a separate program. The backend starts it and calls the same contract over
 stdio. Such an Extension can also send the result of the read to the backend unasked, over an endpoint that takes a

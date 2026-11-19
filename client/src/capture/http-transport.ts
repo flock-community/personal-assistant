@@ -71,6 +71,7 @@ import {
   type RoundSummary,
   type Transport,
   type VaultView,
+  type TaskBase,
 } from "./port";
 
 const serialization: Wirespec.Serialization = {
@@ -481,8 +482,8 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
-    async editTask(taskId: string, title: string, description: string, due?: string): Promise<Task> {
-      const response = await answered(() => api.EditTask({ id: taskId, body: { title, description, due } }));
+    async editTask(taskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Task> {
+      const response = await answered(() => api.EditTask({ id: taskId, body: { title, description, due, base: base && { ...base, due: base.due } } }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
     },
@@ -513,13 +514,25 @@ export function httpTransport(): Transport {
     },
 
     async createSubtask(taskId: string, title: string, description: string, due?: string): Promise<Subtask> {
-      const response = await answered(() => api.CreateSubtask({ id: taskId, body: { title, description, due } }));
+      const response = await answered(() => api.CreateSubtask({ id: taskId, body: { title, description, due, base: undefined } }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
-    async editSubtask(subtaskId: string, title: string, description: string, due?: string): Promise<Subtask> {
-      const response = await answered(() => api.EditSubtask({ id: subtaskId, body: { title, description, due } }));
+    async editSubtask(subtaskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Subtask> {
+      const response = await answered(() => api.EditSubtask({ id: subtaskId, body: { title, description, due, base: base && { ...base, due: base.due } } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async dismissReplacedTask(taskId: string): Promise<Task> {
+      const response = await answered(() => api.DismissReplaced({ id: taskId }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async dismissReplacedSubtask(subtaskId: string): Promise<Subtask> {
+      const response = await answered(() => api.DismissReplacedSubtask({ id: subtaskId }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
     },

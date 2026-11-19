@@ -189,9 +189,12 @@ fn only_the_connector_adapters_and_the_wiring_name_them_so_the_application_reach
 
 /// ADR 0046, ADR 0049: the Todoist Extension sends exactly three things: the read (a POST to the Sync endpoint with
 /// `sync_token` and `resource_types`), the read of one task (a GET), and a `commands` field that holds only
-/// `item_close` or `item_uncomplete`. Any other command, or another method, breaks the rule.
+/// `item_close`, `item_uncomplete`, `item_update`, `item_add` or `item_delete`. Any other command, or another method,
+/// breaks the rule. The fields each command carries are pinned by `todoist_extension.rs`: `item_add` has `content`,
+/// `description`, `project_id`, `parent_id` and `due`, and its command a `temp_id`; no `child_order`, priority or label.
 #[test]
-fn the_todoist_extension_sends_only_the_two_reads_and_the_two_commands_that_complete_or_reopen() {
+fn the_todoist_extension_sends_only_the_two_reads_and_the_commands_that_complete_reopen_update_add_or_delete()
+{
     let source =
         std::fs::read_to_string(workspace().join("crates/adapters/src/outbound/extension/todoist.rs"))
             .unwrap();
@@ -202,7 +205,8 @@ fn the_todoist_extension_sends_only_the_two_reads_and_the_two_commands_that_comp
     assert_eq!((calls("post"), calls("get")), (2, 1));
     assert_eq!(source.matches("append_pair(").count(), 3);
     assert_eq!(source.matches("append_pair(\"commands\"").count(), 1);
-    // Every quoted word with an underscore: the two form fields of the read and the two commands, nothing else.
+    // Every quoted word with an underscore: the two form fields of the read, the five commands and the three argument
+    // names a create adds (`temp_id`, `project_id`, `parent_id`), nothing else.
     let words: std::collections::BTreeSet<&str> = Regex::new(r#""([a-z]+_[a-z_]+)""#)
         .unwrap()
         .captures_iter(&source)
@@ -210,7 +214,20 @@ fn the_todoist_extension_sends_only_the_two_reads_and_the_two_commands_that_comp
         .collect();
     assert_eq!(
         words,
-        ["item_close", "item_uncomplete", "resource_types", "sync_token"].into_iter().collect()
+        [
+            "item_add",
+            "item_close",
+            "item_delete",
+            "item_uncomplete",
+            "item_update",
+            "parent_id",
+            "project_id",
+            "resource_types",
+            "sync_token",
+            "temp_id",
+        ]
+        .into_iter()
+        .collect()
     );
 }
 

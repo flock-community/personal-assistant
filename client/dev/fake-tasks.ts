@@ -54,14 +54,15 @@ export function answerTasks(data: TaskData, method: string, url: string, raw: st
   if (method === "GET" && !id) return { status: 200, body: kind === "tasks" ? data.tasks.filter((task) => !archived(task)) : data.subtasks };
   if (kind === "tasks" && method === "POST" && !id) {
     if (!text("title")) return blank;
-    const task: Task = { taskId: `t${data.seq++}`, projectId: typeof body.projectId === "string" ? body.projectId : undefined, title: text("title"), description: text("description"), done: false, due, linked: undefined, pending: false, repeats: undefined };
+    const task: Task = { taskId: `t${data.seq++}`, projectId: typeof body.projectId === "string" ? body.projectId : undefined, title: text("title"), description: text("description"), done: false, due, linked: undefined, pending: data.projects.some((project) => project.projectId === body.projectId && !!project.linked), deleting: false, notice: undefined, repeats: undefined, replaced: undefined };
     data.tasks.push(task);
     return { status: 200, body: task };
   }
   if (kind === "tasks" && method === "POST" && action === "subtasks") {
     if (!data.tasks.some((task) => task.taskId === id)) return notFound("task-not-found");
     if (!text("title")) return blank;
-    const subtask: Subtask = { subtaskId: `s${data.seq++}`, taskId: id!, title: text("title"), description: text("description"), done: false, due, linked: undefined, pending: false, repeats: undefined };
+    const parent = data.tasks.find((task) => task.taskId === id);
+    const subtask: Subtask = { subtaskId: `s${data.seq++}`, taskId: id!, title: text("title"), description: text("description"), done: false, due, linked: undefined, pending: !!parent?.linked || !!parent?.pending, deleting: false, notice: undefined, repeats: undefined, replaced: undefined, below: [] };
     data.subtasks.push(subtask);
     return { status: 200, body: subtask };
   }
@@ -71,7 +72,8 @@ export function answerTasks(data: TaskData, method: string, url: string, raw: st
     if (method === "DELETE") {
       data.tasks.splice(data.tasks.indexOf(task), 1);
       data.subtasks = data.subtasks.filter((subtask) => subtask.taskId !== id);
-      return { status: 200, body: task };
+      // A Linked Task is hidden until Todoist answers: the answer says so.
+      return { status: 200, body: task.linked ? { ...task, deleting: true, pending: true } : task };
     }
     if (method === "PUT" && action === "done") {
       task.done = body.done === true;
@@ -84,7 +86,7 @@ export function answerTasks(data: TaskData, method: string, url: string, raw: st
   if (!subtask) return notFound("subtask-not-found");
   if (method === "DELETE") {
     data.subtasks.splice(data.subtasks.indexOf(subtask), 1);
-    return { status: 200, body: subtask };
+    return { status: 200, body: subtask.linked ? { ...subtask, deleting: true, pending: true } : subtask };
   }
   if (method === "PUT" && action === "done") {
     subtask.done = body.done === true;

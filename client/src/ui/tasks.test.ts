@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Subtask, Task } from "../capture/port";
-import { close, failed, globalMove, origin, overdue, today, visible, replaced, unassigned, initialTasksState, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, replacedSubtask, subtasksOf, withSubtasksOf } from "./tasks";
+import { close, failed, globalMove, origin, overdue, today, visible, replaced, unassigned, initialTasksState, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, deleteSubtaskQuestion, subtasksBelow, withoutDeleted, noticeNote, replacedSubtask, subtasksOf, withSubtasksOf, replacedNote } from "./tasks";
 
 const work: Project = { projectId: "p1", title: "Work", description: "", archived: false };
 const home: Project = { projectId: "p2", title: "Home", description: "Weekends", archived: false };
@@ -183,9 +183,37 @@ describe("Subtasks", () => {
     expect(completedNotice(task("t1"), 0)).toBe("");
     expect(completedNotice(task("t1"), 1)).toBe("Marked t1 done, and its 1 open subtask with it.");
     expect(completedNotice(task("t1"), 2)).toBe("Marked t1 done, and its 2 open subtasks with it.");
-    expect(deleteTaskQuestion(task("t1"), 0)).toBe("Delete t1?");
-    expect(deleteTaskQuestion(task("t1"), 1)).toBe("Delete t1? Its 1 subtask is deleted with it.");
-    expect(deleteTaskQuestion(task("t1"), 3)).toBe("Delete t1? Its 3 subtasks are deleted with it.");
+    const subs = (n: number): Subtask[] => Array.from({ length: n }, (_, i) => ({ subtaskId: `s${i}`, taskId: "t1", title: `sub ${i}`, description: "", done: false }));
+    expect(deleteTaskQuestion(task("t1"), subs(0))).toBe("Delete t1?");
+    expect(deleteTaskQuestion(task("t1"), subs(1))).toBe("Delete t1? Its 1 subtask is deleted with it.");
+    expect(deleteTaskQuestion(task("t1"), subs(3))).toBe("Delete t1? Its 3 subtasks are deleted with it.");
+  });
+
+  it("the question before a Linked Task is deleted says it is deleted at Todoist too and names the sub-tasks that go with it", () => {
+    const linked: Task = { ...task("t1"), linked: "todoist" };
+    const own = (title: string): Subtask => ({ subtaskId: title, taskId: "t1", title, description: "", done: false, linked: "todoist" });
+
+    expect(deleteTaskQuestion(linked, [])).toBe("Delete t1? It is deleted at Todoist too.");
+    expect(deleteTaskQuestion(linked, [own("Oat")])).toBe("Delete t1? It is deleted at Todoist too, with its 1 sub-task: Oat.");
+    expect(deleteTaskQuestion(linked, [own("Oat"), own("Soy")])).toBe("Delete t1? It is deleted at Todoist too, with its 2 sub-tasks: Oat, Soy.");
+    expect(deleteSubtaskQuestion(own("Oat"))).toBe("Delete Oat? It is deleted at Todoist too.");
+    expect(deleteSubtaskQuestion({ ...own("Oat"), linked: null })).toBe("Delete Oat?");
+  });
+
+  it("the question before a linked Subtask is deleted names the Subtasks below it, which go with it at Todoist", () => {
+    const sub = (title: string, below: string[] = []): Subtask => ({ subtaskId: title, taskId: "t1", title, description: "", done: false, linked: "todoist", below });
+    const oat = sub("Oat", ["Barista", "Foam"]);
+    const all = [oat, sub("Barista", ["Foam"]), sub("Foam"), sub("Soy")];
+
+    expect(subtasksBelow(all, oat).map((s) => s.title)).toEqual(["Barista", "Foam"]);
+    expect(deleteSubtaskQuestion(oat, subtasksBelow(all, oat))).toBe("Delete Oat? It is deleted at Todoist too, with its 2 sub-tasks: Barista, Foam.");
+    expect(deleteSubtaskQuestion(sub("Barista", ["Foam"]), [sub("Foam")])).toBe("Delete Barista? It is deleted at Todoist too, with its 1 sub-task: Foam.");
+    expect(deleteSubtaskQuestion(sub("Soy"), [])).toBe("Delete Soy? It is deleted at Todoist too.");
+    expect(withoutDeleted(all, oat).map((s) => s.title)).toEqual(["Soy"]);
+  });
+
+  it("words the code of a Linked Task that has Subtasks that exist only here", () => {
+    expect(taskProblem("local-subtasks")).toBe("This task has sub-tasks that exist only here. Delete or move them first, then delete the task.");
   });
 
   it("words a Subtask that is gone", () => {
@@ -226,7 +254,7 @@ describe("a linked item", () => {
 describe("what is linked", () => {
   const linkedProject: Project = { ...work, projectId: "p3", linked: "todoist" };
 
-  it("a Linked Task, a linked Subtask and a linked Project are not changeable", () => {
+  it("a Linked Task, a linked Subtask and a linked Project cannot be edited as a Project is or moved to another Project", () => {
     const linkedTask: Task = { ...task("t1", "p3"), linked: "todoist" };
     const linkedSubtask: Subtask = { subtaskId: "s1", taskId: "t1", title: "Oat", description: "", done: false, linked: "todoist" };
 
@@ -234,11 +262,25 @@ describe("what is linked", () => {
     expect([task("t2"), { ...task("t3"), linked: null }, work].map(changeable)).toEqual([true, true, true]);
   });
 
-  it("a Task that is not linked in a linked Project is not yet sent", () => {
+  it("a Task that is not linked in a linked Project and has no create waiting stays here only; one whose create waits is pending instead", () => {
     expect(notSent(task("t1", "p3"), [work, linkedProject])).toBe(true);
+    expect(notSent({ ...task("t1", "p3"), pending: true }, [work, linkedProject])).toBe(false);
     expect(notSent({ ...task("t1", "p3"), linked: "todoist" }, [work, linkedProject])).toBe(false);
     expect(notSent(task("t2", "p1"), [work, linkedProject])).toBe(false);
     expect(notSent(task("t3"), [work, linkedProject])).toBe(false);
+  });
+
+  it("a Task the user deleted that Todoist has not answered is in no list", () => {
+    const hidden: Task = { ...task("t1"), deleting: true };
+    expect(visible([hidden, task("t2")], true).map((t) => t.taskId)).toEqual(["t2"]);
+    expect(visible([hidden, task("t2")], false).map((t) => t.taskId)).toEqual(["t2"]);
+  });
+
+  it("a delete that was not carried out, or a Task that came back changed, is said in words and a plain item says nothing", () => {
+    expect(noticeNote({ notice: "delete-failed", linked: "todoist" })).toBe("The delete was not carried out: Todoist did not accept it. It is back here.");
+    expect(noticeNote({ notice: "changed-at-connector", linked: "todoist" })).toBe("It was changed at Todoist since the last Sync, so it was not deleted. Todoist's version is shown.");
+    expect(noticeNote({ notice: null, linked: "todoist" })).toBeUndefined();
+    expect(noticeNote({ linked: "todoist" })).toBeUndefined();
   });
 
   it("the lists are read again only while nothing is in progress", () => {
@@ -260,5 +302,22 @@ describe("what is linked", () => {
     for (const code of ["linked-task", "linked-subtask", "linked-project"]) {
       expect(taskProblem(code)).toBe("That comes from Todoist and cannot be changed here yet.");
     }
+  });
+});
+
+describe("the note that a Sync replaced the user's values", () => {
+  it("lists each replaced field, a cleared due day and an emptied description in words", () => {
+    const linked = { linked: "todoist" };
+
+    expect(replacedNote({ ...linked, replaced: { title: "Mine", description: "", due: "" } })).toBe(
+      'A change here was not kept: Todoist\'s value stands. Yours was: title "Mine"; an empty description; no due day.',
+    );
+    expect(replacedNote({ ...linked, replaced: { due: "2026-12-05" } })).toContain("due day 2026-12-05");
+    expect(replacedNote({ ...linked, replaced: null })).toBeUndefined();
+    expect(replacedNote({ ...linked })).toBeUndefined();
+  });
+
+  it("says in words that a repeating task's due day is changed in Todoist", () => {
+    expect(taskProblem("repeating-task")).toBe("That repeats, so its due day is changed in Todoist.");
   });
 });

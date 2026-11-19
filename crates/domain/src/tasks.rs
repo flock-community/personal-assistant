@@ -30,6 +30,22 @@ pub struct Task {
     pub link: Option<Link>,
     /// The Connector's rule as text, for a Linked Task that repeats (ADR 0050).
     pub repeats: Option<String>,
+    /// A create waits to give it a counterpart at the Connector (ADR 0049). It has no link until the Sync sent it.
+    pub unsent: bool,
+}
+
+impl Task {
+    /// A change of the user's to it, or its create, waits for the Sync.
+    pub fn waiting(&self) -> bool {
+        self.unsent || self.link.as_ref().is_some_and(|link| link.pending)
+    }
+}
+
+impl Subtask {
+    /// A change of the user's to it, or its create, waits for the Sync.
+    pub fn waiting(&self) -> bool {
+        self.unsent || self.link.as_ref().is_some_and(|link| link.pending)
+    }
 }
 
 /// One piece of a Task. It is ordered among the Subtasks of its Task, has no place in the global rank and no Project.
@@ -44,6 +60,11 @@ pub struct Subtask {
     pub due: Option<NaiveDate>,
     pub link: Option<Link>,
     pub repeats: Option<String>,
+    /// A create waits to give it a counterpart at the Connector. It has no link until the Sync sent it.
+    pub unsent: bool,
+    /// The Subtasks whose chain of parents at the Connector leads to it. Levels below the first are Subtasks here, so
+    /// the sub-tasks that a delete of this one takes with it at the Connector are these. Set by the service.
+    pub below: Vec<SubtaskId>,
 }
 
 /// The counterpart of a Project, a Task or a Subtask at a Connector (ADR 0047).
@@ -53,6 +74,24 @@ pub struct Link {
     pub external_id: String,
     /// A change the user made here is stored and not yet sent to the Connector (ADR 0049).
     pub pending: bool,
+    /// The user's values that a Sync replaced with the Connector's, because both sides changed the field (ADR 0049).
+    /// Empty when none, or once the user dismissed it or changed the item again.
+    pub replaced: Box<Replaced>,
+    /// The user deleted it here and the Connector has not answered yet: it is hidden everywhere until it has.
+    pub deleting: bool,
+    /// Why a Sync left it as it is after the user deleted it here.
+    pub notice: Option<Notice>,
+}
+
+/// What a Sync tells the user about a Linked Task or linked Subtask they deleted here (ADR 0049). Kept until the user
+/// dismisses it or changes the item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// The Connector did not carry the delete out in `MAX_SEND_ATTEMPTS` sends. The item is here again.
+    DeleteFailed,
+    /// The Connector's copy was changed since the last Sync, so the delete was not sent. The item is here again, with
+    /// the Connector's values.
+    ChangedAtConnector,
 }
 
 /// A project as an Extension delivers it.
@@ -92,28 +131,55 @@ pub enum Author {
     Model,
 }
 
-/// A completion or a reopening of a linked item, stored with the change to the item and sent by the next Sync
-/// (ADR 0049). The key is made once and sent on every retry, so the Connector carries the change out once.
+/// What a stored change sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// True completes the item at the Connector, false reopens it.
+    Done(bool),
+    /// The title, description and due day that differ from the values both sides last agreed on. The values are read
+    /// from the item when it is sent.
+    Edit,
+    /// Adds the Task or Subtask at the Connector. `PendingChange::external_id` is its local id: it has no link yet. The
+    /// key is made once and never replaced.
+    Create,
+    /// Deletes the item, with its sub-tasks, at the Connector. The item stays here, hidden, until the Connector answered.
+    Delete,
+}
+
+/// A change of a linked item, stored with the change to the item and sent by the next Sync (ADR 0049). The key is made
+/// once and sent on every retry, so the Connector carries the change out once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingChange {
     pub connector: String,
     pub external_id: String,
-    /// True completes the item at the Connector, false reopens it.
-    pub done: bool,
+    pub change: Change,
     pub key: String,
     pub author: Author,
     pub made_at: DateTime<Utc>,
     /// How many sends of this change were started. A change that reaches the Connector is removed, so each was lost.
     pub attempts: u32,
     /// The key and the done value of the last send started for this item, kept when a later change replaces this one:
-    /// the same value asked for again reuses the key, so a send whose answer was lost is not carried out twice.
+    /// the same value asked for again reuses the key, so a send whose answer was lost is not carried out twice. For a
+    /// Delete: the key and value of the waiting completion it replaced, kept for as long as the Delete is stored.
     pub tried: Option<(String, bool)>,
+    /// The title, description and due day (as `Replaced` holds them, empty when none) that the sends started for this
+    /// item's edits carried, kept when a later edit replaces this one. A value at the Connector equal to one of them
+    /// is the Sync's own write that came back, not a change made there.
+    pub tried_edit: Replaced,
 }
 
 /// How many sends of one change are started before the Sync leaves it unsent.
 pub const MAX_SEND_ATTEMPTS: u32 = 3;
 
 impl PendingChange {
+    /// What a completion or reopening asks for; None for another kind of change.
+    pub fn done_value(&self) -> Option<bool> {
+        match self.change {
+            Change::Done(done) => Some(done),
+            Change::Edit | Change::Create | Change::Delete => None,
+        }
+    }
+
     /// The Sync does not send it again; the user changes the item again, or disconnects, to clear it.
     pub fn stopped(&self) -> bool {
         self.attempts >= MAX_SEND_ATTEMPTS
@@ -142,6 +208,152 @@ pub struct TaskChanges {
     pub tasks: Vec<RemoteTask>,
     pub removed: Vec<(String, Removal)>,
     pub next: String,
+}
+
+/// The fields a merge compares: the values both sides last agreed on, the local ones, the Connector's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fields {
+    pub title: String,
+    pub description: String,
+    pub due: Option<NaiveDate>,
+}
+
+/// The user's values a merge replaced with the Connector's. Empty when none. `due`: Some(None) is a cleared due day.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Replaced {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub due: Option<Option<NaiveDate>>,
+}
+
+impl Replaced {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// These values, with each field `newer` names taken from `newer`.
+    pub fn overlaid(&self, newer: &Replaced) -> Replaced {
+        Replaced {
+            title: newer.title.clone().or_else(|| self.title.clone()),
+            description: newer.description.clone().or_else(|| self.description.clone()),
+            due: newer.due.or(self.due),
+        }
+    }
+}
+
+impl Fields {
+    /// These values, with each field whose `remote` value is the one `tried` names taken from `remote`.
+    pub fn settled_by(&self, tried: &Replaced, remote: &Fields) -> Fields {
+        Fields {
+            title: if tried.title.as_ref() == Some(&remote.title) {
+                remote.title.clone()
+            } else {
+                self.title.clone()
+            },
+            description: if tried.description.as_ref() == Some(&remote.description) {
+                remote.description.clone()
+            } else {
+                self.description.clone()
+            },
+            due: if tried.due == Some(remote.due) { remote.due } else { self.due },
+        }
+    }
+}
+
+/// What a merge keeps here, and the user's values it dropped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Merged {
+    pub local: Fields,
+    pub replaced: Replaced,
+}
+
+/// Merges one task field by field against the values both sides last agreed on (ADR 0049). A field changed here only
+/// keeps the local value, and one changed at the Connector only takes the Connector's. One changed on both sides to
+/// different values takes the Connector's, and the local value is named as replaced. The due day of a task that repeats
+/// is the Connector's whatever the local one is (ADR 0050).
+pub fn merge(local: &Fields, agreed: &Fields, remote: &Fields, remote_repeats: bool) -> Merged {
+    fn field<T: Clone + PartialEq>(
+        local: &T,
+        agreed: &T,
+        remote: &T,
+        connector_owns: bool,
+    ) -> (T, Option<T>) {
+        if local == agreed || local == remote {
+            (remote.clone(), None)
+        } else if remote == agreed && !connector_owns {
+            (local.clone(), None)
+        } else {
+            (remote.clone(), Some(local.clone()))
+        }
+    }
+    let title = field(&local.title, &agreed.title, &remote.title, false);
+    let description = field(&local.description, &agreed.description, &remote.description, false);
+    let due = field(&local.due, &agreed.due, &remote.due, remote_repeats);
+    Merged {
+        local: Fields { title: title.0, description: description.0, due: due.0 },
+        replaced: Replaced { title: title.1, description: description.1, due: due.1 },
+    }
+}
+
+/// What a change that is given up leaves: the Connector's values here, and the values the user changed that differ from
+/// them as replaced. For a stopped edit and a due day the Connector refused.
+pub fn given_up(local: &Fields, agreed: &Fields, remote: &Fields) -> Merged {
+    fn field<T: Clone + PartialEq>(local: &T, agreed: &T, remote: &T) -> Option<T> {
+        (local != agreed && local != remote).then(|| local.clone())
+    }
+    Merged {
+        local: remote.clone(),
+        replaced: Replaced {
+            title: field(&local.title, &agreed.title, &remote.title),
+            description: field(&local.description, &agreed.description, &remote.description),
+            due: field(&local.due, &agreed.due, &remote.due),
+        },
+    }
+}
+
+/// One field of a write: the value both sides agreed on and the new one. `was` lets an Extension whose Connector has no
+/// write key read the task first and skip a write already carried out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Was<T> {
+    pub was: T,
+    pub now: T,
+}
+
+/// The fields of a linked item that differ from the agreed values; only those are sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskChange {
+    pub title: Option<Was<String>>,
+    pub description: Option<Was<String>>,
+    pub due: Option<Was<Option<NaiveDate>>>,
+}
+
+impl TaskChange {
+    /// The fields of `local` that differ from `agreed`. The due day only when `with_due`.
+    pub fn between(agreed: &Fields, local: &Fields, with_due: bool) -> TaskChange {
+        let differs =
+            |was: &String, now: &String| (was != now).then(|| Was { was: was.clone(), now: now.clone() });
+        TaskChange {
+            title: differs(&agreed.title, &local.title),
+            description: differs(&agreed.description, &local.description),
+            due: (with_due && agreed.due != local.due).then_some(Was { was: agreed.due, now: local.due }),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == TaskChange::default()
+    }
+}
+
+/// A task to add at a Connector: its values, the project and the task it goes under. It has no Rank (the Connector puts
+/// it last) and no label or priority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewTask {
+    pub project_id: String,
+    /// The id at the Connector of the task this is a sub-task of.
+    pub parent: Option<String>,
+    pub title: String,
+    pub description: String,
+    pub due: Option<NaiveDate>,
 }
 
 /// What happens to the Tasks of a project the user stops keeping (ADR 0047).
@@ -183,8 +395,10 @@ impl Kept {
 }
 
 /// What the connect dialog said the Extension changes. 0 is the text of the first version: nothing at the Connector.
-/// 1 says that a task completed or reopened here is completed or reopened there.
-pub const CONSENT_VERSION: u32 = 1;
+/// 1 says that a task completed or reopened here is completed or reopened there. 2 adds that the title, description and
+/// due day changed here are changed there too. 3 adds that a task or sub-task added here to a kept project is added
+/// there, and one deleted here is deleted there.
+pub const CONSENT_VERSION: u32 = 3;
 
 /// The user's answer to the connect dialog, which is the Approval a send is made under (ADR 0049): its id, and which
 /// text it covered.

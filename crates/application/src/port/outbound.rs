@@ -24,8 +24,8 @@ use pa_domain::model::{
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
 use pa_domain::tasks::{
-    Completion, ExtensionSettings, PendingChange, Project, RemoteProject, RemoteTask, Subtask, Task,
-    TaskChanges,
+    Completion, ExtensionSettings, Fields, NewTask, Notice, PendingChange, Project, RemoteProject,
+    RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges,
 };
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
@@ -853,6 +853,50 @@ pub trait TaskExtension: Send + Sync {
     /// the Connector now has it, which for a task that repeats is not done with a later due day, and the next task
     /// when the Connector made one. None when the Connector says the task is gone.
     async fn complete(&self, id: &str, done: bool, key: &str) -> Result<Option<Completion>, ExtensionError>;
+
+    /// The contract's second write (ADR 0049, ADR 0050): sets the fields in `change` and no others. Each carries the value
+    /// both sides last agreed on next to the new one, so an Extension whose Connector has no write key can read the task
+    /// first and skip a write already carried out. `key` is made once per change and sent on every retry. A due day is
+    /// never given for a task that repeats; an Extension refuses one anyway. A due day keeps the time of day the task has
+    /// at the Connector. Answers the task as the Connector now has it, which is not always what was sent (trimmed text).
+    /// None when the Connector says the task is gone. An error when the write fails in a way that can pass: the change is
+    /// kept and, after `MAX_SEND_ATTEMPTS`, left unsent. A due day the Connector can never take (the task repeats, the
+    /// time of the task cannot be kept) is left out of the write and is no error: the other fields are written, and the
+    /// answer still has the Connector's due day, which tells the Sync it was refused.
+    async fn change(
+        &self,
+        id: &str,
+        change: &TaskChange,
+        key: &str,
+    ) -> Result<Option<RemoteTask>, ExtensionError>;
+
+    /// The contract's third write (ADR 0049): adds the task at the Connector, last in its project, with no label or
+    /// priority. `key` is made once per create and sent on every retry, so a create whose answer was lost is not carried
+    /// out twice: the Connector answers the task it made the first time. Answers the task as the Connector has it. None
+    /// when the Connector says the project or parent is gone. An error when it fails or refuses: the create is kept and,
+    /// after `MAX_SEND_ATTEMPTS`, left unsent.
+    async fn create(&self, task: &NewTask, key: &str) -> Result<Option<RemoteTask>, ExtensionError>;
+
+    /// The contract's fourth write (ADR 0049): deletes the task and its sub-tasks at the Connector. Ok also when the
+    /// Connector says the task is already gone. An error when it fails or refuses. The caller read the task just
+    /// before and found it unchanged since the last Sync.
+    async fn delete(&self, id: &str, key: &str) -> Result<(), ExtensionError>;
+}
+
+/// A Task or Subtask with no link and what a create needs of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsentItem {
+    pub title: String,
+    pub description: String,
+    pub due: Option<NaiveDate>,
+    pub done: bool,
+    /// The id at the Connector of its Project (a Subtask: of its Task's). None when that Project is not linked to the
+    /// Connector.
+    pub project: Option<String>,
+    /// The local id of its Task, for a Subtask.
+    pub task: Option<String>,
+    /// For a Subtask, the id at the Connector of its Task. None while the Task has none.
+    pub parent: Option<String>,
 }
 
 /// A local Project and the project at the Connector it is the copy of.
@@ -866,11 +910,25 @@ pub struct LinkedProject {
 /// A Linked Task or a linked Subtask as the Sync sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedItem {
+    /// The id of the Task or Subtask here.
+    pub local_id: String,
     pub external_id: String,
     pub title: String,
+    pub description: String,
+    pub due: Option<NaiveDate>,
+    /// The Connector's rule as text, for an item that repeats.
+    pub repeats: Option<String>,
+    /// The values both sides last agreed on (ADR 0049). None for an item never read.
+    pub agreed: Option<Fields>,
+    /// The user's values a merge replaced with the Connector's, until dismissed.
+    pub replaced: Replaced,
     pub done: bool,
     /// The id at the Connector of the project the item is in; for a Subtask, the project of its Task.
     pub project: Option<String>,
+    /// For a Subtask, the id here of its top-level Task; None for a Task.
+    pub task: Option<String>,
+    /// For a Subtask, the id at the Connector of the task it is below (a Task, or another Subtask).
+    pub parent: Option<String>,
 }
 
 /// What a Sync reads and writes (ADR 0047). The service calls the writes inside `Transactions::run`. These writes are
@@ -916,8 +974,41 @@ pub trait SyncStore: Send + Sync {
     /// Removes the change with this key.
     fn remove_change(&self, key: &str) -> Result<(), StoreError>;
 
-    /// Counts a send started for the change with this key, and keeps the key and done value as the last tried.
-    fn note_attempt(&self, key: &str) -> Result<(), StoreError>;
+    /// Counts a send started for the change with this key, and keeps the key and done value (of a completion) as the last
+    /// tried, and for an edit the values `sent` carries.
+    fn note_attempt(&self, key: &str, sent: &Replaced) -> Result<(), StoreError>;
+
+    /// Stores the values both sides agree on for the linked item, and replaces the values a merge dropped (an empty
+    /// `replaced` clears them). Nothing when no local item has this link.
+    fn save_agreed(
+        &self,
+        connector: &str,
+        external_id: &str,
+        agreed: &Fields,
+        replaced: &Replaced,
+    ) -> Result<(), StoreError>;
+
+    /// The Task or Subtask with this local id that has no link, as a create needs it. None when there is none, or when it
+    /// is linked.
+    fn unsent_item(&self, connector: &str, local_id: &str) -> Result<Option<UnsentItem>, StoreError>;
+
+    /// Writes the link, the Connector's rule and the agreed values on the Task or Subtask with this local id, which has
+    /// no link. Its values, done mark and place stay. When another local item already has this link (a read brought the
+    /// new task in before the answer arrived), that copy is removed first and its Subtasks move to the original. False
+    /// when no unlinked item has this local id.
+    fn link_created(&self, connector: &str, local_id: &str, task: &RemoteTask) -> Result<bool, StoreError>;
+
+    /// Deletes the Task (with its Subtasks) or Subtask with this local id, only while it has no link. False when there
+    /// is none or it is linked.
+    fn delete_unsent(&self, local_id: &str) -> Result<bool, StoreError>;
+
+    /// Sets or clears what a Sync tells the user about the linked item.
+    fn set_notice(
+        &self,
+        connector: &str,
+        external_id: &str,
+        notice: Option<Notice>,
+    ) -> Result<(), StoreError>;
 
     /// Marks the Linked Task or linked Subtask done. False when no local item has this link.
     fn complete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError>;
