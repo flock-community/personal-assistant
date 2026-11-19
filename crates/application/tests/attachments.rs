@@ -291,3 +291,47 @@ async fn an_attachment_downloads_with_its_bytes() {
     assert_eq!(attachment, image);
     assert_eq!(bytes, PNG);
 }
+
+#[tokio::test]
+async fn extraction_reads_no_document_text_in_the_conversation_it_is_given() {
+    let app = App::new();
+    let document = app.stored(upload("diary.txt", "text/plain", b"Secret line from the file")).await;
+
+    app.send_with("Thoughts?", &[&document]).await;
+
+    let conversation = app.fakes.model.last_extraction_prompt().conversation;
+    let texts: Vec<&str> = conversation.messages.iter().map(Message::text).collect();
+    assert!(!texts.iter().any(|text| text.contains("Secret line")), "{texts:?}");
+}
+
+#[tokio::test]
+async fn an_upload_named_by_two_messages_of_one_batch_is_refused() {
+    let app = App::new();
+    let image = app.stored(upload("cat.png", "image/png", PNG)).await;
+    let (first, second) = (app.message("First"), app.message("Second"));
+
+    let outcome = app
+        .sessions
+        .send(SendMessages {
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![first.clone(), second.clone()],
+            attached: HashMap::from([(first.id, vec![image.id]), (second.id, vec![image.id])]),
+        })
+        .await
+        .unwrap();
+
+    assert!(matches!(outcome, SendOutcome::InvalidAttachments(_)), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn a_message_refused_for_its_attachments_opens_no_session() {
+    let app = App::new();
+    let message = app.message("Look");
+
+    let outcome = app.send_attached(&message, vec![AttachmentId::mint()]).await;
+
+    assert!(matches!(outcome, SendOutcome::InvalidAttachments(_)));
+    let held = pa_application::port::outbound::SessionRepository::all(app.fakes.store.as_ref()).unwrap();
+    assert!(held.is_empty(), "{held:?}");
+}

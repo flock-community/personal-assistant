@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use pa_domain::attachment::Attachment;
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::{check_in_message, opening_message};
 use pa_domain::model::{
@@ -49,6 +48,7 @@ impl SessionService {
     ) -> Result<Result<Vec<UserMessage>, String>, StoreError> {
         let max = self.settings.get().attachments.max_per_message as usize;
         let mut resolved = Vec::new();
+        let mut named = HashSet::new();
         for message in messages {
             let ids = attached.get(&message.id).map(Vec::as_slice).unwrap_or_default();
             if ids.len() > max {
@@ -56,7 +56,7 @@ impl SessionService {
             }
             let mut attachments = Vec::new();
             for id in ids {
-                if attachments.iter().any(|a: &Attachment| a.id == *id) {
+                if !named.insert(*id) {
                     return Ok(Err(format!("Attachment {id} is named twice")));
                 }
                 let Some(attachment) = self.ports.attachments.find(*id)? else {
@@ -161,6 +161,11 @@ impl Sessions for SessionService {
 
     async fn send(&self, command: SendMessages) -> Result<SendOutcome, StoreError> {
         let sessions = &self.ports.sessions;
+        // Before a Session is opened for the batch, so a refused batch stores nothing.
+        let resolved = match self.with_attachments(command.messages.clone(), &command.attached)? {
+            Ok(resolved) => resolved,
+            Err(reason) => return Ok(SendOutcome::InvalidAttachments(reason)),
+        };
         let session_id = match command.session_id {
             Some(id) => {
                 if sessions.find(&id)?.is_none() {
@@ -189,10 +194,6 @@ impl Sessions for SessionService {
         }
         // A Message in a Mode the catalog does not know, or in none, is stored in the default (ADR 0043).
         let catalog = self.modes.current()?;
-        let resolved = match self.with_attachments(command.messages.clone(), &command.attached)? {
-            Ok(resolved) => resolved,
-            Err(reason) => return Ok(SendOutcome::InvalidAttachments(reason)),
-        };
         let messages: Vec<Message> = resolved
             .into_iter()
             .map(|message| Message::User(UserMessage { mode: catalog.received(&message.mode), ..message }))

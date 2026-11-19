@@ -313,6 +313,18 @@ impl Core {
         shown(message, attachments.support(), attachments.document_tokens, self.tokens.as_ref())
     }
 
+    /// A Message of the Context as Extraction reads it: a note per Attachment in place of what the model was shown,
+    /// after the time line Context Assembly may have put before it.
+    fn noted_turn(&self, turn: &UserMessage, stored: Option<&UserMessage>) -> UserMessage {
+        let Some(original) = stored.filter(|m| !m.attachments.is_empty()) else { return turn.clone() };
+        let noted = noted(original);
+        let text = match turn.text.strip_suffix(self.shown(original).text.as_str()) {
+            Some(before) => format!("{before}{}", noted.text),
+            None => noted.text.clone(),
+        };
+        UserMessage { text, ..noted }
+    }
+
     fn shown_history(&self, history: &[Message]) -> Vec<Message> {
         history
             .iter()
@@ -820,12 +832,18 @@ impl Core {
     ) -> Result<(), Failure> {
         let inputs = self.assembler().extraction_inputs(batch);
         // ADR 0021: Extraction writes no Facts from what a Connector returned, so it does not read it. Nor does it
-        // look at images or videos: a file is not something the user said (ADR 0044).
+        // read what a file holds, a Document's text or an image: a file is not something the user said (ADR 0044).
+        let stored: HashMap<MessageId, &UserMessage> = session.user_messages().map(|m| (m.id, m)).collect();
+        let noted_turn = |message: &Message| match message {
+            Message::User(user) => Message::User(self.noted_turn(user, stored.get(&user.id).copied())),
+            other => other.clone(),
+        };
         let context = &Context {
             system: context.system.clone(),
-            messages: context.messages.iter().filter(|m| m.as_exchange().is_none()).cloned().collect(),
+            messages: context.messages.iter().filter(|m| m.as_exchange().is_none()).map(noted_turn).collect(),
             media: Media::new(),
         };
+        let verbatim_turns: &[Message] = &verbatim_turns.iter().map(noted_turn).collect::<Vec<_>>();
         for (index, input) in inputs.iter().enumerate().skip(chunks_done) {
             let chunk = (inputs.len() > 1).then_some(ChunkPosition { number: index + 1, of: inputs.len() });
             let run =
