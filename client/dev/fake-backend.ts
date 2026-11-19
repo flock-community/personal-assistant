@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import { answerTasks, createTaskData } from "./fake-tasks.ts";
 import type {
   ApprovalAnswer,
   ApprovalChoice,
@@ -859,6 +860,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 
 export function fakeBackend(): Plugin {
   const store = createStore();
+  let tasks = createTaskData();
   let asleep = false;
 
   async function handlePostMessages(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -952,6 +954,23 @@ export function fakeBackend(): Plugin {
           store.shortfall = undefined;
           log({ method, path: url });
           sendJson(res, 200, {});
+          return;
+        }
+        if (method === "POST" && url === "/__dev/backend/tasks-reset") {
+          tasks = createTaskData();
+          sendJson(res, 200, {});
+          return;
+        }
+        if (url.startsWith("/tasks") || url.startsWith("/subtasks") || url === "/projects") {
+          void readBody(req).then((body) => {
+            const answer = answerTasks(tasks, method ?? "GET", url, body);
+            if (!answer) {
+              next();
+              return;
+            }
+            sendJson(res, answer.status, answer.body);
+            log({ method, path: url, status: answer.status });
+          });
           return;
         }
         if (method === "POST" && url === "/__dev/backend/modes-reset") {

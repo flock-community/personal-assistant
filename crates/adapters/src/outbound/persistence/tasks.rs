@@ -1,17 +1,24 @@
 use chrono::NaiveDate;
 use pa_application::port::inbound::TaskAssignment;
 use pa_application::port::outbound::{StoreError, TaskStore};
-use pa_domain::model::{ProjectId, TaskId};
-use pa_domain::tasks::{Project, Task, moved};
+use pa_domain::model::{ProjectId, SubtaskId, TaskId};
+use pa_domain::tasks::{Project, Subtask, Task, moved};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
 use super::SqliteStore;
-use super::codec::{Id, project_id, task_id};
+use super::codec::{Id, project_id, subtask_id, task_id};
 
 fn to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project { id: project_id(row.get(0)?), title: row.get(1)?, description: row.get(2)? })
+}
+
+fn due_day(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<NaiveDate>> {
+    row.get::<_, Option<String>>(column)?
+        .map(|day| day.parse::<NaiveDate>())
+        .transpose()
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e)))
 }
 
 fn to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
@@ -21,12 +28,31 @@ fn to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         title: row.get(2)?,
         description: row.get(3)?,
         done: row.get(4)?,
-        due: row
-            .get::<_, Option<String>>(5)?
-            .map(|day| day.parse::<NaiveDate>())
-            .transpose()
-            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(5, Type::Text, Box::new(e)))?,
+        due: due_day(row, 5)?,
     })
+}
+
+fn to_subtask(row: &Row<'_>) -> rusqlite::Result<Subtask> {
+    Ok(Subtask {
+        id: subtask_id(row.get(0)?),
+        task: task_id(row.get(1)?),
+        title: row.get(2)?,
+        description: row.get(3)?,
+        done: row.get(4)?,
+        due: due_day(row, 5)?,
+    })
+}
+
+const SELECT_SUBTASK: &str = "SELECT id, task_id, title, description, done, due FROM subtasks";
+
+fn select_subtask(c: &Connection, id: SubtaskId) -> rusqlite::Result<Option<Subtask>> {
+    c.query_row(&format!("{SELECT_SUBTASK} WHERE id = ?1"), [Id(id.0)], to_subtask).optional()
+}
+
+fn select_subtasks_of(c: &Connection, task: TaskId) -> rusqlite::Result<Vec<Subtask>> {
+    c.prepare(&format!("{SELECT_SUBTASK} WHERE task_id = ?1 ORDER BY position"))?
+        .query_map([Id(task.0)], to_subtask)?
+        .collect()
 }
 
 fn project_known(c: &Connection, id: ProjectId) -> rusqlite::Result<bool> {
@@ -194,6 +220,9 @@ impl TaskStore for SqliteStore {
     fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError> {
         self.atomic(|c| {
             c.execute("UPDATE tasks SET done = ?1 WHERE id = ?2", params![done, Id(id.0)])?;
+            if done {
+                c.execute("UPDATE subtasks SET done = 1 WHERE task_id = ?1", [Id(id.0)])?;
+            }
             select_task(c, id)
         })
     }
@@ -201,8 +230,85 @@ impl TaskStore for SqliteStore {
     fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
         self.atomic(|c| {
             let Some(task) = select_task(c, id)? else { return Ok(None) };
+            c.execute("DELETE FROM subtasks WHERE task_id = ?1", [Id(id.0)])?;
             remove(c, "tasks", id.0)?;
             Ok(Some(task))
+        })
+    }
+
+    fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!("{SELECT_SUBTASK} ORDER BY task_id, position"))?
+                .query_map([], to_subtask)?
+                .collect()
+        })
+    }
+
+    fn add_subtask(&self, subtask: &Subtask) -> Result<bool, StoreError> {
+        self.atomic(|c| {
+            if select_task(c, subtask.task)?.is_none() {
+                return Ok(false);
+            }
+            c.execute(
+                "INSERT INTO subtasks (id, task_id, title, description, done, due, position)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, coalesce(max(position) + 1, 0) FROM subtasks WHERE task_id = ?2",
+                params![
+                    Id(subtask.id.0),
+                    Id(subtask.task.0),
+                    subtask.title,
+                    subtask.description,
+                    subtask.done,
+                    subtask.due.map(|day| day.to_string())
+                ],
+            )?;
+            Ok(true)
+        })
+    }
+
+    fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, StoreError> {
+        self.atomic(|c| {
+            let Some(subtask) = select_subtask(c, id)? else { return Ok(None) };
+            let ids: Vec<Uuid> = select_subtasks_of(c, subtask.task)?.iter().map(|s| s.id.0).collect();
+            let Some(order) = moved(&ids, id.0, position) else { return Ok(None) };
+            number(c, "UPDATE subtasks SET position = ?1 WHERE id = ?2", &order)?;
+            select_subtasks_of(c, subtask.task).map(Some)
+        })
+    }
+
+    fn edit_subtask(
+        &self,
+        id: SubtaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<Option<Subtask>, StoreError> {
+        self.atomic(|c| {
+            c.execute(
+                "UPDATE subtasks SET title = ?1, description = ?2, due = ?3 WHERE id = ?4",
+                params![title, description, due.map(|day| day.to_string()), Id(id.0)],
+            )?;
+            select_subtask(c, id)
+        })
+    }
+
+    fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, StoreError> {
+        self.atomic(|c| {
+            c.execute("UPDATE subtasks SET done = ?1 WHERE id = ?2", params![done, Id(id.0)])?;
+            select_subtask(c, id)
+        })
+    }
+
+    fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError> {
+        self.atomic(|c| {
+            let Some(subtask) = select_subtask(c, id)? else { return Ok(None) };
+            let position: i64 =
+                c.query_row("SELECT position FROM subtasks WHERE id = ?1", [Id(id.0)], |r| r.get(0))?;
+            c.execute("DELETE FROM subtasks WHERE id = ?1", [Id(id.0)])?;
+            c.execute(
+                "UPDATE subtasks SET position = position - 1 WHERE task_id = ?1 AND position > ?2",
+                params![Id(subtask.task.0), position],
+            )?;
+            Ok(Some(subtask))
         })
     }
 }

@@ -9,8 +9,10 @@ use pa_application::port::outbound::{
 use pa_domain::context::SessionState;
 use pa_domain::model::{
     AssistantMessage, ClientGroupRef, Fact, FactId, Message, MessageId, Mode, ModeId, ModelPart, Provenance,
-    Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    Relation, RelationId, Session, SessionId, Subject, SubtaskId, Thread, ThreadId, ThreadSummary,
+    UserMessage,
 };
+use pa_domain::tasks::Subtask;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -622,6 +624,123 @@ mod tasks {
         task(&db, None, "four");
         assert!(db.store.move_task(one.id, 99).unwrap());
         assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["three", "four", "one"]);
+    }
+
+    fn subtask(db: &Db, task: &Task, title: &str) -> Subtask {
+        let subtask = Subtask {
+            id: SubtaskId::mint(),
+            task: task.id,
+            title: title.into(),
+            description: String::new(),
+            done: false,
+            due: None,
+        };
+        assert!(db.store.add_subtask(&subtask).unwrap());
+        subtask
+    }
+
+    #[test]
+    fn subtasks_are_ordered_within_their_task_with_no_gap_and_leave_the_global_rank_alone() {
+        let db = db();
+        let (one, two) = (task(&db, None, "one"), task(&db, None, "two"));
+        let a = subtask(&db, &one, "a");
+        subtask(&db, &two, "x");
+        let b = subtask(&db, &one, "b");
+        let c = subtask(&db, &one, "c");
+        let of = |task: &Task| -> Vec<String> {
+            titles(
+                &db.store
+                    .all_subtasks()
+                    .unwrap()
+                    .into_iter()
+                    .filter(|s| s.task == task.id)
+                    .collect::<Vec<_>>(),
+                |s| &s.title,
+            )
+        };
+
+        let moved = db.store.move_subtask(c.id, 0).unwrap().unwrap();
+        assert_eq!(titles(&moved, |s| &s.title), ["c", "a", "b"]);
+        db.store.move_subtask(a.id, 99).unwrap().unwrap();
+        assert_eq!(of(&one), ["c", "b", "a"]);
+        assert_eq!(of(&two), ["x"]);
+        assert_eq!(db.store.move_subtask(SubtaskId::mint(), 0).unwrap(), None);
+        assert_eq!(db.store.delete_subtask(b.id).unwrap(), Some(b.clone()));
+        assert_eq!(db.store.delete_subtask(b.id).unwrap(), None);
+        subtask(&db, &one, "d");
+
+        assert_eq!(of(&one), ["c", "a", "d"]);
+        let raw = db.raw();
+        let positions: Vec<i64> = raw
+            .prepare("SELECT position FROM subtasks WHERE task_id = ?1 ORDER BY position")
+            .unwrap()
+            .query_map([one.id.to_string()], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(positions, [0, 1, 2]);
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["one", "two"]);
+        assert_eq!(positions_of_tasks(&db), [0, 1]);
+    }
+
+    fn positions_of_tasks(db: &Db) -> Vec<i64> {
+        positions(db, "tasks")
+    }
+
+    #[test]
+    fn a_subtask_of_an_unknown_task_is_not_stored_and_one_is_edited_and_marked_in_place() {
+        let db = db();
+        let one = task(&db, None, "one");
+        let stray = Subtask {
+            id: SubtaskId::mint(),
+            task: TaskId::mint(),
+            title: "stray".into(),
+            description: String::new(),
+            done: false,
+            due: None,
+        };
+        assert!(!db.store.add_subtask(&stray).unwrap());
+        let a = subtask(&db, &one, "a");
+        let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+
+        let edited = db.store.edit_subtask(a.id, "b", "why", Some(day)).unwrap().unwrap();
+        assert_eq!((edited.title.as_str(), edited.description.as_str(), edited.due), ("b", "why", Some(day)));
+        assert!(db.store.set_subtask_done(a.id, true).unwrap().unwrap().done);
+        assert!(!db.store.set_subtask_done(a.id, false).unwrap().unwrap().done);
+        assert_eq!(db.store.edit_subtask(SubtaskId::mint(), "x", "", None).unwrap(), None);
+        assert_eq!(db.store.all_subtasks().unwrap(), [Subtask { due: Some(day), ..edited }]);
+    }
+
+    #[test]
+    fn completing_a_task_completes_its_open_subtasks_in_one_step_and_deleting_it_deletes_them() {
+        let db = db();
+        let (one, two) = (task(&db, None, "one"), task(&db, None, "two"));
+        let a = subtask(&db, &one, "a");
+        let b = subtask(&db, &one, "b");
+        let x = subtask(&db, &two, "x");
+        db.store.set_subtask_done(b.id, true).unwrap();
+
+        db.store.set_task_done(one.id, true).unwrap();
+        let done = |id: SubtaskId| db.store.all_subtasks().unwrap().iter().find(|s| s.id == id).unwrap().done;
+        assert_eq!([done(a.id), done(b.id), done(x.id)], [true, true, false]);
+        db.store.set_task_done(one.id, false).unwrap();
+        assert_eq!([done(a.id), done(b.id)], [true, true]);
+
+        db.store.delete_task(one.id).unwrap();
+        assert_eq!(db.store.all_subtasks().unwrap(), [x]);
+    }
+
+    #[test]
+    fn deleting_a_project_leaves_its_tasks_with_their_subtasks() {
+        let db = db();
+        let work = project(&db, "Work");
+        let one = task(&db, Some(&work), "one");
+        subtask(&db, &one, "a");
+
+        db.store.delete_project(work.id).unwrap();
+
+        assert_eq!(db.store.all_tasks().unwrap()[0].project, None);
+        assert_eq!(db.store.all_subtasks().unwrap().len(), 1);
     }
 }
 
@@ -1348,7 +1467,57 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 20);
+        assert_eq!(versions, 21);
+    }
+
+    #[test]
+    fn v21_adds_subtasks_to_a_database_of_v20_and_keeps_its_projects_and_tasks() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for version in 1..=20 {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{version}__"))
+                })
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [version])
+                .unwrap();
+        }
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position) VALUES ('00000000-0000-4000-8000-000000000001', 'Work', 'd', 0);
+             INSERT INTO tasks (id, project_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Rent', 'pay', 1, '2026-11-20', 0),
+                 ('00000000-0000-4000-8000-000000000003', NULL, 'Gas', '', 0, NULL, 1);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(tasks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Rent", "Gas"]);
+        assert_eq!((tasks[0].done, tasks[0].due.map(|d| d.to_string())), (true, Some("2026-11-20".into())));
+        assert_eq!(store.projects().unwrap().len(), 1);
+        assert!(store.all_subtasks().unwrap().is_empty());
+        let subtask = Subtask {
+            id: SubtaskId::mint(),
+            task: tasks[1].id,
+            title: "Meter".into(),
+            description: String::new(),
+            done: false,
+            due: None,
+        };
+        assert!(store.add_subtask(&subtask).unwrap());
+        assert_eq!(store.all_subtasks().unwrap(), [subtask]);
     }
 
     #[test]

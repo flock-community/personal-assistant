@@ -11,10 +11,10 @@ use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, Standing
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{
     ApprovalId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation, RelationId,
-    Session, SessionId, TaskId, UserMessage,
+    Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, Skip};
-use pa_domain::tasks::{Project, Task};
+use pa_domain::tasks::{Project, Subtask, Task};
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
@@ -262,6 +262,13 @@ pub enum TaskCreation {
     Blank,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SubtaskCreation {
+    Created(Subtask),
+    UnknownTask,
+    Blank,
+}
+
 /// The user's Projects in their order of priority, and every Task in one global rank across Projects.
 #[async_trait]
 pub trait Tasks: Send + Sync {
@@ -315,11 +322,42 @@ pub trait Tasks: Send + Sync {
         due: Option<NaiveDate>,
     ) -> Result<TaskEdit<Task>, StoreError>;
 
-    /// Marks the Task done or not done, keeping its place in the global rank. None for an unknown Task.
+    /// Marks the Task done or not done, keeping its place in the global rank. Done also completes its open Subtasks;
+    /// not done leaves them as they are. None for an unknown Task.
     async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;
 
-    /// The deleted Task, or None for an unknown one.
+    /// The deleted Task and its Subtasks, or None for an unknown one.
     async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+
+    /// Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks. None are in `all_tasks`.
+    async fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError>;
+
+    /// A new Subtask, last among the Subtasks of the Task, not done. Title and description are trimmed.
+    async fn create_subtask(
+        &self,
+        task: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<SubtaskCreation, StoreError>;
+
+    /// The Subtasks of the Task after the move, 0 first. None for an unknown Subtask. The global rank is untouched.
+    async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, StoreError>;
+
+    /// Rewrites the title and description, trimmed, and the due day, keeping the done mark and the place.
+    async fn edit_subtask(
+        &self,
+        id: SubtaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<TaskEdit<Subtask>, StoreError>;
+
+    /// Marks the Subtask done or not done. None for an unknown Subtask.
+    async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, StoreError>;
+
+    /// The deleted Subtask, or None for an unknown one.
+    async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError>;
 }
 
 #[async_trait]

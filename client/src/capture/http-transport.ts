@@ -53,6 +53,7 @@ import {
   type SessionSummary,
   type SessionView,
   type Message,
+  type Subtask,
   type Task,
   type RoundRunResult,
   type RoundStatus,
@@ -411,6 +412,39 @@ export function httpTransport(): Transport {
       const response = await answered(() => api.SetTaskDone({ id: taskId, body: { done } }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listSubtasks(): Promise<Subtask[]> {
+      return (await answered(() => api.ListSubtasks())).body;
+    },
+
+    async createSubtask(taskId: string, title: string, description: string, due?: string): Promise<Subtask> {
+      const response = await answered(() => api.CreateSubtask({ id: taskId, body: { title, description, due } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async editSubtask(subtaskId: string, title: string, description: string, due?: string): Promise<Subtask> {
+      const response = await answered(() => api.EditSubtask({ id: subtaskId, body: { title, description, due } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async setSubtaskDone(subtaskId: string, done: boolean): Promise<Subtask> {
+      const response = await answered(() => api.SetSubtaskDone({ id: subtaskId, body: { done } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async moveSubtask(subtaskId: string, position: number): Promise<Subtask[]> {
+      const response = await answered(() => api.MoveSubtask({ id: subtaskId, body: { position } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async deleteSubtask(subtaskId: string): Promise<void> {
+      const response = await answered(() => api.DeleteSubtask({ id: subtaskId }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getAssistantName(): Promise<string> {

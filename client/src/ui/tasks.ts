@@ -4,7 +4,7 @@
  * testable without a DOM.
  */
 
-import type { Project, Task } from "../capture/port";
+import type { Project, Subtask, Task } from "../capture/port";
 
 export type TasksTab = "projects" | "all";
 
@@ -14,6 +14,8 @@ export interface TasksState {
   projects?: Project[];
   /** Every Task in the global rank; undefined until read. */
   tasks?: Task[];
+  /** Every Subtask, grouped by Task; undefined until read. They are not Tasks and have no place in the global rank. */
+  subtasks?: Subtask[];
   /** The Project whose backlog is shown on the Projects tab; undefined shows the list of Projects. */
   opened?: string;
   problem?: string;
@@ -29,6 +31,10 @@ export function listedProjects(state: TasksState, projects: Project[]): TasksSta
 
 export function listedTasks(state: TasksState, tasks: Task[]): TasksState {
   return { ...state, tasks, problem: undefined };
+}
+
+export function listedSubtasks(state: TasksState, subtasks: Subtask[]): TasksState {
+  return { ...state, subtasks, problem: undefined };
 }
 
 export function showTab(state: TasksState, tab: TasksTab): TasksState {
@@ -49,6 +55,37 @@ export function failed(state: TasksState, problem: string): TasksState {
 
 export function tasksOf(tasks: Task[], projectId: string): Task[] {
   return tasks.filter((task) => task.projectId === projectId);
+}
+
+/** The Subtasks of one Task, in their order. */
+export function subtasksOf(subtasks: Subtask[], taskId: string): Subtask[] {
+  return subtasks.filter((subtask) => subtask.taskId === taskId);
+}
+
+/** The Subtasks with `subtask` in place of the one with its id. */
+export function replacedSubtask(subtasks: Subtask[], subtask: Subtask): Subtask[] {
+  return subtasks.map((each) => (each.subtaskId === subtask.subtaskId ? subtask : each));
+}
+
+/** The Subtasks with those of `taskId` replaced by `own`, as a move of one of them answers. */
+export function withSubtasksOf(subtasks: Subtask[], taskId: string, own: Subtask[]): Subtask[] {
+  return [...subtasks.filter((subtask) => subtask.taskId !== taskId), ...own];
+}
+
+/** The Subtasks after their Task is completed: its open ones are done. Reopening the Task changes none. */
+export function completedWith(subtasks: Subtask[], taskId: string): Subtask[] {
+  return subtasks.map((subtask) => (subtask.taskId === taskId ? { ...subtask, done: true } : subtask));
+}
+
+/** What the user is told when a Task is completed with open Subtasks; empty when it has none. */
+export function completedNotice(task: Task, open: number): string {
+  return open === 0 ? "" : `Marked ${task.title} done, and its ${open} open ${open === 1 ? "subtask" : "subtasks"} with it.`;
+}
+
+/** The question before a Task is deleted: how many Subtasks go with it. */
+export function deleteTaskQuestion(task: Task, subtaskCount: number): string {
+  if (subtaskCount === 0) return `Delete ${task.title}?`;
+  return `Delete ${task.title}? Its ${subtaskCount} ${subtaskCount === 1 ? "subtask is" : "subtasks are"} deleted with it.`;
 }
 
 /** The Tasks with `task` in place of the one with its id, as an assignment to a Project leaves the rank. */
@@ -92,7 +129,7 @@ export function today(now: Date = new Date()): string {
 }
 
 /** A Task not done whose due day has passed; one due today is not overdue yet. */
-export function overdue(task: Task, on: string): boolean {
+export function overdue(task: Pick<Task, "done" | "due">, on: string): boolean {
   return !task.done && !!task.due && task.due < on;
 }
 
@@ -105,6 +142,8 @@ export function taskProblem(code: string, description?: string): string {
       return "That project is no longer there.";
     case "task-not-found":
       return "That task is no longer there.";
+    case "subtask-not-found":
+      return "That subtask is no longer there.";
     default:
       return description ?? code;
   }

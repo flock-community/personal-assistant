@@ -950,6 +950,17 @@ type Task {
   due: String?
 }
 
+/* One piece of a Task, with the fields of a Task but no Project: it shows under its Task. It is ordered among the
+   Subtasks of its Task and has no place in the global rank. A Subtask has no Subtasks. */
+type Subtask {
+  subtaskId: String,
+  taskId: String,
+  title: String,
+  description: String,
+  done: Boolean,
+  due: String?
+}
+
 /* title must not be blank; both are trimmed. An edit of a Task takes TaskChange. */
 type ProjectDraft {
   title: String,
@@ -1036,13 +1047,14 @@ endpoint EditTask PUT TaskChange /tasks/{id: String} -> {
   404 -> Problem
 }
 
-/* Answers the deleted Task. */
+/* Answers the deleted Task. Its Subtasks are deleted with it. */
 endpoint DeleteTask DELETE /tasks/{id: String} -> {
   200 -> Task
   404 -> Problem
 }
 
-/* Marks the Task done, or not done for false, keeping its place in the global rank. */
+/* Marks the Task done, or not done for false, keeping its place in the global rank. Done also completes the Task's
+   open Subtasks; not done leaves them as they are. */
 endpoint SetTaskDone PUT TaskDone /tasks/{id: String}/done -> {
   200 -> Task
   404 -> Problem
@@ -1058,5 +1070,45 @@ endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
    task-not-found or project-not-found. */
 endpoint AssignTask PUT TaskProject /tasks/{id: String}/project -> {
   200 -> Task
+  404 -> Problem
+}
+
+/* Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks. None are in ListTasks. */
+endpoint ListSubtasks GET /subtasks -> {
+  200 -> Subtask[]
+}
+
+/* A new Subtask, last among the Subtasks of the Task, not done. 400 with code invalid-fields: the title is blank or
+   the due day malformed. 404: the Task is unknown. */
+endpoint CreateSubtask POST TaskChange /tasks/{id: String}/subtasks -> {
+  200 -> Subtask
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Rewrites the title, description and due day, keeping the done mark and the place. 400 with code invalid-fields: the
+   title is blank or the due day malformed. 404 with code subtask-not-found. */
+endpoint EditSubtask PUT TaskChange /subtasks/{id: String} -> {
+  200 -> Subtask
+  400 -> Problem
+  404 -> Problem
+}
+
+/* Answers the deleted Subtask. */
+endpoint DeleteSubtask DELETE /subtasks/{id: String} -> {
+  200 -> Subtask
+  404 -> Problem
+}
+
+/* Marks the Subtask done, or not done for false. */
+endpoint SetSubtaskDone PUT TaskDone /subtasks/{id: String}/done -> {
+  200 -> Subtask
+  404 -> Problem
+}
+
+/* Moves the Subtask to the position among the Subtasks of its Task. Answers those Subtasks in the order after the
+   move. The global rank is not touched. */
+endpoint MoveSubtask PUT Position /subtasks/{id: String}/position -> {
+  200 -> Subtask[]
   404 -> Problem
 }

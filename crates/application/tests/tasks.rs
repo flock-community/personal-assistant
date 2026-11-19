@@ -3,11 +3,11 @@
 mod support;
 
 use chrono::NaiveDate;
-use pa_application::port::inbound::{TaskAssignment, TaskCreation, TaskEdit, Tasks};
+use pa_application::port::inbound::{SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, Tasks};
 use pa_application::testing::Answer;
 use pa_domain::connector::ToolCall;
-use pa_domain::model::{ProjectId, TaskId};
-use pa_domain::tasks::{Project, Task};
+use pa_domain::model::{ProjectId, SubtaskId, TaskId};
+use pa_domain::tasks::{Project, Subtask, Task};
 use support::App;
 
 async fn project(app: &App, title: &str) -> Project {
@@ -453,4 +453,257 @@ async fn the_model_does_not_create_a_second_project_with_the_same_title() {
         app.fakes.model.last_turn().exchanges[0].result,
         "Not created: a project called garden exists already."
     );
+}
+
+async fn subtask(app: &App, task: &Task, title: &str) -> Subtask {
+    match app.tasks.create_subtask(task.id, title, "", None).await.unwrap() {
+        SubtaskCreation::Created(subtask) => subtask,
+        other => panic!("{title} was not created: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_subtask_is_created_edited_completed_moved_and_deleted_within_its_task_and_never_touches_the_rank()
+{
+    let app = App::new();
+    let one = task(&app, None, "one").await;
+    let two = task(&app, None, "two").await;
+    let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+
+    let SubtaskCreation::Created(first) =
+        app.tasks.create_subtask(one.id, "  Buy paint ", " grey ", Some(day)).await.unwrap()
+    else {
+        panic!("a titled Subtask is created")
+    };
+    let second = subtask(&app, &one, "Sand").await;
+    let third = subtask(&app, &one, "Roll").await;
+    subtask(&app, &two, "Elsewhere").await;
+
+    assert_eq!(
+        (first.title.as_str(), first.description.as_str(), first.due, first.done),
+        ("Buy paint", "grey", Some(day), false)
+    );
+    assert_eq!(app.tasks.create_subtask(one.id, " ", "", None).await.unwrap(), SubtaskCreation::Blank);
+    assert_eq!(
+        app.tasks.create_subtask(TaskId::mint(), "x", "", None).await.unwrap(),
+        SubtaskCreation::UnknownTask
+    );
+    let edited = app.tasks.edit_subtask(second.id, " Sand it ", " fine ", None).await.unwrap();
+    assert_eq!(
+        edited,
+        TaskEdit::Edited(Subtask { title: "Sand it".into(), description: "fine".into(), ..second.clone() })
+    );
+    assert_eq!(app.tasks.edit_subtask(second.id, " ", "", None).await.unwrap(), TaskEdit::Blank);
+    assert_eq!(app.tasks.edit_subtask(SubtaskId::mint(), "x", "", None).await.unwrap(), TaskEdit::Unknown);
+    let done = app.tasks.set_subtask_done(first.id, true).await.unwrap().unwrap();
+    assert!(done.done);
+    assert!(!app.tasks.set_subtask_done(first.id, false).await.unwrap().unwrap().done);
+    assert_eq!(app.tasks.set_subtask_done(SubtaskId::mint(), true).await.unwrap(), None);
+
+    let moved = app.tasks.move_subtask(third.id, 0).await.unwrap().unwrap();
+    assert_eq!(titles(&moved, |s| &s.title), ["Roll", "Buy paint", "Sand it"]);
+    assert_eq!(app.tasks.move_subtask(SubtaskId::mint(), 0).await.unwrap(), None);
+    assert_eq!(app.tasks.delete_subtask(first.id).await.unwrap().map(|s| s.title), Some("Buy paint".into()));
+    assert_eq!(app.tasks.delete_subtask(first.id).await.unwrap(), None);
+
+    let kept: Vec<&str> = vec!["one", "two"];
+    assert_eq!(titles(&app.tasks.all_tasks().await.unwrap(), |t| &t.title), kept);
+    let all = app.tasks.all_subtasks().await.unwrap();
+    assert_eq!(
+        all.iter().filter(|s| s.task == one.id).map(|s| s.title.as_str()).collect::<Vec<_>>(),
+        ["Roll", "Sand it"]
+    );
+}
+
+#[tokio::test]
+async fn completing_a_task_completes_its_open_subtasks_and_reopening_it_leaves_them_done() {
+    let app = App::new();
+    let one = task(&app, None, "one").await;
+    let other = task(&app, None, "other").await;
+    let open = subtask(&app, &one, "open").await;
+    let done = subtask(&app, &one, "done").await;
+    app.tasks.set_subtask_done(done.id, true).await.unwrap();
+    let elsewhere = subtask(&app, &other, "elsewhere").await;
+
+    app.tasks.set_task_done(one.id, true).await.unwrap();
+
+    let state = |subtasks: &[Subtask], id: SubtaskId| subtasks.iter().find(|s| s.id == id).unwrap().done;
+    let all = app.tasks.all_subtasks().await.unwrap();
+    assert_eq!([state(&all, open.id), state(&all, done.id), state(&all, elsewhere.id)], [true, true, false]);
+    app.tasks.set_task_done(one.id, false).await.unwrap();
+    let all = app.tasks.all_subtasks().await.unwrap();
+    assert_eq!([state(&all, open.id), state(&all, done.id)], [true, true]);
+}
+
+#[tokio::test]
+async fn deleting_a_task_deletes_its_subtasks_and_deleting_a_project_leaves_its_tasks_with_their_subtasks() {
+    let app = App::new();
+    let work = project(&app, "Work").await;
+    let one = task(&app, Some(&work), "one").await;
+    let other = task(&app, None, "other").await;
+    subtask(&app, &one, "a").await;
+    subtask(&app, &other, "b").await;
+
+    app.tasks.delete_project(work.id).await.unwrap();
+    assert_eq!(app.tasks.all_subtasks().await.unwrap().len(), 2);
+    assert_eq!(app.tasks.all_tasks().await.unwrap()[0].project, None);
+
+    app.tasks.delete_task(one.id).await.unwrap();
+    assert_eq!(titles(&app.tasks.all_subtasks().await.unwrap(), |s| &s.title), ["b"]);
+}
+
+#[tokio::test]
+async fn the_model_lists_subtasks_under_their_task() {
+    let app = App::new();
+    let rent = task(&app, None, "Rent").await;
+    let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+    app.tasks.create_subtask(rent.id, "Call landlord", "", Some(day)).await.unwrap();
+    let paid = subtask(&app, &rent, "Pay").await;
+    app.tasks.set_subtask_done(paid.id, true).await.unwrap();
+
+    assert_eq!(
+        answered(&app, "list_tasks", "{}").await,
+        "Projects, most important first: none\nWithout a project:\n- Rent\n  - subtask Call landlord, due 2026-11-20\n  - subtask Pay, done"
+    );
+}
+
+#[tokio::test]
+async fn the_model_creates_edits_and_completes_a_subtask_named_by_title_within_a_task_named_by_title() {
+    let app = App::new();
+    let rent = task(&app, None, "Rent").await;
+    let gas = task(&app, None, "Gas").await;
+    subtask(&app, &gas, "Call").await;
+
+    assert_eq!(
+        answered(&app, "create_task", r#"{"title":"Call","subtask_of":"rent","due":"2026-11-20"}"#).await,
+        "Added the subtask Call, due 2026-11-20 to Rent."
+    );
+    assert_eq!(
+        answered(
+            &app,
+            "edit_task",
+            r#"{"task":"RENT","subtask":"call","title":"Phone","description":"now"}"#
+        )
+        .await,
+        "Changed the subtask to Phone, due 2026-11-20."
+    );
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Rent","subtask":"phone","done":true}"#).await,
+        "Marked the subtask Phone done."
+    );
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Rent","subtask":"phone","done":false}"#).await,
+        "Reopened the subtask Phone."
+    );
+
+    let all = app.tasks.all_subtasks().await.unwrap();
+    let phone = all.iter().find(|s| s.task == rent.id).unwrap();
+    assert_eq!((phone.title.as_str(), phone.description.as_str(), phone.done), ("Phone", "now", false));
+    assert!(!app.tasks.all_tasks().await.unwrap()[0].done);
+}
+
+#[tokio::test]
+async fn a_subtask_the_model_names_must_be_exactly_one_in_a_task_that_is_exactly_one() {
+    let app = App::new();
+    let rent = task(&app, None, "Rent").await;
+    subtask(&app, &rent, "Call").await;
+    subtask(&app, &rent, "call").await;
+    task(&app, None, "Gas").await;
+    task(&app, None, "gas").await;
+
+    assert_eq!(
+        answered(&app, "edit_task", r#"{"task":"Rent","subtask":"Call","title":"x"}"#).await,
+        "Not changed: 2 subtasks are called Call. The user can change the right one in Tasks."
+    );
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Rent","subtask":"Pay","done":true}"#).await,
+        "Not changed: no subtask is called Pay. List the tasks to see the titles."
+    );
+    assert_eq!(
+        answered(&app, "create_task", r#"{"title":"x","subtask_of":"Gas"}"#).await,
+        "Not created: 2 tasks are called Gas. The user can change the right one in Tasks."
+    );
+    assert_eq!(
+        answered(&app, "create_task", r#"{"title":"x","subtask_of":"Nope"}"#).await,
+        "Not created: no task is called Nope. List the tasks to see the titles."
+    );
+    assert_eq!(
+        answered(&app, "delete_task", r#"{"task":"Rent","subtask":"Call"}"#).await,
+        "Not changed: the user deletes a subtask in Tasks."
+    );
+    assert_eq!(app.tasks.all_subtasks().await.unwrap().len(), 2);
+    assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn while_the_model_reads_connector_content_it_writes_no_subtask() {
+    let app = App::new();
+    let rent = task(&app, None, "Rent").await;
+    let call = subtask(&app, &rent, "Call").await;
+    let tool_call = |name: &str, arguments: &str| ToolCall {
+        id: "c".into(),
+        name: name.into(),
+        arguments: arguments.into(),
+    };
+
+    for (name, arguments) in [
+        ("create_task", r#"{"title":"x","subtask_of":"Rent"}"#),
+        ("edit_task", r#"{"task":"Rent","subtask":"Call","title":"x"}"#),
+        ("mark_task_done", r#"{"task":"Rent","subtask":"Call","done":true}"#),
+    ] {
+        let answered = app.tasks.answer(tool_call(name, arguments), true).await.unwrap();
+        assert!(answered.result.starts_with("Not "), "{name}: {}", answered.result);
+    }
+    assert_eq!(app.tasks.all_subtasks().await.unwrap(), [call]);
+}
+
+#[tokio::test]
+async fn the_model_is_told_how_many_subtasks_went_with_a_task_it_completed_or_deleted() {
+    let app = App::new();
+    let rent = task(&app, None, "Rent").await;
+    let gas = task(&app, None, "Gas").await;
+    let water = task(&app, None, "Water").await;
+    let tax = task(&app, None, "Tax").await;
+    subtask(&app, &rent, "Call").await;
+    let paid = subtask(&app, &rent, "Pay").await;
+    app.tasks.set_subtask_done(paid.id, true).await.unwrap();
+    subtask(&app, &gas, "Meter").await;
+    subtask(&app, &water, "Pipe").await;
+    subtask(&app, &water, "Tap").await;
+    subtask(&app, &tax, "Form").await;
+
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Rent","done":true}"#).await,
+        "Marked the task Rent done, and its 1 open subtask with it."
+    );
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Gas","done":true}"#).await,
+        "Marked the task Gas done, and its 1 open subtask with it."
+    );
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Tax","done":true}"#).await,
+        "Marked the task Tax done, and its 1 open subtask with it."
+    );
+    assert_eq!(
+        answered(&app, "delete_task", r#"{"task":"Water"}"#).await,
+        "Deleted the task Water and its 2 subtasks."
+    );
+    assert_eq!(
+        answered(&app, "delete_task", r#"{"task":"Tax"}"#).await,
+        "Deleted the task Tax and its 1 subtask."
+    );
+}
+
+#[tokio::test]
+async fn a_task_created_as_a_subtask_and_in_a_project_is_refused_and_writes_nothing() {
+    let app = App::new();
+    project(&app, "Work").await;
+    task(&app, None, "Rent").await;
+
+    assert_eq!(
+        answered(&app, "create_task", r#"{"title":"Call","subtask_of":"Rent","project":"Work"}"#).await,
+        "Not created: give subtask_of or project, not both."
+    );
+    assert!(app.tasks.all_subtasks().await.unwrap().is_empty());
+    assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
 }
