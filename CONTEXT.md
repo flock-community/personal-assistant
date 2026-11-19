@@ -210,7 +210,7 @@ What joins one Connector to the assistant for one kind of data, such as Tasks, b
 _Avoid_: Plugin, provider, adapter, integration
 
 **Sync**:
-Bringing the Linked Tasks and their counterparts at a Connector into agreement, in the background and outside any Session: the assistant takes in what changed at the Connector with a fixed Lookup, and sends each local change as an Outward Act when the user approved that kind of change. It is not a Round: a Round only reads and never acts.
+Bringing the Linked Tasks and their counterparts at a Connector into agreement, in the background and outside any Session: the assistant takes in what changed at the Connector with a fixed Lookup, and sends each change the user made to a Linked Task as an Outward Act, under the Approval the user gave when they connected that Connector. A change the model made asks the user first. The model never starts one and never reads the Connector in a turn: it reads the local Tasks. It is not a Round: a Round only reads and never acts.
 _Avoid_: Import, mirror, write-back, replication
 
 **Calendar**:
@@ -315,11 +315,15 @@ _Avoid_: Debug mode, verbose logging
 ### Projects and tasks
 
 **Project**:
-A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates, orders, edits and deletes Projects in the client; deleting one leaves its Tasks in none, at their Rank. The assistant lists them, and creates, edits, completes and deletes Projects and Tasks named by title when the user asks, never while its turn holds Connector content other than a listing of Linked Tasks, and then it deletes none. A Project can be the local copy of a project at a Connector, which the user chose to keep. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
+A body of work the user keeps a list of Tasks for, with a title and a description, held in one list the user ranks by priority. The user creates, orders, edits and deletes Projects in the client; deleting one leaves its Tasks in none, at their Rank. The user can also archive a Project: it and its Tasks are kept and hidden until the user asks for archived Projects, and the user can bring it back. The assistant lists them, and creates, edits, completes and deletes Projects and Tasks named by title when the user asks, never while its turn holds Connector content other than a listing of Linked Tasks, and then it deletes none. A Project can be the local copy of a project at a Connector, which the user chose to keep. Not a Thread: a Thread is what the assistant finds the user talking about, a Project is what the user decides to track.
 _Avoid_: Epic, board, topic
 
 **Task**:
 One piece of work with a title and a description, in at most one Project. The user can put a Task in a Project, move it to another, or take it out of any, later; none of these change its Rank. Every Task has one Rank across all Tasks; a Project's backlog shows its own Tasks in that Rank. A Task is done or not; a done Task keeps its Rank, and the client hides it until the user asks for done Tasks. A Task may have a due day, a date with no time; it is overdue once that day has passed and it is not done. It has no assignee, and it does not repeat unless it is a Linked Task.
+
+**Subtask**:
+One piece of a Task, with its own title, description, due day and done mark. It belongs to exactly one Task and has no Subtasks of its own. It is ordered among the Subtasks of its Task and has no Rank. Completing a Task completes its open Subtasks.
+_Avoid_: Child task, checklist item, step
 
 **Linked Task**:
 A Task that has a counterpart at a Connector, such as a task in the user's task manager, and that a Sync keeps in agreement with it. Its title and description can be text written by someone other than the user. Its Rank is the assistant's own and never reaches the Connector. It can repeat: it then carries the Connector.s rule as text, and the Connector decides when it is next due, so completing it can leave it not done with a later due day. A Task with no counterpart stays on this machine.

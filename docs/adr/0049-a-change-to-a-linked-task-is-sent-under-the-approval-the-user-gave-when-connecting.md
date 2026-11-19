@@ -1,11 +1,10 @@
-# A change to a Linked Task is sent under an Approval the user gave for that kind of change
+# A change to a Linked Task is sent under the Approval the user gave when connecting
 
 Amends ADR 0020, ADR 0039 and ADR 0040.
 
 ## Context
 
-- The user wants a change to a Linked Task to reach the Connector, and wants to choose which kinds of change are
-  sent.
+- The user wants a change to a Linked Task to reach the Connector.
 - A write to a Connector is an Outward Act. It needs an Approval, and the port writes a Disclosure before the call
   (ADR 0020).
 - "Nobody answers an Approval in the background" (ADR 0040). An Outward Act the user starts with a button offers
@@ -14,18 +13,21 @@ Amends ADR 0020, ADR 0039 and ADR 0040.
 - The user changes a Task in the client. The model changes a Task with a tool. Both end in the same store call,
   which does not know who made the change.
 - A Todoist write with a repeated key is not carried out twice (checked on 2026-11-18).
+- An earlier draft gave each kind of change its own Approval. The user decided that this adds settings nobody needs:
+  a Connector is kept in agreement in full, or not at all.
 
 ## Decision
 
-Each kind of change has its own Approval: complete, change the text, change the due day, create and delete. The
-user gives or revokes each one on the settings page. None is given at the start.
+When the user connects a Connector, the client shows what the Extension reads and what it changes, and the user
+confirms (ADR 0047). That one answer is the Approval for every change the user makes to a Linked Task: complete,
+change, create and delete. Disconnecting revokes it. The Extension's settings hold no Approval for a kind of change.
 
 A change to a Linked Task is stored with its key and with who made it, in the same transaction as the change. The
 next Sync sends it.
 
-- A change the user made in the client is sent when its kind has an "always" Approval.
-- A change the model made asks the user. The request offers "once", "this Session", "always" and "deny".
-- A change whose kind has no Approval stays local. The client shows that it was not sent.
+- A change the user made in the client is sent.
+- A change the model made asks the user. The request offers "once", "this Session", "always" and "deny". An "always"
+  answer is listed with the other tools the user always allows, not in the Extension's settings.
 
 Each send writes a Disclosure that belongs to no Session.
 
@@ -35,18 +37,21 @@ the client shows that a local change was replaced. A change on one side and a de
 
 ## Why
 
-- The user made the change in the client, so sending it adds no surprise. This is the reason of ADR 0039, applied to
-  a control in place of a button.
-- A model change can come from text the model read (ADR 0048). The first one of each kind needs the user's answer.
-  The user decided that "always" may follow.
-- An Approval for each kind lets the user send completions and keep titles on the machine.
+- The user made the change in the client and connected the Connector to keep both sides in agreement. Sending the
+  change adds no surprise. This is the reason of ADR 0039, applied to a control in place of a button.
+- One answer at the moment of connecting is what the user knows from connecting a tool elsewhere: see what it may
+  do, then say yes.
+- A model change can come from text the model read (ADR 0048). It needs the user's answer. What the model may always
+  do is one list for every tool, so the user finds and revokes it in one place.
 - A stored change with a key can be sent again after a failure and cannot create a second task.
 - A merge by field keeps both edits when they touch different fields. A timestamp comparison depends on two clocks.
 
 ## Considered options
 
+- **An Approval for each kind of change.** Rejected. The user decided against the extra settings.
 - **An Approval card for every change.** Rejected. Ticking ten tasks would ask ten times.
-- **One Approval for every kind of change.** Rejected. The user could not keep a kind of change local.
+- **Model changes are sent under the same Approval.** Rejected. Text in a Connector's task could then change the
+  Connector with no answer from the user.
 - **Model changes are never sent.** Rejected. A task completed in a Session would stay open at the Connector.
 - **The later change wins.** Rejected. It needs the clocks of the machine and the Connector to agree.
 - **The local value wins a conflict in one field.** Rejected for now. The Connector is where the user's other
@@ -59,7 +64,7 @@ the client shows that a local change was replaced. A change on one side and a de
 - A Disclosure no longer needs a Session and a reply. Privacy Status and the Audit Export must show one without.
 - The service passes who made the change to the store. A request with no `Origin` header counts as the user today;
   that holds only while the backend listens on loopback.
-- The Rank and a Task that is not linked are never sent. Creating a counterpart for a local Task is its own kind of
-  change.
+- The Rank and a Task in no linked Project are never sent.
+- A user who wants to keep one kind of change on this machine cannot. The choice is the projects that are kept.
 - Completing a Linked Task that repeats follows ADR 0050.
 - Open this again when a user loses an edit to the rule for one field changed on both sides.
