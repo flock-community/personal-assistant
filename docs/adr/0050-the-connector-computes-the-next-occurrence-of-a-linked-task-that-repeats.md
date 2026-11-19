@@ -70,4 +70,7 @@ counts from the day of completion. The assistant stores and shows the text only.
   the Rank. The Rank of the completed one is not carried over.
 - The user changes the rule and moves an occurrence at the Connector, not in the assistant.
 - On a Connector that exposes no rule, a repeating task looks like any other task.
+- Completing a Linked Task that repeats does not complete its Subtasks, here or at the Connector.
+- A Connector with no key for a repeated write completes a repeating task twice when a write is sent twice (seen on
+  Vikunja). The write must then also carry the due day that is completed. This is not built.
 - Open this again when a local Task must repeat.

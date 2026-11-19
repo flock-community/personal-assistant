@@ -125,6 +125,7 @@ test.describe("Todoist", () => {
     connector: "todoist",
     tokenSet: true,
     connected: false,
+    changesApproved: false,
     syncedAt: null,
     problem: null,
     deletesWaiting: 0,
@@ -157,12 +158,13 @@ test.describe("Todoist", () => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       requests.push(`${request.method()} ${path}`);
-      if (path === "/sync/connect") current = view({ connected: true, syncedAt: "2026-11-19T08:00:00Z" });
+      if (path === "/sync/connect") current = view({ connected: true, changesApproved: true, syncedAt: "2026-11-19T08:00:00Z" });
       if (path === "/sync/settings") {
         saved = request.postDataJSON();
         const { projectIds, intervalMinutes } = saved as { projectIds: string[]; intervalMinutes: number };
         current = view({
           connected: true,
+          changesApproved: true,
           intervalMinutes,
           keptIds: projectIds,
           projects: [
@@ -180,7 +182,7 @@ test.describe("Todoist", () => {
     await section.getByRole("button", { name: "Connect Todoist" }).click();
     const dialog = page.getByRole("dialog", { name: "Connect Todoist" });
     await expect(dialog).toContainText("It reads:");
-    await expect(dialog).toContainText("It changes: nothing at Todoist in this version.");
+    await expect(dialog).toContainText("It changes: a task you complete or reopen here is completed or reopened at Todoist.");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(section.getByRole("button", { name: "Connect Todoist" })).toBeFocused();
     expect(requests.filter((r) => r.startsWith("POST"))).toEqual([]);
@@ -200,11 +202,49 @@ test.describe("Todoist", () => {
   });
 });
 
+test("a connection made under the earlier text asks the user to confirm the new one, and confirming connects again", async ({ page }) => {
+  let current = {
+    connector: "todoist",
+    tokenSet: true,
+    connected: true,
+    changesApproved: false,
+    syncedAt: "2026-11-19T08:00:00Z",
+    problem: null,
+    deletesWaiting: 0,
+    intervalMinutes: 5,
+    keepAll: true,
+    keptIds: [],
+    running: false,
+    projects: [{ projectId: "a", name: "Shopping List", chosen: true }],
+  };
+  const requests: string[] = [];
+  await page.route((url) => /^\/sync(\/|$)/.test(url.pathname), async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() === "POST") requests.push(path);
+    if (path === "/sync/connect") current = { ...current, changesApproved: true };
+    await route.fulfill({ json: current });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const section = page.getByRole("region", { name: "Todoist" });
+
+  await expect(section).toContainText("changes you make to Todoist tasks here wait and are not sent");
+  await section.getByRole("button", { name: "Confirm what Todoist changes" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm Todoist" });
+  await expect(dialog).toContainText("It changes: a task you complete or reopen here is completed or reopened at Todoist.");
+  expect(requests).toEqual([]);
+  await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+
+  await expect(section).not.toContainText("wait and are not sent");
+  expect(requests).toEqual(["/sync/connect"]);
+});
+
 test("the user stops keeping a project and chooses to keep its tasks", async ({ page }) => {
   const connected = {
     connector: "todoist",
     tokenSet: true,
     connected: true,
+    changesApproved: true,
     syncedAt: "2026-11-19T08:00:00Z",
     problem: null,
     deletesWaiting: 0,

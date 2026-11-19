@@ -1,6 +1,8 @@
 use pa_application::port::outbound::{LinkedItem, LinkedProject, StoreError, SyncStore};
-use pa_domain::model::{ProjectId, SubtaskId, TaskId};
-use pa_domain::tasks::{ExtensionSettings, Kept, RemoteProject, RemoteTask, linked_title};
+use pa_domain::model::{ApprovalId, ProjectId, SubtaskId, TaskId};
+use pa_domain::tasks::{
+    Author, Consent, ExtensionSettings, Kept, PendingChange, RemoteProject, RemoteTask, linked_title,
+};
 use rusqlite::{OptionalExtension, params};
 
 use super::SqliteStore;
@@ -12,22 +14,36 @@ impl SyncStore for SqliteStore {
         self.with(|c| {
             let row = c
                 .query_row(
-                    "SELECT connected_at, keep_all, chosen, interval_minutes FROM extension_settings WHERE connector = ?1",
+                    "SELECT connected_at, keep_all, chosen, interval_minutes, consent_version, approval_id
+                     FROM extension_settings WHERE connector = ?1",
                     [connector],
-                    |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?, r.get::<_, u32>(3)?)),
+                    |r| {
+                        Ok((
+                            r.get::<_, Option<i64>>(0)?,
+                            r.get::<_, bool>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, u32>(3)?,
+                            r.get::<_, Option<u32>>(4)?,
+                            r.get::<_, Option<Id>>(5)?,
+                        ))
+                    },
                 )
                 .optional()?;
-            Ok(row.map_or_else(ExtensionSettings::default, |(connected_at, keep_all, chosen, interval_minutes)| {
-                ExtensionSettings {
+            Ok(row.map_or_else(
+                ExtensionSettings::default,
+                |(connected_at, keep_all, chosen, interval_minutes, version, approval)| ExtensionSettings {
                     connected_at: connected_at.map(decode_instant),
+                    consent: version
+                        .zip(approval)
+                        .map(|(version, id)| Consent { id: ApprovalId(id.0), version }),
                     kept: if keep_all {
                         Kept::All
                     } else {
                         Kept::Some(serde_json::from_str(&chosen).unwrap_or_default())
                     },
                     interval_minutes,
-                }
-            }))
+                },
+            ))
         })
     }
 
@@ -42,10 +58,19 @@ impl SyncStore for SqliteStore {
         };
         self.with(|c| {
             c.execute(
-                "INSERT INTO extension_settings (connector, connected_at, keep_all, chosen, interval_minutes)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (connector) DO UPDATE SET connected_at = ?2, keep_all = ?3, chosen = ?4, interval_minutes = ?5",
-                params![connector, settings.connected_at.map(encode_instant), keep_all, chosen, settings.interval_minutes],
+                "INSERT INTO extension_settings (connector, connected_at, keep_all, chosen, interval_minutes, consent_version, approval_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (connector) DO UPDATE SET connected_at = ?2, keep_all = ?3, chosen = ?4, interval_minutes = ?5,
+                     consent_version = ?6, approval_id = ?7",
+                params![
+                    connector,
+                    settings.connected_at.map(encode_instant),
+                    keep_all,
+                    chosen,
+                    settings.interval_minutes,
+                    settings.consent.map(|c| c.version),
+                    settings.consent.map(|c| Id(c.id.0))
+                ],
             )
         })
         .map(drop)
@@ -143,18 +168,82 @@ impl SyncStore for SqliteStore {
             let of = |sql: &str| -> rusqlite::Result<Vec<LinkedItem>> {
                 c.prepare(sql)?
                     .query_map([connector], |r| {
-                        Ok(LinkedItem { external_id: r.get(0)?, done: r.get(1)?, project: r.get(2)? })
+                        Ok(LinkedItem {
+                            external_id: r.get(0)?,
+                            title: r.get(1)?,
+                            done: r.get(2)?,
+                            project: r.get(3)?,
+                        })
                     })?
                     .collect()
             };
-            let mut items = of("SELECT t.external_id, t.done, CASE WHEN p.connector = ?1 THEN p.external_id END
+            let mut items = of("SELECT t.external_id, t.title, t.done, CASE WHEN p.connector = ?1 THEN p.external_id END
                                 FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
                                 WHERE t.connector = ?1 ORDER BY t.position")?;
-            items.extend(of("SELECT s.external_id, s.done, CASE WHEN p.connector = ?1 THEN p.external_id END
+            items.extend(of("SELECT s.external_id, s.title, s.done, CASE WHEN p.connector = ?1 THEN p.external_id END
                              FROM subtasks s JOIN tasks t ON t.id = s.task_id LEFT JOIN projects p ON p.id = t.project_id
                              WHERE s.connector = ?1 ORDER BY t.position, s.position")?);
             Ok(items)
         })
+    }
+
+    fn pending_changes(&self) -> Result<Vec<PendingChange>, StoreError> {
+        self.with(|c| {
+            c.prepare(
+                "SELECT connector, external_id, done, write_key, made_by, made_at, attempts, tried_key, tried_done
+                 FROM pending_changes ORDER BY rowid",
+            )?
+            .query_map([], |r| {
+                Ok(PendingChange {
+                    connector: r.get(0)?,
+                    external_id: r.get(1)?,
+                    done: r.get(2)?,
+                    key: r.get(3)?,
+                    author: if r.get::<_, String>(4)? == "user" { Author::User } else { Author::Model },
+                    made_at: decode_instant(r.get(5)?),
+                    attempts: r.get(6)?,
+                    tried: r.get::<_, Option<String>>(7)?.zip(r.get::<_, Option<bool>>(8)?),
+                })
+            })?
+            .collect()
+        })
+    }
+
+    fn add_change(&self, change: &PendingChange) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO pending_changes
+                     (write_key, connector, external_id, done, made_by, made_at, attempts, tried_key, tried_done)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    change.key,
+                    change.connector,
+                    change.external_id,
+                    change.done,
+                    if change.author == Author::User { "user" } else { "model" },
+                    encode_instant(change.made_at),
+                    change.attempts,
+                    change.tried.as_ref().map(|(key, _)| key),
+                    change.tried.as_ref().map(|(_, done)| done)
+                ],
+            )
+        })
+        .map(drop)
+    }
+
+    fn remove_change(&self, key: &str) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM pending_changes WHERE write_key = ?1", [key])).map(drop)
+    }
+
+    fn note_attempt(&self, key: &str) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE pending_changes SET attempts = attempts + 1, tried_key = write_key, tried_done = done
+                 WHERE write_key = ?1",
+                [key],
+            )
+        })
+        .map(drop)
     }
 
     fn complete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {

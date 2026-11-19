@@ -232,7 +232,7 @@ impl<'a> Pages<'a> {
                         reply.recalled.iter().filter_map(|id| self.fact_by_id.get(id).copied()).collect();
                     self.fact_list(&mut body, "Recalled:", "Recalled nothing.", &recalled);
                     let sent: Vec<&&Disclosure> =
-                        self.disclosures.iter().filter(|d| d.reply_id == reply.id).collect();
+                        self.disclosures.iter().filter(|d| d.reply_id == Some(reply.id)).collect();
                     if !sent.is_empty() {
                         body.push_str("\nSent out:\n\n");
                         for disclosure in sent {
@@ -401,7 +401,7 @@ impl<'a> Pages<'a> {
             disclosure.tool,
             disclosure.arguments,
             disclosure.choice.name().to_lowercase(),
-            self.message_link(disclosure.reply_id)
+            disclosure.reply_id.map_or_else(|| "no Session".to_string(), |reply| self.message_link(reply))
         )
     }
 

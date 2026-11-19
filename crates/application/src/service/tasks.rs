@@ -2,7 +2,9 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange, wrap_connector_content};
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
-use pa_domain::tasks::{Link, Project, Subtask, Task};
+use pa_domain::tasks::{Author, Link, PendingChange, Project, Subtask, Task};
+
+use std::collections::HashSet;
 
 use super::Ports;
 use crate::port::inbound::{
@@ -505,7 +507,7 @@ impl TaskService {
                 Ok(found) => found,
                 Err(why) => return Ok(why),
             };
-            return Ok(match self.set_subtask_done(found.id, done).await? {
+            return Ok(match self.subtask_done_by(found.id, done, Author::Model).await? {
                 Some(found) if done => format!("Marked the subtask {} done.", found.title),
                 Some(found) => format!("Reopened the subtask {}.", found.title),
                 None => format!("Not changed: the subtask {subtask} is gone."),
@@ -516,7 +518,7 @@ impl TaskService {
         } else {
             0
         };
-        Ok(match self.set_task_done(task.id, done).await? {
+        Ok(match self.task_done_by(task.id, done, Author::Model).await? {
             Some(task) if done && open > 0 => format!(
                 "Marked the task {} done, and its {open} open {} with it.",
                 task.title,
@@ -625,6 +627,122 @@ impl TaskService {
         }
     }
 
+    /// The (connector, id) of every linked item with a change waiting to be sent.
+    fn waiting(&self) -> Result<HashSet<(String, String)>, StoreError> {
+        Ok(self.ports.sync.pending_changes()?.into_iter().map(|c| (c.connector, c.external_id)).collect())
+    }
+
+    fn marked(&self, link: &mut Option<Link>, waiting: &HashSet<(String, String)>) {
+        if let Some(link) = link {
+            link.pending = waiting.contains(&(link.connector.clone(), link.external_id.clone()));
+        }
+    }
+
+    fn tasks_marked(&self, mut tasks: Vec<Task>) -> Result<Vec<Task>, StoreError> {
+        let waiting = self.waiting()?;
+        tasks.iter_mut().for_each(|t| self.marked(&mut t.link, &waiting));
+        Ok(tasks)
+    }
+
+    /// Stores the change to send for a linked item (ADR 0049). One change waits for an item: the same change again
+    /// keeps the stored one with its key, and the opposite one replaces it, so the Connector ends in the last state the
+    /// user chose. Nothing is stored when the item is already in that state with nothing waiting.
+    fn record_change(
+        &self,
+        link: &Link,
+        was_done: bool,
+        done: bool,
+        author: Author,
+    ) -> Result<(), StoreError> {
+        let waiting = self.ports.sync.pending_changes()?;
+        let here = |c: &&PendingChange| c.connector == link.connector && c.external_id == link.external_id;
+        let tried = match waiting.iter().find(here) {
+            Some(stored) if stored.done == done => return Ok(()),
+            Some(stored) => {
+                self.ports.sync.remove_change(&stored.key)?;
+                if stored.attempts > 0 {
+                    Some((stored.key.clone(), stored.done))
+                } else {
+                    stored.tried.clone()
+                }
+            }
+            None if was_done == done => return Ok(()),
+            None => None,
+        };
+        // The Connector carries a key out once: a send of this value that may have reached it is not made again under
+        // a new key (a repeating task would skip another occurrence).
+        let key = tried
+            .as_ref()
+            .filter(|(_, sent)| *sent == done)
+            .map_or_else(PendingChange::new_key, |(key, _)| key.clone());
+        self.ports.sync.add_change(&PendingChange {
+            connector: link.connector.clone(),
+            external_id: link.external_id.clone(),
+            done,
+            key,
+            author,
+            made_at: self.ports.clock.now(),
+            attempts: 0,
+            tried,
+        })
+    }
+
+    /// Marks a Task done or not done, as `author`. Only the user changes a Linked Task: the change is stored with the
+    /// Task's change. A change by the model to a linked item is refused, as before (ADR 0049: the later ticket asks).
+    async fn task_done_by(&self, id: TaskId, done: bool, author: Author) -> Result<Option<Task>, TaskError> {
+        self.guarded(|| {
+            let found = self.ports.tasks.all_tasks()?.into_iter().find(|t| t.id == id);
+            if found.as_ref().is_some_and(|t| t.link.is_some()) && author != Author::User {
+                return Err(TaskError::Linked(Linked::Task));
+            }
+            self.ensure_task_open(id)?;
+            let linked = found.as_ref().is_some_and(|t| t.link.is_some());
+            let open: Vec<Subtask> = if done && linked {
+                // Each linked Subtask the cascade completes is a change of its own, stored before its Task's.
+                self.ports.tasks.all_subtasks()?.into_iter().filter(|s| s.task == id && !s.done).collect()
+            } else {
+                Vec::new()
+            };
+            let Some(mut task) = self.ports.tasks.set_task_done(id, done)? else { return Ok(None) };
+            // A Task that repeats comes back open at the Connector, so its Subtasks are not closed there for good
+            // (ADR 0050): they stay open here and only the Task's change is stored.
+            let repeats = found.as_ref().is_some_and(|t| t.repeats.is_some());
+            for subtask in open {
+                if repeats {
+                    self.ports.tasks.set_subtask_done(subtask.id, false)?;
+                } else if let Some(link) = &subtask.link {
+                    self.record_change(link, false, true, author)?;
+                }
+            }
+            if let (Some(link), Some(before)) = (&task.link, &found) {
+                self.record_change(link, before.done, done, author)?;
+            }
+            self.marked(&mut task.link, &self.waiting()?);
+            Ok(Some(task))
+        })
+    }
+
+    async fn subtask_done_by(
+        &self,
+        id: SubtaskId,
+        done: bool,
+        author: Author,
+    ) -> Result<Option<Subtask>, TaskError> {
+        self.guarded(|| {
+            let found = self.ports.tasks.all_subtasks()?.into_iter().find(|s| s.id == id);
+            if found.as_ref().is_some_and(|s| s.link.is_some()) && author != Author::User {
+                return Err(TaskError::Linked(Linked::Subtask));
+            }
+            self.ensure_subtask_open(id)?;
+            let Some(mut subtask) = self.ports.tasks.set_subtask_done(id, done)? else { return Ok(None) };
+            if let (Some(link), Some(before)) = (&subtask.link, &found) {
+                self.record_change(link, before.done, done, author)?;
+            }
+            self.marked(&mut subtask.link, &self.waiting()?);
+            Ok(Some(subtask))
+        })
+    }
+
     fn ensure_project_unlinked(&self, id: ProjectId) -> Result<(), TaskError> {
         match self.ports.tasks.projects()?.iter().find(|p| p.id == id) {
             Some(project) if project.link.is_some() => Err(TaskError::Linked(Linked::Project)),
@@ -635,8 +753,19 @@ impl TaskService {
     /// Runs the archived check and the write that follows as one transaction. The Sync archives Projects from the
     /// background through writes that are transactions too, and a transaction holds the store for its thread, so
     /// an archive lands before the check or after the write, never between them.
+    /// A refusal ends the transaction as it stands, before any write; a store failure rolls it back, so a Task change
+    /// and the change to send are stored together or not at all.
     fn guarded<T>(&self, work: impl FnOnce() -> Result<T, TaskError>) -> Result<T, TaskError> {
-        in_transaction(self.ports.transactions.as_ref(), || Ok(work()))?
+        let mut refused = None;
+        let value = in_transaction(self.ports.transactions.as_ref(), || match work() {
+            Ok(value) => Ok(Some(value)),
+            Err(TaskError::Store(failed)) => Err(failed),
+            Err(other) => {
+                refused = Some(other);
+                Ok(None)
+            }
+        })?;
+        value.ok_or_else(|| refused.expect("a refusal gave no value"))
     }
 
     fn ensure_open(&self, project: Option<ProjectId>) -> Result<(), TaskError> {
@@ -831,11 +960,11 @@ impl Tasks for TaskService {
     }
 
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
-        Ok(self.split_tasks()?.0)
+        self.tasks_marked(self.split_tasks()?.0)
     }
 
     async fn archived_tasks(&self) -> Result<Vec<Task>, StoreError> {
-        Ok(self.split_tasks()?.1)
+        self.tasks_marked(self.split_tasks()?.1)
     }
 
     async fn create_task(
@@ -919,11 +1048,7 @@ impl Tasks for TaskService {
     }
 
     async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, TaskError> {
-        self.guarded(|| {
-            self.ensure_task_unlinked(id)?;
-            self.ensure_task_open(id)?;
-            Ok(self.ports.tasks.set_task_done(id, done)?)
-        })
+        self.task_done_by(id, done, Author::User).await
     }
 
     async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
@@ -935,7 +1060,10 @@ impl Tasks for TaskService {
     }
 
     async fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError> {
-        self.ports.tasks.all_subtasks()
+        let waiting = self.waiting()?;
+        let mut subtasks = self.ports.tasks.all_subtasks()?;
+        subtasks.iter_mut().for_each(|s| self.marked(&mut s.link, &waiting));
+        Ok(subtasks)
     }
 
     async fn create_subtask(
@@ -1000,11 +1128,7 @@ impl Tasks for TaskService {
     }
 
     async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, TaskError> {
-        self.guarded(|| {
-            self.ensure_subtask_unlinked(id)?;
-            self.ensure_subtask_open(id)?;
-            Ok(self.ports.tasks.set_subtask_done(id, done)?)
-        })
+        self.subtask_done_by(id, done, Author::User).await
     }
 
     async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, TaskError> {

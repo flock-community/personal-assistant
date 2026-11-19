@@ -4,12 +4,16 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SyncChange, TaskSync, Tasks};
-use pa_application::port::outbound::{Clock, ExtensionError, SyncStore, TaskStore};
+use pa_application::port::outbound::{Clock, DisclosureStore, ExtensionError, SyncStore, TaskStore};
+use pa_application::service::TaskTaint;
 use pa_application::service::{Ports, Services};
 use pa_application::testing::{FakeTaskExtension, Fakes};
+use pa_domain::connector::{ApprovalChoice, ToolCall};
 use pa_domain::context::TokenCounter;
+use pa_domain::model::ApprovalId;
 use pa_domain::tasks::{
-    ExtensionSettings, Kept, Link, RemoteProject, RemoteTask, Removal, TaskChanges, Unkept,
+    Author, CONSENT_VERSION, Completion, Consent, ExtensionSettings, Kept, Link, PendingChange,
+    RemoteProject, RemoteTask, Removal, TaskChanges, Unkept,
 };
 use support::estimate;
 
@@ -51,8 +55,12 @@ impl Sync {
     }
 
     fn connected_keeping_all(&self) {
-        let settings =
-            ExtensionSettings { connected_at: Some(self.clock.now()), kept: Kept::All, interval_minutes: 5 };
+        let settings = ExtensionSettings {
+            connected_at: Some(self.clock.now()),
+            consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),
+            kept: Kept::All,
+            interval_minutes: 5,
+        };
         self.fakes.store.save_extension_settings("todoist", &settings).unwrap();
     }
 
@@ -104,7 +112,10 @@ async fn a_sync_brings_each_task_in_as_a_linked_task_in_a_local_project_and_stor
     let projects = sync.fakes.store.projects().unwrap();
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].title, "Shopping");
-    assert_eq!(projects[0].link, Some(Link { connector: "todoist".into(), external_id: "p1".into() }));
+    assert_eq!(
+        projects[0].link,
+        Some(Link { connector: "todoist".into(), external_id: "p1".into(), pending: false })
+    );
     let tasks = sync.fakes.store.all_tasks().unwrap();
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
     assert!(tasks.iter().all(|t| t.project == Some(projects[0].id) && t.link.is_some()));
@@ -404,6 +415,7 @@ async fn every_project_of_the_connector_is_stored_by_id_and_name_whether_kept_or
     let sync = Sync::not_connected();
     let settings = ExtensionSettings {
         connected_at: Some(sync.clock.now()),
+        consent: None,
         kept: Kept::Some(vec!["p1".into()]),
         interval_minutes: 5,
     };
@@ -477,7 +489,10 @@ async fn a_sub_task_is_a_subtask_of_its_task_and_is_not_in_the_rank() {
     assert_eq!(sync.titles(), ["Plan the trip"]);
     assert_eq!(sync.subtasks(), pairs(&[("Plan the trip", "Pack"), ("Plan the trip", "Book the train")]));
     let subtask = sync.fakes.store.all_subtasks().unwrap().remove(0);
-    assert_eq!(subtask.link, Some(Link { connector: "todoist".into(), external_id: "t-pack".into() }));
+    assert_eq!(
+        subtask.link,
+        Some(Link { connector: "todoist".into(), external_id: "t-pack".into(), pending: false })
+    );
 }
 
 #[tokio::test]
@@ -1184,6 +1199,561 @@ async fn saving_and_running_now_answer_while_a_read_is_under_way_and_the_read_ma
     first_read(&sync);
     sync.services.sync.run().await;
     assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
+}
+
+// The user's changes to Linked Tasks reach the Connector (ADR 0049).
+
+/// Connected as the page leaves it, with the Linked Tasks "Buy milk" (with the linked Subtask "Oat") and "Buy bread".
+async fn with_milk_and_bread() -> Sync {
+    let sync = Sync::new();
+    sync.fake.read(everything(
+        vec![project("p1", "Shopping")],
+        vec![task("t1", "p1", "Buy milk"), under("s1", "t1", "Oat"), task("t2", "p1", "Buy bread")],
+        "token-1",
+    ));
+    sync.services.sync.run().await;
+    sync
+}
+
+fn done_at_todoist(id: &str, title: &str) -> Completion {
+    Completion { task: RemoteTask { done: true, ..task(id, "p1", title) }, next: None }
+}
+
+impl Sync {
+    fn id_of(&self, title: &str) -> pa_domain::model::TaskId {
+        self.task(title).id
+    }
+
+    fn waiting(&self) -> Vec<(String, bool)> {
+        self.fakes.store.pending_changes().unwrap().into_iter().map(|c| (c.external_id, c.done)).collect()
+    }
+
+    fn disclosed(&self) -> Vec<pa_domain::connector::Disclosure> {
+        DisclosureStore::all(&*self.fakes.store).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn ticking_a_linked_task_stores_a_change_with_a_key_who_made_it_and_when_in_the_same_step_and_marks_it_pending()
+ {
+    let sync = with_milk_and_bread().await;
+
+    let ticked = sync.services.tasks.set_task_done(sync.id_of("Buy milk"), true).await.unwrap().unwrap();
+
+    assert!(ticked.done && ticked.link.unwrap().pending);
+    let stored = sync.fakes.store.pending_changes().unwrap();
+    // The open linked Subtask the Task completes is a change of its own, stored before its Task's.
+    let seen: Vec<_> =
+        stored.iter().map(|c| (c.connector.as_str(), c.external_id.as_str(), c.done, c.author)).collect();
+    assert_eq!(seen, [("todoist", "s1", true, Author::User), ("todoist", "t1", true, Author::User)]);
+    assert!(stored.iter().all(|c| c.made_at == sync.clock.now() && c.key.len() == 36));
+    assert_ne!(stored[0].key, stored[1].key);
+    let listed = sync.services.tasks.all_tasks().await.unwrap();
+    let pending =
+        |title: &str| listed.iter().find(|t| t.title == title).unwrap().link.as_ref().unwrap().pending;
+    assert!(pending("Buy milk") && !pending("Buy bread"));
+    assert!(sync.services.tasks.all_subtasks().await.unwrap()[0].link.as_ref().unwrap().pending);
+}
+
+#[tokio::test]
+async fn ticking_a_linked_subtask_stores_one_change_for_it_and_a_task_that_is_not_linked_stores_none() {
+    let sync = with_milk_and_bread().await;
+    let oat = sync.fakes.store.all_subtasks().unwrap().remove(0);
+
+    let ticked = sync.services.tasks.set_subtask_done(oat.id, true).await.unwrap().unwrap();
+
+    assert!(ticked.done && ticked.link.unwrap().pending);
+    assert_eq!(sync.waiting(), [("s1".to_string(), true)]);
+    let own = pa_domain::tasks::Task { link: None, ..sync.task("Buy bread") };
+    sync.fakes
+        .store
+        .add_task(&pa_domain::tasks::Task {
+            id: pa_domain::model::TaskId::mint(),
+            title: "Mine".into(),
+            ..own
+        })
+        .unwrap();
+    sync.services.tasks.set_task_done(sync.id_of("Mine"), true).await.unwrap();
+    assert_eq!(sync.waiting(), [("s1".to_string(), true)]);
+}
+
+#[tokio::test]
+async fn the_same_change_again_keeps_the_stored_one_with_its_key_and_the_opposite_one_replaces_it_with_a_new_key()
+ {
+    let sync = with_milk_and_bread().await;
+    let bread = sync.id_of("Buy bread");
+
+    sync.services.tasks.set_task_done(bread, true).await.unwrap();
+    let first = sync.fakes.store.pending_changes().unwrap();
+    sync.services.tasks.set_task_done(bread, true).await.unwrap();
+    assert_eq!(sync.fakes.store.pending_changes().unwrap(), first);
+
+    // Collapse to the last: one reopen is sent, not a close and then a reopen.
+    sync.services.tasks.set_task_done(bread, false).await.unwrap();
+    let last = sync.fakes.store.pending_changes().unwrap();
+    assert_eq!(last.len(), 1);
+    assert!(!last[0].done);
+    assert_ne!(last[0].key, first[0].key);
+    // Reopening an item that is open with nothing waiting stores nothing.
+    sync.fakes.store.remove_change(&last[0].key).unwrap();
+    sync.services.tasks.set_task_done(bread, false).await.unwrap();
+    assert!(sync.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn a_sync_sends_the_stored_changes_before_it_reads_oldest_first_and_then_reads_as_before() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy milk"), true).await.unwrap();
+    let keys: Vec<String> = sync.fakes.store.pending_changes().unwrap().into_iter().map(|c| c.key).collect();
+    sync.fake.complete_with(Ok(Some(done_at_todoist("s1", "Oat"))));
+    sync.fake.complete_with(Ok(Some(done_at_todoist("t1", "Buy milk"))));
+    // A failed read does not keep the sends from happening: they come first.
+    sync.fake.fail_read("status 500");
+
+    sync.services.sync.run().await;
+
+    assert_eq!(
+        sync.fake.completed(),
+        [("s1".to_string(), true, keys[0].clone()), ("t1".to_string(), true, keys[1].clone())]
+    );
+    assert!(sync.waiting().is_empty());
+    assert_eq!(sync.fake.asked_since(), [None, Some("token-1".to_string())]);
+}
+
+#[tokio::test]
+async fn each_send_writes_a_disclosure_before_the_call_with_no_session_naming_the_command_the_task_and_the_approval()
+ {
+    let sync = with_milk_and_bread().await;
+    let approval = sync.fakes.store.extension_settings("todoist").unwrap().consent.unwrap().id;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    // The call fails, and the Disclosure is there all the same: it is written before the call.
+    sync.fake.complete_with(Err(ExtensionError("timed out".into())));
+    sync.fake.fail_read("status 500");
+
+    sync.services.sync.run().await;
+
+    let [disclosure] = &sync.disclosed()[..] else { panic!("{:?}", sync.disclosed()) };
+    assert_eq!((disclosure.session_id.clone(), disclosure.reply_id), (None, None));
+    assert_eq!((disclosure.connector.as_str(), disclosure.tool.as_str()), ("todoist", "complete"));
+    // What leaves the machine: the id and the key. The title is not sent, so it is not recorded.
+    let key = sync.fakes.store.pending_changes().unwrap()[0].key.clone();
+    let sent: serde_json::Value = serde_json::from_str(&disclosure.arguments).unwrap();
+    assert_eq!(sent, serde_json::json!({ "id": "t2", "key": key }));
+    assert_eq!((disclosure.approval_id, disclosure.choice), (approval, ApprovalChoice::Always));
+    assert_eq!(disclosure.disclosed_at, sync.clock.now());
+}
+
+#[tokio::test]
+async fn a_send_that_fails_keeps_the_change_sends_it_again_with_the_same_key_and_the_rest_of_the_sync_runs() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    let key = sync.fakes.store.pending_changes().unwrap()[0].key.clone();
+    sync.fake.complete_with(Err(ExtensionError("status 503".into())));
+    sync.fake.read(TaskChanges { tasks: vec![task("t3", "p1", "Buy eggs")], ..changes("token-2") });
+
+    sync.services.sync.run().await;
+
+    // The read ran: its task came in, and the point moved. The change waits.
+    assert!(sync.titles().contains(&"Buy eggs".to_string()));
+    assert_eq!(sync.point().as_deref(), Some("token-2"));
+    assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
+    assert_eq!(sync.services.sync.status().problem, None);
+
+    sync.fake.complete_with(Ok(Some(done_at_todoist("t2", "Buy bread"))));
+    sync.fake.read(changes("token-3"));
+    sync.services.sync.run().await;
+
+    assert_eq!(sync.fake.completed(), [("t2".to_string(), true, key.clone()), ("t2".to_string(), true, key)]);
+    assert!(sync.waiting().is_empty());
+    assert!(sync.task("Buy bread").done);
+    assert_eq!(sync.disclosed().len(), 2);
+}
+
+#[tokio::test]
+async fn a_read_does_not_undo_a_completion_that_is_waiting_to_be_sent() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    sync.fake.complete_with(Err(ExtensionError("timed out".into())));
+    // Todoist still has it open, and changed its title.
+    sync.fake.read(TaskChanges { tasks: vec![task("t2", "p1", "Buy rye bread")], ..changes("token-2") });
+
+    sync.services.sync.run().await;
+
+    let bread = sync.task("Buy rye bread");
+    assert!(bread.done, "the read took the done mark back");
+    assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
+}
+
+#[tokio::test]
+async fn a_read_that_says_completed_does_not_undo_a_reopen_that_is_waiting() {
+    let sync = with_milk_and_bread().await;
+    let bread = sync.id_of("Buy bread");
+    sync.fakes.store.complete_linked("todoist", "t2").unwrap();
+    sync.services.tasks.set_task_done(bread, false).await.unwrap();
+    sync.fake.complete_with(Err(ExtensionError("timed out".into())));
+    sync.fake.read(removing("token-2", vec![("t2".into(), Removal::Completed)]));
+
+    sync.services.sync.run().await;
+
+    assert!(!sync.task("Buy bread").done);
+}
+
+#[tokio::test]
+async fn after_the_send_a_repeating_linked_task_is_not_done_with_its_new_due_day_and_a_next_task_goes_last() {
+    let sync = Sync::new();
+    let repeating = RemoteTask {
+        due: "2026-11-20".parse().ok(),
+        repeats: Some("every day".into()),
+        ..task("t1", "p1", "Water the plants")
+    };
+    sync.fake.read(everything(vec![project("p1", "Home")], vec![repeating.clone()], "token-1"));
+    sync.services.sync.run().await;
+    let ticked =
+        sync.services.tasks.set_task_done(sync.id_of("Water the plants"), true).await.unwrap().unwrap();
+    assert!(ticked.done, "the user sees it done until the send");
+    sync.fake.complete_with(Ok(Some(Completion {
+        task: RemoteTask { due: "2026-11-21".parse().ok(), ..repeating },
+        next: Some(task("t9", "p1", "Next one")),
+    })));
+    sync.fake.read(changes("token-2"));
+
+    sync.services.sync.run().await;
+
+    let water = sync.task("Water the plants");
+    assert_eq!(
+        (water.done, water.due, water.repeats.as_deref()),
+        (false, "2026-11-21".parse().ok(), Some("every day"))
+    );
+    assert_eq!(sync.titles(), ["Water the plants", "Next one"]);
+    assert!(sync.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn a_task_the_user_completed_here_that_is_gone_at_todoist_stays_as_a_local_task_without_its_link() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    sync.fake.complete_with(Ok(None));
+    sync.fake.read(changes("token-2"));
+
+    sync.services.sync.run().await;
+
+    assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
+    let bread = sync.task("Buy bread");
+    assert!(bread.done && bread.link.is_none());
+    assert!(sync.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn a_task_the_user_completed_here_that_a_read_names_as_deleted_stays_as_a_local_task_without_its_link()
+{
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    sync.fake.complete_with(Err(ExtensionError("timed out".into())));
+    sync.fake.read(removing("token-2", vec![("t2".into(), Removal::Deleted)]));
+
+    sync.services.sync.run().await;
+
+    let bread = sync.task("Buy bread");
+    assert!(bread.done && bread.link.is_none());
+    assert!(sync.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn nothing_is_sent_under_an_answer_to_the_first_text_and_the_change_goes_when_the_user_confirms() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+
+    // An answer given when the dialog said "nothing at Todoist": connected, but it covers no send.
+    let old = ExtensionSettings {
+        connected_at: Some(sync.clock.now()),
+        consent: None,
+        kept: Kept::All,
+        interval_minutes: 5,
+    };
+    sync.fakes.store.save_extension_settings("todoist", &old).unwrap();
+    sync.fake.read(changes("token-2"));
+    sync.services.sync.run().await;
+    assert!(sync.fake.completed().is_empty());
+    assert!(sync.disclosed().is_empty());
+    assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
+    assert!(sync.services.sync.view().await.unwrap().settings.approves_changes().is_none());
+
+    // The user confirms the new text: the same answer is asked again, and the change goes.
+    sync.services.sync.connect().await.unwrap();
+    assert_eq!(
+        sync.fakes.store.extension_settings("todoist").unwrap().consent.map(|c| c.version),
+        Some(CONSENT_VERSION)
+    );
+    sync.fake.complete_with(Ok(Some(done_at_todoist("t2", "Buy bread"))));
+    sync.fake.read(changes("token-3"));
+    sync.services.sync.run().await;
+    assert_eq!(sync.fake.completed().len(), 1);
+    assert!(sync.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn disconnecting_removes_the_stored_changes_keeps_the_items_as_they_are_and_nothing_is_sent_after_a_reconnect()
+ {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+
+    sync.services.sync.disconnect().await.unwrap();
+
+    assert!(sync.waiting().is_empty());
+    assert!(sync.task("Buy bread").done);
+    assert_eq!(sync.point(), None, "the next read after a reconnect is of everything");
+    sync.services.sync.run().await;
+    sync.services.sync.connect().await.unwrap();
+    sync.fake.read(everything(
+        vec![project("p1", "Shopping")],
+        vec![task("t1", "p1", "Buy milk"), task("t2", "p1", "Buy bread")],
+        "token-2",
+    ));
+    sync.services.sync.run().await;
+    assert!(sync.fake.completed().is_empty());
+    assert!(!sync.task("Buy bread").done, "the read after the reconnect puts Todoist's state back");
+}
+
+#[tokio::test]
+async fn a_disconnect_during_a_sync_stops_the_sends_after_the_one_under_way() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy milk"), true).await.unwrap();
+    let store = sync.fakes.store.clone();
+    sync.fake.during_complete(move || {
+        let settings =
+            ExtensionSettings { connected_at: None, ..store.extension_settings("todoist").unwrap() };
+        store.save_extension_settings("todoist", &settings).unwrap();
+    });
+    sync.fake.complete_with(Ok(Some(done_at_todoist("s1", "Oat"))));
+    sync.fake.read(changes("token-2"));
+
+    sync.services.sync.run().await;
+
+    let sent: Vec<String> = sync.fake.completed().into_iter().map(|(id, ..)| id).collect();
+    assert_eq!(sent, ["s1"]);
+    assert_eq!(sync.disclosed().len(), 1);
+}
+
+#[tokio::test]
+async fn a_change_the_user_replaced_during_a_sync_is_not_sent_with_its_old_key() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy milk"), true).await.unwrap();
+    let store = sync.fakes.store.clone();
+    sync.fake.during_complete(move || {
+        // Tick then untick "Buy milk" while the first send waits: its stored row gets a new key.
+        let old = store.pending_changes().unwrap().into_iter().find(|c| c.external_id == "t1").unwrap();
+        store.remove_change(&old.key).unwrap();
+        store.add_change(&PendingChange { done: false, key: "new-key".into(), ..old }).unwrap();
+    });
+    sync.fake.complete_with(Ok(Some(done_at_todoist("s1", "Oat"))));
+    sync.fake.read(changes("token-2"));
+
+    sync.services.sync.run().await;
+
+    let sent: Vec<String> = sync.fake.completed().into_iter().map(|(id, ..)| id).collect();
+    assert_eq!(sent, ["s1"]);
+    assert_eq!(sync.disclosed().len(), 1);
+    assert_eq!(sync.waiting(), [("t1".to_string(), false)]);
+}
+
+/// Ticks "Buy bread" and runs `syncs` Syncs in which the send fails and the read changes nothing.
+async fn failing_sends(sync: &Sync, syncs: usize) {
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    for n in 0..syncs {
+        sync.fake.complete_with(Err(ExtensionError("timed out".into())));
+        sync.fake.read(changes(&format!("token-{n}")));
+        sync.services.sync.run().await;
+    }
+}
+
+#[tokio::test]
+async fn a_change_that_fails_three_times_is_not_sent_again_and_the_settings_page_says_so() {
+    let sync = with_milk_and_bread().await;
+    assert_eq!(sync.services.sync.view().await.unwrap().status.problem, None);
+
+    failing_sends(&sync, 3).await;
+    // The fourth Sync reads nothing about the item: the change stays, unsent.
+    sync.fake.read(changes("token-4"));
+    sync.services.sync.run().await;
+
+    assert_eq!(sync.fake.completed().len(), 3);
+    assert_eq!(sync.disclosed().len(), 3, "no fourth Disclosure");
+    assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
+    assert_eq!(
+        sync.services.sync.view().await.unwrap().status.problem.as_deref(),
+        Some("A change could not be sent to Todoist.")
+    );
+    let listed = sync.services.tasks.all_tasks().await.unwrap();
+    assert!(listed.iter().find(|t| t.title == "Buy bread").unwrap().link.as_ref().unwrap().pending);
+}
+
+#[tokio::test]
+async fn the_problem_names_how_many_changes_were_stopped() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy milk"), true).await.unwrap();
+    for n in 0..3 {
+        sync.fake.complete_with(Err(ExtensionError("status 503".into())));
+        sync.fake.complete_with(Err(ExtensionError("status 503".into())));
+        sync.fake.read(changes(&format!("token-{n}")));
+        sync.services.sync.run().await;
+    }
+
+    assert_eq!(
+        sync.services.sync.view().await.unwrap().status.problem.as_deref(),
+        Some("2 changes could not be sent to Todoist.")
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_change_is_removed_when_a_later_read_names_its_item_and_the_item_follows_todoist() {
+    let sync = with_milk_and_bread().await;
+    failing_sends(&sync, 3).await;
+    assert!(sync.task("Buy bread").done);
+
+    sync.fake.read(everything(
+        vec![project("p1", "Shopping")],
+        vec![task("t1", "p1", "Buy milk"), task("t2", "p1", "Buy bread")],
+        "token-4",
+    ));
+    sync.services.sync.run().await;
+
+    assert!(!sync.task("Buy bread").done);
+    assert!(sync.waiting().is_empty());
+    assert_eq!(sync.services.sync.view().await.unwrap().status.problem, None);
+    assert_eq!(sync.fake.completed().len(), 3);
+}
+
+#[tokio::test]
+async fn the_user_changing_a_stopped_item_again_stores_a_new_change_with_no_attempts() {
+    let sync = with_milk_and_bread().await;
+    failing_sends(&sync, 3).await;
+
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), false).await.unwrap();
+
+    let [change] = &sync.fakes.store.pending_changes().unwrap()[..] else { panic!() };
+    assert_eq!((change.done, change.attempts, change.stopped()), (false, 0, false));
+    assert_eq!(sync.services.sync.view().await.unwrap().status.problem, None);
+}
+
+#[tokio::test]
+async fn a_repeated_value_after_a_send_whose_answer_was_lost_reuses_the_key_so_it_is_carried_out_once() {
+    let sync = with_milk_and_bread().await;
+    let bread = sync.id_of("Buy bread");
+    failing_sends(&sync, 1).await;
+    let first = sync.fake.completed()[0].2.clone();
+
+    // Untick and tick again before the next Sync.
+    sync.services.tasks.set_task_done(bread, false).await.unwrap();
+    let reopen = sync.fakes.store.pending_changes().unwrap()[0].key.clone();
+    assert_ne!(reopen, first);
+    sync.services.tasks.set_task_done(bread, true).await.unwrap();
+
+    let [again] = &sync.fakes.store.pending_changes().unwrap()[..] else { panic!() };
+    assert_eq!((again.done, again.key.as_str(), again.attempts), (true, first.as_str(), 0));
+    sync.fake.complete_with(Ok(Some(done_at_todoist("t2", "Buy bread"))));
+    sync.fake.read(changes("token-9"));
+    sync.services.sync.run().await;
+    assert_eq!(sync.fake.completed()[1], ("t2".to_string(), true, first));
+}
+
+#[tokio::test]
+async fn a_change_for_an_item_whose_project_is_no_longer_kept_is_dropped_and_not_sent() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    let settings = ExtensionSettings {
+        kept: keeping(&["p9"]),
+        ..sync.fakes.store.extension_settings("todoist").unwrap()
+    };
+    sync.fakes.store.save_extension_settings("todoist", &settings).unwrap();
+    sync.fake.read(changes("token-2"));
+
+    sync.services.sync.run().await;
+
+    assert!(sync.fake.completed().is_empty());
+    assert!(sync.disclosed().is_empty());
+    assert!(sync.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn completing_a_linked_task_that_repeats_leaves_its_subtasks_open_and_stores_only_its_change() {
+    let sync = Sync::new();
+    let repeating = RemoteTask { repeats: Some("every day".into()), ..task("t1", "p1", "Water the plants") };
+    sync.fake.read(everything(
+        vec![project("p1", "Home")],
+        vec![repeating, under("s1", "t1", "Fill the can")],
+        "token-1",
+    ));
+    sync.services.sync.run().await;
+
+    sync.services.tasks.set_task_done(sync.id_of("Water the plants"), true).await.unwrap();
+
+    assert_eq!(sync.waiting(), [("t1".to_string(), true)]);
+    assert!(sync.fakes.store.all_subtasks().unwrap().iter().all(|s| !s.done));
+}
+
+#[tokio::test]
+async fn a_change_the_model_makes_to_a_linked_task_is_refused_as_before_and_one_stored_for_the_model_is_never_sent()
+ {
+    let sync = with_milk_and_bread().await;
+    let ask = |arguments: &str| ToolCall {
+        id: "c".into(),
+        name: "mark_task_done".into(),
+        arguments: arguments.into(),
+    };
+
+    for arguments in
+        [r#"{"task":"Buy bread","done":true}"#, r#"{"task":"Buy milk","subtask":"Oat","done":true}"#]
+    {
+        let told = sync.services.tasks.answer(ask(arguments), TaskTaint::None).await.unwrap();
+        assert!(told.result.starts_with("Not changed"), "{}", told.result);
+    }
+    assert!(sync.waiting().is_empty());
+    assert!(!sync.task("Buy bread").done);
+
+    // Later tickets store a change of the model's and ask the user first; this one never sends it.
+    sync.fakes
+        .store
+        .add_change(&PendingChange {
+            connector: "todoist".into(),
+            external_id: "t2".into(),
+            done: true,
+            key: "model-key".into(),
+            author: Author::Model,
+            made_at: sync.clock.now(),
+            attempts: 0,
+            tried: None,
+        })
+        .unwrap();
+    sync.fake.read(changes("token-2"));
+    sync.services.sync.run().await;
+    assert!(sync.fake.completed().is_empty());
+    assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
+}
+
+#[tokio::test]
+async fn a_change_whose_item_is_no_longer_linked_is_dropped_and_sent_to_no_one() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    sync.fakes.store.unlink_linked("todoist", "t2").unwrap();
+    sync.fake.read(changes("token-2"));
+
+    sync.services.sync.run().await;
+
+    assert!(sync.fake.completed().is_empty());
+    assert!(sync.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn connecting_stores_the_version_of_the_text_and_an_approval_id_that_a_new_answer_replaces() {
+    let sync = Sync::not_connected();
+
+    sync.services.sync.connect().await.unwrap();
+    let first = sync.fakes.store.extension_settings("todoist").unwrap().consent.unwrap();
+    sync.services.sync.connect().await.unwrap();
+    let second = sync.fakes.store.extension_settings("todoist").unwrap().consent.unwrap();
+
+    assert_eq!((first.version, second.version), (CONSENT_VERSION, CONSENT_VERSION));
+    assert_ne!(first.id, second.id);
 }
 
 fn within_five_seconds<T>(

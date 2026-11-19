@@ -187,16 +187,31 @@ fn only_the_connector_adapters_and_the_wiring_name_them_so_the_application_reach
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// ADR 0046, ADR 0049: the Todoist Extension of this phase reads and never writes: one POST to the Sync endpoint, a GET
-/// for one task, and no command.
+/// ADR 0046, ADR 0049: the Todoist Extension sends exactly three things: the read (a POST to the Sync endpoint with
+/// `sync_token` and `resource_types`), the read of one task (a GET), and a `commands` field that holds only
+/// `item_close` or `item_uncomplete`. Any other command, or another method, breaks the rule.
 #[test]
-fn the_todoist_extension_only_reads() {
+fn the_todoist_extension_sends_only_the_two_reads_and_the_two_commands_that_complete_or_reopen() {
     let source =
         std::fs::read_to_string(workspace().join("crates/adapters/src/outbound/extension/todoist.rs"))
             .unwrap();
-    assert!(!source.contains("\"commands\""));
     assert!(!source.contains(".put(") && !source.contains(".delete(") && !source.contains(".patch("));
-    assert_eq!(source.matches(".post(").count(), 1);
+    // The read and the command.
+    let calls =
+        |verb: &str| Regex::new(&format!(r"\.client\s*\.{verb}\(")).unwrap().find_iter(&source).count();
+    assert_eq!((calls("post"), calls("get")), (2, 1));
+    assert_eq!(source.matches("append_pair(").count(), 3);
+    assert_eq!(source.matches("append_pair(\"commands\"").count(), 1);
+    // Every quoted word with an underscore: the two form fields of the read and the two commands, nothing else.
+    let words: std::collections::BTreeSet<&str> = Regex::new(r#""([a-z]+_[a-z_]+)""#)
+        .unwrap()
+        .captures_iter(&source)
+        .map(|c| c.get(1).unwrap().as_str())
+        .collect();
+    assert_eq!(
+        words,
+        ["item_close", "item_uncomplete", "resource_types", "sync_token"].into_iter().collect()
+    );
 }
 
 /// ADR 0047: the Sync reads from an Extension; the one service that does is the Sync service. The Extension is its own

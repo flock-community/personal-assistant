@@ -97,8 +97,11 @@ impl SessionService {
         let mut disclosures: HashMap<MessageId, Vec<_>> = HashMap::new();
         let replies: Vec<MessageId> = session.messages.iter().map(Message::id).collect();
         for disclosure in self.ports.disclosures.all()?.into_iter().rev() {
-            if disclosure.session_id == session.id && replies.contains(&disclosure.reply_id) {
-                disclosures.entry(disclosure.reply_id).or_default().push(disclosure);
+            if let (Some(session_id), Some(reply_id)) = (&disclosure.session_id, disclosure.reply_id)
+                && *session_id == session.id
+                && replies.contains(&reply_id)
+            {
+                disclosures.entry(reply_id).or_default().push(disclosure);
             }
         }
         let mail = self.attached_mail(&session)?.map(|exchange| SessionMail {

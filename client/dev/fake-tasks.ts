@@ -54,14 +54,14 @@ export function answerTasks(data: TaskData, method: string, url: string, raw: st
   if (method === "GET" && !id) return { status: 200, body: kind === "tasks" ? data.tasks.filter((task) => !archived(task)) : data.subtasks };
   if (kind === "tasks" && method === "POST" && !id) {
     if (!text("title")) return blank;
-    const task: Task = { taskId: `t${data.seq++}`, projectId: typeof body.projectId === "string" ? body.projectId : undefined, title: text("title"), description: text("description"), done: false, due, linked: undefined, repeats: undefined };
+    const task: Task = { taskId: `t${data.seq++}`, projectId: typeof body.projectId === "string" ? body.projectId : undefined, title: text("title"), description: text("description"), done: false, due, linked: undefined, pending: false, repeats: undefined };
     data.tasks.push(task);
     return { status: 200, body: task };
   }
   if (kind === "tasks" && method === "POST" && action === "subtasks") {
     if (!data.tasks.some((task) => task.taskId === id)) return notFound("task-not-found");
     if (!text("title")) return blank;
-    const subtask: Subtask = { subtaskId: `s${data.seq++}`, taskId: id!, title: text("title"), description: text("description"), done: false, due, linked: undefined, repeats: undefined };
+    const subtask: Subtask = { subtaskId: `s${data.seq++}`, taskId: id!, title: text("title"), description: text("description"), done: false, due, linked: undefined, pending: false, repeats: undefined };
     data.subtasks.push(subtask);
     return { status: 200, body: subtask };
   }

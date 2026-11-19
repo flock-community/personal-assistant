@@ -376,6 +376,7 @@ fn connected_keeping_all(config: &Config) {
     let store = SqliteStore::open(&config.database.path).unwrap();
     let settings = ExtensionSettings {
         connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+        consent: None,
         kept: Kept::All,
         interval_minutes: 5,
     };

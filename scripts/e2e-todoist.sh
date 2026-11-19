@@ -5,8 +5,11 @@
 #
 # The file holds the API token of a scratch Todoist account. The script creates one project at Todoist, starts the dev
 # backend on a scratch database and a free port, connects through the HTTP API, keeps only that project, changes it at
-# Todoist and asserts that each change arrives locally after one Sync. It removes the project at Todoist and stops the
-# backend on every exit path.
+# Todoist and asserts that each change arrives locally after one Sync. Through the backend's HTTP API (PER-157) it then
+# ticks a Linked Task with a sub-task, unticks it, and ticks a repeating Linked Task, and asserts at Todoist, by the read
+# of one task, that each change was sent. It checks at Todoist that a command sent twice with one uuid is carried out
+# once, and that a task ticked here and followed by a disconnect before the Sync stays open at Todoist. It removes the
+# project at Todoist and stops the backend on every exit path.
 #
 # The token is read from the file where it is needed: into the environment of the backend, and into the configuration
 # that curl reads from a pipe. It is not an argument of any command, not in a file and not printed.
@@ -26,7 +29,8 @@ SCRATCH=$(mktemp -d)
 NAME="pa-e2e-$(date +%s)"
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 case $PORT in 18080 | 8090) echo "refusing port $PORT" >&2; exit 2 ;; esac
-TODOIST=https://api.todoist.com/api/v1/sync
+TODOIST_API=https://api.todoist.com/api/v1
+TODOIST=$TODOIST_API/sync
 BACKEND_PID=""
 PROJECT=""
 
@@ -40,6 +44,12 @@ fail() {
 todoist() {
   printf 'header = "Authorization: Bearer %s"\n' "$(cat "$TOKEN_FILE")" |
     curl -sS --fail -K - "$TODOIST" "$@"
+}
+
+# The task as Todoist has it, by id: the read the Extension makes after a command.
+todoist_task() {
+  printf 'header = "Authorization: Bearer %s"\n' "$(cat "$TOKEN_FILE")" |
+    curl -sS --fail -K - "$TODOIST_API/tasks/$1"
 }
 
 command_json() { # type, args as JSON, optional temp id
@@ -163,13 +173,15 @@ until curl -sS --fail -o /dev/null "http://127.0.0.1:$PORT/sync" 2>/dev/null; do
 done
 
 echo "3. a token and no answer from the user: nothing comes in"
-expect "the view" "$(api GET /sync)" '.tokenSet == true and .connected == false'
+expect "the view" "$(api GET /sync)" '.tokenSet == true and .connected == false and .changesApproved == false'
 expect "the tasks" "$(api GET /tasks)" '. == []'
 
 echo "4. connect: none is kept at the start"
 before=$(synced_at)
 api POST /sync/connect >/dev/null
 wait_sync "$before"
+# The answer to the dialog that says a completed or reopened task is changed at Todoist: its version is stored with it.
+expect "the answer covers the changes" "$(api GET /sync)" '.connected == true and .changesApproved == true'
 expect "the tasks after connect" "$(api GET /tasks)" '. == []'
 expect "the projects at Todoist are listed" "$(api GET /sync)" ".projects | map(.projectId) | index(\"$PROJECT\") != null"
 
@@ -196,7 +208,81 @@ expect "the deleted task is gone" "$tasks" 'all(.title != "delete me")'
 expect "the other task is unchanged" "$tasks" 'any(.title == "keep" and .done == false)'
 expect "the repeating task carries its rule" "$tasks" 'any(.title == "repeat me" and (.repeats | tostring | test("every day"; "i")))'
 
-echo "7. at Todoist: archive the project"
+# The id at Todoist of the open task with this content in the project.
+id_of() {
+  todoist --data-urlencode "sync_token=*" --data-urlencode 'resource_types=["items"]' |
+    jq -r --arg p "$PROJECT" --arg c "$1" '.items[] | select(.project_id == $p and .content == $c and (.is_deleted | not)) | .id'
+}
+local_id() { api GET /tasks | jq -r --arg t "$1" '.[] | select(.title == $t) | .taskId'; }
+
+echo "7. in the app: tick a Linked Task; the next Sync sends it, and Todoist has it and its sub-task completed"
+KEEP=$(id_of keep)
+SUB=$(id_of "a sub-task")
+ticked=$(api PUT "/tasks/$(local_id keep)/done" '{"done": true}')
+expect "the tick is kept and waits" "$ticked" '.done == true and .pending == true'
+expect "the sub-task waits too" "$(api GET /subtasks)" 'all(.pending == true and .done == true)'
+sync_now
+expect "nothing waits after the Sync" "$(api GET /tasks)" 'all(.pending == false)'
+expect "keep is completed at Todoist" "$(todoist_task "$KEEP")" '.checked == true'
+expect "its sub-task is completed at Todoist" "$(todoist_task "$SUB")" '.checked == true'
+# shellcheck disable=SC2016 # the jq filter holds $sent, not a shell variable
+expect "each send has a Disclosure that belongs to no Session" "$(api GET /disclosures)" \
+  '(map(select(.tool == "complete")) as $sent
+    | ($sent | length) >= 2 and ($sent | all(.sessionId == null and .replyId == null and .connector == "todoist")))'
+
+echo "8. in the app: untick it; Todoist has it open again"
+reopened=$(api PUT "/tasks/$(local_id keep)/done" '{"done": false}')
+expect "the untick waits" "$reopened" '.done == false and .pending == true'
+sync_now
+expect "keep is open locally" "$(api GET /tasks)" 'any(.title == "keep" and .done == false and .pending == false)'
+expect "keep is open at Todoist" "$(todoist_task "$KEEP")" '.checked == false'
+
+echo "9. in the app: tick a repeating task; it stays not done with a later due day"
+REPEAT=$(id_of "repeat me")
+due_before=$(api GET /tasks | jq -r '.[] | select(.title == "repeat me") | .due')
+[ -n "$due_before" ] && [ "$due_before" != null ] || fail "the repeating task has no due day"
+ticked=$(api PUT "/tasks/$(local_id "repeat me")/done" '{"done": true}')
+expect "the tick waits" "$ticked" '.pending == true'
+sync_now
+expect "the repeating task is not done, not waiting, and due later" "$(api GET /tasks)" \
+  "any(.title == \"repeat me\" and .done == false and .pending == false and .due > \"$due_before\")"
+expect "Todoist has it open with the same due day" "$(todoist_task "$REPEAT")" \
+  "(.checked == false) and (.due.date[0:10] > \"$due_before\")"
+
+echo "10. at Todoist: a command sent twice with one uuid is carried out once"
+todoist_commands "$(item twice "$(uuidgen)" "" "every day")" >/dev/null
+TWICE=$(id_of twice)
+due_start=$(todoist_task "$TWICE" | jq -r '.due.date[0:10]')
+close=$(command_json item_close "$(jq -nc --arg id "$TWICE" '{id: $id}')")
+uuid=$(jq -r .uuid <<<"$close")
+first=$(todoist_commands "$close")
+expect "the first send is ok" "$first" ".sync_status[\"$uuid\"] == \"ok\""
+due_once=$(todoist_task "$TWICE" | jq -r '.due.date[0:10]')
+second=$(todoist_commands "$close")
+expect "the second send is ok" "$second" ".sync_status[\"$uuid\"] == \"ok\""
+due_twice=$(todoist_task "$TWICE" | jq -r '.due.date[0:10]')
+[ "$due_once" != "$due_start" ] || fail "the first close did not move the due day ($due_start)"
+[ "$due_twice" = "$due_once" ] || fail "the same uuid was carried out twice ($due_once, then $due_twice)"
+
+echo "11. in the app: tick a task, disconnect before the Sync; the Sync sends nothing and Todoist still has it open"
+NEW=$(id_of new)
+ticked=$(api PUT "/tasks/$(local_id new)/done" '{"done": true}')
+expect "the tick waits" "$ticked" '.done == true and .pending == true'
+api POST /sync/disconnect >/dev/null
+expect "no change waits after the disconnect" "$(api GET /tasks)" 'all(.pending == false)'
+api POST /sync/run >/dev/null
+# A Sync that is not connected does nothing and keeps no time, so wait for it to be over and then a little longer.
+until [ "$(api GET /sync | jq -r .running)" = false ]; do sleep 1; done
+sleep 3
+expect "new is still open at Todoist" "$(todoist_task "$NEW")" '.checked == false'
+expect "no Disclosure was written for it" "$(api GET /disclosures)" "all(.arguments | contains(\"$NEW\") | not)"
+before=$(synced_at)
+api POST /sync/connect >/dev/null
+wait_sync "$before"
+expect "after the reconnect the read puts Todoist's state back" "$(api GET /tasks)" \
+  'any(.title == "new" and .done == false and .pending == false)'
+
+echo "12. at Todoist: archive the project"
 todoist_commands "$(command_json project_archive "$(jq -nc --arg id "$PROJECT" '{id: $id}')")" >/dev/null
 sync_now
 expect "the Project is archived" "$(api GET /projects)" "any(.title == \"$NAME\" and .archived == true)"

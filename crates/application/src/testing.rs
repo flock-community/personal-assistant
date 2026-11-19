@@ -26,8 +26,8 @@ use pa_domain::model::{
 use pa_domain::notebook::{PagePrompt, is_owned};
 use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
 use pa_domain::tasks::{
-    ExtensionSettings, Link, Project, RemoteProject, RemoteTask, Subtask, Task, TaskChanges, linked_title,
-    moved,
+    Completion, ExtensionSettings, Link, PendingChange, Project, RemoteProject, RemoteTask, Subtask, Task,
+    TaskChanges, linked_title, moved,
 };
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
@@ -65,6 +65,7 @@ struct State {
     sync_points: HashMap<String, String>,
     connector_projects: Vec<(String, RemoteProject)>,
     extension_settings: HashMap<String, ExtensionSettings>,
+    changes: Vec<PendingChange>,
     summaries: HashMap<ThreadId, ThreadSummary>,
     pending_consolidations: Vec<ThreadId>,
     exchanges: Vec<(SessionId, MessageId, ConnectorExchange)>,
@@ -907,7 +908,11 @@ impl SyncStore for InMemoryStore {
                 title,
                 description: String::new(),
                 archived: project.archived,
-                link: Some(Link { connector: connector.into(), external_id: project.id.clone() }),
+                link: Some(Link {
+                    connector: connector.into(),
+                    external_id: project.id.clone(),
+                    pending: false,
+                }),
             });
             id
         }))
@@ -958,6 +963,7 @@ impl SyncStore for InMemoryStore {
                 .filter(|t| has(&t.link))
                 .map(|t| LinkedItem {
                     external_id: t.link.as_ref().expect("linked").external_id.clone(),
+                    title: t.title.clone(),
                     done: t.done,
                     project: project_of(t),
                 })
@@ -966,12 +972,37 @@ impl SyncStore for InMemoryStore {
                 let project = s.tasks.iter().find(|t| t.id == subtask.task).and_then(project_of);
                 items.push(LinkedItem {
                     external_id: subtask.link.as_ref().expect("linked").external_id.clone(),
+                    title: subtask.title.clone(),
                     done: subtask.done,
                     project,
                 });
             }
             items
         }))
+    }
+
+    fn pending_changes(&self) -> Result<Vec<PendingChange>, StoreError> {
+        Ok(self.with(|s| s.changes.clone()))
+    }
+
+    fn add_change(&self, change: &PendingChange) -> Result<(), StoreError> {
+        self.with(|s| s.changes.push(change.clone()));
+        Ok(())
+    }
+
+    fn remove_change(&self, key: &str) -> Result<(), StoreError> {
+        self.with(|s| s.changes.retain(|c| c.key != key));
+        Ok(())
+    }
+
+    fn note_attempt(&self, key: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(change) = s.changes.iter_mut().find(|c| c.key == key) {
+                change.attempts += 1;
+                change.tried = Some((change.key.clone(), change.done));
+            }
+        });
+        Ok(())
     }
 
     fn complete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
@@ -1137,7 +1168,11 @@ impl SyncStore for InMemoryStore {
                 description: task.description.clone(),
                 done: task.done,
                 due: task.due,
-                link: Some(Link { connector: connector.into(), external_id: task.id.clone() }),
+                link: Some(Link {
+                    connector: connector.into(),
+                    external_id: task.id.clone(),
+                    pending: false,
+                }),
                 repeats: task.repeats.clone(),
             });
             s.follow(connector, &task.id, parent);
@@ -1175,7 +1210,11 @@ impl SyncStore for InMemoryStore {
                 description: task.description.clone(),
                 done: task.done,
                 due: task.due,
-                link: Some(Link { connector: connector.into(), external_id: task.id.clone() }),
+                link: Some(Link {
+                    connector: connector.into(),
+                    external_id: task.id.clone(),
+                    pending: false,
+                }),
                 repeats: task.repeats.clone(),
             });
             s.follow(connector, &task.id, id);
@@ -1219,7 +1258,10 @@ pub struct FakeTaskExtension {
     tasks: Mutex<HashMap<String, Result<Option<RemoteTask>, ExtensionError>>>,
     asked_since: Mutex<Vec<Option<String>>>,
     asked_ids: Mutex<Vec<String>>,
+    completions: Mutex<VecDeque<Result<Option<Completion>, ExtensionError>>>,
+    completed: Mutex<Vec<(String, bool, String)>>,
     hold: Mutex<Option<PageHold>>,
+    during_complete: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
 
 impl FakeTaskExtension {
@@ -1245,6 +1287,21 @@ impl FakeTaskExtension {
     /// The id of each request for one task, in order.
     pub fn asked_ids(&self) -> Vec<String> {
         self.asked_ids.lock().unwrap().clone()
+    }
+
+    /// The answer to the next `complete`. One with no script fails.
+    pub fn complete_with(&self, answer: Result<Option<Completion>, ExtensionError>) {
+        self.completions.lock().unwrap().push_back(answer);
+    }
+
+    /// Each `complete` as asked, in order: the task id, done, and the key.
+    pub fn completed(&self) -> Vec<(String, bool, String)> {
+        self.completed.lock().unwrap().clone()
+    }
+
+    /// Runs `work` at the start of every `complete`, as the user or a disconnect can come in while a send waits.
+    pub fn during_complete(&self, work: impl FnMut() + Send + 'static) {
+        *self.during_complete.lock().unwrap() = Some(Box::new(work));
     }
 
     /// The next read waits until the hold is released.
@@ -1282,6 +1339,18 @@ impl TaskExtension for FakeTaskExtension {
             .unwrap()
             .get(id)
             .cloned()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
+    }
+
+    async fn complete(&self, id: &str, done: bool, key: &str) -> Result<Option<Completion>, ExtensionError> {
+        self.completed.lock().unwrap().push((id.into(), done, key.into()));
+        if let Some(work) = self.during_complete.lock().unwrap().as_mut() {
+            work();
+        }
+        self.completions
+            .lock()
+            .unwrap()
+            .pop_front()
             .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
     }
 }

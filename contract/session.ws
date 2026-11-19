@@ -719,7 +719,9 @@ type SyncProject {
 }
 
 /* The task Extension and its Sync (ADR 0047). tokenSet false: the backend has no token for the Connector and connect
-   is refused. connected: the user confirmed what the Extension reads and changes. keepAll: every project is kept,
+   is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
+   the text that says a task completed or reopened here is completed or reopened at the Connector; false for an answer
+   given to an earlier text, and then nothing is sent until the user confirms again with ConnectSync. keepAll: every project is kept,
    also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
    longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
    deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. */
@@ -727,6 +729,7 @@ type SyncView {
   connector: String,
   tokenSet: Boolean,
   connected: Boolean,
+  changesApproved: Boolean,
   syncedAt: Instant?,
   problem: String?,
   deletesWaiting: Integer,
@@ -752,7 +755,8 @@ endpoint GetSync GET /sync -> {
   200 -> SyncView
 }
 
-/* The user's answer to what the Extension reads and changes: the standing Approval for the Sync. Requests a Sync.
+/* The user's answer to what the Extension reads and changes: the standing Approval for the Sync, and for what the
+   dialog says now. Also the answer to the prompt that asks again after a text changed. Requests a Sync.
    409 with code no-token: the backend has no token for the Connector. */
 endpoint ConnectSync POST /sync/connect -> {
   200 -> SyncView
@@ -969,12 +973,13 @@ endpoint RevokeStandingApproval DELETE /approvals/standing/{id: ApprovalId} -> {
 }
 
 /* One thing that left the machine (ADR 0020): the exact arguments sent, written before the call. replyId is the reply
-   the call was made for; it can be absent from the Session when the turn did not end in a reply. approvalId names the
-   answer or standing Approval the call went out under, and choice what it allowed. Personal Data. */
+   the call was made for; it can be absent from the Session when the turn did not end in a reply. sessionId and replyId
+   are both absent for a send of a Sync, which runs outside any Session (ADR 0049). approvalId names the answer or
+   standing Approval the call went out under, and choice what it allowed. Personal Data. */
 type Disclosure {
   disclosureId: String,
-  sessionId: SessionId,
-  replyId: MessageId,
+  sessionId: SessionId?,
+  replyId: MessageId?,
   connector: String,
   tool: String,
   arguments: String,
@@ -1172,7 +1177,8 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
    priority first. A Task is in at most one Project: projectId null is none. linked names the Connector a Project,
    Task or Subtask is the local copy of, such as "todoist"; null for one that stays on this machine. repeats is that
-   Connector's rule for a Linked Task that repeats, as text. */
+   Connector's rule for a Linked Task that repeats, as text. pending: the user completed or reopened the Linked Task or
+   linked Subtask here and the Sync has not sent it to the Connector yet. */
 type Project {
   projectId: String,
   title: String,
@@ -1189,6 +1195,7 @@ type Task {
   done: Boolean,
   due: String?,
   linked: String?,
+  pending: Boolean,
   repeats: String?
 }
 
@@ -1202,6 +1209,7 @@ type Subtask {
   done: Boolean,
   due: String?,
   linked: String?,
+  pending: Boolean,
   repeats: String?
 }
 
@@ -1265,7 +1273,7 @@ endpoint EditProject PUT ProjectDraft /projects/{id: String} -> {
 /* Deletes the Project, not its Tasks: they are in none after, keeping their place in the global rank. Answers the
    deleted Project. 409 with code linked-project: the Project comes from a Connector and is read-only here. Every
    change to a Linked Task, a linked Subtask or a linked Project answers 409 with code linked-task, linked-subtask or
-   linked-project, except moving in the order. */
+   linked-project, except moving in the order and marking a Linked Task or a linked Subtask done or not done (ADR 0049). */
 endpoint DeleteProject DELETE /projects/{id: String} -> {
   200 -> Project
   404 -> Problem
@@ -1323,7 +1331,8 @@ endpoint DeleteTask DELETE /tasks/{id: String} -> {
 }
 
 /* Marks the Task done, or not done for false, keeping its place in the global rank. Done also completes the Task's
-   open Subtasks; not done leaves them as they are. */
+   open Subtasks; not done leaves them as they are. A Linked Task is changed too: the change is stored with its key and
+   the next Sync sends it, so the answer has pending true until then (ADR 0049). */
 endpoint SetTaskDone PUT TaskDone /tasks/{id: String}/done -> {
   200 -> Task
   404 -> Problem
@@ -1375,7 +1384,7 @@ endpoint DeleteSubtask DELETE /subtasks/{id: String} -> {
   409 -> Problem
 }
 
-/* Marks the Subtask done, or not done for false. */
+/* Marks the Subtask done, or not done for false. A linked Subtask is sent as a Linked Task is (pending). */
 endpoint SetSubtaskDone PUT TaskDone /subtasks/{id: String}/done -> {
   200 -> Subtask
   404 -> Problem

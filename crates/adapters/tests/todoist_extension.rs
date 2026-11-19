@@ -285,3 +285,164 @@ async fn the_extension_makes_one_read_by_post_to_sync_with_two_fields_and_one_re
         .into()
     );
 }
+
+const KEY: &str = "5b0e7a52-6e1f-4d19-9a3c-0c4f0d3a7c11";
+
+fn sent_form(request: &wiremock::Request) -> std::collections::BTreeMap<String, String> {
+    reqwest::Url::parse(&format!("http://form.invalid/?{}", String::from_utf8(request.body.clone()).unwrap()))
+        .unwrap()
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect()
+}
+
+fn command_ok(key: &str) -> ResponseTemplate {
+    json(&format!(r#"{{"full_sync":false,"sync_token":"t","sync_status":{{"{key}":"ok"}}}}"#))
+}
+
+#[tokio::test]
+async fn completing_sends_one_item_close_command_with_the_key_as_its_uuid_and_reads_the_task_back() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync"))
+        .and(header("Authorization", "Bearer test-token"))
+        .respond_with(command_ok(KEY))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/tasks/6X7rM8997g3RQmvh"))
+        .respond_with(json(TASK_COMPLETED))
+        .mount(&server)
+        .await;
+    let (todoist, _) = extension(&server);
+
+    let done = todoist.complete("6X7rM8997g3RQmvh", true, KEY).await.unwrap().unwrap();
+
+    assert!(done.task.done);
+    assert_eq!(done.next, None);
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests.iter().map(|r| (r.method.to_string(), r.url.path().to_string())).collect::<Vec<_>>(),
+        [
+            ("POST".to_string(), "/api/v1/sync".to_string()),
+            ("GET".to_string(), "/api/v1/tasks/6X7rM8997g3RQmvh".to_string())
+        ]
+    );
+    let fields = sent_form(&requests[0]);
+    assert_eq!(fields.keys().collect::<Vec<_>>(), ["commands"]);
+    let commands: serde_json::Value = serde_json::from_str(&fields["commands"]).unwrap();
+    assert_eq!(
+        commands,
+        serde_json::json!([{ "type": "item_close", "uuid": KEY, "args": { "id": "6X7rM8997g3RQmvh" } }])
+    );
+}
+
+#[tokio::test]
+async fn reopening_sends_item_uncomplete_and_a_retry_sends_the_same_uuid() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(command_ok(KEY)).mount(&server).await;
+    let open = TASK_COMPLETED.replace("\"checked\": true", "\"checked\": false");
+    Mock::given(method("GET")).respond_with(json(&open)).mount(&server).await;
+    let (todoist, _) = extension(&server);
+
+    assert!(!todoist.complete("6X7rM8997g3RQmvh", false, KEY).await.unwrap().unwrap().task.done);
+
+    // Exactly the command, then the task read back by its id.
+    let requests = server.received_requests().await.unwrap();
+    let sent: Vec<(&str, &str)> = requests.iter().map(|r| (r.method.as_str(), r.url.path())).collect();
+    assert_eq!(sent, [("POST", "/api/v1/sync"), ("GET", "/api/v1/tasks/6X7rM8997g3RQmvh")]);
+    let form = sent_form(&requests[0]);
+    assert_eq!(form.keys().collect::<Vec<_>>(), ["commands"]);
+    let commands: serde_json::Value = serde_json::from_str(&form["commands"]).unwrap();
+    assert_eq!(
+        commands,
+        serde_json::json!([{ "type": "item_uncomplete", "uuid": KEY, "args": { "id": "6X7rM8997g3RQmvh" } }])
+    );
+
+    todoist.complete("6X7rM8997g3RQmvh", false, KEY).await.unwrap();
+    let posts: Vec<_> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .collect();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(sent_form(&posts[0]), sent_form(&posts[1]));
+}
+
+#[tokio::test]
+async fn a_repeating_task_comes_back_not_done_with_its_later_due_day_exactly_as_the_read_gives_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(command_ok(KEY)).mount(&server).await;
+    Mock::given(method("GET"))
+        .respond_with(json(
+            r#"{ "id": "r1", "project_id": "p", "parent_id": null, "content": "Water the plants", "description": "",
+                 "checked": false, "is_deleted": false,
+                 "due": { "date": "2026-11-21", "string": "every day", "is_recurring": true } }"#,
+        ))
+        .mount(&server)
+        .await;
+    let (todoist, _) = extension(&server);
+
+    let answer = todoist.complete("r1", true, KEY).await.unwrap().unwrap();
+
+    assert!(!answer.task.done);
+    assert_eq!(answer.task.due, NaiveDate::from_ymd_opt(2026, 11, 21));
+    assert_eq!(answer.task.repeats.as_deref(), Some("every day"));
+}
+
+#[tokio::test]
+async fn a_command_that_is_not_ok_fails_unless_the_task_is_already_in_the_state_asked_for() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(json(&format!(
+            r#"{{"sync_token":"t","sync_status":{{"{KEY}":{{"error_code":22,"error":"Invalid argument value"}}}}}}"#
+        )))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/tasks/open"))
+        .respond_with(json(
+            r#"{ "id": "open", "project_id": "p", "content": "x", "checked": false, "is_deleted": false }"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/tasks/gone"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let (todoist, _) = extension(&server);
+
+    assert_eq!(todoist.complete("open", true, KEY).await.unwrap_err().0, "command refused");
+    assert!(!todoist.complete("open", false, KEY).await.unwrap().unwrap().task.done);
+    assert_eq!(todoist.complete("gone", true, KEY).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_status_other_than_200_on_the_command_is_an_error_and_the_task_is_not_read() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(429).set_body_string("bad test-token"))
+        .mount(&server)
+        .await;
+    let (todoist, _) = extension(&server);
+
+    let error = todoist.complete("6X7rM8997g3RQmvh", true, KEY).await.unwrap_err();
+
+    assert_eq!(error.0, "status 429");
+    assert!(!error.to_string().contains("test-token"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_id_or_a_key_that_could_change_the_request_is_refused_before_anything_is_sent() {
+    let server = MockServer::start().await;
+    let (todoist, _) = extension(&server);
+
+    assert!(todoist.complete("../sync", true, KEY).await.is_err());
+    assert!(todoist.complete("a", true, "k\",\"x").await.is_err());
+    assert!(todoist.complete("a", true, "").await.is_err());
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

@@ -300,12 +300,12 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                       type="checkbox"
                       aria-label={`Mark ${subtask.title} done`}
                       checked={subtask.done}
-                      disabled={busy || !changeable(subtask)}
+                      disabled={busy}
                       onChange={(event) => void setSubtaskDone(subtask.subtaskId, event.target.checked)}
                       className="task-done"
                     />
                     <Entry title={subtask.done ? <s className="text-muted">{subtask.title}</s> : subtask.title} description={subtask.description}>
-                      <Origin of={subtask} repeats={subtask.repeats} />
+                      <Origin of={subtask} repeats={subtask.repeats} pending={subtask.pending} />
                       {subtask.due && <DueDay task={subtask} />}
                       {confirming === subtask.subtaskId && (
                         <ConfirmDelete question={`Delete ${subtask.title}?`} onDelete={() => void deleteSubtask(subtask.subtaskId)} onCancel={() => setConfirming(undefined)} />
@@ -348,14 +348,14 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           type="checkbox"
           aria-label={`Mark ${task.title} done`}
           checked={task.done}
-          disabled={busy || !changeable(task)}
+          disabled={busy}
           onChange={(event) => void setDone(task, event.target.checked)}
           onPointerDown={keepFromRow}
           onKeyDown={(event) => event.stopPropagation()}
           className="task-done"
         />
         <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
-          <Origin of={task} repeats={task.repeats} unsent={notSent(task, projects ?? [])} />
+          <Origin of={task} repeats={task.repeats} unsent={notSent(task, projects ?? [])} pending={task.pending} />
           {task.due && <DueDay task={task} />}
           {confirming === task.taskId && (
             <ConfirmDelete question={deleteTaskQuestion(task, subtasksOf(state.subtasks ?? [], task.taskId).length)} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
@@ -837,7 +837,7 @@ function ProjectOptions({ projects }: { projects: Project[] }) {
 }
 
 /** The due day of a Task or Subtask on its row, marked when it has passed and the Task is not done. */
-function Origin({ of, repeats, unsent }: { of: { linked?: string | null }; repeats?: string | null; unsent?: boolean }) {
+export function Origin({ of, repeats, unsent, pending }: { of: { linked?: string | null }; repeats?: string | null; unsent?: boolean; pending?: boolean }) {
   const from = origin(of);
   if (!from && !unsent) return null;
   return (
@@ -845,6 +845,7 @@ function Origin({ of, repeats, unsent }: { of: { linked?: string | null }; repea
       {from}
       {repeats && `${from ? ". " : ""}Repeats: ${repeats}`}
       {unsent && "not yet sent to Todoist"}
+      {pending && `${from ? ". " : ""}not sent to Todoist yet`}
     </p>
   );
 }

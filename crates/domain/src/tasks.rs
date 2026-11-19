@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 
-use crate::model::{ProjectId, SubtaskId, TaskId};
+use crate::model::{ApprovalId, ProjectId, SubtaskId, TaskId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
@@ -51,6 +51,8 @@ pub struct Subtask {
 pub struct Link {
     pub connector: String,
     pub external_id: String,
+    /// A change the user made here is stored and not yet sent to the Connector (ADR 0049).
+    pub pending: bool,
 }
 
 /// A project as an Extension delivers it.
@@ -73,6 +75,54 @@ pub struct RemoteTask {
     pub done: bool,
     pub due: Option<NaiveDate>,
     pub repeats: Option<String>,
+}
+
+/// What a write that completes or reopens a task returns (ADR 0050): the task as the Connector now has it, and the next
+/// task when the Connector made one. A repeating task comes back not done with a later due day.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completion {
+    pub task: RemoteTask,
+    pub next: Option<RemoteTask>,
+}
+
+/// Who made a change to a Linked Task. A Sync never makes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Author {
+    User,
+    Model,
+}
+
+/// A completion or a reopening of a linked item, stored with the change to the item and sent by the next Sync
+/// (ADR 0049). The key is made once and sent on every retry, so the Connector carries the change out once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingChange {
+    pub connector: String,
+    pub external_id: String,
+    /// True completes the item at the Connector, false reopens it.
+    pub done: bool,
+    pub key: String,
+    pub author: Author,
+    pub made_at: DateTime<Utc>,
+    /// How many sends of this change were started. A change that reaches the Connector is removed, so each was lost.
+    pub attempts: u32,
+    /// The key and the done value of the last send started for this item, kept when a later change replaces this one:
+    /// the same value asked for again reuses the key, so a send whose answer was lost is not carried out twice.
+    pub tried: Option<(String, bool)>,
+}
+
+/// How many sends of one change are started before the Sync leaves it unsent.
+pub const MAX_SEND_ATTEMPTS: u32 = 3;
+
+impl PendingChange {
+    /// The Sync does not send it again; the user changes the item again, or disconnects, to clear it.
+    pub fn stopped(&self) -> bool {
+        self.attempts >= MAX_SEND_ATTEMPTS
+    }
+
+    /// A new write key: a UUID.
+    pub fn new_key() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
 }
 
 /// Why a task is gone from the Connector (ADR 0050).
@@ -132,18 +182,40 @@ impl Kept {
     }
 }
 
+/// What the connect dialog said the Extension changes. 0 is the text of the first version: nothing at the Connector.
+/// 1 says that a task completed or reopened here is completed or reopened there.
+pub const CONSENT_VERSION: u32 = 1;
+
+/// The user's answer to the connect dialog, which is the Approval a send is made under (ADR 0049): its id, and which
+/// text it covered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Consent {
+    pub id: ApprovalId,
+    pub version: u32,
+}
+
 /// What the user set up for an Extension. The default is not connected, none kept, 5 minutes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtensionSettings {
     /// When the user confirmed what the Extension reads and changes: the standing Approval (ADR 0047).
     pub connected_at: Option<DateTime<Utc>>,
+    /// What that answer covered. None for an answer given before the version was kept.
+    pub consent: Option<Consent>,
     pub kept: Kept,
     pub interval_minutes: u32,
 }
 
 impl Default for ExtensionSettings {
     fn default() -> Self {
-        Self { connected_at: None, kept: Kept::Some(Vec::new()), interval_minutes: 5 }
+        Self { connected_at: None, consent: None, kept: Kept::Some(Vec::new()), interval_minutes: 5 }
+    }
+}
+
+impl ExtensionSettings {
+    /// The answer the user gave covers sending a change, and it still stands: the Approval to send (ADR 0049).
+    pub fn approves_changes(&self) -> Option<Consent> {
+        self.connected_at?;
+        self.consent.filter(|consent| consent.version >= CONSENT_VERSION)
     }
 }
 

@@ -963,13 +963,12 @@ mod linked {
     }
 
     #[tokio::test]
-    async fn a_linked_task_is_not_edited_completed_deleted_or_moved_to_another_project() {
+    async fn a_linked_task_is_not_edited_deleted_or_moved_to_another_project() {
         let app = App::new();
         let (_, milk, _, _) = seeded(&app).await;
         let other = project(&app, "Other").await;
 
         refused(app.tasks.edit_task(milk.id, "Buy oat milk", "", None).await, Linked::Task, "edit");
-        refused(app.tasks.set_task_done(milk.id, true).await, Linked::Task, "done");
         refused(app.tasks.delete_task(milk.id).await, Linked::Task, "delete");
         refused(app.tasks.assign_task(milk.id, Some(other.id)).await, Linked::Task, "assign");
         refused(app.tasks.assign_task(milk.id, None).await, Linked::Task, "unassign");
@@ -978,12 +977,11 @@ mod linked {
     }
 
     #[tokio::test]
-    async fn a_linked_subtask_is_not_edited_completed_or_deleted_and_a_linked_task_gets_no_new_subtask() {
+    async fn a_linked_subtask_is_not_edited_or_deleted_and_a_linked_task_gets_no_new_subtask() {
         let app = App::new();
         let (_, milk, oat, mine) = seeded(&app).await;
 
         refused(app.tasks.edit_subtask(oat.id, "Soy", "", None).await, Linked::Subtask, "edit");
-        refused(app.tasks.set_subtask_done(oat.id, true).await, Linked::Subtask, "done");
         refused(app.tasks.delete_subtask(oat.id).await, Linked::Subtask, "delete");
         refused(
             app.tasks.create_subtask(milk.id, "Soy", "", None).await,

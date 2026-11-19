@@ -10,5 +10,6 @@ export type Task = {
   "done": boolean,
   "due": string | undefined,
   "linked": string | undefined,
+  "pending": boolean,
   "repeats": string | undefined
 }

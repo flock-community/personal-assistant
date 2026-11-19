@@ -125,7 +125,7 @@ describe("SettingsView with Rounds", () => {
 });
 
 describe("the Todoist section", () => {
-  const todoist: SyncView = { connector: "todoist", tokenSet: false, connected: false, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
+  const todoist: SyncView = { connector: "todoist", tokenSet: false, connected: false, changesApproved: false, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
   const unused = async () => ({ ok: false as const, problem: "unused" });
   const actions = { onLoad: unused, onConnect: unused, onDisconnect: unused, onSave: unused, onRunNow: unused };
 
@@ -142,7 +142,7 @@ describe("the Todoist section", () => {
     const html = renderToStaticMarkup(
       <SyncSection
         {...actions}
-        initial={{ ...todoist, tokenSet: true, connected: true, deletesWaiting: 3, keptIds: ["a"], projects: [{ projectId: "a", name: "Shopping List", chosen: true }] }}
+        initial={{ ...todoist, tokenSet: true, connected: true, changesApproved: true, deletesWaiting: 3, keptIds: ["a"], projects: [{ projectId: "a", name: "Shopping List", chosen: true }] }}
       />,
     );
 
@@ -154,7 +154,7 @@ describe("the Todoist section", () => {
   });
 
   it("says a Sync is under way while the backend runs one", () => {
-    const html = renderToStaticMarkup(<SyncSection {...actions} initial={{ ...todoist, tokenSet: true, connected: true, running: true }} />);
+    const html = renderToStaticMarkup(<SyncSection {...actions} initial={{ ...todoist, tokenSet: true, connected: true, changesApproved: true, running: true }} />);
 
     expect(html).toContain("A Sync is under way.");
   });
@@ -175,8 +175,8 @@ describe("the Todoist section", () => {
     const html = renderToStaticMarkup(question);
 
     expect(html).toContain("It reads: your Todoist projects and all their tasks and sub-tasks, every 10 minutes. It keeps here only those of the projects you choose.");
-    expect(html).toContain("It changes: nothing at Todoist in this version.");
-    expect(html).toContain("complete, change, create and delete");
+    expect(html).toContain("It changes: a task you complete or reopen here is completed or reopened at Todoist.");
+    expect(html).not.toContain("nothing at Todoist");
     expect(html).toContain("It sends nothing from your conversations.");
     expect(calls).toEqual([]);
     const [connect, cancel] = buttons(ConnectQuestion({ intervalMinutes: 10, onConnect: () => calls.push("connect"), onCancel: () => calls.push("cancel") }));
@@ -184,6 +184,24 @@ describe("the Todoist section", () => {
     expect(calls).toEqual(["cancel"]);
     connect?.props.onClick?.();
     expect(calls).toEqual(["cancel", "connect"]);
+  });
+
+  it("a connection made under the earlier text says nothing is sent and offers to confirm the new one; a current one does not", () => {
+    const connected = { ...todoist, tokenSet: true, connected: true };
+
+    const old = renderToStaticMarkup(<SyncSection {...actions} initial={{ ...connected, changesApproved: false }} />);
+    const current = renderToStaticMarkup(<SyncSection {...actions} initial={{ ...connected, changesApproved: true }} />);
+
+    expect(old).toContain("changes you make to Todoist tasks here wait and are not sent");
+    expect(old).toContain(">Confirm what Todoist changes</button>");
+    expect(current).not.toContain("Confirm what Todoist changes");
+  });
+
+  it("the question to confirm again carries its own button text", () => {
+    const html = renderToStaticMarkup(<ConnectQuestion intervalMinutes={5} confirmLabel="Confirm" onConnect={() => {}} onCancel={() => {}} />);
+
+    expect(html).toContain(">Confirm</button>");
+    expect(html).not.toContain(">Connect</button>");
   });
 
   it("asks what to do with the tasks of the projects it stops keeping, by name", () => {

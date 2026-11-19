@@ -4,13 +4,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use pa_domain::model::{ProjectId, TaskId};
-use pa_domain::tasks::{ExtensionSettings, Kept, RemoteTask, Removal, TaskChanges, Unkept};
+use pa_domain::connector::{ApprovalChoice, Disclosure};
+use pa_domain::model::{ApprovalId, DisclosureId, ProjectId, TaskId};
+use pa_domain::tasks::{
+    Author, CONSENT_VERSION, Completion, Consent, ExtensionSettings, Kept, PendingChange, RemoteTask,
+    Removal, TaskChanges, Unkept,
+};
 
 use super::{Ports, kind};
 use crate::port::inbound::{SyncChange, SyncStatus, SyncView, TaskSync};
 use crate::port::outbound::{
-    Clock, ExtensionError, StoreError, SyncStore, TaskExtension, Transactions, in_transaction,
+    Clock, DisclosureStore, ExtensionError, StoreError, SyncStore, TaskExtension, Transactions,
+    in_transaction,
 };
 
 /// The most Tasks one Sync deletes (ADR 0047). The rest wait for the next Sync.
@@ -31,11 +36,13 @@ enum Point {
 }
 
 /// The Sync (ADR 0047): a background pass, outside any Session and outside a Round, that reads the changes at a
-/// Connector through its Extension and applies them to the local Projects and Tasks. This phase reads only.
+/// Connector through its Extension and applies them to the local Projects and Tasks. Before it reads it sends the
+/// changes the user made to a Linked Task, under the Approval the user gave when connecting (ADR 0049).
 pub struct SyncService {
     extension: Option<Arc<dyn TaskExtension>>,
     store: Arc<dyn SyncStore>,
     transactions: Arc<dyn Transactions>,
+    disclosures: Arc<dyn DisclosureStore>,
     clock: Arc<dyn Clock>,
     running: tokio::sync::Mutex<()>,
     last_run: std::sync::Mutex<Option<DateTime<Utc>>>,
@@ -57,10 +64,15 @@ struct Failure {
     cause: String,
 }
 
+fn capitalized(word: &str) -> String {
+    let mut word = word.to_string();
+    word[..1].make_ascii_uppercase();
+    word
+}
+
 impl Failure {
     fn read(connector: &str, cause: &ExtensionError) -> Self {
-        let mut name = connector.to_string();
-        name[..1].make_ascii_uppercase();
+        let name = capitalized(connector);
         // The Extension answers 401 or 403 when the Connector refuses the token.
         let problem = if matches!(cause.0.as_str(), "status 401" | "status 403") {
             format!("{name} refused the token.")
@@ -81,6 +93,7 @@ impl SyncService {
             extension: ports.task_extension.clone(),
             store: ports.sync.clone(),
             transactions: ports.transactions.clone(),
+            disclosures: ports.disclosures.clone(),
             clock: ports.clock.clone(),
             running: tokio::sync::Mutex::new(()),
             last_run: std::sync::Mutex::new(None),
@@ -170,6 +183,20 @@ impl SyncService {
             return Ok(None);
         }
         *self.last_run.lock().expect("last run lock") = Some(self.clock.now());
+        // Changes stopped before this Sync: the read puts the Connector's state on their items and removes them. Its
+        // point is cleared so the read holds every item.
+        let stopped: HashSet<String> = self
+            .store
+            .pending_changes()
+            .map_err(|e| stored(&e))?
+            .into_iter()
+            .filter(|c| c.connector == connector && c.stopped())
+            .map(|c| c.key)
+            .collect();
+        if !stopped.is_empty() {
+            self.store.clear_sync_point(connector).map_err(|e| stored(&e))?;
+        }
+        self.send(extension, &settings).await?;
         let since = self.store.sync_point(connector).map_err(|e| stored(&e))?;
         let mut changes =
             extension.changes(since.as_deref()).await.map_err(|e| Failure::read(connector, &e))?;
@@ -246,7 +273,7 @@ impl SyncService {
             if self.store.extension_settings(connector)? != settings {
                 return Ok(None);
             }
-            self.apply(connector, &settings.kept, &changes, &index, &known, point).map(Some)
+            self.apply(connector, &settings.kept, &changes, &index, &known, &stopped, point).map(Some)
         })
         .map_err(|e| stored(&e))?;
         if waiting.is_none() {
@@ -255,7 +282,108 @@ impl SyncService {
         Ok(waiting)
     }
 
-    /// Writes one read in the caller's transaction. Returns how many named deletes it left for the next Sync.
+    /// Sends the stored changes, oldest first, before the read (ADR 0049). Nothing is sent while the answer the user
+    /// gave does not cover it: after a disconnect, or an answer to the first text of the dialog. Each change is checked
+    /// again just before its send (see `begin_send`), as the user can disconnect or change the item while an earlier
+    /// send waits on the network. A send that fails leaves its change, sent again with the same key at the next Sync,
+    /// until it has been tried `MAX_SEND_ATTEMPTS` times. A change whose item is no longer linked or kept is dropped,
+    /// and one a model made is not sent: the user is asked first (a later change).
+    async fn send(&self, extension: &dyn TaskExtension, settings: &ExtensionSettings) -> Result<(), Failure> {
+        let connector = extension.connector();
+        let Some(approval) = settings.approves_changes() else { return Ok(()) };
+        let stored = Failure::store;
+        let waiting = self.store.pending_changes().map_err(|e| stored(&e))?;
+        for change in waiting.into_iter().filter(|c| c.connector == connector) {
+            if !self.begin_send(connector, approval, &change).map_err(|e| stored(&e))? {
+                continue;
+            }
+            match extension.complete(&change.external_id, change.done, &change.key).await {
+                Ok(answer) => self.sent(connector, &change, answer).map_err(|e| stored(&e))?,
+                Err(error) => tracing::warn!(error = kind(&error), "a change is sent again at the next Sync"),
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether to send the change now. In one transaction, so a disconnect or a change of the item comes before the
+    /// check or after the Disclosure: the same Approval still stands, the change is still the stored one (not replaced
+    /// meanwhile), its item is still linked in a kept Project, and it is the user's and not stopped. Then the attempt is
+    /// counted and the Disclosure written, before the call. It records what leaves the machine: the id and the key.
+    fn begin_send(
+        &self,
+        connector: &str,
+        approval: Consent,
+        change: &PendingChange,
+    ) -> Result<bool, StoreError> {
+        in_transaction(self.transactions.as_ref(), || {
+            let settings = self.store.extension_settings(connector)?;
+            if settings.approves_changes() != Some(approval) {
+                return Ok(false);
+            }
+            let Some(current) = self.store.pending_changes()?.into_iter().find(|c| c.key == change.key)
+            else {
+                return Ok(false);
+            };
+            let item =
+                self.store.linked(connector)?.into_iter().find(|i| i.external_id == change.external_id);
+            let kept = item
+                .as_ref()
+                .is_some_and(|i| i.project.as_deref().is_some_and(|project| settings.kept.holds(project)));
+            if !kept {
+                self.store.remove_change(&change.key)?;
+                return Ok(false);
+            }
+            if current.author != Author::User || current.stopped() {
+                return Ok(false);
+            }
+            self.store.note_attempt(&change.key)?;
+            self.disclosures.save(&Disclosure {
+                id: DisclosureId::mint(),
+                session_id: None,
+                reply_id: None,
+                connector: connector.to_string(),
+                tool: if change.done { "complete" } else { "reopen" }.into(),
+                arguments: serde_json::json!({ "id": change.external_id, "key": change.key }).to_string(),
+                approval_id: approval.id,
+                choice: ApprovalChoice::Always,
+                disclosed_at: self.clock.now(),
+            })?;
+            Ok(true)
+        })
+    }
+
+    /// Removes the change the Connector took and applies what it answered, in one transaction: the task as it now is.
+    /// For a task that is gone the change is dropped and the item stays here as the user left it, without its link
+    /// (ADR 0049: a change on one side and a delete on the other keeps the Task).
+    fn sent(
+        &self,
+        connector: &str,
+        change: &PendingChange,
+        answer: Option<Completion>,
+    ) -> Result<(), StoreError> {
+        let Some(Completion { task, next }) = answer else {
+            return in_transaction(self.transactions.as_ref(), || {
+                self.store.remove_change(&change.key)?;
+                self.store.unlink_linked(connector, &change.external_id).map(drop)
+            });
+        };
+        let changes =
+            TaskChanges { tasks: std::iter::once(task).chain(next).collect(), ..TaskChanges::default() };
+        in_transaction(self.transactions.as_ref(), || {
+            self.store.remove_change(&change.key)?;
+            let settings = self.store.extension_settings(connector)?;
+            let index = changes.tasks.iter().map(|t| (t.id.clone(), t.clone())).collect();
+            let linked = self.store.linked(connector)?;
+            let known = linked.iter().map(|item| item.external_id.as_str()).collect();
+            self.apply(connector, &settings.kept, &changes, &index, &known, &HashSet::new(), Point::Keep)
+                .map(drop)
+        })
+    }
+
+    /// Writes one read in the caller's transaction. Returns how many named deletes it left for the next Sync. `stopped`
+    /// holds the keys of changes that were stopped before the Sync: an item of one takes the Connector's state and the
+    /// change is removed once the read names the item.
+    #[allow(clippy::too_many_arguments)]
     fn apply(
         &self,
         connector: &str,
@@ -263,6 +391,7 @@ impl SyncService {
         changes: &TaskChanges,
         index: &HashMap<String, RemoteTask>,
         known: &HashSet<&str>,
+        stopped: &HashSet<String>,
         point: Point,
     ) -> Result<usize, StoreError> {
         for project in &changes.projects {
@@ -286,7 +415,25 @@ impl SyncService {
         {
             self.store.unlink_linked(connector, &task.id)?;
         }
-        let delivered = changes.tasks.iter().filter(|t| kept.holds(&t.project_id));
+        // An item with a change waiting keeps its done mark: the read must not undo what the user did here (ADR 0049).
+        let stored: Vec<PendingChange> =
+            self.store.pending_changes()?.into_iter().filter(|c| c.connector == connector).collect();
+        let unsent: HashSet<String> =
+            stored.iter().filter(|c| !stopped.contains(&c.key)).map(|c| c.external_id.clone()).collect();
+        let local_done: HashMap<String, bool> = if unsent.is_empty() {
+            HashMap::new()
+        } else {
+            self.store.linked(connector)?.into_iter().map(|item| (item.external_id, item.done)).collect()
+        };
+        let tasks: Vec<RemoteTask> = changes
+            .tasks
+            .iter()
+            .map(|task| match local_done.get(&task.id) {
+                Some(done) if unsent.contains(&task.id) => RemoteTask { done: *done, ..task.clone() },
+                _ => task.clone(),
+            })
+            .collect();
+        let delivered = tasks.iter().filter(|t| kept.holds(&t.project_id));
         let (children, roots): (Vec<&RemoteTask>, Vec<&RemoteTask>) =
             delivered.partition(|t| t.parent.is_some());
         for task in roots {
@@ -308,7 +455,16 @@ impl SyncService {
         for (id, why) in &changes.removed {
             match why {
                 Removal::Completed => {
-                    self.store.complete_linked(connector, id)?;
+                    if !unsent.contains(id) {
+                        self.store.complete_linked(connector, id)?;
+                    }
+                }
+                // The user changed it here and it is gone there: it stays, as a Task of this machine.
+                Removal::Deleted if stored.iter().any(|c| c.external_id == *id) => {
+                    self.store.unlink_linked(connector, id)?;
+                    for change in stored.iter().filter(|c| c.external_id == *id) {
+                        self.store.remove_change(&change.key)?;
+                    }
                 }
                 Removal::Deleted if deleted < MAX_DELETES_PER_SYNC => {
                     if self.store.delete_linked(connector, id)? {
@@ -321,6 +477,22 @@ impl SyncService {
         }
         for id in &changes.removed_projects {
             self.store.delete_linked_project(connector, id)?;
+        }
+        let named: HashSet<&str> = tasks
+            .iter()
+            .map(|t| t.id.as_str())
+            .chain(
+                changes
+                    .removed
+                    .iter()
+                    .filter(|(_, why)| *why == Removal::Completed)
+                    .map(|(id, _)| id.as_str()),
+            )
+            .collect();
+        for change in
+            stored.iter().filter(|c| stopped.contains(&c.key) && named.contains(c.external_id.as_str()))
+        {
+            self.store.remove_change(&change.key)?;
         }
         match point {
             // Un-archiving may not name its tasks, and tasks beyond the cap of asks were not asked for: the next Sync
@@ -424,11 +596,25 @@ impl SyncService {
 impl TaskSync for SyncService {
     async fn view(&self) -> Result<SyncView, StoreError> {
         let connector = self.connector();
+        let mut status = self.status();
+        if status.problem.is_none() {
+            let stopped = self
+                .store
+                .pending_changes()?
+                .iter()
+                .filter(|c| c.connector == connector && c.stopped())
+                .count();
+            status.problem = match stopped {
+                0 => None,
+                1 => Some(format!("A change could not be sent to {}.", capitalized(&connector))),
+                n => Some(format!("{n} changes could not be sent to {}.", capitalized(&connector))),
+            };
+        }
         Ok(SyncView {
             connector: connector.clone(),
             token_set: self.extension.is_some(),
             settings: self.store.extension_settings(&connector)?,
-            status: self.status(),
+            status,
             projects: self.store.connector_projects(&connector)?,
         })
     }
@@ -437,13 +623,27 @@ impl TaskSync for SyncService {
         if self.extension.is_none() {
             return Ok(SyncChange::NoToken);
         }
-        self.change_settings(|settings| settings.connected_at = Some(self.clock.now()))?;
+        self.change_settings(|settings| {
+            settings.connected_at = Some(self.clock.now());
+            settings.consent = Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION });
+        })?;
         self.notice();
         Ok(SyncChange::Saved(self.view().await?))
     }
 
     async fn disconnect(&self) -> Result<SyncView, StoreError> {
-        self.change_settings(|settings| settings.connected_at = None)?;
+        // The changes are not carried into a later Approval. The items keep their state here; the next read after a
+        // reconnect is of everything and puts the Connector's state back.
+        let connector = self.connector();
+        in_transaction(self.transactions.as_ref(), || {
+            let mut settings = self.store.extension_settings(&connector)?;
+            settings.connected_at = None;
+            self.store.save_extension_settings(&connector, &settings)?;
+            for change in self.store.pending_changes()?.iter().filter(|c| c.connector == connector) {
+                self.store.remove_change(&change.key)?;
+            }
+            self.store.clear_sync_point(&connector)
+        })?;
         self.view().await
     }
 

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { SyncView } from "../capture/port";
-import { dropped, modeOf, settingsFor, settingsOf, stage, validInterval } from "./sync";
+import { dropped, modeOf, needsConfirm, settingsFor, settingsOf, stage, validInterval } from "./sync";
 
 const view: SyncView = {
   connector: "todoist",
   tokenSet: true,
   connected: true,
+  changesApproved: true,
   deletesWaiting: 0,
   intervalMinutes: 5,
   keepAll: false,
@@ -22,6 +23,12 @@ describe("sync", () => {
     expect(stage({ ...view, tokenSet: false, connected: false })).toBe("no-token");
     expect(stage({ ...view, connected: false })).toBe("offer");
     expect(stage(view)).toBe("connected");
+  });
+
+  it("an answer given to an earlier text asks again; one that is current, or none, does not", () => {
+    expect(needsConfirm({ ...view, changesApproved: false })).toBe(true);
+    expect(needsConfirm(view)).toBe(false);
+    expect(needsConfirm({ ...view, connected: false, changesApproved: false })).toBe(false);
   });
 
   it("the settings of a view are its choice and its interval", () => {

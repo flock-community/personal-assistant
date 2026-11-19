@@ -406,7 +406,8 @@ pub trait Tasks: Send + Sync {
     ) -> Result<TaskEdit<Task>, TaskError>;
 
     /// Marks the Task done or not done, keeping its place in the global rank. Done also completes its open Subtasks;
-    /// not done leaves them as they are. None for an unknown Task.
+    /// not done leaves them as they are. None for an unknown Task. The user's change: for a Linked Task or a linked
+    /// Subtask it is stored in the same transaction, to be sent by the next Sync (ADR 0049).
     async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, TaskError>;
 
     /// The deleted Task and its Subtasks, or None for an unknown one.
@@ -436,7 +437,8 @@ pub trait Tasks: Send + Sync {
         due: Option<NaiveDate>,
     ) -> Result<TaskEdit<Subtask>, TaskError>;
 
-    /// Marks the Subtask done or not done. None for an unknown Subtask.
+    /// Marks the Subtask done or not done. None for an unknown Subtask. For a linked Subtask the change is stored to be
+    /// sent, as `set_task_done` does.
     async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, TaskError>;
 
     /// The deleted Subtask, or None for an unknown one.

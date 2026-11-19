@@ -245,6 +245,7 @@ async fn a_sync_under_way_is_waited_for_and_the_next_sync_brings_the_linked_task
     let fake = app.fakes.task_extension.clone().unwrap();
     let settings = ExtensionSettings {
         connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+        consent: None,
         kept: Kept::Some(vec!["p1".into()]),
         interval_minutes: 15,
     };

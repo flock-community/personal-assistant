@@ -652,6 +652,7 @@ mod tasks {
                 "done": false,
                 "due": null,
                 "linked": null,
+                "pending": false,
                 "repeats": null,
             })
         );
@@ -770,6 +771,7 @@ mod tasks {
                 "done": false,
                 "due": null,
                 "linked": null,
+                "pending": false,
                 "repeats": null,
             }])
         );
@@ -950,7 +952,7 @@ mod tasks {
             .await;
         assert_eq!(
             edited,
-            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "linked": null, "repeats": null })
+            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "linked": null, "pending": false, "repeats": null })
         );
         assert_eq!(status, 200);
         let (status, done) =
@@ -1061,20 +1063,15 @@ mod tasks {
         (project.to_string(), task.to_string(), subtask.to_string())
     }
 
-    #[tokio::test]
-    async fn changing_anything_linked_is_a_conflict() {
-        let api = api();
-        let (project, task, subtask) = linked(&api);
-        let mine = self::task(&api, "Mine", None).await;
+    /// Every write on a linked Task, Subtask and Project except moving and ticking answers 409 with its code.
+    async fn assert_linked_writes_refused(api: &Api, project: &str, task: &str, subtask: &str) {
         let body = json!({ "title": "New", "description": "" });
         let refused = [
             ("PUT", format!("/tasks/{task}"), Some(body.clone()), "linked-task"),
-            ("PUT", format!("/tasks/{task}/done"), Some(json!({ "done": true })), "linked-task"),
             ("DELETE", format!("/tasks/{task}"), None, "linked-task"),
             ("PUT", format!("/tasks/{task}/project"), Some(json!({ "projectId": null })), "linked-task"),
             ("POST", format!("/tasks/{task}/subtasks"), Some(body.clone()), "linked-task"),
             ("PUT", format!("/subtasks/{subtask}"), Some(body.clone()), "linked-subtask"),
-            ("PUT", format!("/subtasks/{subtask}/done"), Some(json!({ "done": true })), "linked-subtask"),
             ("DELETE", format!("/subtasks/{subtask}"), None, "linked-subtask"),
             ("PUT", format!("/projects/{project}"), Some(body), "linked-project"),
             (
@@ -1090,6 +1087,14 @@ mod tasks {
             let (status, problem) = api.call(method, &path, body).await;
             assert_eq!((status, problem["code"].as_str()), (409, Some(code)), "{method} {path}");
         }
+    }
+
+    #[tokio::test]
+    async fn changing_anything_linked_is_a_conflict() {
+        let api = api();
+        let (project, task, subtask) = linked(&api);
+        let mine = self::task(&api, "Mine", None).await;
+        assert_linked_writes_refused(&api, &project, &task, &subtask).await;
 
         let (status, _) =
             api.call("PUT", &format!("/tasks/{task}/position"), Some(json!({ "position": 1 }))).await;
@@ -1102,6 +1107,67 @@ mod tasks {
         assert_eq!(status, 200);
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(titles(&tasks), ["Mine", "Water the plants"]);
+    }
+
+    #[tokio::test]
+    async fn ticking_a_linked_task_or_subtask_answers_200_and_the_listing_marks_it_pending_while_other_changes_stay_refused()
+     {
+        let api = api();
+        let (project, task, subtask) = linked(&api);
+
+        let (status, ticked) =
+            api.call("PUT", &format!("/subtasks/{subtask}/done"), Some(json!({ "done": true }))).await;
+        assert_eq!(
+            (status, ticked["done"].clone(), ticked["pending"].clone()),
+            (200, json!(true), json!(true))
+        );
+        let (status, ticked) =
+            api.call("PUT", &format!("/tasks/{task}/done"), Some(json!({ "done": true }))).await;
+        assert_eq!(
+            (status, ticked["done"].clone(), ticked["pending"].clone()),
+            (200, json!(true), json!(true))
+        );
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+        assert_eq!((tasks[0]["pending"].clone(), subtasks[0]["pending"].clone()), (json!(true), json!(true)));
+
+        // Unticking replaces the waiting change; it is still waiting.
+        let (status, reopened) =
+            api.call("PUT", &format!("/tasks/{task}/done"), Some(json!({ "done": false }))).await;
+        assert_eq!(
+            (status, reopened["done"].clone(), reopened["pending"].clone()),
+            (200, json!(false), json!(true))
+        );
+        assert_linked_writes_refused(&api, &project, &task, &subtask).await;
+    }
+
+    #[tokio::test]
+    async fn a_disclosure_that_belongs_to_no_session_lists_with_null_session_and_reply_and_can_be_erased() {
+        use pa_application::port::outbound::DisclosureStore;
+        use pa_domain::connector::{ApprovalChoice, Disclosure};
+        use pa_domain::model::{ApprovalId, DisclosureId};
+        let api = api();
+        let sent = Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: "todoist".into(),
+            tool: "complete".into(),
+            arguments: r#"{"id":"t1","key":"k1"}"#.into(),
+            approval_id: ApprovalId::mint(),
+            choice: ApprovalChoice::Always,
+            disclosed_at: "2026-11-19T08:00:00Z".parse().unwrap(),
+        };
+        DisclosureStore::save(&*api.fakes.store, &sent).unwrap();
+
+        let (_, listed) = api.call("GET", "/disclosures", None).await;
+        assert_eq!(
+            (listed[0]["sessionId"].clone(), listed[0]["replyId"].clone(), listed[0]["tool"].clone()),
+            (json!(null), json!(null), json!("complete"))
+        );
+        let (status, _) = api.call("DELETE", &format!("/disclosures/{}", sent.id), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
     }
 
     #[tokio::test]
@@ -1841,13 +1907,19 @@ mod sync {
     async fn the_sync_view_says_whether_a_token_is_set_and_lists_the_projects_with_the_choice() {
         let (_, without) = api().call("GET", "/sync", None).await;
         assert_eq!(without["tokenSet"], false);
-        assert_eq!(without["connected"], false);
+        assert_eq!(
+            (without["connected"].clone(), without["changesApproved"].clone()),
+            (json!(false), json!(false))
+        );
         let api = with_extension();
 
         let (status, connected) = api.call("POST", "/sync/connect", None).await;
         assert_eq!(status, 200);
         assert_eq!(connected["tokenSet"], true);
-        assert_eq!(connected["connected"], true);
+        assert_eq!(
+            (connected["connected"].clone(), connected["changesApproved"].clone()),
+            (json!(true), json!(true))
+        );
         assert_eq!((connected["running"].clone(), connected["syncedAt"].clone()), (json!(true), json!(null)));
         api.services.sync.run().await;
         let (_, connected) = api.call("GET", "/sync", None).await;
@@ -1866,6 +1938,26 @@ mod sync {
         assert!(!connected.to_string().contains("token-1"));
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks, json!([]));
+    }
+
+    #[tokio::test]
+    async fn an_answer_given_to_the_first_text_is_connected_but_does_not_approve_changes_until_confirmed_again()
+     {
+        use pa_application::port::outbound::SyncStore;
+        use pa_domain::tasks::{ExtensionSettings, Kept};
+        let api = with_extension();
+        let old = ExtensionSettings {
+            connected_at: Some("2026-11-18T08:00:00Z".parse().unwrap()),
+            consent: None,
+            kept: Kept::All,
+            interval_minutes: 5,
+        };
+        api.fakes.store.save_extension_settings("todoist", &old).unwrap();
+
+        let (_, view) = api.call("GET", "/sync", None).await;
+        assert_eq!((view["connected"].clone(), view["changesApproved"].clone()), (json!(true), json!(false)));
+        let (_, view) = api.call("POST", "/sync/connect", None).await;
+        assert_eq!((view["connected"].clone(), view["changesApproved"].clone()), (json!(true), json!(true)));
     }
 
     #[tokio::test]

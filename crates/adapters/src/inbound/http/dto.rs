@@ -228,6 +228,7 @@ pub(super) fn task(task: &Task) -> Value {
         "done": task.done,
         "due": task.due.map(|day| day.to_string()),
         "linked": task.link.as_ref().map(|l| &l.connector),
+        "pending": task.link.as_ref().is_some_and(|l| l.pending),
         "repeats": task.repeats,
     })
 }
@@ -241,6 +242,7 @@ pub(super) fn subtask(subtask: &Subtask) -> Value {
         "done": subtask.done,
         "due": subtask.due.map(|day| day.to_string()),
         "linked": subtask.link.as_ref().map(|l| &l.connector),
+        "pending": subtask.link.as_ref().is_some_and(|l| l.pending),
         "repeats": subtask.repeats,
     })
 }
@@ -435,8 +437,8 @@ pub(super) fn standing_approval(standing: &StandingApproval) -> Value {
 pub(crate) fn disclosure(disclosure: &Disclosure) -> Value {
     json!({
         "disclosureId": disclosure.id.to_string(),
-        "sessionId": disclosure.session_id.0,
-        "replyId": disclosure.reply_id.to_string(),
+        "sessionId": disclosure.session_id.as_ref().map(|s| &s.0),
+        "replyId": disclosure.reply_id.map(|r| r.to_string()),
         "connector": disclosure.connector,
         "tool": disclosure.tool,
         "arguments": disclosure.arguments,
@@ -686,6 +688,7 @@ pub(super) fn sync(view: &SyncView) -> Value {
         "connector": view.connector,
         "tokenSet": view.token_set,
         "connected": view.settings.connected_at.is_some(),
+        "changesApproved": view.settings.approves_changes().is_some(),
         "syncedAt": view.status.synced_at.map(instant),
         "problem": view.status.problem,
         "deletesWaiting": view.status.deletes_waiting,

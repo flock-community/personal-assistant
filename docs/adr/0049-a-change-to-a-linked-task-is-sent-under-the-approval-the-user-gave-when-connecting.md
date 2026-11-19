@@ -67,4 +67,9 @@ the client shows that a local change was replaced. A change on one side and a de
 - The Rank and a Task in no linked Project are never sent.
 - A user who wants to keep one kind of change on this machine cannot. The choice is the projects that are kept.
 - Completing a Linked Task that repeats follows ADR 0050.
+- Disconnecting removes the changes that were not sent yet. A later connect is a new Approval and sends none of them.
+- A change that failed three times is not sent again. The settings page says so, and the item then follows the
+  Connector. Each attempt writes a Disclosure.
+- A Disclosure of a send holds the id and the key that were sent, not the title.
+- Only complete and reopen are built. A change the model made to a Linked Task is still refused.
 - Open this again when a user loses an edit to the rule for one field changed on both sides.

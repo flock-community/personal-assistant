@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import type { SyncSettings, SyncView } from "../capture/port";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { dropped, modeOf, settingsFor, settingsOf, stage, validInterval, type KeepMode } from "./sync";
+import { dropped, modeOf, needsConfirm, settingsFor, settingsOf, stage, validInterval, type KeepMode } from "./sync";
 
 export type SyncOutcome = { ok: true; value: SyncView } | { ok: false; problem: string; code?: string };
 
@@ -48,10 +48,12 @@ export function UnkeptQuestion({
 /** What the user confirms once to connect (ADR 0047, ADR 0049): what the Extension reads and what it changes. */
 export function ConnectQuestion({
   intervalMinutes,
+  confirmLabel = "Connect",
   onConnect,
   onCancel,
 }: {
   intervalMinutes: number;
+  confirmLabel?: string;
   onConnect: () => void;
   onCancel: () => void;
 }) {
@@ -61,14 +63,11 @@ export function ConnectQuestion({
         It reads: your Todoist projects and all their tasks and sub-tasks, every {intervalMinutes} minutes. It keeps here
         only those of the projects you choose.
       </p>
-      <p className="m-0">
-        It changes: nothing at Todoist in this version. A later version sends the changes you make here to a Linked Task:
-        complete, change, create and delete.
-      </p>
+      <p className="m-0">It changes: a task you complete or reopen here is completed or reopened at Todoist.</p>
       <p className="m-0">It sends nothing from your conversations.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={onConnect} className="hud-button hud-button-primary">
-          Connect
+          {confirmLabel}
         </button>
         <button type="button" onClick={onCancel} className="hud-button">
           Cancel
@@ -174,27 +173,27 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
       {where === "offer" && (
         <>
           <p className="m-0 mb-2 text-sm text-muted">
-            Keep tasks from your Todoist projects here as Linked Tasks. Nothing is changed at Todoist.
+            Keep tasks from your Todoist projects here as Linked Tasks. A task you complete or reopen here is completed or
+            reopened at Todoist.
           </p>
           <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="hud-button hud-button-primary">
             Connect Todoist
           </button>
-          {confirming && (
-            <ConfirmDialog label="Connect Todoist" onClose={() => setConfirming(false)}>
-              <ConnectQuestion
-                intervalMinutes={view.intervalMinutes}
-                onCancel={() => setConfirming(false)}
-                onConnect={() => {
-                  setConfirming(false);
-                  void run(onConnect);
-                }}
-              />
-            </ConfirmDialog>
-          )}
         </>
       )}
       {where === "connected" && (
         <form onSubmit={save} aria-label="Todoist settings" noValidate>
+          {needsConfirm(view) && (
+            <div role="alert" className="mb-2 text-sm text-warn">
+              <p className="m-0">
+                You connected Todoist when it changed nothing at Todoist. Until you confirm the new text, changes you make
+                to Todoist tasks here wait and are not sent.
+              </p>
+              <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="hud-button mt-1">
+                Confirm what Todoist changes
+              </button>
+            </div>
+          )}
           {!view.tokenSet && <p className="m-0 mb-2 text-sm text-warn">The backend has no token now, so nothing is read.</p>}
           <fieldset className="settings-section">
             <legend className="hud-label">Projects to keep</legend>
@@ -254,6 +253,19 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
             <p className="m-0 text-sm text-muted">{view.deletesWaiting} deleted tasks are removed at the next Sync.</p>
           )}
         </form>
+      )}
+      {confirming && (
+        <ConfirmDialog label={where === "offer" ? "Connect Todoist" : "Confirm Todoist"} onClose={() => setConfirming(false)}>
+          <ConnectQuestion
+            intervalMinutes={view.intervalMinutes}
+            confirmLabel={where === "offer" ? "Connect" : "Confirm"}
+            onCancel={() => setConfirming(false)}
+            onConnect={() => {
+              setConfirming(false);
+              void run(onConnect);
+            }}
+          />
+        </ConfirmDialog>
       )}
       {asking && (
         <ConfirmDialog label="Stop keeping projects" onClose={() => setAsking(undefined)}>

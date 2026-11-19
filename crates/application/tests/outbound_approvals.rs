@@ -342,7 +342,7 @@ async fn allowing_once_calls_the_connector_once_after_its_disclosure_and_the_rep
     let seen = app.connector().disclosures_at_call.lock().unwrap().clone();
     assert_eq!(seen[0].iter().map(|d| d.arguments.as_str()).collect::<Vec<_>>(), [r#"{"query":"visa"}"#]);
     let disclosure = app.disclosures().await.remove(0);
-    assert_eq!(disclosure.reply_id, messages[1].id());
+    assert_eq!(disclosure.reply_id, Some(messages[1].id()));
     assert_eq!(disclosure.approval_id, approval);
     assert_eq!(disclosure.choice, ApprovalChoice::Once);
     assert_eq!(disclosure.connector, "stub");

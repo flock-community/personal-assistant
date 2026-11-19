@@ -259,11 +259,11 @@ export interface StandingApproval {
   grantedAt: string;
 }
 
-/** One thing that left the machine: the exact arguments sent, and the Approval it went out under. */
+/** One thing that left the machine: the exact arguments sent, and the Approval it went out under. A Sync's send belongs to no Session and no reply. */
 export interface Disclosure {
   disclosureId: string;
-  sessionId: SessionId;
-  replyId: MessageId;
+  sessionId?: SessionId;
+  replyId?: MessageId;
   connector: string;
   tool: string;
   arguments: string;
@@ -335,6 +335,8 @@ export interface Task {
   due?: string | null;
   /** The Connector this Linked Task comes from; absent (or null on the wire) for a Task that stays on this machine. */
   linked?: string | null;
+  /** The user completed or reopened it here and the Sync has not sent that to the Connector yet. */
+  pending?: boolean;
   /** The Connector's rule as text, for a Linked Task that repeats. */
   repeats?: string | null;
 }
@@ -350,6 +352,8 @@ export interface Subtask {
   /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
   due?: string | null;
   linked?: string | null;
+  /** As for a Task: the change waits to be sent. */
+  pending?: boolean;
   repeats?: string | null;
 }
 
@@ -492,6 +496,8 @@ export interface SyncView {
   connector: string;
   tokenSet: boolean;
   connected: boolean;
+  /** The user's answer covers what the dialog says now. False for an answer to an earlier text: nothing is sent until they confirm again. */
+  changesApproved: boolean;
   syncedAt?: string;
   problem?: string;
   deletesWaiting: number;

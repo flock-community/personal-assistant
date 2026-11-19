@@ -24,7 +24,11 @@ fn to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
 fn link(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Link>> {
     let connector: Option<String> = row.get(column)?;
     let external_id: Option<String> = row.get(column + 1)?;
-    Ok(connector.zip(external_id).map(|(connector, external_id)| Link { connector, external_id }))
+    Ok(connector.zip(external_id).map(|(connector, external_id)| Link {
+        connector,
+        external_id,
+        pending: false,
+    }))
 }
 
 fn due_day(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<NaiveDate>> {

@@ -87,17 +87,20 @@ impl Approvals for ApprovalService {
         let ports = &self.ports;
         in_transaction(ports.transactions.as_ref(), || {
             let Some(disclosure) = ports.disclosures.delete(id)? else { return Ok(None) };
-            ports.approvals.erase_content(
-                &disclosure.session_id,
-                &disclosure.connector,
-                &disclosure.tool,
-                &disclosure.arguments,
-            )?;
-            ports.sessions.erase_exchange_content(
-                disclosure.reply_id,
-                &format!("{}_{}", disclosure.connector, disclosure.tool),
-                &disclosure.arguments,
-            )?;
+            // A send of a Sync has no Session, so no request or reply holds its content.
+            if let (Some(session_id), Some(reply_id)) = (&disclosure.session_id, disclosure.reply_id) {
+                ports.approvals.erase_content(
+                    session_id,
+                    &disclosure.connector,
+                    &disclosure.tool,
+                    &disclosure.arguments,
+                )?;
+                ports.sessions.erase_exchange_content(
+                    reply_id,
+                    &format!("{}_{}", disclosure.connector, disclosure.tool),
+                    &disclosure.arguments,
+                )?;
+            }
             Ok(Some(disclosure))
         })
     }

@@ -23,7 +23,10 @@ use pa_domain::model::{
     UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, RoundOutcome};
-use pa_domain::tasks::{ExtensionSettings, Kept, Project, RemoteProject, RemoteTask, Subtask, Task};
+use pa_domain::tasks::{
+    Author, Consent, ExtensionSettings, Kept, PendingChange, Project, RemoteProject, RemoteTask, Subtask,
+    Task,
+};
 use pa_domain::vault::VaultChoice;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -42,6 +45,8 @@ const KEPT: &[&str] = &[
 
 /// A word that appears in nothing but the Personal Data, so the file can be searched for it.
 const TOKEN: &str = "zzqwombatrix";
+
+const CONSENT: Consent = Consent { id: ApprovalId(uuid::Uuid::from_u128(7)), version: 1 };
 
 fn at(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
@@ -186,8 +191,8 @@ fn fill(store: &SqliteStore) -> SessionId {
         store,
         &Disclosure {
             id: DisclosureId::mint(),
-            session_id: session.clone(),
-            reply_id: reply.id,
+            session_id: Some(session.clone()),
+            reply_id: Some(reply.id),
             connector: "gmail".into(),
             tool: "search_messages".into(),
             arguments: exchange.call.arguments.clone(),
@@ -320,11 +325,40 @@ fn fill(store: &SqliteStore) -> SessionId {
             "todoist",
             &ExtensionSettings {
                 connected_at: Some(at("2026-11-19T08:00:00Z")),
+                consent: Some(CONSENT),
                 kept: Kept::Some(vec!["p1".into()]),
                 interval_minutes: 15,
             },
         )
         .unwrap();
+    // A change waiting to be sent, and the Disclosure of an earlier send, which belongs to no Session (ADR 0049).
+    store
+        .add_change(&PendingChange {
+            connector: "todoist".into(),
+            external_id: format!("t-{TOKEN}"),
+            done: true,
+            key: format!("key-{TOKEN}"),
+            author: Author::User,
+            made_at: at("2026-11-19T08:00:00Z"),
+            attempts: 0,
+            tried: None,
+        })
+        .unwrap();
+    DisclosureStore::save(
+        store,
+        &Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: "todoist".into(),
+            tool: "item_close".into(),
+            arguments: format!("{{\"id\":\"t-{TOKEN}\",\"title\":\"Milk {TOKEN}\"}}"),
+            approval_id: CONSENT.id,
+            choice: ApprovalChoice::Always,
+            disclosed_at: at("2026-11-19T08:00:01Z"),
+        },
+    )
+    .unwrap();
     session
 }
 
@@ -357,7 +391,7 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
 
     assert_eq!(
         erased,
-        ErasedData { sessions: 1, messages: 2, facts: 2, relations: 1, disclosures: 1, attachments: 1 }
+        ErasedData { sessions: 1, messages: 2, facts: 2, relations: 1, disclosures: 2, attachments: 1 }
     );
     let raw = Connection::open(&path).unwrap();
     let tables: Vec<String> = raw
@@ -379,6 +413,7 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
         store.extension_settings("todoist").unwrap(),
         ExtensionSettings {
             connected_at: Some(at("2026-11-19T08:00:00Z")),
+            consent: Some(CONSENT),
             kept: Kept::Some(vec!["p1".into()]),
             interval_minutes: 15
         }

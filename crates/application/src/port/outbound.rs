@@ -23,7 +23,10 @@ use pa_domain::model::{
 };
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
-use pa_domain::tasks::{ExtensionSettings, Project, RemoteProject, RemoteTask, Subtask, Task, TaskChanges};
+use pa_domain::tasks::{
+    Completion, ExtensionSettings, PendingChange, Project, RemoteProject, RemoteTask, Subtask, Task,
+    TaskChanges,
+};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
 use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
@@ -844,6 +847,12 @@ pub trait TaskExtension: Send + Sync {
 
     /// One task by its id. None when the Connector says it is deleted.
     async fn task(&self, id: &str) -> Result<Option<RemoteTask>, ExtensionError>;
+
+    /// The contract's first write (ADR 0049, ADR 0050): completes the task, or reopens it for `done` false. `key` is
+    /// made once per change and sent on every retry, so the Connector carries the change out once. Answers the task as
+    /// the Connector now has it, which for a task that repeats is not done with a later due day, and the next task
+    /// when the Connector made one. None when the Connector says the task is gone.
+    async fn complete(&self, id: &str, done: bool, key: &str) -> Result<Option<Completion>, ExtensionError>;
 }
 
 /// A local Project and the project at the Connector it is the copy of.
@@ -858,6 +867,7 @@ pub struct LinkedProject {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedItem {
     pub external_id: String,
+    pub title: String,
     pub done: bool,
     /// The id at the Connector of the project the item is in; for a Subtask, the project of its Task.
     pub project: Option<String>,
@@ -897,6 +907,17 @@ pub trait SyncStore: Send + Sync {
 
     /// The Linked Tasks and linked Subtasks of the Connector.
     fn linked(&self, connector: &str) -> Result<Vec<LinkedItem>, StoreError>;
+
+    /// Every change not yet sent, of every Connector, oldest first.
+    fn pending_changes(&self) -> Result<Vec<PendingChange>, StoreError>;
+
+    fn add_change(&self, change: &PendingChange) -> Result<(), StoreError>;
+
+    /// Removes the change with this key.
+    fn remove_change(&self, key: &str) -> Result<(), StoreError>;
+
+    /// Counts a send started for the change with this key, and keeps the key and done value as the last tried.
+    fn note_attempt(&self, key: &str) -> Result<(), StoreError>;
 
     /// Marks the Linked Task or linked Subtask done. False when no local item has this link.
     fn complete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError>;

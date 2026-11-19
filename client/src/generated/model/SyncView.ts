@@ -7,6 +7,7 @@ export type SyncView = {
   "connector": string,
   "tokenSet": boolean,
   "connected": boolean,
+  "changesApproved": boolean,
   "syncedAt": Instant | undefined,
   "problem": string | undefined,
   "deletesWaiting": number,

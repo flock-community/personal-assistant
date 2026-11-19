@@ -385,8 +385,8 @@ const DISCLOSURE_COLUMNS: &str =
 fn to_disclosure(row: &Row<'_>) -> rusqlite::Result<Disclosure> {
     Ok(Disclosure {
         id: DisclosureId(row.get::<_, Id>(0)?.0),
-        session_id: SessionId(row.get(1)?),
-        reply_id: message_id(row.get(2)?),
+        session_id: row.get::<_, Option<String>>(1)?.map(SessionId),
+        reply_id: row.get::<_, Option<Id>>(2)?.map(message_id),
         connector: row.get(3)?,
         tool: row.get(4)?,
         arguments: row.get(5)?,
@@ -403,8 +403,8 @@ impl DisclosureStore for SqliteStore {
                 &format!("INSERT INTO disclosures ({DISCLOSURE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
                 params![
                     Id(d.id.0),
-                    d.session_id.0,
-                    Id(d.reply_id.0),
+                    d.session_id.as_ref().map(|s| &s.0),
+                    d.reply_id.map(|r| Id(r.0)),
                     d.connector,
                     d.tool,
                     d.arguments,

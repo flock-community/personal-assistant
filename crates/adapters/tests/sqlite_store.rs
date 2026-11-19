@@ -416,8 +416,10 @@ mod facts {
 
 mod tasks {
     use pa_application::port::inbound::TaskAssignment;
-    use pa_domain::model::{ProjectId, TaskId};
-    use pa_domain::tasks::{ExtensionSettings, Kept, Link, Project, RemoteProject, RemoteTask, Task};
+    use pa_domain::model::{ApprovalId, ProjectId, TaskId};
+    use pa_domain::tasks::{
+        Consent, ExtensionSettings, Kept, Link, Project, RemoteProject, RemoteTask, Task,
+    };
 
     use super::*;
 
@@ -811,11 +813,17 @@ mod tasks {
 
         let all = db.store.all_tasks().unwrap();
         assert_eq!(titles(&all, |t| &t.title), ["one", "two", "Buy milk"]);
-        assert_eq!(all[2].link, Some(Link { connector: "todoist".into(), external_id: "t1".into() }));
+        assert_eq!(
+            all[2].link,
+            Some(Link { connector: "todoist".into(), external_id: "t1".into(), pending: false })
+        );
         assert_eq!(all[2].project, Some(shopping));
         assert_eq!(all[0].link, None);
         let projects = db.store.projects().unwrap();
-        assert_eq!(projects[0].link, Some(Link { connector: "todoist".into(), external_id: "p1".into() }));
+        assert_eq!(
+            projects[0].link,
+            Some(Link { connector: "todoist".into(), external_id: "p1".into(), pending: false })
+        );
     }
 
     #[test]
@@ -857,12 +865,18 @@ mod tasks {
         let db = db();
         assert_eq!(
             db.store.extension_settings("todoist").unwrap(),
-            ExtensionSettings { connected_at: None, kept: Kept::Some(vec![]), interval_minutes: 5 }
+            ExtensionSettings {
+                connected_at: None,
+                consent: None,
+                kept: Kept::Some(vec![]),
+                interval_minutes: 5
+            }
         );
 
         for kept in [Kept::All, Kept::Some(vec!["p1".into(), "p2".into()])] {
             let saved = ExtensionSettings {
                 connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+                consent: Some(Consent { id: ApprovalId::mint(), version: 1 }),
                 kept,
                 interval_minutes: 15,
             };
@@ -944,7 +958,10 @@ mod tasks {
 
         assert_eq!(subtask_titles(&db, milk), ["mine", "Semi-skimmed", "Organic"]);
         let stored = db.store.all_subtasks().unwrap().into_iter().find(|s| s.id == id).unwrap();
-        assert_eq!(stored.link, Some(Link { connector: "todoist".into(), external_id: "s1".into() }));
+        assert_eq!(
+            stored.link,
+            Some(Link { connector: "todoist".into(), external_id: "s1".into(), pending: false })
+        );
         assert_eq!(own.link, None);
         assert_eq!(db.store.top_level_of("todoist", "t1").unwrap(), Some(milk));
         assert_eq!(db.store.top_level_of("todoist", "s2").unwrap(), Some(milk));
@@ -1837,6 +1854,10 @@ mod modes {
 }
 
 mod migrations {
+    use pa_application::port::outbound::DisclosureStore;
+    use pa_domain::connector::{ApprovalChoice, Disclosure};
+    use pa_domain::model::{ApprovalId, DisclosureId};
+
     use super::*;
 
     #[test]
@@ -1849,7 +1870,83 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 24);
+        assert_eq!(versions, 26);
+    }
+
+    /// A database as it was at `version`, with the migrations up to it applied and recorded.
+    fn database_at(version: i64) -> (TempDir, PathBuf, Connection) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for each in 1..=version {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{each}__")))
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [each])
+                .unwrap();
+        }
+        (dir, path, raw)
+    }
+
+    #[test]
+    fn v25_adds_the_table_of_changes_and_the_consent_to_a_database_of_v24_and_an_old_answer_covers_no_send() {
+        use pa_application::port::outbound::SyncStore;
+        let (_dir, path, raw) = database_at(24);
+        raw.execute_batch(
+            "INSERT INTO extension_settings (connector, connected_at, keep_all, chosen, interval_minutes)
+             VALUES ('todoist', 1000000, 1, '[]', 5)",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let settings = store.extension_settings("todoist").unwrap();
+        assert!(settings.connected_at.is_some());
+        assert_eq!((settings.consent, settings.approves_changes()), (None, None));
+        assert!(store.pending_changes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn v26_lets_a_disclosure_belong_to_no_session_and_keeps_the_one_a_database_of_v25_had() {
+        let (_dir, path, raw) = database_at(25);
+        raw.execute_batch(
+            "INSERT INTO sessions (id, opened_at) VALUES ('s1', 0);
+             INSERT INTO disclosures (id, session_id, reply_id, connector, tool, arguments, approval_id, choice, disclosed_at) VALUES
+                 ('00000000-0000-4000-8000-000000000001', 's1', '00000000-0000-4000-8000-000000000002', 'gmail', 'search', '{}', '00000000-0000-4000-8000-000000000003', 'ONCE', 5),
+                 ('00000000-0000-4000-8000-000000000004', 's1', '00000000-0000-4000-8000-000000000005', 'gmail', 'get', '{}', '00000000-0000-4000-8000-000000000006', 'SESSION', 6);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let kept = DisclosureStore::all(&store).unwrap();
+        assert_eq!(kept.iter().map(|d| d.tool.as_str()).collect::<Vec<_>>(), ["get", "search"]);
+        assert!(kept.iter().all(|d| d.session_id == Some(SessionId("s1".into())) && d.reply_id.is_some()));
+        let sent = Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: "todoist".into(),
+            tool: "item_close".into(),
+            arguments: r#"{"id":"t1","title":"Milk"}"#.into(),
+            approval_id: ApprovalId::mint(),
+            choice: ApprovalChoice::Always,
+            disclosed_at: instant("2026-11-19T08:00:00Z"),
+        };
+        DisclosureStore::save(&store, &sent).unwrap();
+        assert_eq!(DisclosureStore::all(&store).unwrap()[0], sent);
+        assert!(store.exists_for(sent.approval_id).unwrap());
+        assert_eq!(DisclosureStore::delete(&store, sent.id).unwrap(), Some(sent));
     }
 
     #[test]

@@ -32,6 +32,7 @@ const ERASED: &[&str] = &[
     "DELETE FROM round_briefs",
     "DELETE FROM round_watermarks",
     "DELETE FROM rounds",
+    "DELETE FROM pending_changes",
     "DELETE FROM sync_points",
     "DELETE FROM connector_projects",
     "DELETE FROM subtasks",

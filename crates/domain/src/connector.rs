@@ -169,12 +169,13 @@ pub struct StandingApproval {
     pub granted_at: DateTime<Utc>,
 }
 
-/// The record of one call that left the machine, written before it was sent. Personal Data.
+/// The record of one call that left the machine, written before it was sent. Personal Data. A Sync sends outside any
+/// Session (ADR 0049): its Disclosure has no Session and no reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Disclosure {
     pub id: DisclosureId,
-    pub session_id: SessionId,
-    pub reply_id: MessageId,
+    pub session_id: Option<SessionId>,
+    pub reply_id: Option<MessageId>,
     pub connector: String,
     pub tool: String,
     pub arguments: String,

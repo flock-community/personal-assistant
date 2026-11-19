@@ -388,8 +388,8 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
     let close_reply = records.first.messages[1].id();
     let disclosure = Disclosure {
         id: DisclosureId(uuid("d15c0000")),
-        session_id: records.first.id.clone(),
-        reply_id: close_reply,
+        session_id: Some(records.first.id.clone()),
+        reply_id: Some(close_reply),
         connector: "mail".into(),
         tool: "search".into(),
         arguments: r#"{"query":"visa"}"#.into(),
@@ -432,6 +432,46 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
     assert!(page(&pages, "Disclosures").contains(r#"{"query":"visa"}"#));
     assert!(page(&pages, "Index").contains("## Disclosures (1)\n\n- [[Disclosures]]"));
     assert!(render(&records).iter().all(|p| p.title != "Disclosures"));
+}
+
+#[test]
+fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosures_page_and_in_no_session() {
+    use pa_domain::connector::{ApprovalChoice, Disclosure};
+    use pa_domain::model::{ApprovalId, DisclosureId};
+
+    let records = records();
+    let sent = Disclosure {
+        id: DisclosureId(uuid("d15c0001")),
+        session_id: None,
+        reply_id: None,
+        connector: "todoist".into(),
+        tool: "item_close".into(),
+        arguments: r#"{"id":"t1","title":"Buy milk"}"#.into(),
+        approval_id: ApprovalId(uuid("a0a00001")),
+        choice: ApprovalChoice::Always,
+        disclosed_at: at(16, 2),
+    };
+    let pages = audit_export(&AuditRecords {
+        sessions: &[records.first.clone(), records.second.clone()],
+        facts: &records.facts,
+        threads: &HashMap::from([(records.r#move.id, records.r#move.clone())]),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: std::slice::from_ref(&sent),
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        mail_assist: &[],
+        briefs: &[],
+        place: &place(),
+    });
+
+    assert!(page(&pages, "Disclosures").contains(
+        "- 2026-09-16 08:02 · todoist item_close · {\"id\":\"t1\",\"title\":\"Buy milk\"} · always · no Session\n"
+    ));
+    assert!(page(&pages, "Index").contains("## Disclosures (1)\n\n- [[Disclosures]]"));
+    for title in ["Session 2026-09-16 aaaa", "Session 2026-09-23 bbbb"] {
+        assert!(!page(&pages, title).contains("Sent out"));
+    }
 }
 
 #[test]
