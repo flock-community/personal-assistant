@@ -8,7 +8,7 @@ import { ariaKeys, isMac, keysLabel } from "./shortcuts";
 /** Mod+. opens the Mode menu from the field. */
 const MODE_KEY = ".";
 
-/** A file in the composer. "uploading" and "local" send fine: the drain uploads it again before the Message. */
+/** A file in the composer. A "local" one sends fine: the drain uploads it again before the Message. */
 interface Attached {
   pending: PendingAttachment;
   info: AttachmentInfo;
@@ -129,8 +129,9 @@ export function Composer({
   async function capture() {
     const trimmed = text.trim();
     if (!trimmed && attached.length === 0) return;
-    if (attached.some((a) => a.state === "refused")) {
-      setNotice("Remove the files that were refused before sending");
+    const blocked = sendBlocked(attached.map((a) => a.state));
+    if (blocked) {
+      setNotice(blocked);
       return;
     }
     const sending = attached;
@@ -374,4 +375,14 @@ export function Composer({
 /** The field's text with [offered] in it: on a line of its own after what the user already typed. */
 export function takeOffered(typed: string, offered: string): string {
   return typed.trim().length === 0 ? offered : `${typed.replace(/\s+$/, "")}\n${offered}`;
+}
+
+/**
+ * Why Send waits, if it does. A file still uploading may yet be refused, and a refused one would hold its Message in
+ * the buffer for good; one that could not reach the backend ("local") goes up with the drain.
+ */
+export function sendBlocked(states: Attached["state"][]): string | undefined {
+  if (states.includes("refused")) return "Remove the files that were refused before sending";
+  if (states.includes("uploading")) return "Wait for the files to finish uploading";
+  return undefined;
 }
