@@ -9,8 +9,8 @@ use pa_application::harness::InvalidSetting;
 use pa_application::port::inbound::{
     AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, MailAssistError,
     MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure, SubtaskCreation,
-    TaskAssignment, TaskCreation, TaskEdit, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent,
-    VoiceNoteOutcome,
+    TaskAssignment, TaskCreation, TaskEdit, TaskError, VaultChange, VaultRefusal, VoiceNote,
+    VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
 use pa_domain::connector::ApprovalChoice;
@@ -30,9 +30,10 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, AssignmentDto, DoneDto, DraftDto, DraftRevisionDto, EraseEverythingDto, EraseFactsDto,
-    FindFactsDto, MailDraftBodyDto, ModeCatalogDto, ModelChoiceDto, NameDto, OpenSessionRequest, PositionDto,
-    RetryReplyDto, SendMessagesDto, TaskChangeDto, TaskDraftDto, VaultChoiceDto,
+    ApprovalAnswerDto, ArchivedDto, AssignmentDto, DoneDto, DraftDto, DraftRevisionDto, EraseEverythingDto,
+    EraseFactsDto, FindFactsDto, MailDraftBodyDto, ModeCatalogDto, ModelChoiceDto, NameDto,
+    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskChangeDto, TaskDraftDto,
+    VaultChoiceDto,
 };
 
 mod params {
@@ -63,8 +64,10 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(create_project)
         .route(move_project)
         .route(edit_project)
+        .route(archive_project)
         .route(delete_project)
         .route(list_all_tasks)
+        .route(list_archived_tasks)
         .route(create_task)
         .route(move_task)
         .route(assign_task)
@@ -386,6 +389,15 @@ fn project_not_found() -> JsonResponse {
     problem(StatusCode::NOT_FOUND, "project-not-found", None)
 }
 
+/// The answer to a change in an archived Project: 409, until the user brings it back.
+fn answer<T>(result: Result<T, TaskError>, on_done: impl FnOnce(T) -> JsonResponse) -> Result<JsonResponse> {
+    match result {
+        Ok(done) => Ok(on_done(done)),
+        Err(TaskError::Archived) => Ok(problem(StatusCode::CONFLICT, "project-archived", None)),
+        Err(TaskError::Store(failed)) => Err(failed.into()),
+    }
+}
+
 fn blank_title() -> JsonResponse {
     problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("title".into()))
 }
@@ -417,11 +429,19 @@ async fn move_project(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<
 #[route(PUT "/projects/{id}")]
 async fn edit_project(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
-    Ok(match inbound(cx).tasks.edit_project(id, &body.title, &body.description).await? {
+    answer(inbound(cx).tasks.edit_project(id, &body.title, &body.description).await, |edit| match edit {
         TaskEdit::Edited(project) => ok(dto::project(&project)),
         TaskEdit::Unknown => project_not_found(),
         TaskEdit::Blank => blank_title(),
     })
+}
+
+/// Archives the Project, or brings it back for `archived` false. Its Tasks stay, hidden until it is brought back.
+#[route(PUT "/projects/{id}/archived")]
+async fn archive_project(cx: &Cx, JsonBody(body): JsonBody<ArchivedDto>) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
+    let archived = inbound(cx).tasks.archive_project(id, body.archived).await?;
+    Ok(archived.map_or_else(project_not_found, |project| ok(dto::project(&project))))
 }
 
 /// Its Tasks stay, in no Project.
@@ -434,10 +454,17 @@ async fn delete_project(cx: &Cx) -> Result<JsonResponse> {
     Ok(deleted.map_or_else(project_not_found, |project| ok(dto::project(&project))))
 }
 
-/// Every Task of every Project in the one global rank, first priority first.
+/// Every Task of a Project that is not archived, in the one global rank, first priority first.
 #[route(GET "/tasks")]
 async fn list_all_tasks(cx: &Cx) -> Result<JsonResponse> {
     let tasks = inbound(cx).tasks.all_tasks().await?;
+    Ok(ok(Value::Array(tasks.iter().map(dto::task).collect())))
+}
+
+/// The Tasks of the archived Projects, in the global rank.
+#[route(GET "/archived-tasks")]
+async fn list_archived_tasks(cx: &Cx) -> Result<JsonResponse> {
+    let tasks = inbound(cx).tasks.archived_tasks().await?;
     Ok(ok(Value::Array(tasks.iter().map(dto::task).collect())))
 }
 
@@ -467,17 +494,19 @@ async fn create_task(cx: &Cx, JsonBody(body): JsonBody<TaskDraftDto>) -> Result<
         Err(invalid) => return Ok(invalid),
     };
     let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
-    Ok(match inbound(cx).tasks.create_task(project, &body.title, &body.description, due).await? {
-        TaskCreation::Created(task) => ok(dto::task(&task)),
-        TaskCreation::UnknownProject => project_not_found(),
-        TaskCreation::Blank => blank_title(),
+    answer(inbound(cx).tasks.create_task(project, &body.title, &body.description, due).await, |created| {
+        match created {
+            TaskCreation::Created(task) => ok(dto::task(&task)),
+            TaskCreation::UnknownProject => project_not_found(),
+            TaskCreation::Blank => blank_title(),
+        }
     })
 }
 
 #[route(PUT "/tasks/{id}/position")]
 async fn move_task(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
-    Ok(match inbound(cx).tasks.move_task(id, body.position).await? {
+    answer(inbound(cx).tasks.move_task(id, body.position).await, |moved| match moved {
         Some(tasks) => ok(Value::Array(tasks.iter().map(dto::task).collect())),
         None => task_not_found(),
     })
@@ -487,7 +516,7 @@ async fn move_task(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<Jso
 async fn assign_task(cx: &Cx, JsonBody(body): JsonBody<AssignmentDto>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
     let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
-    Ok(match inbound(cx).tasks.assign_task(id, project).await? {
+    answer(inbound(cx).tasks.assign_task(id, project).await, |assigned| match assigned {
         TaskAssignment::Assigned(task) => ok(dto::task(&task)),
         TaskAssignment::UnknownTask => task_not_found(),
         TaskAssignment::UnknownProject => project_not_found(),
@@ -501,7 +530,7 @@ async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<J
         Err(invalid) => return Ok(invalid),
     };
     let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
-    Ok(match inbound(cx).tasks.edit_task(id, &body.title, &body.description, due).await? {
+    answer(inbound(cx).tasks.edit_task(id, &body.title, &body.description, due).await, |edit| match edit {
         TaskEdit::Edited(task) => ok(dto::task(&task)),
         TaskEdit::Unknown => task_not_found(),
         TaskEdit::Blank => blank_title(),
@@ -511,20 +540,18 @@ async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<J
 /// Keeps its place in the global rank.
 #[route(PUT "/tasks/{id}/done")]
 async fn set_task_done(cx: &Cx, JsonBody(body): JsonBody<DoneDto>) -> Result<JsonResponse> {
-    let done = match uuid_param(cx) {
-        Some(id) => inbound(cx).tasks.set_task_done(TaskId(id), body.done).await?,
-        None => None,
-    };
-    Ok(done.map_or_else(task_not_found, |task| ok(dto::task(&task))))
+    let Some(id) = uuid_param(cx) else { return Ok(task_not_found()) };
+    answer(inbound(cx).tasks.set_task_done(TaskId(id), body.done).await, |done| {
+        done.map_or_else(task_not_found, |task| ok(dto::task(&task)))
+    })
 }
 
 #[route(DELETE "/tasks/{id}")]
 async fn delete_task(cx: &Cx) -> Result<JsonResponse> {
-    let deleted = match uuid_param(cx) {
-        Some(id) => inbound(cx).tasks.delete_task(TaskId(id)).await?,
-        None => None,
-    };
-    Ok(deleted.map_or_else(task_not_found, |task| ok(dto::task(&task))))
+    let Some(id) = uuid_param(cx) else { return Ok(task_not_found()) };
+    answer(inbound(cx).tasks.delete_task(TaskId(id)).await, |deleted| {
+        deleted.map_or_else(task_not_found, |task| ok(dto::task(&task)))
+    })
 }
 
 fn subtask_not_found() -> JsonResponse {
@@ -545,17 +572,19 @@ async fn create_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Res
         Err(invalid) => return Ok(invalid),
     };
     let Some(task) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
-    Ok(match inbound(cx).tasks.create_subtask(task, &body.title, &body.description, due).await? {
-        SubtaskCreation::Created(subtask) => ok(dto::subtask(&subtask)),
-        SubtaskCreation::UnknownTask => task_not_found(),
-        SubtaskCreation::Blank => blank_title(),
+    answer(inbound(cx).tasks.create_subtask(task, &body.title, &body.description, due).await, |created| {
+        match created {
+            SubtaskCreation::Created(subtask) => ok(dto::subtask(&subtask)),
+            SubtaskCreation::UnknownTask => task_not_found(),
+            SubtaskCreation::Blank => blank_title(),
+        }
     })
 }
 
 #[route(PUT "/subtasks/{id}/position")]
 async fn move_subtask(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(SubtaskId) else { return Ok(subtask_not_found()) };
-    Ok(match inbound(cx).tasks.move_subtask(id, body.position).await? {
+    answer(inbound(cx).tasks.move_subtask(id, body.position).await, |moved| match moved {
         Some(subtasks) => ok(Value::Array(subtasks.iter().map(dto::subtask).collect())),
         None => subtask_not_found(),
     })
@@ -568,7 +597,7 @@ async fn edit_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Resul
         Err(invalid) => return Ok(invalid),
     };
     let Some(id) = uuid_param(cx).map(SubtaskId) else { return Ok(subtask_not_found()) };
-    Ok(match inbound(cx).tasks.edit_subtask(id, &body.title, &body.description, due).await? {
+    answer(inbound(cx).tasks.edit_subtask(id, &body.title, &body.description, due).await, |edit| match edit {
         TaskEdit::Edited(subtask) => ok(dto::subtask(&subtask)),
         TaskEdit::Unknown => subtask_not_found(),
         TaskEdit::Blank => blank_title(),
@@ -577,20 +606,18 @@ async fn edit_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Resul
 
 #[route(PUT "/subtasks/{id}/done")]
 async fn set_subtask_done(cx: &Cx, JsonBody(body): JsonBody<DoneDto>) -> Result<JsonResponse> {
-    let done = match uuid_param(cx) {
-        Some(id) => inbound(cx).tasks.set_subtask_done(SubtaskId(id), body.done).await?,
-        None => None,
-    };
-    Ok(done.map_or_else(subtask_not_found, |subtask| ok(dto::subtask(&subtask))))
+    let Some(id) = uuid_param(cx) else { return Ok(subtask_not_found()) };
+    answer(inbound(cx).tasks.set_subtask_done(SubtaskId(id), body.done).await, |done| {
+        done.map_or_else(subtask_not_found, |subtask| ok(dto::subtask(&subtask)))
+    })
 }
 
 #[route(DELETE "/subtasks/{id}")]
 async fn delete_subtask(cx: &Cx) -> Result<JsonResponse> {
-    let deleted = match uuid_param(cx) {
-        Some(id) => inbound(cx).tasks.delete_subtask(SubtaskId(id)).await?,
-        None => None,
-    };
-    Ok(deleted.map_or_else(subtask_not_found, |subtask| ok(dto::subtask(&subtask))))
+    let Some(id) = uuid_param(cx) else { return Ok(subtask_not_found()) };
+    answer(inbound(cx).tasks.delete_subtask(SubtaskId(id)).await, |deleted| {
+        deleted.map_or_else(subtask_not_found, |subtask| ok(dto::subtask(&subtask)))
+    })
 }
 
 /// The ReplyStream channel. A client that connects mid-reply gets a SNAPSHOT first; one that falls behind is closed

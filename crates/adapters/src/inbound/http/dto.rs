@@ -162,12 +162,17 @@ pub(super) struct DoneDto {
 }
 
 #[derive(Deserialize)]
+pub(super) struct ArchivedDto {
+    pub archived: bool,
+}
+
+#[derive(Deserialize)]
 pub(super) struct PositionDto {
     pub position: usize,
 }
 
 pub(super) fn project(project: &Project) -> Value {
-    json!({ "projectId": project.id.to_string(), "title": project.title, "description": project.description })
+    json!({ "projectId": project.id.to_string(), "title": project.title, "description": project.description, "archived": project.archived })
 }
 
 pub(super) fn task(task: &Task) -> Value {

@@ -11,7 +11,12 @@ use super::SqliteStore;
 use super::codec::{Id, project_id, subtask_id, task_id};
 
 fn to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
-    Ok(Project { id: project_id(row.get(0)?), title: row.get(1)?, description: row.get(2)? })
+    Ok(Project {
+        id: project_id(row.get(0)?),
+        title: row.get(1)?,
+        description: row.get(2)?,
+        archived: row.get(3)?,
+    })
 }
 
 fn due_day(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<NaiveDate>> {
@@ -72,7 +77,7 @@ fn select_task(c: &Connection, id: TaskId) -> rusqlite::Result<Option<Task>> {
 }
 
 fn select_project(c: &Connection, id: ProjectId) -> rusqlite::Result<Option<Project>> {
-    c.query_row("SELECT id, title, description FROM projects WHERE id = ?1", [Id(id.0)], to_project)
+    c.query_row("SELECT id, title, description, archived FROM projects WHERE id = ?1", [Id(id.0)], to_project)
         .optional()
 }
 
@@ -101,7 +106,7 @@ fn number(c: &Connection, update: &str, ids: &[Uuid]) -> rusqlite::Result<()> {
 impl TaskStore for SqliteStore {
     fn projects(&self) -> Result<Vec<Project>, StoreError> {
         self.with(|c| {
-            c.prepare("SELECT id, title, description FROM projects ORDER BY position")?
+            c.prepare("SELECT id, title, description, archived FROM projects ORDER BY position")?
                 .query_map([], to_project)?
                 .collect()
         })
@@ -110,9 +115,9 @@ impl TaskStore for SqliteStore {
     fn add_project(&self, project: &Project) -> Result<(), StoreError> {
         self.atomic(|c| {
             c.execute(
-                "INSERT INTO projects (id, title, description, position)
-                 SELECT ?1, ?2, ?3, coalesce(max(position) + 1, 0) FROM projects",
-                params![Id(project.id.0), project.title, project.description],
+                "INSERT INTO projects (id, title, description, archived, position)
+                 SELECT ?1, ?2, ?3, ?4, coalesce(max(position) + 1, 0) FROM projects",
+                params![Id(project.id.0), project.title, project.description, project.archived],
             )
         })
         .map(drop)
@@ -141,6 +146,13 @@ impl TaskStore for SqliteStore {
                 "UPDATE projects SET title = ?1, description = ?2 WHERE id = ?3",
                 params![title, description, Id(id.0)],
             )?;
+            select_project(c, id)
+        })
+    }
+
+    fn set_project_archived(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, StoreError> {
+        self.atomic(|c| {
+            c.execute("UPDATE projects SET archived = ?1 WHERE id = ?2", params![archived, Id(id.0)])?;
             select_project(c, id)
         })
     }

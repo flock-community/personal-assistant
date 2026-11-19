@@ -5,7 +5,7 @@ use pa_domain::model::{ProjectId, SubtaskId, TaskId};
 use pa_domain::tasks::{Project, Subtask, Task};
 
 use super::Ports;
-use crate::port::inbound::{SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, Tasks};
+use crate::port::inbound::{SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks};
 use crate::port::outbound::StoreError;
 use serde_json::{Value, json};
 
@@ -31,6 +31,7 @@ pub const MARK_TASK_DONE_TOOL: &str = "mark_task_done";
 pub const DELETE_TASK_TOOL: &str = "delete_task";
 pub const EDIT_PROJECT_TOOL: &str = "edit_project";
 pub const DELETE_PROJECT_TOOL: &str = "delete_project";
+pub const ARCHIVE_PROJECT_TOOL: &str = "archive_project";
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> ModelTool {
     let mut schema = json!({ "type": "object", "properties": properties });
@@ -97,8 +98,8 @@ impl TaskService {
         vec![
             tool(
                 LIST_TASKS_TOOL,
-                "List the user's projects in order of priority with their tasks in rank order, and the tasks without a project, each with its due day and whether it is done and, indented under it, its subtasks.",
-                json!({}),
+                "List the user's projects in order of priority with their tasks in rank order, and the tasks without a project, each with its due day and whether it is done and, indented under it, its subtasks. Archived projects are left out unless archived is true; then only they are listed.",
+                json!({ "archived": { "type": "boolean", "description": "true lists the archived projects and their tasks instead" } }),
                 &[],
             ),
             tool(
@@ -143,6 +144,12 @@ impl TaskService {
                 &["project"],
             ),
             tool(
+                ARCHIVE_PROJECT_TOOL,
+                "Archive a project, or bring an archived one back, only when the user asks. Archiving keeps the project and its tasks, hidden and unchangeable until it is brought back.",
+                json!({ "project": project(), "archived": { "type": "boolean", "description": "false brings it back" } }),
+                &["project", "archived"],
+            ),
+            tool(
                 DELETE_PROJECT_TOOL,
                 "Delete a project, only when the user asks for it to be deleted. Its tasks stay, without a project. It cannot be undone.",
                 json!({ "project": project() }),
@@ -161,6 +168,7 @@ impl TaskService {
             DELETE_TASK_TOOL,
             EDIT_PROJECT_TOOL,
             DELETE_PROJECT_TOOL,
+            ARCHIVE_PROJECT_TOOL,
         ]
         .contains(&tool)
     }
@@ -169,7 +177,9 @@ impl TaskService {
     /// than the user, so nothing is written; reading the list is fine.
     pub async fn answer(&self, call: ToolCall, tainted: bool) -> Result<ToolExchange, StoreError> {
         if call.name == LIST_TASKS_TOOL {
-            let listed = self.listed()?;
+            let archived = serde_json::from_str::<Value>(&call.arguments)
+                .is_ok_and(|arguments| arguments.get("archived").and_then(Value::as_bool) == Some(true));
+            let listed = self.listed(archived)?;
             return Ok(ToolExchange::told(call, listed));
         }
         let creates = call.name == CREATE_PROJECT_TOOL || call.name == CREATE_TASK_TOOL;
@@ -182,12 +192,23 @@ impl TaskService {
             return Ok(ToolExchange::told(call, refused));
         }
         let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
+        let result = match self.write(&call.name, &arguments).await {
+            Ok(result) => result,
+            Err(TaskError::Archived) => {
+                "Not changed: the project is archived. Bring it back first, when the user asks.".into()
+            }
+            Err(TaskError::Store(failed)) => return Err(failed),
+        };
+        Ok(ToolExchange::told(call, result))
+    }
+
+    async fn write(&self, tool: &str, arguments: &Value) -> Result<String, TaskError> {
         let text =
             |key: &str| arguments.get(key).and_then(Value::as_str).map(|value| value.trim().to_string());
         let argument = |key: &str| text(key).unwrap_or_default();
-        let result = match call.name.as_str() {
+        Ok(match tool {
             CREATE_PROJECT_TOOL => self.create_project_named(&argument("title")).await?,
-            CREATE_TASK_TOOL => match due_argument(&arguments) {
+            CREATE_TASK_TOOL => match due_argument(arguments) {
                 Ok(_) if !argument("subtask_of").is_empty() && !argument("project").is_empty() => {
                     "Not created: give subtask_of or project, not both.".into()
                 }
@@ -201,7 +222,7 @@ impl TaskService {
                 Err(malformed) => format!("Not created: {malformed}"),
             },
             EDIT_TASK_TOOL => {
-                let due = due_argument(&arguments);
+                let due = due_argument(arguments);
                 self.edit_task_named(
                     &argument("task"),
                     &argument("subtask"),
@@ -223,9 +244,12 @@ impl TaskService {
                 self.edit_project_named(&argument("project"), text("title"), text("description")).await?
             }
             DELETE_PROJECT_TOOL => self.delete_project_named(&argument("project")).await?,
+            ARCHIVE_PROJECT_TOOL => match arguments.get("archived").and_then(Value::as_bool) {
+                Some(archived) => self.archive_project_named(&argument("project"), archived).await?,
+                None => "Not changed: say archived true or false.".into(),
+            },
             _ => "Not changed: there is no such task tool.".into(),
-        };
-        Ok(ToolExchange::told(call, result))
+        })
     }
 
     async fn create_project_named(&self, title: &str) -> Result<String, StoreError> {
@@ -245,7 +269,7 @@ impl TaskService {
         title: &str,
         project: &str,
         due: Option<NaiveDate>,
-    ) -> Result<String, StoreError> {
+    ) -> Result<String, TaskError> {
         let projects = self.ports.tasks.projects()?;
         let found = if project.is_empty() {
             None
@@ -279,7 +303,7 @@ impl TaskService {
         parent: &str,
         title: &str,
         due: Option<NaiveDate>,
-    ) -> Result<String, StoreError> {
+    ) -> Result<String, TaskError> {
         let task = match self.task_named(parent)? {
             Ok(task) => task,
             Err(why) => return Ok(why.replacen("Not changed", "Not created", 1)),
@@ -301,8 +325,13 @@ impl TaskService {
         Ok(one_named(subtasks, |s| &s.title, wanted, "subtask"))
     }
 
+    /// The Task of that title; one of an archived Project only when no other Task has it, so the model can be told the
+    /// Project is archived.
     fn task_named(&self, title: &str) -> Result<Result<Task, String>, StoreError> {
-        Ok(one_named(self.ports.tasks.all_tasks()?, |t| &t.title, title, "task"))
+        let (open, archived) = self.split_tasks()?;
+        let wanted = title.to_lowercase();
+        let pool = if open.iter().any(|t| t.title.to_lowercase() == wanted) { open } else { archived };
+        Ok(one_named(pool, |t| &t.title, title, "task"))
     }
 
     fn project_named(&self, title: &str) -> Result<Result<Project, String>, StoreError> {
@@ -316,7 +345,7 @@ impl TaskService {
         title: Option<String>,
         description: Option<String>,
         due: Result<Option<Option<NaiveDate>>, String>,
-    ) -> Result<String, StoreError> {
+    ) -> Result<String, TaskError> {
         let task = match self.task_named(named)? {
             Ok(task) => task,
             Err(why) => return Ok(why),
@@ -344,7 +373,7 @@ impl TaskService {
         title: Option<String>,
         description: Option<String>,
         due: Result<Option<Option<NaiveDate>>, String>,
-    ) -> Result<String, StoreError> {
+    ) -> Result<String, TaskError> {
         let subtask = match self.subtask_named(task, named)? {
             Ok(subtask) => subtask,
             Err(why) => return Ok(why),
@@ -364,7 +393,7 @@ impl TaskService {
         })
     }
 
-    async fn mark_task_named(&self, named: &str, subtask: &str, done: bool) -> Result<String, StoreError> {
+    async fn mark_task_named(&self, named: &str, subtask: &str, done: bool) -> Result<String, TaskError> {
         let task = match self.task_named(named)? {
             Ok(task) => task,
             Err(why) => return Ok(why),
@@ -397,7 +426,7 @@ impl TaskService {
         })
     }
 
-    async fn delete_task_named(&self, named: &str) -> Result<String, StoreError> {
+    async fn delete_task_named(&self, named: &str) -> Result<String, TaskError> {
         let task = match self.task_named(named)? {
             Ok(task) => task,
             Err(why) => return Ok(why),
@@ -419,7 +448,7 @@ impl TaskService {
         named: &str,
         title: Option<String>,
         description: Option<String>,
-    ) -> Result<String, StoreError> {
+    ) -> Result<String, TaskError> {
         let project = match self.project_named(named)? {
             Ok(project) => project,
             Err(why) => return Ok(why),
@@ -455,10 +484,63 @@ impl TaskService {
         })
     }
 
-    fn listed(&self) -> Result<String, StoreError> {
+    async fn archive_project_named(&self, named: &str, archived: bool) -> Result<String, StoreError> {
+        let project = match self.project_named(named)? {
+            Ok(project) => project,
+            Err(why) => return Ok(why),
+        };
+        Ok(match self.archive_project(project.id, archived).await? {
+            Some(project) if archived => {
+                format!("Archived the project {}; it and its tasks are kept, hidden.", project.title)
+            }
+            Some(project) => format!("Brought back the project {}.", project.title),
+            None => format!("Not changed: the project {named} is gone."),
+        })
+    }
+
+    /// The Tasks of the Projects that are not archived, and those of the ones that are, each in the global rank.
+    fn split_tasks(&self) -> Result<(Vec<Task>, Vec<Task>), StoreError> {
         let projects = self.ports.tasks.projects()?;
-        let tasks = self.ports.tasks.all_tasks()?;
+        Ok(self
+            .ports
+            .tasks
+            .all_tasks()?
+            .into_iter()
+            .partition(|t| !t.project.is_some_and(|id| projects.iter().any(|p| p.id == id && p.archived))))
+    }
+
+    // shortcut: this check is not atomic with the write that follows, fine for one user; move it into the store
+    // transaction when the background Sync (PER-156) archives Projects.
+    fn ensure_open(&self, project: Option<ProjectId>) -> Result<(), TaskError> {
+        let Some(id) = project else { return Ok(()) };
+        if self.ports.tasks.projects()?.iter().any(|p| p.id == id && p.archived) {
+            return Err(TaskError::Archived);
+        }
+        Ok(())
+    }
+
+    /// An unknown Task passes: the store answers for it.
+    fn ensure_task_open(&self, id: TaskId) -> Result<(), TaskError> {
+        let project = self.ports.tasks.all_tasks()?.iter().find(|t| t.id == id).and_then(|t| t.project);
+        self.ensure_open(project)
+    }
+
+    fn ensure_subtask_open(&self, id: SubtaskId) -> Result<(), TaskError> {
+        match self.ports.tasks.all_subtasks()?.iter().find(|s| s.id == id) {
+            Some(subtask) => self.ensure_task_open(subtask.task),
+            None => Ok(()),
+        }
+    }
+
+    fn listed(&self, archived: bool) -> Result<String, StoreError> {
+        let projects: Vec<Project> =
+            self.ports.tasks.projects()?.into_iter().filter(|p| p.archived == archived).collect();
+        let (open, hidden) = self.split_tasks()?;
+        let tasks = if archived { hidden } else { open };
         let subtasks = self.ports.tasks.all_subtasks()?;
+        if archived && projects.is_empty() {
+            return Ok("No archived projects.".into());
+        }
         if projects.is_empty() && tasks.is_empty() {
             return Ok("No projects and no tasks yet.".into());
         }
@@ -471,7 +553,11 @@ impl TaskService {
                 ));
             }
         };
-        let mut listed = String::from("Projects, most important first:");
+        let mut listed = String::from(if archived {
+            "Archived projects, most important first:"
+        } else {
+            "Projects, most important first:"
+        });
         if projects.is_empty() {
             listed.push_str(" none");
         }
@@ -480,6 +566,9 @@ impl TaskService {
             for task in tasks.iter().filter(|t| t.project == Some(project.id)) {
                 task_lines(&mut listed, task, "  ");
             }
+        }
+        if archived {
+            return Ok(listed);
         }
         listed.push_str("\nWithout a project:");
         let loose: Vec<&Task> = tasks.iter().filter(|t| t.project.is_none()).collect();
@@ -504,8 +593,12 @@ impl Tasks for TaskService {
         if title.is_empty() {
             return Ok(None);
         }
-        let project =
-            Project { id: ProjectId::mint(), title: title.into(), description: description.trim().into() };
+        let project = Project {
+            id: ProjectId::mint(),
+            title: title.into(),
+            description: description.trim().into(),
+            archived: false,
+        };
         self.ports.tasks.add_project(&project)?;
         Ok(Some(project))
     }
@@ -522,7 +615,8 @@ impl Tasks for TaskService {
         id: ProjectId,
         title: &str,
         description: &str,
-    ) -> Result<TaskEdit<Project>, StoreError> {
+    ) -> Result<TaskEdit<Project>, TaskError> {
+        self.ensure_open(Some(id))?;
         let title = title.trim();
         if title.is_empty() {
             return Ok(TaskEdit::Blank);
@@ -534,12 +628,20 @@ impl Tasks for TaskService {
             .map_or(TaskEdit::Unknown, TaskEdit::Edited))
     }
 
+    async fn archive_project(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, StoreError> {
+        self.ports.tasks.set_project_archived(id, archived)
+    }
+
     async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError> {
         self.ports.tasks.delete_project(id)
     }
 
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
-        self.ports.tasks.all_tasks()
+        Ok(self.split_tasks()?.0)
+    }
+
+    async fn archived_tasks(&self) -> Result<Vec<Task>, StoreError> {
+        Ok(self.split_tasks()?.1)
     }
 
     async fn create_task(
@@ -548,11 +650,12 @@ impl Tasks for TaskService {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<TaskCreation, StoreError> {
+    ) -> Result<TaskCreation, TaskError> {
         let title = title.trim();
         if title.is_empty() {
             return Ok(TaskCreation::Blank);
         }
+        self.ensure_open(project)?;
         let task = Task {
             id: TaskId::mint(),
             project,
@@ -568,19 +671,27 @@ impl Tasks for TaskService {
         })
     }
 
-    async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, StoreError> {
-        if !self.ports.tasks.move_task(id, position)? {
+    async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, TaskError> {
+        self.ensure_task_open(id)?;
+        // `position` counts the Tasks shown; the store counts every Task, archived ones too, which stay where they are.
+        let every: Vec<TaskId> =
+            self.ports.tasks.all_tasks()?.iter().map(|t| t.id).filter(|each| *each != id).collect();
+        let shown: Vec<TaskId> =
+            self.all_tasks().await?.iter().map(|t| t.id).filter(|each| *each != id).collect();
+        let at = shown
+            .get(position)
+            .and_then(|next| every.iter().position(|each| each == next))
+            .unwrap_or(every.len());
+        if !self.ports.tasks.move_task(id, at)? {
             return Ok(None);
         }
-        self.ports.tasks.all_tasks().map(Some)
+        Ok(Some(self.all_tasks().await?))
     }
 
-    async fn assign_task(
-        &self,
-        id: TaskId,
-        project: Option<ProjectId>,
-    ) -> Result<TaskAssignment, StoreError> {
-        self.ports.tasks.assign_task(id, project)
+    async fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, TaskError> {
+        self.ensure_task_open(id)?;
+        self.ensure_open(project)?;
+        Ok(self.ports.tasks.assign_task(id, project)?)
     }
     async fn edit_task(
         &self,
@@ -588,11 +699,12 @@ impl Tasks for TaskService {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<TaskEdit<Task>, StoreError> {
+    ) -> Result<TaskEdit<Task>, TaskError> {
         let title = title.trim();
         if title.is_empty() {
             return Ok(TaskEdit::Blank);
         }
+        self.ensure_task_open(id)?;
         Ok(self
             .ports
             .tasks
@@ -600,12 +712,14 @@ impl Tasks for TaskService {
             .map_or(TaskEdit::Unknown, TaskEdit::Edited))
     }
 
-    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError> {
-        self.ports.tasks.set_task_done(id, done)
+    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, TaskError> {
+        self.ensure_task_open(id)?;
+        Ok(self.ports.tasks.set_task_done(id, done)?)
     }
 
-    async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
-        self.ports.tasks.delete_task(id)
+    async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
+        self.ensure_task_open(id)?;
+        Ok(self.ports.tasks.delete_task(id)?)
     }
 
     async fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError> {
@@ -618,11 +732,12 @@ impl Tasks for TaskService {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<SubtaskCreation, StoreError> {
+    ) -> Result<SubtaskCreation, TaskError> {
         let title = title.trim();
         if title.is_empty() {
             return Ok(SubtaskCreation::Blank);
         }
+        self.ensure_task_open(task)?;
         let subtask = Subtask {
             id: SubtaskId::mint(),
             task,
@@ -638,8 +753,9 @@ impl Tasks for TaskService {
         })
     }
 
-    async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, StoreError> {
-        self.ports.tasks.move_subtask(id, position)
+    async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, TaskError> {
+        self.ensure_subtask_open(id)?;
+        Ok(self.ports.tasks.move_subtask(id, position)?)
     }
 
     async fn edit_subtask(
@@ -648,11 +764,12 @@ impl Tasks for TaskService {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<TaskEdit<Subtask>, StoreError> {
+    ) -> Result<TaskEdit<Subtask>, TaskError> {
         let title = title.trim();
         if title.is_empty() {
             return Ok(TaskEdit::Blank);
         }
+        self.ensure_subtask_open(id)?;
         Ok(self
             .ports
             .tasks
@@ -660,11 +777,13 @@ impl Tasks for TaskService {
             .map_or(TaskEdit::Unknown, TaskEdit::Edited))
     }
 
-    async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, StoreError> {
-        self.ports.tasks.set_subtask_done(id, done)
+    async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, TaskError> {
+        self.ensure_subtask_open(id)?;
+        Ok(self.ports.tasks.set_subtask_done(id, done)?)
     }
 
-    async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError> {
-        self.ports.tasks.delete_subtask(id)
+    async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, TaskError> {
+        self.ensure_subtask_open(id)?;
+        Ok(self.ports.tasks.delete_subtask(id)?)
     }
 }

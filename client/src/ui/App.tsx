@@ -1536,6 +1536,8 @@ export function App() {
                   onEditTask={(taskId, title, description, due) => taskCall(() => transportRef.current.editTask(taskId, title, description, due))}
                   onDeleteTask={(taskId) => taskCall(() => transportRef.current.deleteTask(taskId))}
                   onSetTaskDone={(taskId, done) => taskCall(() => transportRef.current.setTaskDone(taskId, done))}
+                  onListArchivedTasks={() => taskCall(() => transportRef.current.listArchivedTasks())}
+                  onArchiveProject={(projectId, archived) => taskCall(() => transportRef.current.archiveProject(projectId, archived))}
                   onListSubtasks={() => taskCall(() => transportRef.current.listSubtasks())}
                   onCreateSubtask={(taskId, title, description, due) => taskCall(() => transportRef.current.createSubtask(taskId, title, description, due))}
                   onEditSubtask={(subtaskId, title, description, due) => taskCall(() => transportRef.current.editSubtask(subtaskId, title, description, due))}

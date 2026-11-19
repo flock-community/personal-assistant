@@ -283,6 +283,8 @@ export interface Project {
   projectId: string;
   title: string;
   description: string;
+  /** An archived Project and its Tasks are kept but hidden and unchangeable until it is brought back. */
+  archived: boolean;
 }
 
 /** A Task, in at most one Project, ranked among every Task. */
@@ -533,12 +535,16 @@ export interface Transport {
   createProject(title: string, description: string): Promise<Project>;
   /** Rewrites the title and description. Rejects with invalid-fields for a blank title. */
   editProject(projectId: string, title: string, description: string): Promise<Project>;
+  /** Archives the Project, or brings it back for false. Resolves to the Project. */
+  archiveProject(projectId: string, archived: boolean): Promise<Project>;
   /** Deletes the Project; its Tasks stay, in no Project, keeping their place in the global rank. */
   deleteProject(projectId: string): Promise<void>;
   /** Moves the Project to `position`, 0 first. Resolves to every Project in the new order. */
   moveProject(projectId: string, position: number): Promise<Project[]>;
   /** Every Task of every Project in the one global rank, first priority first. */
   listTasks(): Promise<Task[]>;
+  /** The Tasks of the archived Projects, in the global rank; none of them is in `listTasks`. */
+  listArchivedTasks(): Promise<Task[]>;
   /** A new Task, last in the global rank, in the Project or in none. Rejects with invalid-fields for a blank title. */
   createTask(projectId: string | undefined, title: string, description: string, due?: string): Promise<Task>;
   /** Moves the Task to `position` in the global rank. Resolves to every Task in the new order. */

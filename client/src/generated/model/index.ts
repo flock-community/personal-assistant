@@ -100,6 +100,7 @@ export type {Subtask} from './Subtask';
 export type {ProjectDraft} from './ProjectDraft';
 export type {TaskDraft} from './TaskDraft';
 export type {TaskChange} from './TaskChange';
+export type {ProjectArchived} from './ProjectArchived';
 export type {TaskDone} from './TaskDone';
 export type {TaskProject} from './TaskProject';
 export type {Position} from './Position';

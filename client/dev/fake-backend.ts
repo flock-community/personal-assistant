@@ -1064,7 +1064,7 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
-        if (url.startsWith("/tasks") || url.startsWith("/subtasks") || url === "/projects") {
+        if (url.startsWith("/tasks") || url.startsWith("/subtasks") || url.startsWith("/projects") || url === "/archived-tasks") {
           void readBody(req).then((body) => {
             const answer = answerTasks(tasks, method ?? "GET", url, body);
             if (!answer) {

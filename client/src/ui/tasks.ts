@@ -14,6 +14,8 @@ export interface TasksState {
   projects?: Project[];
   /** Every Task in the global rank; undefined until read. */
   tasks?: Task[];
+  /** The Tasks of the archived Projects, in the global rank; undefined until read. */
+  archivedTasks?: Task[];
   /** Every Subtask, grouped by Task; undefined until read. They are not Tasks and have no place in the global rank. */
   subtasks?: Subtask[];
   /** The Project whose backlog is shown on the Projects tab; undefined shows the list of Projects. */
@@ -31,6 +33,10 @@ export function listedProjects(state: TasksState, projects: Project[]): TasksSta
 
 export function listedTasks(state: TasksState, tasks: Task[]): TasksState {
   return { ...state, tasks, problem: undefined };
+}
+
+export function listedArchivedTasks(state: TasksState, archivedTasks: Task[]): TasksState {
+  return { ...state, archivedTasks, problem: undefined };
 }
 
 export function listedSubtasks(state: TasksState, subtasks: Subtask[]): TasksState {
@@ -106,6 +112,11 @@ export function moveTo<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
+/** The Projects a list shows: archived ones only when asked for. */
+export function shownProjects(projects: Project[], showArchived: boolean): Project[] {
+  return showArchived ? projects : projects.filter((project) => !project.archived);
+}
+
 /** The Tasks a list shows: done ones only when asked for. */
 export function visible(tasks: Task[], showDone: boolean): Task[] {
   return showDone ? tasks : tasks.filter((task) => !task.done);
@@ -114,7 +125,7 @@ export function visible(tasks: Task[], showDone: boolean): Task[] {
 /** A drag in a list that shows part of the global rank (a Project's backlog, or the Tasks not done) lands next to the
  * Task now at `to` (after it moving down, before it moving up), so a move to the list's top goes just above its first
  * Task, not to the top of the global rank. */
-export function globalMove(tasks: Task[], shown: Task[], from: number, to: number): { from: number; to: number } | undefined {
+export function globalMove<T>(tasks: T[], shown: T[], from: number, to: number): { from: number; to: number } | undefined {
   const moving = shown[from];
   const target = shown[to];
   if (from === to || !moving || !target) return undefined;
@@ -140,6 +151,8 @@ export function taskProblem(code: string, description?: string): string {
       return description === "due" ? "Give the due date as a day." : "Give it a title.";
     case "project-not-found":
       return "That project is no longer there.";
+    case "project-archived":
+      return "That project is archived. Bring it back to change it.";
     case "task-not-found":
       return "That task is no longer there.";
     case "subtask-not-found":

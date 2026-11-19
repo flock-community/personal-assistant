@@ -730,7 +730,7 @@ mod tasks {
             .await;
         assert_eq!(
             (status, edited),
-            (200, json!({ "projectId": work, "title": "Job", "description": "pays" }))
+            (200, json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false }))
         );
         let (status, edited) = api
             .call(
@@ -820,6 +820,96 @@ mod tasks {
             "subtaskId",
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn the_user_archives_a_project_and_brings_it_back_and_its_tasks_leave_and_rejoin_the_list() {
+        let api = api();
+        let old = project(&api, "Old").await;
+        task(&api, "Report", Some(&old)).await;
+        task(&api, "Loose", None).await;
+
+        let (status, archived) =
+            api.call("PUT", &format!("/projects/{old}/archived"), Some(json!({ "archived": true }))).await;
+        assert_eq!((status, &archived["archived"]), (200, &json!(true)));
+        let (_, listed) = api.call("GET", "/projects", None).await;
+        assert_eq!((titles(&listed), &listed[0]["archived"]), (vec!["Old"], &json!(true)));
+        let (_, open) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&open), ["Loose"]);
+        let (_, hidden) = api.call("GET", "/archived-tasks", None).await;
+        assert_eq!(titles(&hidden), ["Report"]);
+
+        let (status, back) =
+            api.call("PUT", &format!("/projects/{old}/archived"), Some(json!({ "archived": false }))).await;
+        assert_eq!((status, &back["archived"]), (200, &json!(false)));
+        let (_, open) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&open), ["Report", "Loose"]);
+        let unknown = MessageId::mint().to_string();
+        let (status, problem) = api
+            .call("PUT", &format!("/projects/{unknown}/archived"), Some(json!({ "archived": true })))
+            .await;
+        assert_eq!((status, problem["code"].as_str()), (404, Some("project-not-found")));
+    }
+
+    #[tokio::test]
+    async fn every_change_to_an_archived_projects_tasks_and_subtasks_is_a_409_until_it_is_brought_back() {
+        let api = api();
+        let old = project(&api, "Old").await;
+        let report = task(&api, "Report", Some(&old)).await;
+        let draft = subtask(&api, &report, "Draft").await;
+        let loose = task(&api, "Loose", None).await;
+        api.call("PUT", &format!("/projects/{old}/archived"), Some(json!({ "archived": true }))).await;
+
+        for (method, path, body) in [
+            ("PUT", format!("/projects/{old}"), json!({ "title": "x" })),
+            ("POST", "/tasks".to_string(), json!({ "title": "x", "projectId": old })),
+            ("PUT", format!("/tasks/{loose}/project"), json!({ "projectId": old })),
+            ("PUT", format!("/tasks/{report}/project"), json!({ "projectId": null })),
+            ("PUT", format!("/tasks/{report}"), json!({ "title": "x" })),
+            ("PUT", format!("/tasks/{report}/done"), json!({ "done": true })),
+            ("PUT", format!("/tasks/{report}/position"), json!({ "position": 0 })),
+            ("DELETE", format!("/tasks/{report}"), Value::Null),
+            ("POST", format!("/tasks/{report}/subtasks"), json!({ "title": "x" })),
+            ("PUT", format!("/subtasks/{draft}"), json!({ "title": "x" })),
+            ("PUT", format!("/subtasks/{draft}/done"), json!({ "done": true })),
+            ("PUT", format!("/subtasks/{draft}/position"), json!({ "position": 0 })),
+            ("DELETE", format!("/subtasks/{draft}"), Value::Null),
+        ] {
+            let body = (!body.is_null()).then_some(body);
+            let (status, problem) = api.call(method, &path, body).await;
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (409, Some("project-archived")),
+                "{method} {path}"
+            );
+        }
+
+        let (_, hidden) = api.call("GET", "/archived-tasks", None).await;
+        assert_eq!(titles(&hidden), ["Report"]);
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+        assert_eq!(subtasks.as_array().unwrap().len(), 1);
+
+        api.call("PUT", &format!("/projects/{old}/archived"), Some(json!({ "archived": false }))).await;
+        let (status, _) =
+            api.call("PUT", &format!("/tasks/{report}/done"), Some(json!({ "done": true }))).await;
+        assert_eq!(status, 200);
+    }
+
+    #[tokio::test]
+    async fn an_archived_project_is_deleted_and_its_tasks_stay_in_none_visible_with_their_subtasks() {
+        let api = api();
+        let old = project(&api, "Old").await;
+        let report = task(&api, "Report", Some(&old)).await;
+        subtask(&api, &report, "Draft").await;
+        api.call("PUT", &format!("/projects/{old}/archived"), Some(json!({ "archived": true }))).await;
+
+        let (status, _) = api.call("DELETE", &format!("/projects/{old}"), None).await;
+
+        assert_eq!(status, 200);
+        let (_, open) = api.call("GET", "/tasks", None).await;
+        assert_eq!((titles(&open), &open[0]["projectId"]), (vec!["Report"], &Value::Null));
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+        assert_eq!(titles(&subtasks), ["Draft"]);
     }
 
     #[tokio::test]
