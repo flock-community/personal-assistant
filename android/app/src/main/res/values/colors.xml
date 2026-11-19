@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The colours of the screen are theme attributes (attrs.xml, themes.xml). These are fixed: the launcher icon's ground,
-     and the swatch of each theme in the theme picker, as the swatch colours of the web client. -->
+<!-- The colours of the screen are the web client's, sent over the bridge (Palette). This one is fixed: the launcher
+     icon's ground, and the window before its first frame. -->
 <resources>
     <color name="page">#03070D</color>
-    <color name="swatch_jarvis">#4FD8FF</color>
-    <color name="swatch_gilded">#C9A227</color>
-    <color name="swatch_catppuccin_mocha">#CBA6F7</color>
 </resources>

@@ -123,6 +123,19 @@ test("the prompt is restored after the app is reopened", async ({ page }) => {
 
   await page.reload();
 
+  // The client opens the Session the user was in, and the request waits there as before.
+  const card = page.getByRole("region", { name: "Approval request" });
+  await expect(card.getByLabel("Arguments sent")).toContainText("from:bakery newer_than:7d");
+  await expect(page.getByText("A request is waiting for your answer in another Session.")).toHaveCount(0);
+});
+
+test("a request that waits in another Session is one step away", async ({ page }) => {
+  await page.goto("/");
+  await askForApproval(page);
+
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "New session", exact: true }).last().click();
+
+  await expect(page.getByRole("region", { name: "Approval request" })).toHaveCount(0);
   await expect(page.getByText("A request is waiting for your answer in another Session.")).toBeVisible();
   await page.getByRole("button", { name: "Open that Session" }).click();
   const card = page.getByRole("region", { name: "Approval request" });

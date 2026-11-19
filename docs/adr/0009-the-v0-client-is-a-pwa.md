@@ -49,3 +49,8 @@ A capture entry point became necessary for daily use: the side button of an Andr
 Android app in `android/` records a voice note and sends it to the backend. It does nothing else. The Progressive Web
 App stays the client for sparring, for typed captures and for everything the user reads, on every platform. iOS has
 no native entry point.
+
+## Amendment: the Android app is the client on Android (ADR 0044)
+
+The Android app shows this client in a WebView from its launcher icon, next to its native recorder. On Android the app
+is the client. The PWA stays the client on iOS and in a desktop browser.
