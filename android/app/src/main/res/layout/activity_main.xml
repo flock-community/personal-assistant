@@ -19,7 +19,7 @@
             android:layout_height="match_parent"
             android:visibility="gone" />
 
-        <!-- Assistant while it has no address, or its first load failed. -->
+        <!-- Assistant while it has no address, while the client has not said hello yet, or when it did not come. -->
         <ScrollView
             android:id="@+id/connect"
             android:layout_width="match_parent"
@@ -33,6 +33,15 @@
                 android:gravity="center"
                 android:orientation="vertical"
                 android:padding="24dp">
+
+                <!-- Connecting only: the client's reactor, while the app waits for its hello. -->
+                <community.flock.personalassistant.ReactorView
+                    android:id="@+id/connect_reactor"
+                    android:layout_width="160dp"
+                    android:layout_height="160dp"
+                    android:layout_marginBottom="24dp"
+                    android:importantForAccessibility="no"
+                    android:visibility="gone" />
 
                 <LinearLayout
                     android:id="@+id/connect_frame"
@@ -56,6 +65,7 @@
                         android:layout_marginTop="8dp" />
 
                     <TextView
+                        android:id="@+id/address_label"
                         style="@style/Hud.Label"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -64,6 +74,7 @@
                         android:text="@string/address_label" />
 
                     <LinearLayout
+                        android:id="@+id/address_row"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"

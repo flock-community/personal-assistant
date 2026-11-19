@@ -184,9 +184,6 @@ export function Composer({
             <span aria-hidden="true" className="mode-symbol">
               {current.symbol}
             </span>
-            <span aria-hidden="true" className="mode-caret">
-              ▾
-            </span>
           </button>
           <div className="min-w-0 flex-1">
             <textarea

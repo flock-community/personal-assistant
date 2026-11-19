@@ -72,6 +72,9 @@ class MainActivity : Activity(), BridgeHost {
     private lateinit var connect: View
     private lateinit var connectTitle: TextView
     private lateinit var connectBody: TextView
+    private lateinit var connectReactor: ReactorView
+    private lateinit var addressLabel: View
+    private lateinit var addressRow: View
     private lateinit var address: EditText
     private lateinit var toAssistant: Button
     private lateinit var voice: VoiceNotesPanel
@@ -121,6 +124,12 @@ class MainActivity : Activity(), BridgeHost {
         }
     }
 
+    /** No hello came in time: Unreachable shows, and the load goes on, so a late client still takes over. */
+    private val connectTimeout = Runnable {
+        page.timedOut()
+        show()
+    }
+
     private val back = OnBackInvokedCallback { goBack() }
     private var backRegistered = false
 
@@ -139,6 +148,9 @@ class MainActivity : Activity(), BridgeHost {
         connect = findViewById(R.id.connect)
         connectTitle = findViewById(R.id.connect_title)
         connectBody = findViewById(R.id.connect_body)
+        connectReactor = findViewById(R.id.connect_reactor)
+        addressLabel = findViewById(R.id.address_label)
+        addressRow = findViewById(R.id.address_row)
         address = findViewById(R.id.address)
         toAssistant = findViewById(R.id.to_assistant)
         voice = VoiceNotesPanel(this, onRecord = {
@@ -282,12 +294,32 @@ class MainActivity : Activity(), BridgeHost {
         toAssistant.visibility = if (locked) View.GONE else View.VISIBLE
         voice.view.visibility = if (shown == Tab.VOICE_NOTES) View.VISIBLE else View.GONE
         val assistant = shown == Tab.ASSISTANT
-        val connecting = address == null || page.failed
-        web.visibility = if (assistant && !connecting) View.VISIBLE else View.GONE
-        connect.visibility = if (assistant && connecting) View.VISIBLE else View.GONE
-        if (connecting) {
-            connectTitle.setText(if (address == null) R.string.connect_first else R.string.connect_unreachable)
-            connectBody.setText(if (address == null) R.string.connect_first_body else R.string.connect_unreachable_body)
+        // Until the client said hello, a page is no proof of it: a wrong address can answer with another site.
+        val waiting = address != null && page.connecting
+        val instead = address == null || page.failed || waiting
+        // Invisible, not gone, while the app waits: the client lays itself out at the size it will show at.
+        web.visibility = when {
+            assistant && !instead -> View.VISIBLE
+            address != null -> View.INVISIBLE
+            else -> View.GONE
+        }
+        connect.visibility = if (assistant && instead) View.VISIBLE else View.GONE
+        connectReactor.visibility = if (waiting) View.VISIBLE else View.GONE
+        addressLabel.visibility = if (waiting) View.GONE else View.VISIBLE
+        addressRow.visibility = if (waiting) View.GONE else View.VISIBLE
+        when {
+            address == null -> {
+                connectTitle.setText(R.string.connect_first)
+                connectBody.setText(R.string.connect_first_body)
+            }
+            waiting -> {
+                connectTitle.setText(R.string.connect_connecting)
+                connectBody.text = runCatching { java.net.URI(address).host }.getOrNull() ?: address
+            }
+            page.failed -> {
+                connectTitle.setText(R.string.connect_unreachable)
+                connectBody.setText(R.string.connect_unreachable_body)
+            }
         }
 
         voice.show(locked)
@@ -419,10 +451,21 @@ class MainActivity : Activity(), BridgeHost {
     private fun load(address: String, force: Boolean) {
         if (!force && address == loaded) return
         loaded = address
+        page.loading(address)
+        main.removeCallbacks(connectTimeout)
+        if (!page.arrived) main.postDelayed(connectTimeout, CONNECT_MILLIS)
         offerBridge(address)
         // Failed stays until the client loads (ClientPage): a try again shows Unreachable until then.
         val current = web.url
         if (force && current != null && ClientOrigin.matches(address, current)) web.reload() else web.loadUrl(address)
+    }
+
+    /** The client posted to the bridge: it is on screen, and Connecting or Unreachable gives way to it. */
+    private fun arrived() {
+        main.removeCallbacks(connectTimeout)
+        if (page.arrived && !page.failed) return
+        page.heard()
+        show()
     }
 
     /**
@@ -453,6 +496,7 @@ class MainActivity : Activity(), BridgeHost {
         if (!mainFrame || isDestroyed || !onClient(source.toString())) return
         val text = message.data ?: return
         client = reply
+        arrived()
         bridge.receive(text, readOnly = locked())?.let(reply::postMessage)
     }
 
@@ -490,6 +534,7 @@ class MainActivity : Activity(), BridgeHost {
         val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (palette.light) light else 0, light)
         Hud.frame(findViewById(R.id.connect_frame), palette)
+        connectReactor.palette = palette
         Hud.input(address, palette)
         Hud.button(findViewById(R.id.connect_button), Hud.Button.Plain, palette)
         Hud.button(findViewById(R.id.connect_voice_notes), Hud.Button.Plain, palette)
@@ -575,6 +620,11 @@ class MainActivity : Activity(), BridgeHost {
             }
             val was = page.failed
             if (!page.finished()) {
+                // A page came. The client says hello as it starts: a page that does not soon is no client.
+                if (!page.arrived) {
+                    main.removeCallbacks(connectTimeout)
+                    main.postDelayed(connectTimeout, HELLO_GRACE_MILLIS)
+                }
                 if (was) show()
                 return
             }
@@ -583,6 +633,8 @@ class MainActivity : Activity(), BridgeHost {
             view.evaluateJavascript("document.getElementById('root') !== null") { shell ->
                 if (isDestroyed || view !== web) return@evaluateJavascript
                 page.shell(present = shell == "true")
+                // Without the bridge no hello can come: the shell is the proof there is.
+                if (shell == "true" && bridged == null) arrived()
                 if (page.failed) client = null
                 if (page.failed != was) show()
             }
@@ -693,6 +745,12 @@ class MainActivity : Activity(), BridgeHost {
     companion object {
         /** The tab to show, from the recording's notification. */
         const val EXTRA_TAB = "tab"
+
+        /** How long the client may take to say hello before Unreachable shows; the load goes on behind it. */
+        private const val CONNECT_MILLIS = 15_000L
+
+        /** How long a page that finished may take to say hello: the client says it as soon as its script runs. */
+        private const val HELLO_GRACE_MILLIS = 5_000L
         private const val TAG = "Assistant"
 
         /** As much shared text as the composer is given: a page of an article, not a book. */
