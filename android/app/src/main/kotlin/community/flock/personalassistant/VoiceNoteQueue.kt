@@ -1,8 +1,12 @@
 package community.flock.personalassistant
 
+import android.content.Context
 import java.io.File
 import java.time.Instant
 import java.util.UUID
+
+/** The queue of this app's voice notes, in its private storage. */
+fun Context.voiceNoteQueue(): VoiceNoteQueue = VoiceNoteQueue(File(filesDir, "voice-notes"))
 
 /**
  * A recorded voice note that waits on this phone. [id] is the capture id the backend stores it under once. Its file
@@ -64,6 +68,22 @@ class VoiceNoteQueue(private val directory: File) {
         return (notes(WAITING).filter { it.id !in transcribed } + transcripts).sortedBy { it.authoredAt }
     }
 
+    /** How many voice notes the phone holds, by what they wait for. */
+    data class Counts(val waiting: Int, val refused: Int, val untranscribed: Int)
+
+    /** The counts the screen and the client show, from one listing of the directory. */
+    fun counts(): Counts {
+        val names = directory.list().orEmpty()
+        fun ids(state: String) = names.filter { it.endsWith(state) }.mapNotNull { id(it.removeSuffix(state)) }
+        val transcripts = ids(TRANSCRIPT)
+        return Counts(
+            // Audio the phone already transcribed is left out, as in waiting().
+            waiting = (ids(WAITING).toSet() - transcripts.toSet()).size + transcripts.size,
+            refused = ids(REFUSED).size + ids(REFUSED_TRANSCRIPT).size,
+            untranscribed = ids(UNTRANSCRIBED).size,
+        )
+    }
+
     /** The voice notes whose audio waits, for the phone to transcribe. */
     fun audio(): List<VoiceNote> = waiting().filter { !it.isTranscript }
 
@@ -122,8 +142,13 @@ class VoiceNoteQueue(private val directory: File) {
     private fun parse(file: File, state: String): VoiceNote? {
         val name = file.name.removeSuffix(state)
         val millis = name.substringBefore('-').toLongOrNull() ?: return null
-        val id = runCatching { UUID.fromString(name.substringAfter('-')) }.getOrNull() ?: return null
-        return VoiceNote(id, Instant.ofEpochMilli(millis), file)
+        return VoiceNote(id(name) ?: return null, Instant.ofEpochMilli(millis), file)
+    }
+
+    /** The capture id in a file's name without its state, `<epoch millis>-<uuid>`; null when the name is not one. */
+    private fun id(name: String): UUID? {
+        name.substringBefore('-').toLongOrNull() ?: return null
+        return runCatching { UUID.fromString(name.substringAfter('-')) }.getOrNull()
     }
 
     /** The name before the state is `<epoch millis>-<uuid>`, without a dot. */

@@ -92,6 +92,8 @@ export function SessionsPanel({
   onShowSession,
   onSelectSession,
   onNewSession,
+  onRecordVoiceNote,
+  voiceNotesNeedUser = 0,
   onOpenPalette,
   models,
   onListModels,
@@ -126,6 +128,10 @@ export function SessionsPanel({
   onSelectSession?: (sessionId: SessionId) => void;
   /** Absent while captures are pending, as [onSelectSession]. */
   onNewSession?: () => void;
+  /** In the Android app only (ADR 0044): a voice note, which the backend answers in a Session of its own. */
+  onRecordVoiceNote?: () => void;
+  /** How many voice notes wait on the phone for the user: refused by the laptop, or not transcribed by the phone. */
+  voiceNotesNeedUser?: number;
   /** Opens the ⌘K palette, which searches the Sessions and the actions. */
   onOpenPalette: () => void;
   /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
@@ -176,6 +182,17 @@ export function SessionsPanel({
           <span className="min-w-0 flex-1 truncate">New session</span>
           <Hint keys={keysLabel("N")} />
         </button>
+        {onRecordVoiceNote && (
+          <button type="button" aria-label="New session from a voice note" onClick={onRecordVoiceNote} className="nav-row">
+            <Icon name="microphone" />
+            <span className="min-w-0 flex-1 truncate">Voice note</span>
+            {voiceNotesNeedUser > 0 && (
+              <span className="session-meta text-danger" title="On the Voice notes tab">
+                {voiceNotesNeedUser} {voiceNotesNeedUser === 1 ? "needs" : "need"} you
+              </span>
+            )}
+          </button>
+        )}
         <NavRow icon="search" label="Search" keys={{ key: "K" }} onClick={onOpenPalette} />
         <NavRow icon="mail" label="Mail" pressed={mailOpen} keys={{ key: "M", shift: true }} onClick={onToggleMail} />
         <NavRow icon="tasks" label="Tasks" pressed={tasksOpen} onClick={onToggleTasks} />

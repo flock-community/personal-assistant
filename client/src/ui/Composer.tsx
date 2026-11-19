@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { Mode, ModeCatalog } from "../capture/port";
 import { useAssistantName } from "./assistantName";
 import { menuModes, modeInfo } from "./modes";
@@ -14,6 +14,7 @@ export function Composer({
   onModeChange,
   autoFocus,
   onHasTextChange,
+  offered,
 }: {
   /** Resolves true once the text is captured, or a command in it ran; the field clears only then. */
   onCapture: (text: string, mode: Mode) => Promise<boolean>;
@@ -26,6 +27,11 @@ export function Composer({
   /** Emptiness, not content: the reactor's listening state
    * reads whether the field is blank, never what is in it. */
   onHasTextChange: (hasText: boolean) => void;
+  /**
+   * Text from outside the field, such as what another app shared to the Android app: it goes into the field for the
+   * user to send, after what they already typed. A new key offers again.
+   */
+  offered?: { key: number; text: string };
 }) {
   const name = useAssistantName();
   const [text, setText] = useState("");
@@ -59,6 +65,16 @@ export function Composer({
     setText(value);
     onHasTextChange(value.length > 0);
   }
+
+  const offeredKey = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!offered || offeredKey.current === offered.key) return;
+    offeredKey.current = offered.key;
+    setTextAndReportEmptiness(takeOffered(text, offered.text));
+    fieldRef.current?.focus();
+    // Only a new offer runs this: the text the user types after it is theirs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offered]);
 
   async function capture() {
     const trimmed = text.trim();
@@ -168,9 +184,6 @@ export function Composer({
             <span aria-hidden="true" className="mode-symbol">
               {current.symbol}
             </span>
-            <span aria-hidden="true" className="mode-caret">
-              ▾
-            </span>
           </button>
           <div className="min-w-0 flex-1">
             <textarea
@@ -209,4 +222,9 @@ export function Composer({
       </div>
     </form>
   );
+}
+
+/** The field's text with [offered] in it: on a line of its own after what the user already typed. */
+export function takeOffered(typed: string, offered: string): string {
+  return typed.trim().length === 0 ? offered : `${typed.replace(/\s+$/, "")}\n${offered}`;
 }

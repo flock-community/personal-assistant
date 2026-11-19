@@ -3,19 +3,16 @@ package community.flock.personalassistant
 import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
-import android.speech.ModelDownloadListener
 import android.speech.RecognitionListener
-import android.speech.RecognitionSupport
-import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import java.io.IOException
-import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -54,6 +51,19 @@ sealed interface Transcribed {
     data object Failed : Transcribed
 }
 
+/**
+ * What the phone's own recogniser can do depends on the Android it runs on, and the app installs from Android 12 on.
+ * Before Android 13 the recogniser reads the microphone only, not a recorded file, and cannot say which languages it
+ * has: the phone then does not transcribe, and the settings say so.
+ */
+object OnDeviceSpeech {
+    /** Android 13: a recorded file as the audio source, a segmented session, and the question which packs there are. */
+    val readsFiles: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    /** Android 14: the download of a pack says when it is done. */
+    val reportsDownloads: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+}
+
 /** One transcription at a time: the recorder and a drain of the queue both transcribe what waits. */
 private val transcribing = Any()
 
@@ -88,7 +98,7 @@ class PhoneTranscriber(context: Context, private val language: SpeechLanguage) {
 
     fun transcribe(note: VoiceNote): Transcribed {
         check(Looper.myLooper() != Looper.getMainLooper()) { "transcribe off the main thread" }
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return Transcribed.Failed
+        if (!OnDeviceSpeech.readsFiles || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return Transcribed.Failed
         val outcome = CompletableFuture<Transcribed>()
         val (source, sink) = ParcelFileDescriptor.createPipe()
         var recognizer: SpeechRecognizer? = null
@@ -115,7 +125,9 @@ class PhoneTranscriber(context: Context, private val language: SpeechLanguage) {
             try {
                 ParcelFileDescriptor.AutoCloseOutputStream(sink).use { out ->
                     note.file.inputStream().use { wav ->
-                        wav.skipNBytes(Wav.HEADER_BYTES.toLong())
+                        // Not skipNBytes, which Android 13 lacks. A file's stream skips what it is asked to.
+                        var header = Wav.HEADER_BYTES.toLong()
+                        while (header > 0) header -= wav.skip(header).also { if (it <= 0) return@thread }
                         wav.copyTo(out)
                     }
                 }
@@ -192,89 +204,12 @@ class PhoneTranscriber(context: Context, private val language: SpeechLanguage) {
     }
 
     companion object {
-        private const val TAG = "Braindump"
+        private const val TAG = "Assistant"
 
         private fun intent(language: SpeechLanguage) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.tag)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
-    }
-}
-
-/** Whether the phone holds the on-device speech pack for a language. */
-enum class SpeechPack { INSTALLED, DOWNLOADING, AVAILABLE, UNSUPPORTED, NO_RECOGNISER }
-
-/** The phone's speech packs, as the settings show them. Call these on the main thread. */
-object SpeechPacks {
-    fun check(context: Context, language: SpeechLanguage, result: (SpeechPack) -> Unit) {
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return result(SpeechPack.NO_RECOGNISER)
-        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        recognizer.checkRecognitionSupport(
-            intent(language),
-            context.mainExecutor,
-            object : RecognitionSupportCallback {
-                override fun onSupportResult(support: RecognitionSupport) {
-                    recognizer.destroy()
-                    // Language tags only: what the phone can transcribe, never what was said.
-                    Log.i(
-                        "Braindump",
-                        "speech packs: installed ${support.installedOnDeviceLanguages}, " +
-                            "downloading ${support.pendingOnDeviceLanguages}, " +
-                            "available ${support.supportedOnDeviceLanguages}",
-                    )
-                    result(
-                        when {
-                            support.installedOnDeviceLanguages.matches(language) -> SpeechPack.INSTALLED
-                            support.pendingOnDeviceLanguages.matches(language) -> SpeechPack.DOWNLOADING
-                            support.supportedOnDeviceLanguages.matches(language) -> SpeechPack.AVAILABLE
-                            else -> SpeechPack.UNSUPPORTED
-                        },
-                    )
-                }
-
-                override fun onError(error: Int) {
-                    recognizer.destroy()
-                    result(SpeechPack.UNSUPPORTED)
-                }
-            },
-        )
-    }
-
-    /** Asks the phone to download the pack; [done] follows when it is on the phone or the download failed. */
-    fun download(context: Context, language: SpeechLanguage, done: () -> Unit) {
-        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        recognizer.triggerModelDownload(
-            intent(language),
-            context.mainExecutor,
-            object : ModelDownloadListener {
-                override fun onProgress(completedPercent: Int) = Unit
-
-                override fun onSuccess() = finish()
-
-                override fun onScheduled() = finish()
-
-                override fun onError(error: Int) = finish()
-
-                private fun finish() {
-                    recognizer.destroy()
-                    done()
-                }
-            },
-        )
-    }
-
-    /** A pack for `nl` serves `nl-NL`: compare languages, and regions only when both name one. */
-    private fun List<String>.matches(language: SpeechLanguage): Boolean {
-        val wanted = Locale.forLanguageTag(language.tag)
-        return any {
-            val have = Locale.forLanguageTag(it)
-            have.language == wanted.language && (have.country.isEmpty() || have.country == wanted.country)
-        }
-    }
-
-    private fun intent(language: SpeechLanguage) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.tag)
     }
 }

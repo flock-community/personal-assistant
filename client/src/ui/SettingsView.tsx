@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import type { HarnessValues, HarnessView } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { NameControl } from "./NameControl";
@@ -136,6 +136,7 @@ export function SettingsView({
   onRenameAssistant,
   modes,
   vault,
+  phone,
   rounds,
 }: {
   view?: HarnessView;
@@ -147,6 +148,8 @@ export function SettingsView({
   /** The Modes have their own route and store (ADR 0043). */
   modes?: ModeActions;
   vault?: VaultActions;
+  /** The settings of the phone, in the Android app (ADR 0044): they do not need the backend. */
+  phone?: ReactNode;
   /** The last Round and its brief, read-only, under the Rounds settings (ADR 0040). */
   rounds?: RoundActions;
 }) {
@@ -183,6 +186,7 @@ export function SettingsView({
         <p aria-hidden="true" className="hud-label page-kicker">
           Settings <span className="text-accent">//</span> harness
         </p>
+        {phone}
         <p role={loadError ? "alert" : "status"} className={`m-0 ${loadError ? "text-danger" : "text-muted"}`}>
           {loadError ?? "Loading settings."}
         </p>
@@ -266,6 +270,7 @@ export function SettingsView({
       <p aria-hidden="true" className="hud-label page-kicker">
         Settings <span className="text-accent">//</span> harness
       </p>
+      {phone}
       <p className="m-0 mb-4 text-sm text-muted">
         Saved values lie over config.toml and its environment overrides. <Applies atRestart={false} /> applies from the
         next reply; <Applies atRestart /> applies when the backend restarts.
