@@ -20,17 +20,32 @@ A Sync runs in the background on its own interval, outside any Session and outsi
 from the Extension and applies them to the local Tasks. A Task that has a counterpart at the Connector is a Linked
 Task. The link holds the Connector and the id of the counterpart.
 
-The read is a fixed Lookup. It carries nothing from the conversation, so it needs no Approval and writes no
-Disclosure. Switching the Connector on and choosing its projects is the user's standing Approval.
+The user connects a Connector on the settings page. The client shows what the Extension reads and what it changes,
+and the user confirms. That answer is the user's standing Approval for the Sync. The Extension then has its own
+settings: which projects are kept, and how often a Sync runs.
+
+The read is a fixed Lookup. It carries nothing from the conversation, so it needs no further Approval and writes no
+Disclosure.
+
+A Sync starts on a notice from the Extension when the Connector can send one, and otherwise on an interval, five
+minutes at the start. The model never starts a Sync and never reads the Connector in a turn. It reads the local Tasks.
 
 The user chooses which projects of the Connector are kept. All and none are valid choices. Each chosen project is a
-local Project, and its tasks are Linked Tasks. A new Linked Task goes last in the Rank. The Rank is never sent.
+local Project, and its tasks are Linked Tasks. A sub-task at the Connector is a Subtask of its Task. A project that
+is archived at the Connector is an archived Project here, and its Tasks are kept. A Task that the user or the
+assistant creates in a linked Project is a Linked Task. A Task in no linked Project stays on this machine. A new
+Linked Task goes last in the Rank. The Rank is never sent.
 
-A Linked Task is deleted locally only when the read of the changes names it as deleted. A Sync deletes at most a set
-number of Tasks. A task that is absent from a read of everything is not deleted: the Sync asks for that one task,
-and marks it done or deletes it by the answer.
+When the user stops keeping a project, the user chooses: its Tasks stay as Tasks that are not linked, or they are
+removed with the local Project. The Connector keeps everything. When the user keeps that project again, its tasks
+come in as new Linked Tasks, next to the ones that stayed. Nothing is matched. When a local Project already has the
+title, the linked Project gets the Connector's name added to its title.
 
-At first the user cannot change a Linked Task. ADR 0049 says how a change is sent later.
+A Linked Task is deleted locally only when the read of the changes names it as deleted. A Sync deletes at most 50
+Tasks. A task that is absent from a read of everything is not deleted: the Sync asks for that one task, and marks it
+done or deletes it by the answer.
+
+The read is built first. Until the writes of ADR 0049 exist, the user cannot change a Linked Task.
 
 After Erase Everything the next Sync brings the Linked Tasks back.
 
@@ -42,8 +57,11 @@ After Erase Everything the next Sync brings the Linked Tasks back.
 - A read of everything omits completed and deleted tasks. Deleting what is absent would remove every Task the user
   completed elsewhere.
 - Erase Everything does not reach what a Connector holds (ADR 0041). The mail summaries return in the same way.
-- An import that the user cannot change needs no merge and cannot lose an edit. It shows the read is correct before
-  a write depends on it.
+- Building the read first shows that the local copy is correct before a write depends on it.
+- Todoist sends a notice only to a public HTTPS address, so its Extension uses the interval. The backend listens on
+  loopback.
+- Matching tasks when a project is kept again needs a rule for "the same task". Two copies are visible and the user
+  can delete one.
 
 ## Considered options
 
@@ -52,6 +70,10 @@ After Erase Everything the next Sync brings the Linked Tasks back.
 - **The Connector's tasks replace the local Tasks.** Rejected. The assistant would have no tasks without a Connector,
   and the Rank has no counterpart there.
 - **The Sync runs inside a Round.** Rejected. A Round runs only when the user is idle and never acts.
+- **Match by title when a project is kept again.** Rejected. Two tasks can share a title, and a wrong match
+  merges two different tasks.
+- **Removing the Tasks is the only choice when the user stops keeping a project.** Rejected. The user may want to
+  keep working on them here.
 - **Erase Everything switches the Connector off.** Rejected. Erase Everything keeps the user's setup (ADR 0041).
 
 ## Consequences
@@ -63,5 +85,6 @@ After Erase Everything the next Sync brings the Linked Tasks back.
   again after a Sync.
 - Two Linked Tasks can have one title. The model tools refuse a title that two Tasks share. This needs a way to
   name one of them.
-- Priority, labels, sections, sub-tasks and the time of day of a Connector's task are not kept.
+- Priority, labels, sections, assignees and the time of day of a Connector's task are not kept.
+- A Subtask and an archived Project are new in the local model. They exist for a Task that is not linked too.
 - A task that repeats follows ADR 0050.
