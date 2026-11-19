@@ -13,6 +13,9 @@ CREATE UNIQUE INDEX tasks_link ON tasks (connector, external_id) WHERE connector
 ALTER TABLE subtasks ADD COLUMN connector TEXT;
 ALTER TABLE subtasks ADD COLUMN external_id TEXT;
 ALTER TABLE subtasks ADD COLUMN repeats TEXT;
+-- The id, at the Connector, of the task this one is a sub-task of. A deeper task is a Subtask of its top-level Task
+-- here, so this is the only place that keeps who its parent is: a Subtask that moves takes the ones below it along.
+ALTER TABLE subtasks ADD COLUMN parent_external_id TEXT;
 CREATE UNIQUE INDEX subtasks_link ON subtasks (connector, external_id) WHERE connector IS NOT NULL;
 
 -- For each Connector, the point in its change history up to which the Sync has read. Personal Data.

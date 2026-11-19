@@ -232,3 +232,56 @@ async fn a_sub_task_names_its_parent_and_an_archived_project_is_marked() {
     assert!(archived.projects[0].archived);
     assert_eq!(archived.projects[0].name, "Shopping List");
 }
+
+#[tokio::test]
+async fn an_answer_with_no_point_or_an_empty_one_is_unreadable_and_never_a_stored_point() {
+    for body in
+        [r#"{"full_sync":true,"items":[],"projects":[]}"#, r#"{"full_sync":true,"sync_token":"","items":[]}"#]
+    {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).respond_with(json(body)).mount(&server).await;
+        let (todoist, _) = extension(&server);
+
+        let error = todoist.changes(None).await.unwrap_err();
+
+        assert_eq!(error.0, "unreadable answer", "{body}");
+    }
+}
+
+#[tokio::test]
+async fn the_extension_makes_one_read_by_post_to_sync_with_two_fields_and_one_read_of_a_task_by_get() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(json(EVERYTHING)).mount(&server).await;
+    Mock::given(method("GET")).respond_with(json(TASK_COMPLETED)).mount(&server).await;
+    let (todoist, _) = extension(&server);
+
+    todoist.changes(Some("token-1")).await.unwrap();
+    todoist.task("6X7rM8997g3RQmvh").await.unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let seen: Vec<(String, String)> =
+        requests.iter().map(|r| (r.method.to_string(), r.url.path().into())).collect();
+    assert_eq!(
+        seen,
+        [
+            ("POST".to_string(), "/api/v1/sync".to_string()),
+            ("GET".to_string(), "/api/v1/tasks/6X7rM8997g3RQmvh".to_string())
+        ]
+    );
+    let fields: std::collections::BTreeMap<String, String> = reqwest::Url::parse(&format!(
+        "http://form.invalid/?{}",
+        String::from_utf8(requests[0].body.clone()).unwrap()
+    ))
+    .unwrap()
+    .query_pairs()
+    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+    .collect();
+    assert_eq!(
+        fields,
+        [
+            ("resource_types".to_string(), r#"["items","projects"]"#.to_string()),
+            ("sync_token".to_string(), "token-1".to_string())
+        ]
+        .into()
+    );
+}

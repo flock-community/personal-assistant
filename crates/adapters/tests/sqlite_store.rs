@@ -988,6 +988,125 @@ mod tasks {
         assert_eq!(titles(&all, |t| &t.title), ["Buy milk", "after", "Rye"]);
         assert_eq!(all[2].id, promoted);
     }
+
+    #[test]
+    fn the_subtasks_below_a_subtask_follow_it_when_it_becomes_a_task_or_moves_to_another_task() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        let bread = db.store.put_linked_task("todoist", shopping, &remote("t2", "Buy bread")).unwrap();
+        db.store.put_linked_subtask("todoist", milk, &sub("s1", "Rye", "t1")).unwrap();
+        db.store.put_linked_subtask("todoist", milk, &sub("s2", "Seeds", "s1")).unwrap();
+        db.store.put_linked_subtask("todoist", milk, &sub("s3", "Poppy", "s2")).unwrap();
+
+        db.store.put_linked_subtask("todoist", bread, &sub("s1", "Rye", "t2")).unwrap();
+
+        assert_eq!(subtask_titles(&db, milk), Vec::<String>::new());
+        assert_eq!(subtask_titles(&db, bread), ["Rye", "Seeds", "Poppy"]);
+
+        let rye = db.store.put_linked_task("todoist", shopping, &remote("s1", "Rye")).unwrap();
+
+        assert_eq!(subtask_titles(&db, bread), Vec::<String>::new());
+        assert_eq!(subtask_titles(&db, rye), ["Seeds", "Poppy"]);
+    }
+
+    /// A linked Project with a Linked Task "Buy milk" holding the Subtask "Rye", a Task of the user's own in it, and
+    /// a Task of the user's own elsewhere.
+    fn shopping(db: &Db) -> (ProjectId, TaskId, Task) {
+        let shopping = linked_project(db);
+        let milk = db
+            .store
+            .put_linked_task(
+                "todoist",
+                shopping,
+                &RemoteTask { repeats: Some("every day".into()), ..remote("t1", "Buy milk") },
+            )
+            .unwrap();
+        db.store
+            .put_linked_subtask(
+                "todoist",
+                milk,
+                &RemoteTask { repeats: Some("every day".into()), ..sub("s1", "Rye", "t1") },
+            )
+            .unwrap();
+        let mine = task(db, None, "mine");
+        db.store.assign_task(mine.id, Some(shopping)).unwrap();
+        (shopping, milk, mine)
+    }
+
+    #[test]
+    fn unlinking_a_project_leaves_the_project_its_tasks_and_their_subtasks_with_no_link_and_no_rule_text() {
+        let db = db();
+        let (shopping, milk, _) = shopping(&db);
+        let other = db
+            .store
+            .put_linked_project(
+                "todoist",
+                &RemoteProject { id: "p2".into(), name: "Inbox".into(), archived: false },
+            )
+            .unwrap();
+        let elsewhere = db
+            .store
+            .put_linked_task(
+                "todoist",
+                other,
+                &RemoteTask { project_id: "p2".into(), ..remote("t9", "Water") },
+            )
+            .unwrap();
+
+        db.store.unlink_project("todoist", "p1").unwrap();
+
+        let projects = db.store.projects().unwrap();
+        assert_eq!(
+            projects.iter().map(|p| (p.title.as_str(), p.link.is_some())).collect::<Vec<_>>(),
+            [("Shopping", false), ("Inbox", true)]
+        );
+        let tasks = db.store.all_tasks().unwrap();
+        let milk_now = tasks.iter().find(|t| t.id == milk).unwrap();
+        assert_eq!(
+            (milk_now.link.clone(), milk_now.repeats.clone(), milk_now.project),
+            (None, None, Some(shopping))
+        );
+        assert!(tasks.iter().find(|t| t.id == elsewhere).unwrap().link.is_some());
+        let subtasks = db.store.all_subtasks().unwrap();
+        assert_eq!((subtasks[0].link.clone(), subtasks[0].repeats.clone()), (None, None));
+        assert_eq!(db.store.top_level_of("todoist", "t1").unwrap(), None);
+        assert_eq!(db.store.top_level_of("todoist", "s1").unwrap(), None);
+    }
+
+    #[test]
+    fn removing_a_linked_project_deletes_its_linked_tasks_and_leaves_a_task_that_is_not_linked_in_no_project()
+    {
+        let db = db();
+        let (_, _, mine) = shopping(&db);
+        task(&db, None, "after");
+
+        db.store.remove_linked_project("todoist", "p1").unwrap();
+
+        assert!(db.store.projects().unwrap().is_empty());
+        assert!(db.store.all_subtasks().unwrap().is_empty());
+        let tasks = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&tasks, |t| &t.title), ["mine", "after"]);
+        assert_eq!(tasks[0].project, None);
+        assert_eq!(tasks[0].id, mine.id);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+    }
+
+    #[test]
+    fn a_linked_project_whose_title_a_local_project_has_gets_the_connectors_name_added() {
+        let db = db();
+        project(&db, "Shopping");
+        let remote = RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false };
+
+        let id = db.store.put_linked_project("todoist", &remote).unwrap();
+        db.store.put_linked_project("todoist", &remote).unwrap();
+
+        let titles: Vec<String> = db.store.projects().unwrap().into_iter().map(|p| p.title).collect();
+        assert_eq!(titles, ["Shopping", "Shopping (Todoist)"]);
+        let renamed = RemoteProject { name: "Garden".into(), ..remote };
+        assert_eq!(db.store.put_linked_project("todoist", &renamed).unwrap(), id);
+        assert_eq!(db.store.projects().unwrap()[1].title, "Garden");
+    }
 }
 
 mod relations {

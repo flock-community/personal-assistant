@@ -1711,3 +1711,131 @@ async fn a_page_from_another_origin_cannot_start_a_round() {
     assert_eq!(api.router.handle(request).await.status().as_u16(), 403);
     assert!(api.fakes.model.round_prompts.lock().unwrap().is_empty());
 }
+
+mod sync {
+    use super::*;
+    use pa_domain::tasks::{RemoteProject, RemoteTask, TaskChanges};
+
+    fn everything() -> TaskChanges {
+        let project =
+            |id: &str, name: &str| RemoteProject { id: id.into(), name: name.into(), archived: false };
+        TaskChanges {
+            everything: true,
+            projects: vec![project("p1", "Shopping List"), project("p2", "Inbox")],
+            tasks: vec![RemoteTask {
+                id: "t1".into(),
+                project_id: "p1".into(),
+                parent: None,
+                title: "Buy milk".into(),
+                description: String::new(),
+                done: false,
+                due: None,
+                repeats: None,
+            }],
+            next: "token-1".into(),
+            ..TaskChanges::default()
+        }
+    }
+
+    fn with_extension() -> Api {
+        let api = api_on(Fakes::new().with_task_extension());
+        let fake = api.fakes.task_extension.clone().unwrap();
+        fake.read(everything());
+        fake.read(everything());
+        api
+    }
+
+    #[tokio::test]
+    async fn the_sync_view_says_whether_a_token_is_set_and_lists_the_projects_with_the_choice() {
+        let (_, without) = api().call("GET", "/sync", None).await;
+        assert_eq!(without["tokenSet"], false);
+        assert_eq!(without["connected"], false);
+        let api = with_extension();
+
+        let (status, connected) = api.call("POST", "/sync/connect", None).await;
+        assert_eq!(status, 200);
+        assert_eq!(connected["tokenSet"], true);
+        assert_eq!(connected["connected"], true);
+        assert_eq!(connected["intervalMinutes"], 5);
+        assert_eq!(connected["keepAll"], false);
+        assert_eq!(
+            connected["projects"],
+            json!([
+                { "projectId": "p2", "name": "Inbox", "chosen": false },
+                { "projectId": "p1", "name": "Shopping List", "chosen": false }
+            ])
+        );
+        assert!(connected["syncedAt"].is_string());
+        assert!(!connected.to_string().contains("token-1"));
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        assert_eq!(tasks, json!([]));
+    }
+
+    #[tokio::test]
+    async fn connecting_with_no_token_is_a_conflict_and_saving_settings_while_not_connected_is_one_too() {
+        let api = api();
+        let (status, problem) = api.call("POST", "/sync/connect", None).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("no-token")));
+
+        let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
+        let (status, problem) = api.call("PUT", "/sync/settings", Some(settings)).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("not-connected")));
+    }
+
+    #[tokio::test]
+    async fn dropping_a_kept_project_with_no_choice_is_a_conflict_and_a_word_that_is_not_a_choice_is_a_bad_request()
+     {
+        let api = with_extension();
+        api.call("POST", "/sync/connect", None).await;
+        let keep = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 5 });
+        api.call("PUT", "/sync/settings", Some(keep)).await;
+
+        let drop = json!({ "keepAll": false, "projectIds": [], "intervalMinutes": 5 });
+        let (status, problem) = api.call("PUT", "/sync/settings", Some(drop.clone())).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("choice-needed")));
+        let (_, view) = api.call("GET", "/sync", None).await;
+        assert_eq!(view["projects"].as_array().unwrap().iter().filter(|p| p["chosen"] == true).count(), 1);
+
+        let mut bad = drop.clone();
+        bad["unkept"] = json!("maybe");
+        let (status, problem) = api.call("PUT", "/sync/settings", Some(bad)).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+
+        let mut remove = drop;
+        remove["unkept"] = json!("remove");
+        let (status, _) = api.call("PUT", "/sync/settings", Some(remove)).await;
+        assert_eq!(status, 200);
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        assert_eq!(tasks, json!([]));
+    }
+
+    #[tokio::test]
+    async fn saving_the_settings_answers_the_new_view_and_an_interval_out_of_range_is_a_bad_request() {
+        let api = with_extension();
+        api.call("POST", "/sync/connect", None).await;
+
+        let settings = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 10 });
+        let (status, view) = api.call("PUT", "/sync/settings", Some(settings)).await;
+
+        assert_eq!(status, 200);
+        assert_eq!((view["keepAll"].clone(), view["intervalMinutes"].clone()), (json!(false), json!(10)));
+        let chosen: Vec<&str> = view["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["chosen"] == true)
+            .map(|p| p["projectId"].as_str().unwrap())
+            .collect();
+        assert_eq!(chosen, ["p1"]);
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        assert_eq!(tasks[0]["title"], "Buy milk");
+        let bad = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 0 });
+        let (status, problem) = api.call("PUT", "/sync/settings", Some(bad)).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+
+        let (status, view) = api.call("POST", "/sync/disconnect", None).await;
+        assert_eq!((status, view["connected"].clone()), (200, json!(false)));
+        let (status, _) = api.call("POST", "/sync/run", None).await;
+        assert_eq!(status, 200);
+    }
+}

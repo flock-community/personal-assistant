@@ -7,7 +7,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
     HarnessView, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, RoundRun,
-    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, Upcoming, VaultSource, VaultView,
+    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, Upcoming, VaultSource,
+    VaultView,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::attachment::Attachment;
@@ -19,7 +20,7 @@ use pa_domain::model::{
     UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief};
-use pa_domain::tasks::{Project, Subtask, Task};
+use pa_domain::tasks::{Kept, Project, Subtask, Task, Unkept};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -646,6 +647,52 @@ pub(super) struct VaultChoiceDto {
     pub path: String,
     #[serde(default)]
     pub writable_folder: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SyncSettingsDto {
+    pub keep_all: bool,
+    #[serde(default)]
+    pub project_ids: Vec<String>,
+    pub interval_minutes: u32,
+    #[serde(default)]
+    pub unkept: Option<String>,
+}
+
+impl SyncSettingsDto {
+    /// The answer for the Tasks of a project no longer kept: Ok(None) when absent, Err for a word that is neither.
+    pub(super) fn unkept(&self) -> Result<Option<Unkept>, ()> {
+        match self.unkept.as_deref() {
+            None => Ok(None),
+            Some("keep") => Ok(Some(Unkept::Keep)),
+            Some("remove") => Ok(Some(Unkept::Remove)),
+            Some(_) => Err(()),
+        }
+    }
+
+    pub(super) fn kept(&self) -> Kept {
+        if self.keep_all { Kept::All } else { Kept::Some(self.project_ids.clone()) }
+    }
+}
+
+pub(super) fn sync(view: &SyncView) -> Value {
+    let projects: Vec<Value> = view
+        .projects
+        .iter()
+        .map(|p| json!({ "projectId": p.id, "name": p.name, "chosen": view.settings.kept.holds(&p.id) }))
+        .collect();
+    json!({
+        "connector": view.connector,
+        "tokenSet": view.token_set,
+        "connected": view.settings.connected_at.is_some(),
+        "syncedAt": view.status.synced_at.map(instant),
+        "problem": view.status.problem,
+        "deletesWaiting": view.status.deletes_waiting,
+        "intervalMinutes": view.settings.interval_minutes,
+        "keepAll": view.settings.kept == Kept::All,
+        "projects": projects,
+    })
 }
 
 pub(super) fn vault(view: &VaultView) -> Value {

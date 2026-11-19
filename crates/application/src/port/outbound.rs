@@ -882,7 +882,8 @@ pub trait SyncStore: Send + Sync {
     fn clear_sync_point(&self, connector: &str) -> Result<(), StoreError>;
 
     /// The local Project linked to `project`: stored last in the order when new; else its title and archived mark
-    /// rewritten and its position kept.
+    /// rewritten and its position kept. The title is the Connector's name, with the Connector's own name added when
+    /// another local Project has that title (`linked_title`).
     fn put_linked_project(&self, connector: &str, project: &RemoteProject) -> Result<ProjectId, StoreError>;
 
     /// Remembers a project the Connector holds, by name, so it can be listed before it is kept.
@@ -902,6 +903,18 @@ pub trait SyncStore: Send + Sync {
 
     /// Deletes the Linked Task (with its Subtasks) or the linked Subtask. False when no local item has this link.
     fn delete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError>;
+
+    /// Removes the link from the linked Project and the link and rule text from its Linked Tasks and their Subtasks.
+    /// They stay as they are, not linked.
+    fn unlink_project(&self, connector: &str, external_id: &str) -> Result<(), StoreError>;
+
+    /// Deletes the Linked Tasks of the linked Project with their Subtasks, then the Project. A Task in it that is not
+    /// linked stays, in no Project. This is the user's delete, not the Sync's: no cap applies.
+    fn remove_linked_project(&self, connector: &str, external_id: &str) -> Result<(), StoreError>;
+
+    /// Removes the link and the rule text from the Linked Task or linked Subtask with this id: it stays as it is, as a
+    /// Task or Subtask that is not linked. False when no local item has this link.
+    fn unlink_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError>;
 
     /// Deletes the linked Project when no Linked Task is left in it; Tasks that are not linked stay, in no Project.
     /// False when a Linked Task is left in it, or when there is no such Project.

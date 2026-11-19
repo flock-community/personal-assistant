@@ -21,6 +21,7 @@ import type {
   Session as WireSession,
   SessionSummary as WireSessionSummary,
   Round as WireRound,
+  SyncView as WireSyncView,
   UserMessage,
   VaultSetting,
 } from "../generated/model/index";
@@ -60,6 +61,8 @@ import {
   type SessionId,
   type SessionSummary,
   type SessionView,
+  type SyncSettings,
+  type SyncView,
   type Message,
   type Subtask,
   type Task,
@@ -181,6 +184,10 @@ function toVaultView(setting: VaultSetting): VaultView {
     source: setting.source,
     available: setting.available,
   };
+}
+
+function toSyncView(view: WireSyncView): SyncView {
+  return { ...view, syncedAt: view.syncedAt ?? undefined, problem: view.problem ?? undefined };
 }
 
 function toHarnessView(view: WireHarnessView): HarnessView {
@@ -677,6 +684,30 @@ export function httpTransport(): Transport {
 
     async forgetVault(): Promise<VaultView> {
       return toVaultView((await answered(() => api.ForgetVault())).body);
+    },
+
+    async getSync(): Promise<SyncView> {
+      return toSyncView((await answered(() => api.GetSync())).body);
+    },
+
+    async connectSync(): Promise<SyncView> {
+      const response = await answered(() => api.ConnectSync());
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async disconnectSync(): Promise<SyncView> {
+      return toSyncView((await answered(() => api.DisconnectSync())).body);
+    },
+
+    async saveSync(settings: SyncSettings): Promise<SyncView> {
+      const response = await answered(() => api.SaveSyncSettings({ body: { ...settings, unkept: settings.unkept } }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async runSync(): Promise<SyncView> {
+      return toSyncView((await answered(() => api.RunSync())).body);
     },
 
     async getRounds(): Promise<RoundStatus> {

@@ -42,7 +42,7 @@ pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use round::RoundService;
 pub use sessions::SessionService;
-pub use sync::{MAX_DELETES_PER_SYNC, SyncService, SyncStatus};
+pub use sync::{MAX_DELETES_PER_SYNC, SyncService};
 pub use tasks::TaskService;
 pub use vault::{VaultService, VaultTasks, VaultTools};
 pub use voice_notes::VoiceNoteService;

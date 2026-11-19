@@ -9,7 +9,7 @@ use pa_application::harness::InvalidSetting;
 use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
     AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, MailAssistError,
-    MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure, SubtaskCreation,
+    MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange,
     TaskAssignment, TaskCreation, TaskEdit, TaskError, Upload, UploadOutcome, VaultChange, VaultRefusal,
     VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
@@ -34,8 +34,8 @@ use super::Inbound;
 use dto::{
     ApprovalAnswerDto, ArchivedDto, AssignmentDto, DoneDto, DraftDto, DraftRevisionDto, EraseEverythingDto,
     EraseFactsDto, FindFactsDto, MailDraftBodyDto, ModeCatalogDto, ModelChoiceDto, NameDto,
-    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, TaskChangeDto, TaskDraftDto,
-    VaultChoiceDto,
+    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, SyncSettingsDto, TaskChangeDto,
+    TaskDraftDto, VaultChoiceDto,
 };
 
 mod params {
@@ -107,6 +107,11 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(save_mail_draft)
         .route(delete_mail_draft)
         .route(discuss_mail)
+        .route(get_sync)
+        .route(connect_sync)
+        .route(disconnect_sync)
+        .route(save_sync_settings)
+        .route(run_sync)
         .route(get_vault)
         .route(choose_vault)
         .route(forget_vault)
@@ -1025,6 +1030,48 @@ async fn discuss_mail(cx: &Cx) -> Result<JsonResponse> {
             None => problem(StatusCode::NOT_FOUND, "session-not-found", None),
         }),
         other => mail_assisted(other, |_| Value::Null),
+    }
+}
+
+/// The task Extension and its Sync (ADR 0047): the settings, the projects at the Connector and the last Sync.
+#[route(GET "/sync")]
+async fn get_sync(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::sync(&inbound(cx).sync.view().await?)))
+}
+
+/// The user's answer to what the Extension reads and changes: the standing Approval for the Sync. Starts a Sync.
+#[route(POST "/sync/connect")]
+async fn connect_sync(cx: &Cx) -> Result<JsonResponse> {
+    Ok(sync_change(inbound(cx).sync.connect().await?))
+}
+
+#[route(POST "/sync/disconnect")]
+async fn disconnect_sync(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::sync(&inbound(cx).sync.disconnect().await?)))
+}
+
+#[route(PUT "/sync/settings")]
+async fn save_sync_settings(cx: &Cx, JsonBody(body): JsonBody<SyncSettingsDto>) -> Result<JsonResponse> {
+    let Ok(unkept) = body.unkept() else {
+        return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("unkept".into())));
+    };
+    Ok(sync_change(inbound(cx).sync.save(body.kept(), body.interval_minutes, unkept).await?))
+}
+
+#[route(POST "/sync/run")]
+async fn run_sync(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::sync(&inbound(cx).sync.run_now().await?)))
+}
+
+fn sync_change(change: SyncChange) -> JsonResponse {
+    match change {
+        SyncChange::Saved(view) => ok(dto::sync(&view)),
+        SyncChange::NoToken => problem(StatusCode::CONFLICT, "no-token", None),
+        SyncChange::NotConnected => problem(StatusCode::CONFLICT, "not-connected", None),
+        SyncChange::ChoiceNeeded => problem(StatusCode::CONFLICT, "choice-needed", None),
+        SyncChange::Invalid => {
+            problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("intervalMinutes".into()))
+        }
     }
 }
 

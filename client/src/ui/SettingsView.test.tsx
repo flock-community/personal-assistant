@@ -1,7 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { HarnessView } from "../capture/port";
+import type { ReactElement, ReactNode } from "react";
+import type { SyncView } from "../capture/port";
 import { SettingsView } from "./SettingsView";
+import { ConnectQuestion, NO_TOKEN_TEXT, SyncSection, UnkeptQuestion } from "./SyncSection";
 
 const view: HarnessView = {
   settings: { "inference.enable_thinking": true, "place.zone": "Europe/Amsterdam", "context.window": 16000, "connectors.gmail.enabled": true },
@@ -118,5 +121,69 @@ describe("SettingsView with Rounds", () => {
     expect(html).toMatch(/<legend class="page-heading">Rounds<\/legend>[\s\S]*data-key="rounds.sources.mail"[\s\S]*aria-label="Last round"[\s\S]*View brief[\s\S]*Run now[\s\S]*<legend class="page-heading">Connectors<\/legend>/);
     expect(html).toMatch(/aria-expanded="false"/);
     expect(renderToStaticMarkup(<SettingsView view={shown} onSave={noop} onReset={noop} />)).not.toContain("Run now");
+  });
+});
+
+describe("the Todoist section", () => {
+  const todoist: SyncView = { connector: "todoist", tokenSet: false, connected: false, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, projects: [] };
+  const unused = async () => ({ ok: false as const, problem: "unused" });
+  const actions = { onLoad: unused, onConnect: unused, onDisconnect: unused, onSave: unused, onRunNow: unused };
+
+  it("with no token says so and has no Connect button", () => {
+    const html = renderToStaticMarkup(<SyncSection {...actions} initial={todoist} />);
+
+    expect(html).toContain(NO_TOKEN_TEXT);
+    expect(html).not.toContain("Connect");
+  });
+
+  it("with a token offers Connect, and once connected shows the projects, the interval and the buttons", () => {
+    expect(renderToStaticMarkup(<SyncSection {...actions} initial={{ ...todoist, tokenSet: true }} />)).toContain("Connect Todoist");
+
+    const html = renderToStaticMarkup(
+      <SyncSection
+        {...actions}
+        initial={{ ...todoist, tokenSet: true, connected: true, deletesWaiting: 3, projects: [{ projectId: "a", name: "Shopping List", chosen: true }] }}
+      />,
+    );
+
+    expect(html).toContain("No projects");
+    expect(html).toMatch(/type="checkbox"[^>]*>Shopping List/);
+    expect(html).toMatch(/<label[^>]*>Minutes between two Syncs<\/label>/);
+    for (const name of ["Save", "Sync now", "Disconnect"]) expect(html).toContain(`>${name}</button>`);
+    expect(html).toContain("3 deleted tasks are removed at the next Sync.");
+  });
+
+  function buttons(node: ReactNode, found: ReactElement<{ children?: ReactNode; onClick?: () => void }>[] = []) {
+    if (Array.isArray(node)) node.forEach((child) => buttons(child, found));
+    else if (node && typeof node === "object" && "props" in node) {
+      const element = node as ReactElement<{ children?: ReactNode; onClick?: () => void }>;
+      if (element.type === "button") found.push(element);
+      buttons(element.props.children, found);
+    }
+    return found;
+  }
+
+  it("Connect shows what is read and what is changed and connects only on confirm", () => {
+    const calls: string[] = [];
+    const question = <ConnectQuestion intervalMinutes={10} onConnect={() => calls.push("connect")} onCancel={() => calls.push("cancel")} />;
+    const html = renderToStaticMarkup(question);
+
+    expect(html).toContain("It reads: the names of your projects, and the tasks and sub-tasks of the projects you choose, every 10 minutes.");
+    expect(html).toContain("It changes: nothing at Todoist in this version.");
+    expect(html).toContain("complete, change, create and delete");
+    expect(html).toContain("It sends nothing from your conversations.");
+    expect(calls).toEqual([]);
+    const [connect, cancel] = buttons(ConnectQuestion({ intervalMinutes: 10, onConnect: () => calls.push("connect"), onCancel: () => calls.push("cancel") }));
+    cancel?.props.onClick?.();
+    expect(calls).toEqual(["cancel"]);
+    connect?.props.onClick?.();
+    expect(calls).toEqual(["cancel", "connect"]);
+  });
+
+  it("asks what to do with the tasks of the projects it stops keeping, by name", () => {
+    const html = renderToStaticMarkup(<UnkeptQuestion names={["Shopping List", "Inbox"]} onAnswer={() => {}} onCancel={() => {}} />);
+
+    expect(html).toContain("You stop keeping Shopping List, Inbox. Todoist keeps everything.");
+    for (const name of ["Keep the tasks here, not linked", "Remove the tasks and the project here", "Cancel"]) expect(html).toContain(`>${name}</button>`);
   });
 });

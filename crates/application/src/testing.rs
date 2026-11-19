@@ -26,7 +26,8 @@ use pa_domain::model::{
 use pa_domain::notebook::{PagePrompt, is_owned};
 use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
 use pa_domain::tasks::{
-    ExtensionSettings, Link, Project, RemoteProject, RemoteTask, Subtask, Task, TaskChanges, moved,
+    ExtensionSettings, Link, Project, RemoteProject, RemoteTask, Subtask, Task, TaskChanges, linked_title,
+    moved,
 };
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
@@ -59,6 +60,8 @@ struct State {
     projects: Vec<Project>,
     tasks: Vec<Task>,
     subtasks: Vec<Subtask>,
+    /// For a linked Subtask, (connector, its id) to the id of its parent at the Connector.
+    subtask_parents: HashMap<(String, String), String>,
     sync_points: HashMap<String, String>,
     connector_projects: Vec<(String, RemoteProject)>,
     extension_settings: HashMap<String, ExtensionSettings>,
@@ -889,14 +892,19 @@ impl SyncStore for InMemoryStore {
             let linked = |p: &Project| {
                 p.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == project.id)
             };
-            if let Some(known) = s.projects.iter_mut().find(|p| linked(p)) {
-                (known.title, known.archived) = (project.name.clone(), project.archived);
+            if let Some(at) = s.projects.iter().position(linked) {
+                let taken = s.projects.iter().enumerate().any(|(i, p)| i != at && p.title == project.name);
+                let known = &mut s.projects[at];
+                (known.title, known.archived) =
+                    (linked_title(connector, &project.name, taken), project.archived);
                 return known.id;
             }
             let id = ProjectId::mint();
+            let title =
+                linked_title(connector, &project.name, s.projects.iter().any(|p| p.title == project.name));
             s.projects.push(Project {
                 id,
-                title: project.name.clone(),
+                title,
                 description: String::new(),
                 archived: project.archived,
                 link: Some(Link { connector: connector.into(), external_id: project.id.clone() }),
@@ -994,6 +1002,65 @@ impl SyncStore for InMemoryStore {
         }))
     }
 
+    fn unlink_project(&self, connector: &str, external_id: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            let Some(project) = s.projects.iter().position(|p| {
+                p.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            }) else {
+                return;
+            };
+            let id = s.projects[project].id;
+            s.projects[project].link = None;
+            let own: Vec<TaskId> = s.tasks.iter().filter(|t| t.project == Some(id)).map(|t| t.id).collect();
+            for task in s.tasks.iter_mut().filter(|t| t.project == Some(id)) {
+                (task.link, task.repeats) = (None, None);
+            }
+            for subtask in s.subtasks.iter_mut().filter(|t| own.contains(&t.task)) {
+                (subtask.link, subtask.repeats) = (None, None);
+            }
+        });
+        Ok(())
+    }
+
+    fn remove_linked_project(&self, connector: &str, external_id: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            let Some(project) = s.projects.iter().position(|p| {
+                p.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            }) else {
+                return;
+            };
+            let id = s.projects.remove(project).id;
+            let gone: Vec<TaskId> = s
+                .tasks
+                .iter()
+                .filter(|t| {
+                    t.project == Some(id) && t.link.as_ref().is_some_and(|l| l.connector == connector)
+                })
+                .map(|t| t.id)
+                .collect();
+            s.tasks.retain(|t| !gone.contains(&t.id));
+            s.subtasks.retain(|t| !gone.contains(&t.task));
+            s.tasks.iter_mut().filter(|t| t.project == Some(id)).for_each(|t| t.project = None);
+        });
+        Ok(())
+    }
+
+    fn unlink_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            };
+            let mut found = false;
+            s.tasks.iter_mut().filter(|t| is(&t.link)).for_each(|t| {
+                (t.link, t.repeats, found) = (None, None, true);
+            });
+            s.subtasks.iter_mut().filter(|t| is(&t.link)).for_each(|t| {
+                (t.link, t.repeats, found) = (None, None, true);
+            });
+            found
+        }))
+    }
+
     fn delete_linked_project(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
         Ok(self.with(|s| {
             let Some(at) = s.projects.iter().position(|p| {
@@ -1043,6 +1110,11 @@ impl SyncStore for InMemoryStore {
                 let old = s.tasks.remove(at).id;
                 s.subtasks.iter_mut().filter(|t| t.task == old).for_each(|t| t.task = parent);
             }
+            let key = (connector.to_string(), task.id.clone());
+            match &task.parent {
+                Some(above) => s.subtask_parents.insert(key, above.clone()),
+                None => s.subtask_parents.remove(&key),
+            };
             if let Some(at) = s.subtasks.iter().position(|t| is(&t.link)) {
                 if s.subtasks[at].task == parent {
                     let known = &mut s.subtasks[at];
@@ -1051,7 +1123,9 @@ impl SyncStore for InMemoryStore {
                     known.done = task.done;
                     known.due = task.due;
                     known.repeats = task.repeats.clone();
-                    return known.id;
+                    let id = known.id;
+                    s.follow(connector, &task.id, parent);
+                    return id;
                 }
                 s.subtasks.remove(at);
             }
@@ -1066,6 +1140,7 @@ impl SyncStore for InMemoryStore {
                 link: Some(Link { connector: connector.into(), external_id: task.id.clone() }),
                 repeats: task.repeats.clone(),
             });
+            s.follow(connector, &task.id, parent);
             id
         }))
     }
@@ -1103,8 +1178,37 @@ impl SyncStore for InMemoryStore {
                 link: Some(Link { connector: connector.into(), external_id: task.id.clone() }),
                 repeats: task.repeats.clone(),
             });
+            s.follow(connector, &task.id, id);
             id
         }))
+    }
+}
+
+impl State {
+    /// The Subtasks below the task `external_id` at the Connector, at any depth, go under the Task `under`.
+    fn follow(&mut self, connector: &str, external_id: &str, under: TaskId) {
+        let mut ids = vec![external_id.to_string()];
+        let mut at = 0;
+        while at < ids.len() {
+            let parent = ids[at].clone();
+            for ((c, id), above) in &self.subtask_parents {
+                if c == connector && *above == parent && !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+            at += 1;
+        }
+        let (moving, staying): (Vec<Subtask>, Vec<Subtask>) =
+            std::mem::take(&mut self.subtasks).into_iter().partition(|t| {
+                t.task != under
+                    && t.link.as_ref().is_some_and(|l| {
+                        l.connector == connector
+                            && l.external_id != external_id
+                            && ids.contains(&l.external_id)
+                    })
+            });
+        self.subtasks = staying;
+        self.subtasks.extend(moving.into_iter().map(|t| Subtask { task: under, ..t }));
     }
 }
 

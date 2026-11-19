@@ -4,7 +4,7 @@ mod support;
 
 use std::time::Duration;
 
-use pa_application::port::inbound::{Approvals, Erase, EverythingErasure, Notebook, Sessions};
+use pa_application::port::inbound::{Approvals, Erase, EverythingErasure, Notebook, Sessions, TaskSync};
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, ErasedData, ErasedVaultNotes, HarnessStore, SessionRepository,
     SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, VaultSettingStore,
@@ -290,5 +290,44 @@ async fn a_sync_under_way_is_waited_for_and_the_next_sync_brings_the_linked_task
     fake.read(everything());
     app.sync.run().await;
     assert_eq!(fake.asked_since().last(), Some(&None));
+    assert_eq!(app.fakes.store.all_tasks().unwrap()[0].title, "Buy milk");
+}
+
+#[tokio::test]
+async fn after_erase_everything_the_extension_is_still_connected_and_the_next_sync_brings_the_kept_projects_back()
+ {
+    use pa_domain::tasks::{Kept, RemoteProject, RemoteTask, TaskChanges};
+    let app = App::on(Fakes::new().with_folder().with_task_extension(), settings());
+    let fake = app.fakes.task_extension.clone().unwrap();
+    let everything = || TaskChanges {
+        everything: true,
+        projects: vec![RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false }],
+        tasks: vec![RemoteTask {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            parent: None,
+            title: "Buy milk".into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            repeats: None,
+        }],
+        next: "token-1".into(),
+        ..TaskChanges::default()
+    };
+    fake.read(everything());
+    app.sync.connect().await.unwrap();
+    fake.read(everything());
+    app.sync.save(Kept::Some(vec!["p1".into()]), 15, None).await.unwrap();
+    assert_eq!(app.fakes.store.all_tasks().unwrap().len(), 1);
+
+    app.erase_everything().await;
+
+    let view = app.sync.view().await.unwrap();
+    assert!(view.settings.connected_at.is_some());
+    assert_eq!((view.settings.kept, view.settings.interval_minutes), (Kept::Some(vec!["p1".into()]), 15));
+    assert!(app.fakes.store.all_tasks().unwrap().is_empty());
+    fake.read(everything());
+    app.sync.run().await;
     assert_eq!(app.fakes.store.all_tasks().unwrap()[0].title, "Buy milk");
 }

@@ -28,12 +28,14 @@ import {
   type SessionSummary,
   type SessionView,
   type StandingApproval,
+  type SyncView,
   type VaultView,
 } from "../capture/port";
 import { AttachedMail, UseAsDraft } from "./MailChat";
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
+import type { SyncActions, SyncOutcome } from "./SyncSection";
 import type { VaultActions, VaultOutcome } from "./VaultSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
@@ -799,6 +801,18 @@ export function App() {
       throw error;
     }
   }, []);
+  const syncCall = useCallback(async (work: () => Promise<SyncView>): Promise<SyncOutcome> => {
+    try {
+      return { ok: true, value: await work() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: error.message, code: error.code };
+      throw error;
+    }
+  }, []);
   const modeCall = useCallback(async (work: () => Promise<ModeCatalog>): Promise<ModesOutcome> => {
     try {
       return { ok: true, value: await work() };
@@ -829,6 +843,17 @@ export function App() {
       onForget: () => vaultCall(() => transportRef.current.forgetVault()),
     }),
     [vaultCall],
+  );
+
+  const syncActions = useMemo<SyncActions>(
+    () => ({
+      onLoad: () => syncCall(() => transportRef.current.getSync()),
+      onConnect: () => syncCall(() => transportRef.current.connectSync()),
+      onDisconnect: () => syncCall(() => transportRef.current.disconnectSync()),
+      onSave: (settings) => syncCall(() => transportRef.current.saveSync(settings)),
+      onRunNow: () => syncCall(() => transportRef.current.runSync()),
+    }),
+    [syncCall],
   );
 
   function onToggleCalendar() {
@@ -1535,6 +1560,7 @@ export function App() {
                   modes={modeActions}
                   vault={vaultActions}
                   phone={android && <PhoneSettingsSection app={android} />}
+                  sync={syncActions}
                   rounds={roundActions}
                 />
               ) : mail ? (

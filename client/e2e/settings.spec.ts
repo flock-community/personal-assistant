@@ -119,3 +119,116 @@ test("an invalid advanced value is counted on Advanced settings, also while it i
   await settings.getByRole("form", { name: "Harness Settings" }).getByRole("button", { name: "Discard changes" }).click();
   await expect(settings.getByText("· 1 to fix")).toHaveCount(0);
 });
+
+test.describe("Todoist", () => {
+  const view = (patch: object) => ({
+    connector: "todoist",
+    tokenSet: true,
+    connected: false,
+    syncedAt: null,
+    problem: null,
+    deletesWaiting: 0,
+    intervalMinutes: 5,
+    keepAll: false,
+    projects: [
+      { projectId: "a", name: "Shopping List", chosen: false },
+      { projectId: "b", name: "Inbox", chosen: false },
+    ],
+    ...patch,
+  });
+
+  test("with no token the section says so and offers no connect", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Settings" }).click();
+    const section = page.getByRole("region", { name: "Todoist" });
+
+    await expect(section).toContainText("Todoist needs a token. Set TODOIST_API_TOKEN");
+    await expect(section.getByRole("button")).toHaveCount(0);
+  });
+
+  test("the user connects Todoist, chooses a project and sets the interval", async ({ page }) => {
+    let current = view({});
+    const requests: string[] = [];
+    let saved: unknown;
+    // Not a glob: "**/sync**" would also catch the module /src/ui/sync.ts of the dev server.
+    await page.route((url) => /^\/sync(\/|$)/.test(url.pathname), async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      requests.push(`${request.method()} ${path}`);
+      if (path === "/sync/connect") current = view({ connected: true, syncedAt: "2026-11-19T08:00:00Z" });
+      if (path === "/sync/settings") {
+        saved = request.postDataJSON();
+        const { projectIds, intervalMinutes } = saved as { projectIds: string[]; intervalMinutes: number };
+        current = view({
+          connected: true,
+          intervalMinutes,
+          projects: [
+            { projectId: "a", name: "Shopping List", chosen: projectIds.includes("a") },
+            { projectId: "b", name: "Inbox", chosen: projectIds.includes("b") },
+          ],
+        });
+      }
+      await route.fulfill({ json: current });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Settings" }).click();
+    const section = page.getByRole("region", { name: "Todoist" });
+
+    await section.getByRole("button", { name: "Connect Todoist" }).click();
+    const dialog = page.getByRole("dialog", { name: "Connect Todoist" });
+    await expect(dialog).toContainText("It reads:");
+    await expect(dialog).toContainText("It changes: nothing at Todoist in this version.");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect(requests.filter((r) => r.startsWith("POST"))).toEqual([]);
+    await section.getByRole("button", { name: "Connect Todoist" }).click();
+    await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+
+    await expect(section.getByRole("radio", { name: "No projects" })).toBeChecked();
+    expect(requests.filter((r) => r === "POST /sync/connect")).toHaveLength(1);
+    await section.getByRole("radio", { name: "These projects" }).check();
+    await section.getByRole("checkbox", { name: "Shopping List" }).check();
+    await section.getByLabel("Minutes between two Syncs").fill("10");
+    await section.getByRole("button", { name: "Save", exact: true }).click();
+
+    await expect(section.getByRole("checkbox", { name: "Shopping List" })).toBeChecked();
+    expect(saved).toEqual({ keepAll: false, projectIds: ["a"], intervalMinutes: 10 });
+    await expect(section.getByText(/Last Sync:/)).toBeVisible();
+  });
+});
+
+test("the user stops keeping a project and chooses to keep its tasks", async ({ page }) => {
+  const connected = {
+    connector: "todoist",
+    tokenSet: true,
+    connected: true,
+    syncedAt: "2026-11-19T08:00:00Z",
+    problem: null,
+    deletesWaiting: 0,
+    intervalMinutes: 5,
+    keepAll: false,
+    projects: [
+      { projectId: "a", name: "Shopping List", chosen: true },
+      { projectId: "b", name: "Inbox", chosen: false },
+    ],
+  };
+  const saved: unknown[] = [];
+  await page.route((url) => /^\/sync(\/|$)/.test(url.pathname), async (route) => {
+    if (route.request().method() === "PUT") saved.push(route.request().postDataJSON());
+    await route.fulfill({ json: connected });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const section = page.getByRole("region", { name: "Todoist" });
+
+  await section.getByRole("checkbox", { name: "Shopping List" }).uncheck();
+  await section.getByRole("button", { name: "Save", exact: true }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Stop keeping projects" });
+  await expect(dialog).toContainText("You stop keeping Shopping List. Todoist keeps everything.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(saved).toEqual([]);
+  await section.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.getByRole("button", { name: "Keep the tasks here, not linked" }).click();
+
+  await expect.poll(() => saved).toEqual([{ keepAll: false, projectIds: [], intervalMinutes: 5, unkept: "keep" }]);
+});

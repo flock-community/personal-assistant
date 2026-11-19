@@ -388,9 +388,11 @@ async fn a_task_at_a_fake_todoist_is_listed_as_a_linked_task() {
     let dir = tempfile::TempDir::new().unwrap();
     let config = config_for(&todoist, &dir);
     let app = pa_app::compose(&config, &TodoistToken).unwrap();
-    connected_keeping_all(&config);
 
-    app.services.sync.run().await;
+    call(&app.router, "POST", "/sync/connect", None).await;
+    let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
+    let view = call(&app.router, "PUT", "/sync/settings", Some(settings)).await;
+    assert_eq!(view["keepAll"], true);
 
     let tasks = call(&app.router, "GET", "/tasks", None).await;
     let linked: Vec<(&str, &str)> = tasks

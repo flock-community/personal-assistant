@@ -37,6 +37,11 @@ import {DiscussMail} from "./endpoint/DiscussMail"
 import {GetVault} from "./endpoint/GetVault"
 import {ChooseVault} from "./endpoint/ChooseVault"
 import {ForgetVault} from "./endpoint/ForgetVault"
+import {GetSync} from "./endpoint/GetSync"
+import {ConnectSync} from "./endpoint/ConnectSync"
+import {DisconnectSync} from "./endpoint/DisconnectSync"
+import {SaveSyncSettings} from "./endpoint/SaveSyncSettings"
+import {RunSync} from "./endpoint/RunSync"
 import {GetRounds} from "./endpoint/GetRounds"
 import {RunRound} from "./endpoint/RunRound"
 import {AnswerApproval} from "./endpoint/AnswerApproval"
@@ -142,6 +147,9 @@ import {type MailDraftBody} from "./model/MailDraftBody"
 import {type VaultSource} from "./model/VaultSource"
 import {type VaultSetting} from "./model/VaultSetting"
 import {type VaultChoice} from "./model/VaultChoice"
+import {type SyncProject} from "./model/SyncProject"
+import {type SyncView} from "./model/SyncView"
+import {type SyncSettings} from "./model/SyncSettings"
 import {type RoundOutcome} from "./model/RoundOutcome"
 import {type Round} from "./model/Round"
 import {type RoundBrief} from "./model/RoundBrief"
@@ -403,6 +411,36 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = ForgetVault.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return ForgetVault.client(serialization).from(rawResponse)
+  },
+  GetSync: async () => {
+    const req = GetSync.request()
+    const rawRequest = GetSync.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetSync.client(serialization).from(rawResponse)
+  },
+  ConnectSync: async () => {
+    const req = ConnectSync.request()
+    const rawRequest = ConnectSync.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ConnectSync.client(serialization).from(rawResponse)
+  },
+  DisconnectSync: async () => {
+    const req = DisconnectSync.request()
+    const rawRequest = DisconnectSync.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return DisconnectSync.client(serialization).from(rawResponse)
+  },
+  SaveSyncSettings: async (params: {"body": SyncSettings}) => {
+    const req = SaveSyncSettings.request(params)
+    const rawRequest = SaveSyncSettings.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SaveSyncSettings.client(serialization).from(rawResponse)
+  },
+  RunSync: async () => {
+    const req = RunSync.request()
+    const rawRequest = RunSync.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RunSync.client(serialization).from(rawResponse)
   },
   GetRounds: async () => {
     const req = GetRounds.request()

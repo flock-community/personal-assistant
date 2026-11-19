@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pa_application::port::inbound::{
     Approvals, Assistant, Attachments, CalendarEvents, Erase, HarnessSettings, Mail, MailAssist, Models,
-    Modes, Notebook, Relations, Rounds, Sessions, Tasks, VaultSettings, VoiceNotes,
+    Modes, Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, VaultSettings, VoiceNotes,
 };
 
 pub use stream::ReplyStreamHub;
@@ -32,6 +32,7 @@ pub struct Inbound {
     pub vault: Arc<dyn VaultSettings>,
     pub rounds: Arc<dyn Rounds>,
     pub attachments: Arc<dyn Attachments>,
+    pub sync: Arc<dyn TaskSync>,
     pub streams: Arc<ReplyStreamHub>,
 }
 
@@ -56,6 +57,7 @@ impl Inbound {
             vault: services.vault.clone(),
             rounds: services.rounds.clone(),
             attachments: services.attachments.clone(),
+            sync: services.sync.clone(),
             streams,
         }
     }

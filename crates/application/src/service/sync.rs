@@ -1,11 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use pa_domain::model::{ProjectId, TaskId};
-use pa_domain::tasks::{Kept, RemoteTask, Removal, TaskChanges};
+use pa_domain::tasks::{ExtensionSettings, Kept, RemoteTask, Removal, TaskChanges, Unkept};
 
 use super::{Ports, kind};
+use crate::port::inbound::{SyncChange, SyncStatus, SyncView, TaskSync};
 use crate::port::outbound::{
     Clock, ExtensionError, StoreError, SyncStore, TaskExtension, Transactions, in_transaction,
 };
@@ -16,14 +18,15 @@ pub const MAX_DELETES_PER_SYNC: usize = 50;
 /// How many parents the walk up from a sub-task takes before it gives up and keeps the task as a Task.
 const MAX_PARENT_WALK: usize = 10;
 
-/// What the last Sync did, for the settings page. Kept in memory, not stored.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SyncStatus {
-    pub synced_at: Option<DateTime<Utc>>,
-    /// Fixed text, such as "Todoist did not answer." Never text from the Connector.
-    pub problem: Option<String>,
-    /// Deletes that the Connector named and this Sync left for the next one.
-    pub deletes_waiting: usize,
+/// What a Sync does with the point of the last read once it has applied a read.
+#[derive(Clone, Copy)]
+enum Point {
+    /// Save the point of this read.
+    Advance,
+    /// Leave the old one, so the next Sync reads the same changes again (replay is harmless).
+    Keep,
+    /// Remove it, so the next Sync is a read of everything.
+    Clear,
 }
 
 /// The Sync (ADR 0047): a background pass, outside any Session and outside a Round, that reads the changes at a
@@ -162,6 +165,8 @@ impl SyncService {
                     .map(|item| item.external_id.clone()),
             );
         }
+        // What is left over is asked after the next read of everything, so the point is cleared (see `apply`).
+        let overflow = ask.len() > MAX_DELETES_PER_SYNC;
         ask.truncate(MAX_DELETES_PER_SYNC);
         for id in ask {
             match extension.task(&id).await {
@@ -171,10 +176,18 @@ impl SyncService {
             }
         }
 
-        let index = self.with_ancestors(extension, &settings.kept, &mut changes).await?;
+        let (index, skipped) = self.with_ancestors(extension, &settings.kept, &mut changes).await?;
+        changes.tasks.retain(|task| !skipped.contains(&task.id));
         let known: HashSet<&str> = linked.iter().map(|item| item.external_id.as_str()).collect();
+        let point = if unarchived || overflow {
+            Point::Clear
+        } else if skipped.is_empty() {
+            Point::Advance
+        } else {
+            Point::Keep
+        };
         let waiting = in_transaction(self.transactions.as_ref(), || {
-            self.apply(connector, &settings.kept, &changes, &index, &known, unarchived)
+            self.apply(connector, &settings.kept, &changes, &index, &known, point)
         })
         .map_err(|e| stored(&e))?;
         Ok(Some(waiting))
@@ -188,7 +201,7 @@ impl SyncService {
         changes: &TaskChanges,
         index: &HashMap<String, RemoteTask>,
         known: &HashSet<&str>,
-        unarchived: bool,
+        point: Point,
     ) -> Result<usize, StoreError> {
         for project in &changes.projects {
             self.store.put_connector_project(connector, project)?;
@@ -205,6 +218,12 @@ impl SyncService {
             .into_iter()
             .map(|project| (project.external_id, project.id))
             .collect();
+        // A task moved at the Connector into a project that is not kept loses its link and stays where it is.
+        for task in
+            changes.tasks.iter().filter(|t| !kept.holds(&t.project_id) && known.contains(t.id.as_str()))
+        {
+            self.store.unlink_linked(connector, &task.id)?;
+        }
         let delivered = changes.tasks.iter().filter(|t| kept.holds(&t.project_id));
         let (children, roots): (Vec<&RemoteTask>, Vec<&RemoteTask>) =
             delivered.partition(|t| t.parent.is_some());
@@ -241,11 +260,12 @@ impl SyncService {
         for id in &changes.removed_projects {
             self.store.delete_linked_project(connector, id)?;
         }
-        if unarchived {
-            // Whether un-archiving names the tasks is not known, so the next Sync reads everything.
-            self.store.clear_sync_point(connector)?;
-        } else if waiting == 0 {
-            self.store.save_sync_point(connector, &changes.next)?;
+        match point {
+            // Un-archiving may not name its tasks, and tasks beyond the cap of asks were not asked for: the next Sync
+            // reads everything.
+            Point::Clear => self.store.clear_sync_point(connector)?,
+            Point::Advance if waiting == 0 => self.store.save_sync_point(connector, &changes.next)?,
+            Point::Advance | Point::Keep => {}
         }
         Ok(waiting)
     }
@@ -282,14 +302,14 @@ impl SyncService {
     }
 
     /// Every task of the read by id, and each ancestor of a delivered sub-task that is neither in the read nor local,
-    /// asked for by id and added to the read. A parent the Connector no longer has leaves the sub-task a Task. An
-    /// answer that fails fails the Sync.
+    /// asked for by id and added to the read. A parent the Connector no longer has leaves the sub-task a Task. A parent
+    /// that cannot be asked for leaves its sub-task out: the ids of those are returned.
     async fn with_ancestors(
         &self,
         extension: &dyn TaskExtension,
         kept: &Kept,
         changes: &mut TaskChanges,
-    ) -> Result<HashMap<String, RemoteTask>, Failure> {
+    ) -> Result<(HashMap<String, RemoteTask>, HashSet<String>), Failure> {
         let connector = extension.connector();
         let mut index: HashMap<String, RemoteTask> =
             changes.tasks.iter().map(|t| (t.id.clone(), t.clone())).collect();
@@ -299,6 +319,8 @@ impl SyncService {
             .filter(|t| t.parent.is_some() && kept.holds(&t.project_id))
             .cloned()
             .collect();
+        let mut skipped = HashSet::new();
+        let mut unreachable = HashSet::new();
         for task in sub_tasks {
             let mut parent = task.parent.expect("a sub-task has a parent");
             for _ in 0..MAX_PARENT_WALK {
@@ -312,15 +334,129 @@ impl SyncService {
                 if self.store.top_level_of(connector, &parent).map_err(|e| Failure::store(&e))?.is_some() {
                     break;
                 }
-                match extension.task(&parent).await.map_err(|e| Failure::read(connector, &e))? {
-                    Some(found) => {
+                let asked = if unreachable.contains(&parent) {
+                    Err(ExtensionError("asked before".into()))
+                } else {
+                    extension.task(&parent).await
+                };
+                match asked {
+                    Ok(Some(found)) => {
                         index.insert(found.id.clone(), found.clone());
                         changes.tasks.push(found);
                     }
-                    None => break,
+                    Ok(None) => break,
+                    Err(error) => {
+                        tracing::warn!(error = kind(&error), "a sub-task is left for the next Sync");
+                        unreachable.insert(parent);
+                        skipped.insert(task.id.clone());
+                        break;
+                    }
                 }
             }
         }
-        Ok(index)
+        Ok((index, skipped))
+    }
+}
+
+#[async_trait]
+impl TaskSync for SyncService {
+    async fn view(&self) -> Result<SyncView, StoreError> {
+        let connector = self.connector();
+        Ok(SyncView {
+            connector: connector.clone(),
+            token_set: self.extension.is_some(),
+            settings: self.store.extension_settings(&connector)?,
+            status: self.status(),
+            projects: self.store.connector_projects(&connector)?,
+        })
+    }
+
+    async fn connect(&self) -> Result<SyncChange, StoreError> {
+        if self.extension.is_none() {
+            return Ok(SyncChange::NoToken);
+        }
+        self.change_settings(|settings| settings.connected_at = Some(self.clock.now())).await?;
+        self.notice().await;
+        Ok(SyncChange::Saved(self.view().await?))
+    }
+
+    async fn disconnect(&self) -> Result<SyncView, StoreError> {
+        self.change_settings(|settings| settings.connected_at = None).await?;
+        self.view().await
+    }
+
+    async fn save(
+        &self,
+        kept: Kept,
+        interval_minutes: u32,
+        unkept: Option<Unkept>,
+    ) -> Result<SyncChange, StoreError> {
+        if !(1..=1440).contains(&interval_minutes) {
+            return Ok(SyncChange::Invalid);
+        }
+        if self.connector_settings()?.connected_at.is_none() {
+            return Ok(SyncChange::NotConnected);
+        }
+        let connector = self.connector();
+        {
+            let _running = self.hold().await;
+            let mut settings = self.store.extension_settings(&connector)?;
+            let dropped: Vec<String> = self
+                .store
+                .linked_projects(&connector)?
+                .into_iter()
+                .map(|project| project.external_id)
+                .filter(|id| !kept.holds(id))
+                .collect();
+            let unkept = match (unkept, dropped.is_empty()) {
+                (Some(answer), _) => answer,
+                (None, true) => Unkept::Keep,
+                (None, false) => return Ok(SyncChange::ChoiceNeeded),
+            };
+            // A delta does not resend the tasks of a project that is newly kept, so the next read holds everything.
+            let kept_changed = settings.kept != kept;
+            settings.kept = kept;
+            settings.interval_minutes = interval_minutes;
+            in_transaction(self.transactions.as_ref(), || {
+                for id in &dropped {
+                    match unkept {
+                        Unkept::Keep => self.store.unlink_project(&connector, id)?,
+                        Unkept::Remove => self.store.remove_linked_project(&connector, id)?,
+                    }
+                }
+                self.store.save_extension_settings(&connector, &settings)?;
+                if kept_changed {
+                    self.store.clear_sync_point(&connector)?;
+                }
+                Ok(())
+            })?;
+        }
+        self.notice().await;
+        Ok(SyncChange::Saved(self.view().await?))
+    }
+
+    async fn run_now(&self) -> Result<SyncView, StoreError> {
+        self.notice().await;
+        self.view().await
+    }
+}
+
+impl SyncService {
+    /// The Connector's name; "todoist" also when the token is not set, so the settings can be read and kept.
+    fn connector(&self) -> String {
+        self.extension.as_ref().map_or_else(|| "todoist".to_string(), |e| e.connector().to_string())
+    }
+
+    fn connector_settings(&self) -> Result<ExtensionSettings, StoreError> {
+        self.store.extension_settings(&self.connector())
+    }
+
+    /// Writes the settings after the Sync under way, so the two never interleave.
+    async fn change_settings(&self, change: impl FnOnce(&mut ExtensionSettings)) -> Result<(), StoreError> {
+        let _running = self.hold().await;
+        let connector = self.connector();
+        let mut settings = self.store.extension_settings(&connector)?;
+        change(&mut settings);
+        self.store.save_extension_settings(&connector, &settings)
     }
 }
