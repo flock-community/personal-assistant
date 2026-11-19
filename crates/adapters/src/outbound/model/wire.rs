@@ -1,5 +1,7 @@
 //! The OpenAI-compatible wire format the model servers speak.
 
+use std::iter;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use pa_application::port::outbound::ModelError;
@@ -66,7 +68,7 @@ impl<'a> ChatMessage<'a> {
         if media.is_empty() {
             return Self::text("user", content);
         }
-        let parts = std::iter::once(Part::Text { text: content }).chain(media).collect();
+        let parts = iter::once(Part::Text { text: content }).chain(media).collect();
         Self { role: "user", content: Some(Content::Parts(parts)), tool_calls: None, tool_call_id: None }
     }
 

@@ -1,7 +1,7 @@
 //! Reads the text of the documents the user attaches (ADR 0044): a PDF with pdf-extract, a Word document from the
 //! XML of its body. Both run on the bytes in memory; nothing leaves the process.
 
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pa_application::port::outbound::DocumentReader;
@@ -27,7 +27,7 @@ impl DocumentReader for DocumentText {
 }
 
 fn docx_text(bytes: &[u8]) -> Option<String> {
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     let mut xml = String::new();
     archive.by_name("word/document.xml").ok()?.take(MAX_DOCX_XML).read_to_string(&mut xml).ok()?;
     Some(xml_text(&xml))

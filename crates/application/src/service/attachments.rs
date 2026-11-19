@@ -6,6 +6,7 @@ use pa_domain::attachment::{
     Attachment, AttachmentKind, DocumentFormat, Unrecognised, clean_name, recognise,
 };
 use pa_domain::model::AttachmentId;
+use tokio::task::spawn_blocking;
 
 use crate::port::inbound::{Attachments, Upload, UploadOutcome};
 use crate::port::outbound::{AttachmentStore, Clock, DocumentReader, StoreError};
@@ -44,7 +45,7 @@ impl AttachmentService {
             Some(format) => {
                 let documents = self.documents.clone();
                 let bytes = bytes.to_vec();
-                tokio::task::spawn_blocking(move || documents.text(format, &bytes)).await.ok().flatten()
+                spawn_blocking(move || documents.text(format, &bytes)).await.ok().flatten()
             }
         }?;
         let text = text.trim();
