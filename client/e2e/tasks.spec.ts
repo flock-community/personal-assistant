@@ -87,3 +87,70 @@ test("completing a Task says it completed its open Subtasks, and deleting it nam
   await page.getByRole("button", { name: "All tasks" }).click();
   await expect(page.getByText("No tasks yet.")).toBeVisible();
 });
+
+async function addProject(page: Page, title: string) {
+  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("form", { name: "New project" }).getByLabel("Title").fill(title);
+  await page.getByRole("form", { name: "New project" }).getByRole("button", { name: "Add" }).click();
+  await expect(page.getByRole("button", { name: title, exact: true })).toBeVisible();
+}
+
+async function addPastDueTaskTo(page: Page, project: string, title: string) {
+  await page.getByRole("button", { name: project, exact: true }).click();
+  await page.getByRole("button", { name: "New task" }).click();
+  const form = page.getByRole("form", { name: "New task" });
+  await form.getByLabel("Title").fill(title);
+  await form.getByLabel("Due date").fill("2020-01-01");
+  await form.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: title }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+}
+
+test("the user archives a Project and its Tasks are hidden, not overdue, and seen on request until it is brought back", async ({ page }) => {
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await addProject(page, "Old");
+  await addPastDueTaskTo(page, "Old", "Report");
+  await page.getByRole("button", { name: "All tasks" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Report" }).first()).toContainText("(overdue)");
+
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "Archive Old" }).click();
+  await expect(page.getByRole("button", { name: "Old", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "All tasks" }).click();
+  await expect(page.getByText("No tasks yet.")).toBeVisible();
+  await expect(page.getByText("(overdue)")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  const show = page.getByRole("button", { name: "Show archived (1)" });
+  await expect(show).toHaveAttribute("aria-pressed", "false");
+  await show.click();
+  await expect(show).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Old", exact: true }).click();
+  const archived = page.getByRole("list", { name: "Archived tasks" });
+  await expect(archived.getByRole("listitem")).toHaveText([/Report/]);
+  await expect(page.getByText("(overdue)")).toHaveCount(0);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Bring back" }).click();
+  await expect(page.getByRole("region", { name: "Backlog" })).toContainText("Report");
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "All tasks" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Report" }).first()).toBeVisible();
+});
+
+test("deleting an archived Project leaves its Tasks in no Project, listed with the others again", async ({ page }) => {
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await addProject(page, "Old");
+  await addPastDueTaskTo(page, "Old", "Report");
+  await page.getByRole("button", { name: "Archive Old" }).click();
+  await page.getByRole("button", { name: "Show archived (1)" }).click();
+
+  await page.getByRole("button", { name: "Delete Old" }).click();
+  await expect(page.getByRole("group", { name: "Confirm delete" })).toContainText("Its 1 task stay, without a project.");
+  await page.getByRole("group", { name: "Confirm delete" }).getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("button", { name: "Old", exact: true })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "All tasks" }).click();
+  await expect(page.getByLabel("Project of Report")).toHaveValue("");
+});

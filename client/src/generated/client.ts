@@ -58,8 +58,10 @@ import {ListProjects} from "./endpoint/ListProjects"
 import {CreateProject} from "./endpoint/CreateProject"
 import {EditProject} from "./endpoint/EditProject"
 import {DeleteProject} from "./endpoint/DeleteProject"
+import {ArchiveProject} from "./endpoint/ArchiveProject"
 import {MoveProject} from "./endpoint/MoveProject"
 import {ListTasks} from "./endpoint/ListTasks"
+import {ListArchivedTasks} from "./endpoint/ListArchivedTasks"
 import {CreateTask} from "./endpoint/CreateTask"
 import {EditTask} from "./endpoint/EditTask"
 import {DeleteTask} from "./endpoint/DeleteTask"
@@ -174,6 +176,7 @@ import {type RelationName} from "./model/RelationName"
 import {type RenamedRelation} from "./model/RenamedRelation"
 import {type Project} from "./model/Project"
 import {type ProjectDraft} from "./model/ProjectDraft"
+import {type ProjectArchived} from "./model/ProjectArchived"
 import {type Position} from "./model/Position"
 import {type Task} from "./model/Task"
 import {type TaskDraft} from "./model/TaskDraft"
@@ -527,6 +530,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawResponse = await handler(rawRequest)
     return DeleteProject.client(serialization).from(rawResponse)
   },
+  ArchiveProject: async (params: {"id": string, "body": ProjectArchived}) => {
+    const req = ArchiveProject.request(params)
+    const rawRequest = ArchiveProject.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ArchiveProject.client(serialization).from(rawResponse)
+  },
   MoveProject: async (params: {"id": string, "body": Position}) => {
     const req = MoveProject.request(params)
     const rawRequest = MoveProject.client(serialization).to(req)
@@ -538,6 +547,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = ListTasks.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return ListTasks.client(serialization).from(rawResponse)
+  },
+  ListArchivedTasks: async () => {
+    const req = ListArchivedTasks.request()
+    const rawRequest = ListArchivedTasks.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return ListArchivedTasks.client(serialization).from(rawResponse)
   },
   CreateTask: async (params: {"body": TaskDraft}) => {
     const req = CreateTask.request(params)

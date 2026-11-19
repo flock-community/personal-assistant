@@ -306,10 +306,14 @@ pub trait TaskStore: Send + Sync {
         description: &str,
     ) -> Result<Option<Project>, StoreError>;
 
+    /// Archives the Project, or brings it back: it and its Tasks stay as they are, in their places. None for an unknown
+    /// Project.
+    fn set_project_archived(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, StoreError>;
+
     /// Deletes the Project, closing its gap in the order, and leaves its Tasks in none. None for an unknown Project.
     fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError>;
 
-    /// Every Task of every Project in the one global rank, first priority first.
+    /// Every Task of every Project, archived or not, in the one global rank, first priority first.
     fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
 
     /// Stores the Task last in the global rank. False, storing nothing, for an unknown Project.

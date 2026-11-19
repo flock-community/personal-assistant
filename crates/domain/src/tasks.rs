@@ -10,6 +10,8 @@ pub struct Project {
     pub id: ProjectId,
     pub title: String,
     pub description: String,
+    /// An archived Project and its Tasks are kept, hidden and unchangeable until it is brought back.
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

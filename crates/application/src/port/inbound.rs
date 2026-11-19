@@ -321,7 +321,18 @@ pub enum SubtaskCreation {
     Blank,
 }
 
-/// The user's Projects in their order of priority, and every Task in one global rank across Projects.
+/// A change to a Task or Subtask was not made.
+#[derive(Debug, thiserror::Error)]
+pub enum TaskError {
+    /// The Project it is in, or is put in, is archived: the user brings it back first.
+    #[error("the project is archived")]
+    Archived,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// The user's Projects in their order of priority, and every Task in one global rank across Projects. Every write to a
+/// Task or Subtask of an archived Project, or into one, is refused with `TaskError::Archived`; so is editing the Project.
 #[async_trait]
 pub trait Tasks: Send + Sync {
     /// Every Project, first priority first.
@@ -333,20 +344,27 @@ pub trait Tasks: Send + Sync {
     /// Every Project in the order after the move. None for an unknown Project.
     async fn move_project(&self, id: ProjectId, position: usize) -> Result<Option<Vec<Project>>, StoreError>;
 
-    /// Rewrites the title and description, trimmed; the title must not be blank.
+    /// Rewrites the title and description, trimmed; the title must not be blank. Archived is refused.
     async fn edit_project(
         &self,
         id: ProjectId,
         title: &str,
         description: &str,
-    ) -> Result<TaskEdit<Project>, StoreError>;
+    ) -> Result<TaskEdit<Project>, TaskError>;
 
     /// Deletes the Project and leaves its Tasks in none, keeping their places in the global rank. The deleted Project,
     /// or None for an unknown one.
     async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError>;
 
-    /// Every Task of every Project in the one global rank, first priority first.
+    /// Archives the Project, or brings it back (`archived` false): it and its Tasks stay as they are, in their places.
+    /// None for an unknown Project.
+    async fn archive_project(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, StoreError>;
+
+    /// Every Task of every Project that is not archived, in the one global rank, first priority first.
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
+
+    /// The Tasks of the archived Projects, in the global rank.
+    async fn archived_tasks(&self) -> Result<Vec<Task>, StoreError>;
 
     /// A new Task, last in the global rank, in the Project or in none, not done.
     async fn create_task(
@@ -355,14 +373,14 @@ pub trait Tasks: Send + Sync {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<TaskCreation, StoreError>;
+    ) -> Result<TaskCreation, TaskError>;
 
-    /// Every Task in the global rank after the move. None for an unknown Task.
-    async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, StoreError>;
+    /// Every Task in the global rank after the move, `position` counting the Tasks of `all_tasks`. None for an unknown
+    /// Task.
+    async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, TaskError>;
 
     /// Puts the Task in the Project, or in none, keeping its place in the global rank.
-    async fn assign_task(&self, id: TaskId, project: Option<ProjectId>)
-    -> Result<TaskAssignment, StoreError>;
+    async fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, TaskError>;
 
     /// Rewrites the title and description, trimmed, and the due day, keeping the Task's Project, done state and place in
     /// the global rank.
@@ -372,14 +390,14 @@ pub trait Tasks: Send + Sync {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<TaskEdit<Task>, StoreError>;
+    ) -> Result<TaskEdit<Task>, TaskError>;
 
     /// Marks the Task done or not done, keeping its place in the global rank. Done also completes its open Subtasks;
     /// not done leaves them as they are. None for an unknown Task.
-    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;
+    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, TaskError>;
 
     /// The deleted Task and its Subtasks, or None for an unknown one.
-    async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+    async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, TaskError>;
 
     /// Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks. None are in `all_tasks`.
     async fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError>;
@@ -391,10 +409,10 @@ pub trait Tasks: Send + Sync {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<SubtaskCreation, StoreError>;
+    ) -> Result<SubtaskCreation, TaskError>;
 
     /// The Subtasks of the Task after the move, 0 first. None for an unknown Subtask. The global rank is untouched.
-    async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, StoreError>;
+    async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, TaskError>;
 
     /// Rewrites the title and description, trimmed, and the due day, keeping the done mark and the place.
     async fn edit_subtask(
@@ -403,13 +421,13 @@ pub trait Tasks: Send + Sync {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<TaskEdit<Subtask>, StoreError>;
+    ) -> Result<TaskEdit<Subtask>, TaskError>;
 
     /// Marks the Subtask done or not done. None for an unknown Subtask.
-    async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, StoreError>;
+    async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, TaskError>;
 
     /// The deleted Subtask, or None for an unknown one.
-    async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError>;
+    async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, TaskError>;
 }
 
 #[async_trait]

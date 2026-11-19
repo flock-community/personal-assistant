@@ -247,9 +247,21 @@ fn fill(store: &SqliteStore) -> SessionId {
             10,
         )
         .unwrap();
-    let project =
-        Project { id: ProjectId::mint(), title: format!("Move {TOKEN}"), description: TOKEN.into() };
+    let project = Project {
+        id: ProjectId::mint(),
+        title: format!("Move {TOKEN}"),
+        description: TOKEN.into(),
+        archived: false,
+    };
     store.add_project(&project).unwrap();
+    store
+        .add_project(&Project {
+            id: ProjectId::mint(),
+            title: format!("Old {TOKEN}"),
+            description: TOKEN.into(),
+            archived: true,
+        })
+        .unwrap();
     let task = Task {
         id: TaskId::mint(),
         project: Some(project.id),

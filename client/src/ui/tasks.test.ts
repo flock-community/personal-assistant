@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Subtask, Task } from "../capture/port";
-import { close, failed, globalMove, overdue, today, visible, replaced, unassigned, initialTasksState, listedProjects, listedSubtasks, listedTasks, moveTo, open, showTab, taskProblem, tasksOf, completedNotice, completedWith, deleteTaskQuestion, replacedSubtask, subtasksOf, withSubtasksOf } from "./tasks";
+import { close, failed, globalMove, overdue, today, visible, replaced, unassigned, initialTasksState, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, completedNotice, completedWith, deleteTaskQuestion, replacedSubtask, subtasksOf, withSubtasksOf } from "./tasks";
 
-const work: Project = { projectId: "p1", title: "Work", description: "" };
-const home: Project = { projectId: "p2", title: "Home", description: "Weekends" };
+const work: Project = { projectId: "p1", title: "Work", description: "", archived: false };
+const home: Project = { projectId: "p2", title: "Home", description: "Weekends", archived: false };
 const task = (taskId: string, projectId?: string): Task => ({ taskId, projectId, title: taskId, description: "", done: false });
 
 describe("the Projects list", () => {
@@ -48,6 +48,7 @@ describe("moving to a position", () => {
   it("puts the Problem codes in words", () => {
     expect(taskProblem("invalid-fields", "title")).toBe("Give it a title.");
     expect(taskProblem("project-not-found")).toContain("no longer there");
+    expect(taskProblem("project-archived")).toContain("Bring it back");
     expect(taskProblem("other", "described")).toBe("described");
   });
 });
@@ -189,5 +190,27 @@ describe("Subtasks", () => {
 
   it("words a Subtask that is gone", () => {
     expect(taskProblem("subtask-not-found")).toBe("That subtask is no longer there.");
+  });
+});
+
+describe("archived Projects", () => {
+  const old: Project = { ...home, archived: true };
+
+  it("hides archived Projects until asked for, in their place in the order", () => {
+    expect(shownProjects([work, old], false)).toEqual([work]);
+    expect(shownProjects([work, old], true)).toEqual([work, old]);
+  });
+
+  it("keeps the Tasks of archived Projects apart from the Tasks of all", () => {
+    const listed = listedArchivedTasks(listedTasks(initialTasksState, [task("a")]), [task("b", "p2")]);
+    expect(listed.tasks).toEqual([task("a")]);
+    expect(listed.archivedTasks).toEqual([task("b", "p2")]);
+  });
+
+  it("moves a Project shown next to the one now at the target, past the archived ones hidden between", () => {
+    const projects = [work, old, { ...home, projectId: "p3" }];
+    const shown = shownProjects(projects, false);
+    expect(globalMove(projects, shown, 0, 1)).toEqual({ from: 0, to: 2 });
+    expect(globalMove(projects, shown, 1, 0)).toEqual({ from: 2, to: 0 });
   });
 });

@@ -2,6 +2,7 @@
 // the backend; api-prefixes.test.ts fails when the contract gains one that is missing here.
 export const apiPrefixes = [
   "/approvals",
+  "/archived-tasks",
   "/assistant",
   "/attachments",
   "/audit",

@@ -26,7 +26,12 @@ export namespace DeleteTask {
     headers: {}
     body: Problem
   }
-  export type Response = Response200 | Response404
+  export type Response409 = {
+    status: 409
+    headers: {}
+    body: Problem
+  }
+  export type Response = Response200 | Response404 | Response409
   export type RequestParams = {"id": string}
   export const request = (params: RequestParams): Request => ({
     path: {"id": params["id"]},
@@ -44,6 +49,12 @@ export namespace DeleteTask {
   export type Response404Params = {"body": Problem}
   export const response404 = (params: Response404Params): Response404 => ({
     status: 404,
+    headers: {},
+    body: params.body,
+  })
+  export type Response409Params = {"body": Problem}
+  export const response409 = (params: Response409Params): Response409 => ({
+    status: 409,
     headers: {},
     body: params.body,
   })
@@ -69,6 +80,12 @@ export namespace DeleteTask {
         case 404:
           return {
             status: 404,
+            headers: {},
+            body: serialization.deserialize<Problem>(it.body)
+          };
+        case 409:
+          return {
+            status: 409,
             headers: {},
             body: serialization.deserialize<Problem>(it.body)
           };
@@ -106,6 +123,14 @@ export namespace DeleteTask {
         case 404:
           return {
             status: 404,
+            headers: {
+      
+            } as Record<string, string>,
+            body: serialization.serialize(it.body),
+          };
+        case 409:
+          return {
+            status: 409,
             headers: {
       
             } as Record<string, string>,
