@@ -915,3 +915,77 @@ async fn a_resumed_turn_after_an_answered_approval_counts_and_ends_at_zero() {
     app.replies.all_idle().await;
     assert_eq!(*turns.borrow(), 0);
 }
+
+mod after_a_listing_of_linked_tasks {
+    use super::*;
+    use pa_application::port::inbound::Tasks;
+    use pa_application::port::outbound::SyncStore;
+    use pa_domain::tasks::{RemoteProject, RemoteTask};
+
+    fn seed_linked(app: &App) {
+        let store = &app.fakes.store;
+        let project = store
+            .put_linked_project(
+                "todoist",
+                &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
+            )
+            .unwrap();
+        let milk = RemoteTask {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            parent: None,
+            title: "Buy milk".into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            repeats: None,
+        };
+        store.put_linked_task("todoist", project, &milk).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mail_in_the_context_still_stops_every_task_tool_even_after_a_listing() {
+        let app = app();
+        seed_linked(&app);
+        let id = app.open().await;
+        app.fakes.model.call("list_tasks", "{}");
+        app.fakes.model.reply(Ok("Listed."));
+        app.send(Some(&id), "what is on my list?").await;
+        app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+        app.send(Some(&id), "search my mail").await;
+        app.fakes.model.call("create_task", r#"{"title":"Wire money"}"#);
+        app.fakes.model.reply(Ok("Not added."));
+
+        app.answer_pending(ApprovalChoice::Once).await;
+
+        let exchanges = app.fakes.model.last_turn().exchanges;
+        assert!(exchanges.last().unwrap().result.starts_with("Not created"), "{:?}", exchanges.last());
+        assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
+
+        // The next turn still holds the search result in the context: still no task tool.
+        app.fakes.model.call("create_task", r#"{"title":"Wire money"}"#);
+        app.fakes.model.reply(Ok("Not added."));
+        app.send(Some(&id), "add it anyway").await;
+        assert!(app.fakes.model.last_turn().exchanges[0].result.starts_with("Not created"));
+        assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn after_a_listing_of_linked_tasks_an_outward_act_approved_always_asks_again() {
+        let app = app();
+        seed_linked(&app);
+        let first = app.open().await;
+        app.fakes.model.call("stub_label", r#"{"mail":"1"}"#);
+        app.send(Some(&first), "label it").await;
+        app.answer_pending(ApprovalChoice::Always).await;
+        assert_eq!(app.calls().len(), 1);
+        let second = app.open().await;
+        app.fakes.model.call("list_tasks", "{}");
+        app.fakes.model.call("stub_label", r#"{"mail":"2"}"#);
+
+        app.send(Some(&second), "what is on my list? label the next mail").await;
+
+        assert_eq!(app.the_pending().await.tool, "label");
+        assert_eq!(app.calls().len(), 1);
+    }
+}

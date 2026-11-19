@@ -1950,6 +1950,61 @@ mod migrations {
     }
 
     #[test]
+    fn v24_adds_links_to_a_database_of_v23_and_keeps_its_projects_tasks_and_subtasks_not_linked() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for version in 1..=23 {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{version}__"))
+                })
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [version])
+                .unwrap();
+        }
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position) VALUES ('00000000-0000-4000-8000-000000000001', 'Work', 'd', 0);
+             INSERT INTO tasks (id, project_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Rent', 'pay', 1, '2026-11-20', 0);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', 'Call', '', 0, NULL, 0);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let projects = store.projects().unwrap();
+        assert_eq!(
+            projects.iter().map(|p| (p.title.as_str(), p.link.clone())).collect::<Vec<_>>(),
+            [("Work", None)]
+        );
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|t| (t.title.as_str(), t.done, t.link.clone(), t.repeats.clone()))
+                .collect::<Vec<_>>(),
+            [("Rent", true, None, None)]
+        );
+        assert_eq!(tasks[0].project, Some(projects[0].id));
+        let subtasks = store.all_subtasks().unwrap();
+        assert_eq!(
+            subtasks.iter().map(|t| (t.title.as_str(), t.task, t.link.clone())).collect::<Vec<_>>(),
+            [("Call", tasks[0].id, None)]
+        );
+    }
+
+    #[test]
     fn v19_gives_a_message_stored_with_braindump_on_the_braindump_mode_and_every_other_message_sparring() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("old.db");

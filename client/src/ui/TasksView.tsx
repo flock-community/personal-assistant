@@ -17,7 +17,10 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Subtask, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { close, completedNotice, completedWith, deleteTaskQuestion, failed, globalMove, initialTasksState, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, moveTo, open, origin, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, visible, withSubtasksOf, type TasksState, type TasksTab } from "./tasks";
+import { answerIsStale, close, completedNotice, completedWith, deleteTaskQuestion, failed, globalMove, initialTasksState, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, changeable, mayRefetch, moveTo, notSent, open, origin, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, visible, withSubtasksOf, type TasksState, type TasksTab } from "./tasks";
+
+// The Sync runs in the background and changes the lists: they are read again this often (as App.tsx reads the Sessions).
+const TASKS_READ_INTERVAL_MS = 15_000;
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
@@ -55,30 +58,39 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   const [addingSubtaskTo, setAddingSubtaskTo] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState("");
   const returnTo = useRef<string | undefined>(undefined);
+  const dragging = useRef(false);
+  const actions = useRef(0);
+  const inProgress = useRef({ busy: false, editing: false, confirming: false, drafting: false });
+  inProgress.current = { busy, editing: editing !== undefined, confirming: confirming !== undefined, drafting: drafting || addingSubtaskTo !== undefined };
 
   /** Every action but reading starts here: the notice of the last one is gone, as `problem` is. */
   function begin() {
+    actions.current += 1;
     setBusy(true);
     setNotice("");
   }
 
-  async function readProjects() {
+  async function readProjects(sent?: number) {
     const outcome = await onListProjects();
+    if (sent !== undefined && answerIsStale(sent, actions.current)) return;
     setState((current) => (outcome.ok ? listedProjects(current, outcome.value) : failed(current, outcome.problem)));
   }
 
-  async function readTasks() {
+  async function readTasks(sent?: number) {
     const outcome = await onListTasks();
+    if (sent !== undefined && answerIsStale(sent, actions.current)) return;
     setState((current) => (outcome.ok ? listedTasks(current, outcome.value) : failed(current, outcome.problem)));
   }
 
-  async function readArchivedTasks() {
+  async function readArchivedTasks(sent?: number) {
     const outcome = await onListArchivedTasks();
+    if (sent !== undefined && answerIsStale(sent, actions.current)) return;
     setState((current) => (outcome.ok ? listedArchivedTasks(current, outcome.value) : failed(current, outcome.problem)));
   }
 
-  async function readSubtasks() {
+  async function readSubtasks(sent?: number) {
     const outcome = await onListSubtasks();
+    if (sent !== undefined && answerIsStale(sent, actions.current)) return;
     setState((current) => (outcome.ok ? listedSubtasks(current, outcome.value) : failed(current, outcome.problem)));
   }
 
@@ -87,6 +99,21 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     void readTasks();
     void readArchivedTasks();
     void readSubtasks();
+  }, []);
+
+  // A background Sync changes the lists: read them again, unless the user is working on one.
+  useEffect(() => {
+    const handle = setInterval(() => {
+      if (!mayRefetch({ visible: document.visibilityState === "visible", dragging: dragging.current, ...inProgress.current })) return;
+      // An answer to a read sent before the user's last change would put the old state back.
+      const sent = actions.current;
+      void readProjects(sent);
+      void readTasks(sent);
+      void readArchivedTasks(sent);
+      void readSubtasks(sent);
+    }, TASKS_READ_INTERVAL_MS);
+    return () => clearInterval(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -273,12 +300,12 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                       type="checkbox"
                       aria-label={`Mark ${subtask.title} done`}
                       checked={subtask.done}
-                      disabled={busy}
+                      disabled={busy || !changeable(subtask)}
                       onChange={(event) => void setSubtaskDone(subtask.subtaskId, event.target.checked)}
                       className="task-done"
                     />
                     <Entry title={subtask.done ? <s className="text-muted">{subtask.title}</s> : subtask.title} description={subtask.description}>
-                      <Origin of={subtask} />
+                      <Origin of={subtask} repeats={subtask.repeats} />
                       {subtask.due && <DueDay task={subtask} />}
                       {confirming === subtask.subtaskId && (
                         <ConfirmDelete question={`Delete ${subtask.title}?`} onDelete={() => void deleteSubtask(subtask.subtaskId)} onCancel={() => setConfirming(undefined)} />
@@ -292,14 +319,14 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                         <Icon name="chevron" />
                       </button>
                     </div>
-                    <RowActions title={subtask.title} disabled={busy} onEdit={() => startEditing(subtask.subtaskId)} onDelete={() => setConfirming(subtask.subtaskId)} />
+                    <RowActions title={subtask.title} disabled={busy} onEdit={changeable(subtask) ? () => startEditing(subtask.subtaskId) : undefined} onDelete={changeable(subtask) ? () => setConfirming(subtask.subtaskId) : undefined} />
                   </>
                 )}
               </li>
             ))}
           </ul>
         )}
-        {addingSubtaskTo === task.taskId ? (
+        {!changeable(task) ? null : addingSubtaskTo === task.taskId ? (
           <DraftForm label={`New subtask of ${task.title}`} busy={busy} dated onSubmit={(draft) => addSubtask(task.taskId, draft)} onClose={() => setAddingSubtaskTo(undefined)} />
         ) : (
           <button type="button" aria-label={`Add subtask to ${task.title}`} disabled={busy} onClick={() => setAddingSubtaskTo(task.taskId)} className="hud-button mt-2">
@@ -321,22 +348,22 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           type="checkbox"
           aria-label={`Mark ${task.title} done`}
           checked={task.done}
-          disabled={busy}
+          disabled={busy || !changeable(task)}
           onChange={(event) => void setDone(task, event.target.checked)}
           onPointerDown={keepFromRow}
           onKeyDown={(event) => event.stopPropagation()}
           className="task-done"
         />
         <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
-          <Origin of={task} />
+          <Origin of={task} repeats={task.repeats} unsent={notSent(task, projects ?? [])} />
           {task.due && <DueDay task={task} />}
           {confirming === task.taskId && (
             <ConfirmDelete question={deleteTaskQuestion(task, subtasksOf(state.subtasks ?? [], task.taskId).length)} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
           )}
           {subtaskBlock(task)}
         </Entry>
-        <ProjectPicker task={task} projects={shownProjects(projects ?? [], false)} disabled={busy} onPick={assignTask} />
-        <RowActions title={task.title} disabled={busy} onEdit={() => startEditing(task.taskId)} onDelete={() => setConfirming(task.taskId)} />
+        <ProjectPicker task={task} projects={shownProjects(projects ?? [], false)} disabled={busy || !changeable(task)} onPick={assignTask} />
+        <RowActions title={task.title} disabled={busy} onEdit={changeable(task) ? () => startEditing(task.taskId) : undefined} onDelete={changeable(task) ? () => setConfirming(task.taskId) : undefined} />
       </>
     );
   }
@@ -446,6 +473,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
               idOf={(task) => task.taskId}
               titleOf={(task) => task.title}
               disabled={busy}
+              onDragging={(active) => (dragging.current = active)}
               onMove={(taskId, from, to) => {
                 const move = globalMove(tasks, shown, from, to);
                 if (move) void moveTask(tasks, taskId, move.from, move.to);
@@ -486,6 +514,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
               idOf={(task) => task.taskId}
               titleOf={(task) => task.title}
               disabled={busy}
+              onDragging={(active) => (dragging.current = active)}
               onMove={(taskId, from, to) => {
                 const move = globalMove(tasks, shownAll, from, to);
                 if (move) void moveTask(tasks, taskId, move.from, move.to);
@@ -507,6 +536,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
               idOf={(project) => project.projectId}
               titleOf={(project) => project.title}
               disabled={busy}
+              onDragging={(active) => (dragging.current = active)}
               onMove={(projectId, from, to) => {
                 const move = globalMove(projects, shownInList, from, to);
                 if (move) void moveProject(projects, projectId, move.from, move.to);
@@ -547,13 +577,15 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                     <RowActions
                       title={project.title}
                       disabled={busy}
-                      onEdit={project.archived ? undefined : () => startEditing(project.projectId)}
-                      onDelete={() => setConfirming(project.projectId)}
+                      onEdit={project.archived || !changeable(project) ? undefined : () => startEditing(project.projectId)}
+                      onDelete={changeable(project) ? () => setConfirming(project.projectId) : undefined}
                     >
-                      <button type="button" disabled={busy} onClick={() => void archiveProject(project.projectId, !project.archived)} className="hud-button">
-                        {project.archived ? "Bring back" : "Archive"}
-                        <span className="sr-only"> {project.title}</span>
-                      </button>
+                      {changeable(project) && (
+                        <button type="button" disabled={busy} onClick={() => void archiveProject(project.projectId, !project.archived)} className="hud-button">
+                          {project.archived ? "Bring back" : "Archive"}
+                          <span className="sr-only"> {project.title}</span>
+                        </button>
+                      )}
                     </RowActions>
                   </>
                 );
@@ -623,7 +655,7 @@ function keepFromRow(event: PointerEvent) {
   event.stopPropagation();
 }
 
-function RowActions({ title, disabled, onEdit, onDelete, children }: { title: string; disabled: boolean; onEdit?: () => void; onDelete: () => void; children?: ReactNode }) {
+function RowActions({ title, disabled, onEdit, onDelete, children }: { title: string; disabled: boolean; onEdit?: () => void; onDelete?: () => void; children?: ReactNode }) {
   return (
     <div className="flex flex-none gap-1" onPointerDown={keepFromRow}>
       {children}
@@ -632,9 +664,11 @@ function RowActions({ title, disabled, onEdit, onDelete, children }: { title: st
           <Icon name="pencil" />
         </button>
       )}
-      <button type="button" aria-label={`Delete ${title}`} title="Delete" disabled={disabled} onClick={onDelete} className="task-action task-action-danger">
-        <Icon name="trash" />
-      </button>
+      {onDelete && (
+        <button type="button" aria-label={`Delete ${title}`} title="Delete" disabled={disabled} onClick={onDelete} className="task-action task-action-danger">
+          <Icon name="trash" />
+        </button>
+      )}
     </div>
   );
 }
@@ -669,6 +703,7 @@ function RankedList<T>({
   titleOf,
   disabled,
   onMove,
+  onDragging,
   render,
 }: {
   label: string;
@@ -677,6 +712,8 @@ function RankedList<T>({
   titleOf: (item: T) => string;
   disabled: boolean;
   onMove: (id: string, from: number, to: number) => void;
+  /** Tells the list that a drag is under way, so a read of the lists in the background waits. */
+  onDragging: (active: boolean) => void;
   render: (item: T) => ReactNode;
 }) {
   const [active, setActive] = useState<UniqueIdentifier | undefined>(undefined);
@@ -697,6 +734,7 @@ function RankedList<T>({
 
   function drop({ active, over }: DragEndEvent) {
     setActive(undefined);
+    onDragging(false);
     if (!over) return;
     const from = ids.indexOf(String(active.id));
     const to = ids.indexOf(String(over.id));
@@ -709,9 +747,15 @@ function RankedList<T>({
       collisionDetection={closestCenter}
       modifiers={[vertical]}
       accessibility={{ announcements }}
-      onDragStart={({ active }) => setActive(active.id)}
+      onDragStart={({ active }) => {
+        setActive(active.id);
+        onDragging(true);
+      }}
       onDragEnd={drop}
-      onDragCancel={() => setActive(undefined)}
+      onDragCancel={() => {
+        setActive(undefined);
+        onDragging(false);
+      }}
     >
       <SortableContext items={ids} strategy={verticalListSortingStrategy} disabled={disabled}>
         <ol aria-label={label} className="m-0 list-none space-y-2 p-0">
@@ -793,9 +837,16 @@ function ProjectOptions({ projects }: { projects: Project[] }) {
 }
 
 /** The due day of a Task or Subtask on its row, marked when it has passed and the Task is not done. */
-function Origin({ of }: { of: { linked?: string | null } }) {
+function Origin({ of, repeats, unsent }: { of: { linked?: string | null }; repeats?: string | null; unsent?: boolean }) {
   const from = origin(of);
-  return from ? <p className="m-0 mt-1 text-sm text-muted">{from}</p> : null;
+  if (!from && !unsent) return null;
+  return (
+    <p className="m-0 mt-1 text-sm text-muted">
+      {from}
+      {repeats && `${from ? ". " : ""}Repeats: ${repeats}`}
+      {unsent && "not yet sent to Todoist"}
+    </p>
+  );
 }
 
 function DueDay({ task }: { task: Pick<Task, "done" | "due"> }) {

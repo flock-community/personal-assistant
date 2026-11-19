@@ -393,6 +393,8 @@ async fn a_task_at_a_fake_todoist_is_listed_as_a_linked_task() {
     let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
     let view = call(&app.router, "PUT", "/sync/settings", Some(settings)).await;
     assert_eq!(view["keepAll"], true);
+    // The request only asked for a Sync; the background loop is not started here, so the test runs it.
+    app.services.sync.run().await;
 
     let tasks = call(&app.router, "GET", "/tasks", None).await;
     let linked: Vec<(&str, &str)> = tasks

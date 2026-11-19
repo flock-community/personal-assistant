@@ -17,6 +17,8 @@ ALTER TABLE subtasks ADD COLUMN repeats TEXT;
 -- here, so this is the only place that keeps who its parent is: a Subtask that moves takes the ones below it along.
 ALTER TABLE subtasks ADD COLUMN parent_external_id TEXT;
 CREATE UNIQUE INDEX subtasks_link ON subtasks (connector, external_id) WHERE connector IS NOT NULL;
+-- The Sync looks the Subtasks of a task up by this after every task it writes.
+CREATE INDEX subtasks_parent_link ON subtasks (connector, parent_external_id) WHERE connector IS NOT NULL;
 
 -- For each Connector, the point in its change history up to which the Sync has read. Personal Data.
 CREATE TABLE sync_points (

@@ -125,3 +125,13 @@ kill "$(lsof -nP -iTCP:8099 -sTCP:LISTEN -t)"
 
 Leave the user's apps (5173/8090/18080, 14173/14174 for the desktop app) and the model server (8000) untouched, and delete nothing from the repo except
 your worktree's `target/` when you are done with it.
+
+## The Todoist Extension against the real Todoist
+
+`scripts/e2e-todoist.sh /path/to/token-file` creates a project at a scratch Todoist account (the file holds its API
+token), starts the dev backend on a scratch database and a free port, connects through the HTTP API, keeps only that
+project, and asserts that a create, a change, a completion, a delete, a sub-task, a repeating task and an archive at
+Todoist arrive locally after one Sync. It removes the project at Todoist and stops the backend on every exit path.
+It needs `curl`, `jq`, `python3`, `uuidgen` and `cargo`, starts with no model server, never uses port 18080 or 8090 and
+never prints the token. Run it by hand when no other build runs in the checkout; no automated test calls it and CI does
+not run it.

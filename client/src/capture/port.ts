@@ -497,6 +497,10 @@ export interface SyncView {
   deletesWaiting: number;
   intervalMinutes: number;
   keepAll: boolean;
+  /** The kept project ids when `keepAll` is false, also ones the Connector's list no longer holds. */
+  keptIds: string[];
+  /** A Sync is requested or under way. */
+  running: boolean;
   projects: SyncProject[];
 }
 
@@ -704,11 +708,11 @@ export interface Transport {
   /** Forgets the Vault chosen in the client: the configured one applies again. */
   forgetVault(): Promise<VaultView>;
   getSync(): Promise<SyncView>;
-  /** The user's answer to what the Extension reads and changes. Starts a Sync. Rejects with "no-token". */
+  /** The user's answer to what the Extension reads and changes. Requests a Sync. Rejects with "no-token". */
   connectSync(): Promise<SyncView>;
   /** Removes that answer. No Sync runs after it. */
   disconnectSync(): Promise<SyncView>;
-  /** Saves the settings and starts a Sync. Rejects with "invalid-fields" or "not-connected". */
+  /** Saves the settings and requests a Sync. Rejects with "invalid-fields" or "not-connected". */
   saveSync(settings: SyncSettings): Promise<SyncView>;
   runSync(): Promise<SyncView>;
   /** Where Rounds stand, with the newest Latest developments (ADR 0040). */

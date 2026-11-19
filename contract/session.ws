@@ -720,8 +720,9 @@ type SyncProject {
 
 /* The task Extension and its Sync (ADR 0047). tokenSet false: the backend has no token for the Connector and connect
    is refused. connected: the user confirmed what the Extension reads and changes. keepAll: every project is kept,
-   also one created later. problem: why the last Sync read nothing, one sentence. deletesWaiting: Tasks the
-   Connector named as deleted that the next Sync deletes. */
+   also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
+   longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
+   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. */
 type SyncView {
   connector: String,
   tokenSet: Boolean,
@@ -731,6 +732,8 @@ type SyncView {
   deletesWaiting: Integer,
   intervalMinutes: Integer,
   keepAll: Boolean,
+  keptIds: String[],
+  running: Boolean,
   projects: SyncProject[]
 }
 
@@ -749,7 +752,7 @@ endpoint GetSync GET /sync -> {
   200 -> SyncView
 }
 
-/* The user's answer to what the Extension reads and changes: the standing Approval for the Sync. Starts a Sync.
+/* The user's answer to what the Extension reads and changes: the standing Approval for the Sync. Requests a Sync.
    409 with code no-token: the backend has no token for the Connector. */
 endpoint ConnectSync POST /sync/connect -> {
   200 -> SyncView
@@ -761,7 +764,7 @@ endpoint DisconnectSync POST /sync/disconnect -> {
   200 -> SyncView
 }
 
-/* Saves the settings and starts a Sync. 400 with code invalid-fields. 409 with code not-connected, or choice-needed when a
+/* Saves the settings and requests a Sync. 400 with code invalid-fields. 409 with code not-connected, or choice-needed when a
    project with a local Project is dropped and unkept is absent: nothing is saved. */
 endpoint SaveSyncSettings PUT SyncSettings /sync/settings -> {
   200 -> SyncView
@@ -769,7 +772,7 @@ endpoint SaveSyncSettings PUT SyncSettings /sync/settings -> {
   409 -> Problem
 }
 
-/* Starts a Sync now. */
+/* Requests a Sync now and answers at once: running tells whether it is under way, syncedAt when one last finished. */
 endpoint RunSync POST /sync/run -> {
   200 -> SyncView
 }
@@ -1260,10 +1263,13 @@ endpoint EditProject PUT ProjectDraft /projects/{id: String} -> {
 }
 
 /* Deletes the Project, not its Tasks: they are in none after, keeping their place in the global rank. Answers the
-   deleted Project. */
+   deleted Project. 409 with code linked-project: the Project comes from a Connector and is read-only here. Every
+   change to a Linked Task, a linked Subtask or a linked Project answers 409 with code linked-task, linked-subtask or
+   linked-project, except moving in the order. */
 endpoint DeleteProject DELETE /projects/{id: String} -> {
   200 -> Project
   404 -> Problem
+  409 -> Problem
 }
 
 /* Archives the Project, or brings it back for false. It and its Tasks are kept: the Tasks leave ListTasks for
@@ -1272,6 +1278,7 @@ endpoint DeleteProject DELETE /projects/{id: String} -> {
 endpoint ArchiveProject PUT ProjectArchived /projects/{id: String}/archived -> {
   200 -> Project
   404 -> Problem
+  409 -> Problem
 }
 
 /* Answers every Project in the order after the move. */

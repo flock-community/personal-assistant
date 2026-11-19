@@ -8,7 +8,7 @@ pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
-    AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, MailAssistError,
+    AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, Linked, MailAssistError,
     MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange,
     TaskAssignment, TaskCreation, TaskEdit, TaskError, Upload, UploadOutcome, VaultChange, VaultRefusal,
     VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
@@ -499,6 +499,9 @@ fn answer<T>(result: Result<T, TaskError>, on_done: impl FnOnce(T) -> JsonRespon
     match result {
         Ok(done) => Ok(on_done(done)),
         Err(TaskError::Archived) => Ok(problem(StatusCode::CONFLICT, "project-archived", None)),
+        Err(TaskError::Linked(Linked::Project)) => Ok(problem(StatusCode::CONFLICT, "linked-project", None)),
+        Err(TaskError::Linked(Linked::Task)) => Ok(problem(StatusCode::CONFLICT, "linked-task", None)),
+        Err(TaskError::Linked(Linked::Subtask)) => Ok(problem(StatusCode::CONFLICT, "linked-subtask", None)),
         Err(TaskError::Store(failed)) => Err(failed.into()),
     }
 }
@@ -545,18 +548,18 @@ async fn edit_project(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<Jso
 #[route(PUT "/projects/{id}/archived")]
 async fn archive_project(cx: &Cx, JsonBody(body): JsonBody<ArchivedDto>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
-    let archived = inbound(cx).tasks.archive_project(id, body.archived).await?;
-    Ok(archived.map_or_else(project_not_found, |project| ok(dto::project(&project))))
+    answer(inbound(cx).tasks.archive_project(id, body.archived).await, |archived| {
+        archived.map_or_else(project_not_found, |project| ok(dto::project(&project)))
+    })
 }
 
 /// Its Tasks stay, in no Project.
 #[route(DELETE "/projects/{id}")]
 async fn delete_project(cx: &Cx) -> Result<JsonResponse> {
-    let deleted = match uuid_param(cx) {
-        Some(id) => inbound(cx).tasks.delete_project(ProjectId(id)).await?,
-        None => None,
-    };
-    Ok(deleted.map_or_else(project_not_found, |project| ok(dto::project(&project))))
+    let Some(id) = uuid_param(cx) else { return Ok(project_not_found()) };
+    answer(inbound(cx).tasks.delete_project(ProjectId(id)).await, |deleted| {
+        deleted.map_or_else(project_not_found, |project| ok(dto::project(&project)))
+    })
 }
 
 /// Every Task of a Project that is not archived, in the one global rank, first priority first.

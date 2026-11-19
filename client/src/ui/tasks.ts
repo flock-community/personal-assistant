@@ -144,6 +144,35 @@ export function origin(item: { linked?: string | null }): string | undefined {
   return item.linked ? `from ${item.linked.charAt(0).toUpperCase()}${item.linked.slice(1)}` : undefined;
 }
 
+/** Whether the user can change it here: a Linked Task, a linked Subtask and a linked Project are read-only. */
+export function changeable(item: { linked?: string | null }): boolean {
+  return !item.linked;
+}
+
+/** A Task that is not linked in a linked Project stays on this machine until a later version sends it. */
+export function notSent(task: Pick<Task, "linked" | "projectId">, projects: Project[]): boolean {
+  return !task.linked && projects.some((project) => project.projectId === task.projectId && !!project.linked);
+}
+
+/** What stops the lists from being read again in the background: the read must not replace what the user is working on. */
+export interface Progress {
+  visible: boolean;
+  busy: boolean;
+  editing: boolean;
+  confirming: boolean;
+  drafting: boolean;
+  dragging: boolean;
+}
+
+export function mayRefetch(progress: Progress): boolean {
+  return progress.visible && !progress.busy && !progress.editing && !progress.confirming && !progress.drafting && !progress.dragging;
+}
+
+/** The answer to a background read is dropped when the user changed something after it was sent (`sent` and `now` count the user's actions). */
+export function answerIsStale(sent: number, now: number): boolean {
+  return sent !== now;
+}
+
 /** A Task not done whose due day has passed; one due today is not overdue yet. */
 export function overdue(task: Pick<Task, "done" | "due">, on: string): boolean {
   return !task.done && !!task.due && task.due < on;
@@ -158,6 +187,10 @@ export function taskProblem(code: string, description?: string): string {
       return "That project is no longer there.";
     case "project-archived":
       return "That project is archived. Bring it back to change it.";
+    case "linked-task":
+    case "linked-subtask":
+    case "linked-project":
+      return "That comes from Todoist and cannot be changed here yet.";
     case "task-not-found":
       return "That task is no longer there.";
     case "subtask-not-found":

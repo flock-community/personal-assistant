@@ -9,6 +9,8 @@ const view: SyncView = {
   deletesWaiting: 0,
   intervalMinutes: 5,
   keepAll: false,
+  keptIds: ["a"],
+  running: false,
   projects: [
     { projectId: "a", name: "Shopping List", chosen: true },
     { projectId: "b", name: "Inbox", chosen: false },
@@ -27,9 +29,18 @@ describe("sync", () => {
     expect(settingsOf({ ...view, keepAll: true, intervalMinutes: 15 })).toEqual({ keepAll: true, projectIds: [], intervalMinutes: 15 });
   });
 
+  it("the choice comes from the kept ids, so a list of projects that is empty or lacks a kept id does not lose them", () => {
+    const erased: SyncView = { ...view, projects: [], keptIds: ["a", "gone"] };
+
+    expect(modeOf(erased)).toBe("some");
+    expect(settingsOf({ ...erased, intervalMinutes: 15 })).toEqual({ keepAll: false, projectIds: ["a", "gone"], intervalMinutes: 15 });
+    expect(dropped(erased, { keepAll: false, projectIds: ["a", "gone"], intervalMinutes: 15 })).toEqual([]);
+  });
+
   it("dropped names the projects the new choice no longer holds and that are kept now", () => {
     const all: SyncView = {
       ...view,
+      keptIds: ["a", "b"],
       projects: [
         { projectId: "a", name: "Shopping List", chosen: true },
         { projectId: "b", name: "Inbox", chosen: true },
@@ -46,7 +57,7 @@ describe("sync", () => {
 
   it("a choice is saved as all, none or the ticked projects, and the interval is 1 to 1440 minutes", () => {
     expect(modeOf(view)).toBe("some");
-    expect(modeOf({ ...view, projects: [{ projectId: "a", name: "A", chosen: false }] })).toBe("none");
+    expect(modeOf({ ...view, keptIds: [], projects: [{ projectId: "a", name: "A", chosen: false }] })).toBe("none");
     expect(modeOf({ ...view, keepAll: true })).toBe("all");
     expect(settingsFor("all", ["a"], 5)).toEqual({ keepAll: true, projectIds: [], intervalMinutes: 5 });
     expect(settingsFor("none", ["a"], 5)).toEqual({ keepAll: false, projectIds: [], intervalMinutes: 5 });

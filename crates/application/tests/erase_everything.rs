@@ -317,8 +317,10 @@ async fn after_erase_everything_the_extension_is_still_connected_and_the_next_sy
     };
     fake.read(everything());
     app.sync.connect().await.unwrap();
+    app.sync.run().await;
     fake.read(everything());
     app.sync.save(Kept::Some(vec!["p1".into()]), 15, None).await.unwrap();
+    app.sync.run().await;
     assert_eq!(app.fakes.store.all_tasks().unwrap().len(), 1);
 
     app.erase_everything().await;
