@@ -17,7 +17,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Subtask, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { close, completedNotice, completedWith, deleteTaskQuestion, failed, globalMove, initialTasksState, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, moveTo, open, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, visible, withSubtasksOf, type TasksState, type TasksTab } from "./tasks";
+import { close, completedNotice, completedWith, deleteTaskQuestion, failed, globalMove, initialTasksState, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, moveTo, open, origin, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, visible, withSubtasksOf, type TasksState, type TasksTab } from "./tasks";
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
@@ -278,6 +278,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                       className="task-done"
                     />
                     <Entry title={subtask.done ? <s className="text-muted">{subtask.title}</s> : subtask.title} description={subtask.description}>
+                      <Origin of={subtask} />
                       {subtask.due && <DueDay task={subtask} />}
                       {confirming === subtask.subtaskId && (
                         <ConfirmDelete question={`Delete ${subtask.title}?`} onDelete={() => void deleteSubtask(subtask.subtaskId)} onCancel={() => setConfirming(undefined)} />
@@ -327,6 +328,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           className="task-done"
         />
         <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
+          <Origin of={task} />
           {task.due && <DueDay task={task} />}
           {confirming === task.taskId && (
             <ConfirmDelete question={deleteTaskQuestion(task, subtasksOf(state.subtasks ?? [], task.taskId).length)} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
@@ -533,6 +535,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                       }
                       description={project.description}
                     >
+                      <Origin of={project} />
                       {confirming === project.projectId && (
                         <ConfirmDelete
                           question={`Delete ${project.title}? ${owned ? `Its ${countOf(owned, "task")} stay, without a project.` : "It has no tasks."}`}
@@ -790,6 +793,11 @@ function ProjectOptions({ projects }: { projects: Project[] }) {
 }
 
 /** The due day of a Task or Subtask on its row, marked when it has passed and the Task is not done. */
+function Origin({ of }: { of: { linked?: string | null } }) {
+  const from = origin(of);
+  return from ? <p className="m-0 mt-1 text-sm text-muted">{from}</p> : null;
+}
+
 function DueDay({ task }: { task: Pick<Task, "done" | "due"> }) {
   const late = overdue(task, today());
   const shown = new Date(`${task.due}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });

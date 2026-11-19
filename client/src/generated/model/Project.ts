@@ -6,5 +6,6 @@ export type Project = {
   "projectId": string,
   "title": string,
   "description": string,
-  "archived": boolean
+  "archived": boolean,
+  "linked": string | undefined
 }

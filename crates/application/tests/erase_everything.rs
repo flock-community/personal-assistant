@@ -7,7 +7,7 @@ use std::time::Duration;
 use pa_application::port::inbound::{Approvals, Erase, EverythingErasure, Notebook, Sessions};
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, ErasedData, ErasedVaultNotes, HarnessStore, SessionRepository,
-    ThreadStore, ThreadSummaryStore, VaultSettingStore,
+    SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, VaultSettingStore,
 };
 use pa_application::settings::Settings;
 use pa_application::testing::{Fakes, InMemoryFolder};
@@ -236,4 +236,59 @@ async fn without_the_typed_confirmation_no_vault_note_is_erased() {
     assert_eq!(app.erase.erase_everything("erase", true).await.unwrap(), EverythingErasure::NotConfirmed);
 
     assert_eq!(app.fakes.vault.get("Assistant/Research/Heat pumps.md").as_deref(), Some("# Heat pumps"));
+}
+
+#[tokio::test]
+async fn a_sync_under_way_is_waited_for_and_the_next_sync_brings_the_linked_tasks_back() {
+    use pa_domain::tasks::{ExtensionSettings, Kept, RemoteProject, RemoteTask, TaskChanges};
+    let app = App::on(Fakes::new().with_folder().with_task_extension(), settings());
+    let fake = app.fakes.task_extension.clone().unwrap();
+    let settings = ExtensionSettings {
+        connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+        kept: Kept::Some(vec!["p1".into()]),
+        interval_minutes: 15,
+    };
+    app.fakes.store.save_extension_settings("todoist", &settings).unwrap();
+    let everything = || TaskChanges {
+        everything: true,
+        projects: vec![RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false }],
+        tasks: vec![RemoteTask {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            parent: None,
+            title: "Buy milk".into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            repeats: None,
+        }],
+        next: "token-1".into(),
+        ..TaskChanges::default()
+    };
+    fake.read(everything());
+    app.sync.run().await;
+    assert_eq!(app.fakes.store.all_tasks().unwrap().len(), 1);
+    fake.read(everything());
+    let hold = fake.hold_next_read();
+    let syncing = app.sync.clone();
+    let sync = tokio::spawn(async move { syncing.run().await });
+    hold.started.notified().await;
+
+    let erase = app.erase.clone();
+    let erasing = tokio::spawn(async move { erase.erase_everything("ERASE", false).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!erasing.is_finished(), "the erase waits for the Sync");
+    hold.released.notify_one();
+    sync.await.unwrap();
+    erasing.await.unwrap();
+
+    // The Sync that was under way finished first, and the erase then removed what it wrote.
+    assert!(app.fakes.store.all_tasks().unwrap().is_empty());
+    assert!(app.fakes.store.projects().unwrap().is_empty());
+    assert_eq!(app.fakes.store.sync_point("todoist").unwrap(), None);
+    assert_eq!(app.fakes.store.extension_settings("todoist").unwrap(), settings);
+    fake.read(everything());
+    app.sync.run().await;
+    assert_eq!(fake.asked_since().last(), Some(&None));
+    assert_eq!(app.fakes.store.all_tasks().unwrap()[0].title, "Buy milk");
 }

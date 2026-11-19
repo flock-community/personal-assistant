@@ -215,7 +215,7 @@ pub(super) struct PositionDto {
 }
 
 pub(super) fn project(project: &Project) -> Value {
-    json!({ "projectId": project.id.to_string(), "title": project.title, "description": project.description, "archived": project.archived })
+    json!({ "projectId": project.id.to_string(), "title": project.title, "description": project.description, "archived": project.archived, "linked": project.link.as_ref().map(|l| &l.connector) })
 }
 
 pub(super) fn task(task: &Task) -> Value {
@@ -226,6 +226,8 @@ pub(super) fn task(task: &Task) -> Value {
         "description": task.description,
         "done": task.done,
         "due": task.due.map(|day| day.to_string()),
+        "linked": task.link.as_ref().map(|l| &l.connector),
+        "repeats": task.repeats,
     })
 }
 
@@ -237,6 +239,8 @@ pub(super) fn subtask(subtask: &Subtask) -> Value {
         "description": subtask.description,
         "done": subtask.done,
         "due": subtask.due.map(|day| day.to_string()),
+        "linked": subtask.link.as_ref().map(|l| &l.connector),
+        "repeats": subtask.repeats,
     })
 }
 

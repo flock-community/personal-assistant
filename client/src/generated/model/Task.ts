@@ -8,5 +8,7 @@ export type Task = {
   "title": string,
   "description": string,
   "done": boolean,
-  "due": string | undefined
+  "due": string | undefined,
+  "linked": string | undefined,
+  "repeats": string | undefined
 }

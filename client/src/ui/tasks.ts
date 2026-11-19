@@ -139,6 +139,11 @@ export function today(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+/** Where a Linked Task, linked Subtask or linked Project comes from, as the client says it; undefined for one that stays on this machine. */
+export function origin(item: { linked?: string | null }): string | undefined {
+  return item.linked ? `from ${item.linked.charAt(0).toUpperCase()}${item.linked.slice(1)}` : undefined;
+}
+
 /** A Task not done whose due day has passed; one due today is not overdue yet. */
 export function overdue(task: Pick<Task, "done" | "due">, on: string): boolean {
   return !task.done && !!task.due && task.due < on;

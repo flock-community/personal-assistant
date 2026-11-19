@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Subtask, Task } from "../capture/port";
-import { close, failed, globalMove, overdue, today, visible, replaced, unassigned, initialTasksState, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, completedNotice, completedWith, deleteTaskQuestion, replacedSubtask, subtasksOf, withSubtasksOf } from "./tasks";
+import { close, failed, globalMove, origin, overdue, today, visible, replaced, unassigned, initialTasksState, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, completedNotice, completedWith, deleteTaskQuestion, replacedSubtask, subtasksOf, withSubtasksOf } from "./tasks";
 
 const work: Project = { projectId: "p1", title: "Work", description: "", archived: false };
 const home: Project = { projectId: "p2", title: "Home", description: "Weekends", archived: false };
@@ -212,5 +212,13 @@ describe("archived Projects", () => {
     const shown = shownProjects(projects, false);
     expect(globalMove(projects, shown, 0, 1)).toEqual({ from: 0, to: 2 });
     expect(globalMove(projects, shown, 1, 0)).toEqual({ from: 2, to: 0 });
+  });
+});
+
+describe("a linked item", () => {
+  it("a linked Task and a linked Project are labelled with the Connector they come from", () => {
+    expect(origin({ linked: "todoist" })).toBe("from Todoist");
+    expect(origin({})).toBeUndefined();
+    expect(origin({ linked: null })).toBeUndefined();
   });
 });
