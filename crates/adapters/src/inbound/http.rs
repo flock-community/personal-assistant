@@ -14,6 +14,7 @@ use pa_application::port::inbound::{
     VoiceNoteOutcome,
 };
 use pa_application::port::outbound::ModelSwitch;
+use pa_domain::attachment::SENT_TYPES;
 use pa_domain::connector::ApprovalChoice;
 use pa_domain::model::{
     ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, TaskId,
@@ -200,11 +201,6 @@ async fn upload_attachment(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
     })
 }
 
-/// Media types a browser may show inline from this origin. Anything else downloads, so a file the user attached never
-/// runs as a page of the client's origin.
-const INLINE: [&str; 7] =
-    ["image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4", "video/webm", "video/quicktime"];
-
 #[route(GET "/attachments/{id}")]
 async fn get_attachment(cx: &Cx) -> Result<Response> {
     let found = match attachment_id(cx) {
@@ -218,7 +214,9 @@ async fn get_attachment(cx: &Cx) -> Result<Response> {
             .header("Content-Type", "application/json")
             .body(Body::from(body.to_string()))?);
     };
-    let inline = INLINE.contains(&attachment.media_type.as_str());
+    // Anything but an image or a video the assistant sends downloads, so a file the user attached never runs as a page
+    // of the client's origin.
+    let inline = SENT_TYPES.contains(&attachment.media_type.as_str());
     let disposition = if inline { "inline" } else { "attachment" };
     let media_type = if inline { attachment.media_type.as_str() } else { "application/octet-stream" };
     Ok(Response::builder()
@@ -229,7 +227,7 @@ async fn get_attachment(cx: &Cx) -> Result<Response> {
         )
         .header("X-Content-Type-Options", "nosniff")
         .header("Content-Security-Policy", "sandbox")
-        .header("Cache-Control", "private, max-age=31536000, immutable")
+        .header("Cache-Control", "no-store")
         .body(Body::from(bytes))?)
 }
 

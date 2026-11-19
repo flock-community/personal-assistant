@@ -319,3 +319,14 @@ async fn a_message_naming_an_unknown_upload_is_refused() {
 
     assert_eq!((status, body["code"].as_str()), (400, Some("invalid-attachments")));
 }
+
+#[tokio::test]
+async fn a_downloaded_attachment_is_not_kept_in_the_browser_cache_past_erase_everything() {
+    let api = api();
+    let image = AttachmentId::mint().to_string();
+    api.upload(&image, "cat.png", "image/png", PNG).await;
+
+    let (_, headers, _) = api.get(&format!("/attachments/{image}")).await;
+
+    assert_eq!(header(&headers, "cache-control"), "no-store");
+}
