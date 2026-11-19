@@ -812,6 +812,31 @@ mod linked_tasks {
     }
 
     #[tokio::test]
+    async fn an_unknown_project_answer_that_names_a_linked_project_does_not_stop_the_task_tools_in_that_turn_or_the_next()
+     {
+        let app = App::new();
+        seeded(&app).await;
+        app.fakes.model.call("create_task", r#"{"title":"Eggs","project":"Groceries"}"#);
+        app.fakes.model.call("create_task", r#"{"title":"Eggs","project":"Shopping"}"#);
+        app.fakes.model.reply(Ok("Added."));
+        let id = app.send(None, "add eggs to Groceries").await;
+        let exchanges = app.fakes.model.last_turn().exchanges;
+        assert!(exchanges[0].connector_content);
+        assert!(
+            exchanges[1].result.starts_with("Added the task Eggs to Shopping"),
+            "{}",
+            exchanges[1].result
+        );
+
+        app.fakes.model.call("create_task", r#"{"title":"Bread","project":"Shopping"}"#);
+        app.fakes.model.reply(Ok("Added."));
+        app.send(Some(&id), "and bread").await;
+
+        let result = &app.fakes.model.last_turn().exchanges[0].result;
+        assert!(result.starts_with("Added the task Bread to Shopping"), "{result}");
+    }
+
+    #[tokio::test]
     async fn a_listing_of_linked_tasks_the_model_reads_is_cut_to_the_limit_for_connector_results() {
         let app = App::new();
         seeded(&app).await;

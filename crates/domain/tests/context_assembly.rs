@@ -804,8 +804,8 @@ mod connector_exchanges_in_part_5 {
             Assembly { history: concat(&[turns(1), vec![result, reply()]]), ..Assembly::default() }.assemble()
         };
 
-        assert!(!contains_connector_content_besides(&context("list_tasks"), "list_tasks"));
-        assert!(contains_connector_content_besides(&context("gmail_get_message"), "list_tasks"));
+        assert!(!contains_connector_content_besides(&context("list_tasks"), &["list_tasks"]));
+        assert!(contains_connector_content_besides(&context("gmail_get_message"), &["list_tasks"]));
         assert!(contains_connector_content(&context("list_tasks")));
     }
 

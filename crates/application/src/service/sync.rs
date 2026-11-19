@@ -220,7 +220,7 @@ impl SyncService {
         self.wake.notify_one();
     }
 
-    /// None when not connected or when the settings changed during the read; else how many named deletes were left for
+    /// None when not connected or when the settings changed during the Sync; else how many named deletes were left for
     /// the next Sync.
     async fn sync(&self, extension: &dyn TaskExtension) -> Result<Option<usize>, Failure> {
         let connector = self.id();
@@ -249,6 +249,9 @@ impl SyncService {
         let since = self.store.sync_point(connector).map_err(|e| stored(&e))?;
         let mut changes =
             extension.changes(since.as_deref()).await.map_err(|e| Failure::read(self.name(), &e))?;
+        if self.changed_during(&settings)? {
+            return Ok(None);
+        }
         let linked = self.store.linked(connector).map_err(|e| stored(&e))?;
         let local_projects = self.store.linked_projects(connector).map_err(|e| stored(&e))?;
         // Archived as the Sync leaves them: an archived Project names none of its tasks, so none is asked for.
@@ -306,6 +309,9 @@ impl SyncService {
             }
         }
         for id in ask {
+            if self.changed_during(&settings)? {
+                return Ok(None);
+            }
             match extension.task(&id).await {
                 Ok(Some(task)) => changes.tasks.push(task),
                 Ok(None) => changes.removed.push((id, Removal::Deleted)),
@@ -317,16 +323,26 @@ impl SyncService {
             }
         }
 
-        let (index, skipped) = self.with_ancestors(extension, &settings.kept, &mut changes).await?;
+        let Some((index, skipped)) = self.with_ancestors(extension, &settings, &mut changes).await? else {
+            return Ok(None);
+        };
         changes.tasks.retain(|task| !skipped.contains(&task.id));
         let known: HashSet<&str> = linked.iter().map(|item| item.external_id.as_str()).collect();
         // Items with a task below them that this read delivers new or changed: a delete of one is not sent.
-        let touched = changed_below(&linked, &changes, &index);
+        let rows: Vec<PendingChange> = self
+            .store
+            .pending_changes()
+            .map_err(|e| stored(&e))?
+            .into_iter()
+            .filter(|c| c.connector == connector)
+            .collect();
+        let touched = changed_below(&linked, &rows, &changes, &index);
         let point = if unarchived || overflow {
             Point::Clear
-        } else if skipped.is_empty() {
+        } else if skipped.is_empty() && !ask_failed {
             Point::Advance
         } else {
+            // A task that could not be asked for is asked for again: the next Sync reads the same changes.
             Point::Keep
         };
         let waiting = in_transaction(self.transactions.as_ref(), || {
@@ -538,6 +554,11 @@ impl SyncService {
                 .map_err(|e| stored(&e))?;
             return Ok(false);
         }
+        // The user can disconnect while an earlier send waits: nothing is asked for after that.
+        let settings = self.store.extension_settings(connector).map_err(|e| stored(&e))?;
+        if settings.approves_changes() != Some(approval) {
+            return Ok(false);
+        }
         let seen = match extension.task(id).await {
             Ok(seen) => seen,
             Err(error) if error.is_slow_down() => return Err(Failure::read(self.name(), &error)),
@@ -555,7 +576,7 @@ impl SyncService {
             let items = self.store.linked(connector)?;
             let Some(item) = items.iter().find(|i| i.external_id == *id) else { return Ok(true) };
             let done_counts = !self.completed_then_deleted(connector, id)?;
-            if !changed_at_connector(item, &seen, done_counts) {
+            if !changed_at_connector(item, item.agreed.as_ref(), &seen, done_counts) {
                 return Ok(true);
             }
             // The read of this one task: the merge keeps the task and shows that it came back changed.
@@ -605,7 +626,8 @@ impl SyncService {
         })
     }
 
-    /// A delete whose sends were given up (`MAX_SEND_ATTEMPTS`) leaves the item here with a notice. A create given up
+    /// A delete whose sends were given up (`MAX_SEND_ATTEMPTS`) leaves the item here with a notice, and the completion it
+    /// replaced is stored again. A create given up
     /// for an item the user deleted meanwhile deletes it here: the user's delete stands.
     fn give_up_deletes(&self, connector: &str) -> Result<(), StoreError> {
         in_transaction(self.transactions.as_ref(), || {
@@ -615,6 +637,7 @@ impl SyncService {
                 match row.change {
                     Change::Delete => {
                         self.store.remove_change(&row.key)?;
+                        self.restore_completion(row)?;
                         self.store.set_notice(connector, &row.external_id, Some(Notice::DeleteFailed))?;
                     }
                     Change::Create => {
@@ -774,10 +797,14 @@ impl SyncService {
                 tried: None,
                 tried_edit: Replaced::default(),
             };
-            if fields_of(&item) != fields_of_task(task) {
+            // The copy the read brought in can have a change waiting of its own: one row per item and kind.
+            let waiting = |kind: fn(&PendingChange) -> bool| {
+                rows.iter().any(|c| c.connector == connector && c.external_id == task.id && kind(c))
+            };
+            if fields_of(&item) != fields_of_task(task) && !waiting(|c| c.change == Change::Edit) {
                 self.store.add_change(&made(Change::Edit))?;
             }
-            if item.done && !task.done {
+            if item.done && !task.done && !waiting(|c| c.done_value().is_some()) {
                 self.store.add_change(&made(Change::Done(true)))?;
             }
             Ok(())
@@ -917,6 +944,14 @@ impl SyncService {
     ) -> Result<(), StoreError> {
         let Some(tasks) = answer else {
             return in_transaction(self.transactions.as_ref(), || {
+                // A Task with its open Subtasks is created again, as when a read names it deleted.
+                let gone = [(change.external_id.clone(), Removal::Deleted)];
+                let rows = self.store.pending_changes()?;
+                if change.change == Change::Edit
+                    && !self.add_again_with_subtasks(connector, &rows, &gone)?.is_empty()
+                {
+                    return Ok(());
+                }
                 self.store.remove_change(&change.key)?;
                 let item =
                     self.store.linked(connector)?.into_iter().find(|i| i.external_id == change.external_id);
@@ -1093,18 +1128,19 @@ impl SyncService {
                     agreed_now.push((&task.id, remote, Replaced::default()));
                     return task.clone();
                 };
+                let agreed_settled = settled_agreed(item, &stored, task);
                 if deleting.contains(task.id.as_str())
-                    && changed_at_connector(item, task, !completed_then_deleted.contains(task.id.as_str()))
+                    && changed_at_connector(
+                        item,
+                        agreed_settled.as_ref(),
+                        task,
+                        !completed_then_deleted.contains(task.id.as_str()),
+                    )
                 {
                     revived.push(&task.id);
                 }
                 let local = fields_of(item);
-                let agreed = item.agreed.clone().unwrap_or_else(|| local.clone());
-                // A value at the Connector that the last send of this item's edit carried is the Sync's own write.
-                let agreed = stored
-                    .iter()
-                    .find(|c| c.change == Change::Edit && c.external_id == task.id)
-                    .map_or_else(|| agreed.clone(), |c| agreed.settled_by(&c.tried_edit, &remote));
+                let agreed = agreed_settled.clone().unwrap_or_else(|| local.clone());
                 let merged = if given_up.contains(task.id.as_str()) {
                     given_up_merge(&local, &agreed, &remote)
                 } else {
@@ -1128,9 +1164,6 @@ impl SyncService {
                 }
             })
             .collect();
-        for id in revived {
-            self.revive(connector, &stored, id)?;
-        }
         let delivered = tasks.iter().filter(|t| kept.holds(&t.project_id));
         let (children, roots): (Vec<&RemoteTask>, Vec<&RemoteTask>) =
             delivered.partition(|t| t.parent.is_some());
@@ -1148,6 +1181,10 @@ impl SyncService {
         subtasks.sort_by_key(|((_, depth), _)| *depth);
         for ((parent, _), task) in subtasks {
             self.store.put_linked_subtask(connector, parent, task)?;
+        }
+        // After the items are written: a Subtask moved under another Task is written as a new row, and the notice is its.
+        for id in revived {
+            self.revive(connector, &stored, id)?;
         }
         let in_kept: HashSet<&str> =
             tasks.iter().filter(|t| kept.holds(&t.project_id)).map(|t| t.id.as_str()).collect();
@@ -1355,19 +1392,23 @@ impl SyncService {
                 continue;
             }
             self.store.remove_change(&change.key)?;
-            if let Some((key, done)) = &change.tried {
-                self.store.add_change(&PendingChange {
-                    change: Change::Done(*done),
-                    key: key.clone(),
-                    made_at: self.clock.now(),
-                    attempts: 0,
-                    tried: None,
-                    tried_edit: Replaced::default(),
-                    ..change.clone()
-                })?;
-            }
+            self.restore_completion(change)?;
         }
         self.store.set_notice(connector, id, Some(Notice::ChangedAtConnector))
+    }
+
+    /// The completion a removed `delete` replaced (`tried`) is stored again with its key: the item stays, done here.
+    fn restore_completion(&self, delete: &PendingChange) -> Result<(), StoreError> {
+        let Some((key, done)) = &delete.tried else { return Ok(()) };
+        self.store.add_change(&PendingChange {
+            change: Change::Done(*done),
+            key: key.clone(),
+            made_at: self.clock.now(),
+            attempts: 0,
+            tried: None,
+            tried_edit: Replaced::default(),
+            ..delete.clone()
+        })
     }
 
     fn put_task(
@@ -1407,16 +1448,16 @@ impl SyncService {
     async fn with_ancestors(
         &self,
         extension: &dyn TaskExtension,
-        kept: &Kept,
+        settings: &ExtensionSettings,
         changes: &mut TaskChanges,
-    ) -> Result<(HashMap<String, RemoteTask>, HashSet<String>), Failure> {
+    ) -> Result<Option<(HashMap<String, RemoteTask>, HashSet<String>)>, Failure> {
         let connector = self.id();
         let mut index: HashMap<String, RemoteTask> =
             changes.tasks.iter().map(|t| (t.id.clone(), t.clone())).collect();
         let sub_tasks: Vec<RemoteTask> = changes
             .tasks
             .iter()
-            .filter(|t| t.parent.is_some() && kept.holds(&t.project_id))
+            .filter(|t| t.parent.is_some() && settings.kept.holds(&t.project_id))
             .cloned()
             .collect();
         let mut skipped = HashSet::new();
@@ -1436,6 +1477,8 @@ impl SyncService {
                 }
                 let asked = if unreachable.contains(&parent) {
                     Err(ExtensionError("asked before".into()))
+                } else if self.changed_during(settings)? {
+                    return Ok(None);
                 } else {
                     extension.task(&parent).await
                 };
@@ -1455,7 +1498,17 @@ impl SyncService {
                 }
             }
         }
-        Ok((index, skipped))
+        Ok(Some((index, skipped)))
+    }
+
+    /// True when the user saved other settings or disconnected since `settings` was read: the Sync was started for the
+    /// old ones, so it sends no request to the Connector and applies nothing. A Sync is requested to start again.
+    fn changed_during(&self, settings: &ExtensionSettings) -> Result<bool, Failure> {
+        let changed = self.store.extension_settings(self.id()).map_err(|e| Failure::store(&e))? != *settings;
+        if changed {
+            self.request();
+        }
+        Ok(changed)
     }
 }
 
@@ -1781,12 +1834,30 @@ impl Phase {
     }
 }
 
-/// The Connector's task differs from what the Sync last agreed on with it: a field, the done mark or the project. The
+/// The Connector's task differs from what the Sync last agreed on with it: a field, the done mark, the project or the
+/// parent. `agreed` is what was agreed on, settled by what the Sync itself wrote (see `apply`). The
 /// done mark is not compared when `done_counts` is false: the item's is the user's unsent one (see `completed_then_deleted`).
-fn changed_at_connector(item: &LinkedItem, task: &RemoteTask, done_counts: bool) -> bool {
-    item.agreed.as_ref().is_none_or(|agreed| *agreed != fields_of_task(task))
+fn changed_at_connector(
+    item: &LinkedItem,
+    agreed: Option<&Fields>,
+    task: &RemoteTask,
+    done_counts: bool,
+) -> bool {
+    agreed.is_none_or(|agreed| *agreed != fields_of_task(task))
         || (done_counts && task.done != item.done)
         || item.project.as_deref() != Some(task.project_id.as_str())
+        || item.parent != task.parent
+}
+
+/// What the Sync last agreed on with the Connector for the item, with each value that the Sync's own last send of an edit
+/// carried and `task` now holds taken as agreed: that is the Sync's own write, not a change made at the Connector. The
+/// edit's row, or the delete's that replaced it, holds what was carried (`rows` are the Extension's).
+fn settled_agreed(item: &LinkedItem, rows: &[PendingChange], task: &RemoteTask) -> Option<Fields> {
+    let sent =
+        rows.iter().find(|c| matches!(c.change, Change::Edit | Change::Delete) && c.external_id == task.id);
+    item.agreed.as_ref().map(|agreed| {
+        sent.map_or_else(|| agreed.clone(), |c| agreed.settled_by(&c.tried_edit, &fields_of_task(task)))
+    })
 }
 
 /// The ids at the Connector of the items that have below them, at any depth, a task this read delivers new or changed
@@ -1794,6 +1865,7 @@ fn changed_at_connector(item: &LinkedItem, task: &RemoteTask, done_counts: bool)
 /// task along unseen.
 fn changed_below(
     items: &[LinkedItem],
+    rows: &[PendingChange],
     changes: &TaskChanges,
     index: &HashMap<String, RemoteTask>,
 ) -> HashSet<String> {
@@ -1810,9 +1882,9 @@ fn changed_below(
         }
     };
     for task in &changes.tasks {
-        let changed = known
-            .get(task.id.as_str())
-            .is_none_or(|item| changed_at_connector(item, task, true) || item.parent != task.parent);
+        let changed = known.get(task.id.as_str()).is_none_or(|item| {
+            changed_at_connector(item, settled_agreed(item, rows, task).as_ref(), task, true)
+        });
         if changed {
             above(task.parent.clone());
         }

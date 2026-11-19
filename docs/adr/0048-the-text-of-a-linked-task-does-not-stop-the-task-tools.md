@@ -13,8 +13,9 @@ Amends ADR 0020.
 
 ## Decision
 
-A listing that holds a Linked Task is marked as Connector content. Every Outward Act in that turn asks for an
-Approval again, as for any Connector content.
+A listing that holds a Linked Task is marked as Connector content, and so is the answer of `create_task` that names the
+Projects when the one asked for is unknown and one of them is linked. Both count as such a listing. Every Outward Act in
+that turn asks for an Approval again, as for any Connector content.
 
 The task tools still create, change and complete a Project or a Task when the only Connector content in the context
 is such a listing. The tools that delete a Task or a Project stay refused.

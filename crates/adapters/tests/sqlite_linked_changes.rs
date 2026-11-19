@@ -527,3 +527,58 @@ fn two_connectors_with_the_same_ids_keep_their_rows_points_settings_and_changes_
         (Vec::<String>::new(), vec!["Report".to_string(), "Draft".to_string()])
     );
 }
+
+#[tokio::test]
+async fn a_create_answered_after_the_user_ticked_both_the_copy_and_the_original_links_the_original() {
+    use pa_application::port::inbound::TaskCreation;
+    use pa_application::port::outbound::ExtensionError;
+    use pa_application::service::Syncs;
+    use pa_domain::tasks::TaskChanges;
+
+    let (_dir, store, service) = seeded();
+    let fakes = Fakes::new().with_task_extension();
+    let fake = fakes.task_extension.clone().unwrap();
+    let ports = Ports {
+        tasks: Arc::new(store.clone()),
+        sync: Arc::new(store.clone()),
+        transactions: Arc::new(store.clone()),
+        ..fakes.ports()
+    };
+    let syncs = Syncs::new(&ports);
+    let sync = syncs.get("acme").unwrap();
+    let project = store.projects().unwrap()[0].id;
+    let TaskCreation::Created(eggs) = service.create_task(Some(project), "Eggs", "", None).await.unwrap()
+    else {
+        panic!("created")
+    };
+    // The create reaches the Connector but its answer is lost; the next read brings the Connector's copy in next to the
+    // original.
+    fake.read(TaskChanges { next: "token-2".into(), ..TaskChanges::default() });
+    fake.create_with(Err(ExtensionError("timed out".into())));
+    sync.run().await;
+    fake.read(TaskChanges {
+        tasks: vec![remote("n1", None, "Eggs")],
+        next: "token-3".into(),
+        ..TaskChanges::default()
+    });
+    fake.create_with(Err(ExtensionError("timed out".into())));
+    sync.run().await;
+    let copy = store
+        .all_tasks()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.link.as_ref().is_some_and(|l| l.external_id == "n1"))
+        .expect("the copy");
+    // The user ticks both. The completion of the copy waits (its send fails), as the Connector answers the create.
+    service.set_task_done(copy.id, true).await.unwrap();
+    service.set_task_done(eggs.id, true).await.unwrap();
+    fake.read(TaskChanges { next: "token-4".into(), ..TaskChanges::default() });
+    fake.create_with(Ok(Some(remote("n1", None, "Eggs"))));
+
+    sync.run().await;
+
+    let view = sync.view().await.unwrap();
+    assert_eq!(view.status.problem, None, "linking the answer is stored");
+    let item = store.linked("acme").unwrap().into_iter().find(|i| i.external_id == "n1").unwrap();
+    assert_eq!(item.local_id, eggs.id.to_string(), "the original is linked and the copy is gone");
+}

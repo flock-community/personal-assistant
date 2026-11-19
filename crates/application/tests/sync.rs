@@ -3128,13 +3128,15 @@ async fn an_edit_answered_with_gone_creates_the_task_again() {
     sync.fake.change_with(Ok(None));
     sync.services.sync.get("acme").unwrap().run().await;
     assert_eq!(sync.linked_count("t1"), 0, "kept here, without its link");
-    assert_eq!(sync.rows(Change::Create).len(), 1);
+    // The Task and its open Subtask Oat.
+    assert_eq!(sync.rows(Change::Create).len(), 2);
     sync.fake.read(changes("token-3"));
     sync.fake.create_with(Ok(Some(task("n8", "p1", "Buy oat milk"))));
+    sync.fake.create_with(Ok(Some(under("n9", "n8", "Oat"))));
 
     sync.services.sync.get("acme").unwrap().run().await;
 
-    assert_eq!(sync.fake.created().len(), 1);
+    assert_eq!(sync.fake.created().len(), 2);
     assert_eq!(sync.fake.created()[0].0.title, "Buy oat milk");
     assert_eq!(sync.linked_count("t1"), 0);
     assert_eq!(sync.linked_count("n8"), 1);
@@ -4125,4 +4127,273 @@ async fn a_completion_for_an_item_of_an_archived_project_waits() {
     assert!(sync.fake.completed().is_empty());
     assert_eq!(sync.waiting(), [("t2".to_string(), true)]);
     assert_eq!(sync.fakes.store.pending_changes().unwrap()[0].attempts, 0);
+}
+
+// Findings of the review of the task-sync stack (PER-155).
+
+#[tokio::test]
+async fn a_task_whose_ask_failed_after_a_read_of_everything_is_asked_again_by_a_later_sync() {
+    let sync = Sync::new();
+    three_open(&sync);
+    sync.services.sync.get("acme").unwrap().run().await;
+    // The user's new choice clears the point, so the next Sync reads everything. C is gone at the Connector, and
+    // the request for it fails once.
+    sync.services.sync.get("acme").unwrap().save(keeping(&["p1"]), 5, None).await.unwrap();
+    let open_two = || vec![task("tA", "p1", "A"), task("tB", "p1", "B")];
+    sync.fake.answer_task("tC", Err(ExtensionError("status 500".into())));
+    sync.fake.read(everything(vec![project("p1", "Shopping")], open_two(), "token-2"));
+    sync.services.sync.get("acme").unwrap().run().await;
+    assert_eq!(sync.titles(), ["A", "B", "C"]);
+
+    // Now the Connector answers for C: it is deleted. Its answer to the next read depends on the point it is asked
+    // from: since token-2 nothing changed; with no point, everything, without C.
+    sync.fake.answer_task("tC", Ok(None));
+    match sync.point().as_deref() {
+        Some("token-2") => sync.fake.read(changes("token-3")),
+        _ => sync.fake.read(everything(vec![project("p1", "Shopping")], open_two(), "token-3")),
+    }
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert_eq!(sync.titles(), ["A", "B"], "C stays although the Connector no longer has it");
+}
+
+#[tokio::test]
+async fn a_sync_under_way_when_the_user_disconnects_asks_the_connector_for_no_task_after_it() {
+    let sync = Sync::new();
+    three_open(&sync);
+    sync.services.sync.get("acme").unwrap().run().await;
+    // The next read is of everything and leaves B and C out, so the Sync would ask for each of them.
+    sync.fake.answer_task("tB", Ok(None));
+    sync.fake.answer_task("tC", Ok(None));
+    sync.fake.read(everything(vec![project("p1", "Shopping")], vec![task("tA", "p1", "A")], "token-2"));
+    let hold = sync.fake.hold_next_read();
+    let syncing = sync.services.clone();
+    let under_way = tokio::spawn(async move { syncing.sync.get("acme").unwrap().run().await });
+    hold.started.notified().await;
+
+    sync.services.sync.get("acme").unwrap().disconnect().await.unwrap();
+    hold.released.notify_one();
+    under_way.await.unwrap();
+
+    assert_eq!(
+        sync.fake.asked_ids(),
+        Vec::<String>::new(),
+        "requests went to the Connector after the disconnect"
+    );
+    assert_eq!(sync.titles(), ["A", "B", "C"]);
+}
+
+#[tokio::test]
+async fn a_stopped_completion_of_a_task_that_is_completed_at_the_connector_too_is_removed_and_the_reads_go_back_to_the_point()
+ {
+    let sync = with_milk_and_bread().await;
+    failing_sends(&sync, 3).await;
+    // The Connector has "Buy bread" completed as well (closed in its app): a read of everything holds only open tasks, so
+    // it leaves it out, and asked for by id it answers it done.
+    sync.fake.answer_task("t2", Ok(Some(RemoteTask { done: true, ..task("t2", "p1", "Buy bread") })));
+    sync.fake.read(everything(
+        vec![project("p1", "Shopping")],
+        vec![task("t1", "p1", "Buy milk"), under("s1", "t1", "Oat")],
+        "token-4",
+    ));
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert!(sync.task("Buy bread").done);
+    assert!(sync.waiting().is_empty(), "the stopped change is never removed: {:?}", sync.waiting());
+    assert_eq!(sync.services.sync.get("acme").unwrap().view().await.unwrap().status.problem, None);
+    sync.fake.read(changes("token-5"));
+    sync.services.sync.get("acme").unwrap().run().await;
+    assert_eq!(
+        sync.fake.asked_since().last(),
+        Some(&Some("token-4".to_string())),
+        "every Sync reads everything"
+    );
+}
+
+#[tokio::test]
+async fn the_answer_of_a_move_keeps_a_waiting_change_marked_pending() {
+    let sync = with_milk_and_bread().await;
+    let oat = sync.fakes.store.all_subtasks().unwrap().remove(0);
+    sync.services.tasks.set_task_done(sync.id_of("Buy bread"), true).await.unwrap();
+    sync.services.tasks.set_subtask_done(oat.id, true).await.unwrap();
+
+    // The client puts the answer of a move in place of its lists.
+    let tasks = sync.services.tasks.move_task(sync.id_of("Buy milk"), 1).await.unwrap().unwrap();
+    let subtasks = sync.services.tasks.move_subtask(oat.id, 0).await.unwrap().unwrap();
+
+    let bread = tasks.iter().find(|t| t.title == "Buy bread").unwrap();
+    assert_eq!(sync.waiting(), [("t2".to_string(), true), ("s1".to_string(), true)]);
+    assert_eq!(
+        (bread.link.as_ref().unwrap().pending, subtasks[0].link.as_ref().unwrap().pending),
+        (true, true),
+        "the answer of a move says the waiting changes were sent"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_after_an_edit_whose_answer_was_lost_is_sent_when_only_that_edit_came_back() {
+    let sync = with_milk_and_bread().await;
+    sync.edit("Buy bread", "Buy rye bread", "", None).await;
+    sync.fake.read(changes("token-2"));
+    sync.fake.change_with(Err(ExtensionError("timed out".into())));
+    sync.services.sync.get("acme").unwrap().run().await;
+    sync.services.tasks.delete_task(sync.id_of("Buy rye bread")).await.unwrap();
+    // The edit did reach the Connector and nothing else changed there: the read delivers the Sync's own write.
+    sync.fake.read(TaskChanges { tasks: vec![task("t2", "p1", "Buy rye bread")], ..changes("token-3") });
+    sync.fake.answer_task("t2", Ok(Some(task("t2", "p1", "Buy rye bread"))));
+    sync.fake.delete_with(Ok(()));
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert_eq!(
+        sync.fake.deleted().len(),
+        1,
+        "the Sync's own write is no change at the Connector: the delete is sent"
+    );
+    assert_eq!(sync.titles(), ["Buy milk"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_answered_with_gone_creates_the_task_again_with_its_open_subtasks() {
+    let sync = with_milk_and_bread().await;
+    let oat = sync.fakes.store.all_subtasks().unwrap().remove(0);
+    sync.edit("Buy milk", "Buy oat milk", "", None).await;
+    sync.fake.read(changes("token-2"));
+    sync.fake.change_with(Ok(None));
+    sync.services.sync.get("acme").unwrap().run().await;
+    // The Connector deleted the sub-task with its task: the next read names both.
+    sync.fake
+        .read(removing("token-3", vec![("t1".into(), Removal::Deleted), ("s1".into(), Removal::Deleted)]));
+    sync.fake.create_with(Ok(Some(task("n8", "p1", "Buy oat milk"))));
+    sync.fake.create_with(Ok(Some(under("n9", "n8", "Oat"))));
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    let sent: Vec<(Option<String>, String)> =
+        sync.fake.created().into_iter().map(|(n, _)| (n.parent, n.title)).collect();
+    assert_eq!(
+        sent,
+        [(None, "Buy oat milk".into()), (Some("n8".into()), "Oat".into())],
+        "the open Subtask is created again under the new task"
+    );
+    assert_eq!(sync.subtask_titles(), ["Oat"], "the open Subtask is kept here");
+    assert_eq!(sync.item("n9").local_id, oat.id.to_string());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_completion_replaced_by_a_delete_that_fails_three_times_is_stored_again_and_sent() {
+    let sync = with_milk_and_bread().await;
+    let bread = sync.id_of("Buy bread");
+    sync.services.tasks.set_task_done(bread, true).await.unwrap();
+    let key = sync.rows(Change::Done(true))[0].key.clone();
+    sync.services.tasks.delete_task(bread).await.unwrap();
+    sync.fake.answer_task("t2", unchanged_bread());
+    for n in 2..=4 {
+        sync.fake.read(changes(&format!("token-{n}")));
+        sync.fake.delete_with(Err(ExtensionError("status 500".into())));
+        sync.services.sync.get("acme").unwrap().run().await;
+    }
+    assert_eq!(sync.fake.deleted().len(), 3);
+    sync.fake.read(changes("token-5"));
+    sync.fake.complete_with(Ok(Some(done_at_acme("t2", "Buy bread"))));
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert_eq!(sync.notice_of("Buy bread"), Some(pa_domain::tasks::Notice::DeleteFailed));
+    assert!(sync.task("Buy bread").done, "done here");
+    assert_eq!(
+        sync.fake.completed(),
+        [("t2".to_string(), true, key)],
+        "the user's completion is not lost with the delete"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_of_a_subtask_moved_under_another_task_at_the_connector_is_not_sent_and_it_comes_back() {
+    let sync = with_milk_and_bread().await;
+    let oat = sync.fakes.store.all_subtasks().unwrap().remove(0);
+    sync.services.tasks.delete_subtask(oat.id).await.unwrap();
+    // At the Connector, Oat was moved from Buy milk to Buy bread.
+    sync.fake.read(TaskChanges { tasks: vec![under("s1", "t2", "Oat")], ..changes("token-2") });
+    sync.fake.answer_task("s1", Ok(Some(under("s1", "t2", "Oat"))));
+    sync.fake.delete_with(Ok(()));
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert!(
+        sync.fake.deleted().is_empty(),
+        "a task moved at the Connector was changed there: no delete is sent"
+    );
+    let shown = futures_lite_block(sync.services.tasks.all_subtasks());
+    assert_eq!(shown.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Oat"]);
+    assert_eq!(shown[0].link.as_ref().unwrap().notice, Some(pa_domain::tasks::Notice::ChangedAtConnector));
+}
+
+#[tokio::test]
+async fn an_edit_back_to_the_agreed_value_after_a_send_whose_answer_was_lost_is_sent_when_that_send_comes_back()
+ {
+    let sync = with_milk_and_bread().await;
+    sync.edit("Buy milk", "Buy oat milk", "", None).await;
+    sync.fake.read(changes("token-2"));
+    sync.fake.change_with(Err(ExtensionError("timed out".into())));
+    sync.services.sync.get("acme").unwrap().run().await;
+    // The user changes their mind and types the old title back.
+    sync.edit("Buy oat milk", "Buy milk", "", None).await;
+    // The first write did reach the Connector: the read delivers the Sync's own write.
+    sync.fake.read(TaskChanges { tasks: vec![task("t1", "p1", "Buy oat milk")], ..changes("token-3") });
+    sync.fake.change_with(Ok(Some(task("t1", "p1", "Buy milk"))));
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert_eq!(sync.item("t1").title, "Buy milk", "the user's last title stays");
+    let sent = sync.fake.changed();
+    assert_eq!(sent.len(), 2, "the old title is sent back to the Connector");
+    assert_eq!(sent[1].1.title.as_ref().map(|t| t.now.as_str()), Some("Buy milk"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_while_a_delete_is_sent_asks_the_connector_for_no_task_for_the_deletes_after_it() {
+    let sync = with_milk_and_bread().await;
+    sync.services.tasks.delete_task(sync.id_of("Buy bread")).await.unwrap();
+    sync.services.tasks.delete_task(sync.id_of("Buy milk")).await.unwrap();
+    let store = sync.fakes.store.clone();
+    sync.fake.during_complete(move || {
+        let settings = ExtensionSettings { connected_at: None, ..store.extension_settings("acme").unwrap() };
+        store.save_extension_settings("acme", &settings).unwrap();
+    });
+    sync.fake.answer_task("t2", unchanged_bread());
+    sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
+    sync.fake.delete_with(Ok(()));
+    sync.fake.read(changes("token-2"));
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    let sent: Vec<String> = sync.fake.deleted().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(sent, ["t2"]);
+    assert_eq!(sync.fake.asked_ids(), ["t2"], "a request went to the Connector after the disconnect");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_of_a_task_is_sent_when_only_the_edit_of_its_subtask_came_back() {
+    let sync = with_milk_and_bread().await;
+    let oat = sync.fakes.store.all_subtasks().unwrap().remove(0);
+    sync.services.tasks.edit_subtask(oat.id, "Oat flavoured", "", None).await.unwrap();
+    sync.fake.read(changes("token-2"));
+    sync.fake.change_with(Err(ExtensionError("timed out".into())));
+    sync.services.sync.get("acme").unwrap().run().await;
+    sync.services.tasks.delete_task(sync.id_of("Buy milk")).await.unwrap();
+    // The edit did reach the Connector and nothing else changed there: the read delivers the Sync's own write.
+    sync.fake.read(TaskChanges { tasks: vec![under("s1", "t1", "Oat flavoured")], ..changes("token-3") });
+    sync.fake.answer_task("t1", Ok(Some(task("t1", "p1", "Buy milk"))));
+    sync.fake.delete_with(Ok(()));
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert_eq!(
+        sync.fake.deleted().len(),
+        1,
+        "the Sync's own write below the Task is no change: the delete is sent"
+    );
+    assert_eq!(sync.titles(), ["Buy bread"]);
 }

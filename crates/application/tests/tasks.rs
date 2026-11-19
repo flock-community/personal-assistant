@@ -781,8 +781,66 @@ async fn tasks_keep_their_rank_while_their_project_is_archived_and_moves_meanwhi
     app.tasks.archive_project(old.id, false).await.unwrap();
 
     let all = app.tasks.all_tasks().await.unwrap();
-    assert_eq!(titles(&all, |t| &t.title), ["B", "X", "Y", "C"]);
-    assert_eq!(all.iter().map(|t| t.id).collect::<Vec<_>>(), [b.id, x.id, y.id, c.id]);
+    assert_eq!(titles(&all, |t| &t.title), ["B", "X", "C", "Y"]);
+    assert_eq!(all.iter().map(|t| t.id).collect::<Vec<_>>(), [b.id, x.id, c.id, y.id]);
+}
+
+#[tokio::test]
+async fn the_model_adds_a_task_to_the_open_project_when_an_archived_one_has_its_title() {
+    let app = App::new();
+    let old = project(&app, "Groceries").await;
+    app.tasks.archive_project(old.id, true).await.unwrap();
+    let live = project(&app, "Groceries").await;
+
+    assert_eq!(
+        answered(&app, "create_task", r#"{"title":"Milk","project":"Groceries"}"#).await,
+        "Added the task Milk to Groceries."
+    );
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(
+        all.iter().map(|t| (t.title.as_str(), t.project)).collect::<Vec<_>>(),
+        [("Milk", Some(live.id))]
+    );
+}
+
+#[tokio::test]
+async fn a_task_moved_down_onto_the_next_one_lands_just_after_it_and_an_archived_task_keeps_its_place() {
+    let app = App::new();
+    let old = project(&app, "Old").await;
+    let a = task(&app, None, "A").await;
+    task(&app, None, "B").await;
+    let x = task(&app, Some(&old), "X").await;
+    task(&app, None, "C").await;
+    app.tasks.archive_project(old.id, true).await.unwrap();
+
+    // A dropped on B, moving down: the client's globalMove sends position 1, just after B.
+    let moved = app.tasks.move_task(a.id, 1).await.unwrap().unwrap();
+    assert_eq!(titles(&moved, |t| &t.title), ["B", "A", "C"]);
+    app.tasks.archive_project(old.id, false).await.unwrap();
+
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(titles(&all, |t| &t.title), ["B", "A", "X", "C"]);
+    assert_eq!(all[2].id, x.id);
+}
+
+#[tokio::test]
+async fn a_task_moved_up_onto_the_one_above_lands_just_before_it_and_an_archived_task_keeps_its_place() {
+    let app = App::new();
+    let old = project(&app, "Old").await;
+    task(&app, None, "A").await;
+    let x = task(&app, Some(&old), "X").await;
+    task(&app, None, "B").await;
+    let c = task(&app, None, "C").await;
+    app.tasks.archive_project(old.id, true).await.unwrap();
+
+    // C dropped on B, moving up: the client's globalMove sends position 1, the index of B without C.
+    let moved = app.tasks.move_task(c.id, 1).await.unwrap().unwrap();
+    assert_eq!(titles(&moved, |t| &t.title), ["A", "C", "B"]);
+    app.tasks.archive_project(old.id, false).await.unwrap();
+
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(titles(&all, |t| &t.title), ["A", "X", "C", "B"]);
+    assert_eq!(all[1].id, x.id);
 }
 
 #[tokio::test]
@@ -1902,5 +1960,20 @@ mod linked {
             .collect();
         assert!(rows.contains(&(Change::Delete, "s1".into())));
         assert!(!rows.iter().any(|(change, id)| id == "s1" && matches!(change, Change::Done(_))), "{rows:?}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_names_a_linked_project_is_connector_content() {
+        let app = App::new();
+        seeded(&app).await;
+
+        let exchange =
+            told(&app, TaskTaint::None, "create_task", r#"{"title":"Eggs","project":"Groceries"}"#).await;
+
+        assert!(
+            exchange.connector_content || !exchange.result.contains("Shopping"),
+            "the linked Project's title reaches the model as trusted text: {}",
+            exchange.result
+        );
     }
 }

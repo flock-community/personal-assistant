@@ -43,6 +43,8 @@ fn name_in(extensions: &[RegisteredExtension], connector: &str) -> String {
 pub const CREATE_PROJECT_TOOL: &str = "create_project";
 pub const CREATE_TASK_TOOL: &str = "create_task";
 pub const LIST_TASKS_TOOL: &str = "list_tasks";
+/// The tools whose result can name a linked item: Connector content that does not stop the task tools (ADR 0048).
+pub const LINKED_LISTING_TOOLS: [&str; 2] = [LIST_TASKS_TOOL, CREATE_TASK_TOOL];
 pub const EDIT_TASK_TOOL: &str = "edit_task";
 pub const MARK_TASK_DONE_TOOL: &str = "mark_task_done";
 pub const DELETE_TASK_TOOL: &str = "delete_task";
@@ -340,7 +342,8 @@ impl TaskService {
             ));
         }
         let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
-        let result = match self.write(&call.name, &arguments).await {
+        let mut from = None;
+        let result = match self.write(&call.name, &arguments, &mut from).await {
             Ok(result) => result,
             Err(TaskError::Archived) => {
                 "Not changed: the project is archived. Bring it back first, when the user asks.".into()
@@ -353,10 +356,23 @@ impl TaskService {
             }
             Err(TaskError::Store(failed)) => return Err(failed),
         };
-        Ok(ToolExchange::told(call, result))
+        Ok(match from {
+            Some(connector) => ToolExchange {
+                result: wrap_connector_content(&connector, &call.name, &result),
+                call,
+                connector_content: true,
+            },
+            None => ToolExchange::told(call, result),
+        })
     }
 
-    async fn write(&self, tool: &str, arguments: &Value) -> Result<String, TaskError> {
+    /// `from` is set to the Connector whose text is in the answer.
+    async fn write(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        from: &mut Option<String>,
+    ) -> Result<String, TaskError> {
         let text =
             |key: &str| arguments.get(key).and_then(Value::as_str).map(|value| value.trim().to_string());
         let argument = |key: &str| text(key).unwrap_or_default();
@@ -371,7 +387,8 @@ impl TaskService {
                         .await?
                 }
                 Ok(due) => {
-                    self.create_task_named(&argument("title"), &argument("project"), due.flatten()).await?
+                    self.create_task_named(&argument("title"), &argument("project"), due.flatten(), from)
+                        .await?
                 }
                 Err(malformed) => format!("Not created: {malformed}"),
             },
@@ -423,15 +440,20 @@ impl TaskService {
         title: &str,
         project: &str,
         due: Option<NaiveDate>,
+        from: &mut Option<String>,
     ) -> Result<String, TaskError> {
         let projects = self.ports.tasks.projects()?;
         let found = if project.is_empty() {
             None
         } else {
             let wanted = project.to_lowercase();
-            match projects.iter().find(|p| p.title.to_lowercase() == wanted) {
+            // An open Project before an archived one of the same title.
+            let named = projects.iter().filter(|p| p.title.to_lowercase() == wanted);
+            match named.min_by_key(|p| p.archived) {
                 Some(found) => Some(found),
                 None => {
+                    // A linked Project's title is written by someone else (ADR 0048).
+                    *from = projects.iter().find_map(|p| p.link.as_ref()).map(|l| l.connector.clone());
                     let titles: Vec<&str> = projects.iter().map(|p| p.title.as_str()).collect();
                     let known = if titles.is_empty() {
                         "There are no projects yet.".to_string()
@@ -836,14 +858,18 @@ impl TaskService {
     /// the Sync does not compare it with the Connector's, and it is stored again when the delete is not carried out.
     /// The changes of the Subtasks that go with the item stay and are not sent while the delete waits (see
     /// `SyncService::send`), so they are still there when the delete is not carried out. `id` is the id at the
-    /// Connector, or the local id of an item whose create may have been sent.
+    /// Connector, or the local id of an item whose create may have been sent. The delete also keeps what the sends of the
+    /// edit it replaced carried (`tried_edit`), so that edit coming back is not read as a change at the Connector.
     fn record_delete(&self, connector: &str, id: &str, author: Author) -> Result<(), StoreError> {
         let mut completion = None;
+        let mut tried_edit = Replaced::default();
         for stored in self.ports.sync.pending_changes()? {
             let item = stored.external_id == id && matches!(stored.change, Change::Done(_) | Change::Edit);
             if stored.connector == connector && item {
                 if let Change::Done(done) = stored.change {
                     completion = Some((stored.key.clone(), done));
+                } else {
+                    tried_edit = stored.tried_edit.clone();
                 }
                 self.ports.sync.remove_change(&stored.key)?;
             }
@@ -857,7 +883,7 @@ impl TaskService {
             made_at: self.ports.clock.now(),
             attempts: 0,
             tried: completion,
-            tried_edit: Replaced::default(),
+            tried_edit,
         })
     }
 
@@ -935,8 +961,9 @@ impl TaskService {
     /// Stores the edit of a linked item to send (ADR 0049): the title, description and due day it now holds against the
     /// values both sides last agreed on. One edit waits for an item. A new edit replaces it under a new key: the
     /// Connector carries a key out once, so a second edit sent under the key of an earlier send that may have reached
-    /// it would be dropped. An item back at the agreed values has nothing to send. Whoever calls it has cleared the
-    /// item's `replaced`, as the user has changed it again.
+    /// it would be dropped. An item back at the agreed values has nothing to send, except after a send that may have
+    /// reached the Connector (see below). Whoever calls it has cleared the item's `replaced`, as the user has changed it
+    /// again.
     fn record_edit(
         &self,
         link: &Link,
@@ -968,7 +995,9 @@ impl TaskService {
             self.ports.sync.remove_change(&stored.key)?;
             tried_edit = stored.tried_edit.clone();
         }
-        if *now == agreed {
+        // Back at the agreed values nothing is sent, unless a send of the replaced edit may have reached the Connector: its
+        // row stays for `tried_edit`, and the send is made if that write shows up (see `SyncService::apply`).
+        if *now == agreed && tried_edit.is_empty() {
             return Ok(());
         }
         self.ports.sync.add_change(&PendingChange {
@@ -1521,15 +1550,21 @@ impl Tasks for TaskService {
     async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, TaskError> {
         self.guarded(|| {
             self.ensure_task_open(id)?;
-            // `position` counts the Tasks shown; the store counts every Task, archived ones too, which stay where they are.
+            // `position` counts the Tasks shown, the moving one left out; the store counts every Task, archived ones too,
+            // which stay where they are.
             let every: Vec<TaskId> =
                 self.ports.tasks.all_tasks()?.iter().map(|t| t.id).filter(|each| *each != id).collect();
-            let shown: Vec<TaskId> =
-                self.split_tasks()?.0.iter().map(|t| t.id).filter(|each| *each != id).collect();
-            let at = shown
-                .get(position)
-                .and_then(|next| every.iter().position(|each| each == next))
-                .unwrap_or(every.len());
+            let shown_now: Vec<TaskId> = self.split_tasks()?.0.iter().map(|t| t.id).collect();
+            let current = shown_now.iter().position(|each| *each == id);
+            let shown: Vec<TaskId> = shown_now.into_iter().filter(|each| *each != id).collect();
+            let index = |task: Option<&TaskId>| task.and_then(|t| every.iter().position(|each| each == t));
+            // Moved down: just after the shown Task before `position`, so no hidden Task is passed. Moved up or kept: just
+            // before the shown Task at `position`.
+            let at = match position.checked_sub(1).filter(|_| current.is_some_and(|now| position > now)) {
+                Some(before) => index(shown.get(before).or(shown.last())).map(|i| i + 1),
+                None => index(shown.get(position)),
+            }
+            .unwrap_or(every.len());
             if !self.ports.tasks.move_task(id, at)? {
                 return Ok(None);
             }
@@ -1624,7 +1659,12 @@ impl Tasks for TaskService {
     async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, TaskError> {
         self.guarded(|| {
             self.ensure_subtask_open(id)?;
-            Ok(self.ports.tasks.move_subtask(id, position)?)
+            let Some(moved) = self.ports.tasks.move_subtask(id, position)? else { return Ok(None) };
+            // As `all_subtasks`: marked as not sent, in the order the store answered.
+            let mut marked = self.subtasks_marked()?;
+            marked.retain(|s| moved.iter().any(|m| m.id == s.id));
+            marked.sort_by_key(|s| moved.iter().position(|m| m.id == s.id));
+            Ok(Some(marked))
         })
     }
 
