@@ -408,6 +408,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
             call: ToolCall { id: "c".into(), name: "mail_search".into(), arguments: "{}".into() },
             result: result.into(),
             connector_content: true,
+            links: Vec::new(),
         },
     };
     let threads = HashMap::from([(records.r#move.id, records.r#move.clone())]);

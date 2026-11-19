@@ -2273,6 +2273,46 @@
   {
    "endpoint": "GetSession",
    "json": {
+    "closedAt": null,
+    "mail": null,
+    "messages": [
+     {
+      "attachments": [],
+      "authoredAt": "2026-09-24T08:00:00Z",
+      "messageId": "14376648-bd54-4c06-bf89-b04191a18eb4",
+      "mode": "SPARRING",
+      "role": "USER",
+      "text": "add the report"
+     },
+     {
+      "answers": [
+       "14376648-bd54-4c06-bf89-b04191a18eb4"
+      ],
+      "authoredAt": "2026-09-24T10:00:03Z",
+      "links": [
+       {
+        "id": "f20c73b5-ed76-4dbe-8e09-841abbf25087",
+        "kind": "TASK",
+        "title": "Report"
+       }
+      ],
+      "messageId": "5b9b6ff1-1aa6-4621-96a7-fba2d2096805",
+      "recalled": [],
+      "role": "ASSISTANT",
+      "text": "Added."
+     }
+    ],
+    "openedAt": "2026-09-24T08:00:00Z",
+    "sessionId": "99ff99d3-341c-40dd-8bec-78c1a6bbb5c7",
+    "thread": null,
+    "title": null
+   },
+   "status": 200,
+   "type": "Session"
+  },
+  {
+   "endpoint": "GetSession",
+   "json": {
     "code": "session-not-found",
     "description": null
    },

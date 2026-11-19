@@ -4,9 +4,11 @@ import type {Role} from './Role';
 import type {MessageId} from './MessageId';
 import type {Instant} from './Instant';
 import type {RecalledFact} from './RecalledFact';
+import type {Link} from './Link';
 import {validateMessageId} from './MessageId'
 import {validateInstant} from './Instant'
 import {validateRecalledFact} from './RecalledFact'
+import {validateLink} from './Link'
 
 export type AssistantMessage = {
   "role": Role,
@@ -15,7 +17,8 @@ export type AssistantMessage = {
   "text": string,
   "answers": MessageId[],
   "recalled": RecalledFact[],
+  "links": Link[],
 }
 export function validateAssistantMessage(obj: AssistantMessage): string[] {
-  return [...(!validateMessageId(obj.messageId) ? ['messageId'] : [] as string[]), ...(!validateInstant(obj.authoredAt) ? ['authoredAt'] : [] as string[]), ...obj.answers.flatMap((el, i) => (!validateMessageId(el) ? [`answers[${i}]`] : [] as string[])), ...obj.recalled.flatMap((el, i) => validateRecalledFact(el).map(e => `recalled[${i}].${e}`))];
+  return [...(!validateMessageId(obj.messageId) ? ['messageId'] : [] as string[]), ...(!validateInstant(obj.authoredAt) ? ['authoredAt'] : [] as string[]), ...obj.answers.flatMap((el, i) => (!validateMessageId(el) ? [`answers[${i}]`] : [] as string[])), ...obj.recalled.flatMap((el, i) => validateRecalledFact(el).map(e => `recalled[${i}].${e}`)), ...obj.links.flatMap((el, i) => validateLink(el).map(e => `links[${i}].${e}`))];
 }

@@ -8,8 +8,8 @@ use pa_application::port::outbound::{
     VaultSettingStore, WrittenPage,
 };
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
-    ToolKind,
+    ApprovalChoice, ApprovalStatus, Disclosure, Link, LinkKind, PendingApproval, StandingApproval, ToolCall,
+    ToolExchange, ToolKind,
 };
 use pa_domain::egress::{BlockedCall, BlockedKind};
 use pa_domain::model::{
@@ -45,6 +45,7 @@ fn exchange(name: &str, arguments: &str, result: &str) -> ToolExchange {
         call: ToolCall { id: "call_1".into(), name: name.into(), arguments: arguments.into() },
         result: result.into(),
         connector_content: true,
+        links: vec![Link { kind: LinkKind::Mail, id: "m1".into(), title: "Invoice".into() }],
     }
 }
 
@@ -136,6 +137,7 @@ fn erase_content_blanks_the_call_wherever_a_request_of_the_session_holds_it() {
     assert_eq!(other.exchanges[0].result, "");
     assert_eq!(other.exchanges[0].call.arguments, "{}");
     assert!(!other.exchanges[0].connector_content);
+    assert_eq!(other.exchanges[0].links, []);
     assert_eq!(other.call.arguments, r#"{"mail":"9"}"#);
 }
 
@@ -290,6 +292,7 @@ fn a_reply_is_stored_with_its_exchanges_in_order_and_erasing_a_disclosure_blanks
         (blanked.call.arguments.as_str(), blanked.result.as_str(), blanked.connector_content),
         ("{}", "", false)
     );
+    assert_eq!(blanked.links, []);
     assert_eq!(stored[&reply.id][1].exchange, second);
     assert_eq!(SessionRepository::find(&db.store, &id).unwrap().unwrap().messages.len(), 1);
 }
@@ -348,6 +351,7 @@ fn only_the_exchanges_of_old_sessions_without_a_user_message_are_blanked() {
         (blanked.call.arguments.as_str(), blanked.result.as_str(), blanked.connector_content),
         ("{}", "", false)
     );
+    assert_eq!(blanked.links, []);
     assert!(result(&old_used, &used_opening).connector_content);
     assert!(result(&fresh, &fresh_opening).connector_content);
 }

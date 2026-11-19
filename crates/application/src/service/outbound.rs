@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, ToolCall,
-    ToolExchange, ToolKind, wrap_connector_content,
+    ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, Link, LinkKind, ModelTool, PendingApproval,
+    ToolCall, ToolExchange, ToolKind, wrap_connector_content,
 };
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
@@ -269,6 +269,7 @@ impl OutboundPort {
                 call: call.clone(),
                 result: wrap_connector_content(connector, tool, &content),
                 connector_content: true,
+                links: mail_links(connector, tool, &content),
             },
             Err(e) => ToolExchange::told(call.clone(), format!("The call failed: {}", e.0)),
         }
@@ -284,7 +285,14 @@ impl OutboundPort {
             return Ok(ToolExchange::told(call, format!("The user declined this request.{reason}")));
         }
         if let Some(result) = &pending.result {
-            return Ok(ToolExchange { call, result: result.clone(), connector_content: true });
+            return Ok(ToolExchange {
+                call,
+                result: result.clone(),
+                connector_content: true,
+                // shortcut: the stored result is wrapped, so a call resumed after a restart has no links (ADR 0071);
+                // store the links with the result when that matters.
+                links: Vec::new(),
+            });
         }
         let target = self
             .offered
@@ -356,6 +364,7 @@ impl OutboundPort {
                     call: call.clone(),
                     result: wrap_connector_content(connector, tool, &acted.content),
                     connector_content: true,
+                    links: mail_links(connector, tool, &acted.content),
                 }
             }
             // The Vault's failures are fixed texts about this machine's files, and a refused write wrote nothing.
@@ -372,6 +381,7 @@ impl OutboundPort {
                         call: call.clone(),
                         result: MAY_HAVE_BEEN_MADE.into(),
                         connector_content: true,
+                        links: Vec::new(),
                     }
                 } else {
                     // A Connector's failure texts are fixed sentences of ours, never what the service answered.
@@ -412,6 +422,24 @@ fn write_sorted(value: &Value) -> String {
     }
 }
 
+/// The mails a Gmail read returned, for the client to link under the reply: every hit of a search, or the mail read.
+/// Nothing for another tool, another Connector, or content that is not the JSON the Gmail Connector writes.
+fn mail_links(connector: &str, tool: &str, content: &str) -> Vec<Link> {
+    let Ok(content) = serde_json::from_str::<Value>(content) else { return Vec::new() };
+    let mails = match (connector, tool) {
+        ("gmail", "search_messages") => content.as_array().cloned().unwrap_or_default(),
+        ("gmail", "get_message") => vec![content],
+        _ => Vec::new(),
+    };
+    let text = |mail: &Value, key: &str| mail.get(key).and_then(Value::as_str).map(str::to_string);
+    mails
+        .iter()
+        .filter_map(|mail| {
+            Some(Link { kind: LinkKind::Mail, id: text(mail, "id")?, title: text(mail, "subject")? })
+        })
+        .collect()
+}
+
 pub fn hash(canonical_arguments: &str) -> String {
     Sha256::digest(canonical_arguments.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -436,5 +464,33 @@ mod tests {
         assert_eq!(canonical_json(" ").unwrap(), "{}");
         assert!(canonical_json("[1]").is_none());
         assert!(canonical_json("not json").is_none());
+    }
+
+    fn mail(id: &str, title: &str) -> Link {
+        Link { kind: LinkKind::Mail, id: id.into(), title: title.into() }
+    }
+
+    #[test]
+    fn a_gmail_search_links_every_hit_with_its_subject() {
+        let hits = r#"[{"id":"m1","from":"a@x","subject":"Invoice","date":"d","snippet":"s"},
+                       {"id":"m2","from":"b@x","subject":"","date":"d","snippet":"s"}]"#;
+
+        assert_eq!(mail_links("gmail", "search_messages", hits), [mail("m1", "Invoice"), mail("m2", "")]);
+    }
+
+    #[test]
+    fn a_gmail_read_links_the_mail_it_read() {
+        let read = r#"{"id":"m1","thread_id":"t","subject":"Invoice","body":"Pay"}"#;
+
+        assert_eq!(mail_links("gmail", "get_message", read), [mail("m1", "Invoice")]);
+    }
+
+    #[test]
+    fn another_tool_another_connector_or_text_that_is_not_json_links_nothing() {
+        let read = r#"{"id":"m1","subject":"Invoice"}"#;
+
+        assert_eq!(mail_links("gmail", "modify_labels", read), []);
+        assert_eq!(mail_links("vault", "get_message", read), []);
+        assert_eq!(mail_links("gmail", "search_messages", "Gmail did not answer"), []);
     }
 }

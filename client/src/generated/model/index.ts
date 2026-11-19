@@ -9,6 +9,8 @@ export type {AttachmentKind} from './AttachmentKind';
 export type {Attachment} from './Attachment';
 export type {UserMessage} from './UserMessage';
 export type {RecalledFact} from './RecalledFact';
+export type {LinkKind} from './LinkKind';
+export type {Link} from './Link';
 export type {AssistantMessage} from './AssistantMessage';
 export type {Message} from './Message';
 export type {SendMessages} from './SendMessages';

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, ModelTool, PendingApproval, ToolCall, ToolExchange, ToolKind,
+    ApprovalChoice, ApprovalStatus, LinkKind, ModelTool, PendingApproval, ToolCall, ToolExchange, ToolKind,
     wrap_connector_content,
 };
 use pa_domain::model::{ApprovalId, ProjectId, SubtaskId, TaskId};
@@ -243,6 +243,10 @@ fn mark(link: &mut Option<Link>, unsent: &mut Option<String>, local_id: &str, ch
     }
 }
 
+fn task_link(task: &Task) -> pa_domain::connector::Link {
+    pa_domain::connector::Link { kind: LinkKind::Task, id: task.id.to_string(), title: task.title.clone() }
+}
+
 fn task_line(task: &Task) -> String {
     line(&task.title, task.due, task.done)
 }
@@ -379,9 +383,9 @@ impl TaskService {
         turn: &TurnInProgress<'_>,
         call: &ToolCall,
         group: Option<ApprovalId>,
-    ) -> Result<Box<PendingApproval>, ToolExchange> {
+    ) -> Result<Box<PendingApproval>, Box<ToolExchange>> {
         let Some(arguments) = canonical_json(&call.arguments) else {
-            return Err(ToolExchange::told(call.clone(), NOT_ON_OFFER));
+            return Err(Box::new(ToolExchange::told(call.clone(), NOT_ON_OFFER)));
         };
         let call = ToolCall { arguments, ..call.clone() };
         let id = ApprovalId::mint();
@@ -421,7 +425,13 @@ impl TaskService {
             ));
         }
         if let Some(result) = &pending.result {
-            return Ok(ToolExchange { call, result: result.clone(), connector_content: true });
+            // shortcut: a write resumed from its stored result has no links; store them with the result if they are missed.
+            return Ok(ToolExchange {
+                call,
+                result: result.clone(),
+                connector_content: true,
+                links: Vec::new(),
+            });
         }
         if hash(&call.arguments) != pending.arguments_hash {
             return Ok(ToolExchange::told(
@@ -439,19 +449,21 @@ impl TaskService {
         if call.name == LIST_TASKS_TOOL {
             let archived = serde_json::from_str::<Value>(&call.arguments)
                 .is_ok_and(|arguments| arguments.get("archived").and_then(Value::as_bool) == Some(true));
-            let (listed, from) = self.listed(archived)?;
+            let (listed, from, links) = self.listed(archived)?;
             return Ok(match from {
                 Some(connector) => ToolExchange {
                     result: wrap_connector_content(&connector, LIST_TASKS_TOOL, &listed),
                     call,
                     connector_content: true,
+                    links,
                 },
-                None => ToolExchange::told(call, listed),
+                None => ToolExchange { links, ..ToolExchange::told(call, listed) },
             });
         }
         let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
         let mut from = None;
-        let result = match self.write(&call.name, &arguments, &mut from).await {
+        let mut touched = None;
+        let result = match self.write(&call.name, &arguments, &mut from, &mut touched).await {
             Ok(result) => result,
             Err(TaskError::Archived) => {
                 "Not changed: the project is archived. Bring it back first, when the user asks.".into()
@@ -464,22 +476,26 @@ impl TaskService {
             }
             Err(TaskError::Store(failed)) => return Err(failed),
         };
+        let links = touched.iter().map(task_link).collect();
         Ok(match from {
             Some(connector) => ToolExchange {
                 result: wrap_connector_content(&connector, &call.name, &result),
                 call,
                 connector_content: true,
+                links,
             },
-            None => ToolExchange::told(call, result),
+            None => ToolExchange { links, ..ToolExchange::told(call, result) },
         })
     }
 
-    /// `from` is set to the Connector whose text is in the answer.
+    /// `from` is set to the Connector whose text is in the answer, `touched` to the Task the call created or changed,
+    /// or the Task of the Subtask it created or changed.
     async fn write(
         &self,
         tool: &str,
         arguments: &Value,
         from: &mut Option<String>,
+        touched: &mut Option<Task>,
     ) -> Result<String, TaskError> {
         let text =
             |key: &str| arguments.get(key).and_then(Value::as_str).map(|value| value.trim().to_string());
@@ -491,12 +507,23 @@ impl TaskService {
                     "Not created: give subtask_of or project, not both.".into()
                 }
                 Ok(due) if !argument("subtask_of").is_empty() => {
-                    self.create_subtask_named(&argument("subtask_of"), &argument("title"), due.flatten())
-                        .await?
+                    self.create_subtask_named(
+                        &argument("subtask_of"),
+                        &argument("title"),
+                        due.flatten(),
+                        touched,
+                    )
+                    .await?
                 }
                 Ok(due) => {
-                    self.create_task_named(&argument("title"), &argument("project"), due.flatten(), from)
-                        .await?
+                    self.create_task_named(
+                        &argument("title"),
+                        &argument("project"),
+                        due.flatten(),
+                        from,
+                        touched,
+                    )
+                    .await?
                 }
                 Err(malformed) => format!("Not created: {malformed}"),
             },
@@ -508,11 +535,14 @@ impl TaskService {
                     text("title"),
                     text("description"),
                     due,
+                    touched,
                 )
                 .await?
             }
             MARK_TASK_DONE_TOOL => match arguments.get("done").and_then(Value::as_bool) {
-                Some(done) => self.mark_task_named(&argument("task"), &argument("subtask"), done).await?,
+                Some(done) => {
+                    self.mark_task_named(&argument("task"), &argument("subtask"), done, touched).await?
+                }
                 None => "Not changed: say done true or false.".into(),
             },
             DELETE_TASK_TOOL if !argument("subtask").is_empty() => {
@@ -549,6 +579,7 @@ impl TaskService {
         project: &str,
         due: Option<NaiveDate>,
         from: &mut Option<String>,
+        touched: &mut Option<Task>,
     ) -> Result<String, TaskError> {
         let projects = self.ports.tasks.projects()?;
         let found = if project.is_empty() {
@@ -572,7 +603,11 @@ impl TaskService {
                 }
             }
         };
-        Ok(match self.create_task_by(found.map(|p| p.id), title, "", due, Author::Model).await? {
+        let creation = self.create_task_by(found.map(|p| p.id), title, "", due, Author::Model).await?;
+        if let TaskCreation::Created(task) = &creation {
+            *touched = Some(task.clone());
+        }
+        Ok(match creation {
             TaskCreation::Created(task) => match found {
                 Some(project) => match &project.link {
                     Some(link) => format!(
@@ -595,6 +630,7 @@ impl TaskService {
         parent: &str,
         title: &str,
         due: Option<NaiveDate>,
+        touched: &mut Option<Task>,
     ) -> Result<String, TaskError> {
         let task = match self.task_named(parent)? {
             Ok(task) => task,
@@ -608,11 +644,15 @@ impl TaskService {
             return Ok(why.replacen("Not changed", "Not created", 1));
         }
         Ok(match self.create_subtask_by(task.id, title, "", due, Author::Model).await? {
-            SubtaskCreation::Created(subtask) => format!(
-                "Added the subtask {} to {}.",
-                line(&subtask.title, subtask.due, subtask.done),
-                task.title
-            ),
+            SubtaskCreation::Created(subtask) => {
+                let told = format!(
+                    "Added the subtask {} to {}.",
+                    line(&subtask.title, subtask.due, subtask.done),
+                    task.title
+                );
+                *touched = Some(task);
+                told
+            }
             SubtaskCreation::Blank => "Not created: a subtask needs a title.".into(),
             SubtaskCreation::UnknownTask => format!("Not created: the task {parent} is gone."),
         })
@@ -651,6 +691,7 @@ impl TaskService {
         title: Option<String>,
         description: Option<String>,
         due: Result<Option<Option<NaiveDate>>, String>,
+        touched: &mut Option<Task>,
     ) -> Result<String, TaskError> {
         let task = match self.task_named(named)? {
             Ok(task) => task,
@@ -660,7 +701,7 @@ impl TaskService {
             return Ok(why);
         }
         if !subtask.is_empty() {
-            return self.edit_subtask_named(&task, subtask, title, description, due).await;
+            return self.edit_subtask_named(task, subtask, title, description, due, touched).await;
         }
         let due = match due {
             Ok(due) => due.unwrap_or(task.due),
@@ -669,7 +710,11 @@ impl TaskService {
         let title = title.filter(|t| !t.is_empty()).unwrap_or_else(|| task.title.clone());
         let description = description.unwrap_or_else(|| task.description.clone());
         Ok(match self.edit_task(task.id, &title, &description, due).await? {
-            TaskEdit::Edited(edited) => format!("Changed the task to {}.", task_line(&edited)),
+            TaskEdit::Edited(edited) => {
+                let told = format!("Changed the task to {}.", task_line(&edited));
+                *touched = Some(edited);
+                told
+            }
             TaskEdit::Unknown => format!("Not changed: the task {named} is gone."),
             TaskEdit::Blank => "Not changed: a task needs a title.".into(),
         })
@@ -677,13 +722,14 @@ impl TaskService {
 
     async fn edit_subtask_named(
         &self,
-        task: &Task,
+        task: Task,
         named: &str,
         title: Option<String>,
         description: Option<String>,
         due: Result<Option<Option<NaiveDate>>, String>,
+        touched: &mut Option<Task>,
     ) -> Result<String, TaskError> {
-        let subtask = match self.subtask_named(task, named)? {
+        let subtask = match self.subtask_named(&task, named)? {
             Ok(subtask) => subtask,
             Err(why) => return Ok(why),
         };
@@ -698,6 +744,7 @@ impl TaskService {
         let description = description.unwrap_or_else(|| subtask.description.clone());
         Ok(match self.edit_subtask(subtask.id, &title, &description, due).await? {
             TaskEdit::Edited(edited) => {
+                *touched = Some(task);
                 format!("Changed the subtask to {}.", line(&edited.title, edited.due, edited.done))
             }
             TaskEdit::Unknown => format!("Not changed: the subtask {named} is gone."),
@@ -705,7 +752,13 @@ impl TaskService {
         })
     }
 
-    async fn mark_task_named(&self, named: &str, subtask: &str, done: bool) -> Result<String, TaskError> {
+    async fn mark_task_named(
+        &self,
+        named: &str,
+        subtask: &str,
+        done: bool,
+        touched: &mut Option<Task>,
+    ) -> Result<String, TaskError> {
         let task = match self.task_named(named)? {
             Ok(task) => task,
             Err(why) => return Ok(why),
@@ -721,7 +774,11 @@ impl TaskService {
             if let Some(why) = self.unsent_refusal(&found.id.to_string())? {
                 return Ok(why);
             }
-            return Ok(match self.subtask_done_by(found.id, done, Author::Model).await? {
+            let marked = self.subtask_done_by(found.id, done, Author::Model).await?;
+            if marked.is_some() {
+                *touched = Some(task);
+            }
+            return Ok(match marked {
                 Some(found) if done => format!("Marked the subtask {} done.", found.title),
                 Some(found) => format!("Reopened the subtask {}.", found.title),
                 None => format!("Not changed: the subtask {subtask} is gone."),
@@ -732,7 +789,9 @@ impl TaskService {
         } else {
             0
         };
-        Ok(match self.task_done_by(task.id, done, Author::Model).await? {
+        let marked = self.task_done_by(task.id, done, Author::Model).await?;
+        touched.clone_from(&marked);
+        Ok(match marked {
             Some(task) if done && open > 0 => format!(
                 "Marked the task {} done, and its {open} open {} with it.",
                 task.title,
@@ -1468,9 +1527,12 @@ impl TaskService {
         }
     }
 
-    /// The listing for the model, and the name of the Connector when it holds anything linked: such a listing is
-    /// Connector content (ADR 0048).
-    fn listed(&self, archived: bool) -> Result<(String, Option<String>), StoreError> {
+    /// The listing for the model, the name of the Connector when it holds anything linked (such a listing is
+    /// Connector content, ADR 0048), and a link to each Task it shows, in the order of the listing.
+    fn listed(
+        &self,
+        archived: bool,
+    ) -> Result<(String, Option<String>, Vec<pa_domain::connector::Link>), StoreError> {
         let all_projects = self.ports.tasks.projects()?;
         let projects: Vec<&Project> = all_projects.iter().filter(|p| p.archived == archived).collect();
         let (open, hidden) = self.split_tasks()?;
@@ -1507,10 +1569,10 @@ impl TaskService {
             })
             .collect();
         if archived && projects.is_empty() {
-            return Ok(("No archived projects.".into(), None));
+            return Ok(("No archived projects.".into(), None, Vec::new()));
         }
         if projects.is_empty() && tasks.is_empty() {
-            return Ok(("No projects and no tasks yet.".into(), None));
+            return Ok(("No projects and no tasks yet.".into(), None, Vec::new()));
         }
         let from = projects
             .iter()
@@ -1519,7 +1581,9 @@ impl TaskService {
             .or_else(|| subtasks.iter().find_map(|s| s.link.as_ref()))
             .map(|link| link.connector.clone());
         let name_of = |connector: &str| self.name_of(connector);
-        let task_lines = |listed: &mut String, task: &Task, indent: &str| {
+        let mut links = Vec::new();
+        let mut task_lines = |listed: &mut String, task: &Task, indent: &str| {
+            links.push(task_link(task));
             let unsent = all_projects
                 .iter()
                 .find(|p| Some(p.id) == task.project)
@@ -1558,7 +1622,8 @@ impl TaskService {
         }
         if archived {
             listed.push_str(&left_out_line(left_out, left_out_from.map(|c| name_of(&c))));
-            return Ok((listed, from));
+            // The Tasks tab does not open a Task of an archived Project, so these get no links.
+            return Ok((listed, from, Vec::new()));
         }
         listed.push_str("\nWithout a project:");
         let loose: Vec<&Task> = tasks.iter().filter(|t| t.project.is_none()).collect();
@@ -1569,7 +1634,7 @@ impl TaskService {
             task_lines(&mut listed, task, "");
         }
         listed.push_str(&left_out_line(left_out, left_out_from.map(|c| name_of(&c))));
-        Ok((listed, from))
+        Ok((listed, from, links))
     }
 }
 

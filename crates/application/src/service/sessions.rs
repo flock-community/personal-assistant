@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
+use pa_domain::connector::Link;
 use pa_domain::context::{check_in_message, opening_message};
 use pa_domain::model::{
     AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, Fact, Message, MessageId, Session,
@@ -109,7 +110,18 @@ impl SessionService {
                 .ok()
                 .and_then(|arguments| arguments.get("id")?.as_str().map(str::to_string)),
         });
-        Ok(SessionView { session, thread, recalled, disclosures, mail })
+        let mut links: HashMap<MessageId, Vec<Link>> = HashMap::new();
+        for (reply, exchanges) in self.ports.sessions.exchanges(&session.id)? {
+            let of_reply = links.entry(reply).or_default();
+            for link in exchanges.into_iter().flat_map(|e| e.exchange.links) {
+                // A Task renamed later in the reply shows its last title.
+                match of_reply.iter_mut().find(|l| (l.kind, &l.id) == (link.kind, &link.id)) {
+                    Some(seen) => seen.title = link.title,
+                    None => of_reply.push(link),
+                }
+            }
+        }
+        Ok(SessionView { session, thread, recalled, disclosures, mail, links })
     }
 
     /// The exchange on the opening Message of a Session the user opened with Discuss in chat (ADR 0058). A reply to

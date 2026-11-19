@@ -10,6 +10,8 @@ import type {
   ApprovalRequest,
   AssistantMessage,
   Attachment,
+  Link,
+  Task,
   Disclosure,
   ErasableFact,
   ErasedEverything,
@@ -113,6 +115,8 @@ export interface Store {
   mailAssist: Map<string, MailAssist>;
   /** Mails whose INBOX label a button act changed: true when it was added, false when removed (ADR 0066). */
   inbox: Map<string, boolean>;
+  /** The Tasks the fake lists now, for the links under a reply (ADR 0071). Set by the plugin, which holds them. */
+  tasks?: () => Task[];
 }
 
 export interface FakeRelation {
@@ -804,6 +808,7 @@ export function openSession(store: Store, onboarding: boolean): Session {
       text: OPENING_MESSAGE.replace("{assistant name}", store.assistantName),
       answers: [],
       recalled: [],
+      links: [],
     });
   }
   return {
@@ -890,6 +895,7 @@ function resumeTurn(store: Store, group: StoredApproval[]): void {
           : "Found two matching messages.",
       answers: stored.answers,
       recalled: [],
+      links: [],
     };
     session.messages.push(reply);
     session.messages.sort(byAuthoredAt);
@@ -1273,6 +1279,7 @@ export function discussMail(
       text: "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?",
       answers: [],
       recalled: [],
+      links: [],
     });
     session.mail = { mailId: id };
     return {
@@ -1566,6 +1573,23 @@ export function retryReply(
   return { status: 200, body: { sessionId, accepted: retried } };
 }
 
+/** What a real reply's calls would have listed: every Task when the user writes "todo", the inbox for "inbox", and a
+ * Task and a mail that are gone for "gone". The words are not names of views, so a Session titled by them does not
+ * match a locator of another e2e spec. */
+function repliedLinks(store: Store, asked: string): Link[] {
+  const words = asked.toLowerCase();
+  return [
+    ...(words.includes("todo") ? (store.tasks?.() ?? []).map((task) => ({ kind: "TASK" as const, id: task.taskId, title: task.title })) : []),
+    ...(words.includes("inbox") ? mailList("in:inbox").messages.map((mail) => ({ kind: "MAIL" as const, id: mail.id, title: mail.subject })) : []),
+    ...(words.includes("gone")
+      ? [
+          { kind: "TASK" as const, id: "task-gone", title: "A deleted task" },
+          { kind: "MAIL" as const, id: "mail-gone", title: "A deleted mail" },
+        ]
+      : []),
+  ];
+}
+
 /** One AssistantMessage per session per batch, answering every message just accepted. */
 function scheduleReply(
   store: Store,
@@ -1602,6 +1626,7 @@ function scheduleReply(
       text: "Stored.",
       answers,
       recalled: [],
+      links: repliedLinks(store, session.messages.filter((message) => answers.includes(message.messageId)).map((message) => message.text).join(" ")),
     };
     session.messages.push(reply);
     session.messages.sort(byAuthoredAt);
@@ -1676,6 +1701,7 @@ export function fakeBackend(): Plugin {
   const store = createStore();
   let tasks = createTaskData();
   store.applyTaskWrite = (tool, args) => applyTaskWrite(tasks, tool, args);
+  store.tasks = () => tasks.tasks;
   let asleep = false;
 
   async function handlePostMessages(

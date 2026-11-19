@@ -11,6 +11,10 @@ export interface MailViewProps {
   assist: MailAssistActions;
   /** A button act on a mail (ADR 0066): Archive, Undo and Move to inbox. */
   onAct: (id: string, act: MailAct, choice?: ApprovalChoice) => Promise<MailActOutcome>;
+  /** The mail of the address (#/mail/<id>): read into the reading pane. */
+  openId?: string;
+  /** The mail the user opened here, for the address; undefined when it is closed or the folder changes. */
+  onOpenId?: (id: string | undefined) => void;
 }
 
 const INBOX = "in:inbox";
@@ -39,7 +43,7 @@ function typing(target: EventTarget | null): boolean {
  * The Mail tab (ADR 0034): the user's own mailbox, read for the user. Folders, the list of a search and one mail in
  * a reading pane. The mailbox is read-only; the reading pane asks the local model about the open mail (ADR 0038).
  */
-export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewProps) {
+export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpenId }: MailViewProps) {
   const [labels, setLabels] = useState<MailLabel[]>(() => shownLabels.get(onLabels) ?? []);
   const [configured, setConfigured] = useState<boolean | undefined>(undefined);
   const [query, setQuery] = useState(INBOX);
@@ -60,6 +64,11 @@ export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewPro
   const shownRef = useRef<MailSummary[]>([]);
   const selectedRef = useRef(-1);
   const reads = useRef(0);
+  /** The mail last asked for, so the address of a mail opened here does not read it again. */
+  const readId = useRef<string | undefined>(undefined);
+  /** True from a mail's address until it is read: focus then goes to its subject, or to why it could not be read. */
+  const fromAddress = useRef(false);
+  const paneRef = useRef<HTMLElement>(null);
   /** Where each mail archived here stood in the inbox, so Undo puts it back there and Next mail opens the one after. */
   const archived = useRef(new Map<string, { mail: MailSummary; at: number }>());
   const now = useMemo(() => new Date(), [messages]);
@@ -92,6 +101,9 @@ export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewPro
     setMore(false);
     setSelected(-1);
     setOpen(undefined);
+    setOpenFailed(false);
+    readId.current = undefined;
+    reads.current++;
     setReading(false);
     if (cached) {
       setMessages(cached.messages);
@@ -157,6 +169,7 @@ export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewPro
   const read = useCallback(
     (id: string) => {
       const request = ++reads.current;
+      readId.current = id;
       setOpenFailed(false);
       onGet(id).then(
         (found) => {
@@ -174,6 +187,30 @@ export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewPro
     [onGet],
   );
 
+  // A mail opened from its address (#/mail/<id>) need not be in the list on screen.
+  useEffect(() => {
+    if (openId === undefined || openId === readId.current) return;
+    fromAddress.current = true;
+    setReading(true);
+    read(openId);
+  }, [openId, read]);
+
+  useEffect(() => {
+    if (!fromAddress.current || (!open && !openFailed)) return;
+    fromAddress.current = false;
+    paneRef.current?.querySelector<HTMLElement>("h2, [role=alert]")?.focus();
+  }, [open, openFailed]);
+
+  /** Clears the address and empties the pane, so the two agree on a wide screen, where the pane stays in view. */
+  function close() {
+    setReading(false);
+    setOpen(undefined);
+    setOpenFailed(false);
+    readId.current = undefined;
+    reads.current++; // a read still under way must not put the mail back
+    onOpenId?.(undefined);
+  }
+
   const select = useCallback(
     (index: number, show: boolean) => {
       const hit = messages[index];
@@ -181,9 +218,10 @@ export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewPro
       setSelected(index);
       if (show) setReading(true);
       if (open?.id !== hit.id) read(hit.id);
+      onOpenId?.(hit.id);
       listRef.current?.children[index]?.scrollIntoView({ block: "nearest" });
     },
-    [messages, open, read],
+    [messages, open, read, onOpenId],
   );
 
   useEffect(() => {
@@ -203,10 +241,10 @@ export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewPro
         event.preventDefault();
         select(stepSelection(selected, messages.length, -1), false);
       } else if (event.key === "Enter" && selected >= 0) {
-        setReading(true);
+        select(selected, true);
       } else if (event.key === "Escape" && reading) {
         event.preventDefault();
-        setReading(false);
+        close();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -246,14 +284,21 @@ export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewPro
     return next >= 0 && next < messages.length ? next : -1;
   }
 
+  /** Another list closes the open mail, so its address goes too. */
+  function list(wanted: string) {
+    if (wanted === query) return;
+    setQuery(wanted);
+    onOpenId?.(undefined);
+  }
+
   function search(event: React.FormEvent) {
     event.preventDefault();
-    setQuery(draft.trim() === "" ? INBOX : draft.trim());
+    list(draft.trim() === "" ? INBOX : draft.trim());
   }
 
   function choose(folderQuery: string) {
     setDraft("");
-    setQuery(folderQuery);
+    list(folderQuery);
   }
 
   if (configured === false) {
@@ -367,13 +412,15 @@ export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewPro
           </ul>
         </div>
         <article
+          ref={paneRef}
           aria-label="Message"
           className={`min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @3xl:flex ${reading ? "flex" : "hidden"}`}
         >
           <ReadingPane
             message={open}
             failed={openFailed}
-            onBack={() => setReading(false)}
+            loading={openId !== undefined}
+            onBack={close}
             assist={assist}
             settings={settings}
             onAct={onAct}
@@ -397,16 +444,27 @@ interface OpenMailProps {
   onOpenIndex: (index: number) => void;
 }
 
-function ReadingPane({ message, failed, ...rest }: { message?: MailMessage; failed: boolean } & OpenMailProps) {
+function ReadingPane({ message, failed, loading, ...rest }: { message?: MailMessage; failed: boolean; loading: boolean } & OpenMailProps) {
   if (failed) {
     return (
-      <p role="alert" className="m-0 p-4 text-sm text-danger">
-        That mail could not be read.
-      </p>
+      <div className="flex flex-col gap-4 p-4">
+        <button type="button" onClick={rest.onBack} className="hud-button back-button self-start @3xl:hidden">
+          Back
+        </button>
+        <p role="alert" tabIndex={-1} className="m-0 text-sm text-danger">
+          That mail could not be read.
+        </p>
+      </div>
     );
   }
   if (!message) {
-    return <p className="m-0 p-6 text-sm text-muted">Select a mail to read it.</p>;
+    return loading ? (
+      <p role="status" className="m-0 p-6 text-sm text-muted">
+        Loading…
+      </p>
+    ) : (
+      <p className="m-0 p-6 text-sm text-muted">Select a mail to read it.</p>
+    );
   }
   return <OpenMail key={message.id} message={message} {...rest} />;
 }
@@ -423,7 +481,9 @@ function OpenMail({ message, onBack, assist, settings, onAct, onActed, nextIndex
         Back
       </button>
       <header className="flex flex-col gap-3 border-b border-line-soft pb-4">
-        <h2 className="m-0 text-xl leading-snug font-semibold break-words text-ink">{message.subject || "(no subject)"}</h2>
+        <h2 tabIndex={-1} className="m-0 text-xl leading-snug font-semibold break-words text-ink">
+          {message.subject || "(no subject)"}
+        </h2>
         <div className="flex items-center gap-3">
           <span aria-hidden="true" className="mail-avatar">
             {initials(sender.name)}

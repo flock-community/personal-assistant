@@ -115,19 +115,36 @@ pub struct ToolCall {
     pub arguments: String,
 }
 
+/// What a [`Link`] opens in the client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    Task,
+    Mail,
+}
+
+/// A Task or a mail a call touched or listed, for the client to link under the reply. `title` is the Task's title or
+/// the mail's subject at the time of the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub kind: LinkKind,
+    pub id: String,
+    pub title: String,
+}
+
 /// A call and what the model is told came of it. `connector_content` is true when `result` holds text a Connector
 /// returned, and also for an Outward Act that failed: it may have been made, so the exchange counts toward asking
-/// again.
+/// again. `links` are the Tasks and mails the call touched or listed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolExchange {
     pub call: ToolCall,
     pub result: String,
     pub connector_content: bool,
+    pub links: Vec<Link>,
 }
 
 impl ToolExchange {
     pub fn told(call: ToolCall, result: impl Into<String>) -> Self {
-        Self { call, result: result.into(), connector_content: false }
+        Self { call, result: result.into(), connector_content: false, links: Vec::new() }
     }
 }
 

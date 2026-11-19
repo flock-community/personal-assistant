@@ -72,7 +72,13 @@ async fn after_a_vault_read_a_task_from_the_note_is_asked_once_and_created_when_
     assert_eq!(app.titles().await, ["Paint the hall"]);
     let told = app.fakes.model.last_turn().exchanges[1].result.clone();
     assert!(told.starts_with("Added the task Paint the hall"), "{told}");
-    assert_eq!(app.session(&id).await.session.messages.last().unwrap().text(), "Added.");
+    let view = app.session(&id).await;
+    let last = view.session.messages.last().unwrap();
+    assert_eq!(last.text(), "Added.");
+    assert_eq!(
+        view.links[&last.id()].iter().map(|l| l.title.as_str()).collect::<Vec<_>>(),
+        ["Paint the hall"]
+    );
 
     // The next turn still holds the note in the context: it asks again.
     app.fakes.model.call("create_task", r#"{"title":"Pack the books"}"#);
@@ -96,6 +102,7 @@ async fn after_a_search_result_a_declined_task_is_not_created_and_the_model_is_t
     assert!(app.titles().await.is_empty());
     let told = app.fakes.model.last_turn().exchanges.last().unwrap().result.clone();
     assert_eq!(told, "The user declined this change, so nothing was changed. Their reason: not from a mail");
+    assert!(app.session(&id).await.links.values().all(Vec::is_empty), "a denied write links nothing");
 }
 
 #[tokio::test]

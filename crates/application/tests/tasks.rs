@@ -7,7 +7,7 @@ use pa_application::port::inbound::{
     SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks,
 };
 use pa_application::testing::Answer;
-use pa_domain::connector::ToolCall;
+use pa_domain::connector::{Link, LinkKind, ToolCall};
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
 use pa_domain::tasks::{Project, Subtask, Task};
 use support::App;
@@ -1831,4 +1831,95 @@ mod linked {
             exchange.result
         );
     }
+}
+
+fn tool_call(name: &str, arguments: &str) -> ToolCall {
+    ToolCall { id: "c".into(), name: name.into(), arguments: arguments.into() }
+}
+
+fn task_link(task: &Task) -> Link {
+    Link { kind: LinkKind::Task, id: task.id.to_string(), title: task.title.clone() }
+}
+
+#[tokio::test]
+async fn a_call_that_creates_edits_or_marks_a_task_links_that_task() {
+    let app = App::new();
+
+    let created = app.tasks.answer(tool_call("create_task", r#"{"title":"Rent"}"#)).await.unwrap();
+    let rent = app.tasks.all_tasks().await.unwrap().remove(0);
+    assert_eq!(created.links, [task_link(&rent)]);
+
+    let edited =
+        app.tasks.answer(tool_call("edit_task", r#"{"task":"Rent","title":"Pay rent"}"#)).await.unwrap();
+    let pay_rent = Task { title: "Pay rent".into(), ..rent };
+    assert_eq!(edited.links, [task_link(&pay_rent)]);
+
+    let marked =
+        app.tasks.answer(tool_call("mark_task_done", r#"{"task":"Pay rent","done":true}"#)).await.unwrap();
+    assert_eq!(marked.links, [task_link(&pay_rent)]);
+}
+
+#[tokio::test]
+async fn a_call_that_lists_the_tasks_links_every_task_it_lists() {
+    let app = App::new();
+    let work = project(&app, "Work").await;
+    let call_mum = task(&app, None, "Call mum").await;
+    let report = task(&app, Some(&work), "Report").await;
+
+    let listed = app.tasks.answer(tool_call("list_tasks", "{}")).await.unwrap();
+
+    // In the order of the listing: the Tasks of each Project, then those without one.
+    assert_eq!(listed.links, [task_link(&report), task_link(&call_mum)]);
+}
+
+#[tokio::test]
+async fn a_call_that_creates_edits_or_marks_a_subtask_links_its_parent_task() {
+    let app = App::new();
+    let rent = task(&app, None, "Rent").await;
+
+    for (name, arguments) in [
+        ("create_task", r#"{"title":"Find the bill","subtask_of":"Rent"}"#),
+        ("edit_task", r#"{"task":"Rent","subtask":"Find the bill","title":"Find the invoice"}"#),
+        ("mark_task_done", r#"{"task":"Rent","subtask":"Find the invoice","done":true}"#),
+    ] {
+        let answered = app.tasks.answer(tool_call(name, arguments)).await.unwrap();
+        assert_eq!(answered.links, [task_link(&rent)], "{name} {arguments}: {}", answered.result);
+    }
+
+    let unknown = r#"{"task":"Rent","subtask":"Nothing","done":true}"#;
+    let refused = app.tasks.answer(tool_call("mark_task_done", unknown)).await.unwrap();
+    assert_eq!(refused.links, [], "{}", refused.result);
+}
+
+#[tokio::test]
+async fn a_call_that_deletes_a_task_fails_or_touches_a_project_links_nothing() {
+    let app = App::new();
+    let work = project(&app, "Work").await;
+    task(&app, Some(&work), "Rent").await;
+
+    for (name, arguments) in [
+        ("edit_task", r#"{"task":"Nothing","title":"Pay"}"#),
+        ("edit_project", r#"{"project":"Work","title":"Job"}"#),
+        ("delete_task", r#"{"task":"Rent"}"#),
+    ] {
+        let answered = app.tasks.answer(tool_call(name, arguments)).await.unwrap();
+        assert_eq!(answered.links, [], "{name} {arguments}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_shows_under_a_reply_each_task_its_calls_touched_or_listed_once() {
+    let app = App::new();
+    let call_mum = task(&app, None, "Call mum").await;
+    app.fakes.model.answer(call("create_task", r#"{"title":"Report"}"#));
+    app.fakes.model.answer(call("list_tasks", "{}"));
+    app.fakes.model.answer(call("edit_task", r#"{"task":"Report","title":"The report"}"#));
+    app.fakes.model.answer(Answer::Text("Added.".into()));
+
+    let id = app.send(None, "add the report").await;
+
+    let view = app.session(&id).await;
+    let reply = &support::replies(&view)[0];
+    let report = app.tasks.all_tasks().await.unwrap().remove(1);
+    assert_eq!(view.links[&reply.id], [task_link(&report), task_link(&call_mum)]);
 }

@@ -693,6 +693,7 @@ mod connector_exchanges_in_part_5 {
                 },
                 result: result.into(),
                 connector_content,
+                links: Vec::new(),
             },
         })
     }

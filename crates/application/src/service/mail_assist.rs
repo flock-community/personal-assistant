@@ -615,6 +615,7 @@ impl MailAssist for MailAssistService {
                 &*self.tokens,
             ),
             connector_content: true,
+            links: Vec::new(),
         };
         let session = Session::new(SessionId::mint(), now, None);
         self.sessions.open_with_exchange(&session, &opening, &exchange)?;

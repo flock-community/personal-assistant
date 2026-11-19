@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { Link } from "../capture/port";
 import { assistFailure } from "./mail";
+import { linkHref, mailHref } from "./route";
 
 /**
  * Under the opening Message of a Session opened with Discuss in chat (ADR 0058): a way to remove the mail, or the
@@ -45,9 +47,14 @@ export function AttachedMail({
           </button>
         </div>
       ) : (
-        <button type="button" onClick={() => setConfirming(true)} className="hud-button self-start">
-          Remove mail from this chat
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <a href={mailHref(mailId)} className="hud-link chat-link text-sm">
+            Open the mail
+          </a>
+          <button type="button" onClick={() => setConfirming(true)} className="hud-button">
+            Remove mail from this chat
+          </button>
+        </div>
       )}
       {failure && (
         <p role="alert" className="m-0 text-sm text-danger">
@@ -55,6 +62,52 @@ export function AttachedMail({
         </p>
       )}
     </div>
+  );
+}
+
+const SHOWN_LINKS = 5;
+
+/**
+ * Under a reply: the Tasks and mails its calls touched or listed (ADR 0071), each a link to its place in the Tasks or
+ * Mail tab. The title is the one at the time of the reply; the tab says so when the Task or mail is gone. A listing
+ * can link dozens of Tasks, so the first 5 show until the user asks for all. `all` is where that starts; the tests set it.
+ */
+export function ReplyLinks({ links, all: initial = false }: { links: Link[]; all?: boolean }) {
+  const [all, setAll] = useState(initial);
+  const list = useRef<HTMLUListElement>(null);
+  const expanded = useRef(false);
+  // The button is gone after its click: focus goes to the first link it added.
+  useEffect(() => {
+    if (expanded.current) list.current?.querySelectorAll("a")[SHOWN_LINKS]?.focus();
+    expanded.current = false;
+  }, [all]);
+  if (links.length === 0) return null;
+  const shown = all ? links : links.slice(0, SHOWN_LINKS);
+  return (
+    <ul ref={list} aria-label="Links" className="m-0 flex list-none flex-wrap items-center gap-x-4 gap-y-1 p-0 text-sm">
+      {shown.map((link) => (
+        <li key={`${link.kind}-${link.id}`}>
+          <a href={linkHref(link)} className="hud-link chat-link">
+            <span className="text-muted">{link.kind === "MAIL" ? "Mail: " : "Task: "}</span>
+            {link.title.trim() || "(no subject)"}
+          </a>
+        </li>
+      ))}
+      {shown.length < links.length && (
+        <li>
+          <button
+            type="button"
+            onClick={() => {
+              expanded.current = true;
+              setAll(true);
+            }}
+            className="hud-button chat-link-more"
+          >
+            Show all {links.length}
+          </button>
+        </li>
+      )}
+    </ul>
   );
 }
 

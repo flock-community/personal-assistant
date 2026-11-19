@@ -13,6 +13,7 @@ use pa_domain::model::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::SqliteStore;
+use super::approvals::{links_from_json, links_to_json};
 use super::attachments::attachments_of;
 use super::codec::{Id, decode_instant, encode_instant, join_ids, message_id, split_ids, thread_id};
 
@@ -129,8 +130,8 @@ fn insert_exchanges(
 ) -> rusqlite::Result<()> {
     for (position, exchange) in exchanges.iter().enumerate() {
         c.execute(
-            "INSERT INTO connector_exchanges (id, session_id, reply_id, position, call_id, model_tool, arguments, result, connector_content, authored_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO connector_exchanges (id, session_id, reply_id, position, call_id, model_tool, arguments, result, connector_content, authored_at, links)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 Id(uuid::Uuid::new_v4()),
                 id.0,
@@ -142,6 +143,7 @@ fn insert_exchanges(
                 exchange.result,
                 exchange.connector_content,
                 encode_instant(reply.authored_at),
+                links_to_json(&exchange.links),
             ],
         )?;
     }
@@ -292,7 +294,7 @@ impl SessionRepository for SqliteStore {
         self.with(|c| {
             let rows: Vec<(MessageId, ConnectorExchange)> = c
                 .prepare(
-                    "SELECT reply_id, id, authored_at, call_id, model_tool, arguments, result, connector_content
+                    "SELECT reply_id, id, authored_at, call_id, model_tool, arguments, result, connector_content, links
                      FROM connector_exchanges WHERE session_id = ?1 ORDER BY rowid",
                 )?
                 .query_map([&id.0], |r| {
@@ -305,6 +307,7 @@ impl SessionRepository for SqliteStore {
                                 call: ToolCall { id: r.get(3)?, name: r.get(4)?, arguments: r.get(5)? },
                                 result: r.get(6)?,
                                 connector_content: r.get::<_, i64>(7)? == 1,
+                                links: links_from_json(&r.get::<_, String>(8)?)?,
                             },
                         },
                     ))
@@ -326,7 +329,7 @@ impl SessionRepository for SqliteStore {
     ) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(
-                "UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0
+                "UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0, links = '[]'
                  WHERE reply_id = ?1 AND model_tool = ?2 AND arguments = ?3",
                 params![Id(reply_id.0), model_tool, arguments],
             )
@@ -337,7 +340,7 @@ impl SessionRepository for SqliteStore {
     fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError> {
         self.with(|c| {
             c.execute(
-                "UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0
+                "UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0, links = '[]'
                  WHERE result <> '' AND session_id IN (
                      SELECT s.id FROM sessions s WHERE s.opened_at < ?1
                      AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER'))",

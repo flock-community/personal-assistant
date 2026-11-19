@@ -132,6 +132,7 @@ function toMessage(message: WireMessage): Message {
         role: "assistant",
         answers: message.answers,
         recalled: message.recalled,
+        links: message.links,
       }
     : {
         messageId: message.messageId,

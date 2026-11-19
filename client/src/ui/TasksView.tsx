@@ -17,12 +17,14 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Subtask, Task, TaskBase } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { answerIsStale, close, completedNotice, completedWith, deleteSubtaskQuestion, deleteTaskQuestion, subtasksBelow, withoutDeleted, failed, globalMove, initialTasksState, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, changeable, mayRefetch, moveTo, notSent, open, nameOf, noticeNote, origin, replacedNote, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, unsentTo, visible, withSubtasksOf, type ExtensionNames, type TasksState, type TasksTab } from "./tasks";
+import { answerIsStale, close, completedNotice, completedWith, deleteSubtaskQuestion, deleteTaskQuestion, subtasksBelow, withoutDeleted, failed, globalMove, initialTasksState, linkTarget, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, changeable, mayRefetch, moveTo, notSent, open, nameOf, noticeNote, origin, replacedNote, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, unsentTo, visible, withSubtasksOf, type ExtensionNames, type TasksState, type TasksTab } from "./tasks";
 
 // The Sync runs in the background and changes the lists: they are read again this often (as App.tsx reads the Sessions).
 const TASKS_READ_INTERVAL_MS = 15_000;
 
 export interface TasksActions {
+  /** The Task of the address (#/tasks/<id>): shown on the All tasks tab and focused. */
+  openId?: string;
   onListProjects: () => Promise<Outcome<Project[]>>;
   onCreateProject: (title: string, description: string) => Promise<Outcome<Project>>;
   onMoveProject: (projectId: string, position: number) => Promise<Outcome<Project[]>>;
@@ -51,7 +53,7 @@ export interface TasksActions {
 
 /** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. A
  * Task shows its Subtasks under it. */
-export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onListArchivedTasks, onArchiveProject, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone, onListSubtasks, onCreateSubtask, onEditSubtask, onDismissReplaced, onDismissReplacedSubtask, onSetSubtaskDone, onMoveSubtask, onDeleteSubtask, names }: TasksActions) {
+export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onListArchivedTasks, onArchiveProject, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone, onListSubtasks, onCreateSubtask, onEditSubtask, onDismissReplaced, onDismissReplacedSubtask, onSetSubtaskDone, onMoveSubtask, onDeleteSubtask, names, openId }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
@@ -125,6 +127,28 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     document.querySelector<HTMLElement>(`[data-project-id="${returnTo.current}"]`)?.focus();
     returnTo.current = undefined;
   }, [state.opened]);
+
+  const listed = state.tasks !== undefined;
+  /** The address whose "no longer exists" the user has gone on from. */
+  const [passed, setPassed] = useState<string | undefined>(undefined);
+  const goneRef = useRef<HTMLParagraphElement>(null);
+  const gone = openId !== undefined && openId !== passed && listed && !linkTarget(state, openId).found;
+  useEffect(() => {
+    if (openId === undefined || !listed) return;
+    const target = linkTarget(state, openId);
+    if (!target.found) {
+      goneRef.current?.focus();
+      return;
+    }
+    setState(target.state);
+    if (target.done) setShowDone(true);
+    // After the render that shows the row.
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`[data-task-id="${window.CSS.escape(openId)}"]`);
+      row?.scrollIntoView({ block: "center" });
+      row?.focus();
+    });
+  }, [openId, listed]);
 
   function openProject(projectId: string) {
     setDrafting(false);
@@ -374,7 +398,14 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           onKeyDown={(event) => event.stopPropagation()}
           className="task-done"
         />
-        <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
+        <Entry
+          title={
+            <span data-task-id={task.taskId} tabIndex={-1} aria-current={task.taskId === openId || undefined} className="task-linked">
+              {task.done ? <s className="text-muted">{task.title}</s> : task.title}
+            </span>
+          }
+          description={task.description}
+        >
           <Origin of={task} names={names} repeats={task.repeats} unsent={notSent(task, projects ?? []) ? unsentTo(task, projects ?? [], names) : undefined} pending={task.pending ? (task.linked ? nameOf(task.linked, names) : unsentTo(task, projects ?? [], names)) : undefined} />
           <ReplacedNote item={task} names={names} busy={busy} onDismiss={() => void dismissTask(task.taskId)} />
           <NoticeNote item={task} names={names} busy={busy} onDismiss={() => void dismissTask(task.taskId)} />
@@ -509,7 +540,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   return (
-    <article aria-label="Tasks" className="page hud-frame text-ink">
+    <article aria-label="Tasks" onClickCapture={gone ? () => setPassed(openId) : undefined} className="page hud-frame text-ink">
       <p aria-hidden="true" className="hud-label page-kicker">
         Tasks <span className="text-accent">//</span> {state.tab === "all" ? "every task by priority" : "projects by priority"}
       </p>
@@ -522,6 +553,11 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         </button>
       </div>
       {problem}
+      {gone && (
+        <p ref={goneRef} role="status" tabIndex={-1} className="m-0 mb-4 text-muted">
+          That task no longer exists.
+        </p>
+      )}
       {state.tab === "all" ? (
         <section aria-label="All tasks">
           <ListHeader label="All tasks" count={tasks?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
