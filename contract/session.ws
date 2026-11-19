@@ -938,7 +938,8 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
 type Project {
   projectId: String,
   title: String,
-  description: String
+  description: String,
+  archived: Boolean
 }
 
 type Task {
@@ -983,6 +984,10 @@ type TaskChange {
   due: String?
 }
 
+type ProjectArchived {
+  archived: Boolean
+}
+
 type TaskDone {
   done: Boolean
 }
@@ -1011,11 +1016,20 @@ endpoint EditProject PUT ProjectDraft /projects/{id: String} -> {
   200 -> Project
   400 -> Problem
   404 -> Problem
+  409 -> Problem
 }
 
 /* Deletes the Project, not its Tasks: they are in none after, keeping their place in the global rank. Answers the
    deleted Project. */
 endpoint DeleteProject DELETE /projects/{id: String} -> {
+  200 -> Project
+  404 -> Problem
+}
+
+/* Archives the Project, or brings it back for false. It and its Tasks are kept: the Tasks leave ListTasks for
+   ListArchivedTasks and keep their place in the global rank. While archived, the Project cannot be edited and none of
+   its Tasks or Subtasks can be changed, or others put into it: 409 with code project-archived. It can be deleted. */
+endpoint ArchiveProject PUT ProjectArchived /projects/{id: String}/archived -> {
   200 -> Project
   404 -> Problem
 }
@@ -1026,8 +1040,13 @@ endpoint MoveProject PUT Position /projects/{id: String}/position -> {
   404 -> Problem
 }
 
-/* Every Task in the global rank. */
+/* Every Task of a Project that is not archived, in the global rank. */
 endpoint ListTasks GET /tasks -> {
+  200 -> Task[]
+}
+
+/* The Tasks of the archived Projects, in the global rank. */
+endpoint ListArchivedTasks GET /archived-tasks -> {
   200 -> Task[]
 }
 
@@ -1037,6 +1056,7 @@ endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
   404 -> Problem
+  409 -> Problem
 }
 
 /* Rewrites the title, description and due day, keeping its Project, done state and place in the global rank. 400 with
@@ -1045,12 +1065,14 @@ endpoint EditTask PUT TaskChange /tasks/{id: String} -> {
   200 -> Task
   400 -> Problem
   404 -> Problem
+  409 -> Problem
 }
 
 /* Answers the deleted Task. Its Subtasks are deleted with it. */
 endpoint DeleteTask DELETE /tasks/{id: String} -> {
   200 -> Task
   404 -> Problem
+  409 -> Problem
 }
 
 /* Marks the Task done, or not done for false, keeping its place in the global rank. Done also completes the Task's
@@ -1058,12 +1080,14 @@ endpoint DeleteTask DELETE /tasks/{id: String} -> {
 endpoint SetTaskDone PUT TaskDone /tasks/{id: String}/done -> {
   200 -> Task
   404 -> Problem
+  409 -> Problem
 }
 
 /* Moves the Task to the position in the global rank. Answers every Task in the order after the move. */
 endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
   200 -> Task[]
   404 -> Problem
+  409 -> Problem
 }
 
 /* Puts the Task in the Project, or in none for null, keeping its place in the global rank. 404 with code
@@ -1071,6 +1095,7 @@ endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
 endpoint AssignTask PUT TaskProject /tasks/{id: String}/project -> {
   200 -> Task
   404 -> Problem
+  409 -> Problem
 }
 
 /* Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks. None are in ListTasks. */
@@ -1084,6 +1109,7 @@ endpoint CreateSubtask POST TaskChange /tasks/{id: String}/subtasks -> {
   200 -> Subtask
   400 -> Problem
   404 -> Problem
+  409 -> Problem
 }
 
 /* Rewrites the title, description and due day, keeping the done mark and the place. 400 with code invalid-fields: the
@@ -1092,18 +1118,21 @@ endpoint EditSubtask PUT TaskChange /subtasks/{id: String} -> {
   200 -> Subtask
   400 -> Problem
   404 -> Problem
+  409 -> Problem
 }
 
 /* Answers the deleted Subtask. */
 endpoint DeleteSubtask DELETE /subtasks/{id: String} -> {
   200 -> Subtask
   404 -> Problem
+  409 -> Problem
 }
 
 /* Marks the Subtask done, or not done for false. */
 endpoint SetSubtaskDone PUT TaskDone /subtasks/{id: String}/done -> {
   200 -> Subtask
   404 -> Problem
+  409 -> Problem
 }
 
 /* Moves the Subtask to the position among the Subtasks of its Task. Answers those Subtasks in the order after the
@@ -1111,4 +1140,5 @@ endpoint SetSubtaskDone PUT TaskDone /subtasks/{id: String}/done -> {
 endpoint MoveSubtask PUT Position /subtasks/{id: String}/position -> {
   200 -> Subtask[]
   404 -> Problem
+  409 -> Problem
 }

@@ -5,5 +5,6 @@ import type {Wirespec} from '../Wirespec';
 export type Project = {
   "projectId": string,
   "title": string,
-  "description": string
+  "description": string,
+  "archived": boolean
 }

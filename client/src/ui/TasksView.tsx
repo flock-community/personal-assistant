@@ -17,13 +17,15 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Subtask, Task } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
-import { close, completedNotice, completedWith, deleteTaskQuestion, failed, globalMove, initialTasksState, replaced, replacedSubtask, unassigned, listedProjects, listedSubtasks, listedTasks, moveTo, open, showTab, overdue, subtasksOf, tasksOf, today, visible, withSubtasksOf, type TasksState, type TasksTab } from "./tasks";
+import { close, completedNotice, completedWith, deleteTaskQuestion, failed, globalMove, initialTasksState, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, moveTo, open, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, visible, withSubtasksOf, type TasksState, type TasksTab } from "./tasks";
 
 export interface TasksActions {
   onListProjects: () => Promise<Outcome<Project[]>>;
   onCreateProject: (title: string, description: string) => Promise<Outcome<Project>>;
   onMoveProject: (projectId: string, position: number) => Promise<Outcome<Project[]>>;
   onListTasks: () => Promise<Outcome<Task[]>>;
+  onListArchivedTasks: () => Promise<Outcome<Task[]>>;
+  onArchiveProject: (projectId: string, archived: boolean) => Promise<Outcome<Project>>;
   onCreateTask: (projectId: string | undefined, title: string, description: string, due?: string) => Promise<Outcome<Task>>;
   onMoveTask: (taskId: string, position: number) => Promise<Outcome<Task[]>>;
   onAssignTask: (taskId: string, projectId: string | undefined) => Promise<Outcome<Task>>;
@@ -42,13 +44,14 @@ export interface TasksActions {
 
 /** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. A
  * Task shows its Subtasks under it. */
-export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone, onListSubtasks, onCreateSubtask, onEditSubtask, onSetSubtaskDone, onMoveSubtask, onDeleteSubtask }: TasksActions) {
+export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onListArchivedTasks, onArchiveProject, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone, onListSubtasks, onCreateSubtask, onEditSubtask, onSetSubtaskDone, onMoveSubtask, onDeleteSubtask }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [editing, setEditing] = useState<string | undefined>(undefined);
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [showDone, setShowDone] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [addingSubtaskTo, setAddingSubtaskTo] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState("");
   const returnTo = useRef<string | undefined>(undefined);
@@ -69,6 +72,11 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setState((current) => (outcome.ok ? listedTasks(current, outcome.value) : failed(current, outcome.problem)));
   }
 
+  async function readArchivedTasks() {
+    const outcome = await onListArchivedTasks();
+    setState((current) => (outcome.ok ? listedArchivedTasks(current, outcome.value) : failed(current, outcome.problem)));
+  }
+
   async function readSubtasks() {
     const outcome = await onListSubtasks();
     setState((current) => (outcome.ok ? listedSubtasks(current, outcome.value) : failed(current, outcome.problem)));
@@ -77,6 +85,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   useEffect(() => {
     void readProjects();
     void readTasks();
+    void readArchivedTasks();
     void readSubtasks();
   }, []);
 
@@ -142,6 +151,18 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     return true;
   }
 
+  /** The Project's Tasks leave the list of all Tasks or rejoin it, so all three lists are read again. */
+  async function archiveProject(projectId: string, archived: boolean) {
+    begin();
+    const outcome = await onArchiveProject(projectId, archived);
+    setBusy(false);
+    if (!outcome.ok) {
+      setState((current) => failed(current, outcome.problem));
+      return;
+    }
+    await Promise.all([readProjects(), readTasks(), readArchivedTasks()]);
+  }
+
   async function deleteProject(projectId: string) {
     setConfirming(undefined);
     begin();
@@ -151,7 +172,8 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
       setState((current) => failed(current, outcome.problem));
       return;
     }
-    setState((current) => listedTasks(listedProjects(current, (current.projects ?? []).filter((each) => each.projectId !== projectId)), unassigned(current.tasks ?? [], projectId)));
+    setState((current) => listedProjects(current, (current.projects ?? []).filter((each) => each.projectId !== projectId)));
+    await Promise.all([readTasks(), readArchivedTasks()]);
   }
 
   async function editTask(taskId: string, { title, description, due }: Draft) {
@@ -311,7 +333,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           )}
           {subtaskBlock(task)}
         </Entry>
-        <ProjectPicker task={task} projects={projects ?? []} disabled={busy} onPick={assignTask} />
+        <ProjectPicker task={task} projects={shownProjects(projects ?? [], false)} disabled={busy} onPick={assignTask} />
         <RowActions title={task.title} disabled={busy} onEdit={() => startEditing(task.taskId)} onDelete={() => setConfirming(task.taskId)} />
       </>
     );
@@ -338,7 +360,9 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     setState((current) => (outcome.ok ? listedTasks(current, outcome.value) : failed(listedTasks(current, tasks), outcome.problem)));
   }
 
-  const { projects, tasks } = state;
+  const { projects, tasks, archivedTasks } = state;
+  const archivedCount = projects?.filter((project) => project.archived).length ?? 0;
+  const shownInList = projects && shownProjects(projects, showArchived);
   const shownAll = tasks && visible(tasks, showDone);
   const opened = projects?.find((project) => project.projectId === state.opened);
   const problem = state.problem ? (
@@ -352,6 +376,44 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
       </p>
     )
   );
+
+  if (opened?.archived) {
+    const own = tasksOf(archivedTasks ?? [], opened.projectId);
+    return (
+      <article aria-label={`Project ${opened.title}`} className="page hud-frame text-ink">
+        <p className="m-0 mb-4 flex items-center gap-2">
+          <button type="button" onClick={backToProjects} className="hud-button">
+            <Icon name="chevron" className="h-4 w-4 rotate-90" />
+            Projects
+          </button>
+          <button type="button" disabled={busy} onClick={() => void archiveProject(opened.projectId, false)} className="hud-button">
+            Bring back
+          </button>
+        </p>
+        <h2 className="page-heading break-words">{opened.title}</h2>
+        {opened.description && <p className="m-0 mb-5 break-words whitespace-pre-wrap text-muted">{opened.description}</p>}
+        {problem}
+        <p className="hud-label m-0 mb-3">Archived: bring it back to change it.</p>
+        <section aria-label="Archived backlog">
+          {own.length === 0 && <p className="m-0 text-muted">No tasks.</p>}
+          <ul aria-label="Archived tasks" className="m-0 list-none space-y-2 p-0">
+            {own.map((task) => (
+              <li key={task.taskId} className="record">
+                <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
+                  {task.due && <p className="hud-label m-0 mt-1">Due {task.due}</p>}
+                  <ul aria-label={`Subtasks of ${task.title}`} className="m-0 mt-2 list-none space-y-1 p-0 text-sm">
+                    {subtasksOf(state.subtasks ?? [], task.taskId).map((subtask) => (
+                      <li key={subtask.subtaskId}>{subtask.done ? <s className="text-muted">{subtask.title}</s> : subtask.title}</li>
+                    ))}
+                  </ul>
+                </Entry>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </article>
+    );
+  }
 
   if (opened) {
     const own = tasks && tasksOf(tasks, opened.projectId);
@@ -412,7 +474,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         <section aria-label="All tasks">
           <ListHeader label="All tasks" count={tasks?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
           <DoneToggle tasks={tasks} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
-          {drafting && <DraftForm label="New task" busy={busy} projects={projects ?? []} dated onSubmit={addTask} onClose={() => setDrafting(false)} />}
+          {drafting && <DraftForm label="New task" busy={busy} projects={shownProjects(projects ?? [], false)} dated onSubmit={addTask} onClose={() => setDrafting(false)} />}
           {tasks !== undefined && tasks.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
           {tasks !== undefined && tasks.length > 0 && shownAll?.length === 0 && <p className="m-0 text-muted">All done.</p>}
           {tasks !== undefined && shownAll !== undefined && shownAll.length > 0 && (
@@ -432,17 +494,21 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         </section>
       ) : (
         <section aria-label="Projects">
-          <ListHeader label="Projects" count={projects?.length} noun="project" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <ListHeader label="Projects" count={shownInList?.length} noun="project" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <ArchivedToggle count={archivedCount} showArchived={showArchived} onToggle={() => setShowArchived((current) => !current)} />
           {drafting && <DraftForm label="New project" busy={busy} onSubmit={addProject} onClose={() => setDrafting(false)} />}
           {projects !== undefined && projects.length === 0 && !drafting && <p className="m-0 text-muted">No projects yet.</p>}
-          {projects !== undefined && projects.length > 0 && (
+          {projects !== undefined && shownInList !== undefined && shownInList.length > 0 && (
             <RankedList
               label="Projects by priority"
-              items={projects}
+              items={shownInList}
               idOf={(project) => project.projectId}
               titleOf={(project) => project.title}
               disabled={busy}
-              onMove={(projectId, from, to) => void moveProject(projects, projectId, from, to)}
+              onMove={(projectId, from, to) => {
+                const move = globalMove(projects, shownInList, from, to);
+                if (move) void moveProject(projects, projectId, move.from, move.to);
+              }}
               render={(project) => {
                 if (editing === project.projectId) {
                   return (
@@ -455,7 +521,8 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                     />
                   );
                 }
-                const owned = tasks && tasksOf(tasks, project.projectId).length;
+                const kept = project.archived ? archivedTasks : tasks;
+                const owned = kept && tasksOf(kept, project.projectId).length;
                 return (
                   <>
                     <Entry
@@ -474,7 +541,17 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                         />
                       )}
                     </Entry>
-                    <RowActions title={project.title} disabled={busy} onEdit={() => startEditing(project.projectId)} onDelete={() => setConfirming(project.projectId)} />
+                    <RowActions
+                      title={project.title}
+                      disabled={busy}
+                      onEdit={project.archived ? undefined : () => startEditing(project.projectId)}
+                      onDelete={() => setConfirming(project.projectId)}
+                    >
+                      <button type="button" disabled={busy} onClick={() => void archiveProject(project.projectId, !project.archived)} className="hud-button">
+                        {project.archived ? "Bring back" : "Archive"}
+                        <span className="sr-only"> {project.title}</span>
+                      </button>
+                    </RowActions>
                   </>
                 );
               }}
@@ -516,6 +593,18 @@ function DoneToggle({ tasks, showDone, onToggle }: { tasks?: Task[]; showDone: b
   );
 }
 
+/** Archived Projects and their Tasks are hidden until the user asks for them; they keep their place in the order. */
+function ArchivedToggle({ count, showArchived, onToggle }: { count: number; showArchived: boolean; onToggle: () => void }) {
+  if (count === 0) return null;
+  return (
+    <p className="m-0 mb-3">
+      <button type="button" aria-pressed={showArchived} onClick={onToggle} className="mail-chip">
+        Show archived ({count})
+      </button>
+    </p>
+  );
+}
+
 function Entry({ title, description, children }: { title: ReactNode; description: string; children?: ReactNode }) {
   return (
     <div className="min-w-0 flex-1">
@@ -531,12 +620,15 @@ function keepFromRow(event: PointerEvent) {
   event.stopPropagation();
 }
 
-function RowActions({ title, disabled, onEdit, onDelete }: { title: string; disabled: boolean; onEdit: () => void; onDelete: () => void }) {
+function RowActions({ title, disabled, onEdit, onDelete, children }: { title: string; disabled: boolean; onEdit?: () => void; onDelete: () => void; children?: ReactNode }) {
   return (
     <div className="flex flex-none gap-1" onPointerDown={keepFromRow}>
-      <button type="button" aria-label={`Edit ${title}`} title="Edit" disabled={disabled} onClick={onEdit} className="task-action">
-        <Icon name="pencil" />
-      </button>
+      {children}
+      {onEdit && (
+        <button type="button" aria-label={`Edit ${title}`} title="Edit" disabled={disabled} onClick={onEdit} className="task-action">
+          <Icon name="pencil" />
+        </button>
+      )}
       <button type="button" aria-label={`Delete ${title}`} title="Delete" disabled={disabled} onClick={onDelete} className="task-action task-action-danger">
         <Icon name="trash" />
       </button>

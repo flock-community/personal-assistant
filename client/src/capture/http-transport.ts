@@ -414,6 +414,16 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async listArchivedTasks(): Promise<Task[]> {
+      return (await answered(() => api.ListArchivedTasks())).body;
+    },
+
+    async archiveProject(projectId: string, archived: boolean): Promise<Project> {
+      const response = await answered(() => api.ArchiveProject({ id: projectId, body: { archived } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
     async listSubtasks(): Promise<Subtask[]> {
       return (await answered(() => api.ListSubtasks())).body;
     },

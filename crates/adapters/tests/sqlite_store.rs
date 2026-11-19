@@ -422,7 +422,12 @@ mod tasks {
     use super::*;
 
     fn project(db: &Db, title: &str) -> Project {
-        let project = Project { id: ProjectId::mint(), title: title.into(), description: String::new() };
+        let project = Project {
+            id: ProjectId::mint(),
+            title: title.into(),
+            description: String::new(),
+            archived: false,
+        };
         db.store.add_project(&project).unwrap();
         project
     }
@@ -462,6 +467,26 @@ mod tasks {
         assert_eq!(positions(&db, "projects"), [0, 1, 2]);
         project(&db, "D");
         assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "B", "A", "D"]);
+    }
+
+    #[test]
+    fn archiving_a_project_is_stored_and_changes_no_position_of_it_or_its_tasks() {
+        let db = db();
+        let (work, home) = (project(&db, "Work"), project(&db, "Home"));
+        task(&db, Some(&work), "Report");
+        task(&db, Some(&home), "Paint");
+        let before = positions(&db, "tasks");
+
+        let archived = db.store.set_project_archived(work.id, true).unwrap().unwrap();
+
+        assert_eq!(archived, Project { archived: true, ..work.clone() });
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(reopened.projects().unwrap(), [archived, home.clone()]);
+        assert_eq!(titles(&reopened.all_tasks().unwrap(), |t| &t.title), ["Report", "Paint"]);
+        assert_eq!(positions(&db, "tasks"), before);
+        assert_eq!(positions(&db, "projects"), [0, 1]);
+        assert!(!db.store.set_project_archived(work.id, false).unwrap().unwrap().archived);
+        assert_eq!(db.store.set_project_archived(ProjectId::mint(), true).unwrap(), None);
     }
 
     #[test]
@@ -1467,7 +1492,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 21);
+        assert_eq!(versions, 22);
     }
 
     #[test]
@@ -1518,6 +1543,51 @@ mod migrations {
         };
         assert!(store.add_subtask(&subtask).unwrap());
         assert_eq!(store.all_subtasks().unwrap(), [subtask]);
+    }
+
+    #[test]
+    fn v22_adds_archived_to_a_database_of_v21_and_keeps_its_projects_tasks_and_subtasks_not_archived() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for version in 1..=21 {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{version}__"))
+                })
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [version])
+                .unwrap();
+        }
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position) VALUES ('00000000-0000-4000-8000-000000000001', 'Work', 'd', 0);
+             INSERT INTO tasks (id, project_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Rent', 'pay', 1, '2026-11-20', 0);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', 'Call', '', 0, NULL, 0);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let projects = store.projects().unwrap();
+        assert_eq!(
+            projects.iter().map(|p| (p.title.as_str(), p.archived)).collect::<Vec<_>>(),
+            [("Work", false)]
+        );
+        assert_eq!(store.all_tasks().unwrap().len(), 1);
+        assert_eq!(store.all_subtasks().unwrap().len(), 1);
+        assert!(store.set_project_archived(projects[0].id, true).unwrap().unwrap().archived);
+        assert!(SqliteStore::open(&path).unwrap().projects().unwrap()[0].archived);
     }
 
     #[test]

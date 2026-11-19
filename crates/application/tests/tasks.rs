@@ -3,7 +3,9 @@
 mod support;
 
 use chrono::NaiveDate;
-use pa_application::port::inbound::{SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, Tasks};
+use pa_application::port::inbound::{
+    SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks,
+};
 use pa_application::testing::Answer;
 use pa_domain::connector::ToolCall;
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
@@ -664,6 +666,9 @@ async fn the_model_is_told_how_many_subtasks_went_with_a_task_it_completed_or_de
     let gas = task(&app, None, "Gas").await;
     let water = task(&app, None, "Water").await;
     let tax = task(&app, None, "Tax").await;
+    let bills = task(&app, None, "Bills").await;
+    subtask(&app, &bills, "Phone").await;
+    subtask(&app, &bills, "Water").await;
     subtask(&app, &rent, "Call").await;
     let paid = subtask(&app, &rent, "Pay").await;
     app.tasks.set_subtask_done(paid.id, true).await.unwrap();
@@ -679,6 +684,10 @@ async fn the_model_is_told_how_many_subtasks_went_with_a_task_it_completed_or_de
     assert_eq!(
         answered(&app, "mark_task_done", r#"{"task":"Gas","done":true}"#).await,
         "Marked the task Gas done, and its 1 open subtask with it."
+    );
+    assert_eq!(
+        answered(&app, "mark_task_done", r#"{"task":"Bills","done":true}"#).await,
+        "Marked the task Bills done, and its 2 open subtasks with it."
     );
     assert_eq!(
         answered(&app, "mark_task_done", r#"{"task":"Tax","done":true}"#).await,
@@ -706,4 +715,194 @@ async fn a_task_created_as_a_subtask_and_in_a_project_is_refused_and_writes_noth
     );
     assert!(app.tasks.all_subtasks().await.unwrap().is_empty());
     assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
+}
+
+fn archived<T>(outcome: Result<T, TaskError>, what: &str) {
+    match outcome {
+        Err(TaskError::Archived) => {}
+        Err(other) => panic!("{what}: {other}"),
+        Ok(_) => panic!("{what} was not refused"),
+    }
+}
+
+/// An archived Project "Old" with the Task "Report" and its Subtask "Draft", next to the Task "Loose" in none.
+async fn archived_old(app: &App) -> (Project, Task, Subtask, Task) {
+    let old = project(app, "Old").await;
+    let report = task(app, Some(&old), "Report").await;
+    let draft = subtask(app, &report, "Draft").await;
+    let loose = task(app, None, "Loose").await;
+    app.tasks.archive_project(old.id, true).await.unwrap().expect("a known Project is archived");
+    (old, report, draft, loose)
+}
+
+#[tokio::test]
+async fn the_tasks_of_an_archived_project_leave_the_list_of_all_tasks_and_return_when_it_is_brought_back() {
+    let app = App::new();
+    let (old, report, draft, loose) = archived_old(&app).await;
+
+    assert_eq!(app.tasks.all_tasks().await.unwrap(), std::slice::from_ref(&loose));
+    assert_eq!(app.tasks.archived_tasks().await.unwrap(), std::slice::from_ref(&report));
+    assert!(app.tasks.projects().await.unwrap()[0].archived);
+    assert_eq!(app.tasks.all_subtasks().await.unwrap(), [draft]);
+
+    let back = app.tasks.archive_project(old.id, false).await.unwrap().unwrap();
+    assert!(!back.archived);
+    assert_eq!(app.tasks.all_tasks().await.unwrap(), [report, loose]);
+    assert!(app.tasks.archived_tasks().await.unwrap().is_empty());
+    assert_eq!(app.tasks.archive_project(ProjectId::mint(), true).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn tasks_keep_their_rank_while_their_project_is_archived_and_moves_meanwhile_do_not_corrupt_it() {
+    let app = App::new();
+    let old = project(&app, "Old").await;
+    let a = task(&app, None, "A").await;
+    let x = task(&app, Some(&old), "X").await;
+    let b = task(&app, None, "B").await;
+    let y = task(&app, Some(&old), "Y").await;
+    let c = task(&app, None, "C").await;
+    app.tasks.archive_project(old.id, true).await.unwrap();
+
+    // positions count the Tasks shown: A B C
+    let moved = app.tasks.move_task(c.id, 0).await.unwrap().unwrap();
+    assert_eq!(titles(&moved, |t| &t.title), ["C", "A", "B"]);
+    let moved = app.tasks.move_task(c.id, 99).await.unwrap().unwrap();
+    assert_eq!(titles(&moved, |t| &t.title), ["A", "B", "C"]);
+    app.tasks.move_task(b.id, 0).await.unwrap();
+    app.tasks.delete_task(a.id).await.unwrap();
+    app.tasks.archive_project(old.id, false).await.unwrap();
+
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(titles(&all, |t| &t.title), ["B", "X", "Y", "C"]);
+    assert_eq!(all.iter().map(|t| t.id).collect::<Vec<_>>(), [b.id, x.id, y.id, c.id]);
+}
+
+#[tokio::test]
+async fn every_change_to_a_task_or_subtask_of_an_archived_project_or_into_it_is_refused() {
+    let app = App::new();
+    let (old, report, draft, loose) = archived_old(&app).await;
+    archived(app.tasks.create_task(Some(old.id), "New", "", None).await, "create_task");
+    archived(app.tasks.assign_task(loose.id, Some(old.id)).await, "assign into");
+    archived(app.tasks.assign_task(report.id, None).await, "assign out of");
+    archived(app.tasks.edit_task(report.id, "x", "", None).await, "edit_task");
+    archived(app.tasks.set_task_done(report.id, true).await, "set_task_done");
+    archived(app.tasks.move_task(report.id, 0).await, "move_task");
+    archived(app.tasks.delete_task(report.id).await, "delete_task");
+    archived(app.tasks.create_subtask(report.id, "x", "", None).await, "create_subtask");
+    archived(app.tasks.edit_subtask(draft.id, "x", "", None).await, "edit_subtask");
+    archived(app.tasks.set_subtask_done(draft.id, true).await, "set_subtask_done");
+    archived(app.tasks.move_subtask(draft.id, 0).await, "move_subtask");
+    archived(app.tasks.delete_subtask(draft.id).await, "delete_subtask");
+    archived(app.tasks.edit_project(old.id, "Renamed", "").await, "edit_project");
+    archived(app.tasks.edit_project(old.id, " ", "").await, "edit_project with a blank title");
+
+    assert_eq!(app.tasks.archived_tasks().await.unwrap(), [report]);
+    assert_eq!(app.tasks.all_subtasks().await.unwrap(), [draft]);
+    assert_eq!(app.tasks.all_tasks().await.unwrap(), [loose]);
+    assert_eq!(app.tasks.projects().await.unwrap()[0].title, "Old");
+}
+
+#[tokio::test]
+async fn deleting_an_archived_project_leaves_its_tasks_in_none_visible_again_with_their_subtasks() {
+    let app = App::new();
+    let (old, report, draft, loose) = archived_old(&app).await;
+
+    app.tasks.delete_project(old.id).await.unwrap().expect("an archived Project is deleted");
+
+    assert!(app.tasks.projects().await.unwrap().is_empty());
+    assert!(app.tasks.archived_tasks().await.unwrap().is_empty());
+    let all = app.tasks.all_tasks().await.unwrap();
+    assert_eq!(all, [Task { project: None, ..report }, loose]);
+    assert_eq!(app.tasks.all_subtasks().await.unwrap(), [draft]);
+}
+
+#[tokio::test]
+async fn the_model_archives_and_brings_back_a_project_by_title_and_lists_archived_ones_on_request() {
+    let app = App::new();
+    let old = project(&app, "Old").await;
+    task(&app, Some(&old), "Report").await;
+    task(&app, None, "Loose").await;
+    project(&app, "Live").await;
+
+    assert_eq!(
+        answered(&app, "archive_project", r#"{"project":"old","archived":true}"#).await,
+        "Archived the project Old; it and its tasks are kept, hidden."
+    );
+    assert_eq!(
+        answered(&app, "list_tasks", "{}").await,
+        "Projects, most important first:\n- Live\nWithout a project:\n- Loose"
+    );
+    assert_eq!(
+        answered(&app, "list_tasks", r#"{"archived":true}"#).await,
+        "Archived projects, most important first:\n- Old\n  - Report"
+    );
+    assert_eq!(
+        answered(&app, "archive_project", r#"{"project":"old","archived":false}"#).await,
+        "Brought back the project Old."
+    );
+    assert_eq!(answered(&app, "list_tasks", r#"{"archived":true}"#).await, "No archived projects.");
+    assert!(answered(&app, "list_tasks", "{}").await.contains("- Old\n  - Report"));
+    assert_eq!(
+        answered(&app, "archive_project", r#"{"project":"Nope","archived":true}"#).await,
+        "Not changed: no project is called Nope. List the tasks to see the titles."
+    );
+    assert_eq!(
+        answered(&app, "archive_project", r#"{"project":"Old"}"#).await,
+        "Not changed: say archived true or false."
+    );
+    project(&app, "live").await;
+    assert_eq!(
+        answered(&app, "archive_project", r#"{"project":"Live","archived":true}"#).await,
+        "Not changed: 2 projects are called Live. The user can change the right one in Tasks."
+    );
+    assert!(app.tasks.projects().await.unwrap().iter().all(|p| !p.archived));
+}
+
+#[tokio::test]
+async fn the_model_is_told_the_project_is_archived_and_changes_nothing_in_it() {
+    let app = App::new();
+    let (_, report, draft, loose) = archived_old(&app).await;
+    let live = project(&app, "Live").await;
+    let refused = "Not changed: the project is archived. Bring it back first, when the user asks.";
+
+    for (name, arguments) in [
+        ("create_task", r#"{"title":"x","project":"Old"}"#),
+        ("create_task", r#"{"title":"x","subtask_of":"Report"}"#),
+        ("edit_task", r#"{"task":"Report","title":"x"}"#),
+        ("edit_task", r#"{"task":"Report","subtask":"Draft","title":"x"}"#),
+        ("mark_task_done", r#"{"task":"Report","done":true}"#),
+        ("mark_task_done", r#"{"task":"Report","subtask":"Draft","done":true}"#),
+        ("delete_task", r#"{"task":"Report"}"#),
+        ("edit_project", r#"{"project":"Old","title":"x"}"#),
+    ] {
+        assert_eq!(answered(&app, name, arguments).await, refused, "{name} {arguments}");
+    }
+    assert_eq!(app.tasks.archived_tasks().await.unwrap(), [report]);
+    assert_eq!(app.tasks.all_subtasks().await.unwrap(), [draft]);
+    assert_eq!(app.tasks.all_tasks().await.unwrap(), [loose]);
+    assert_eq!(app.tasks.projects().await.unwrap()[0].title, "Old");
+    assert_eq!(live.title, "Live");
+}
+
+#[tokio::test]
+async fn while_the_model_reads_connector_content_it_neither_archives_nor_brings_back_a_project() {
+    let app = App::new();
+    let old = project(&app, "Old").await;
+    let live = project(&app, "Live").await;
+    app.tasks.archive_project(old.id, true).await.unwrap();
+    let tool_call = |arguments: &str| ToolCall {
+        id: "c".into(),
+        name: "archive_project".into(),
+        arguments: arguments.into(),
+    };
+
+    for arguments in [r#"{"project":"Old","archived":false}"#, r#"{"project":"Live","archived":true}"#] {
+        let answered = app.tasks.answer(tool_call(arguments), true).await.unwrap();
+        assert!(answered.result.starts_with("Not changed"), "{}", answered.result);
+    }
+    let projects = app.tasks.projects().await.unwrap();
+    assert_eq!(
+        projects.iter().map(|p| (p.id, p.archived)).collect::<Vec<_>>(),
+        [(old.id, true), (live.id, false)]
+    );
 }

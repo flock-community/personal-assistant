@@ -588,6 +588,14 @@ impl TaskStore for InMemoryStore {
         }))
     }
 
+    fn set_project_archived(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, StoreError> {
+        Ok(self.with(|s| {
+            let project = s.projects.iter_mut().find(|p| p.id == id)?;
+            project.archived = archived;
+            Some(project.clone())
+        }))
+    }
+
     fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError> {
         Ok(self.with(|s| {
             let at = s.projects.iter().position(|p| p.id == id)?;
