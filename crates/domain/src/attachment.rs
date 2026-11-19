@@ -109,6 +109,12 @@ pub enum Unrecognised {
 /// type the client declared.
 pub fn recognise(name: &str, declared: &str, bytes: &[u8]) -> Result<Recognised, Unrecognised> {
     let declared = declared.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    // The type is put in a marker the model reads, so only a well-formed one is kept.
+    let declared = if declared.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-/".contains(&b)) {
+        declared
+    } else {
+        String::new()
+    };
     let sniffed = sniff(bytes, name);
     if let Some((kind, media_type)) = sniffed
         && matches!(kind, AttachmentKind::Image | AttachmentKind::Video)
@@ -209,7 +215,7 @@ fn sniff(bytes: &[u8], name: &str) -> Option<(AttachmentKind, &'static str)> {
 }
 
 fn is_text(bytes: &[u8]) -> bool {
-    !bytes.is_empty() && !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
+    !bytes.is_empty() && !bytes.contains(&0) && str::from_utf8(bytes).is_ok()
 }
 
 fn text_type_of(name: &str) -> &'static str {
@@ -327,6 +333,8 @@ fn block(
         {
             Some(text) => {
                 let (kept, cut) = capped(text, document_tokens, tokens);
+                // The file's text cannot close its block and speak as the user.
+                let kept = kept.replace("</attachment", "<\\/attachment");
                 let cut_note = if cut {
                     format!("\n[The document is longer: only its first {document_tokens} tokens are shown.]")
                 } else {
@@ -350,7 +358,10 @@ fn capped(text: &str, cap: usize, tokens: &dyn TokenCounter) -> (String, bool) {
     if cap == 0 {
         return (String::new(), true);
     }
-    (split(text, cap, tokens).into_iter().next().unwrap_or_default(), true)
+    // A token is hardly ever longer than 32 characters, so the first chunk lies within this bound: splitting a long
+    // document whole on every turn is slow.
+    let bound = text.char_indices().nth(cap.saturating_mul(32)).map_or(text, |(at, _)| &text[..at]);
+    (split(bound, cap, tokens).into_iter().next().unwrap_or_default(), true)
 }
 
 /// Images and videos a Message carries to the model, each counted as [`MEDIA_TOKENS`].
