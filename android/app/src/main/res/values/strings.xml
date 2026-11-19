@@ -51,8 +51,9 @@
     <string name="connect">Connect</string>
     <string name="connect_first">Connect</string>
     <string name="connect_first_body">Enter the address of your assistant. Voice notes record without it and wait on this phone.</string>
+    <string name="connect_connecting">Connecting</string>
     <string name="connect_unreachable">Unreachable</string>
-    <string name="connect_unreachable_body">The assistant does not answer at this address. Is the laptop awake, and Tailscale on? Voice notes still record and wait on this phone.</string>
+    <string name="connect_unreachable_body">The assistant does not answer at this address. Is the address right, the laptop awake, and Tailscale on? Voice notes still record and wait on this phone.</string>
     <string name="address_missing_short">No address yet: connect under ‹ Assistant. Voice notes wait on this phone until then.</string>
     <string name="to_assistant">‹ Assistant</string>
 </resources>
