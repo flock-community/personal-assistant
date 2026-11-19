@@ -102,9 +102,7 @@ pub fn discussed_mail(
 pub fn without_subject_line(reply: &str) -> String {
     let reply = reply.trim_start();
     match reply.split_once('\n') {
-        Some((first, rest))
-            if first.to_lowercase().starts_with("subject:") && !rest.trim().is_empty() =>
-        {
+        Some((first, rest)) if first.to_lowercase().starts_with("subject:") && !rest.trim().is_empty() => {
             rest.trim_start().to_string()
         }
         _ => reply.to_string(),
@@ -516,7 +514,11 @@ mod tests {
 
         let result = discussed_mail(&text, Some(&draft), 600, &chars);
 
-        assert_eq!(result.matches("<user-draft>").count(), result.matches("</user-draft>").count(), "{result}");
+        assert_eq!(
+            result.matches("<user-draft>").count(),
+            result.matches("</user-draft>").count(),
+            "{result}"
+        );
         assert_eq!(
             result.matches("<connector-data>").count(),
             result.matches("</connector-data>").count(),
