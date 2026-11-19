@@ -19,10 +19,11 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, Message, MessageId, ProjectId,
-    Provenance, RoundId, Session, SessionId, Subject, TaskId, Thread, ThreadId, ThreadSummary, UserMessage,
+    Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
+    UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, RoundOutcome};
-use pa_domain::tasks::{Project, Task};
+use pa_domain::tasks::{Project, Subtask, Task};
 use pa_domain::vault::VaultChoice;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -249,14 +250,23 @@ fn fill(store: &SqliteStore) -> SessionId {
     let project =
         Project { id: ProjectId::mint(), title: format!("Move {TOKEN}"), description: TOKEN.into() };
     store.add_project(&project).unwrap();
+    let task = Task {
+        id: TaskId::mint(),
+        project: Some(project.id),
+        title: format!("Pack {TOKEN}"),
+        description: TOKEN.into(),
+        done: false,
+        due: Some(chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
+    };
+    store.add_task(&task).unwrap();
     store
-        .add_task(&Task {
-            id: TaskId::mint(),
-            project: Some(project.id),
-            title: format!("Pack {TOKEN}"),
+        .add_subtask(&Subtask {
+            id: SubtaskId::mint(),
+            task: task.id,
+            title: format!("Tape {TOKEN}"),
             description: TOKEN.into(),
             done: false,
-            due: Some(chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
+            due: None,
         })
         .unwrap();
     session

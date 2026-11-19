@@ -18,12 +18,12 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, MailVerdict, VerdictReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
-    FactId, Message, MessageId, ProjectId, Relation, RelationId, Session, SessionId, TaskId, Thread,
-    ThreadId, ThreadSummary,
+    FactId, Message, MessageId, ProjectId, Relation, RelationId, Session, SessionId, SubtaskId, TaskId,
+    Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
-use pa_domain::tasks::{Project, Task};
+use pa_domain::tasks::{Project, Subtask, Task};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
 use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
@@ -330,11 +330,37 @@ pub trait TaskStore: Send + Sync {
         due: Option<NaiveDate>,
     ) -> Result<Option<Task>, StoreError>;
 
-    /// The Task, done or not, at its position. None for an unknown Task.
+    /// The Task, done or not, at its position; done also completes its open Subtasks, in the same transaction. None for
+    /// an unknown Task.
     fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;
 
-    /// Deletes the Task, closing its gap in the global rank. None for an unknown Task.
+    /// Deletes the Task, closing its gap in the global rank, and its Subtasks. None for an unknown Task.
     fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+
+    /// Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks.
+    fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError>;
+
+    /// Stores the Subtask last among the Subtasks of its Task. False, storing nothing, for an unknown Task.
+    fn add_subtask(&self, subtask: &Subtask) -> Result<bool, StoreError>;
+
+    /// Moves the Subtask to `position` among the Subtasks of its Task. Those Subtasks after the move, or None for an
+    /// unknown Subtask.
+    fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, StoreError>;
+
+    /// The Subtask with its new title, description and due day. None for an unknown Subtask.
+    fn edit_subtask(
+        &self,
+        id: SubtaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<Option<Subtask>, StoreError>;
+
+    /// The Subtask, done or not, at its position. None for an unknown Subtask.
+    fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, StoreError>;
+
+    /// Deletes the Subtask, closing its gap among its Task's Subtasks. None for an unknown Subtask.
+    fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError>;
 }
 
 pub trait ThreadSummaryStore: Send + Sync {

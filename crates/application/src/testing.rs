@@ -21,11 +21,11 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
     FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId,
-    Subject, TaskId, Thread, ThreadId, ThreadSummary,
+    Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
 use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
-use pa_domain::tasks::{Project, Task, moved};
+use pa_domain::tasks::{Project, Subtask, Task, moved};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
 use crate::port::inbound::TaskAssignment;
@@ -55,6 +55,7 @@ struct State {
     relations: Vec<Relation>,
     projects: Vec<Project>,
     tasks: Vec<Task>,
+    subtasks: Vec<Subtask>,
     summaries: HashMap<ThreadId, ThreadSummary>,
     pending_consolidations: Vec<ThreadId>,
     exchanges: Vec<(SessionId, MessageId, ConnectorExchange)>,
@@ -770,14 +771,72 @@ impl TaskStore for InMemoryStore {
         Ok(self.with(|s| {
             let task = s.tasks.iter_mut().find(|t| t.id == id)?;
             task.done = done;
-            Some(task.clone())
+            let task = task.clone();
+            if done {
+                s.subtasks.iter_mut().filter(|t| t.task == id).for_each(|t| t.done = true);
+            }
+            Some(task)
         }))
     }
 
     fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
         Ok(self.with(|s| {
             let at = s.tasks.iter().position(|t| t.id == id)?;
+            s.subtasks.retain(|t| t.task != id);
             Some(s.tasks.remove(at))
+        }))
+    }
+
+    fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError> {
+        Ok(self.with(|s| s.subtasks.clone()))
+    }
+
+    fn add_subtask(&self, subtask: &Subtask) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let known = s.tasks.iter().any(|t| t.id == subtask.task);
+            if known {
+                s.subtasks.push(subtask.clone());
+            }
+            known
+        }))
+    }
+
+    fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, StoreError> {
+        Ok(self.with(|s| {
+            let task = s.subtasks.iter().find(|t| t.id == id)?.task;
+            let ids: Vec<SubtaskId> = s.subtasks.iter().filter(|t| t.task == task).map(|t| t.id).collect();
+            let order = moved(&ids, id, position)?;
+            s.subtasks.sort_by_key(|t| order.iter().position(|id| *id == t.id));
+            Some(s.subtasks.iter().filter(|t| t.task == task).cloned().collect())
+        }))
+    }
+
+    fn edit_subtask(
+        &self,
+        id: SubtaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<Option<Subtask>, StoreError> {
+        Ok(self.with(|s| {
+            let subtask = s.subtasks.iter_mut().find(|t| t.id == id)?;
+            (subtask.title, subtask.description, subtask.due) = (title.into(), description.into(), due);
+            Some(subtask.clone())
+        }))
+    }
+
+    fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, StoreError> {
+        Ok(self.with(|s| {
+            let subtask = s.subtasks.iter_mut().find(|t| t.id == id)?;
+            subtask.done = done;
+            Some(subtask.clone())
+        }))
+    }
+
+    fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError> {
+        Ok(self.with(|s| {
+            let at = s.subtasks.iter().position(|t| t.id == id)?;
+            Some(s.subtasks.remove(at))
         }))
     }
 }

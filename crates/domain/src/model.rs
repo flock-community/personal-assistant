@@ -35,6 +35,7 @@ uuid_id!(ApprovalId);
 uuid_id!(DisclosureId);
 uuid_id!(ProjectId);
 uuid_id!(TaskId);
+uuid_id!(SubtaskId);
 uuid_id!(RoundId);
 uuid_id!(AttachmentId);
 

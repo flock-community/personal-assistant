@@ -19,7 +19,7 @@ use pa_domain::model::{
     UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief};
-use pa_domain::tasks::{Project, Task};
+use pa_domain::tasks::{Project, Subtask, Task};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -221,6 +221,17 @@ pub(super) fn task(task: &Task) -> Value {
         "description": task.description,
         "done": task.done,
         "due": task.due.map(|day| day.to_string()),
+    })
+}
+
+pub(super) fn subtask(subtask: &Subtask) -> Value {
+    json!({
+        "subtaskId": subtask.id.to_string(),
+        "taskId": subtask.task.to_string(),
+        "title": subtask.title,
+        "description": subtask.description,
+        "done": subtask.done,
+        "due": subtask.due.map(|day| day.to_string()),
     })
 }
 

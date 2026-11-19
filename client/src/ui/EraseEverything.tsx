@@ -76,7 +76,7 @@ export function EraseEverything({
           <ul aria-label="Erased" className="m-0 list-disc pl-5">
             <li>Every Session and its Messages, the focus of each day included</li>
             <li>Every Fact, Thread, Thread summary and person</li>
-            <li>Every Project and Task</li>
+            <li>Every Project, Task and Subtask</li>
             <li>The mail summaries, verdicts and drafts, and the Latest developments that Rounds wrote</li>
             <li>Disclosures, Blocked Calls and Approvals asked or given for one Session</li>
             <li>The pages the assistant wrote in the Notebook folder</li>
