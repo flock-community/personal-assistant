@@ -6,7 +6,7 @@ use pa_domain::tasks::{Project, Subtask, Task};
 
 use super::Ports;
 use crate::port::inbound::{SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks};
-use crate::port::outbound::StoreError;
+use crate::port::outbound::{StoreError, in_transaction};
 use serde_json::{Value, json};
 
 /// The user's Projects in their order of priority, and every Task in one global rank across Projects. A Task has
@@ -509,8 +509,13 @@ impl TaskService {
             .partition(|t| !t.project.is_some_and(|id| projects.iter().any(|p| p.id == id && p.archived))))
     }
 
-    // shortcut: this check is not atomic with the write that follows, fine for one user; move it into the store
-    // transaction when the background Sync (PER-156) archives Projects.
+    /// Runs the archived check and the write that follows as one transaction. The Sync archives Projects from the
+    /// background through writes that are transactions too, and a transaction holds the store for its thread, so
+    /// an archive lands before the check or after the write, never between them.
+    fn guarded<T>(&self, work: impl FnOnce() -> Result<T, TaskError>) -> Result<T, TaskError> {
+        in_transaction(self.ports.transactions.as_ref(), || Ok(work()))?
+    }
+
     fn ensure_open(&self, project: Option<ProjectId>) -> Result<(), TaskError> {
         let Some(id) = project else { return Ok(()) };
         if self.ports.tasks.projects()?.iter().any(|p| p.id == id && p.archived) {
@@ -598,6 +603,7 @@ impl Tasks for TaskService {
             title: title.into(),
             description: description.trim().into(),
             archived: false,
+            link: None,
         };
         self.ports.tasks.add_project(&project)?;
         Ok(Some(project))
@@ -616,16 +622,18 @@ impl Tasks for TaskService {
         title: &str,
         description: &str,
     ) -> Result<TaskEdit<Project>, TaskError> {
-        self.ensure_open(Some(id))?;
         let title = title.trim();
-        if title.is_empty() {
-            return Ok(TaskEdit::Blank);
-        }
-        Ok(self
-            .ports
-            .tasks
-            .edit_project(id, title, description.trim())?
-            .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+        self.guarded(|| {
+            self.ensure_open(Some(id))?;
+            if title.is_empty() {
+                return Ok(TaskEdit::Blank);
+            }
+            Ok(self
+                .ports
+                .tasks
+                .edit_project(id, title, description.trim())?
+                .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+        })
     }
 
     async fn archive_project(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, StoreError> {
@@ -655,7 +663,6 @@ impl Tasks for TaskService {
         if title.is_empty() {
             return Ok(TaskCreation::Blank);
         }
-        self.ensure_open(project)?;
         let task = Task {
             id: TaskId::mint(),
             project,
@@ -663,35 +670,44 @@ impl Tasks for TaskService {
             description: description.trim().into(),
             done: false,
             due,
+            link: None,
+            repeats: None,
         };
-        Ok(if self.ports.tasks.add_task(&task)? {
-            TaskCreation::Created(task)
-        } else {
-            TaskCreation::UnknownProject
+        self.guarded(|| {
+            self.ensure_open(project)?;
+            Ok(if self.ports.tasks.add_task(&task)? {
+                TaskCreation::Created(task)
+            } else {
+                TaskCreation::UnknownProject
+            })
         })
     }
 
     async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, TaskError> {
-        self.ensure_task_open(id)?;
-        // `position` counts the Tasks shown; the store counts every Task, archived ones too, which stay where they are.
-        let every: Vec<TaskId> =
-            self.ports.tasks.all_tasks()?.iter().map(|t| t.id).filter(|each| *each != id).collect();
-        let shown: Vec<TaskId> =
-            self.all_tasks().await?.iter().map(|t| t.id).filter(|each| *each != id).collect();
-        let at = shown
-            .get(position)
-            .and_then(|next| every.iter().position(|each| each == next))
-            .unwrap_or(every.len());
-        if !self.ports.tasks.move_task(id, at)? {
-            return Ok(None);
-        }
-        Ok(Some(self.all_tasks().await?))
+        self.guarded(|| {
+            self.ensure_task_open(id)?;
+            // `position` counts the Tasks shown; the store counts every Task, archived ones too, which stay where they are.
+            let every: Vec<TaskId> =
+                self.ports.tasks.all_tasks()?.iter().map(|t| t.id).filter(|each| *each != id).collect();
+            let shown: Vec<TaskId> =
+                self.split_tasks()?.0.iter().map(|t| t.id).filter(|each| *each != id).collect();
+            let at = shown
+                .get(position)
+                .and_then(|next| every.iter().position(|each| each == next))
+                .unwrap_or(every.len());
+            if !self.ports.tasks.move_task(id, at)? {
+                return Ok(None);
+            }
+            Ok(Some(self.split_tasks()?.0))
+        })
     }
 
     async fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, TaskError> {
-        self.ensure_task_open(id)?;
-        self.ensure_open(project)?;
-        Ok(self.ports.tasks.assign_task(id, project)?)
+        self.guarded(|| {
+            self.ensure_task_open(id)?;
+            self.ensure_open(project)?;
+            Ok(self.ports.tasks.assign_task(id, project)?)
+        })
     }
     async fn edit_task(
         &self,
@@ -704,22 +720,28 @@ impl Tasks for TaskService {
         if title.is_empty() {
             return Ok(TaskEdit::Blank);
         }
-        self.ensure_task_open(id)?;
-        Ok(self
-            .ports
-            .tasks
-            .edit_task(id, title, description.trim(), due)?
-            .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+        self.guarded(|| {
+            self.ensure_task_open(id)?;
+            Ok(self
+                .ports
+                .tasks
+                .edit_task(id, title, description.trim(), due)?
+                .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+        })
     }
 
     async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, TaskError> {
-        self.ensure_task_open(id)?;
-        Ok(self.ports.tasks.set_task_done(id, done)?)
+        self.guarded(|| {
+            self.ensure_task_open(id)?;
+            Ok(self.ports.tasks.set_task_done(id, done)?)
+        })
     }
 
     async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
-        self.ensure_task_open(id)?;
-        Ok(self.ports.tasks.delete_task(id)?)
+        self.guarded(|| {
+            self.ensure_task_open(id)?;
+            Ok(self.ports.tasks.delete_task(id)?)
+        })
     }
 
     async fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError> {
@@ -737,7 +759,6 @@ impl Tasks for TaskService {
         if title.is_empty() {
             return Ok(SubtaskCreation::Blank);
         }
-        self.ensure_task_open(task)?;
         let subtask = Subtask {
             id: SubtaskId::mint(),
             task,
@@ -745,17 +766,24 @@ impl Tasks for TaskService {
             description: description.trim().into(),
             done: false,
             due,
+            link: None,
+            repeats: None,
         };
-        Ok(if self.ports.tasks.add_subtask(&subtask)? {
-            SubtaskCreation::Created(subtask)
-        } else {
-            SubtaskCreation::UnknownTask
+        self.guarded(|| {
+            self.ensure_task_open(task)?;
+            Ok(if self.ports.tasks.add_subtask(&subtask)? {
+                SubtaskCreation::Created(subtask)
+            } else {
+                SubtaskCreation::UnknownTask
+            })
         })
     }
 
     async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, TaskError> {
-        self.ensure_subtask_open(id)?;
-        Ok(self.ports.tasks.move_subtask(id, position)?)
+        self.guarded(|| {
+            self.ensure_subtask_open(id)?;
+            Ok(self.ports.tasks.move_subtask(id, position)?)
+        })
     }
 
     async fn edit_subtask(
@@ -769,21 +797,27 @@ impl Tasks for TaskService {
         if title.is_empty() {
             return Ok(TaskEdit::Blank);
         }
-        self.ensure_subtask_open(id)?;
-        Ok(self
-            .ports
-            .tasks
-            .edit_subtask(id, title, description.trim(), due)?
-            .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+        self.guarded(|| {
+            self.ensure_subtask_open(id)?;
+            Ok(self
+                .ports
+                .tasks
+                .edit_subtask(id, title, description.trim(), due)?
+                .map_or(TaskEdit::Unknown, TaskEdit::Edited))
+        })
     }
 
     async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, TaskError> {
-        self.ensure_subtask_open(id)?;
-        Ok(self.ports.tasks.set_subtask_done(id, done)?)
+        self.guarded(|| {
+            self.ensure_subtask_open(id)?;
+            Ok(self.ports.tasks.set_subtask_done(id, done)?)
+        })
     }
 
     async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, TaskError> {
-        self.ensure_subtask_open(id)?;
-        Ok(self.ports.tasks.delete_subtask(id)?)
+        self.guarded(|| {
+            self.ensure_subtask_open(id)?;
+            Ok(self.ports.tasks.delete_subtask(id)?)
+        })
     }
 }

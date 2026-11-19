@@ -22,8 +22,9 @@ Amended by ADR 0048: the completion returns the task, and a removed task has a r
 The assistant defines one contract for each kind of data it keeps a copy of. An Extension implements one contract
 for one Connector. The first contract is for Tasks, and the first Extension is for Todoist, built into the backend.
 
-The contract for Tasks has one read and four writes. The read returns the tasks that changed since a point the
-Connector names, the ids of the deleted tasks, and the next point. It says when it returns everything. The writes
+The contract for Tasks has one read and four writes. The read returns the tasks and projects that changed since a point
+the Connector names, the ids of the deleted ones, and the next point. A task names its project and, for a
+sub-task, its parent task. A project says whether it is archived. The read says when it returns everything. The writes
 complete, change, create and delete one task. Each write carries a key, and a repeated write with the same key
 changes nothing.
 

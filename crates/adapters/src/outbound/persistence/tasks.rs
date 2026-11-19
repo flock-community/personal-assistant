@@ -2,7 +2,7 @@ use chrono::NaiveDate;
 use pa_application::port::inbound::TaskAssignment;
 use pa_application::port::outbound::{StoreError, TaskStore};
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
-use pa_domain::tasks::{Project, Subtask, Task, moved};
+use pa_domain::tasks::{Link, Project, Subtask, Task, moved};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
@@ -16,7 +16,15 @@ fn to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
         title: row.get(1)?,
         description: row.get(2)?,
         archived: row.get(3)?,
+        link: link(row, 4)?,
     })
+}
+
+/// The Link in two columns, `column` and the one after it.
+fn link(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Link>> {
+    let connector: Option<String> = row.get(column)?;
+    let external_id: Option<String> = row.get(column + 1)?;
+    Ok(connector.zip(external_id).map(|(connector, external_id)| Link { connector, external_id }))
 }
 
 fn due_day(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<NaiveDate>> {
@@ -34,6 +42,8 @@ fn to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         description: row.get(3)?,
         done: row.get(4)?,
         due: due_day(row, 5)?,
+        link: link(row, 6)?,
+        repeats: row.get(8)?,
     })
 }
 
@@ -45,12 +55,15 @@ fn to_subtask(row: &Row<'_>) -> rusqlite::Result<Subtask> {
         description: row.get(3)?,
         done: row.get(4)?,
         due: due_day(row, 5)?,
+        link: link(row, 6)?,
+        repeats: row.get(8)?,
     })
 }
 
-const SELECT_SUBTASK: &str = "SELECT id, task_id, title, description, done, due FROM subtasks";
+const SELECT_SUBTASK: &str =
+    "SELECT id, task_id, title, description, done, due, connector, external_id, repeats FROM subtasks";
 
-fn select_subtask(c: &Connection, id: SubtaskId) -> rusqlite::Result<Option<Subtask>> {
+pub(super) fn select_subtask(c: &Connection, id: SubtaskId) -> rusqlite::Result<Option<Subtask>> {
     c.query_row(&format!("{SELECT_SUBTASK} WHERE id = ?1"), [Id(id.0)], to_subtask).optional()
 }
 
@@ -66,7 +79,10 @@ fn project_known(c: &Connection, id: ProjectId) -> rusqlite::Result<bool> {
         .map(|row| row.is_some())
 }
 
-const SELECT_TASK: &str = "SELECT id, project_id, title, description, done, due FROM tasks";
+const SELECT_TASK: &str =
+    "SELECT id, project_id, title, description, done, due, connector, external_id, repeats FROM tasks";
+
+const SELECT_PROJECT: &str = "SELECT id, title, description, archived, connector, external_id FROM projects";
 
 fn select_tasks(c: &Connection) -> rusqlite::Result<Vec<Task>> {
     c.prepare(&format!("{SELECT_TASK} ORDER BY position"))?.query_map([], to_task)?.collect()
@@ -77,8 +93,7 @@ fn select_task(c: &Connection, id: TaskId) -> rusqlite::Result<Option<Task>> {
 }
 
 fn select_project(c: &Connection, id: ProjectId) -> rusqlite::Result<Option<Project>> {
-    c.query_row("SELECT id, title, description, archived FROM projects WHERE id = ?1", [Id(id.0)], to_project)
-        .optional()
+    c.query_row(&format!("{SELECT_PROJECT} WHERE id = ?1"), [Id(id.0)], to_project).optional()
 }
 
 fn known(c: &Connection, project: Option<ProjectId>) -> rusqlite::Result<bool> {
@@ -86,11 +101,23 @@ fn known(c: &Connection, project: Option<ProjectId>) -> rusqlite::Result<bool> {
 }
 
 /// Removes the row and moves the rows after it up one, so the positions stay 0, 1, 2 and so on.
-fn remove(c: &Connection, table: &str, id: Uuid) -> rusqlite::Result<()> {
+pub(super) fn remove(c: &Connection, table: &str, id: Uuid) -> rusqlite::Result<()> {
     let position: i64 =
         c.query_row(&format!("SELECT position FROM {table} WHERE id = ?1"), [Id(id)], |r| r.get(0))?;
     c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [Id(id)])?;
     c.execute(&format!("UPDATE {table} SET position = position - 1 WHERE position > ?1"), [position])?;
+    Ok(())
+}
+
+/// Removes the Subtask and moves the ones after it in its Task up one.
+pub(super) fn remove_subtask(c: &Connection, subtask: &Subtask) -> rusqlite::Result<()> {
+    let position: i64 =
+        c.query_row("SELECT position FROM subtasks WHERE id = ?1", [Id(subtask.id.0)], |r| r.get(0))?;
+    c.execute("DELETE FROM subtasks WHERE id = ?1", [Id(subtask.id.0)])?;
+    c.execute(
+        "UPDATE subtasks SET position = position - 1 WHERE task_id = ?1 AND position > ?2",
+        params![Id(subtask.task.0), position],
+    )?;
     Ok(())
 }
 
@@ -106,9 +133,7 @@ fn number(c: &Connection, update: &str, ids: &[Uuid]) -> rusqlite::Result<()> {
 impl TaskStore for SqliteStore {
     fn projects(&self) -> Result<Vec<Project>, StoreError> {
         self.with(|c| {
-            c.prepare("SELECT id, title, description, archived FROM projects ORDER BY position")?
-                .query_map([], to_project)?
-                .collect()
+            c.prepare(&format!("{SELECT_PROJECT} ORDER BY position"))?.query_map([], to_project)?.collect()
         })
     }
 
@@ -313,13 +338,7 @@ impl TaskStore for SqliteStore {
     fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError> {
         self.atomic(|c| {
             let Some(subtask) = select_subtask(c, id)? else { return Ok(None) };
-            let position: i64 =
-                c.query_row("SELECT position FROM subtasks WHERE id = ?1", [Id(id.0)], |r| r.get(0))?;
-            c.execute("DELETE FROM subtasks WHERE id = ?1", [Id(id.0)])?;
-            c.execute(
-                "UPDATE subtasks SET position = position - 1 WHERE task_id = ?1 AND position > ?2",
-                params![Id(subtask.task.0), position],
-            )?;
+            remove_subtask(c, &subtask)?;
             Ok(Some(subtask))
         })
     }

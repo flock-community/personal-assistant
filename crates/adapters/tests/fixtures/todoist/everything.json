@@ -1,0 +1,16 @@
+{
+  "full_sync": true,
+  "sync_token": "token-1",
+  "projects": [
+    { "id": "6Jf8VQXxpwv56VQ7", "name": "Shopping List", "is_deleted": false, "is_archived": false, "color": "lime_green" },
+    { "id": "6X7fqH39MwjmwV4q", "name": "Inbox", "is_deleted": false, "is_archived": false, "inbox_project": true }
+  ],
+  "items": [
+    { "id": "6X7rM8997g3RQmvh", "project_id": "6Jf8VQXxpwv56VQ7", "parent_id": null, "child_order": 1,
+      "content": "Buy Milk", "description": "", "priority": 1, "labels": ["Food"], "checked": false,
+      "is_deleted": false, "due": null },
+    { "id": "6X7rfFVPjhvv84XG", "project_id": "6X7fqH39MwjmwV4q", "parent_id": null, "child_order": 1,
+      "content": "Water the plants", "description": "Balcony first", "checked": false, "is_deleted": false,
+      "due": { "date": "2026-11-20", "timezone": null, "string": "every day", "lang": "en", "is_recurring": true } }
+  ]
+}

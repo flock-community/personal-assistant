@@ -1,7 +1,7 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
 //! calendar adapter reaches its configured host (ADR 0023), and so does the web search adapter its search origin
-//! (ADR 0034). The Gmail Connector is a program
+//! (ADR 0034), and the Todoist Extension its Todoist origin (ADR 0044). The Gmail Connector is a program
 //! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). The
 //! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
 //! libraries that open their own connections, and a base URL overridden at start-up.
@@ -64,7 +64,7 @@ fn offenders(patterns: &[&str], allowed: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_adapter_and_the_gmail_connectors_http_module_open_outbound_connections()
+fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_adapter_the_todoist_extension_and_the_gmail_connectors_http_module_open_outbound_connections()
  {
     let found = offenders(
         &OUTBOUND,
@@ -75,6 +75,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
             "crates/adapters/src/outbound/calendar.rs",
             "crates/adapters/src/outbound/transcription.rs",
             "crates/adapters/src/outbound/connector/web_search.rs",
+            "crates/adapters/src/outbound/extension/todoist.rs",
             "crates/connector-gmail/src/http.rs",
         ],
     );
@@ -101,13 +102,15 @@ fn only_the_egress_module_builds_an_http_client() {
 }
 
 #[test]
-fn the_model_gateway_and_the_calendar_adapter_get_their_clients_from_the_egress_allowlist() {
+fn the_model_gateway_the_calendar_adapter_and_the_todoist_extension_get_their_clients_from_the_egress_allowlist()
+ {
     let bare_client = Regex::new(r":\s*(reqwest::)?Client\b").unwrap();
     for file in [
         "crates/adapters/src/outbound/model.rs",
         "crates/adapters/src/outbound/model/endpoint.rs",
         "crates/adapters/src/outbound/calendar.rs",
         "crates/adapters/src/outbound/transcription.rs",
+        "crates/adapters/src/outbound/extension/todoist.rs",
     ] {
         let source = std::fs::read_to_string(workspace().join(file)).unwrap();
         assert!(source.contains("Egress::allowing("), "{file}");
@@ -184,6 +187,41 @@ fn only_the_connector_adapters_and_the_wiring_name_them_so_the_application_reach
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// ADR 0044, ADR 0047: the Todoist Extension of this phase reads and never writes: one POST to the Sync endpoint, a GET
+/// for one task, and no command.
+#[test]
+fn the_todoist_extension_only_reads() {
+    let source =
+        std::fs::read_to_string(workspace().join("crates/adapters/src/outbound/extension/todoist.rs"))
+            .unwrap();
+    assert!(!source.contains("\"commands\""));
+    assert!(!source.contains(".put(") && !source.contains(".delete(") && !source.contains(".patch("));
+    assert_eq!(source.matches(".post(").count(), 1);
+}
+
+/// ADR 0045: the Sync reads from an Extension; the one service that does is the Sync service. The Extension is its own
+/// port, as the Calendar is, so it does not pass the OutboundPort.
+#[test]
+fn only_the_sync_service_reads_from_a_task_extension() {
+    let root = workspace();
+    let allowed = [
+        "crates/application/src/port/outbound.rs",
+        "crates/application/src/service/sync.rs",
+        "crates/application/src/service.rs",
+        "crates/application/src/testing.rs",
+        "crates/adapters/src/outbound/extension",
+        "crates/app/src/lib.rs",
+    ]
+    .map(|path| root.join(path));
+    let found: Vec<String> = all_sources()
+        .into_iter()
+        .filter(|file| !allowed.iter().any(|path| file.starts_with(path)))
+        .filter(|file| std::fs::read_to_string(file).unwrap().contains("TaskExtension"))
+        .map(|file| file.strip_prefix(&root).unwrap().display().to_string())
+        .collect();
+    assert!(found.is_empty(), "{found:?}");
+}
+
 #[test]
 fn only_the_adapters_crate_depends_on_an_http_client() {
     let root = workspace();
@@ -201,4 +239,6 @@ fn the_calendar_address_and_the_gmail_credentials_are_in_no_committed_file() {
     assert!(!example.contains("refresh_token"));
     assert!(example.contains("[connectors.gmail]\nenabled = false"));
     assert!(example.contains("[connectors.web_search]\nenabled = false"));
+    assert!(example.contains("[connectors.todoist]"));
+    assert!(!example.contains("TODOIST_API_TOKEN="));
 }

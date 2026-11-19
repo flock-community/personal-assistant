@@ -647,6 +647,8 @@ mod tasks {
                 "description": "",
                 "done": false,
                 "due": null,
+                "linked": null,
+                "repeats": null,
             })
         );
         let (_, listed) = api.call("GET", "/projects", None).await;
@@ -726,7 +728,10 @@ mod tasks {
             .await;
         assert_eq!(
             (status, edited),
-            (200, json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false }))
+            (
+                200,
+                json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false, "linked": null })
+            )
         );
         let (status, edited) = api
             .call(
@@ -760,6 +765,8 @@ mod tasks {
                 "description": "",
                 "done": false,
                 "due": null,
+                "linked": null,
+                "repeats": null,
             }])
         );
     }
@@ -939,7 +946,7 @@ mod tasks {
             .await;
         assert_eq!(
             edited,
-            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01" })
+            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "linked": null, "repeats": null })
         );
         assert_eq!(status, 200);
         let (status, done) =

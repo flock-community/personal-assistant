@@ -238,7 +238,7 @@ The record of one attempt to reach outside the machine that nothing the user all
 _Avoid_: Refusal (the user declining an Approval), denied request, firewall log
 
 **Egress Allowlist**:
-The origins the backend's HTTP clients may reach, taken from configuration: the model servers and the calendar address. Every HTTP client is built over it. A Connector's own program keeps its own list.
+The origins the backend's HTTP clients may reach, taken from configuration: the model servers, the calendar address and the address of a Connector whose Extension the backend runs itself, such as the user's task manager. Every HTTP client is built over it. A Connector's own program keeps its own list.
 _Avoid_: Whitelist, firewall, network policy
 
 ### Memory operations

@@ -19,6 +19,7 @@ mod relations;
 mod rounds;
 mod sessions;
 mod summaries;
+mod sync;
 mod tasks;
 mod threads;
 mod vault;

@@ -934,12 +934,15 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
 }
 
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
-   priority first. A Task is in at most one Project: projectId null is none. */
+   priority first. A Task is in at most one Project: projectId null is none. linked names the Connector a Project,
+   Task or Subtask is the local copy of, such as "todoist"; null for one that stays on this machine. repeats is that
+   Connector's rule for a Linked Task that repeats, as text. */
 type Project {
   projectId: String,
   title: String,
   description: String,
-  archived: Boolean
+  archived: Boolean,
+  linked: String?
 }
 
 type Task {
@@ -948,7 +951,9 @@ type Task {
   title: String,
   description: String,
   done: Boolean,
-  due: String?
+  due: String?,
+  linked: String?,
+  repeats: String?
 }
 
 /* One piece of a Task, with the fields of a Task but no Project: it shows under its Task. It is ordered among the
@@ -959,7 +964,9 @@ type Subtask {
   title: String,
   description: String,
   done: Boolean,
-  due: String?
+  due: String?,
+  linked: String?,
+  repeats: String?
 }
 
 /* title must not be blank; both are trimmed. An edit of a Task takes TaskChange. */

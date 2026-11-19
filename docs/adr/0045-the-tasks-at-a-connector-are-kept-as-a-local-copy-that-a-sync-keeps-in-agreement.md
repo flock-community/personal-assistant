@@ -33,7 +33,8 @@ minutes at the start. The model never starts a Sync and never reads the Connecto
 The user chooses which projects of the Connector are kept. All and none are valid choices. Each chosen project is a
 local Project, and its tasks are Linked Tasks. A sub-task at the Connector is a Subtask of its Task. A project that
 is archived at the Connector is an archived Project here, and its Tasks are kept. A Task that the user or the
-assistant creates in a linked Project is a Linked Task. A Task in no linked Project stays on this machine. A new
+assistant creates in a linked Project is a Linked Task once the writes of ADR 0047 exist. Until then it stays on
+this machine, and the client says that it was not sent. A Task in no linked Project stays on this machine. A new
 Linked Task goes last in the Rank. The Rank is never sent.
 
 When the user stops keeping a project, the user chooses: its Tasks stay as Tasks that are not linked, or they are
@@ -41,9 +42,10 @@ removed with the local Project. The Connector keeps everything. When the user ke
 come in as new Linked Tasks, next to the ones that stayed. Nothing is matched. When a local Project already has the
 title, the linked Project gets the Connector's name added to its title.
 
-A Linked Task is deleted locally only when the read of the changes names it as deleted. A Sync deletes at most 50
-Tasks. A task that is absent from a read of everything is not deleted: the Sync asks for that one task, and marks it
-done or deletes it by the answer.
+A Sync deletes a Linked Task only when the Connector says that it is gone: the read of the changes names it as
+deleted, or the Connector refuses a request for that one task. A Sync deletes at most 50 Tasks. A task that is
+absent from a read of everything is not deleted: the Sync asks for that one task, and marks it done or deletes it
+by the answer. The user's own answer to remove the Tasks of a project that is no longer kept is not a Sync.
 
 The read is built first. Until the writes of ADR 0047 exist, the user cannot change a Linked Task.
 

@@ -148,6 +148,12 @@ enabled = false
 enabled = false
 url = "http://127.0.0.1:8888"
 
+# The Todoist Connector (ADR 0044, ADR 0045). You connect it in the client's settings, and choose there which projects
+# are kept as Linked Tasks. A Sync in the background reads them. Nothing is changed at Todoist. The token comes from
+# TODOIST_API_TOKEN only; without it the client offers no connect.
+[connectors.todoist]
+url = "https://api.todoist.com"
+
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes
 # only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose in the
