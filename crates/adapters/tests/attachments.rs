@@ -330,3 +330,30 @@ async fn a_downloaded_attachment_is_not_kept_in_the_browser_cache_past_erase_eve
 
     assert_eq!(header(&headers, "cache-control"), "no-store");
 }
+
+#[tokio::test]
+async fn a_video_downloads_in_the_ranges_a_player_asks_for() {
+    let api = api();
+    let video = AttachmentId::mint().to_string();
+    let mp4 = b"\0\0\0\x18ftypisom-frames-";
+    api.upload(&video, "clip.mp4", "video/mp4", mp4).await;
+    let ranged = |range: &str| {
+        topcoat::router::request::Request::builder()
+            .uri(format!("/attachments/{video}"))
+            .header("Range", range)
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let (status, headers, body) = api.raw(ranged("bytes=0-1")).await;
+    assert_eq!(
+        (status, header(&headers, "content-range"), body.as_slice()),
+        (206, "bytes 0-1/20", &mp4[..2])
+    );
+    let (status, _, body) = api.raw(ranged("bytes=-6")).await;
+    assert_eq!((status, body.as_slice()), (206, &b"frames-"[1..]));
+    let (status, headers, _) = api.raw(ranged("bytes=99-")).await;
+    assert_eq!((status, header(&headers, "content-range")), (416, "bytes */20"));
+    let (status, headers, body) = api.get(&format!("/attachments/{video}")).await;
+    assert_eq!((status, header(&headers, "accept-ranges"), body.len()), (200, "bytes", 20));
+}

@@ -219,7 +219,23 @@ async fn get_attachment(cx: &Cx) -> Result<Response> {
     let inline = SENT_TYPES.contains(&attachment.media_type.as_str());
     let disposition = if inline { "inline" } else { "attachment" };
     let media_type = if inline { attachment.media_type.as_str() } else { "application/octet-stream" };
-    Ok(Response::builder()
+    let total = bytes.len();
+    let requested = headers(cx).get("range").and_then(|value| value.to_str().ok());
+    // WebKit plays a video only from ranges, and asks for one before it plays.
+    let (status, bytes, range) = match requested.map(|value| byte_range(value, total)) {
+        None => (StatusCode::OK, bytes, None),
+        Some(Some((start, end))) => (
+            StatusCode::PARTIAL_CONTENT,
+            bytes[start..=end].to_vec(),
+            Some(format!("bytes {start}-{end}/{total}")),
+        ),
+        Some(None) => (StatusCode::RANGE_NOT_SATISFIABLE, Vec::new(), Some(format!("bytes */{total}"))),
+    };
+    let mut response = Response::builder().status(status).header("Accept-Ranges", "bytes");
+    if let Some(range) = range {
+        response = response.header("Content-Range", range);
+    }
+    Ok(response
         .header("Content-Type", media_type)
         .header(
             "Content-Disposition",
@@ -229,6 +245,18 @@ async fn get_attachment(cx: &Cx) -> Result<Response> {
         .header("Content-Security-Policy", "sandbox")
         .header("Cache-Control", "no-store")
         .body(Body::from(bytes))?)
+}
+
+/// The first and last byte of a single `bytes=` range within `total` bytes, or None when it cannot be served.
+fn byte_range(header: &str, total: usize) -> Option<(usize, usize)> {
+    let (start, end) = header.trim().strip_prefix("bytes=")?.split_once('-')?;
+    let last = total.checked_sub(1)?;
+    let (start, end) = match (start.trim(), end.trim()) {
+        ("", suffix) => (total.saturating_sub(suffix.parse::<usize>().ok().filter(|n| *n > 0)?), last),
+        (start, "") => (start.parse().ok()?, last),
+        (start, end) => (start.parse().ok()?, end.parse::<usize>().ok()?.min(last)),
+    };
+    (start <= end).then_some((start, end))
 }
 
 /// The largest voice note the backend takes: about half an hour of 16 kHz mono 16-bit WAV. The phone stops a
