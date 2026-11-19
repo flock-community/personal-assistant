@@ -58,8 +58,8 @@ export function ConnectQuestion({
   return (
     <>
       <p className="m-0">
-        It reads: the names of your projects, and the tasks and sub-tasks of the projects you choose, every {intervalMinutes}{" "}
-        minutes.
+        It reads: your Todoist projects and all their tasks and sub-tasks, every {intervalMinutes} minutes. It keeps here
+        only those of the projects you choose.
       </p>
       <p className="m-0">
         It changes: nothing at Todoist in this version. A later version sends the changes you make here to a Linked Task:
@@ -119,6 +119,13 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
       current = false;
     };
   }, [initial, onLoad]);
+
+  // A Sync runs in the background: read the status again until it has finished.
+  useEffect(() => {
+    if (!view?.running) return;
+    const timer = setTimeout(() => void onLoad().then((outcome) => outcome.ok && setView(outcome.value)), 2000);
+    return () => clearTimeout(timer);
+  }, [view, onLoad]);
 
   async function run(work: () => Promise<SyncOutcome>) {
     setBusy(true);
@@ -241,7 +248,7 @@ export function SyncSection({ onLoad, onConnect, onDisconnect, onSave, onRunNow,
             </button>
           </div>
           <p aria-live="polite" className="m-0 mt-2 text-sm text-muted">
-            {view.problem ?? (view.syncedAt ? `Last Sync: ${new Date(view.syncedAt).toLocaleString()}` : "No Sync yet.")}
+            {view.running ? "A Sync is under way." : (view.problem ?? (view.syncedAt ? `Last Sync: ${new Date(view.syncedAt).toLocaleString()}` : "No Sync yet."))}
           </p>
           {view.deletesWaiting > 0 && (
             <p className="m-0 text-sm text-muted">{view.deletesWaiting} deleted tasks are removed at the next Sync.</p>

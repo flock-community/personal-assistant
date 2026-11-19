@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Subtask, Task } from "../capture/port";
-import { close, failed, globalMove, origin, overdue, today, visible, replaced, unassigned, initialTasksState, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, completedNotice, completedWith, deleteTaskQuestion, replacedSubtask, subtasksOf, withSubtasksOf } from "./tasks";
+import { close, failed, globalMove, origin, overdue, today, visible, replaced, unassigned, initialTasksState, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, replacedSubtask, subtasksOf, withSubtasksOf } from "./tasks";
 
 const work: Project = { projectId: "p1", title: "Work", description: "", archived: false };
 const home: Project = { projectId: "p2", title: "Home", description: "Weekends", archived: false };
@@ -220,5 +220,45 @@ describe("a linked item", () => {
     expect(origin({ linked: "todoist" })).toBe("from Todoist");
     expect(origin({})).toBeUndefined();
     expect(origin({ linked: null })).toBeUndefined();
+  });
+});
+
+describe("what is linked", () => {
+  const linkedProject: Project = { ...work, projectId: "p3", linked: "todoist" };
+
+  it("a Linked Task, a linked Subtask and a linked Project are not changeable", () => {
+    const linkedTask: Task = { ...task("t1", "p3"), linked: "todoist" };
+    const linkedSubtask: Subtask = { subtaskId: "s1", taskId: "t1", title: "Oat", description: "", done: false, linked: "todoist" };
+
+    expect([linkedTask, linkedSubtask, linkedProject].map(changeable)).toEqual([false, false, false]);
+    expect([task("t2"), { ...task("t3"), linked: null }, work].map(changeable)).toEqual([true, true, true]);
+  });
+
+  it("a Task that is not linked in a linked Project is not yet sent", () => {
+    expect(notSent(task("t1", "p3"), [work, linkedProject])).toBe(true);
+    expect(notSent({ ...task("t1", "p3"), linked: "todoist" }, [work, linkedProject])).toBe(false);
+    expect(notSent(task("t2", "p1"), [work, linkedProject])).toBe(false);
+    expect(notSent(task("t3"), [work, linkedProject])).toBe(false);
+  });
+
+  it("the lists are read again only while nothing is in progress", () => {
+    const idle = { visible: true, busy: false, editing: false, confirming: false, drafting: false, dragging: false };
+
+    expect(mayRefetch(idle)).toBe(true);
+    for (const flag of ["busy", "editing", "confirming", "drafting", "dragging"] as const) {
+      expect(mayRefetch({ ...idle, [flag]: true }), flag).toBe(false);
+    }
+    expect(mayRefetch({ ...idle, visible: false })).toBe(false);
+  });
+
+  it("drops the answer of a background read sent before the user's last change", () => {
+    expect(answerIsStale(3, 3)).toBe(false);
+    expect(answerIsStale(3, 4)).toBe(true);
+  });
+
+  it("says in words that a Linked item cannot be changed here", () => {
+    for (const code of ["linked-task", "linked-subtask", "linked-project"]) {
+      expect(taskProblem(code)).toBe("That comes from Todoist and cannot be changed here yet.");
+    }
   });
 });

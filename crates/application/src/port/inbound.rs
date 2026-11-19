@@ -269,18 +269,31 @@ pub enum SubtaskCreation {
     Blank,
 }
 
+/// What a refused change would have touched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Linked {
+    Project,
+    Task,
+    Subtask,
+}
+
 /// A change to a Task or Subtask was not made.
 #[derive(Debug, thiserror::Error)]
 pub enum TaskError {
     /// The Project it is in, or is put in, is archived: the user brings it back first.
     #[error("the project is archived")]
     Archived,
+    /// The Project, Task or Subtask comes from a Connector and is read-only here (ADR 0045).
+    #[error("it comes from a Connector and is read-only here")]
+    Linked(Linked),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
 /// The user's Projects in their order of priority, and every Task in one global rank across Projects. Every write to a
 /// Task or Subtask of an archived Project, or into one, is refused with `TaskError::Archived`; so is editing the Project.
+/// Every change to a Linked Task, a linked Subtask or a linked Project is refused with `TaskError::Linked`, except moving
+/// in the order, and adding a Task that is not linked to a linked Project (ADR 0045, read-only in this phase).
 #[async_trait]
 pub trait Tasks: Send + Sync {
     /// Every Project, first priority first.
@@ -302,11 +315,11 @@ pub trait Tasks: Send + Sync {
 
     /// Deletes the Project and leaves its Tasks in none, keeping their places in the global rank. The deleted Project,
     /// or None for an unknown one.
-    async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError>;
+    async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, TaskError>;
 
     /// Archives the Project, or brings it back (`archived` false): it and its Tasks stay as they are, in their places.
     /// None for an unknown Project.
-    async fn archive_project(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, StoreError>;
+    async fn archive_project(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, TaskError>;
 
     /// Every Task of every Project that is not archived, in the one global rank, first priority first.
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
@@ -704,6 +717,8 @@ pub struct SyncStatus {
     pub problem: Option<String>,
     /// Deletes that the Connector named and this Sync left for the next one.
     pub deletes_waiting: usize,
+    /// A Sync is requested or under way.
+    pub running: bool,
 }
 
 /// The task Extension as the settings show it.

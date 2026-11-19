@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -39,6 +40,15 @@ pub struct SyncService {
     running: tokio::sync::Mutex<()>,
     last_run: std::sync::Mutex<Option<DateTime<Utc>>>,
     status: std::sync::Mutex<SyncStatus>,
+    /// Every id asked for one by one since the set was last cleared, so the ones not in it are asked first. Cleared
+    /// once every current candidate is in it.
+    asked_last: std::sync::Mutex<HashSet<String>>,
+    /// Woken by `notice`; the background loop runs the Sync, so a request never waits on the Connector.
+    wake: tokio::sync::Notify,
+    /// A Sync is requested and has not started.
+    requested: AtomicBool,
+    /// A Sync is under way.
+    in_progress: AtomicBool,
 }
 
 /// Why a Sync changed nothing: the fixed text for the settings page, and the cause for the log.
@@ -51,7 +61,13 @@ impl Failure {
     fn read(connector: &str, cause: &ExtensionError) -> Self {
         let mut name = connector.to_string();
         name[..1].make_ascii_uppercase();
-        Self { problem: format!("{name} did not answer."), cause: kind(cause) }
+        // The Extension answers 401 or 403 when the Connector refuses the token.
+        let problem = if matches!(cause.0.as_str(), "status 401" | "status 403") {
+            format!("{name} refused the token.")
+        } else {
+            format!("{name} did not answer.")
+        };
+        Self { problem, cause: kind(cause) }
     }
 
     fn store(cause: &StoreError) -> Self {
@@ -69,6 +85,10 @@ impl SyncService {
             running: tokio::sync::Mutex::new(()),
             last_run: std::sync::Mutex::new(None),
             status: std::sync::Mutex::new(SyncStatus::default()),
+            asked_last: std::sync::Mutex::new(HashSet::new()),
+            wake: tokio::sync::Notify::new(),
+            requested: AtomicBool::new(false),
+            in_progress: AtomicBool::new(false),
         }
     }
 
@@ -78,7 +98,14 @@ impl SyncService {
     }
 
     pub fn status(&self) -> SyncStatus {
-        self.status.lock().expect("status lock").clone()
+        let mut status = self.status.lock().expect("status lock").clone();
+        status.running = self.requested.load(Ordering::SeqCst) || self.in_progress.load(Ordering::SeqCst);
+        status
+    }
+
+    /// Completes when `notice` was called since the last wait.
+    pub async fn woken(&self) {
+        self.wake.notified().await;
     }
 
     /// One Sync. Does nothing with no Extension (no token) or while not connected. A failed read is logged by kind and
@@ -86,11 +113,19 @@ impl SyncService {
     pub async fn run(&self) {
         let Some(extension) = &self.extension else { return };
         let _running = self.hold().await;
-        match self.sync(extension.as_ref()).await {
+        // In progress is set before the request is taken, so `running` never drops between the two.
+        self.in_progress.store(true, Ordering::SeqCst);
+        self.requested.store(false, Ordering::SeqCst);
+        let outcome = self.sync(extension.as_ref()).await;
+        self.in_progress.store(false, Ordering::SeqCst);
+        match outcome {
             Ok(None) => {}
             Ok(Some(waiting)) => {
-                *self.status.lock().expect("status lock") =
-                    SyncStatus { synced_at: Some(self.clock.now()), problem: None, deletes_waiting: waiting };
+                *self.status.lock().expect("status lock") = SyncStatus {
+                    synced_at: Some(self.clock.now()),
+                    deletes_waiting: waiting,
+                    ..SyncStatus::default()
+                };
             }
             Err(failure) => {
                 tracing::warn!(error = failure.cause, "a Sync failed");
@@ -111,13 +146,22 @@ impl SyncService {
         }
     }
 
-    /// A notice from the Extension that something changed at the Connector starts a Sync (ADR 0045). Todoist sends
-    /// none to a loopback backend, so only the interval starts one for it.
-    pub async fn notice(&self) {
-        self.run().await;
+    /// A notice from the Extension that something changed at the Connector requests a Sync (ADR 0045). Todoist sends
+    /// none to a loopback backend, so only the interval and the user's requests make one. Returns at once: the loop
+    /// that waits on `woken` runs the Sync.
+    pub fn notice(&self) {
+        if self.extension.is_some() {
+            self.request();
+        }
     }
 
-    /// None when not connected; else how many named deletes were left for the next Sync.
+    fn request(&self) {
+        self.requested.store(true, Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    /// None when not connected or when the settings changed during the read; else how many named deletes were left for
+    /// the next Sync.
     async fn sync(&self, extension: &dyn TaskExtension) -> Result<Option<usize>, Failure> {
         let connector = extension.connector();
         let stored = Failure::store;
@@ -167,7 +211,18 @@ impl SyncService {
         }
         // What is left over is asked after the next read of everything, so the point is cleared (see `apply`).
         let overflow = ask.len() > MAX_DELETES_PER_SYNC;
-        ask.truncate(MAX_DELETES_PER_SYNC);
+        // Ids not asked since the set was cleared go first, so ids that keep answering an error cannot keep the others
+        // from being asked, however many they are.
+        {
+            let mut asked = self.asked_last.lock().expect("asked lock");
+            ask.sort_by_key(|id| asked.contains(id));
+            let candidates = std::mem::take(&mut ask);
+            ask = candidates.iter().take(MAX_DELETES_PER_SYNC).cloned().collect();
+            asked.extend(ask.iter().cloned());
+            if candidates.iter().all(|id| asked.contains(id)) {
+                asked.clear();
+            }
+        }
         for id in ask {
             match extension.task(&id).await {
                 Ok(Some(task)) => changes.tasks.push(task),
@@ -187,10 +242,17 @@ impl SyncService {
             Point::Keep
         };
         let waiting = in_transaction(self.transactions.as_ref(), || {
-            self.apply(connector, &settings.kept, &changes, &index, &known, point)
+            // The user saved other settings or disconnected during the read: this read was made for the old ones.
+            if self.store.extension_settings(connector)? != settings {
+                return Ok(None);
+            }
+            self.apply(connector, &settings.kept, &changes, &index, &known, point).map(Some)
         })
         .map_err(|e| stored(&e))?;
-        Ok(Some(waiting))
+        if waiting.is_none() {
+            self.request();
+        }
+        Ok(waiting)
     }
 
     /// Writes one read in the caller's transaction. Returns how many named deletes it left for the next Sync.
@@ -375,13 +437,13 @@ impl TaskSync for SyncService {
         if self.extension.is_none() {
             return Ok(SyncChange::NoToken);
         }
-        self.change_settings(|settings| settings.connected_at = Some(self.clock.now())).await?;
-        self.notice().await;
+        self.change_settings(|settings| settings.connected_at = Some(self.clock.now()))?;
+        self.notice();
         Ok(SyncChange::Saved(self.view().await?))
     }
 
     async fn disconnect(&self) -> Result<SyncView, StoreError> {
-        self.change_settings(|settings| settings.connected_at = None).await?;
+        self.change_settings(|settings| settings.connected_at = None)?;
         self.view().await
     }
 
@@ -398,8 +460,9 @@ impl TaskSync for SyncService {
             return Ok(SyncChange::NotConnected);
         }
         let connector = self.connector();
-        {
-            let _running = self.hold().await;
+        // Settings and the projects dropped are read and written in one transaction, not after a Sync under way: such a
+        // Sync sees the change and applies nothing (see `sync`).
+        let saved = in_transaction(self.transactions.as_ref(), || {
             let mut settings = self.store.extension_settings(&connector)?;
             let dropped: Vec<String> = self
                 .store
@@ -411,32 +474,33 @@ impl TaskSync for SyncService {
             let unkept = match (unkept, dropped.is_empty()) {
                 (Some(answer), _) => answer,
                 (None, true) => Unkept::Keep,
-                (None, false) => return Ok(SyncChange::ChoiceNeeded),
+                (None, false) => return Ok(false),
             };
             // A delta does not resend the tasks of a project that is newly kept, so the next read holds everything.
             let kept_changed = settings.kept != kept;
             settings.kept = kept;
             settings.interval_minutes = interval_minutes;
-            in_transaction(self.transactions.as_ref(), || {
-                for id in &dropped {
-                    match unkept {
-                        Unkept::Keep => self.store.unlink_project(&connector, id)?,
-                        Unkept::Remove => self.store.remove_linked_project(&connector, id)?,
-                    }
+            for id in &dropped {
+                match unkept {
+                    Unkept::Keep => self.store.unlink_project(&connector, id)?,
+                    Unkept::Remove => self.store.remove_linked_project(&connector, id)?,
                 }
-                self.store.save_extension_settings(&connector, &settings)?;
-                if kept_changed {
-                    self.store.clear_sync_point(&connector)?;
-                }
-                Ok(())
-            })?;
+            }
+            self.store.save_extension_settings(&connector, &settings)?;
+            if kept_changed {
+                self.store.clear_sync_point(&connector)?;
+            }
+            Ok(true)
+        })?;
+        if !saved {
+            return Ok(SyncChange::ChoiceNeeded);
         }
-        self.notice().await;
+        self.notice();
         Ok(SyncChange::Saved(self.view().await?))
     }
 
     async fn run_now(&self) -> Result<SyncView, StoreError> {
-        self.notice().await;
+        self.notice();
         self.view().await
     }
 }
@@ -451,12 +515,12 @@ impl SyncService {
         self.store.extension_settings(&self.connector())
     }
 
-    /// Writes the settings after the Sync under way, so the two never interleave.
-    async fn change_settings(&self, change: impl FnOnce(&mut ExtensionSettings)) -> Result<(), StoreError> {
-        let _running = self.hold().await;
+    fn change_settings(&self, change: impl FnOnce(&mut ExtensionSettings)) -> Result<(), StoreError> {
         let connector = self.connector();
-        let mut settings = self.store.extension_settings(&connector)?;
-        change(&mut settings);
-        self.store.save_extension_settings(&connector, &settings)
+        in_transaction(self.transactions.as_ref(), || {
+            let mut settings = self.store.extension_settings(&connector)?;
+            change(&mut settings);
+            self.store.save_extension_settings(&connector, &settings)
+        })
     }
 }

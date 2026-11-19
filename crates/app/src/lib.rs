@@ -237,8 +237,10 @@ fn watch_sync(services: Arc<Services>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(SYNC_TICK);
         loop {
-            tick.tick().await;
-            services.sync.run_if_due().await;
+            tokio::select! {
+                _ = tick.tick() => services.sync.run_if_due().await,
+                () = services.sync.woken() => services.sync.run().await,
+            }
         }
     });
 }

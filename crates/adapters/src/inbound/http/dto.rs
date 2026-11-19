@@ -582,6 +582,8 @@ pub(super) fn sync(view: &SyncView) -> Value {
         "deletesWaiting": view.status.deletes_waiting,
         "intervalMinutes": view.settings.interval_minutes,
         "keepAll": view.settings.kept == Kept::All,
+        "keptIds": match &view.settings.kept { Kept::All => Vec::new(), Kept::Some(ids) => ids.clone() },
+        "running": view.status.running,
         "projects": projects,
     })
 }

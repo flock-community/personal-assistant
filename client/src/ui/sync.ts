@@ -12,7 +12,7 @@ export function stage(view: SyncView): SyncStage {
 export function settingsOf(view: SyncView): SyncSettings {
   return {
     keepAll: view.keepAll,
-    projectIds: view.keepAll ? [] : view.projects.filter((project) => project.chosen).map((project) => project.projectId),
+    projectIds: view.keepAll ? [] : view.keptIds,
     intervalMinutes: view.intervalMinutes,
   };
 }
@@ -21,7 +21,7 @@ export type KeepMode = "all" | "none" | "some";
 
 export function modeOf(view: SyncView): KeepMode {
   if (view.keepAll) return "all";
-  return view.projects.some((project) => project.chosen) ? "some" : "none";
+  return view.keptIds.length > 0 ? "some" : "none";
 }
 
 /** The settings to save for a choice: all, none, or the ticked projects. */
@@ -36,7 +36,7 @@ export function validInterval(minutes: number): boolean {
 
 /** The names of the projects that are kept now and that `settings` no longer keeps. */
 export function dropped(view: SyncView, settings: SyncSettings): string[] {
-  const keptNow = (project: SyncProject) => view.keepAll || project.chosen;
+  const keptNow = (project: SyncProject) => view.keepAll || view.keptIds.includes(project.projectId);
   const keptNext = (project: SyncProject) => settings.keepAll || settings.projectIds.includes(project.projectId);
   return view.projects.filter((project) => keptNow(project) && !keptNext(project)).map((project) => project.name);
 }

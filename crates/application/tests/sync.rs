@@ -708,6 +708,76 @@ async fn when_more_tasks_are_missing_than_one_sync_asks_for_the_point_is_cleared
 }
 
 #[tokio::test]
+async fn ids_that_keep_answering_an_error_do_not_keep_the_ones_after_them_from_being_asked() {
+    let sync = Sync::new();
+    let ids = sixty_open(&sync);
+    sync.services.sync.run().await;
+    for id in &ids[..50] {
+        sync.fake.answer_task(id, Err(ExtensionError("status 403".into())));
+    }
+    sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
+    sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
+
+    sync.services.sync.run().await;
+    sync.services.sync.run().await;
+
+    assert_eq!(sync.fakes.store.all_tasks().unwrap().len(), 50);
+}
+
+#[tokio::test]
+async fn of_130_ids_the_first_120_always_failing_the_last_10_are_asked_by_the_third_sync() {
+    let sync = Sync::new();
+    let ids: Vec<String> = (0..130).map(|n| format!("t{n}")).collect();
+    let tasks = ids.iter().map(|id| task(id, "p1", id)).collect();
+    sync.fake.read(everything(vec![project("p1", "Shopping")], tasks, "token-1"));
+    sync.services.sync.run().await;
+    for (n, id) in ids.iter().enumerate() {
+        let answer = if n < 120 { Err(ExtensionError("status 403".into())) } else { Ok(None) };
+        sync.fake.answer_task(id, answer);
+    }
+    for _ in 0..3 {
+        sync.fake.read(everything(vec![project("p1", "Shopping")], vec![], "token-2"));
+        sync.services.sync.run().await;
+    }
+
+    assert_eq!(sync.fakes.store.all_tasks().unwrap().len(), 120);
+}
+
+#[tokio::test]
+async fn a_token_the_extension_refuses_is_named_and_any_other_failure_is_not_answered() {
+    let sync = Sync::new();
+    for (failure, shown) in [
+        ("status 401", "Todoist refused the token."),
+        ("status 403", "Todoist refused the token."),
+        ("status 500", "Todoist did not answer."),
+    ] {
+        sync.fake.fail_read(failure);
+        sync.services.sync.run().await;
+        assert_eq!(sync.services.sync.status().problem.as_deref(), Some(shown), "{failure}");
+    }
+}
+
+#[tokio::test]
+async fn a_sync_requested_during_a_sync_keeps_running_true_until_the_second_one_ends() {
+    let sync = Sync::new();
+    first_read(&sync);
+    let hold = sync.fake.hold_next_read();
+    let syncing = sync.services.clone();
+    let first = tokio::spawn(async move { syncing.sync.run().await });
+    hold.started.notified().await;
+    sync.services.sync.notice();
+
+    hold.released.notify_one();
+    first.await.unwrap();
+
+    assert!(sync.services.sync.status().running);
+    sync.services.sync.woken().await;
+    first_read(&sync);
+    sync.services.sync.run().await;
+    assert!(!sync.services.sync.status().running);
+}
+
+#[tokio::test]
 async fn removals_for_an_unknown_reason_beyond_one_syncs_asks_clear_the_point_too() {
     let sync = Sync::new();
     let ids = sixty_open(&sync);
@@ -792,8 +862,15 @@ async fn connecting_stores_the_answer_and_starts_a_sync_that_keeps_nothing_and_l
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
 
-    let SyncChange::Saved(view) = sync.services.sync.connect().await.unwrap() else { panic!("not saved") };
+    let SyncChange::Saved(answered) = sync.services.sync.connect().await.unwrap() else {
+        panic!("not saved")
+    };
+    assert!(answered.status.running);
+    assert_eq!(answered.status.synced_at, None);
+    sync.services.sync.run().await;
+    let view = sync.services.sync.view().await.unwrap();
 
+    assert!(!view.status.running);
     assert!(view.token_set);
     assert_eq!(view.settings.connected_at, Some(sync.clock.now()));
     assert_eq!(view.settings.kept, Kept::Some(vec![]));
@@ -810,9 +887,12 @@ async fn a_project_the_user_did_not_choose_brings_in_nothing() {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
     sync.services.sync.connect().await.unwrap();
+    sync.services.sync.run().await;
     shopping_and_inbox(&sync);
 
     sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+
+    sync.services.sync.run().await;
 
     assert_eq!(sync.titles(), ["Buy milk"]);
     let projects: Vec<String> = sync.fakes.store.projects().unwrap().into_iter().map(|p| p.title).collect();
@@ -824,12 +904,15 @@ async fn each_chosen_project_is_a_local_project_and_keeping_all_takes_a_project_
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
     sync.services.sync.connect().await.unwrap();
+    sync.services.sync.run().await;
     shopping_and_inbox(&sync);
     sync.services.sync.save(keeping(&["p1", "p2"]), 5, None).await.unwrap();
+    sync.services.sync.run().await;
     assert_eq!(sync.fakes.store.projects().unwrap().len(), 2);
 
     shopping_and_inbox(&sync);
     sync.services.sync.save(Kept::All, 5, None).await.unwrap();
+    sync.services.sync.run().await;
     sync.fake.read(TaskChanges {
         projects: vec![project("p3", "Garden")],
         tasks: vec![task("t3", "p3", "Mow")],
@@ -846,9 +929,12 @@ async fn the_inbox_is_kept_like_any_other_project() {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
     sync.services.sync.connect().await.unwrap();
+    sync.services.sync.run().await;
     shopping_and_inbox(&sync);
 
     sync.services.sync.save(keeping(&["p2"]), 5, None).await.unwrap();
+
+    sync.services.sync.run().await;
 
     assert_eq!(sync.titles(), ["Water the plants"]);
     assert_eq!(sync.fakes.store.projects().unwrap()[0].title, "Inbox");
@@ -859,10 +945,13 @@ async fn saving_the_settings_reads_everything_again_so_the_tasks_of_a_newly_chos
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
     sync.services.sync.connect().await.unwrap();
+    sync.services.sync.run().await;
     assert_eq!(sync.point().as_deref(), Some("token-1"));
     shopping_and_inbox(&sync);
 
     sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+
+    sync.services.sync.run().await;
 
     assert_eq!(sync.fake.asked_since().last(), Some(&None));
     assert_eq!(sync.titles(), ["Buy milk"]);
@@ -873,8 +962,10 @@ async fn a_task_moved_at_the_connector_to_a_project_that_is_not_kept_loses_its_l
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
     sync.services.sync.connect().await.unwrap();
+    sync.services.sync.run().await;
     shopping_and_inbox(&sync);
     sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.run().await;
     sync.fake.read(TaskChanges { tasks: vec![task("t1", "p2", "Buy milk")], ..changes("token-2") });
 
     sync.services.sync.run().await;
@@ -908,6 +999,7 @@ async fn the_interval_the_user_saved_is_the_one_the_loop_waits() {
         sync.fake.read(TaskChanges { next: point.into(), ..TaskChanges::default() });
     }
     sync.services.sync.save(Kept::All, 15, None).await.unwrap();
+    sync.services.sync.run().await;
     assert_eq!(sync.fake.asked_since().len(), 1);
 
     sync.advance(5);
@@ -940,8 +1032,10 @@ async fn keeping_shopping() -> Sync {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
     sync.services.sync.connect().await.unwrap();
+    sync.services.sync.run().await;
     shopping_and_inbox(&sync);
     sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.run().await;
     sync
 }
 
@@ -971,6 +1065,8 @@ async fn keeping_the_tasks_removes_the_link_and_the_user_can_then_change_them() 
 
     sync.services.sync.save(keeping(&["p2"]), 5, Some(Unkept::Keep)).await.unwrap();
 
+    sync.services.sync.run().await;
+
     let edited = sync.services.tasks.edit_task(milk.id, "Buy oat milk", "", None).await.unwrap();
     assert!(matches!(edited, pa_application::port::inbound::TaskEdit::Edited(_)));
     let projects = sync.fakes.store.projects().unwrap();
@@ -989,12 +1085,16 @@ async fn removing_the_tasks_deletes_more_than_the_cap_of_one_sync_at_once() {
         |n: usize| (0..n).map(|n| task(&format!("t{n}"), "p1", &format!("Task {n}"))).collect::<Vec<_>>();
     sync.fake.read(everything(vec![project("p1", "Shopping List")], vec![], "token-1"));
     sync.services.sync.connect().await.unwrap();
+    sync.services.sync.run().await;
     sync.fake.read(everything(vec![project("p1", "Shopping List")], tasks(60), "token-2"));
     sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.run().await;
     assert_eq!(sync.fakes.store.all_tasks().unwrap().len(), 60);
     sync.fake.read(everything(vec![project("p1", "Shopping List")], vec![], "token-3"));
 
     sync.services.sync.save(keeping(&[]), 5, Some(Unkept::Remove)).await.unwrap();
+
+    sync.services.sync.run().await;
 
     assert!(sync.fakes.store.all_tasks().unwrap().is_empty());
     assert!(sync.fakes.store.projects().unwrap().is_empty());
@@ -1009,6 +1109,8 @@ async fn neither_answer_asks_the_extension_for_anything_but_the_read() {
 
         sync.services.sync.save(keeping(&[]), 5, Some(answer)).await.unwrap();
 
+        sync.services.sync.run().await;
+
         assert_eq!(sync.fake.asked_since(), [None, None, None]);
         assert!(sync.fake.asked_ids().is_empty());
     }
@@ -1019,9 +1121,12 @@ async fn keeping_the_project_again_brings_its_tasks_in_as_new_linked_tasks_next_
     let sync = keeping_shopping().await;
     sync.fake.read(everything(vec![project("p1", "Shopping List")], vec![], "token-2"));
     sync.services.sync.save(keeping(&[]), 5, Some(Unkept::Keep)).await.unwrap();
+    sync.services.sync.run().await;
     shopping_and_inbox(&sync);
 
     sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+
+    sync.services.sync.run().await;
 
     let tasks = sync.fakes.store.all_tasks().unwrap();
     assert_eq!(
@@ -1041,13 +1146,48 @@ async fn dropping_a_project_that_was_never_brought_in_needs_no_answer() {
     let sync = Sync::not_connected();
     shopping_and_inbox(&sync);
     sync.services.sync.connect().await.unwrap();
+    sync.services.sync.run().await;
     // The Sync that follows the choice fails, so no local Project comes of it.
     sync.fake.fail_read("status 500");
     sync.services.sync.save(keeping(&["p1"]), 5, None).await.unwrap();
+    sync.services.sync.run().await;
     assert!(sync.fakes.store.projects().unwrap().is_empty());
     sync.fake.fail_read("status 500");
 
     let change = sync.services.sync.save(keeping(&[]), 5, None).await.unwrap();
 
     assert!(matches!(change, SyncChange::Saved(_)));
+}
+
+#[tokio::test]
+async fn saving_and_running_now_answer_while_a_read_is_under_way_and_the_read_made_for_the_old_settings_applies_nothing()
+ {
+    let sync = Sync::new();
+    first_read(&sync);
+    let hold = sync.fake.hold_next_read();
+    let syncing = sync.services.clone();
+    let under_way = tokio::spawn(async move { syncing.sync.run().await });
+    hold.started.notified().await;
+
+    let saved =
+        within_five_seconds(sync.services.sync.save(keeping(&["p1"]), 10, None)).await.expect("save waited");
+    assert!(matches!(saved.unwrap(), SyncChange::Saved(_)));
+    let view = within_five_seconds(sync.services.sync.run_now()).await.expect("run now waited").unwrap();
+    assert!(view.status.running);
+    hold.released.notify_one();
+    under_way.await.unwrap();
+
+    assert!(sync.titles().is_empty());
+    assert_eq!(sync.point(), None);
+    // The save asked for a Sync: the one that was woken reads again with the new settings.
+    sync.services.sync.woken().await;
+    first_read(&sync);
+    sync.services.sync.run().await;
+    assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
+}
+
+fn within_five_seconds<T>(
+    work: impl std::future::Future<Output = T>,
+) -> tokio::time::Timeout<impl std::future::Future<Output = T>> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), work)
 }

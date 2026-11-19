@@ -1076,7 +1076,7 @@ export function fakeBackend(): Plugin {
         }
         if (url === "/sync" && method === "GET" && !asleep) {
           // The fake has no Todoist token, so the settings page shows the no-token text.
-          sendJson(res, 200, { connector: "todoist", tokenSet: false, connected: false, syncedAt: null, problem: null, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, projects: [] });
+          sendJson(res, 200, { connector: "todoist", tokenSet: false, connected: false, syncedAt: null, problem: null, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] });
           return;
         }
         if (url === "/harness" || url === "/vault") {

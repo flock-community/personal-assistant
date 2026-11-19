@@ -12,5 +12,7 @@ export type SyncView = {
   "deletesWaiting": number,
   "intervalMinutes": number,
   "keepAll": boolean,
+  "keptIds": string[],
+  "running": boolean,
   "projects": SyncProject[]
 }

@@ -6,8 +6,8 @@ use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
 use pa_domain::context::{
     Budget, Context, ContextAssembler, MatchingThreads, SessionState, TokenCounter, Turn,
-    contains_connector_content, developments_lines, focus_line, system_framing, time_line, todays_focus,
-    with_connector_exchanges,
+    contains_connector_content, contains_connector_content_besides, developments_lines, focus_line,
+    system_framing, time_line, todays_focus, with_connector_exchanges,
 };
 use pa_domain::extraction::{ChunkPosition, ExtractionInput, ExtractionPlan, extraction_prompt};
 use pa_domain::model::{
@@ -21,8 +21,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
+use super::tasks::LIST_TASKS_TOOL;
 use super::{
-    AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, VaultService, kind,
+    AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, TaskTaint,
+    VaultService, kind,
 };
 use crate::port::outbound::{
     ModelError, ModelTurn, PendingExtraction, ReplyFailure, ReplyStats, StoreError, StreamedReply,
@@ -426,6 +428,9 @@ impl Core {
         // Latest developments written from mail carry Connector content into the Context (ADR 0040).
         let tainted = contains_connector_content(&context)
             || developments.as_ref().is_some_and(|brief| brief.from_mail);
+        // A listing of Linked Tasks is Connector content that does not stop the task tools (ADR 0046).
+        let outside = contains_connector_content_besides(&context, LIST_TASKS_TOOL)
+            || developments.as_ref().is_some_and(|brief| brief.from_mail);
         // Until the reply is stored, a failure voids what was streamed of it.
         let ended = async {
             // A restart that finds the turn under way continues after the calls it made, and sends none again.
@@ -441,7 +446,7 @@ impl Core {
                 },
                 None => carried,
             };
-            let turn = TurnState { session_id, answers: &answers, reply_id, tainted, resuming };
+            let turn = TurnState { session_id, answers: &answers, reply_id, tainted, outside, resuming };
             let conversation = self.converse(&turn, &context, exchanges, &on_delta).await?;
             let finish = || {
                 if let Some(approval) = resuming {
@@ -553,7 +558,29 @@ impl Core {
                     let exchange = if call.name == RENAME_TOOL {
                         self.assistant.answer(call, tainted)?
                     } else if TaskService::offers(&call.name) {
-                        self.tasks.answer(call, tainted).await?
+                        let outside = turn.outside
+                            || exchanges
+                                .iter()
+                                .any(|e| e.connector_content && e.call.name != LIST_TASKS_TOOL);
+                        let taint = if outside {
+                            TaskTaint::Outside
+                        } else if tainted {
+                            TaskTaint::LinkedListing
+                        } else {
+                            TaskTaint::None
+                        };
+                        let answered = self.tasks.answer(call, taint).await?;
+                        // A listing of Linked Tasks is Connector content and as long as a real account is.
+                        let result = if answered.connector_content {
+                            capped_connector_content(
+                                &answered.result,
+                                self.budget().connector_result,
+                                self.tokens.as_ref(),
+                            )
+                        } else {
+                            answered.result
+                        };
+                        ToolExchange { result, ..answered }
                     } else {
                         match self.outbound.assess(&in_turn, &call)? {
                             Assessment::NeedsApproval(approval) => {
@@ -1182,6 +1209,8 @@ struct TurnState<'a> {
     answers: &'a [MessageId],
     reply_id: MessageId,
     tainted: bool,
+    /// Connector content other than a listing of Linked Tasks: no task tool writes.
+    outside: bool,
     resuming: Option<&'a PendingApproval>,
 }
 

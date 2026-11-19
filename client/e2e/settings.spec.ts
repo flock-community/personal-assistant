@@ -104,6 +104,8 @@ test.describe("Todoist", () => {
     deletesWaiting: 0,
     intervalMinutes: 5,
     keepAll: false,
+    keptIds: [],
+    running: false,
     projects: [
       { projectId: "a", name: "Shopping List", chosen: false },
       { projectId: "b", name: "Inbox", chosen: false },
@@ -136,6 +138,7 @@ test.describe("Todoist", () => {
         current = view({
           connected: true,
           intervalMinutes,
+          keptIds: projectIds,
           projects: [
             { projectId: "a", name: "Shopping List", chosen: projectIds.includes("a") },
             { projectId: "b", name: "Inbox", chosen: projectIds.includes("b") },
@@ -153,6 +156,7 @@ test.describe("Todoist", () => {
     await expect(dialog).toContainText("It reads:");
     await expect(dialog).toContainText("It changes: nothing at Todoist in this version.");
     await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(section.getByRole("button", { name: "Connect Todoist" })).toBeFocused();
     expect(requests.filter((r) => r.startsWith("POST"))).toEqual([]);
     await section.getByRole("button", { name: "Connect Todoist" }).click();
     await dialog.getByRole("button", { name: "Connect", exact: true }).click();
@@ -180,6 +184,8 @@ test("the user stops keeping a project and chooses to keep its tasks", async ({ 
     deletesWaiting: 0,
     intervalMinutes: 5,
     keepAll: false,
+    keptIds: ["a"],
+    running: false,
     projects: [
       { projectId: "a", name: "Shopping List", chosen: true },
       { projectId: "b", name: "Inbox", chosen: false },
@@ -205,4 +211,33 @@ test("the user stops keeping a project and chooses to keep its tasks", async ({ 
   await dialog.getByRole("button", { name: "Keep the tasks here, not linked" }).click();
 
   await expect.poll(() => saved).toEqual([{ keepAll: false, projectIds: [], intervalMinutes: 5, unkept: "keep" }]);
+});
+
+test("saving only the interval keeps the kept projects when the list of projects is empty", async ({ page }) => {
+  const erased = {
+    connector: "todoist",
+    tokenSet: true,
+    connected: true,
+    syncedAt: null,
+    problem: null,
+    deletesWaiting: 0,
+    intervalMinutes: 5,
+    keepAll: false,
+    keptIds: ["a"],
+    running: false,
+    projects: [],
+  };
+  const saved: unknown[] = [];
+  await page.route((url) => /^\/sync(\/|$)/.test(url.pathname), async (route) => {
+    if (route.request().method() === "PUT") saved.push(route.request().postDataJSON());
+    await route.fulfill({ json: erased });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const section = page.getByRole("region", { name: "Todoist" });
+
+  await section.getByLabel("Minutes between two Syncs").fill("10");
+  await section.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect.poll(() => saved).toEqual([{ keepAll: false, projectIds: ["a"], intervalMinutes: 10 }]);
 });

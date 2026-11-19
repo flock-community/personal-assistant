@@ -100,7 +100,7 @@ describe("SettingsView with Rounds", () => {
 });
 
 describe("the Todoist section", () => {
-  const todoist: SyncView = { connector: "todoist", tokenSet: false, connected: false, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, projects: [] };
+  const todoist: SyncView = { connector: "todoist", tokenSet: false, connected: false, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
   const unused = async () => ({ ok: false as const, problem: "unused" });
   const actions = { onLoad: unused, onConnect: unused, onDisconnect: unused, onSave: unused, onRunNow: unused };
 
@@ -117,7 +117,7 @@ describe("the Todoist section", () => {
     const html = renderToStaticMarkup(
       <SyncSection
         {...actions}
-        initial={{ ...todoist, tokenSet: true, connected: true, deletesWaiting: 3, projects: [{ projectId: "a", name: "Shopping List", chosen: true }] }}
+        initial={{ ...todoist, tokenSet: true, connected: true, deletesWaiting: 3, keptIds: ["a"], projects: [{ projectId: "a", name: "Shopping List", chosen: true }] }}
       />,
     );
 
@@ -126,6 +126,12 @@ describe("the Todoist section", () => {
     expect(html).toMatch(/<label[^>]*>Minutes between two Syncs<\/label>/);
     for (const name of ["Save", "Sync now", "Disconnect"]) expect(html).toContain(`>${name}</button>`);
     expect(html).toContain("3 deleted tasks are removed at the next Sync.");
+  });
+
+  it("says a Sync is under way while the backend runs one", () => {
+    const html = renderToStaticMarkup(<SyncSection {...actions} initial={{ ...todoist, tokenSet: true, connected: true, running: true }} />);
+
+    expect(html).toContain("A Sync is under way.");
   });
 
   function buttons(node: ReactNode, found: ReactElement<{ children?: ReactNode; onClick?: () => void }>[] = []) {
@@ -143,7 +149,7 @@ describe("the Todoist section", () => {
     const question = <ConnectQuestion intervalMinutes={10} onConnect={() => calls.push("connect")} onCancel={() => calls.push("cancel")} />;
     const html = renderToStaticMarkup(question);
 
-    expect(html).toContain("It reads: the names of your projects, and the tasks and sub-tasks of the projects you choose, every 10 minutes.");
+    expect(html).toContain("It reads: your Todoist projects and all their tasks and sub-tasks, every 10 minutes. It keeps here only those of the projects you choose.");
     expect(html).toContain("It changes: nothing at Todoist in this version.");
     expect(html).toContain("complete, change, create and delete");
     expect(html).toContain("It sends nothing from your conversations.");

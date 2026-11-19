@@ -1,11 +1,13 @@
 use async_trait::async_trait;
 use chrono::NaiveDate;
-use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
+use pa_domain::connector::{ModelTool, ToolCall, ToolExchange, wrap_connector_content};
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
-use pa_domain::tasks::{Project, Subtask, Task};
+use pa_domain::tasks::{Link, Project, Subtask, Task};
 
 use super::Ports;
-use crate::port::inbound::{SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks};
+use crate::port::inbound::{
+    Linked, SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks,
+};
 use crate::port::outbound::{StoreError, in_transaction};
 use serde_json::{Value, json};
 
@@ -45,16 +47,67 @@ fn text_property(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
 
-/// The Task or Project whose title is `wanted` in any case. Err tells the model why there is not exactly one.
-fn one_named<T>(items: Vec<T>, title: impl Fn(&T) -> &str, wanted: &str, noun: &str) -> Result<T, String> {
+/// What the Connector content the turn holds allows (ADR 0020 amendment, ADR 0046).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskTaint {
+    None,
+    /// Only listings of Linked Tasks: the task tools work, except the two that delete.
+    LinkedListing,
+    /// Mail, a search result or other Connector content: no task tool writes.
+    Outside,
+}
+
+fn capitalized(word: &str) -> String {
+    let mut word = word.to_string();
+    word[..1].make_ascii_uppercase();
+    word
+}
+
+/// The Task, Project or Subtask whose title is `wanted` in any case, among those that are not linked first. Err tells the
+/// model why there is not exactly one, or that the one there is comes from a Connector and cannot be changed here.
+fn one_named<T>(
+    items: Vec<T>,
+    title: impl Fn(&T) -> &str,
+    link: impl Fn(&T) -> Option<&Link>,
+    wanted: &str,
+    noun: &str,
+) -> Result<T, String> {
     let lower = wanted.to_lowercase();
-    let mut found: Vec<T> = items.into_iter().filter(|item| title(item).to_lowercase() == lower).collect();
+    let found: Vec<T> = items.into_iter().filter(|item| title(item).to_lowercase() == lower).collect();
+    let (own, linked): (Vec<T>, Vec<T>) = found.into_iter().partition(|item| link(item).is_none());
+    let all_linked = own.is_empty();
+    let mut found = if all_linked { linked } else { own };
     match found.len() {
         0 => Err(format!("Not changed: no {noun} is called {wanted}. List the tasks to see the titles.")),
-        1 => Ok(found.remove(0)),
+        1 => {
+            let item = found.remove(0);
+            match link(&item) {
+                Some(link) => Err(format!(
+                    "Not changed: {} is from {name} and read-only here. Tell the user to change it in {name}.",
+                    title(&item),
+                    name = capitalized(&link.connector)
+                )),
+                None => Ok(item),
+            }
+        }
+        n if all_linked => {
+            let name = link(&found[0]).map(|l| capitalized(&l.connector)).unwrap_or_default();
+            Err(format!(
+                "Not changed: {n} {noun}s are called {wanted}, all from {name} and read-only here. Tell the user to change them in {name}."
+            ))
+        }
         n => Err(format!(
             "Not changed: {n} {noun}s are called {wanted}. The user can change the right one in Tasks."
         )),
+    }
+}
+
+fn left_out_line(count: usize, connector: Option<String>) -> String {
+    match connector {
+        Some(connector) if count > 0 => {
+            format!("\n{count} done tasks and subtasks from {connector} are left out.")
+        }
+        _ => String::new(),
     }
 }
 
@@ -72,6 +125,21 @@ fn due_argument(arguments: &Value) -> Result<Option<Option<NaiveDate>>, String> 
 
 fn task_line(task: &Task) -> String {
     line(&task.title, task.due, task.done)
+}
+
+/// A line of the listing: where it comes from, its rule, and whether it waits to be sent.
+fn origin_suffix(link: Option<&Link>, repeats: Option<&str>, unsent_to: Option<&str>) -> String {
+    let mut suffix = String::new();
+    if let Some(rule) = repeats {
+        suffix.push_str(&format!(", repeats {rule}"));
+    }
+    if let Some(link) = link {
+        suffix.push_str(&format!(", from {}", link.connector));
+    }
+    if let Some(connector) = unsent_to {
+        suffix.push_str(&format!(", not yet sent to {connector}"));
+    }
+    suffix
 }
 
 fn line(title: &str, due: Option<NaiveDate>, done: bool) -> String {
@@ -173,17 +241,25 @@ impl TaskService {
         .contains(&tool)
     }
 
-    /// Answers the model's call. While the model reads Connector content, a write may come from that content rather
-    /// than the user, so nothing is written; reading the list is fine.
-    pub async fn answer(&self, call: ToolCall, tainted: bool) -> Result<ToolExchange, StoreError> {
+    /// Answers the model's call. While the model reads Connector content other than a listing of Linked Tasks, a write
+    /// may come from that content rather than the user, so nothing is written; reading the list is fine. A listing that
+    /// holds something linked is Connector content itself (ADR 0046).
+    pub async fn answer(&self, call: ToolCall, taint: TaskTaint) -> Result<ToolExchange, StoreError> {
         if call.name == LIST_TASKS_TOOL {
             let archived = serde_json::from_str::<Value>(&call.arguments)
                 .is_ok_and(|arguments| arguments.get("archived").and_then(Value::as_bool) == Some(true));
-            let listed = self.listed(archived)?;
-            return Ok(ToolExchange::told(call, listed));
+            let (listed, from) = self.listed(archived)?;
+            return Ok(match from {
+                Some(connector) => ToolExchange {
+                    result: wrap_connector_content(&connector, LIST_TASKS_TOOL, &listed),
+                    call,
+                    connector_content: true,
+                },
+                None => ToolExchange::told(call, listed),
+            });
         }
         let creates = call.name == CREATE_PROJECT_TOOL || call.name == CREATE_TASK_TOOL;
-        if tainted {
+        if taint == TaskTaint::Outside {
             let refused = if creates {
                 "Not created: this turn holds outside content. The user can add it in Tasks."
             } else {
@@ -191,11 +267,25 @@ impl TaskService {
             };
             return Ok(ToolExchange::told(call, refused));
         }
+        if taint == TaskTaint::LinkedListing
+            && (call.name == DELETE_TASK_TOOL || call.name == DELETE_PROJECT_TOOL)
+        {
+            return Ok(ToolExchange::told(
+                call,
+                "Not deleted: this turn holds tasks from Todoist. The user can delete it in Tasks.",
+            ));
+        }
         let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
         let result = match self.write(&call.name, &arguments).await {
             Ok(result) => result,
             Err(TaskError::Archived) => {
                 "Not changed: the project is archived. Bring it back first, when the user asks.".into()
+            }
+            Err(TaskError::Linked(_)) => {
+                let verb = if call.name == CREATE_TASK_TOOL { "created" } else { "changed" };
+                format!(
+                    "Not {verb}: that is from another service and read-only here. Tell the user to change it there."
+                )
             }
             Err(TaskError::Store(failed)) => return Err(failed),
         };
@@ -290,7 +380,15 @@ impl TaskService {
         };
         Ok(match self.create_task(found.map(|p| p.id), title, "", due).await? {
             TaskCreation::Created(task) => match found {
-                Some(project) => format!("Added the task {} to {}.", task_line(&task), project.title),
+                Some(project) => match &project.link {
+                    Some(link) => format!(
+                        "Added the task {} to {}. It is not yet sent to {}.",
+                        task_line(&task),
+                        project.title,
+                        link.connector
+                    ),
+                    None => format!("Added the task {} to {}.", task_line(&task), project.title),
+                },
                 None => format!("Added the task {} without a project.", task_line(&task)),
             },
             TaskCreation::Blank => "Not created: a task needs a title.".into(),
@@ -306,7 +404,11 @@ impl TaskService {
     ) -> Result<String, TaskError> {
         let task = match self.task_named(parent)? {
             Ok(task) => task,
-            Err(why) => return Ok(why.replacen("Not changed", "Not created", 1)),
+            Err(why) => {
+                return Ok(why
+                    .replacen("Not changed", "Not created", 1)
+                    .replace("change it in", "add it in"));
+            }
         };
         Ok(match self.create_subtask(task.id, title, "", due).await? {
             SubtaskCreation::Created(subtask) => format!(
@@ -322,7 +424,7 @@ impl TaskService {
     /// The Subtask of `task` whose title is `wanted` in any case. Err tells the model why there is not exactly one.
     fn subtask_named(&self, task: &Task, wanted: &str) -> Result<Result<Subtask, String>, StoreError> {
         let subtasks = self.ports.tasks.all_subtasks()?.into_iter().filter(|s| s.task == task.id).collect();
-        Ok(one_named(subtasks, |s| &s.title, wanted, "subtask"))
+        Ok(one_named(subtasks, |s| &s.title, |s| s.link.as_ref(), wanted, "subtask"))
     }
 
     /// The Task of that title; one of an archived Project only when no other Task has it, so the model can be told the
@@ -331,11 +433,11 @@ impl TaskService {
         let (open, archived) = self.split_tasks()?;
         let wanted = title.to_lowercase();
         let pool = if open.iter().any(|t| t.title.to_lowercase() == wanted) { open } else { archived };
-        Ok(one_named(pool, |t| &t.title, title, "task"))
+        Ok(one_named(pool, |t| &t.title, |t| t.link.as_ref(), title, "task"))
     }
 
     fn project_named(&self, title: &str) -> Result<Result<Project, String>, StoreError> {
-        Ok(one_named(self.ports.tasks.projects()?, |p| &p.title, title, "project"))
+        Ok(one_named(self.ports.tasks.projects()?, |p| &p.title, |p| p.link.as_ref(), title, "project"))
     }
 
     async fn edit_task_named(
@@ -471,7 +573,7 @@ impl TaskService {
         })
     }
 
-    async fn delete_project_named(&self, named: &str) -> Result<String, StoreError> {
+    async fn delete_project_named(&self, named: &str) -> Result<String, TaskError> {
         let project = match self.project_named(named)? {
             Ok(project) => project,
             Err(why) => return Ok(why),
@@ -484,7 +586,7 @@ impl TaskService {
         })
     }
 
-    async fn archive_project_named(&self, named: &str, archived: bool) -> Result<String, StoreError> {
+    async fn archive_project_named(&self, named: &str, archived: bool) -> Result<String, TaskError> {
         let project = match self.project_named(named)? {
             Ok(project) => project,
             Err(why) => return Ok(why),
@@ -507,6 +609,27 @@ impl TaskService {
             .all_tasks()?
             .into_iter()
             .partition(|t| !t.project.is_some_and(|id| projects.iter().any(|p| p.id == id && p.archived))))
+    }
+
+    fn ensure_task_unlinked(&self, id: TaskId) -> Result<(), TaskError> {
+        match self.ports.tasks.all_tasks()?.iter().find(|t| t.id == id) {
+            Some(task) if task.link.is_some() => Err(TaskError::Linked(Linked::Task)),
+            _ => Ok(()),
+        }
+    }
+
+    fn ensure_subtask_unlinked(&self, id: SubtaskId) -> Result<(), TaskError> {
+        match self.ports.tasks.all_subtasks()?.iter().find(|s| s.id == id) {
+            Some(subtask) if subtask.link.is_some() => Err(TaskError::Linked(Linked::Subtask)),
+            _ => Ok(()),
+        }
+    }
+
+    fn ensure_project_unlinked(&self, id: ProjectId) -> Result<(), TaskError> {
+        match self.ports.tasks.projects()?.iter().find(|p| p.id == id) {
+            Some(project) if project.link.is_some() => Err(TaskError::Linked(Linked::Project)),
+            _ => Ok(()),
+        }
     }
 
     /// Runs the archived check and the write that follows as one transaction. The Sync archives Projects from the
@@ -537,24 +660,75 @@ impl TaskService {
         }
     }
 
-    fn listed(&self, archived: bool) -> Result<String, StoreError> {
-        let projects: Vec<Project> =
-            self.ports.tasks.projects()?.into_iter().filter(|p| p.archived == archived).collect();
+    /// The listing for the model, and the name of the Connector when it holds anything linked: such a listing is
+    /// Connector content (ADR 0046).
+    fn listed(&self, archived: bool) -> Result<(String, Option<String>), StoreError> {
+        let all_projects = self.ports.tasks.projects()?;
+        let projects: Vec<&Project> = all_projects.iter().filter(|p| p.archived == archived).collect();
         let (open, hidden) = self.split_tasks()?;
         let tasks = if archived { hidden } else { open };
-        let subtasks = self.ports.tasks.all_subtasks()?;
+        // Done Linked Tasks are never removed, so a real account holds thousands: the listing leaves them out.
+        let mut left_out = 0;
+        let mut left_out_from: Option<String> = None;
+        let mut note_left_out = |link: &Option<Link>| {
+            left_out += 1;
+            left_out_from
+                .get_or_insert_with(|| link.as_ref().map(|l| l.connector.clone()).unwrap_or_default());
+        };
+        let tasks: Vec<Task> = tasks
+            .into_iter()
+            .filter(|t| {
+                let skip = t.done && t.link.is_some();
+                if skip {
+                    note_left_out(&t.link);
+                }
+                !skip
+            })
+            .collect();
+        let shown: std::collections::HashSet<TaskId> = tasks.iter().map(|t| t.id).collect();
+        let subtasks: Vec<Subtask> = self
+            .ports
+            .tasks
+            .all_subtasks()?
+            .into_iter()
+            .filter(|s| shown.contains(&s.task))
+            .filter(|s| {
+                let skip = s.done && s.link.is_some();
+                if skip {
+                    note_left_out(&s.link);
+                }
+                !skip
+            })
+            .collect();
         if archived && projects.is_empty() {
-            return Ok("No archived projects.".into());
+            return Ok(("No archived projects.".into(), None));
         }
         if projects.is_empty() && tasks.is_empty() {
-            return Ok("No projects and no tasks yet.".into());
+            return Ok(("No projects and no tasks yet.".into(), None));
         }
+        let from = projects
+            .iter()
+            .find_map(|p| p.link.as_ref())
+            .or_else(|| tasks.iter().find_map(|t| t.link.as_ref()))
+            .or_else(|| subtasks.iter().find_map(|s| s.link.as_ref()))
+            .map(|link| link.connector.clone());
         let task_lines = |listed: &mut String, task: &Task, indent: &str| {
-            listed.push_str(&format!("\n{indent}- {}", task_line(task)));
+            let unsent = all_projects
+                .iter()
+                .find(|p| Some(p.id) == task.project)
+                .and_then(|p| p.link.as_ref())
+                .filter(|_| task.link.is_none())
+                .map(|link| link.connector.as_str());
+            listed.push_str(&format!(
+                "\n{indent}- {}{}",
+                task_line(task),
+                origin_suffix(task.link.as_ref(), task.repeats.as_deref(), unsent)
+            ));
             for subtask in subtasks.iter().filter(|s| s.task == task.id) {
                 listed.push_str(&format!(
-                    "\n{indent}  - subtask {}",
-                    line(&subtask.title, subtask.due, subtask.done)
+                    "\n{indent}  - subtask {}{}",
+                    line(&subtask.title, subtask.due, subtask.done),
+                    origin_suffix(subtask.link.as_ref(), subtask.repeats.as_deref(), None)
                 ));
             }
         };
@@ -568,12 +742,16 @@ impl TaskService {
         }
         for project in &projects {
             listed.push_str(&format!("\n- {}", project.title));
+            if let Some(link) = &project.link {
+                listed.push_str(&format!(" (from {})", link.connector));
+            }
             for task in tasks.iter().filter(|t| t.project == Some(project.id)) {
                 task_lines(&mut listed, task, "  ");
             }
         }
         if archived {
-            return Ok(listed);
+            listed.push_str(&left_out_line(left_out, left_out_from));
+            return Ok((listed, from));
         }
         listed.push_str("\nWithout a project:");
         let loose: Vec<&Task> = tasks.iter().filter(|t| t.project.is_none()).collect();
@@ -583,7 +761,8 @@ impl TaskService {
         for task in loose {
             task_lines(&mut listed, task, "");
         }
-        Ok(listed)
+        listed.push_str(&left_out_line(left_out, left_out_from));
+        Ok((listed, from))
     }
 }
 
@@ -624,6 +803,7 @@ impl Tasks for TaskService {
     ) -> Result<TaskEdit<Project>, TaskError> {
         let title = title.trim();
         self.guarded(|| {
+            self.ensure_project_unlinked(id)?;
             self.ensure_open(Some(id))?;
             if title.is_empty() {
                 return Ok(TaskEdit::Blank);
@@ -636,12 +816,18 @@ impl Tasks for TaskService {
         })
     }
 
-    async fn archive_project(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, StoreError> {
-        self.ports.tasks.set_project_archived(id, archived)
+    async fn archive_project(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, TaskError> {
+        self.guarded(|| {
+            self.ensure_project_unlinked(id)?;
+            Ok(self.ports.tasks.set_project_archived(id, archived)?)
+        })
     }
 
-    async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError> {
-        self.ports.tasks.delete_project(id)
+    async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, TaskError> {
+        self.guarded(|| {
+            self.ensure_project_unlinked(id)?;
+            Ok(self.ports.tasks.delete_project(id)?)
+        })
     }
 
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError> {
@@ -704,6 +890,7 @@ impl Tasks for TaskService {
 
     async fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, TaskError> {
         self.guarded(|| {
+            self.ensure_task_unlinked(id)?;
             self.ensure_task_open(id)?;
             self.ensure_open(project)?;
             Ok(self.ports.tasks.assign_task(id, project)?)
@@ -721,6 +908,7 @@ impl Tasks for TaskService {
             return Ok(TaskEdit::Blank);
         }
         self.guarded(|| {
+            self.ensure_task_unlinked(id)?;
             self.ensure_task_open(id)?;
             Ok(self
                 .ports
@@ -732,6 +920,7 @@ impl Tasks for TaskService {
 
     async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, TaskError> {
         self.guarded(|| {
+            self.ensure_task_unlinked(id)?;
             self.ensure_task_open(id)?;
             Ok(self.ports.tasks.set_task_done(id, done)?)
         })
@@ -739,6 +928,7 @@ impl Tasks for TaskService {
 
     async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
         self.guarded(|| {
+            self.ensure_task_unlinked(id)?;
             self.ensure_task_open(id)?;
             Ok(self.ports.tasks.delete_task(id)?)
         })
@@ -770,6 +960,7 @@ impl Tasks for TaskService {
             repeats: None,
         };
         self.guarded(|| {
+            self.ensure_task_unlinked(task)?;
             self.ensure_task_open(task)?;
             Ok(if self.ports.tasks.add_subtask(&subtask)? {
                 SubtaskCreation::Created(subtask)
@@ -798,6 +989,7 @@ impl Tasks for TaskService {
             return Ok(TaskEdit::Blank);
         }
         self.guarded(|| {
+            self.ensure_subtask_unlinked(id)?;
             self.ensure_subtask_open(id)?;
             Ok(self
                 .ports
@@ -809,6 +1001,7 @@ impl Tasks for TaskService {
 
     async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, TaskError> {
         self.guarded(|| {
+            self.ensure_subtask_unlinked(id)?;
             self.ensure_subtask_open(id)?;
             Ok(self.ports.tasks.set_subtask_done(id, done)?)
         })
@@ -816,6 +1009,7 @@ impl Tasks for TaskService {
 
     async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, TaskError> {
         self.guarded(|| {
+            self.ensure_subtask_unlinked(id)?;
             self.ensure_subtask_open(id)?;
             Ok(self.ports.tasks.delete_subtask(id)?)
         })

@@ -1027,6 +1027,98 @@ mod tasks {
         let (_, subtasks) = api.call("GET", "/subtasks", None).await;
         assert_eq!(titles(&subtasks), ["Call"]);
     }
+
+    /// The linked Project "Shopping", its Linked Task "Water the plants" that repeats with the linked Subtask "Fill the
+    /// can". Returns the ids of the Project, the Task and the Subtask.
+    fn linked(api: &Api) -> (String, String, String) {
+        use pa_application::port::outbound::{SyncStore, TaskStore};
+        use pa_domain::tasks::{RemoteProject, RemoteTask};
+        let store = &api.fakes.store;
+        let remote = |id: &str, parent: Option<&str>, title: &str| RemoteTask {
+            id: id.into(),
+            project_id: "p1".into(),
+            parent: parent.map(str::to_string),
+            title: title.into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            repeats: Some("every day".into()),
+        };
+        let project = store
+            .put_linked_project(
+                "todoist",
+                &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
+            )
+            .unwrap();
+        let task =
+            store.put_linked_task("todoist", project, &remote("t1", None, "Water the plants")).unwrap();
+        store.put_linked_subtask("todoist", task, &remote("s1", Some("t1"), "Fill the can")).unwrap();
+        let subtask = store.all_subtasks().unwrap()[0].id;
+        (project.to_string(), task.to_string(), subtask.to_string())
+    }
+
+    #[tokio::test]
+    async fn changing_anything_linked_is_a_conflict() {
+        let api = api();
+        let (project, task, subtask) = linked(&api);
+        let mine = self::task(&api, "Mine", None).await;
+        let body = json!({ "title": "New", "description": "" });
+        let refused = [
+            ("PUT", format!("/tasks/{task}"), Some(body.clone()), "linked-task"),
+            ("PUT", format!("/tasks/{task}/done"), Some(json!({ "done": true })), "linked-task"),
+            ("DELETE", format!("/tasks/{task}"), None, "linked-task"),
+            ("PUT", format!("/tasks/{task}/project"), Some(json!({ "projectId": null })), "linked-task"),
+            ("POST", format!("/tasks/{task}/subtasks"), Some(body.clone()), "linked-task"),
+            ("PUT", format!("/subtasks/{subtask}"), Some(body.clone()), "linked-subtask"),
+            ("PUT", format!("/subtasks/{subtask}/done"), Some(json!({ "done": true })), "linked-subtask"),
+            ("DELETE", format!("/subtasks/{subtask}"), None, "linked-subtask"),
+            ("PUT", format!("/projects/{project}"), Some(body), "linked-project"),
+            (
+                "PUT",
+                format!("/projects/{project}/archived"),
+                Some(json!({ "archived": true })),
+                "linked-project",
+            ),
+            ("DELETE", format!("/projects/{project}"), None, "linked-project"),
+        ];
+
+        for (method, path, body, code) in refused {
+            let (status, problem) = api.call(method, &path, body).await;
+            assert_eq!((status, problem["code"].as_str()), (409, Some(code)), "{method} {path}");
+        }
+
+        let (status, _) =
+            api.call("PUT", &format!("/tasks/{task}/position"), Some(json!({ "position": 1 }))).await;
+        assert_eq!(status, 200);
+        let (status, _) =
+            api.call("PUT", &format!("/subtasks/{subtask}/position"), Some(json!({ "position": 0 }))).await;
+        assert_eq!(status, 200);
+        let (status, _) =
+            api.call("PUT", &format!("/tasks/{mine}/project"), Some(json!({ "projectId": project }))).await;
+        assert_eq!(status, 200);
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        assert_eq!(titles(&tasks), ["Mine", "Water the plants"]);
+    }
+
+    #[tokio::test]
+    async fn a_task_reads_with_the_connector_it_is_linked_to_and_its_rule_text() {
+        let api = api();
+        linked(&api);
+        task(&api, "Mine", None).await;
+
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+
+        assert_eq!(
+            (tasks[0]["linked"].clone(), tasks[0]["repeats"].clone()),
+            (json!("todoist"), json!("every day"))
+        );
+        assert_eq!((tasks[1]["linked"].clone(), tasks[1]["repeats"].clone()), (json!(null), json!(null)));
+        assert_eq!(
+            (subtasks[0]["linked"].clone(), subtasks[0]["repeats"].clone()),
+            (json!("todoist"), json!("every day"))
+        );
+    }
 }
 
 #[tokio::test]
@@ -1659,8 +1751,13 @@ mod sync {
         assert_eq!(status, 200);
         assert_eq!(connected["tokenSet"], true);
         assert_eq!(connected["connected"], true);
+        assert_eq!((connected["running"].clone(), connected["syncedAt"].clone()), (json!(true), json!(null)));
+        api.services.sync.run().await;
+        let (_, connected) = api.call("GET", "/sync", None).await;
+        assert_eq!(connected["running"], false);
         assert_eq!(connected["intervalMinutes"], 5);
         assert_eq!(connected["keepAll"], false);
+        assert_eq!(connected["keptIds"], json!([]));
         assert_eq!(
             connected["projects"],
             json!([
@@ -1690,8 +1787,10 @@ mod sync {
      {
         let api = with_extension();
         api.call("POST", "/sync/connect", None).await;
+        api.services.sync.run().await;
         let keep = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 5 });
         api.call("PUT", "/sync/settings", Some(keep)).await;
+        api.services.sync.run().await;
 
         let drop = json!({ "keepAll": false, "projectIds": [], "intervalMinutes": 5 });
         let (status, problem) = api.call("PUT", "/sync/settings", Some(drop.clone())).await;
@@ -1708,6 +1807,7 @@ mod sync {
         remove["unkept"] = json!("remove");
         let (status, _) = api.call("PUT", "/sync/settings", Some(remove)).await;
         assert_eq!(status, 200);
+        api.services.sync.run().await;
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks, json!([]));
     }
@@ -1716,9 +1816,12 @@ mod sync {
     async fn saving_the_settings_answers_the_new_view_and_an_interval_out_of_range_is_a_bad_request() {
         let api = with_extension();
         api.call("POST", "/sync/connect", None).await;
+        api.services.sync.run().await;
 
         let settings = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 10 });
-        let (status, view) = api.call("PUT", "/sync/settings", Some(settings)).await;
+        let (status, _) = api.call("PUT", "/sync/settings", Some(settings)).await;
+        api.services.sync.run().await;
+        let (_, view) = api.call("GET", "/sync", None).await;
 
         assert_eq!(status, 200);
         assert_eq!((view["keepAll"].clone(), view["intervalMinutes"].clone()), (json!(false), json!(10)));
@@ -1730,6 +1833,7 @@ mod sync {
             .map(|p| p["projectId"].as_str().unwrap())
             .collect();
         assert_eq!(chosen, ["p1"]);
+        assert_eq!(view["keptIds"], json!(["p1"]));
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks[0]["title"], "Buy milk");
         let bad = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 0 });
@@ -1740,5 +1844,27 @@ mod sync {
         assert_eq!((status, view["connected"].clone()), (200, json!(false)));
         let (status, _) = api.call("POST", "/sync/run", None).await;
         assert_eq!(status, 200);
+    }
+
+    #[tokio::test]
+    async fn after_erase_everything_the_view_still_names_the_kept_projects_so_a_save_of_the_interval_keeps_them()
+     {
+        let api = with_extension();
+        api.call("POST", "/sync/connect", None).await;
+        api.services.sync.run().await;
+        let keep = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 5 });
+        api.call("PUT", "/sync/settings", Some(keep)).await;
+        api.services.sync.run().await;
+        api.call("POST", "/personal-data/erase", Some(json!({ "confirmation": "ERASE" }))).await;
+
+        let (_, view) = api.call("GET", "/sync", None).await;
+        assert_eq!((view["projects"].clone(), view["keptIds"].clone()), (json!([]), json!(["p1"])));
+        let interval_only = json!({ "keepAll": false, "projectIds": view["keptIds"], "intervalMinutes": 10 });
+        let (status, saved) = api.call("PUT", "/sync/settings", Some(interval_only)).await;
+
+        assert_eq!(
+            (status, saved["keptIds"].clone(), saved["intervalMinutes"].clone()),
+            (200, json!(["p1"]), json!(10))
+        );
     }
 }
