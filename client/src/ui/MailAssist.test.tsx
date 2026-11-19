@@ -25,6 +25,13 @@ describe("VerdictNotice", () => {
     expect(html).not.toContain('role="alert"');
   });
 
+  it("warns of a failed sender check alone without the model's all-clear reason, never safe", () => {
+    const html = renderToStaticMarkup(<VerdictNotice verdict={{ ...quiet, auth: "fail" }} />);
+
+    expect(html).toContain("Sender check failed");
+    expect(html.toLowerCase()).not.toContain("safe");
+  });
+
   it("shows only the sender check without a flag: no warning, no reason, never safe", () => {
     const html = renderToStaticMarkup(<VerdictNotice verdict={quiet} />);
 

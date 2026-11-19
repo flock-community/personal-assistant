@@ -277,7 +277,10 @@ export function VerdictNotice({ ref, verdict, children }: { ref?: RefObject<HTML
                 {heading}
               </h3>
             ))}
-            <p className="m-0 mt-1 text-sm break-words text-ink">{verdict.reason}</p>
+            {/* The reason explains the model's flags. With only a failed sender check it is the model's all-clear. */}
+            {(verdict.spamOrPhishing || verdict.assistantInstructions) && (
+              <p className="m-0 mt-1 text-sm break-words text-ink">{verdict.reason}</p>
+            )}
             <p className="m-0 mt-2 font-mono text-xs text-muted">{senderCheck(verdict)}</p>
           </div>
         </section>

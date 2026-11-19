@@ -1151,11 +1151,14 @@ pub fn verdict_lines(verdict: &MailVerdict) -> Vec<Line<'static>> {
     if headings.is_empty() {
         return vec![check];
     }
-    vec![
-        Line::styled(headings.join(" · "), Style::new().fg(CARNELIAN).add_modifier(Modifier::BOLD)),
-        Line::raw(verdict.reason.clone()),
-        check,
-    ]
+    let mut out =
+        vec![Line::styled(headings.join(" · "), Style::new().fg(CARNELIAN).add_modifier(Modifier::BOLD))];
+    // The reason explains the model's flags. With only a failed sender check it is the model's all-clear.
+    if verdict.spam_or_phishing || verdict.assistant_instructions {
+        out.push(Line::raw(verdict.reason.clone()));
+    }
+    out.push(check);
+    out
 }
 
 fn assist_lines(assist: &MailAssist) -> Vec<Line<'static>> {
@@ -1718,6 +1721,17 @@ mod tests {
             auth_domain: Some("example.com".into()),
             reason: "Asks for your bank login".into(),
         }
+    }
+
+    #[test]
+    fn a_warning_raised_only_by_the_failed_sender_check_does_not_show_the_models_all_clear_reason() {
+        let all_clear =
+            MailVerdict { reason: "A personal mail, safe to read.".into(), ..verdict(false, false, "fail") };
+
+        let text: Vec<String> = verdict_lines(&all_clear).iter().map(ToString::to_string).collect();
+
+        assert_eq!(text[0], "Sender check failed");
+        assert!(!text.join(" ").to_lowercase().contains("safe"), "{text:?}");
     }
 
     #[test]
