@@ -179,6 +179,10 @@ impl ModelGateway for StubModel {
         Err(ModelError::Failed("no mail assist".into()))
     }
 
+    async fn draft_mail_reply(&self, _: &MailPrompt) -> Result<String, ModelError> {
+        Err(ModelError::Failed("no mail assist".into()))
+    }
+
     async fn summarize_round(&self, _: &RoundPrompt) -> Result<BriefReply, ModelError> {
         Err(ModelError::Failed("no rounds".into()))
     }

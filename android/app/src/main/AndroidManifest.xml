@@ -9,35 +9,42 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- allowBackup off: the queue holds voice notes, which must not leave the phone in a cloud backup (ADR 0034). -->
+    <!-- allowBackup off: the queue holds voice notes, and the WebView's storage the client's Capture Buffer: neither may
+         leave the phone in a cloud backup (ADR 0034, ADR 0044). -->
     <application
-        android:name=".BraindumpApp"
+        android:name=".AssistantApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security"
-        android:theme="@style/Theme.Braindump">
+        android:theme="@style/Theme.Assistant">
 
-        <!-- Opening the app from its icon shows the screen. The assist action, the side button's press and hold,
-             starts a recording, and the next one stops it. showWhenLocked and turnScreenOn let that work from sleep,
-             without unlocking. -->
+        <!-- The one screen (ADR 0044): the client and the Voice notes view. The icon opens the client. The assist action, the
+             side button's press and hold, opens Voice notes and starts a recording, and the next one stops it; the
+             screen then shows over the lock screen and turns the screen on, from code, and only the recorder shows
+             there (ADR 0034). The phone can be chosen to use this app as its digital assistant app. The configuration
+             changes keep the client when the phone folds or turns. -->
         <activity
-            android:name=".RecordActivity"
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
             android:exported="true"
             android:launchMode="singleTask"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Lets the user choose this app as the phone's digital assistant app, so that the gesture for the
-                 assistant, press and hold of the side button on a Samsung phone, opens it. -->
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- The share sheet: text or a link from another app goes to the client's composer, in a new Session. The
+                 user sends it; the app sends nothing on its own (ADR 0045). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

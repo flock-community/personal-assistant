@@ -359,7 +359,10 @@ fn mail_card(frame: &mut Frame, mail: &MailBox, area: Rect) {
         let rect = centered(area, area.width.saturating_sub(4).min(110), area.height.saturating_sub(2));
         let block = Block::bordered()
             .title(" ◈ MAIL ")
-            .title_bottom(Line::styled(" ↑/↓ PgUp/PgDn scroll · esc back to the list ", fg(FAINT)))
+            .title_bottom(Line::styled(
+                " ↑/↓ PgUp/PgDn scroll · d discuss in chat · esc back to the list ",
+                fg(FAINT),
+            ))
             .border_style(fg(GOLD_DIM))
             .style(Style::new().bg(SURFACE));
         frame.render_widget(Clear, rect);
@@ -541,7 +544,10 @@ mod tests {
             truncated: false,
         })));
         let read = text(&app, 100, 20);
-        assert!(read.contains("See you at 14:00") && read.contains("esc back to the list"), "{read}");
+        assert!(
+            read.contains("See you at 14:00") && read.contains("d discuss in chat · esc back to the list"),
+            "{read}"
+        );
     }
 
     #[test]

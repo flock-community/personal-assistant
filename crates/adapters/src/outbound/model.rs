@@ -467,6 +467,12 @@ impl ModelGateway for ModelServerGateway {
         wire::parse_verdict(&self.complete(&body, "mail verdict").await?)
     }
 
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.mail)];
+        self.complete(&self.request(messages, false), "mail reply").await
+    }
+
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
         let messages =
             vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];

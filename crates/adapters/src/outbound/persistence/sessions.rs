@@ -116,6 +116,33 @@ fn append(c: &Connection, id: &SessionId, messages: &[Message]) -> rusqlite::Res
     Ok(appended)
 }
 
+fn insert_exchanges(
+    c: &Connection,
+    id: &SessionId,
+    reply: &AssistantMessage,
+    exchanges: &[ToolExchange],
+) -> rusqlite::Result<()> {
+    for (position, exchange) in exchanges.iter().enumerate() {
+        c.execute(
+            "INSERT INTO connector_exchanges (id, session_id, reply_id, position, call_id, model_tool, arguments, result, connector_content, authored_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                Id(uuid::Uuid::new_v4()),
+                id.0,
+                Id(reply.id.0),
+                position as i64,
+                exchange.call.id,
+                exchange.call.name,
+                exchange.call.arguments,
+                exchange.result,
+                exchange.connector_content,
+                encode_instant(reply.authored_at),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 impl SessionRepository for SqliteStore {
     fn find(&self, id: &SessionId) -> Result<Option<Session>, StoreError> {
         self.with(|c| find_session(c, id))
@@ -220,26 +247,25 @@ impl SessionRepository for SqliteStore {
             if append(c, id, &[Message::Assistant(reply.clone())])?.is_empty() {
                 return Ok(());
             }
-            for (position, exchange) in exchanges.iter().enumerate() {
-                c.execute(
-                    "INSERT INTO connector_exchanges (id, session_id, reply_id, position, call_id, model_tool, arguments, result, connector_content, authored_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                    params![
-                        Id(uuid::Uuid::new_v4()),
-                        id.0,
-                        Id(reply.id.0),
-                        position as i64,
-                        exchange.call.id,
-                        exchange.call.name,
-                        exchange.call.arguments,
-                        exchange.result,
-                        exchange.connector_content,
-                        encode_instant(reply.authored_at),
-                    ],
-                )?;
-            }
+            insert_exchanges(c, id, reply, exchanges)?;
             c.execute("INSERT INTO pending_extractions (reply_id) VALUES (?1)", [Id(reply.id.0)])?;
             Ok(())
+        })
+    }
+
+    fn open_with_exchange(
+        &self,
+        session: &Session,
+        opening: &AssistantMessage,
+        exchange: &ToolExchange,
+    ) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            c.execute(
+                "INSERT INTO sessions (id, opened_at) VALUES (?1, ?2)",
+                params![session.id.0, encode_instant(session.opened_at)],
+            )?;
+            append(c, &session.id, &[Message::Assistant(opening.clone())])?;
+            insert_exchanges(c, &session.id, opening, std::slice::from_ref(exchange))
         })
     }
 
@@ -287,6 +313,18 @@ impl SessionRepository for SqliteStore {
             )
         })
         .map(drop)
+    }
+
+    fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0
+                 WHERE result <> '' AND session_id IN (
+                     SELECT s.id FROM sessions s WHERE s.opened_at < ?1
+                     AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER'))",
+                [encode_instant(opened_before)],
+            )
+        })
     }
 
     fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError> {

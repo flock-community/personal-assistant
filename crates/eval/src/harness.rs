@@ -178,6 +178,10 @@ impl ModelGateway for RecordingModel {
         self.inner.check_mail(prompt).await
     }
 
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.inner.draft_mail_reply(prompt).await
+    }
+
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
         self.inner.summarize_round(prompt).await
     }

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Braindump</string>
+    <string name="app_name">Assistant</string>
     <string name="brand">Braindump</string>
-    <string name="brand_detail">Voice notes</string>
+    <!-- Until the client has told the app the assistant's name. -->
+    <string name="assistant_name_default">Milo</string>
     <string name="recording">Recording</string>
     <string name="recording_hint">Press the side button again, or tap Stop, to send it.</string>
     <string name="saved">Saved</string>
@@ -31,23 +32,11 @@
     <string name="address_label">Address of the assistant</string>
     <string name="address_hint">https://laptop.tailnet.ts.net</string>
     <string name="address_missing">Unlock the phone and enter the address of the assistant. Voice notes wait on this phone until then.</string>
-    <string name="address_missing_unlocked">Enter the address of the assistant below. Voice notes wait on this phone until then.</string>
     <string name="address_invalid">Enter an https address.</string>
-    <string name="save">Save</string>
-    <string name="theme_label">Theme</string>
-    <string name="transcription_label">Transcription</string>
-    <string name="transcription_laptop">On the laptop</string>
-    <string name="transcription_phone">On this phone</string>
-    <string name="language_label">Language</string>
+    <string name="address_confirm_title">Move to this address?</string>
+    <string name="address_confirm_body">%1$s\n\nThe assistant\'s client then loads from there, and every voice note goes there.</string>
     <string name="language_dutch">Nederlands</string>
     <string name="language_english">English</string>
-    <string name="pack_checking">Checking the speech pack…</string>
-    <string name="pack_installed">The speech pack for this language is on the phone. The audio never leaves it.</string>
-    <string name="pack_downloading">The speech pack for this language is downloading.</string>
-    <string name="pack_available">The speech pack for this language is not on the phone yet. Voice notes are kept aside until it is.</string>
-    <string name="pack_unsupported">This phone cannot transcribe this language on the device.</string>
-    <string name="pack_no_recogniser">This phone has no on-device speech recognition. Transcribe on the laptop instead.</string>
-    <string name="download_pack">Download</string>
     <string name="transcribing">Transcribing</string>
     <string name="transcribing_hint">On this phone. The audio does not leave it.</string>
     <string name="notification_transcribing">Transcribing a voice note</string>
@@ -56,9 +45,15 @@
         <item quantity="one">This phone could not transcribe %d voice note. It stays on the phone.</item>
         <item quantity="other">This phone could not transcribe %d voice notes. They stay on the phone.</item>
     </plurals>
-    <string name="theme_jarvis">Jarvis</string>
-    <string name="theme_gilded">Gilded</string>
-    <string name="theme_catppuccin_mocha">Catppuccin Mocha</string>
     <string name="channel_recording">Recording</string>
     <string name="notification_recording">Recording a voice note</string>
+    <string name="tab_voice_notes">Voice notes</string>
+    <string name="connect">Connect</string>
+    <string name="connect_first">Connect</string>
+    <string name="connect_first_body">Enter the address of your assistant. Voice notes record without it and wait on this phone.</string>
+    <string name="connect_connecting">Connecting</string>
+    <string name="connect_unreachable">Unreachable</string>
+    <string name="connect_unreachable_body">The assistant does not answer at this address. Is the address right, the laptop awake, and Tailscale on? Voice notes still record and wait on this phone.</string>
+    <string name="address_missing_short">No address yet: connect under ‹ Assistant. Voice notes wait on this phone until then.</string>
+    <string name="to_assistant">‹ Assistant</string>
 </resources>

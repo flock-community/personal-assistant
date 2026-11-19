@@ -31,7 +31,7 @@ describe("settings", () => {
     expect(parseField(count, "3")).toEqual({ value: 3 });
   });
 
-  it("the mail assist section has the ten settings with the backend's ranges", () => {
+  it("the mail assist section has its twelve settings with the backend's ranges", () => {
     const section = SECTIONS.find((s) => s.id === "mail-assist")!;
 
     expect(section.fields.map((f) => f.key)).toEqual([
@@ -43,6 +43,7 @@ describe("settings", () => {
       "mail_assist.draft.ttl_days",
       "mail_assist.wake_minutes",
       "mail_assist.sweep_every_hours",
+      "mail_assist.summarize_on_open",
       "mail_assist.prefetch",
       "mail_assist.prefetch_every_hours",
       "mail_assist.prefetch_max_mails",
@@ -53,6 +54,7 @@ describe("settings", () => {
     expect(parseField(field("mail_assist.prefetch_max_mails"), "0")).toEqual({ problem: expect.any(String) });
     expect(parseField(field("mail_assist.prefetch_max_mails"), "1")).toEqual({ value: 1 });
     expect(field("mail_assist.prefetch").kind).toBe("switch");
+    expect(field("mail_assist.summarize_on_open").kind).toBe("switch");
     expect(field("mail_assist.prefetch_every_hours").shownWhen).toBe("mail_assist.prefetch");
     expect(field("mail_assist.prefetch_max_mails").shownWhen).toBe("mail_assist.prefetch");
     expect(field("mail_assist.wake_minutes").shownWhen).toBeUndefined();
@@ -92,6 +94,7 @@ describe("settings", () => {
       "place.location",
       "place.zone",
       "calendar.days",
+      "mail_assist.summarize_on_open",
       "mail_assist.prefetch",
       "rounds.enabled",
       "rounds.quiet_start",

@@ -133,6 +133,7 @@ pub struct MailAssistConfig {
     pub prefetch: bool,
     pub prefetch_every_hours: u32,
     pub prefetch_max_mails: u32,
+    pub summarize_on_open: bool,
 }
 
 impl From<MailAssistSettings> for MailAssistConfig {
@@ -147,6 +148,7 @@ impl From<MailAssistSettings> for MailAssistConfig {
             prefetch: m.prefetch,
             prefetch_every_hours: m.prefetch_every_hours,
             prefetch_max_mails: m.prefetch_max_mails,
+            summarize_on_open: m.summarize_on_open,
         }
     }
 }
@@ -729,6 +731,7 @@ impl Config {
                     prefetch: m.prefetch,
                     prefetch_every_hours: m.prefetch_every_hours,
                     prefetch_max_mails: m.prefetch_max_mails,
+                    summarize_on_open: m.summarize_on_open,
                 }
             },
             rounds: (&self.rounds).into(),

@@ -4,11 +4,13 @@ import type {Wirespec} from '../Wirespec';
 import type {SessionId} from './SessionId';
 import type {Instant} from './Instant';
 import type {Message} from './Message';
+import type {SessionMail} from './SessionMail';
 export type Session = {
   "sessionId": SessionId,
   "openedAt": Instant,
   "closedAt": Instant | undefined,
   "thread": string | undefined,
   "title": string | undefined,
-  "messages": Message[]
+  "messages": Message[],
+  "mail": SessionMail | undefined
 }

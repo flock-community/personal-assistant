@@ -381,10 +381,12 @@ impl<'t> ContextAssembler<'t> {
             start -= 1;
         }
         // An exchange stays with its reply: the window neither starts on an exchange nor between one and its reply.
+        // The start of the Session splits nothing; a mail attached with Discuss in chat is there (ADR 0044).
         let splits_exchange = |index: usize| {
-            index < candidates.len()
+            index > 0
+                && index < candidates.len()
                 && (matches!(candidates[index], Message::Exchange(_))
-                    || (index > 0 && matches!(candidates[index - 1], Message::Exchange(_))))
+                    || matches!(candidates[index - 1], Message::Exchange(_)))
         };
         while splits_exchange(start) {
             start += 1;

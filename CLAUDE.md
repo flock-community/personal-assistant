@@ -11,6 +11,13 @@ Issues live in Linear (team `Personal Assistant`), via the `linear-server` MCP t
 
 Single-context: `CONTEXT.md` at the root, ADRs in `docs/adr/`. See `docs/agents/domain.md`.
 
+## Verification
+
+No CI runs on a push or a pull request: the workflows in `.github/workflows/` are paused and start only by hand. Local
+verification is therefore the only check a change gets. Every change must be supported by some form of verification:
+automated tests (`make check`, and `npm run check` in `client/`), a manual test, or a dry run. Say in the report which
+one you ran and what it showed.
+
 ## The user's data
 
 The user's own assistant (`make assistant`) listens on 18080 and keeps its database in

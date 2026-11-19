@@ -36,6 +36,15 @@ describe("httpTransport", () => {
     await expect(httpTransport().getSession("s1")).rejects.toBeInstanceOf(Unreachable);
   });
 
+  it("throws BackendRejected on the model's 503 model-unavailable, and Unreachable on any other 503", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(JSON.stringify({ code: "model-unavailable" }), { status: 503 })));
+    await expect(httpTransport().summarizeMail("m1")).rejects.toMatchObject({ code: "model-unavailable" });
+
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("Service Unavailable", { status: 503 })));
+    await expect(httpTransport().summarizeMail("m1")).rejects.toBeInstanceOf(Unreachable);
+    await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
+  });
+
   it("throws BackendRejected, not Unreachable, on a 400 from a backend that answered", async () => {
     vi.stubGlobal(
       "fetch",

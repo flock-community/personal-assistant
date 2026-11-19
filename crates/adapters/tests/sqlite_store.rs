@@ -1190,6 +1190,22 @@ mod mail_assist {
     }
 
     #[test]
+    fn deleting_one_kind_of_a_mail_keeps_its_other_rows_and_other_mails() {
+        let db = db();
+        for kind in [MailAssistKind::Summary, MailAssistKind::Draft] {
+            store(&db).save(&entry("m1", kind, 1)).unwrap();
+        }
+        store(&db).save(&entry("m2", MailAssistKind::Draft, 1)).unwrap();
+
+        assert_eq!(store(&db).delete("m1", MailAssistKind::Draft).unwrap(), 1);
+        assert_eq!(store(&db).delete("m1", MailAssistKind::Draft).unwrap(), 0);
+
+        assert!(store(&db).find("m1", MailAssistKind::Summary).unwrap().is_some());
+        assert!(store(&db).find("m2", MailAssistKind::Draft).unwrap().is_some());
+        assert_eq!(store(&db).all().unwrap().len(), 2);
+    }
+
+    #[test]
     fn a_last_run_time_survives_a_reopen() {
         let db = db();
         assert_eq!(store(&db).last_run("sweep").unwrap(), None);

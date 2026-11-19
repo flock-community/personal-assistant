@@ -23,6 +23,10 @@ import type {
   AuditPage,
   MemoryShortfall,
   Calendar,
+  DraftRevisionRequest,
+  MailAssist,
+  MailDraft,
+  MailVerdictView,
   MailLabels,
   MailList,
   MailMessage,
@@ -35,6 +39,7 @@ import type {
   Problem,
   RetryRequest,
   Session,
+  SessionMail,
   SessionSummary,
   SendMessages,
   SendMessagesReceipt,
@@ -53,6 +58,8 @@ interface StoredSession {
   openedAt: string;
   closedAt?: string;
   messages: Message[];
+  /** Set for a Session opened with Discuss in chat; mailId goes when the mail is removed. */
+  mail?: SessionMail;
 }
 
 export interface Store {
@@ -87,6 +94,8 @@ export interface Store {
   vault: { path: string | null; writableFolder: string; source: "SAVED" | "CONFIGURATION" | "NONE"; available: boolean };
   /** Uploads (ADR 0044), by id, with their bytes. The fake trusts the declared type. */
   attachments: Map<string, { info: Attachment; bytes: Buffer }>;
+  /** What the fake stored per mail: summary, verdict and draft, as GET /mail/{id}/assist reports them. */
+  mailAssist: Map<string, MailAssist>;
 }
 
 export interface FakeRelation {
@@ -133,6 +142,7 @@ export function createStore(): Store {
     links: [{ factId: "rf-4", statement: "Al is Alice.", a: "r-al", b: "r-alice" }],
     harness: structuredClone(HARNESS_DEFAULTS),
     vault: { path: null, writableFolder: "Assistant", source: "NONE", available: false },
+    mailAssist: new Map(),
   };
 }
 
@@ -170,6 +180,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     prefetch: false,
     prefetchEveryHours: 1,
     prefetchMaxMails: 25,
+    summarizeOnOpen: false,
   },
   rounds: {
     enabled: false,
@@ -483,7 +494,7 @@ export function getSession(store: Store, sessionId: string): GetSessionResult {
   if (!session) {
     return { status: 404, body: problem("unknown-session") };
   }
-  return { status: 200, body: { ...summary(session), messages: session.messages } };
+  return { status: 200, body: { ...summary(session), messages: session.messages, mail: session.mail } };
 }
 
 /** Every Session with a message from the user, newest first. */
@@ -513,7 +524,7 @@ export function openSession(store: Store, onboarding: boolean): Session {
       recalled: [],
     });
   }
-  return { ...summary(session), messages: session.messages };
+  return { ...summary(session), messages: session.messages, mail: session.mail };
 }
 
 export function closeSession(store: Store, sessionId: string): GetSessionResult {
@@ -684,6 +695,98 @@ export function mailMessage(id: string): MailMessage | undefined {
   if (!found) return undefined;
   const { labels: _labels, ...message } = found;
   return message;
+}
+
+/** How long the fake model takes for a summary, a verdict or a reply, so the client's waiting states show. */
+export const MAIL_ASSIST_DELAY_MS = 800;
+
+/** What is stored for the mail. No model call. */
+export function mailAssist(store: Store, id: string): MailAssist {
+  return store.mailAssist.get(id) ?? { summary: undefined, verdict: undefined, draft: undefined };
+}
+
+type MailAssistResult<T> = { status: 200; body: T } | { status: 404; body: Problem };
+
+function assisted<T>(store: Store, id: string, write: (mail: MailMessage, stored: MailAssist) => T): MailAssistResult<T> {
+  const mail = mailMessage(id);
+  if (!mail) return { status: 404, body: problem("mail-not-found") };
+  return { status: 200, body: write(mail, mailAssist(store, id)) };
+}
+
+/** A canned summary, stored on the first ask. */
+export function summarizeMail(store: Store, id: string): MailAssistResult<{ summary: string }> {
+  return assisted(store, id, (mail, stored) => {
+    const summary = stored.summary ?? `${mail.from.replace(/ <.*>$/, "")} writes about "${mail.subject || "(no subject)"}". A canned summary from the fake backend.`;
+    store.mailAssist.set(id, { ...stored, summary });
+    return { summary };
+  });
+}
+
+/** A canned verdict, stored on the first ask. The newsletter is flagged, so the warning shows. */
+export function checkMail(store: Store, id: string): MailAssistResult<MailVerdictView> {
+  return assisted(store, id, (mail, stored) => {
+    const flagged = mail.id === "m4";
+    const verdict = stored.verdict ?? {
+      spamOrPhishing: flagged,
+      assistantInstructions: false,
+      auth: flagged ? "fail" : "pass",
+      authDomain: mail.from.match(/@([^>]+)>/)?.[1],
+      reason: flagged ? "A bulk newsletter from a sender that failed the check." : "A personal mail from a known sender.",
+    };
+    store.mailAssist.set(id, { ...stored, verdict });
+    return verdict;
+  });
+}
+
+/** A canned reply that names the instruction it was asked with. Nothing is stored. */
+export function reviseMailDraft(store: Store, id: string, request: DraftRevisionRequest): MailAssistResult<{ body: string }> {
+  return assisted(store, id, (mail) => {
+    const asked = request.instruction ? ` (as asked: ${request.instruction})` : "";
+    const base = request.current ? `${request.current.trim()}\n\nRevised by the fake backend${asked}.` : `Hi,\n\nThanks for your mail about "${mail.subject}".${asked}\n\nBest`;
+    return { body: base };
+  });
+}
+
+/** Saves the draft over the one stored. 409 drafts-full past the cap of the settings. */
+export function saveMailDraft(store: Store, id: string, body: string): MailAssistResult<MailDraft> | { status: 409; body: Problem } {
+  const cap = store.harness.mailAssist?.draft?.cap ?? 100;
+  const drafts = [...store.mailAssist.values()].filter((stored) => stored.draft).length;
+  if (!mailAssist(store, id).draft && drafts >= cap) return { status: 409, body: problem("drafts-full") };
+  return assisted(store, id, (_, stored) => {
+    const ttlDays = store.harness.mailAssist?.draft?.ttlDays ?? 60;
+    const draft = { body, keptUntil: new Date(Date.now() + ttlDays * 86_400_000).toISOString() };
+    store.mailAssist.set(id, { ...stored, draft });
+    return draft;
+  });
+}
+
+/** A new Session with the mail attached to its opening Message (ADR 0044). The fake keeps only the mail id. */
+export function discussMail(store: Store, id: string): MailAssistResult<Session> {
+  return assisted(store, id, () => {
+    const session = mintSession(store, new Date().toISOString());
+    session.messages.push({
+      role: "ASSISTANT",
+      messageId: crypto.randomUUID(),
+      authoredAt: session.openedAt,
+      text: "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?",
+      answers: [],
+      recalled: [],
+    });
+    session.mail = { mailId: id };
+    return { ...summary(session), messages: session.messages, mail: session.mail };
+  });
+}
+
+export function removeSessionMail(store: Store, sessionId: string): GetSessionResult {
+  const session = store.sessions.get(sessionId);
+  if (!session?.mail) return { status: 404, body: problem("mail-not-found") };
+  session.mail = { mailId: undefined };
+  return getSession(store, sessionId);
+}
+
+export function deleteMailDraft(store: Store, id: string): void {
+  const stored = store.mailAssist.get(id);
+  if (stored) store.mailAssist.set(id, { ...stored, draft: undefined });
 }
 
 /** A few events from today on, with a UTC offset like a backend whose place is on UTC. */
@@ -1113,7 +1216,7 @@ export function fakeBackend(): Plugin {
           return;
         }
 
-        const sessionMatch = /^\/sessions\/([^/]+)(\/close)?$/.exec(url);
+        const sessionMatch = /^\/sessions\/([^/]+)(\/close|\/mail)?$/.exec(url);
         const isMessagesRoute = url === "/messages";
         const isNotebookRoute = url === "/notebook";
         const isAuditRoute = url === "/audit";
@@ -1122,11 +1225,12 @@ export function fakeBackend(): Plugin {
         const isCalendarRoute = /^\/calendar(\?.*)?$/.test(url);
         const isAssistantRoute = url === "/assistant" || url === "/assistant/name" || url === "/modes";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
+        const mailAssistMatch = /^\/mail\/([^/?]+)\/(assist|summary|verdict|draft|draft\/revision|discuss)$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const isEraseEverythingRoute = url === "/personal-data/erase";
         const relationMatch = /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !isFactsRoute && !relationMatch && !isAssistantRoute && !isEraseEverythingRoute) {
+        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !mailAssistMatch && !isFactsRoute && !relationMatch && !isAssistantRoute && !isEraseEverythingRoute) {
           next();
           return;
         }
@@ -1246,6 +1350,31 @@ export function fakeBackend(): Plugin {
           log({ method, path: url, status: 200 });
           return;
         }
+        if (mailAssistMatch) {
+          const id = decodeURIComponent(mailAssistMatch[1]!);
+          const part = mailAssistMatch[2];
+          const answer = (result: { status: number; body?: unknown }) => {
+            if (result.body === undefined) {
+              res.statusCode = result.status;
+              res.end();
+            } else sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          };
+          const later = (result: () => { status: number; body: unknown }) => setTimeout(() => answer(result()), MAIL_ASSIST_DELAY_MS);
+          if (method === "GET" && part === "assist") answer({ status: 200, body: mailAssist(store, id) });
+          else if (method === "POST" && part === "summary") later(() => summarizeMail(store, id));
+          else if (method === "POST" && part === "verdict") later(() => checkMail(store, id));
+          else if (method === "POST" && part === "draft/revision")
+            void readBody(req).then((body) => later(() => reviseMailDraft(store, id, JSON.parse(body || "{}") as DraftRevisionRequest)));
+          else if (method === "PUT" && part === "draft")
+            void readBody(req).then((body) => answer(saveMailDraft(store, id, (JSON.parse(body) as { body: string }).body)));
+          else if (method === "DELETE" && part === "draft") {
+            deleteMailDraft(store, id);
+            answer({ status: 204 });
+          } else if (method === "POST" && part === "discuss") answer(discussMail(store, id));
+          else next();
+          return;
+        }
         if (method === "GET" && mailMatch) {
           const [, id, search] = mailMatch;
           if (id === "labels") sendJson(res, 200, MAIL_LABELS);
@@ -1275,8 +1404,14 @@ export function fakeBackend(): Plugin {
           return;
         }
         const sessionId = sessionMatch?.[1];
-        if (method === "POST" && sessionId !== undefined && sessionMatch?.[2]) {
+        if (method === "POST" && sessionId !== undefined && sessionMatch?.[2] === "/close") {
           const result = closeSession(store, decodeURIComponent(sessionId));
+          sendJson(res, result.status, result.body);
+          log({ method, path: url, status: result.status });
+          return;
+        }
+        if (method === "DELETE" && sessionId !== undefined && sessionMatch?.[2] === "/mail") {
+          const result = removeSessionMail(store, decodeURIComponent(sessionId));
           sendJson(res, result.status, result.body);
           log({ method, path: url, status: result.status });
           return;

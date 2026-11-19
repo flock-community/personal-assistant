@@ -129,6 +129,7 @@ export const SECTIONS: Section[] = [
       { key: "mail_assist.draft.ttl_days", label: "Draft lifetime", kind: "count", min: 1, max: 365, unit: "days", advanced: true },
       { key: "mail_assist.wake_minutes", label: "Wake every", kind: "count", min: 1, max: 1440, unit: "min", advanced: true },
       { key: "mail_assist.sweep_every_hours", label: "Delete old rows every", kind: "count", min: 1, max: 168, unit: "h", advanced: true },
+      { key: "mail_assist.summarize_on_open", label: "Summarise and check on open", kind: "switch", hint: "Summarise and check a mail when you open it. Off: press the button in the mail." },
       { key: "mail_assist.prefetch", label: "Prefetch", kind: "switch", hint: "Summarise and check new mail in the background, before you open it." },
       { key: "mail_assist.prefetch_every_hours", label: "Prefetch every", kind: "count", min: 1, max: 168, unit: "h", shownWhen: "mail_assist.prefetch", advanced: true },
       { key: "mail_assist.prefetch_max_mails", label: "Mails per prefetch", kind: "count", min: 1, max: 200, unit: "mails", shownWhen: "mail_assist.prefetch", advanced: true },

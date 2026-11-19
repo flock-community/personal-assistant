@@ -116,6 +116,8 @@ sweep_every_hours = 6
 prefetch = false
 prefetch_every_hours = 1
 prefetch_max_mails = 25
+# The client summarises and checks a mail when you open it. Off: press the button in the mail.
+summarize_on_open = false
 
 # Rounds (ADR 0040): while you are idle, the assistant reads the Vault notes you changed in the last lookback_hours,
 # the open `- [ ]` note tasks in them, the calendar events of the next 24 hours and, with sources.mail, the newest inbox

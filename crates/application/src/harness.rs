@@ -67,7 +67,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 59] = [
+pub const SPECS: [Spec; 60] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -106,6 +106,7 @@ pub const SPECS: [Spec; 59] = [
     spec("mail_assist.wake_minutes", Kind::Count, 1.0, 1_440.0, Applies::Live),
     spec("mail_assist.sweep_every_hours", Kind::Count, 1.0, 168.0, Applies::Live),
     switch("mail_assist.prefetch", Applies::Live),
+    switch("mail_assist.summarize_on_open", Applies::Live),
     spec("mail_assist.prefetch_every_hours", Kind::Count, 1.0, 168.0, Applies::Live),
     spec("mail_assist.prefetch_max_mails", Kind::Count, 1.0, 200.0, Applies::Live),
     switch("rounds.enabled", Applies::Live),
@@ -212,6 +213,7 @@ impl Harness {
             "mail_assist.wake_minutes" => Slot::Small(&mut s.mail_assist.wake_minutes),
             "mail_assist.sweep_every_hours" => Slot::Small(&mut s.mail_assist.sweep_every_hours),
             "mail_assist.prefetch" => Slot::Switch(&mut s.mail_assist.prefetch),
+            "mail_assist.summarize_on_open" => Slot::Switch(&mut s.mail_assist.summarize_on_open),
             "mail_assist.prefetch_every_hours" => Slot::Small(&mut s.mail_assist.prefetch_every_hours),
             "mail_assist.prefetch_max_mails" => Slot::Small(&mut s.mail_assist.prefetch_max_mails),
             "rounds.enabled" => Slot::Switch(&mut s.rounds.enabled),

@@ -188,6 +188,10 @@ impl ModelGateway for MemoryWatch {
         self.observe(self.inner.check_mail(prompt).await, true)
     }
 
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.observe(self.inner.draft_mail_reply(prompt).await, true)
+    }
+
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
         self.observe(self.inner.summarize_round(prompt).await, true)
     }

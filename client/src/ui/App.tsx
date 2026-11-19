@@ -1,6 +1,6 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMediaQuery } from "./motion";
-import { BufferFull, CaptureBuffer, persistenceState, type PersistenceState } from "../capture/buffer";
+import { BufferFull, CaptureBuffer, persistenceKept, persistenceState, type PersistenceState } from "../capture/buffer";
 import { drain, settled } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
@@ -26,9 +26,11 @@ import {
   type ReplyStats,
   type SessionId,
   type SessionSummary,
+  type SessionView,
   type StandingApproval,
   type VaultView,
 } from "../capture/port";
+import { AttachedMail, UseAsDraft } from "./MailChat";
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
@@ -42,6 +44,7 @@ import { composerMode, heldMode, hold, loadCachedCatalog, loadHeldModes, menuMod
 import type { ModeActions, ModesOutcome } from "./ModesSection";
 import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
 import { AuditView } from "./AuditView";
+import type { MailAssistActions } from "./MailAssist";
 import { MailView } from "./MailView";
 import { SettingsView } from "./SettingsView";
 import { Composer } from "./Composer";
@@ -67,6 +70,9 @@ import {
   type MenuCommand,
   type SessionJump,
 } from "./shortcuts";
+import { androidApp, androidStore, pageLook, reactorPlace, storedVoiceNoteSession, voiceNotesNeedingUser } from "./android";
+import { clientUpdateReady, shouldLoadUpdate, subscribeClientUpdate } from "./update";
+import { PhoneSettingsSection } from "./PhoneSettingsSection";
 import { FailedReply } from "./FailedReply";
 import { modelProblem } from "./models";
 import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
@@ -100,6 +106,8 @@ type DevWindow = Window & { __seedLongSession?: () => void };
 /** Replaceable (ADR 0009): the surface over the capture buffer. */
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
+  // The Android app's bridge (ADR 0044): there from the first script, or not at all.
+  const [android] = useState(() => androidApp());
   const transportRef = useRef(httpTransport());
   // Throwaway: a new one per cold open or close.
   const clientGroupRef = useRef(crypto.randomUUID());
@@ -124,7 +132,7 @@ export function App() {
   // The Modes the user set up (ADR 0043): the cached catalog until the backend answers.
   const [modeCatalog, setModeCatalog] = useState<ModeCatalog>(loadCachedCatalog);
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
-  const [persistence, setPersistence] = useState<PersistenceState>("unavailable");
+  const [persistence, setPersistence] = useState<PersistenceState>(android ? "app" : "unavailable");
   const [bufferFull, setBufferFull] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sessionsOpen, setSessionsOpen] = useState(false);
@@ -134,6 +142,8 @@ export function App() {
   const isLg = useMediaQuery("(min-width: 1024px)");
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string | undefined>(undefined);
+  // The mail attached to the Session on screen, when it was opened with Discuss in chat (ADR 0044).
+  const [sessionMail, setSessionMail] = useState<SessionView["mail"]>(undefined);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
@@ -169,6 +179,8 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     saveTheme(theme);
+    // After the theme is on the page: the app draws its Voice notes view in the colours the page now has.
+    android?.call("setLook", pageLook(theme));
   }, [theme]);
 
   // While a request waits for the user, the assistant is not replying: the turn is held on the answer.
@@ -208,6 +220,8 @@ export function App() {
   // ADR 0010: the queue drains while the app is open, and queued entries
   // render as pending. Captures left by an earlier visit show and leave now.
   // The user opens a Session first (ADR 0011).
+  // Started once the Session of a cold open is on screen: what arrives before it would land in that Session.
+  const [started, setStarted] = useState(false);
   useEffect(() => {
     let cancelled = false;
     void bufferReady.then(async (buffer) => {
@@ -220,6 +234,7 @@ export function App() {
       );
       if (!(await resumeSession())) await openSession(false);
       if (cancelled) return;
+      setStarted(true);
       void refreshApprovals();
       void refreshDisclosures();
       void runDrain();
@@ -268,6 +283,7 @@ export function App() {
     setSessionId(view.sessionId);
     setThread(view.thread);
     setTitle(view.title);
+    setSessionMail(view.mail);
     setMessages((current) => mergeServerMessages(current, view.messages));
     if (awaitingReply(mergeServerMessages([], view.messages))) startPolling();
     void refreshSessions();
@@ -364,6 +380,7 @@ export function App() {
     setMessages([]);
     setThread(undefined);
     setTitle(undefined);
+    setSessionMail(undefined);
   }
 
   // The user's action is the only Onboarding trigger. The new Session replaces the one on screen, which stays open;
@@ -387,6 +404,11 @@ export function App() {
       return;
     }
     if (ordinal !== openCount.current) return;
+    showSession(view);
+  }
+
+  /** The Session replaces the one on screen. */
+  function showSession(view: SessionView) {
     clearSession();
     setBackend({ kind: "reachable", at: formatClock(new Date()) });
     setSessionId(view.sessionId);
@@ -396,9 +418,37 @@ export function App() {
     void refreshDisclosures();
     setThread(view.thread);
     setTitle(view.title);
+    setSessionMail(view.mail);
     setSessionsOpen(false);
     followTranscript.current = true;
     if (awaitingReply(merged)) startPolling();
+  }
+
+  /**
+   * Discuss in chat (ADR 0044): the Session the backend opened on the mail replaces the one on screen, as a new
+   * Session does; captures still pending for the old one keep their own sessionId.
+   */
+  async function discussMail(mailId: string) {
+    const view = await mailCall(() => transportRef.current.discussMail(mailId));
+    ++openCount.current;
+    showSession(view);
+  }
+  const discussRef = useRef(discussMail);
+  discussRef.current = discussMail;
+
+  async function removeSessionMail() {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId) return;
+    const view = await mailCall(() => transportRef.current.removeSessionMail(sessionId));
+    if (sessionIdRef.current === sessionId) setSessionMail(view.mail);
+  }
+
+  async function hasMailDraft(mailId: string): Promise<boolean> {
+    return (await mailCall(() => transportRef.current.getMailAssist(mailId))).draft !== undefined;
+  }
+
+  async function saveReplyAsDraft(mailId: string, text: string) {
+    await mailCall(() => transportRef.current.saveMailDraft(mailId, text));
   }
 
   async function runDrain() {
@@ -447,6 +497,7 @@ export function App() {
       setMessages((current) => mergeServerMessages(current, view.messages));
       setThread(view.thread);
       setTitle(view.title);
+      setSessionMail(view.mail);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) stopPolling();
@@ -556,7 +607,7 @@ export function App() {
       onModeChange(switchTo);
       return true;
     }
-    if (!askedToPersist.current) {
+    if (!askedToPersist.current && !android) {
       askedToPersist.current = true;
       void persistenceState(navigator.storage).then(setPersistence);
     }
@@ -809,6 +860,19 @@ export function App() {
   const onMailLabels = useCallback(() => mailCall(() => transportRef.current.listMailLabels()), [mailCall]);
   const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
   const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
+  const mailAssist = useMemo<MailAssistActions>(
+    () => ({
+      onSettings: () => mailCall(() => transportRef.current.getHarness()).then((view) => view.settings),
+      onAssist: (id) => mailCall(() => transportRef.current.getMailAssist(id)),
+      onSummarize: (id) => mailCall(() => transportRef.current.summarizeMail(id)),
+      onCheck: (id) => mailCall(() => transportRef.current.checkMail(id)),
+      onRevise: (id, current, instruction) => mailCall(() => transportRef.current.reviseMailDraft(id, current, instruction)),
+      onSave: (id, body) => mailCall(() => transportRef.current.saveMailDraft(id, body)),
+      onDiscard: (id) => mailCall(() => transportRef.current.deleteMailDraft(id)),
+      onDiscuss: (id) => discussRef.current(id),
+    }),
+    [mailCall],
+  );
   const onCalendarRange = useCallback((from: string, to: string) => mailCall(() => transportRef.current.getCalendar(from, to)), [mailCall]);
   const roundActions = useMemo(
     () => ({
@@ -1032,14 +1096,20 @@ export function App() {
 
   async function refreshAssistantName() {
     try {
-      setAssistantName(await transportRef.current.getAssistantName());
+      showAssistantName(await transportRef.current.getAssistantName());
     } catch (error) {
       if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
     }
   }
 
   async function renameAssistant(name: string) {
-    setAssistantName(await transportRef.current.renameAssistant(name));
+    showAssistantName(await transportRef.current.renameAssistant(name));
+  }
+
+  /** The backend's name for the assistant; the Android app's Voice notes header shows it too. */
+  function showAssistantName(name: string) {
+    setAssistantName(name);
+    android?.call("setAssistantName", name);
   }
 
   async function listModels() {
@@ -1146,6 +1216,65 @@ export function App() {
   const composerCentred = isColdOpen && !pageOpen;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
   const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
+
+  // In the Android app: the voice notes on the phone, and the Session the backend stored the last one in (ADR 0044).
+  const [subscribeAndroid, androidSnapshot] = androidStore(android);
+  const androidState = useSyncExternalStore(subscribeAndroid, androidSnapshot, androidSnapshot);
+  const voiceNoteSession = storedVoiceNoteSession(androidState);
+
+  // Text another app shared to the Android app: it goes into the composer of a new Session, for the user to send.
+  // Not while a capture is pending, which belongs to the Session on screen, nor before the cold open's Session is.
+  const shared = androidState?.shared;
+  const [offered, setOffered] = useState<{ key: number; text: string } | undefined>(undefined);
+  const takenShared = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (shared === undefined) takenShared.current = undefined;
+    if (!android || !started || shared === undefined || takenShared.current === shared || pendingCount > 0) return;
+    takenShared.current = shared;
+    android.call("takeShared");
+    const offer = () => setOffered({ key: Date.now(), text: shared });
+    if (messages.length > 0) void startSession(false).then(offer);
+    else offer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared, pendingCount, started]);
+
+  // A new build of the client is cached behind this one (update.ts): load it at a moment that costs the user nothing.
+  const updateReady = useSyncExternalStore(subscribeClientUpdate, clientUpdateReady, () => false);
+  const interacted = useRef(false);
+  // Typing outside the composer (Settings, a rename, a reason): the composer tells its own text, which a send clears.
+  const edited = useRef(false);
+  useEffect(() => {
+    const touched = () => {
+      interacted.current = true;
+    };
+    const typed = (event: Event) => {
+      if (!(event.target instanceof Element && event.target.closest("form.composer"))) edited.current = true;
+    };
+    window.addEventListener("pointerdown", touched);
+    window.addEventListener("keydown", touched);
+    window.addEventListener("input", typed);
+    return () => {
+      window.removeEventListener("pointerdown", touched);
+      window.removeEventListener("keydown", touched);
+      window.removeEventListener("input", typed);
+    };
+  }, []);
+  useEffect(() => {
+    const consider = () => {
+      const moment = {
+        ready: updateReady,
+        composerHasText,
+        edited: edited.current,
+        busy: replyActive || pendingCount > 0,
+        hidden: document.visibilityState === "hidden",
+        interacted: interacted.current,
+      };
+      if (shouldLoadUpdate(moment)) window.location.reload();
+    };
+    consider();
+    document.addEventListener("visibilitychange", consider);
+    return () => document.removeEventListener("visibilitychange", consider);
+  }, [updateReady, composerHasText, replyActive, pendingCount]);
   const firstMessage = messages[0];
   // The poll stops at the reply, before Extraction names the Session; the session list catches up.
   const listed = sessions.find((session) => session.sessionId === sessionIdRef.current);
@@ -1155,7 +1284,8 @@ export function App() {
   const sentByReply = disclosuresByReply(disclosures);
   const askedElsewhere = waitingElsewhere(approvals, streamedSession);
   const byId = new Map(messages.map((message) => [message.messageId, message]));
-  const mode = composerMode(heldMode(heldModes, currentHoldKeys()), messages, modeCatalog);
+  const attachedMailId = sessionMail?.mailId;
+  const mode =composerMode(heldMode(heldModes, currentHoldKeys()), messages, modeCatalog);
   const modeSwitched = modeChanges(messages, modeCatalog);
   const lastReply = [...messages].reverse().find((message) => message.role === "assistant");
   const streaming = showsDraft(draft, messages) && !draft.done;
@@ -1202,6 +1332,8 @@ export function App() {
         onShowSession={onShowSession}
         onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
         onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
+        onRecordVoiceNote={android ? () => android.call("recordVoiceNote", reactorPlace()) : undefined}
+        voiceNotesNeedUser={voiceNotesNeedingUser(androidState)}
         onOpenPalette={() => {
           setSessionsOpen(false);
           setPaletteOpen(true);
@@ -1402,10 +1534,11 @@ export function App() {
                   onRenameAssistant={renameAssistant}
                   modes={modeActions}
                   vault={vaultActions}
+                  phone={android && <PhoneSettingsSection app={android} />}
                   rounds={roundActions}
                 />
               ) : mail ? (
-                <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} />
+                <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} assist={mailAssist} />
               ) : tasksOpen ? (
                 <TasksView
                   onListProjects={() => taskCall(() => transportRef.current.listProjects())}
@@ -1454,14 +1587,19 @@ export function App() {
                 <ColdOpen reactor={reactor} backend={backend} pendingCount={pendingCount} />
               ) : (
                 <div className="transcript mx-auto flex w-full max-w-[76ch] flex-col gap-5 px-4 py-5">
-                  {messages.map((message) =>
+                  {messages.map((message, index) =>
                     message.role === "assistant" ? (
-                      <Reply
-                        key={message.messageId}
-                        message={message}
-                        answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
-                        disclosures={sentByReply.get(message.messageId)}
-                      />
+                      <Fragment key={message.messageId}>
+                        <Reply
+                          message={message}
+                          answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
+                          disclosures={sentByReply.get(message.messageId)}
+                        />
+                        {sessionMail && index === 0 && <AttachedMail mailId={sessionMail.mailId} onRemove={removeSessionMail} />}
+                        {attachedMailId !== undefined && index > 0 && (
+                          <UseAsDraft hasDraft={() => hasMailDraft(attachedMailId)} onSave={() => saveReplyAsDraft(attachedMailId, message.text)} />
+                        )}
+                      </Fragment>
                     ) : (
                       <Utterance key={message.messageId} message={message} showMode={modeSwitched.has(message.messageId)} catalog={modeCatalog} />
                     ),
@@ -1492,7 +1630,7 @@ export function App() {
             <div ref={dockRef} className="dock relative z-10 flex-none">
               <div className="notices space-y-1 px-4 pb-1 empty:hidden">
                 {stats && !pageOpen && <div className="lg:hidden"><Meters stats={stats} /></div>}
-                {pendingCount > 0 && persistence !== "granted" && (
+                {pendingCount > 0 && !persistenceKept(persistence) && (
                   <p className="m-0">The browser may clear pending messages before they send.</p>
                 )}
                 {bufferFull && (
@@ -1512,6 +1650,29 @@ export function App() {
                     </button>
                   </p>
                 )}
+                {android && voiceNoteSession && voiceNoteSession !== streamedSession && (
+                  <p className="m-0">
+                    Your voice note is in a new Session.{" "}
+                    <button
+                      type="button"
+                      disabled={pendingCount > 0}
+                      onClick={() => {
+                        android.call("dismissVoiceNotes");
+                        void selectSession(voiceNoteSession);
+                      }}
+                      className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-accent underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
+                    >
+                      Open that Session
+                    </button>{" "}
+                    <button
+                      type="button"
+                      onClick={() => android.call("dismissVoiceNotes")}
+                      className="cursor-pointer border-0 bg-transparent p-0 text-muted underline underline-offset-2"
+                    >
+                      Dismiss
+                    </button>
+                  </p>
+                )}
                 {(backend.kind === "unreachable" || pendingCount > 0) && (
                   <p className="m-0">
                     {backend.kind === "unreachable" && <span className="text-danger">Backend unreachable</span>}
@@ -1522,7 +1683,7 @@ export function App() {
               </div>
               {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
               <div hidden={pageOpen}>
-                <Composer onCapture={onCapture} onUpload={(a) => transportRef.current.uploadAttachment(a)} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} />
+                <Composer onCapture={onCapture} onUpload={(a) => transportRef.current.uploadAttachment(a)} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} offered={offered} />
               </div>
             </div>
             {/*

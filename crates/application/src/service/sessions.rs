@@ -6,13 +6,14 @@ use pa_domain::attachment::Attachment;
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::{check_in_message, opening_message};
 use pa_domain::model::{
-    AssistantMessage, AttachmentId, ClientGroupRef, Fact, Message, MessageId, Session, SessionId, Thread,
-    ThreadId, UserMessage,
+    AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, Fact, Message, MessageId, Session,
+    SessionId, Thread, ThreadId, UserMessage,
 };
 
 use super::{AssistantService, ConsolidationService, ModeService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
-    Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionView, Sessions,
+    Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionMail, SessionView,
+    Sessions,
 };
 use crate::port::outbound::{StoreError, in_transaction};
 use crate::settings::LiveSettings;
@@ -100,7 +101,19 @@ impl SessionService {
                 disclosures.entry(disclosure.reply_id).or_default().push(disclosure);
             }
         }
-        Ok(SessionView { session, thread, recalled, disclosures })
+        let mail = self.attached_mail(&session)?.map(|exchange| SessionMail {
+            mail_id: serde_json::from_str::<serde_json::Value>(&exchange.exchange.call.arguments)
+                .ok()
+                .and_then(|arguments| arguments.get("id")?.as_str().map(str::to_string)),
+        });
+        Ok(SessionView { session, thread, recalled, disclosures, mail })
+    }
+
+    /// The exchange on the opening Message of a Session the user opened with Discuss in chat (ADR 0044). A reply to
+    /// the user always follows a Message of the user, so only an attached mail hangs on the first Message.
+    fn attached_mail(&self, session: &Session) -> Result<Option<ConnectorExchange>, StoreError> {
+        let Some(Message::Assistant(opening)) = session.messages.first() else { return Ok(None) };
+        Ok(self.ports.sessions.exchanges(&session.id)?.remove(&opening.id).and_then(|e| e.into_iter().next()))
     }
 
     fn found(&self, id: &SessionId) -> Result<Session, StoreError> {
@@ -276,6 +289,15 @@ impl Sessions for SessionService {
             self.notebook.update_in_background();
         }
         self.view(closed).map(Some)
+    }
+
+    async fn remove_mail(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError> {
+        let Some(session) = self.ports.sessions.find(id)? else { return Ok(None) };
+        let Some(attached) = self.attached_mail(&session)? else { return Ok(None) };
+        let call = &attached.exchange.call;
+        self.ports.sessions.erase_exchange_content(session.messages[0].id(), &call.name, &call.arguments)?;
+        tracing::debug!(session = %id, "removed the mail from a session");
+        self.view(self.found(id)?).map(Some)
     }
 
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError> {

@@ -39,6 +39,7 @@ fn the_mail_assist_defaults_are_the_ones_of_the_decision() {
         (m.prefetch, m.wake_minutes, m.sweep_every_hours, m.prefetch_every_hours, m.prefetch_max_mails),
         (false, 15, 6, 1, 25)
     );
+    assert!(!m.summarize_on_open);
 }
 
 #[test]

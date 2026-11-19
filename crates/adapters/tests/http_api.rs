@@ -25,10 +25,14 @@ fn api() -> Api {
 }
 
 fn api_on(fakes: Fakes) -> Api {
+    api_with(fakes, Settings::default())
+}
+
+fn api_with(fakes: Fakes, settings: Settings) -> Api {
     let streams = Arc::new(ReplyStreamHub::default());
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let fakes = fakes.clone();
-    let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4)).unwrap();
+    let services = Services::new(ports, settings, Arc::new(|text: &str| text.len() / 4)).unwrap();
     let router =
         http::routes(Router::builder()).app_context(Inbound::over(&services, streams.clone())).build();
     Api { fakes, router, services, streams }
@@ -941,6 +945,99 @@ async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_
         (message["body"].clone(), message["truncated"].clone()),
         (json!("See you at 14:00"), json!(true))
     );
+}
+
+#[tokio::test]
+async fn the_mail_assist_routes_compute_store_and_read_back_the_summary_verdict_and_draft() {
+    let api = api_on(Fakes::new().with_gmail());
+    let (status, empty) = api.call("GET", "/mail/m1/assist", None).await;
+    assert_eq!((status, empty), (200, json!({ "summary": null, "verdict": null, "draft": null })));
+
+    let (status, summary) = api.call("POST", "/mail/m1/summary", None).await;
+    assert_eq!((status, summary), (200, json!({ "summary": "Mail summary." })));
+    let (status, verdict) = api.call("POST", "/mail/m1/verdict", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        verdict,
+        json!({ "spamOrPhishing": false, "assistantInstructions": false, "auth": "pass", "authDomain": "example.com", "reason": "ok" })
+    );
+    let asked = json!({ "current": "Yes.", "instruction": "Warmer" });
+    let (status, revision) = api.call("POST", "/mail/m1/draft/revision", Some(asked)).await;
+    assert_eq!((status, revision), (200, json!({ "body": "Reply draft." })));
+    let (status, draft) = api.call("PUT", "/mail/m1/draft", Some(json!({ "body": "Dear Anna" }))).await;
+    assert_eq!((status, draft["body"].clone()), (200, json!("Dear Anna")));
+
+    let (_, stored) = api.call("GET", "/mail/m1/assist", None).await;
+    assert_eq!((stored["summary"].clone(), stored["verdict"].clone()), (json!("Mail summary."), verdict));
+    assert_eq!(stored["draft"], draft);
+    assert!(draft["keptUntil"].as_str().unwrap().ends_with('Z'));
+
+    assert_eq!(api.call("DELETE", "/mail/m1/draft", None).await.0, 204);
+    let (_, stored) = api.call("GET", "/mail/m1/assist", None).await;
+    assert_eq!((stored["draft"].clone(), stored["summary"].clone()), (Value::Null, json!("Mail summary.")));
+}
+
+#[tokio::test]
+async fn the_mail_assist_routes_answer_each_failure_with_its_own_problem() {
+    let off = api();
+    for (method, path) in [("POST", "/mail/m1/summary"), ("POST", "/mail/m1/verdict")] {
+        let (status, problem) = off.call(method, path, None).await;
+        assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")), "{path}");
+    }
+    let (status, _) = off.call("PUT", "/mail/m1/draft", Some(json!({ "body": "x" }))).await;
+    assert_eq!(status, 404);
+
+    let gmail = pa_application::testing::StubConnector::with_tools("gmail", Vec::new());
+    gmail.fail("get_message");
+    let (status, problem) =
+        api_on(Fakes::new().with_connector(gmail)).call("POST", "/mail/m1/summary", None).await;
+    assert_eq!((status, problem["code"].clone()), (424, json!("mail-unavailable")));
+
+    let fakes = Fakes::new().with_gmail();
+    fakes.model.verdict(Err(pa_application::port::outbound::ModelError::Failed("x".into())));
+    let (status, problem) = api_on(fakes).call("POST", "/mail/m1/verdict", None).await;
+    assert_eq!((status, problem["code"].clone()), (503, json!("model-unavailable")));
+
+    let mut settings = Settings::default();
+    settings.budget.window = settings.budget.reply + 10;
+    let small = api_with(Fakes::new().with_gmail(), settings);
+    let (status, problem) = small.call("POST", "/mail/m1/draft/revision", Some(json!({}))).await;
+    assert_eq!((status, problem["code"].clone()), (422, json!("mail-too-long")));
+
+    let mut settings = Settings::default();
+    settings.mail_assist.draft.cap = 1;
+    let full = api_with(Fakes::new().with_gmail(), settings);
+    assert_eq!(full.call("PUT", "/mail/m1/draft", Some(json!({ "body": "a" }))).await.0, 200);
+    let (status, problem) = full.call("PUT", "/mail/m2/draft", Some(json!({ "body": "b" }))).await;
+    assert_eq!((status, problem["code"].clone()), (409, json!("drafts-full")));
+}
+
+#[tokio::test]
+async fn discuss_opens_a_session_with_the_mail_and_removing_the_mail_keeps_the_session() {
+    let api = api_on(Fakes::new().with_gmail());
+
+    let (status, session) = api.call("POST", "/mail/m1/discuss", None).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(session["mail"], json!({ "mailId": "m1" }));
+    assert_eq!(session["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(session["messages"][0]["role"], "ASSISTANT");
+    let id = session["sessionId"].as_str().unwrap();
+    let (status, removed) = api.call("DELETE", &format!("/sessions/{id}/mail"), None).await;
+    assert_eq!((status, removed["mail"].clone()), (200, json!({ "mailId": null })));
+    let (_, plain) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    assert_eq!(plain["mail"], Value::Null);
+    let plain_id = plain["sessionId"].as_str().unwrap();
+    let (status, problem) = api.call("DELETE", &format!("/sessions/{plain_id}/mail"), None).await;
+    assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
+
+    let (status, problem) = self::api().call("POST", "/mail/m1/discuss", None).await;
+    assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
+    let gmail = pa_application::testing::StubConnector::with_tools("gmail", Vec::new());
+    gmail.fail("get_message");
+    let (status, problem) =
+        api_on(Fakes::new().with_connector(gmail)).call("POST", "/mail/m1/discuss", None).await;
+    assert_eq!((status, problem["code"].clone()), (424, json!("mail-unavailable")));
 }
 
 mod approvals {

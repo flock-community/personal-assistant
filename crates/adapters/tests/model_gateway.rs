@@ -302,6 +302,20 @@ async fn a_mail_summary_sends_the_instruction_as_system_and_the_mail_as_user() {
 }
 
 #[tokio::test]
+async fn a_mail_reply_sends_the_instruction_as_system_and_the_mail_as_user_without_a_schema() {
+    let (mock, gateway) = llama().await;
+    Mock::given(path("/v1/chat/completions")).respond_with(whole("Friday works for me.")).mount(&mock).await;
+
+    let text = gateway.draft_mail_reply(&mail_prompt()).await.unwrap();
+
+    assert_eq!(text, "Friday works for me.");
+    let request = body(&mock.received_requests().await.unwrap()[0]);
+    let prompt = mail_prompt();
+    assert_eq!(roles(&request), [("system".into(), prompt.instruction), ("user".into(), prompt.mail)]);
+    assert!(request.get("response_format").is_none());
+}
+
+#[tokio::test]
 async fn a_mail_verdict_is_asked_under_the_verdict_schema_with_thinking_off() {
     let (mock, gateway) = llama().await;
     let answer = r#"{"reason":"A bulk offer.","spamOrPhishing":true,"assistantInstructions":false}"#;

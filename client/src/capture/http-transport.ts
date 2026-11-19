@@ -14,6 +14,7 @@ import type {
   Attachment as WireAttachment,
   HarnessSettings as WireHarnessSettings,
   HarnessView as WireHarnessView,
+  MailVerdictView as WireMailVerdict,
   Message as WireMessage,
   ModeCatalog as WireModeCatalog,
   ModelList as WireModelList,
@@ -25,6 +26,9 @@ import type {
 } from "../generated/model/index";
 import {
   BackendRejected,
+  type MailAssist,
+  type MailDraft,
+  type MailVerdict,
   Unreachable,
   attachmentUrl,
   type AnswerResult,
@@ -71,7 +75,8 @@ const serialization: Wirespec.Serialization = {
   // JSON.stringify on a string adds quotes, so GET /sessions/{id} was
   // requesting /sessions/%22s-1%22 and 404ing against every real session.
   serialize: (value) => (typeof value === "string" ? value : JSON.stringify(value)),
-  deserialize: (raw) => (raw === undefined ? undefined : JSON.parse(raw)) as never,
+  // A 204 has an empty body.
+  deserialize: (raw) => (raw === undefined || raw === "" ? undefined : JSON.parse(raw)) as never,
 };
 
 function toAttachmentInfo(attachment: WireAttachment): AttachmentInfo {
@@ -120,7 +125,11 @@ function toSessionSummary(session: WireSessionSummary): SessionSummary {
 }
 
 function toSessionView(session: WireSession): SessionView {
-  return { ...toSessionSummary(session), messages: session.messages.map(toMessage) };
+  return {
+    ...toSessionSummary(session),
+    messages: session.messages.map(toMessage),
+    mail: session.mail ? { mailId: session.mail.mailId ?? undefined } : undefined,
+  };
 }
 
 function toModelList(list: WireModelList): ModelList {
@@ -153,6 +162,11 @@ export function nestHarness(values: HarnessValues): WireHarnessSettings {
     node[path[path.length - 1]!] = value;
   }
   return root as WireHarnessSettings;
+}
+
+// The backend sends an absent authDomain as null.
+function toVerdict(verdict: WireMailVerdict): MailVerdict {
+  return { ...verdict, authDomain: verdict.authDomain ?? undefined };
 }
 
 function toRoundSummary(r: WireRound): RoundSummary {
@@ -231,6 +245,14 @@ async function upload(attachment: PendingAttachment): Promise<AttachmentInfo> {
   throw new BackendRejected(problem.code ?? `http-${response.status}`, problem.description ?? undefined);
 }
 
+function problemCode(body: string): unknown {
+  try {
+    return (JSON.parse(body) as { code?: unknown }).code;
+  } catch {
+    return undefined;
+  }
+}
+
 async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse> {
   const query = new URLSearchParams(request.queries).toString();
   const url = `/${request.path.join("/")}${query ? `?${query}` : ""}`;
@@ -249,8 +271,8 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
   }
   // A 5xx says the request failed, not what the backend thinks of it: a
   // proxy in front of a sleeping laptop answers 502. The contract declares
-  // no 5xx, so the generated client would throw a plain Error on one.
-  if (response.status >= 500) throw new Unreachable();
+  // no other 5xx, so the generated client would throw a plain Error on one.
+  if (response.status >= 500 && response.status !== 503) throw new Unreachable();
   let body: string;
   try {
     body = await response.text();
@@ -258,6 +280,9 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
     // The answer was cut off: we cannot tell what the backend did.
     throw new Unreachable();
   }
+  // The one 5xx the contract declares: the mail assist endpoints' 503 model-unavailable, which the backend itself
+  // answers. Any other 503 is still Unreachable.
+  if (response.status === 503 && problemCode(body) !== "model-unavailable") throw new Unreachable();
   return { status: response.status, headers: {}, body };
 }
 
@@ -521,6 +546,51 @@ export function httpTransport(): Transport {
     async getMail(id: string): Promise<MailMessage | undefined> {
       const response = await answered(() => api.GetMail({ id: encodeURIComponent(id) }));
       return response.status === 200 ? response.body : undefined;
+    },
+
+    async getMailAssist(id: string): Promise<MailAssist> {
+      const { body } = await answered(() => api.GetMailAssist({ id: encodeURIComponent(id) }));
+      return { summary: body.summary ?? undefined, verdict: body.verdict ? toVerdict(body.verdict) : undefined, draft: body.draft ?? undefined };
+    },
+
+    async summarizeMail(id: string): Promise<string> {
+      const response = await answered(() => api.SummarizeMail({ id: encodeURIComponent(id) }));
+      if (response.status === 200) return response.body.summary;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async checkMail(id: string): Promise<MailVerdict> {
+      const response = await answered(() => api.CheckMail({ id: encodeURIComponent(id) }));
+      if (response.status === 200) return toVerdict(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async reviseMailDraft(id: string, current?: string, instruction?: string): Promise<string> {
+      const response = await answered(() => api.ReviseMailDraft({ id: encodeURIComponent(id), body: { current, instruction } }));
+      if (response.status === 200) return response.body.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async saveMailDraft(id: string, body: string): Promise<MailDraft> {
+      const response = await answered(() => api.SaveMailDraft({ id: encodeURIComponent(id), body: { body } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async deleteMailDraft(id: string): Promise<void> {
+      await answered(() => api.DeleteMailDraft({ id: encodeURIComponent(id) }));
+    },
+
+    async discussMail(id: string): Promise<SessionView> {
+      const response = await answered(() => api.DiscussMail({ id: encodeURIComponent(id) }));
+      if (response.status === 200) return toSessionView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async removeSessionMail(id: SessionId): Promise<SessionView> {
+      const response = await answered(() => api.RemoveSessionMail({ id }));
+      if (response.status === 200) return toSessionView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getModes(): Promise<ModeCatalog> {

@@ -754,9 +754,9 @@ mod connector_exchanges_in_part_5 {
     }
 
     #[test]
-    fn a_history_that_begins_with_an_exchange_starts_part_5_after_its_reply() {
+    fn a_history_that_begins_with_an_exchange_keeps_it_when_part_5_starts_at_the_beginning() {
         let history = vec![exchange(), reply(), Message::User(user("m0        "))];
-        assert_eq!(part5(&history, 1_000), history[2..]);
+        assert_eq!(part5(&history, 1_000), history);
     }
 
     #[test]
