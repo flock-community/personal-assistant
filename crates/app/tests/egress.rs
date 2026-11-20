@@ -36,8 +36,8 @@ fn all_sources() -> Vec<PathBuf> {
     let mut files = Vec::new();
     for krate in std::fs::read_dir(workspace().join("crates")).unwrap() {
         let krate = krate.unwrap().path();
-        // The terminal client is a separate program that reaches the backend over HTTP (ADR 0026), not part of it.
-        if krate.ends_with("tui") || !krate.is_dir() {
+        // The terminal client (ADR 0026) and the stack runner (ADR 0060) are separate programs, not part of the backend.
+        if krate.ends_with("tui") || krate.ends_with("stack") || !krate.is_dir() {
             continue;
         }
         sources(&krate.join("src"), &mut files);

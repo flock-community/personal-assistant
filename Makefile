@@ -102,7 +102,7 @@ PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_M
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
 .PHONY: whisper searxng android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
-        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli
+        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -522,8 +522,13 @@ client/dist/index.html: $(shell find client/src client/public -type f) client/in
 
 desktop-update: ## Pull the latest sources and build what the desktop app runs (make assistant builds the backend too)
 	git pull --ff-only
-	cargo build --release --bin personal-assistant --bin connector-gmail
+	cargo build --release --bin personal-assistant --bin connector-gmail --bin pa-stack
 	@$(MAKE) --no-print-directory desktop-client
+
+# ADR 0060: the desktop app's stack runner without a window, for a machine reached only through a browser.
+stack: ## Run the stack as the desktop app does, without a window; the client's Update and Restart work in a browser
+	cargo build --release --bin pa-stack
+	exec target/release/pa-stack
 
 tauri-cli:
 	@cargo tauri --version >/dev/null 2>&1 || cargo install tauri-cli --version '^2' --locked

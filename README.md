@@ -98,6 +98,8 @@ Linux needs the WebView first (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-dev`
 
 The app uses whatever already answers on :8000, :18080 and :14173 and starts the rest. Quitting it stops what it started, except that it asks whether the model server keeps running, so the model stays loaded; the next start takes that server over, and `make dev` can use it. `keep_model_server = true` or `false` in the app's `config.toml` answers the question for good. The model server's output is in `model-server.log` next to the app's log. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. The client's header offers Update, and Restart after `make desktop`, in the window and in a browser on :14173 (ADR 0035). `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
 
+On a machine without a desktop session (a server you reach in a browser over `tailscale serve`), `make stack` runs the same stack without a window ([ADR-0060](docs/adr/0060-a-headless-runner-runs-the-stack-without-the-desktop-app.md)). It builds without WebKitGTK, logs to the terminal and to `~/.local/state/personal-assistant-stack/stack.log`, and stops the stack on Ctrl+C or SIGTERM. The client's Update and Restart buttons work as with the desktop app; after an update that rebuilt the runner itself, it restarts on its own. Anyone who reaches the client can trigger a `git pull`, a build and a restart, the same reach as the API.
+
 ### 📲 Installing on a phone
 
 The installed app needs HTTPS. Enable HTTPS certificates for your tailnet, then serve the build on it:
