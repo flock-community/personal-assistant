@@ -1,4 +1,4 @@
-//! Attachments (ADR 0044): the SQLite store, the document reader and the upload and download routes.
+//! Attachments (ADR 0059): the SQLite store, the document reader and the upload and download routes.
 
 use std::io::Write;
 use std::sync::Arc;

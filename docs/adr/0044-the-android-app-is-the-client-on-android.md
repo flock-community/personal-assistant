@@ -1,11 +1,11 @@
 # The Android app is the client on Android
 
-Amends ADR 0009 and ADR 0034. Amended by ADR 0045: the bridge is messages, offered to the assistant's origin only, and
+Amends ADR 0009 and ADR 0056. Amended by ADR 0045: the bridge is messages, offered to the assistant's origin only, and
 the client sends its look.
 
 ## Context
 
-- ADR 0034 made a native Android app that records voice notes and does nothing else. The Progressive Web App stayed
+- ADR 0056 made a native Android app that records voice notes and does nothing else. The Progressive Web App stayed
   the client for sparring, typed captures and everything the user reads.
 - On an Android phone the user then has two apps for one assistant: the PWA in Chrome, and the recorder.
 - The user wants the Android app to do everything the PWA does, and to be the client they open on Android.
@@ -14,7 +14,7 @@ the client sends its look.
   `https://*.ts.net`.
 - The Android System WebView runs the client: JavaScript, localStorage, IndexedDB, WebSocket and service workers. The
   client uses no browser API that the WebView lacks.
-- The app's storage, the WebView's included, is excluded from the device backup and from device transfer (ADR 0034).
+- The app's storage, the WebView's included, is excluded from the device backup and from device transfer (ADR 0056).
 
 ## Decision
 
@@ -55,13 +55,13 @@ the bridge is there.
 
 ## Consequences
 
-- **ADR 0034.** The icon opens the client, not the recorder. The assist action still starts and stops a recording. The address and the transcription settings move from the recorder to This phone, and
-  the recorder's theme picker goes: the client chooses the theme. ADR 0035's rule that the setting changes only on an
+- **ADR 0056.** The icon opens the client, not the recorder. The assist action still starts and stops a recording. The address and the transcription settings move from the recorder to This phone, and
+  the recorder's theme picker goes: the client chooses the theme. ADR 0057's rule that the setting changes only on an
   unlocked phone holds, because the client never shows on a locked one.
 - **ADR 0009.** On Android the app is the client. The PWA stays the client on iOS and in a desktop browser, and still
   installs in Chrome on Android.
 - **Two Capture Buffers.** Typed captures wait in the WebView's IndexedDB and drain in the foreground (ADR 0010).
-  Voice notes wait in the app's queue and drain in the background (ADR 0034).
+  Voice notes wait in the app's queue and drain in the background (ADR 0056).
 - **The service worker** is registered in the WebView, as in Chrome, so the shell loads while the laptop sleeps. It
   caches the shell when it installs, so one visit is enough. A first load with the laptop out of reach shows
   Unreachable in Assistant, with the address, Connect and Voice notes, and the app tries again each time it comes to the

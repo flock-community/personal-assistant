@@ -119,7 +119,7 @@ export function Telemetry({
   posture: Posture;
   backend: BackendStatus;
   models?: ModelList;
-  /** The model server's memory (ADR 0028). */
+  /** The model server's memory (ADR 0052). */
   memory?: ModelHealth;
   sessionId?: SessionId;
   persistence: PersistenceState;

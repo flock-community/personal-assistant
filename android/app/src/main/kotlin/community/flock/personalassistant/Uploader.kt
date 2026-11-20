@@ -22,8 +22,8 @@ enum class Sent {
 }
 
 /**
- * Sends a voice note to the backend's `POST /voice-notes` (ADR 0034): its audio, or the transcript the phone made of it
- * (ADR 0035). Delivery is at-least-once: the capture id makes
+ * Sends a voice note to the backend's `POST /voice-notes` (ADR 0056): its audio, or the transcript the phone made of it
+ * (ADR 0057). Delivery is at-least-once: the capture id makes
  * a second arrival harmless (ADR 0010). Nothing of a voice note is logged. [stored] is told the Session the backend
  * stored a voice note in, so the client can offer to open it.
  */

@@ -48,7 +48,7 @@ pub struct ReplyEvent {
     /// The request to show in full, with APPROVAL_NEEDED.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval: Option<Value>,
-    /// Why the reply failed, with FAILED (ADR 0028).
+    /// Why the reply failed, with FAILED (ADR 0052).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<FailureReason>,
     /// What did not fit, with FAILED for OUT_OF_MEMORY.

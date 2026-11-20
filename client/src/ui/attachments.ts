@@ -1,5 +1,5 @@
 /**
- * Attachments in the composer and the transcript (ADR 0044): files the user adds before sending, and how a stored one
+ * Attachments in the composer and the transcript (ADR 0059): files the user adds before sending, and how a stored one
  * is shown. The backend decides a file's kind from its bytes; the client's guess only picks a preview.
  */
 

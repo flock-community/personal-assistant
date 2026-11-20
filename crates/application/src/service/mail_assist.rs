@@ -34,7 +34,7 @@ fn room(settings: &LiveSettings) -> usize {
     room - room / 4
 }
 
-/// The opening Message of a Session the user opened with Discuss in chat (ADR 0044). It names no subject or sender:
+/// The opening Message of a Session the user opened with Discuss in chat (ADR 0058). It names no subject or sender:
 /// those are written by someone else.
 const DISCUSS_OPENING: &str = "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?";
 
@@ -110,7 +110,7 @@ enum Prefetched {
 
 /// What the assistant writes about the user's mail, once, and keeps (ADR 0038). It reaches the mailbox through
 /// [`MailService`] only. No Extraction, Approval or Disclosure is involved, and no Session but the one Discuss in chat
-/// opens (ADR 0044).
+/// opens (ADR 0058).
 pub struct MailAssistService {
     mail: Arc<MailService>,
     sessions: Arc<dyn SessionRepository>,
@@ -242,7 +242,7 @@ impl MailAssistService {
     }
 
     /// Deletes rows past their TTL, and the oldest summaries and verdicts over their cap. Never a draft for the cap.
-    /// Blanks the mail attached to a Session the user never wrote in, under the summary TTL (ADR 0044).
+    /// Blanks the mail attached to a Session the user never wrote in, under the summary TTL (ADR 0058).
     fn sweep(&self, settings: &MailAssistSettings, now: DateTime<Utc>) {
         if !self.due("sweep", settings.sweep_every_hours, now) {
             return;

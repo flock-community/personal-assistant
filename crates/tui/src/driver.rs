@@ -19,7 +19,7 @@ const FRAME: Duration = Duration::from_millis(125);
 /// The client's poll: how a stored reply reaches a client whose socket is down (ADR 0011).
 const POLL_EVERY: Duration = Duration::from_secs(3);
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
-/// How often the client asks whether the model server has memory for the model (ADR 0028).
+/// How often the client asks whether the model server has memory for the model (ADR 0052).
 const HEALTH_EVERY: Duration = Duration::from_secs(15);
 /// The client's reconnect backoff (docs/spec/streaming.md).
 const RETRY: [Duration; 4] =

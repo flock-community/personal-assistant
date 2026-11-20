@@ -173,7 +173,7 @@ fn open_with_keychain(_: &Path) -> anyhow::Result<SqliteStore> {
 /// ADR 0015, Restart: queues the Extraction of every reply that has none and the turns of the Approvals answered
 /// before the stop (ADR 0020), before the server takes batches; then writes the pending Thread summaries, embeds the
 /// Facts without an embedding and updates the Notebook in the background. While the model server refuses for memory,
-/// that work is tried again every minute (ADR 0028).
+/// that work is tried again every minute (ADR 0052).
 pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let pending = services.replies.resume_pending_extractions()?;
     tracing::info!(pending, "queued pending extractions");
@@ -197,7 +197,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How often the work a refusal for memory left waiting is tried again while the refusal stands (ADR 0028). A model
+/// How often the work a refusal for memory left waiting is tried again while the refusal stands (ADR 0052). A model
 /// server with no memory refuses at once, so a try is cheap.
 const MEMORY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 

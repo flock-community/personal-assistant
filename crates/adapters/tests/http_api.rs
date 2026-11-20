@@ -1809,7 +1809,7 @@ impl Api {
         self.voice_note_as("audio/wav", id, authored_at, audio).await
     }
 
-    /// A voice note the phone transcribed itself (ADR 0035).
+    /// A voice note the phone transcribed itself (ADR 0057).
     async fn voice_note_transcript(&self, id: &str, text: &str) -> (u16, Value) {
         self.voice_note_as("text/plain; charset=utf-8", id, NOTE_AT, text.as_bytes().to_vec()).await
     }

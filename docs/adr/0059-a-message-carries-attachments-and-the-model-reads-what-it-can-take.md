@@ -79,3 +79,6 @@ Extraction reads one line per Attachment that names it, and never its content or
   0015).
 - Open this decision again when a model server says which inputs a model takes, or when a local server takes PDF or
   audio parts.
+
+This ADR was numbered 0044 until 2026-11-20. The comment in `V21__attachments.sql` still says 0044, because merged
+migrations are not edited (ADR 0016).

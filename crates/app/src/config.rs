@@ -35,7 +35,7 @@ pub struct Config {
     pub attachments: AttachmentsConfig,
 }
 
-/// Attachments (ADR 0044): whether the chat model takes images and videos, and the limits of what the user sends.
+/// Attachments (ADR 0059): whether the chat model takes images and videos, and the limits of what the user sends.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct AttachmentsConfig {
@@ -257,7 +257,7 @@ pub struct ConnectorsConfig {
     pub todoist: pa_extension_todoist::TodoistConfig,
 }
 
-/// The web search Connector (ADR 0034), off by default: a SearXNG instance at `url`.
+/// The web search Connector (ADR 0054), off by default: a SearXNG instance at `url`.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct WebSearchConfig {
@@ -345,7 +345,7 @@ pub struct InferenceConfig {
     pub enable_thinking: bool,
 }
 
-/// Speech to text for voice notes (ADR 0034): a whisper.cpp `whisper-server` on this machine. While it does not
+/// Speech to text for voice notes (ADR 0056): a whisper.cpp `whisper-server` on this machine. While it does not
 /// answer, or with an empty `base_url`, the backend refuses a voice note so the phone keeps it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -368,7 +368,7 @@ pub struct PlaceConfig {
     pub zone: String,
 }
 
-/// The assistant's name until the user gives another in the client or a Session (ADR 0035).
+/// The assistant's name until the user gives another in the client or a Session (ADR 0055).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct AssistantConfig {

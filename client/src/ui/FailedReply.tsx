@@ -3,7 +3,7 @@ import type { FailureReason, MemoryShortfall } from "../capture/port";
 import { modelOffers, shortfallSentence } from "./memory";
 
 /**
- * A reply that failed before it was stored, drawn where the reply would have been (ADR 0028). For a model server with
+ * A reply that failed before it was stored, drawn where the reply would have been (ADR 0052). For a model server with
  * no memory for the model it says what did not fit and offers a way on: free memory and retry, or switch to a model
  * that fits and retry. A red alert: the turn is lost until the user acts.
  */

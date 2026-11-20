@@ -1,4 +1,4 @@
-//! ADR 0034: a voice note is transcribed by whisper.cpp's whisper-server, in one multipart request to `/inference`.
+//! ADR 0056: a voice note is transcribed by whisper.cpp's whisper-server, in one multipart request to `/inference`.
 
 use std::sync::Arc;
 

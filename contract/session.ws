@@ -14,7 +14,7 @@ enum Role {
 
 type AttachmentId = String(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/g)
 
-/* What the assistant does with an Attachment (ADR 0044). IMAGE and VIDEO reach the model when it takes them; the text
+/* What the assistant does with an Attachment (ADR 0059). IMAGE and VIDEO reach the model when it takes them; the text
    of a DOCUMENT (PDF, Word, plain text, Markdown, code) reaches it between attachment markers; of a FILE the model reads
    only its name, type and size. */
 enum AttachmentKind {
@@ -24,7 +24,7 @@ enum AttachmentKind {
   FILE
 }
 
-/* A file the user sent with a Message (ADR 0044). The backend recognises the type from the bytes: mediaType and kind
+/* A file the user sent with a Message (ADR 0059). The backend recognises the type from the bytes: mediaType and kind
    are what it stored, not what the client declared. The bytes are at GET /attachments/{attachmentId}. */
 type Attachment {
   attachmentId: AttachmentId,
@@ -86,7 +86,7 @@ type Session {
   mail: SessionMail?
 }
 
-/* A Session the user opened from a mail with DiscussMail has mail (ADR 0044): the mail hangs on its opening Message, for the model to read. mailId is absent once the mail was removed from the Session, by the user or by the sweeper. */
+/* A Session the user opened from a mail with DiscussMail has mail (ADR 0058): the mail hangs on its opening Message, for the model to read. mailId is absent once the mail was removed from the Session, by the user or by the sweeper. */
 type SessionMail {
   mailId: String?
 }
@@ -128,7 +128,7 @@ endpoint PostMessages POST SendMessages /messages -> {
   400 -> Problem
 }
 
-/* A file the user sends with a message, uploaded before the message (ADR 0044). The client mints the id; an upload
+/* A file the user sends with a message, uploaded before the message (ADR 0059). The client mints the id; an upload
    sent again under the same id is stored once and answered with what was stored. Content-Type is the type the client
    declares, Attachment-Name the file name, percent-encoded UTF-8. 400 invalid-fields: a bad id or an empty body.
    413 attachment-too-large: over attachments.maxFileMb, or attachments.maxVideoMb for a video. 415
@@ -148,13 +148,13 @@ endpoint GetAttachment GET /attachments/{id: AttachmentId} -> {
   404 -> Problem
 }
 
-/* A voice note the Android app recorded (ADR 0034). sessionId is the Session minted for its transcript; absent when nothing was said in the audio, so nothing was stored. Either way the phone deletes the voice note. */
+/* A voice note the Android app recorded (ADR 0056). sessionId is the Session minted for its transcript; absent when nothing was said in the audio, so nothing was stored. Either way the phone deletes the voice note. */
 type VoiceNoteReceipt {
   messageId: MessageId,
   sessionId: SessionId?
 }
 
-/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0035); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. */
+/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0057); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. */
 endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant} -> {
   200 -> VoiceNoteReceipt
   400 -> Problem
@@ -188,7 +188,7 @@ endpoint CloseSession POST /sessions/{id: SessionId}/close -> {
   404 -> Problem
 }
 
-/* Removes the mail from a Session opened with DiscussMail (ADR 0044): the model no longer reads it. Replies that quoted it stay. Removing twice is fine. 404 mail-not-found: no such Session, or it was not opened from a mail. */
+/* Removes the mail from a Session opened with DiscussMail (ADR 0058): the model no longer reads it. Replies that quoted it stay. Removing twice is fine. 404 mail-not-found: no such Session, or it was not opened from a mail. */
 endpoint RemoveSessionMail DELETE /sessions/{id: SessionId}/mail -> {
   200 -> Session
   404 -> Problem
@@ -199,7 +199,7 @@ type RetryRequest {
   answers: MessageId[]
 }
 
-/* The user asks for a failed reply again (ADR 0028). Only those of answers still unanswered and waiting on no
+/* The user asks for a failed reply again (ADR 0052). Only those of answers still unanswered and waiting on no
    Approval are answered; accepted lists them, and the reply streams over the ReplyStream. 400 with code
    session-closed. 409 with code nothing-to-retry: none of them is left to answer. */
 endpoint RetryReply POST RetryRequest /sessions/{id: SessionId}/retry -> {
@@ -217,7 +217,7 @@ endpoint GetAudit GET /audit -> {
   200 -> AuditExport
 }
 
-/* The assistant's name (ADR 0035): the one the user gave, in the client or by asking in a Session, else the configured
+/* The assistant's name (ADR 0055): the one the user gave, in the client or by asking in a Session, else the configured
    one. */
 type AssistantName {
   name: String
@@ -288,7 +288,7 @@ type ModelChoice {
   name: String
 }
 
-/* The model server had no memory to load model (ADR 0028). modelGb and ceilingGb are in GB, absent when the server
+/* The model server had no memory to load model (ADR 0052). modelGb and ceilingGb are in GB, absent when the server
    did not say. fits: the other served models known to fit under the ceiling. sizeUnknown: the other served models
    whose size the backend does not know. A model known not to fit is in neither. at: when the server refused. */
 type MemoryShortfall {
@@ -421,7 +421,7 @@ type RoundSettings {
   sources: RoundSources?
 }
 
-/* Attachments (ADR 0044). vision and video say whether the chat model takes images and videos; the model server does
+/* Attachments (ADR 0059). vision and video say whether the chat model takes images and videos; the model server does
    not tell. Sizes in MiB, at most 512. documentTokens: the most tokens of one document's text the model reads. */
 type AttachmentSettings {
   vision: Boolean?,
@@ -522,7 +522,7 @@ endpoint GetCalendar GET /calendar ?{from: String?, to: String?} -> {
   400 -> Problem
 }
 
-/* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user. The model sees a mail only when the user asks for mail assist (ADR 0038) or attaches it to a Session with DiscussMail (ADR 0044). configured is false when the Connector is off; the lists are then empty. kind is system or user. */
+/* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user. The model sees a mail only when the user asks for mail assist (ADR 0038) or attaches it to a Session with DiscussMail (ADR 0058). configured is false when the Connector is off; the lists are then empty. kind is system or user. */
 type MailLabel {
   id: String,
   name: String,
@@ -669,7 +669,7 @@ endpoint DeleteMailDraft DELETE /mail/{id: String}/draft -> {
   204 -> Unit
 }
 
-/* Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message for the model to read (ADR 0044). No model call; the reply comes when the user writes. Like any Session, it is left out of ListSessions until the user writes in it. 404 mail-not-found. 424 mail-unavailable. */
+/* Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message for the model to read (ADR 0058). No model call; the reply comes when the user writes. Like any Session, it is left out of ListSessions until the user writes in it. 404 mail-not-found. 424 mail-unavailable. */
 endpoint DiscussMail POST /mail/{id: String}/discuss -> {
   200 -> Session
   404 -> Problem
@@ -936,7 +936,7 @@ type ReplyStats {
   tokensPerSecond: Number
 }
 
-/* Why a reply FAILED (ADR 0028). OUT_OF_MEMORY: the model server had no memory to load the model. OTHER: anything
+/* Why a reply FAILED (ADR 0052). OUT_OF_MEMORY: the model server had no memory to load the model. OTHER: anything
    else; the client is told no more. */
 enum FailureReason {
   OUT_OF_MEMORY,

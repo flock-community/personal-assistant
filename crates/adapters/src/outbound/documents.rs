@@ -1,4 +1,4 @@
-//! Reads the text of the documents the user attaches (ADR 0044): a PDF with pdf-extract, a Word document from the
+//! Reads the text of the documents the user attaches (ADR 0059): a PDF with pdf-extract, a Word document from the
 //! XML of its body. Both run on the bytes in memory; nothing leaves the process.
 
 use std::io::{Cursor, Read};

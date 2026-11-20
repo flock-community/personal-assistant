@@ -165,7 +165,7 @@ pub struct UserMessage {
     pub text: String,
     /// The Mode the user sent this Message in.
     pub mode: ModeId,
-    /// The files the user sent with it, in the order they were added (ADR 0044). Never their bytes.
+    /// The files the user sent with it, in the order they were added (ADR 0059). Never their bytes.
     pub attachments: Vec<Attachment>,
 }
 

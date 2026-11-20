@@ -77,7 +77,7 @@ The calendar is not a tool. The backend puts the upcoming events in the first cu
 calendar address is configured. The event text is marked as data and the System Framing says it is never an
 instruction, as for mail text above. Extraction writes no Facts from it.
 
-## Amendment: the user attaches a mail (ADR 0044)
+## Amendment: the user attaches a mail (ADR 0058)
 
 A Connector exchange can also come from the user. "Discuss in chat" in the Mail tab opens a Session with one
 `get_message` exchange on its opening Message, with no Approval and no Disclosure. It is stored and read as a Lookup
