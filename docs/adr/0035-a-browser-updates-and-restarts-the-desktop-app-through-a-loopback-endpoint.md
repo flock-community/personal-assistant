@@ -42,5 +42,7 @@ bar runs around the button's outline. When an update or a relaunch the client st
 
 - Anyone who reaches the client can update and restart the stack. That is the same reach as the API, which holds the
   user's data.
-- A `vite preview` that the app did not start (a reused client) has no `DESKTOP_URL`, and the buttons stay hidden.
+- A `vite preview` that the app did not start (a reused client, or one started by hand) has no `DESKTOP_URL`. It
+  proxies `/desktop` to the app's fixed control port (`127.0.0.1:14174`) all the same, and answers 404 while nothing
+  listens there, so the buttons show whoever started the client.
 - Port 4174 must be free. When it is not, the app logs it and the buttons stay hidden in the window and the browser.
