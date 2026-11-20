@@ -277,3 +277,13 @@ fn the_vault_is_off_by_default_and_the_environment_names_its_folder() {
         Some(VaultChoice { path: "/notes".into(), writable_folder: "Claude".into() })
     );
 }
+
+#[test]
+fn the_todoist_token_is_in_no_configuration_and_the_address_is_fixed() {
+    assert!(Config::parse("[connectors.todoist]\ntoken = \"x\"\n").is_err());
+    let config = Config::default();
+    assert_eq!(config.connectors.todoist.url, "https://api.todoist.com");
+    assert!(config.secrets(&none()).iter().all(|s| !s.source.contains("TODOIST")));
+    let fixed = config.fixed(&none());
+    assert!(fixed.contains(&("connectors.todoist.url", Some("https://api.todoist.com".to_string()))));
+}

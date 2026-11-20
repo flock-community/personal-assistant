@@ -657,6 +657,24 @@ body {
     background: var(--color-scrim);
   }
 
+  /* A modal question, centred in the window. */
+  .confirm-dialog {
+    position: fixed;
+    margin: auto;
+    width: min(30rem, calc(100vw - 2rem));
+    color: var(--color-ink);
+    background: transparent;
+    border: 0;
+  }
+
+  .confirm-dialog[open] {
+    display: flex;
+  }
+
+  .confirm-dialog::backdrop {
+    background: var(--color-scrim);
+  }
+
   .palette-option[aria-selected="true"] {
     background: color-mix(in oklab, var(--color-accent) 14%, transparent);
   }

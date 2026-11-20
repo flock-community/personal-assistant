@@ -1943,6 +1943,7 @@ dependencies = [
  "pa-adapters",
  "pa-application",
  "pa-domain",
+ "pa-extension-todoist",
  "pa-web",
  "regex",
  "serde",
@@ -2019,6 +2020,24 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "pa-extension-todoist"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "chrono-tz",
+ "pa-adapters",
+ "pa-application",
+ "pa-domain",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]

@@ -158,6 +158,7 @@ export function outcomeSentence(outcome: ApprovalOutcome): string {
 export function disclosuresByReply(disclosures: Disclosure[]): Map<MessageId, Disclosure[]> {
   const byReply = new Map<MessageId, Disclosure[]>();
   for (const disclosure of [...disclosures].sort((a, b) => a.disclosedAt.localeCompare(b.disclosedAt))) {
+    if (disclosure.replyId === undefined) continue;
     byReply.set(disclosure.replyId, [...(byReply.get(disclosure.replyId) ?? []), disclosure]);
   }
   return byReply;

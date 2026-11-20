@@ -13,14 +13,15 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::mail::MailVerdict;
 use pa_domain::model::{
     ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
-    RelationId, Session, SessionId, TaskId, UserMessage,
+    RelationId, Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, Skip};
-use pa_domain::tasks::{Project, Task};
+use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, Subtask, Task, Unkept};
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
-    ErasedData, ErasedVaultNotes, MemoryShortfall, ModelError, ModelSwitch, ServedModels, StoreError,
+    ErasedData, ErasedVaultNotes, ExtensionDescription, MemoryShortfall, ModelError, ModelSwitch,
+    ServedModels, StoreError,
 };
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
@@ -314,7 +315,54 @@ pub enum TaskCreation {
     Blank,
 }
 
-/// The user's Projects in their order of priority, and every Task in one global rank across Projects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SubtaskCreation {
+    Created(Box<Subtask>),
+    UnknownTask,
+    Blank,
+}
+
+/// What a refused change would have touched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Linked {
+    Project,
+    Task,
+    Subtask,
+}
+
+/// A change to a Task or Subtask was not made.
+#[derive(Debug, thiserror::Error)]
+pub enum TaskError {
+    /// The Project it is in, or is put in, is archived: the user brings it back first.
+    #[error("the project is archived")]
+    Archived,
+    /// The Project, Task or Subtask comes from a Connector and is read-only here (ADR 0047). The text is the id of its
+    /// Extension.
+    #[error("it comes from a Connector and is read-only here")]
+    Linked(Linked, String),
+    /// The Task or Subtask repeats at its Connector, and its due day is changed there (ADR 0050). The text is the id of
+    /// its Extension.
+    #[error("it repeats, and its due day is changed at the Connector")]
+    Repeats(String),
+    /// A Linked Task has a Subtask that exists only here, which the delete at the Connector would not mirror: the user
+    /// deletes or moves that Subtask first. The text is the id of the Task's Extension.
+    #[error("it has a subtask that exists only here")]
+    LocalSubtasks(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// The user's Projects in their order of priority, and every Task in one global rank across Projects. Every write to a
+/// Task or Subtask of an archived Project, or into one, is refused with `TaskError::Archived`; so is editing the Project.
+/// Every change to a linked Project is refused with `TaskError::Linked`, and so is every change to a Linked Task or a
+/// linked Subtask except moving in the order, completing, editing the title, description and due day, adding a Subtask
+/// and deleting it (ADR 0047, ADR 0049). Only the user changes a linked item: an edit of the title, description or due
+/// day is stored in the same transaction and sent by the next Sync. The due day of an item that repeats is refused with
+/// `TaskError::Repeats`. A Task the user adds to a linked Project, and a Subtask the user adds to a Linked Task, is
+/// stored with a create the Sync sends after it has read (`Task::unsent`). A delete of a Linked Task or linked Subtask
+/// keeps the item, hidden from every listing, until the Sync has the Connector's answer (decision D6); the answer to the
+/// delete is the item with `Link::deleting` set. A Linked Task with a Subtask that exists only here is refused with
+/// `TaskError::LocalSubtasks`.
 #[async_trait]
 pub trait Tasks: Send + Sync {
     /// Every Project, first priority first.
@@ -326,20 +374,27 @@ pub trait Tasks: Send + Sync {
     /// Every Project in the order after the move. None for an unknown Project.
     async fn move_project(&self, id: ProjectId, position: usize) -> Result<Option<Vec<Project>>, StoreError>;
 
-    /// Rewrites the title and description, trimmed; the title must not be blank.
+    /// Rewrites the title and description, trimmed; the title must not be blank. Archived is refused.
     async fn edit_project(
         &self,
         id: ProjectId,
         title: &str,
         description: &str,
-    ) -> Result<TaskEdit<Project>, StoreError>;
+    ) -> Result<TaskEdit<Project>, TaskError>;
 
     /// Deletes the Project and leaves its Tasks in none, keeping their places in the global rank. The deleted Project,
     /// or None for an unknown one.
-    async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError>;
+    async fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, TaskError>;
 
-    /// Every Task of every Project in the one global rank, first priority first.
+    /// Archives the Project, or brings it back (`archived` false): it and its Tasks stay as they are, in their places.
+    /// None for an unknown Project.
+    async fn archive_project(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, TaskError>;
+
+    /// Every Task of every Project that is not archived, in the one global rank, first priority first.
     async fn all_tasks(&self) -> Result<Vec<Task>, StoreError>;
+
+    /// The Tasks of the archived Projects, in the global rank.
+    async fn archived_tasks(&self) -> Result<Vec<Task>, StoreError>;
 
     /// A new Task, last in the global rank, in the Project or in none, not done.
     async fn create_task(
@@ -348,14 +403,14 @@ pub trait Tasks: Send + Sync {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<TaskCreation, StoreError>;
+    ) -> Result<TaskCreation, TaskError>;
 
-    /// Every Task in the global rank after the move. None for an unknown Task.
-    async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, StoreError>;
+    /// Every Task in the global rank after the move, `position` counting the Tasks of `all_tasks`. None for an unknown
+    /// Task.
+    async fn move_task(&self, id: TaskId, position: usize) -> Result<Option<Vec<Task>>, TaskError>;
 
     /// Puts the Task in the Project, or in none, keeping its place in the global rank.
-    async fn assign_task(&self, id: TaskId, project: Option<ProjectId>)
-    -> Result<TaskAssignment, StoreError>;
+    async fn assign_task(&self, id: TaskId, project: Option<ProjectId>) -> Result<TaskAssignment, TaskError>;
 
     /// Rewrites the title and description, trimmed, and the due day, keeping the Task's Project, done state and place in
     /// the global rank.
@@ -365,13 +420,80 @@ pub trait Tasks: Send + Sync {
         title: &str,
         description: &str,
         due: Option<NaiveDate>,
-    ) -> Result<TaskEdit<Task>, StoreError>;
+    ) -> Result<TaskEdit<Task>, TaskError> {
+        self.edit_task_with_base(id, title, description, due, None).await
+    }
 
-    /// Marks the Task done or not done, keeping its place in the global rank. None for an unknown Task.
-    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, StoreError>;
+    /// As `edit_task`, with the values the form was opened with: a field submitted unchanged from `base` keeps the value
+    /// stored now, so a Sync's change in the meantime is not written back.
+    async fn edit_task_with_base(
+        &self,
+        id: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+        base: Option<&Fields>,
+    ) -> Result<TaskEdit<Task>, TaskError>;
 
-    /// The deleted Task, or None for an unknown one.
-    async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+    /// Marks the Task done or not done, keeping its place in the global rank. Done also completes its open Subtasks;
+    /// not done leaves them as they are. None for an unknown Task. The user's change: for a Linked Task or a linked
+    /// Subtask it is stored in the same transaction, to be sent by the next Sync (ADR 0049).
+    async fn set_task_done(&self, id: TaskId, done: bool) -> Result<Option<Task>, TaskError>;
+
+    /// The deleted Task and its Subtasks, or None for an unknown one or one that is being deleted. A Linked Task of a
+    /// connected Connector is deleted at the Connector too, with its sub-tasks, and here when it has answered.
+    async fn delete_task(&self, id: TaskId) -> Result<Option<Task>, TaskError>;
+
+    /// Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks. None are in `all_tasks`.
+    async fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError>;
+
+    /// A new Subtask, last among the Subtasks of the Task, not done. Title and description are trimmed.
+    async fn create_subtask(
+        &self,
+        task: TaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<SubtaskCreation, TaskError>;
+
+    /// The Subtasks of the Task after the move, 0 first. None for an unknown Subtask. The global rank is untouched.
+    async fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, TaskError>;
+
+    /// Rewrites the title and description, trimmed, and the due day, keeping the done mark and the place.
+    async fn edit_subtask(
+        &self,
+        id: SubtaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<TaskEdit<Subtask>, TaskError> {
+        self.edit_subtask_with_base(id, title, description, due, None).await
+    }
+
+    /// As `edit_subtask`, with the values the form was opened with: a field submitted unchanged from `base` keeps the value
+    /// stored now, so a Sync's change in the meantime is not written back.
+    async fn edit_subtask_with_base(
+        &self,
+        id: SubtaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+        base: Option<&Fields>,
+    ) -> Result<TaskEdit<Subtask>, TaskError>;
+
+    /// Marks the Subtask done or not done. None for an unknown Subtask. For a linked Subtask the change is stored to be
+    /// sent, as `set_task_done` does.
+    async fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, TaskError>;
+
+    /// The deleted Subtask, or None for an unknown one.
+    async fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, TaskError>;
+
+    /// Clears the mark that a Sync replaced a change here with the Connector's value. None for an unknown Task, or one
+    /// that is not linked.
+    async fn dismiss_replaced_task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+
+    /// As `dismiss_replaced_task`, for a Subtask.
+    async fn dismiss_replaced_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError>;
 }
 
 #[async_trait]
@@ -477,10 +599,10 @@ pub struct HarnessView {
 
 /// A secret the backend reads from outside the configuration file, as the client may see it: its name, where it comes
 /// from, and whether it is set. The composition root works out `set`; the value never reaches the application core.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretStatus {
-    pub name: &'static str,
-    pub source: &'static str,
+    pub name: String,
+    pub source: String,
     pub set: bool,
 }
 
@@ -740,4 +862,81 @@ pub trait Rounds: Send + Sync {
     /// Runs a Round now. It ignores the switch, the interval, the idle time and the quiet hours, and still gives way
     /// to a turn.
     async fn run(&self) -> Result<RoundRun, StoreError>;
+}
+
+/// What the last Sync did, for the settings page. Kept in memory, not stored.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyncStatus {
+    pub synced_at: Option<DateTime<Utc>>,
+    /// Fixed text, such as "Acme did not answer." Never text from the Connector.
+    pub problem: Option<String>,
+    /// Deletes that the Connector named and this Sync left for the next one.
+    pub deletes_waiting: usize,
+    /// A Sync is requested or under way.
+    pub running: bool,
+}
+
+/// A task Extension as the settings show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncView {
+    pub extension: ExtensionDescription,
+    /// Whether a token is stored for the Extension (ADR 0051); the value is never in a view. False: the client then
+    /// offers no connect.
+    pub token_set: bool,
+    pub settings: ExtensionSettings,
+    pub status: SyncStatus,
+    /// Every project at the Connector, kept or not, by name.
+    pub projects: Vec<RemoteProject>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyncChange {
+    Saved(Box<SyncView>),
+    /// No task Extension has this id.
+    UnknownExtension,
+    NoToken,
+    NotConnected,
+    /// The Extension is connected: a stored token cannot be replaced or removed.
+    Connected,
+    Invalid,
+    /// A project that has a local Project is no longer kept, and the answer for its Tasks is missing. Nothing was
+    /// saved.
+    ChoiceNeeded,
+}
+
+/// The user's controls for the task Extensions and their Syncs (ADR 0047). The model has none of them. Each call
+/// names the Extension by its id; one that is not registered answers `UnknownExtension` or None.
+#[async_trait]
+pub trait TaskSync: Send + Sync {
+    /// Every registered task Extension, also one with no token.
+    async fn list(&self) -> Result<Vec<SyncView>, StoreError>;
+
+    /// Stores the user's answer as the standing Approval and starts a Sync.
+    async fn connect(&self, extension: &str) -> Result<SyncChange, StoreError>;
+
+    /// Removes the answer. No Sync runs after it. The kept projects, the interval and the Linked Tasks stay. Nothing
+    /// of another Extension changes.
+    async fn disconnect(&self, extension: &str) -> Result<Option<SyncView>, StoreError>;
+
+    /// Saves the kept projects and the interval and starts a Sync. When the kept projects changed, the point is
+    /// cleared first so that Sync reads everything. Invalid for an interval outside 1 to 1440. A project that has a
+    /// local Project and is no longer kept needs `unkept`: its Tasks stay as Tasks that are not linked, or go with
+    /// the Project. Nothing is sent to the Connector either way.
+    async fn save(
+        &self,
+        extension: &str,
+        kept: Kept,
+        interval_minutes: u32,
+        unkept: Option<Unkept>,
+    ) -> Result<SyncChange, StoreError>;
+
+    /// Stores the token for the Extension, trimmed (ADR 0051). Invalid for a blank one. Connected while the Extension is
+    /// connected. The token is never read back out through this port.
+    async fn set_token(&self, extension: &str, token: &str) -> Result<SyncChange, StoreError>;
+
+    /// Removes the Extension's token, also for one the build no longer registers. Connected while connected.
+    async fn remove_token(&self, extension: &str) -> Result<SyncChange, StoreError>;
+
+    /// Starts a Sync now, for the user's button and after a change to a Linked item of this Extension.
+    async fn run_now(&self, extension: &str) -> Result<Option<SyncView>, StoreError>;
 }

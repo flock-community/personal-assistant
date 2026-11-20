@@ -8,8 +8,8 @@ import type {ApprovalChoice} from './ApprovalChoice';
 import type {Instant} from './Instant';
 export type Disclosure = {
   "disclosureId": string,
-  "sessionId": SessionId,
-  "replyId": MessageId,
+  "sessionId": SessionId | undefined,
+  "replyId": MessageId | undefined,
   "connector": string,
   "tool": string,
   "arguments": string,

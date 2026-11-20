@@ -21,6 +21,7 @@ import type {
   Session as WireSession,
   SessionSummary as WireSessionSummary,
   Round as WireRound,
+  SyncView as WireSyncView,
   UserMessage,
   VaultSetting,
 } from "../generated/model/index";
@@ -60,13 +61,17 @@ import {
   type SessionId,
   type SessionSummary,
   type SessionView,
+  type SyncSettings,
+  type SyncView,
   type Message,
+  type Subtask,
   type Task,
   type RoundRunResult,
   type RoundStatus,
   type RoundSummary,
   type Transport,
   type VaultView,
+  type TaskBase,
 } from "./port";
 
 const serialization: Wirespec.Serialization = {
@@ -180,6 +185,10 @@ function toVaultView(setting: VaultSetting): VaultView {
     source: setting.source,
     available: setting.available,
   };
+}
+
+function toSyncView(view: WireSyncView): SyncView {
+  return { ...view, syncedAt: view.syncedAt ?? undefined, problem: view.problem ?? undefined };
 }
 
 function toHarnessView(view: WireHarnessView): HarnessView {
@@ -473,8 +482,8 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
-    async editTask(taskId: string, title: string, description: string, due?: string): Promise<Task> {
-      const response = await answered(() => api.EditTask({ id: taskId, body: { title, description, due } }));
+    async editTask(taskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Task> {
+      const response = await answered(() => api.EditTask({ id: taskId, body: { title, description, due, base: base && { ...base, due: base.due } } }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
     },
@@ -488,6 +497,61 @@ export function httpTransport(): Transport {
       const response = await answered(() => api.SetTaskDone({ id: taskId, body: { done } }));
       if (response.status === 200) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listArchivedTasks(): Promise<Task[]> {
+      return (await answered(() => api.ListArchivedTasks())).body;
+    },
+
+    async archiveProject(projectId: string, archived: boolean): Promise<Project> {
+      const response = await answered(() => api.ArchiveProject({ id: projectId, body: { archived } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listSubtasks(): Promise<Subtask[]> {
+      return (await answered(() => api.ListSubtasks())).body;
+    },
+
+    async createSubtask(taskId: string, title: string, description: string, due?: string): Promise<Subtask> {
+      const response = await answered(() => api.CreateSubtask({ id: taskId, body: { title, description, due, base: undefined } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async editSubtask(subtaskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Subtask> {
+      const response = await answered(() => api.EditSubtask({ id: subtaskId, body: { title, description, due, base: base && { ...base, due: base.due } } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async dismissReplacedTask(taskId: string): Promise<Task> {
+      const response = await answered(() => api.DismissReplaced({ id: taskId }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async dismissReplacedSubtask(subtaskId: string): Promise<Subtask> {
+      const response = await answered(() => api.DismissReplacedSubtask({ id: subtaskId }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async setSubtaskDone(subtaskId: string, done: boolean): Promise<Subtask> {
+      const response = await answered(() => api.SetSubtaskDone({ id: subtaskId, body: { done } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async moveSubtask(subtaskId: string, position: number): Promise<Subtask[]> {
+      const response = await answered(() => api.MoveSubtask({ id: subtaskId, body: { position } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async deleteSubtask(subtaskId: string): Promise<void> {
+      const response = await answered(() => api.DeleteSubtask({ id: subtaskId }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getAssistantName(): Promise<string> {
@@ -633,6 +697,46 @@ export function httpTransport(): Transport {
 
     async forgetVault(): Promise<VaultView> {
       return toVaultView((await answered(() => api.ForgetVault())).body);
+    },
+
+    async listSyncs(): Promise<SyncView[]> {
+      return (await answered(() => api.GetSyncs())).body.map(toSyncView);
+    },
+
+    async connectSync(extension: string): Promise<SyncView> {
+      const response = await answered(() => api.ConnectSync({ extension }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async disconnectSync(extension: string): Promise<SyncView> {
+      const response = await answered(() => api.DisconnectSync({ extension }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async saveSync(extension: string, settings: SyncSettings): Promise<SyncView> {
+      const response = await answered(() => api.SaveSyncSettings({ extension, body: { ...settings, unkept: settings.unkept } }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async runSync(extension: string): Promise<SyncView> {
+      const response = await answered(() => api.RunSync({ extension }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async setSyncToken(extension: string, token: string): Promise<SyncView> {
+      const response = await answered(() => api.SetSyncToken({ extension, body: { token } }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async removeSyncToken(extension: string): Promise<SyncView> {
+      const response = await answered(() => api.RemoveSyncToken({ extension }));
+      if (response.status === 200) return toSyncView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getRounds(): Promise<RoundStatus> {

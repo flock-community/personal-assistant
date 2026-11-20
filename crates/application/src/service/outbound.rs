@@ -252,8 +252,8 @@ impl OutboundPort {
         }
         self.disclosures.save(&Disclosure {
             id: DisclosureId::mint(),
-            session_id: session_id.clone(),
-            reply_id,
+            session_id: Some(session_id.clone()),
+            reply_id: Some(reply_id),
             connector: connector.to_string(),
             tool: tool.clone(),
             arguments: call.arguments.clone(),

@@ -742,3 +742,127 @@ async fn a_failed_turn_counts_while_it_runs_and_ends_at_zero() {
     app.replies.idle(&session_id).await;
     assert_eq!(*turns.borrow(), 0);
 }
+
+mod linked_tasks {
+    use super::*;
+    use pa_application::port::inbound::{TaskCreation, Tasks};
+    use pa_application::port::outbound::{SyncStore, TaskStore};
+    use pa_domain::tasks::{RemoteProject, RemoteTask};
+
+    /// A linked Project with a Linked Task, and the Task "Mine" that is not linked.
+    async fn seeded(app: &App) {
+        let store = &app.fakes.store;
+        let project = store
+            .put_linked_project(
+                "acme",
+                "Acme",
+                &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
+            )
+            .unwrap();
+        let milk = RemoteTask {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            parent: None,
+            title: "Buy milk".into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            repeats: None,
+        };
+        store.put_linked_task("acme", project, &milk).unwrap();
+        let TaskCreation::Created(_) = app.tasks.create_task(None, "Mine", "", None).await.unwrap() else {
+            panic!("not created")
+        };
+    }
+
+    #[tokio::test]
+    async fn the_model_lists_linked_tasks_and_then_completes_a_task_that_is_not_linked_in_the_same_turn() {
+        let app = App::new();
+        seeded(&app).await;
+        app.fakes.model.call("list_tasks", "{}");
+        app.fakes.model.call("mark_task_done", r#"{"task":"Mine","done":true}"#);
+        app.fakes.model.call("delete_task", r#"{"task":"Mine"}"#);
+        app.fakes.model.reply(Ok("Done."));
+
+        app.send(None, "what is on my list? complete Mine").await;
+
+        let exchanges = app.fakes.model.last_turn().exchanges;
+        assert!(exchanges[0].connector_content);
+        assert_eq!(exchanges[1].result, "Marked the task Mine done.");
+        assert!(exchanges[2].result.starts_with("Not deleted"), "{}", exchanges[2].result);
+        let tasks = app.tasks.all_tasks().await.unwrap();
+        assert!(tasks.iter().find(|t| t.title == "Mine").unwrap().done);
+    }
+
+    #[tokio::test]
+    async fn a_delete_after_a_listing_of_linked_tasks_is_refused_also_in_the_next_turn_while_the_listing_is_in_the_context()
+     {
+        let app = App::new();
+        seeded(&app).await;
+        app.fakes.model.call("list_tasks", "{}");
+        app.fakes.model.reply(Ok("Here they are."));
+        let id = app.send(None, "what is on my list?").await;
+        app.fakes.model.call("delete_task", r#"{"task":"Mine"}"#);
+        app.fakes.model.reply(Ok("Not possible."));
+
+        app.send(Some(&id), "delete Mine").await;
+
+        assert!(app.fakes.model.last_turn().exchanges[0].result.starts_with("Not deleted"));
+        assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_project_answer_that_names_a_linked_project_does_not_stop_the_task_tools_in_that_turn_or_the_next()
+     {
+        let app = App::new();
+        seeded(&app).await;
+        app.fakes.model.call("create_task", r#"{"title":"Eggs","project":"Groceries"}"#);
+        app.fakes.model.call("create_task", r#"{"title":"Eggs","project":"Shopping"}"#);
+        app.fakes.model.reply(Ok("Added."));
+        let id = app.send(None, "add eggs to Groceries").await;
+        let exchanges = app.fakes.model.last_turn().exchanges;
+        assert!(exchanges[0].connector_content);
+        assert!(
+            exchanges[1].result.starts_with("Added the task Eggs to Shopping"),
+            "{}",
+            exchanges[1].result
+        );
+
+        app.fakes.model.call("create_task", r#"{"title":"Bread","project":"Shopping"}"#);
+        app.fakes.model.reply(Ok("Added."));
+        app.send(Some(&id), "and bread").await;
+
+        let result = &app.fakes.model.last_turn().exchanges[0].result;
+        assert!(result.starts_with("Added the task Bread to Shopping"), "{result}");
+    }
+
+    #[tokio::test]
+    async fn a_listing_of_linked_tasks_the_model_reads_is_cut_to_the_limit_for_connector_results() {
+        let app = App::new();
+        seeded(&app).await;
+        let store = &app.fakes.store;
+        let project = store.projects().unwrap()[0].id;
+        for n in 0..3_000 {
+            let task = RemoteTask {
+                id: format!("x{n}"),
+                project_id: "p1".into(),
+                parent: None,
+                title: format!("Chore number {n} {}", "word ".repeat(20)),
+                description: String::new(),
+                done: false,
+                due: None,
+                repeats: None,
+            };
+            store.put_linked_task("acme", project, &task).unwrap();
+        }
+        app.fakes.model.call("list_tasks", "{}");
+        app.fakes.model.reply(Ok("Here."));
+
+        app.send(None, "what is on my list?").await;
+
+        let listing = &app.fakes.model.last_turn().exchanges[0].result;
+        assert!(listing.contains("[Cut here"), "{}", listing.len());
+        assert!(listing.len() < 200_000, "{}", listing.len());
+        assert!(listing.trim_end().ends_with("</connector-data>"));
+    }
+}

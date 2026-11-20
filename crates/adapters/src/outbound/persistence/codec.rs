@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use pa_domain::model::{FactId, MessageId, ProjectId, RelationId, TaskId, ThreadId};
+use pa_domain::model::{FactId, MessageId, ProjectId, RelationId, SubtaskId, TaskId, ThreadId};
 use rusqlite::ToSql;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
 use uuid::Uuid;
@@ -60,6 +60,10 @@ pub(super) fn project_id(id: Id) -> ProjectId {
 
 pub(super) fn task_id(id: Id) -> TaskId {
     TaskId(id.0)
+}
+
+pub(super) fn subtask_id(id: Id) -> SubtaskId {
+    SubtaskId(id.0)
 }
 
 /// A list of ids in one column, space-separated.

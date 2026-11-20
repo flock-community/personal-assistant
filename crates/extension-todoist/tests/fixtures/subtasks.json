@@ -1,0 +1,15 @@
+{
+  "full_sync": true,
+  "sync_token": "token-4",
+  "projects": [ { "id": "6Jf8VQXxpwv56VQ7", "name": "Holiday", "is_deleted": false, "is_archived": false } ],
+  "items": [
+    { "id": "T-plan", "project_id": "6Jf8VQXxpwv56VQ7", "parent_id": null, "child_order": 1, "content": "Plan the trip",
+      "description": "", "checked": false, "is_deleted": false, "due": null },
+    { "id": "T-train", "project_id": "6Jf8VQXxpwv56VQ7", "parent_id": "T-plan", "child_order": 2, "content": "Book the train",
+      "description": "", "checked": false, "is_deleted": false, "due": null },
+    { "id": "T-seat", "project_id": "6Jf8VQXxpwv56VQ7", "parent_id": "T-train", "child_order": 1, "content": "Seat reservation",
+      "description": "", "checked": false, "is_deleted": false, "due": null },
+    { "id": "T-pack", "project_id": "6Jf8VQXxpwv56VQ7", "parent_id": "T-plan", "child_order": 1, "content": "Pack",
+      "description": "", "checked": false, "is_deleted": false, "due": null }
+  ]
+}

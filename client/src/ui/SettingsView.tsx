@@ -4,6 +4,7 @@ import type { Outcome } from "./EraseView";
 import { NameControl } from "./NameControl";
 import { SECTIONS, changes, draftOf, formatValue, refusedKey, type Draft, type Field, type Section } from "./settings";
 import { RoundsLine, type RoundActions } from "./RoundsLine";
+import { ExtensionSections, type SyncActions } from "./ExtensionSection";
 import { VaultSection, type VaultActions } from "./VaultSection";
 import { ModesSection, type ModeActions } from "./ModesSection";
 
@@ -136,7 +137,7 @@ export function SettingsView({
   onRenameAssistant,
   modes,
   vault,
-  phone,
+  phone, sync,
   rounds,
 }: {
   view?: HarnessView;
@@ -150,6 +151,8 @@ export function SettingsView({
   vault?: VaultActions;
   /** The settings of the phone, in the Android app (ADR 0044): they do not need the backend. */
   phone?: ReactNode;
+  /** The task Extensions and their Syncs have their own routes (ADR 0047). */
+  sync?: SyncActions;
   /** The last Round and its brief, read-only, under the Rounds settings (ADR 0040). */
   rounds?: RoundActions;
 }) {
@@ -369,6 +372,7 @@ export function SettingsView({
           <VaultSection {...vault} />
         </div>
       )}
+      {sync && <ExtensionSections {...sync} />}
       <details className="settings-disclosure mt-8">
         <summary>
           <span>Diagnostics</span>

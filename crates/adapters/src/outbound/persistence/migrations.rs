@@ -5,7 +5,7 @@ use super::failed;
 
 /// The versioned migrations, applied in order and never edited once merged (ADR 0016). They are the Flyway
 /// migrations the Kotlin backend applied, so a database it wrote opens here (see `adopt_flyway_history`).
-const MIGRATIONS: [(i64, &str, &str); 21] = [
+const MIGRATIONS: [(i64, &str, &str); 29] = [
     (1, "initial schema", include_str!("../../../migrations/V1__initial_schema.sql")),
     (2, "thread summaries", include_str!("../../../migrations/V2__thread_summaries.sql")),
     (
@@ -31,6 +31,22 @@ const MIGRATIONS: [(i64, &str, &str); 21] = [
     (19, "message mode", include_str!("../../../migrations/V19__message_mode.sql")),
     (20, "modes", include_str!("../../../migrations/V20__modes.sql")),
     (21, "attachments", include_str!("../../../migrations/V21__attachments.sql")),
+    (22, "subtasks", include_str!("../../../migrations/V22__subtasks.sql")),
+    (23, "project archived", include_str!("../../../migrations/V23__project_archived.sql")),
+    (24, "linked tasks", include_str!("../../../migrations/V24__linked_tasks.sql")),
+    (25, "pending changes", include_str!("../../../migrations/V25__pending_changes.sql")),
+    (
+        26,
+        "disclosure without session",
+        include_str!("../../../migrations/V26__disclosure_without_session.sql"),
+    ),
+    (27, "changes of every kind", include_str!("../../../migrations/V27__changes_of_every_kind.sql")),
+    (
+        28,
+        "what a sync tells about a delete",
+        include_str!("../../../migrations/V28__what_a_sync_tells_about_a_delete.sql"),
+    ),
+    (29, "extension storage", include_str!("../../../migrations/V29__extension_storage.sql")),
 ];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {

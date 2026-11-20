@@ -1,6 +1,7 @@
 //! The composition root: configuration, wiring of the ports to their adapters, and start-up.
 
 pub mod config;
+mod extensions;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -20,10 +21,10 @@ use pa_adapters::outbound::transcription::WhisperServer;
 use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
 use pa_application::port::inbound::{Consolidation, Mail, Notebook};
-use pa_application::port::outbound::HarnessStore;
 use pa_application::port::outbound::{
-    Calendar, Connector, NoTranscriber, NotebookFolder, SystemClock, Transcriber,
+    BlockedCallLog, Calendar, Connector, NoTranscriber, NotebookFolder, SystemClock, Transcriber,
 };
+use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{HarnessStart, Ports, Services};
 use topcoat::router::Router;
 
@@ -80,6 +81,9 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     });
     // The Notebook may lie inside the Vault; its pages reach the model through Recall only (ADR 0008).
     let vault = VaultDirectory::new(notebook_path, environment.var("HOME").map(Into::into));
+    let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
+    let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
+    let task_extensions = extensions::registered(config, &extension_storage, &blocked)?;
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),
@@ -110,7 +114,10 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         connectors,
         notebook,
         vault: Arc::new(vault),
-        vault_settings: Arc::new(store),
+        vault_settings: Arc::new(store.clone()),
+        task_extensions,
+        sync: Arc::new(store),
+        extension_storage,
     };
     let start = HarnessStart {
         defaults,
@@ -173,6 +180,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let services_for_watch = services.clone();
     let services_for_mail = services.clone();
     let services_for_rounds = services.clone();
+    let services_for_sync = services.clone();
     let services = services.clone();
     tokio::spawn(async move {
         services.consolidation.write_pending_summaries().await;
@@ -185,6 +193,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
         watch_mail(services_for_mail);
     }
     watch_rounds(services_for_rounds);
+    watch_sync(services_for_sync);
     Ok(())
 }
 
@@ -219,6 +228,25 @@ fn watch_rounds(services: Arc<Services>) {
             services.rounds.wake().await;
         }
     });
+}
+
+/// How often the Sync task looks whether a Sync is due. The interval itself is the Extension's setting (ADR 0047).
+const SYNC_TICK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The Sync task of each task Extension (ADR 0047). With no token or while not connected, a wake reads nothing.
+fn watch_sync(services: Arc<Services>) {
+    for sync in services.sync.services() {
+        let sync = sync.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(SYNC_TICK);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => sync.run_if_due().await,
+                    () = sync.woken() => sync.run().await,
+                }
+            }
+        });
+    }
 }
 
 fn watch_memory(services: Arc<Services>) {

@@ -1,7 +1,7 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
 //! calendar adapter reaches its configured host (ADR 0023), and so does the web search adapter its search origin
-//! (ADR 0034). The Gmail Connector is a program
+//! (ADR 0034), and each task Extension its own origin (ADR 0046). The Todoist Extension is a crate of its own. The Gmail Connector is a program
 //! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). The
 //! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
 //! libraries that open their own connections, and a base URL overridden at start-up.
@@ -64,7 +64,7 @@ fn offenders(patterns: &[&str], allowed: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_adapter_and_the_gmail_connectors_http_module_open_outbound_connections()
+fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_adapter_the_todoist_extension_and_the_gmail_connectors_http_module_open_outbound_connections()
  {
     let found = offenders(
         &OUTBOUND,
@@ -75,6 +75,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
             "crates/adapters/src/outbound/calendar.rs",
             "crates/adapters/src/outbound/transcription.rs",
             "crates/adapters/src/outbound/connector/web_search.rs",
+            "crates/extension-todoist/src/lib.rs",
             "crates/connector-gmail/src/http.rs",
         ],
     );
@@ -101,13 +102,15 @@ fn only_the_egress_module_builds_an_http_client() {
 }
 
 #[test]
-fn the_model_gateway_and_the_calendar_adapter_get_their_clients_from_the_egress_allowlist() {
+fn the_model_gateway_the_calendar_adapter_and_the_todoist_extension_get_their_clients_from_the_egress_allowlist()
+ {
     let bare_client = Regex::new(r":\s*(reqwest::)?Client\b").unwrap();
     for file in [
         "crates/adapters/src/outbound/model.rs",
         "crates/adapters/src/outbound/model/endpoint.rs",
         "crates/adapters/src/outbound/calendar.rs",
         "crates/adapters/src/outbound/transcription.rs",
+        "crates/extension-todoist/src/lib.rs",
     ] {
         let source = std::fs::read_to_string(workspace().join(file)).unwrap();
         assert!(source.contains("Egress::allowing("), "{file}");
@@ -184,8 +187,73 @@ fn only_the_connector_adapters_and_the_wiring_name_them_so_the_application_reach
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// ADR 0046, ADR 0049: the Todoist Extension sends exactly three things: the read (a POST to the Sync endpoint with
+/// `sync_token` and `resource_types`), the read of one task (a GET), and a `commands` field that holds only
+/// `item_close`, `item_uncomplete`, `item_update`, `item_add` or `item_delete`. Any other command, or another method,
+/// breaks the rule. The fields each command carries are pinned by `todoist_extension.rs`: `item_add` has `content`,
+/// `description`, `project_id`, `parent_id` and `due`, and its command a `temp_id`; no `child_order`, priority or label.
 #[test]
-fn only_the_adapters_crate_depends_on_an_http_client() {
+fn the_todoist_extension_sends_only_the_two_reads_and_the_commands_that_complete_reopen_update_add_or_delete()
+{
+    let source = std::fs::read_to_string(workspace().join("crates/extension-todoist/src/lib.rs")).unwrap();
+    assert!(!source.contains(".put(") && !source.contains(".delete(") && !source.contains(".patch("));
+    // The read and the command.
+    let calls =
+        |verb: &str| Regex::new(&format!(r"\.client\s*\.{verb}\(")).unwrap().find_iter(&source).count();
+    assert_eq!((calls("post"), calls("get")), (2, 1));
+    assert_eq!(source.matches("append_pair(").count(), 3);
+    assert_eq!(source.matches("append_pair(\"commands\"").count(), 1);
+    // Every quoted word with an underscore: the two form fields of the read, the five commands and the three argument
+    // names a create adds (`temp_id`, `project_id`, `parent_id`), nothing else.
+    let words: std::collections::BTreeSet<&str> = Regex::new(r#""([a-z]+_[a-z_]+)""#)
+        .unwrap()
+        .captures_iter(&source)
+        .map(|c| c.get(1).unwrap().as_str())
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "item_add",
+            "item_close",
+            "item_delete",
+            "item_uncomplete",
+            "item_update",
+            "parent_id",
+            "project_id",
+            "resource_types",
+            "sync_token",
+            "temp_id",
+        ]
+        .into_iter()
+        .collect()
+    );
+}
+
+/// ADR 0047: the Sync reads from an Extension; the one service that does is the Sync service. The Extension is its own
+/// port, as the Calendar is, so it does not pass the OutboundPort.
+#[test]
+fn only_the_sync_service_reads_from_a_task_extension() {
+    let root = workspace();
+    let allowed = [
+        "crates/application/src/port/outbound.rs",
+        "crates/application/src/service/sync.rs",
+        "crates/application/src/service.rs",
+        "crates/application/src/testing.rs",
+        "crates/extension-todoist/src",
+        "crates/app/src/extensions.rs",
+    ]
+    .map(|path| root.join(path));
+    let found: Vec<String> = all_sources()
+        .into_iter()
+        .filter(|file| !allowed.iter().any(|path| file.starts_with(path)))
+        .filter(|file| std::fs::read_to_string(file).unwrap().contains("TaskExtension"))
+        .map(|file| file.strip_prefix(&root).unwrap().display().to_string())
+        .collect();
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn only_the_adapters_crate_and_the_extension_crates_depend_on_an_http_client() {
     let root = workspace();
     for krate in ["domain", "application", "web", "app"] {
         let manifest = std::fs::read_to_string(root.join("crates").join(krate).join("Cargo.toml")).unwrap();
@@ -201,4 +269,6 @@ fn the_calendar_address_and_the_gmail_credentials_are_in_no_committed_file() {
     assert!(!example.contains("refresh_token"));
     assert!(example.contains("[connectors.gmail]\nenabled = false"));
     assert!(example.contains("[connectors.web_search]\nenabled = false"));
+    assert!(example.contains("[connectors.todoist]"));
+    assert!(!example.contains("TODOIST_API_TOKEN"));
 }

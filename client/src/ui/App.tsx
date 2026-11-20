@@ -28,17 +28,19 @@ import {
   type SessionSummary,
   type SessionView,
   type StandingApproval,
+  type SyncView,
   type VaultView,
 } from "../capture/port";
 import { AttachedMail, UseAsDraft } from "./MailChat";
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
+import type { SyncActions, SyncListOutcome, SyncOutcome } from "./ExtensionSection";
 import type { VaultActions, VaultOutcome } from "./VaultSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
 import { TasksView } from "./TasksView";
-import { taskProblem } from "./tasks";
+import { taskProblem, type ExtensionNames } from "./tasks";
 import { eraseCommand } from "./erase";
 import { composerMode, heldMode, hold, loadCachedCatalog, loadHeldModes, menuModes, modeChanges, modeCommand, release, saveCachedCatalog, saveHeldModes, sessionMode, type HoldKeys } from "./modes";
 import type { ModeActions, ModesOutcome } from "./ModesSection";
@@ -152,6 +154,8 @@ export function App() {
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
   const [mail, setMail] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
+  /** What the Tasks view calls each Connector its items come from: the names of the task Extensions, by id. */
+  const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
   const [viewError, setViewError] = useState<string | undefined>(undefined);
@@ -198,6 +202,18 @@ export function App() {
   const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
   const replyActive =
     replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
+  // The names are read each time the Tasks view opens. Without them an item shows its Connector's id.
+  useEffect(() => {
+    if (!tasksOpen) return;
+    let current = true;
+    transportRef.current.listSyncs().then(
+      (views) => current && setExtensionNames(Object.fromEntries(views.map((view) => [view.id, view.name]))),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [tasksOpen]);
   const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || tasksOpen || calendarOpen || settings !== undefined;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
@@ -799,6 +815,30 @@ export function App() {
       throw error;
     }
   }, []);
+  const syncCall = useCallback(async (work: () => Promise<SyncView>): Promise<SyncOutcome> => {
+    try {
+      return { ok: true, value: await work() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: error.message, code: error.code };
+      throw error;
+    }
+  }, []);
+  const listSyncs = useCallback(async (): Promise<SyncListOutcome> => {
+    try {
+      return { ok: true, value: await transportRef.current.listSyncs() };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: error.message };
+      throw error;
+    }
+  }, []);
   const modeCall = useCallback(async (work: () => Promise<ModeCatalog>): Promise<ModesOutcome> => {
     try {
       return { ok: true, value: await work() };
@@ -829,6 +869,19 @@ export function App() {
       onForget: () => vaultCall(() => transportRef.current.forgetVault()),
     }),
     [vaultCall],
+  );
+
+  const syncActions = useMemo<SyncActions>(
+    () => ({
+      onList: listSyncs,
+      onConnect: (extension) => syncCall(() => transportRef.current.connectSync(extension)),
+      onDisconnect: (extension) => syncCall(() => transportRef.current.disconnectSync(extension)),
+      onSave: (extension, settings) => syncCall(() => transportRef.current.saveSync(extension, settings)),
+      onRunNow: (extension) => syncCall(() => transportRef.current.runSync(extension)),
+      onSetToken: (extension, token) => syncCall(() => transportRef.current.setSyncToken(extension, token)),
+      onRemoveToken: (extension) => syncCall(() => transportRef.current.removeSyncToken(extension)),
+    }),
+    [syncCall],
   );
 
   function onToggleCalendar() {
@@ -1017,7 +1070,9 @@ export function App() {
         setBackend({ kind: "unreachable" });
         return { ok: false, problem: "Backend unreachable. Nothing was changed that the list does not show." };
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: taskProblem(error.code, error.message) };
+      if (error instanceof BackendRejected) {
+        return { ok: false, problem: taskProblem(error.code, error.message, extensionNames) };
+      }
       throw error;
     }
   }
@@ -1535,12 +1590,14 @@ export function App() {
                   modes={modeActions}
                   vault={vaultActions}
                   phone={android && <PhoneSettingsSection app={android} />}
+                  sync={syncActions}
                   rounds={roundActions}
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} assist={mailAssist} />
               ) : tasksOpen ? (
                 <TasksView
+                  names={extensionNames}
                   onListProjects={() => taskCall(() => transportRef.current.listProjects())}
                   onCreateProject={(title, description) => taskCall(() => transportRef.current.createProject(title, description))}
                   onMoveProject={(projectId, position) => taskCall(() => transportRef.current.moveProject(projectId, position))}
@@ -1550,9 +1607,19 @@ export function App() {
                   onAssignTask={(taskId, projectId) => taskCall(() => transportRef.current.assignTask(taskId, projectId))}
                   onEditProject={(projectId, title, description) => taskCall(() => transportRef.current.editProject(projectId, title, description))}
                   onDeleteProject={(projectId) => taskCall(() => transportRef.current.deleteProject(projectId))}
-                  onEditTask={(taskId, title, description, due) => taskCall(() => transportRef.current.editTask(taskId, title, description, due))}
+                  onEditTask={(taskId, title, description, due, base) => taskCall(() => transportRef.current.editTask(taskId, title, description, due, base))}
                   onDeleteTask={(taskId) => taskCall(() => transportRef.current.deleteTask(taskId))}
                   onSetTaskDone={(taskId, done) => taskCall(() => transportRef.current.setTaskDone(taskId, done))}
+                  onListArchivedTasks={() => taskCall(() => transportRef.current.listArchivedTasks())}
+                  onArchiveProject={(projectId, archived) => taskCall(() => transportRef.current.archiveProject(projectId, archived))}
+                  onListSubtasks={() => taskCall(() => transportRef.current.listSubtasks())}
+                  onCreateSubtask={(taskId, title, description, due) => taskCall(() => transportRef.current.createSubtask(taskId, title, description, due))}
+                  onEditSubtask={(subtaskId, title, description, due, base) => taskCall(() => transportRef.current.editSubtask(subtaskId, title, description, due, base))}
+                  onDismissReplaced={(taskId) => taskCall(() => transportRef.current.dismissReplacedTask(taskId))}
+                  onDismissReplacedSubtask={(subtaskId) => taskCall(() => transportRef.current.dismissReplacedSubtask(subtaskId))}
+                  onSetSubtaskDone={(subtaskId, done) => taskCall(() => transportRef.current.setSubtaskDone(subtaskId, done))}
+                  onMoveSubtask={(subtaskId, position) => taskCall(() => transportRef.current.moveSubtask(subtaskId, position))}
+                  onDeleteSubtask={(subtaskId) => taskCall(() => transportRef.current.deleteSubtask(subtaskId))}
                 />
               ) : calendarOpen ? (
                 <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>

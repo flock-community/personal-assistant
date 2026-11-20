@@ -711,6 +711,109 @@ endpoint ForgetVault DELETE /vault -> {
   200 -> VaultSetting
 }
 
+/* A project at the Connector. chosen: the Sync keeps its tasks as Linked Tasks. */
+type SyncProject {
+  projectId: String,
+  name: String,
+  chosen: Boolean
+}
+
+/* A task Extension and its Sync (ADR 0047). id is the Connector's name as a link stores it (the linked of a Project, Task
+   or Subtask) and what the paths below take; name is what the client shows the user. tokenSet: a token is stored for the
+   Extension (ADR 0051); the value is never in a view. False: connect is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
+   the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
+   and deletes included, until the user confirms again with ConnectSync. keepAll: every project is kept,
+   also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
+   longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
+   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. */
+type SyncView {
+  id: String,
+  name: String,
+  tokenSet: Boolean,
+  connected: Boolean,
+  changesApproved: Boolean,
+  syncedAt: Instant?,
+  problem: String?,
+  deletesWaiting: Integer,
+  intervalMinutes: Integer,
+  keepAll: Boolean,
+  keptIds: String[],
+  running: Boolean,
+  projects: SyncProject[]
+}
+
+/* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds keeps none.
+   intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local Project and is no
+   longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local Project. The Connector
+   keeps everything either way. Absent when no such project is dropped. */
+type SyncSettings {
+  keepAll: Boolean,
+  projectIds: String[],
+  intervalMinutes: Integer,
+  unkept: String?
+}
+
+/* Every task Extension the backend has, also one with no token, each with its own Sync. An Extension the backend no
+   longer has but that stored Projects, Tasks, changes or an answer still name is listed after them: its id is its
+   name, it reads and sends nothing, and it can be disconnected and its projects stopped being kept.
+   The paths below name one by its id; an id no Extension has and nothing stored names is 404. */
+endpoint GetSyncs GET /sync -> {
+  200 -> SyncView[]
+}
+
+/* The user's answer to what the Extension reads and changes: the standing Approval for the Sync, and for what the
+   dialog says now. Also the answer to the prompt that asks again after a text changed. Requests a Sync.
+   409 with code no-token: the backend has no token for the Connector. */
+endpoint ConnectSync POST /sync/{extension: String}/connect -> {
+  200 -> SyncView
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Removes that answer. No Sync runs after it. The kept projects, the interval and the Linked Tasks stay. */
+endpoint DisconnectSync POST /sync/{extension: String}/disconnect -> {
+  200 -> SyncView
+  404 -> Problem
+}
+
+/* Saves the settings and requests a Sync. 400 with code invalid-fields. 409 with code not-connected, or choice-needed when a
+   project with a local Project is dropped and unkept is absent: nothing is saved. */
+endpoint SaveSyncSettings PUT SyncSettings /sync/{extension: String}/settings -> {
+  200 -> SyncView
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* The token the user enters for an Extension (ADR 0051). It is stored in the Extension's own storage and shown nowhere. */
+type SyncToken {
+  token: String
+}
+
+/* Stores the token for the Extension, trimmed, in place of one stored before. 400 with code invalid-fields when it is
+   blank. 409 with code connected while the Extension is connected: a different token can be a different account, and the
+   links would then point at the wrong tasks. Disconnect first. */
+endpoint SetSyncToken PUT SyncToken /sync/{extension: String}/token -> {
+  200 -> SyncView
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Removes the Extension's token, also for an Extension the backend no longer has. 409 with code connected, as above.
+   Disconnecting keeps the token. Erase Everything keeps it. */
+endpoint RemoveSyncToken DELETE /sync/{extension: String}/token -> {
+  200 -> SyncView
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Requests a Sync now and answers at once: running tells whether it is under way, syncedAt when one last finished. */
+endpoint RunSync POST /sync/{extension: String}/run -> {
+  200 -> SyncView
+  404 -> Problem
+}
+
 /* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open note tasks, the
    calendar of the next 24 hours and, when switched on, the newest inbox mails. It writes the Latest developments, a
    short brief the next turn reads next to today's focus. It never acts. 
@@ -903,12 +1006,13 @@ endpoint RevokeStandingApproval DELETE /approvals/standing/{id: ApprovalId} -> {
 }
 
 /* One thing that left the machine (ADR 0020): the exact arguments sent, written before the call. replyId is the reply
-   the call was made for; it can be absent from the Session when the turn did not end in a reply. approvalId names the
-   answer or standing Approval the call went out under, and choice what it allowed. Personal Data. */
+   the call was made for; it can be absent from the Session when the turn did not end in a reply. sessionId and replyId
+   are both absent for a send of a Sync, which runs outside any Session (ADR 0049). approvalId names the answer or
+   standing Approval the call went out under, and choice what it allowed. Personal Data. */
 type Disclosure {
   disclosureId: String,
-  sessionId: SessionId,
-  replyId: MessageId,
+  sessionId: SessionId?,
+  replyId: MessageId?,
   connector: String,
   tool: String,
   arguments: String,
@@ -1104,11 +1208,24 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
 }
 
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
-   priority first. A Task is in at most one Project: projectId null is none. */
+   priority first. A Task is in at most one Project: projectId null is none. linked names the Connector a Project,
+   Task or Subtask is the local copy of, such as the id of a task Extension; null for one that stays on this machine. repeats is that
+   Connector's rule for a Linked Task that repeats, as text. pending: the user completed, reopened or edited the Linked
+   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask with linked null
+   it says that its create waits, so it has no counterpart yet (a Task in a linked Project with linked null and pending
+   false stays on this machine only). deleting: the user deleted the Linked Task or linked Subtask here and the
+   Connector has not answered: it is in no list, and is true only in the answer to the delete. notice: what the Sync
+   tells about a delete the user made, until the user dismisses it or changes the item: "delete-failed" (the Connector
+   did not carry it out in three tries; the item is here again) or "changed-at-connector" (the Connector's copy was
+   changed since the last Sync, so the delete was not sent; the item is here again with the Connector's values).
+   replaced: the user's values that a Sync replaced with the Connector's because both sides changed the field; until
+   the user dismisses it or changes the item again. */
 type Project {
   projectId: String,
   title: String,
-  description: String
+  description: String,
+  archived: Boolean,
+  linked: String?
 }
 
 type Task {
@@ -1117,7 +1234,41 @@ type Task {
   title: String,
   description: String,
   done: Boolean,
+  due: String?,
+  linked: String?,
+  pending: Boolean,
+  deleting: Boolean,
+  notice: String?,
+  repeats: String?,
+  replaced: ReplacedFields?
+}
+
+/* The user's values that were replaced. A field that was not replaced is null; due is the day, or the empty string for a
+   due day the user had cleared. */
+type ReplacedFields {
+  title: String?,
+  description: String?,
   due: String?
+}
+
+/* One piece of a Task, with the fields of a Task but no Project: it shows under its Task. It is ordered among the
+   Subtasks of its Task and has no place in the global rank. A Subtask has no Subtasks. below: the ids of the Subtasks
+   that go with it when it is deleted: a linked Subtask is deleted at the Connector with the sub-tasks below it, which
+   are Subtasks next to it here; empty for any other. */
+type Subtask {
+  subtaskId: String,
+  taskId: String,
+  title: String,
+  description: String,
+  done: Boolean,
+  due: String?,
+  linked: String?,
+  pending: Boolean,
+  deleting: Boolean,
+  notice: String?,
+  repeats: String?,
+  replaced: ReplacedFields?,
+  below: String[]
 }
 
 /* title must not be blank; both are trimmed. An edit of a Task takes TaskChange. */
@@ -1135,11 +1286,24 @@ type TaskDraft {
   due: String?
 }
 
-/* Replaces all three: a due left out or null clears the due day. */
+/* Replaces all three: a due left out or null clears the due day. base: the values the edit form was opened with. A field
+   sent unchanged from base keeps the value stored now, so a Sync's change made while the form was open is not written
+   back; left out, every field sent counts as changed. Only EditTask and EditSubtask read it. */
 type TaskChange {
   title: String,
   description: String,
+  due: String?,
+  base: TaskBase?
+}
+
+type TaskBase {
+  title: String,
+  description: String,
   due: String?
+}
+
+type ProjectArchived {
+  archived: Boolean
 }
 
 type TaskDone {
@@ -1170,13 +1334,29 @@ endpoint EditProject PUT ProjectDraft /projects/{id: String} -> {
   200 -> Project
   400 -> Problem
   404 -> Problem
+  409 -> Problem
 }
 
 /* Deletes the Project, not its Tasks: they are in none after, keeping their place in the global rank. Answers the
-   deleted Project. */
+   deleted Project. 409 with code linked-project: the Project comes from a Connector and is read-only here. Every
+   change to a Linked Task, a linked Subtask or a linked Project answers 409 with code linked-task, linked-subtask or
+   linked-project, except moving in the order, marking a Linked Task or a linked Subtask done or not done, editing
+   its title, description and due day, adding a Subtask to a Linked Task and deleting a Linked Task or a linked
+   Subtask (ADR 0049). The description of each of these 409s, and of repeating-task and local-subtasks, is the id of the
+   task Extension the item belongs to. */
 endpoint DeleteProject DELETE /projects/{id: String} -> {
   200 -> Project
   404 -> Problem
+  409 -> Problem
+}
+
+/* Archives the Project, or brings it back for false. It and its Tasks are kept: the Tasks leave ListTasks for
+   ListArchivedTasks and keep their place in the global rank. While archived, the Project cannot be edited and none of
+   its Tasks or Subtasks can be changed, or others put into it: 409 with code project-archived. It can be deleted. */
+endpoint ArchiveProject PUT ProjectArchived /projects/{id: String}/archived -> {
+  200 -> Project
+  404 -> Problem
+  409 -> Problem
 }
 
 /* Answers every Project in the order after the move. */
@@ -1185,43 +1365,68 @@ endpoint MoveProject PUT Position /projects/{id: String}/position -> {
   404 -> Problem
 }
 
-/* Every Task in the global rank. */
+/* Every Task of a Project that is not archived, in the global rank. */
 endpoint ListTasks GET /tasks -> {
   200 -> Task[]
 }
 
+/* The Tasks of the archived Projects, in the global rank. */
+endpoint ListArchivedTasks GET /archived-tasks -> {
+  200 -> Task[]
+}
+
 /* A new Task, last in the global rank, in the Project or in none. 400 with code invalid-fields: the title is blank.
-   404: the Project is unknown. */
+   404: the Project is unknown. In a linked Project of a connected Connector the Task is added at the Connector by the
+   next Sync, so the answer has pending true and linked null until then (ADR 0049). */
 endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
   404 -> Problem
+  409 -> Problem
 }
 
 /* Rewrites the title, description and due day, keeping its Project, done state and place in the global rank. 400 with
-   code invalid-fields: the title is blank or the due day malformed. */
+   code invalid-fields: the title is blank or the due day malformed. A Linked Task is changed too: the change is stored
+   and the next Sync sends the fields that changed, so the answer has pending true until then (ADR 0049). 409 with
+   code repeating-task: the due day of a Linked Task that repeats is changed at the Connector. */
 endpoint EditTask PUT TaskChange /tasks/{id: String} -> {
   200 -> Task
   400 -> Problem
   404 -> Problem
+  409 -> Problem
 }
 
-/* Answers the deleted Task. */
+/* Clears the mark that a Sync replaced a change of the user's with the Connector's value. Answers the Task. 404 for an
+   unknown Task or one that is not linked. */
+endpoint DismissReplaced DELETE /tasks/{id: String}/replaced -> {
+  200 -> Task
+  404 -> Problem
+}
+
+/* Answers the deleted Task. Its Subtasks are deleted with it. A Linked Task is deleted at the Connector too, with its
+   sub-tasks: the answer is 200 with deleting true, the Task and its Subtasks are in no list from then on, and the
+   Sync deletes them here when the Connector has answered. 409 with code local-subtasks: it has a Subtask that exists
+   only here, which the user deletes first. */
 endpoint DeleteTask DELETE /tasks/{id: String} -> {
   200 -> Task
   404 -> Problem
+  409 -> Problem
 }
 
-/* Marks the Task done, or not done for false, keeping its place in the global rank. */
+/* Marks the Task done, or not done for false, keeping its place in the global rank. Done also completes the Task's
+   open Subtasks; not done leaves them as they are. A Linked Task is changed too: the change is stored with its key and
+   the next Sync sends it, so the answer has pending true until then (ADR 0049). */
 endpoint SetTaskDone PUT TaskDone /tasks/{id: String}/done -> {
   200 -> Task
   404 -> Problem
+  409 -> Problem
 }
 
 /* Moves the Task to the position in the global rank. Answers every Task in the order after the move. */
 endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
   200 -> Task[]
   404 -> Problem
+  409 -> Problem
 }
 
 /* Puts the Task in the Project, or in none for null, keeping its place in the global rank. 404 with code
@@ -1229,4 +1434,59 @@ endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
 endpoint AssignTask PUT TaskProject /tasks/{id: String}/project -> {
   200 -> Task
   404 -> Problem
+  409 -> Problem
+}
+
+/* Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks. None are in ListTasks. */
+endpoint ListSubtasks GET /subtasks -> {
+  200 -> Subtask[]
+}
+
+/* A new Subtask, last among the Subtasks of the Task, not done. 400 with code invalid-fields: the title is blank or
+   the due day malformed. 404: the Task is unknown. Under a Linked Task, or a Task whose create waits, the Subtask is
+   added at the Connector by the Sync after its Task, so the answer has pending true and linked null until then. */
+endpoint CreateSubtask POST TaskChange /tasks/{id: String}/subtasks -> {
+  200 -> Subtask
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Rewrites the title, description and due day, keeping the done mark and the place. 400 with code invalid-fields: the
+   title is blank or the due day malformed. 404 with code subtask-not-found. A linked Subtask is sent as a Linked Task
+   is (pending); 409 with code repeating-task as for EditTask. */
+endpoint EditSubtask PUT TaskChange /subtasks/{id: String} -> {
+  200 -> Subtask
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* As DismissReplaced, for a Subtask. */
+endpoint DismissReplacedSubtask DELETE /subtasks/{id: String}/replaced -> {
+  200 -> Subtask
+  404 -> Problem
+}
+
+/* Answers the deleted Subtask. A linked Subtask is deleted at the Connector too: the answer is 200 with deleting true,
+   and it is in no list from then on. */
+endpoint DeleteSubtask DELETE /subtasks/{id: String} -> {
+  200 -> Subtask
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Marks the Subtask done, or not done for false. A linked Subtask is sent as a Linked Task is (pending). */
+endpoint SetSubtaskDone PUT TaskDone /subtasks/{id: String}/done -> {
+  200 -> Subtask
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Moves the Subtask to the position among the Subtasks of its Task. Answers those Subtasks in the order after the
+   move. The global rank is not touched. */
+endpoint MoveSubtask PUT Position /subtasks/{id: String}/position -> {
+  200 -> Subtask[]
+  404 -> Problem
+  409 -> Problem
 }

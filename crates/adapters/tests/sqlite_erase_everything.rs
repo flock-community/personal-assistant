@@ -5,9 +5,9 @@ use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, DisclosureStore,
-    ErasedData, FactStore, HarnessStore, MailAssistStore, PageSources, PersonalDataStore, RelationStore,
-    RoundStore, SessionRepository, SessionStateStore, TaskStore, ThreadStore, ThreadSummaryStore,
-    VaultSettingStore, WrittenPage,
+    ErasedData, ExtensionStore, FactStore, HarnessStore, MailAssistStore, PageSources, PersonalDataStore,
+    RelationStore, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
+    ThreadSummaryStore, VaultSettingStore, WrittenPage,
 };
 use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
@@ -19,10 +19,14 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, Message, MessageId, ProjectId,
-    Provenance, RoundId, Session, SessionId, Subject, TaskId, Thread, ThreadId, ThreadSummary, UserMessage,
+    Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
+    UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, RoundOutcome};
-use pa_domain::tasks::{Project, Task};
+use pa_domain::tasks::{
+    Author, Change, Consent, ExtensionSettings, Fields, Kept, PendingChange, Project, RemoteProject,
+    RemoteTask, Replaced, Subtask, Task,
+};
 use pa_domain::vault::VaultChoice;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -35,11 +39,15 @@ const KEPT: &[&str] = &[
     "assistant_name",
     "modes",
     "mode_defaults",
+    "extension_settings",
+    "extension_storage",
     "schema_history",
 ];
 
 /// A word that appears in nothing but the Personal Data, so the file can be searched for it.
 const TOKEN: &str = "zzqwombatrix";
+
+const CONSENT: Consent = Consent { id: ApprovalId(uuid::Uuid::from_u128(7)), version: 1 };
 
 fn at(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
@@ -184,8 +192,8 @@ fn fill(store: &SqliteStore) -> SessionId {
         store,
         &Disclosure {
             id: DisclosureId::mint(),
-            session_id: session.clone(),
-            reply_id: reply.id,
+            session_id: Some(session.clone()),
+            reply_id: Some(reply.id),
             connector: "gmail".into(),
             tool: "search_messages".into(),
             arguments: exchange.call.arguments.clone(),
@@ -246,19 +254,155 @@ fn fill(store: &SqliteStore) -> SessionId {
             10,
         )
         .unwrap();
-    let project =
-        Project { id: ProjectId::mint(), title: format!("Move {TOKEN}"), description: TOKEN.into() };
+    let project = Project {
+        id: ProjectId::mint(),
+        title: format!("Move {TOKEN}"),
+        description: TOKEN.into(),
+        archived: false,
+        link: None,
+    };
     store.add_project(&project).unwrap();
     store
-        .add_task(&Task {
-            id: TaskId::mint(),
-            project: Some(project.id),
-            title: format!("Pack {TOKEN}"),
+        .add_project(&Project {
+            id: ProjectId::mint(),
+            title: format!("Old {TOKEN}"),
             description: TOKEN.into(),
-            done: false,
-            due: Some(chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
+            archived: true,
+            link: None,
         })
         .unwrap();
+    let task = Task {
+        id: TaskId::mint(),
+        project: Some(project.id),
+        title: format!("Pack {TOKEN}"),
+        description: TOKEN.into(),
+        done: false,
+        due: Some(chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
+        link: None,
+        repeats: None,
+        unsent: None,
+    };
+    store.add_task(&task).unwrap();
+    store
+        .add_subtask(&Subtask {
+            id: SubtaskId::mint(),
+            task: task.id,
+            title: format!("Tape {TOKEN}"),
+            description: TOKEN.into(),
+            done: false,
+            due: None,
+            link: None,
+            repeats: None,
+            unsent: None,
+            below: Vec::new(),
+        })
+        .unwrap();
+    // Linked rows: the link and the rule text are Personal Data too.
+    store.save_sync_point("acme", TOKEN).unwrap();
+    store
+        .put_connector_project(
+            "acme",
+            &RemoteProject { id: TOKEN.into(), name: format!("Shop {TOKEN}"), archived: false },
+        )
+        .unwrap();
+    let linked = store
+        .put_linked_project(
+            "acme",
+            "Acme",
+            &RemoteProject { id: TOKEN.into(), name: format!("Shop {TOKEN}"), archived: false },
+        )
+        .unwrap();
+    let remote = RemoteTask {
+        id: TOKEN.into(),
+        project_id: TOKEN.into(),
+        parent: None,
+        title: format!("Milk {TOKEN}"),
+        description: TOKEN.into(),
+        done: false,
+        due: None,
+        repeats: Some(format!("every {TOKEN}")),
+    };
+    let linked_task = store.put_linked_task("acme", linked, &remote).unwrap();
+    let sub = RemoteTask { id: format!("sub-{TOKEN}"), parent: Some(TOKEN.into()), ..remote };
+    store.put_linked_subtask("acme", linked_task, &sub).unwrap();
+    // The values both sides last agreed on, and the user's values a merge replaced, hold Personal Data too.
+    let agreed = Fields { title: format!("Agreed {TOKEN}"), description: TOKEN.into(), due: None };
+    let replaced =
+        Replaced { title: Some(format!("Mine {TOKEN}")), description: Some(TOKEN.into()), due: Some(None) };
+    store.save_agreed("acme", TOKEN, &agreed, &replaced).unwrap();
+    store.save_agreed("acme", &format!("sub-{TOKEN}"), &agreed, &replaced).unwrap();
+    store
+        .save_extension_settings(
+            "acme",
+            &ExtensionSettings {
+                connected_at: Some(at("2026-11-19T08:00:00Z")),
+                consent: Some(CONSENT),
+                kept: Kept::Some(vec!["p1".into()]),
+                interval_minutes: 15,
+            },
+        )
+        .unwrap();
+    // The Extension's storage is setup and stays.
+    store.set("acme", "token", "stored-secret-value").unwrap();
+    // A change waiting to be sent, and the Disclosure of an earlier send, which belongs to no Session (ADR 0049).
+    store
+        .add_change(&PendingChange {
+            connector: "acme".into(),
+            external_id: format!("t-{TOKEN}"),
+            change: Change::Done(true),
+            key: format!("key-{TOKEN}"),
+            author: Author::User,
+            made_at: at("2026-11-19T08:00:00Z"),
+            attempts: 0,
+            tried: None,
+            tried_edit: Replaced::default(),
+        })
+        .unwrap();
+    store
+        .add_change(&PendingChange {
+            connector: "acme".into(),
+            external_id: format!("t-{TOKEN}"),
+            change: Change::Edit,
+            key: format!("edit-{TOKEN}"),
+            author: Author::User,
+            made_at: at("2026-11-19T08:00:00Z"),
+            attempts: 0,
+            tried: None,
+            tried_edit: Replaced::default(),
+        })
+        .unwrap();
+    // A create waiting for a Task with no link, a delete that is hiding a Linked Task, and the notice of an earlier delete.
+    for (kind, id) in [(Change::Create, format!("local-{TOKEN}")), (Change::Delete, TOKEN.to_string())] {
+        store
+            .add_change(&PendingChange {
+                connector: "acme".into(),
+                external_id: id,
+                change: kind,
+                key: format!("{kind:?}-{TOKEN}"),
+                author: Author::User,
+                made_at: at("2026-11-19T08:00:00Z"),
+                attempts: 0,
+                tried: None,
+                tried_edit: Replaced::default(),
+            })
+            .unwrap();
+    }
+    store.set_notice("acme", &format!("sub-{TOKEN}"), Some(pa_domain::tasks::Notice::DeleteFailed)).unwrap();
+    DisclosureStore::save(
+        store,
+        &Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: "acme".into(),
+            tool: "item_close".into(),
+            arguments: format!("{{\"id\":\"t-{TOKEN}\",\"title\":\"Milk {TOKEN}\"}}"),
+            approval_id: CONSENT.id,
+            choice: ApprovalChoice::Always,
+            disclosed_at: at("2026-11-19T08:00:01Z"),
+        },
+    )
+    .unwrap();
     session
 }
 
@@ -291,7 +435,7 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
 
     assert_eq!(
         erased,
-        ErasedData { sessions: 1, messages: 2, facts: 2, relations: 1, disclosures: 1, attachments: 1 }
+        ErasedData { sessions: 1, messages: 2, facts: 2, relations: 1, disclosures: 2, attachments: 1 }
     );
     let raw = Connection::open(&path).unwrap();
     let tables: Vec<String> = raw
@@ -309,6 +453,16 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
     assert_eq!(store.assistant_name().unwrap().as_deref(), Some("Juno"));
     assert_eq!(store.saved_vault().unwrap().unwrap().path, "~/Notes");
     assert_eq!(store.overrides().unwrap(), [("recall.limit".to_string(), "12".to_string())]);
+    assert_eq!(
+        store.extension_settings("acme").unwrap(),
+        ExtensionSettings {
+            connected_at: Some(at("2026-11-19T08:00:00Z")),
+            consent: Some(CONSENT),
+            kept: Kept::Some(vec!["p1".into()]),
+            interval_minutes: 15
+        }
+    );
+    assert_eq!(store.get("acme", "token").unwrap().as_deref(), Some("stored-secret-value"));
     assert!(ThreadStore::all(&store).unwrap().is_empty());
     assert!(BlockedCallLog::all(&store).unwrap().is_empty());
 

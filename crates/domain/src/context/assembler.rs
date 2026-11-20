@@ -511,6 +511,15 @@ pub fn contains_connector_content(context: &Context) -> bool {
     context.messages.iter().any(|m| m.as_exchange().is_some_and(|e| e.exchange.connector_content))
 }
 
+/// True when the Context holds a Connector result that is not the result of one of `tools`: what keeps the task tools
+/// stopped while a listing of Linked Tasks does not (ADR 0048).
+pub fn contains_connector_content_besides(context: &Context, tools: &[&str]) -> bool {
+    context.messages.iter().any(|m| {
+        m.as_exchange()
+            .is_some_and(|e| e.exchange.connector_content && !tools.contains(&e.exchange.call.name.as_str()))
+    })
+}
+
 /// A Fact as a dated record with its provenance, the form every list part uses.
 pub fn record(fact: &Fact) -> String {
     format!("{} · {} · {}", day(fact.valid_from), fact.provenance.name(), fact.statement)

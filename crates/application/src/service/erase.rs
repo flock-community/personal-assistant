@@ -5,7 +5,9 @@ use async_trait::async_trait;
 use pa_domain::model::{Fact, FactId, RelationId};
 use pa_domain::recall::fuse;
 
-use super::{ConsolidationService, NotebookService, Ports, ReplyService, RoundService, VaultService, kind};
+use super::{
+    ConsolidationService, NotebookService, Ports, ReplyService, RoundService, Syncs, VaultService, kind,
+};
 use crate::port::inbound::{
     Consolidation, ERASE_EVERYTHING_CONFIRMATION, Erase, EverythingErasure, Notebook, SubjectErasure,
 };
@@ -18,21 +20,24 @@ pub struct EraseService {
     notebook: Arc<NotebookService>,
     replies: Arc<ReplyService>,
     rounds: Arc<RoundService>,
+    sync: Arc<Syncs>,
     vault: Arc<VaultService>,
     settings: LiveSettings,
 }
 
 impl EraseService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         ports: Ports,
         consolidation: ConsolidationService,
         notebook: Arc<NotebookService>,
         replies: Arc<ReplyService>,
         rounds: Arc<RoundService>,
+        sync: Arc<Syncs>,
         vault: Arc<VaultService>,
         settings: LiveSettings,
     ) -> Self {
-        Self { ports, consolidation, notebook, replies, rounds, vault, settings }
+        Self { ports, consolidation, notebook, replies, rounds, sync, vault, settings }
     }
 }
 
@@ -122,7 +127,9 @@ impl Erase for EraseService {
 
     /// ADR 0041: the store and the Notebook folder are emptied while nothing else writes to them. The reply queues
     /// are held before the summary and Notebook writers, because queued work may wait on those but never the other way
-    /// round. A Round waits on none of them, and is held before the replies so a turn can still make it yield.
+    /// round. A Round waits on none of them, and is held before the replies so a turn can still make it yield. The
+    /// Sync is held first: it waits on none of the others and takes no other hold, so a Sync that read before the
+    /// erase writes nothing after it.
     async fn erase_everything(
         &self,
         confirmation: &str,
@@ -131,7 +138,8 @@ impl Erase for EraseService {
         if confirmation != ERASE_EVERYTHING_CONFIRMATION {
             return Ok(EverythingErasure::NotConfirmed);
         }
-        // The Round first: it yields only to a turn that starts, and none can start once the replies are held.
+        let _sync = self.sync.hold().await;
+        // The Round next: it yields only to a turn that starts, and none can start once the replies are held.
         let _round = self.rounds.hold().await;
         let _replies = self.replies.hold().await;
         let _summaries = self.consolidation.hold().await;

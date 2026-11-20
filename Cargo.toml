@@ -15,6 +15,7 @@ publish = false
 pa-domain = { path = "crates/domain" }
 pa-application = { path = "crates/application" }
 pa-adapters = { path = "crates/adapters" }
+pa-extension-todoist = { path = "crates/extension-todoist" }
 pa-web = { path = "crates/web" }
 pa-app = { path = "crates/app" }
 serde = { version = "1", features = ["derive"] }

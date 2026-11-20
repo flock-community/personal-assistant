@@ -259,11 +259,11 @@ export interface StandingApproval {
   grantedAt: string;
 }
 
-/** One thing that left the machine: the exact arguments sent, and the Approval it went out under. */
+/** One thing that left the machine: the exact arguments sent, and the Approval it went out under. A Sync's send belongs to no Session and no reply. */
 export interface Disclosure {
   disclosureId: string;
-  sessionId: SessionId;
-  replyId: MessageId;
+  sessionId?: SessionId;
+  replyId?: MessageId;
   connector: string;
   tool: string;
   arguments: string;
@@ -316,6 +316,10 @@ export interface Project {
   projectId: string;
   title: string;
   description: string;
+  /** An archived Project and its Tasks are kept but hidden and unchangeable until it is brought back. */
+  archived: boolean;
+  /** The Connector this Project is the local copy of, such as the id of a task Extension; absent (or null on the wire) for none. */
+  linked?: string | null;
 }
 
 /** A Task, in at most one Project, ranked among every Task. */
@@ -329,6 +333,56 @@ export interface Task {
   done: boolean;
   /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
   due?: string | null;
+  /** The Connector this Linked Task comes from; absent (or null on the wire) for a Task that stays on this machine. */
+  linked?: string | null;
+  /** The user completed, reopened or edited it here and the Sync has not sent that to the Connector yet; for a Task that is
+   * not linked, its create waits: it has no counterpart yet. */
+  pending?: boolean;
+  /** The user deleted it here and the Connector has not answered: true only in the answer to the delete. */
+  deleting?: boolean;
+  /** What a Sync tells about a delete the user made, until dismissed: it was not carried out, or the Connector's copy had
+   * changed. The item is here again. */
+  notice?: "delete-failed" | "changed-at-connector" | string | null;
+  /** The Connector's rule as text, for a Linked Task that repeats. */
+  repeats?: string | null;
+  /** The user's values a Sync replaced with the Connector's because both sides changed the field, until dismissed. */
+  replaced?: ReplacedFields | null;
+}
+
+/** The fields a Sync replaced; a field that was not replaced is absent (or null on the wire). `due` is the empty string
+ * for a due day the user had cleared. */
+export interface ReplacedFields {
+  title?: string | null;
+  description?: string | null;
+  due?: string | null;
+}
+
+/** One piece of a Task: the fields of a Task but no Project and no place in the global rank. Ordered among the Subtasks
+ * of its Task. */
+/** The values an edit form was opened with. */
+export interface TaskBase {
+  title: string;
+  description: string;
+  due?: string;
+}
+
+export interface Subtask {
+  subtaskId: string;
+  taskId: string;
+  title: string;
+  description: string;
+  done: boolean;
+  /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
+  due?: string | null;
+  linked?: string | null;
+  /** As for a Task: the change waits to be sent. */
+  pending?: boolean;
+  deleting?: boolean;
+  notice?: "delete-failed" | "changed-at-connector" | string | null;
+  repeats?: string | null;
+  replaced?: ReplacedFields | null;
+  /** The ids of the Subtasks that are deleted with it: those below it at the Connector. */
+  below?: string[];
 }
 
 /** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
@@ -454,6 +508,50 @@ export interface VaultView {
   available: boolean;
 }
 
+/** A project at the Connector. `chosen`: the Sync keeps its tasks as Linked Tasks. */
+export interface SyncProject {
+  projectId: string;
+  name: string;
+  chosen: boolean;
+}
+
+/**
+ * A task Extension and its Sync (ADR 0047). `id` is what a `linked` holds and what the calls name; `name` is what the user
+ * reads. `tokenSet`: a token is stored for the Extension (ADR 0051); its value never reaches the client. False: connect is
+ * refused. `connected`: the user confirmed what the Extension reads and changes. `keepAll`: every project is kept.
+ * `problem`: why the last Sync read nothing, one sentence. `deletesWaiting`: Tasks that the next Sync deletes.
+ */
+export interface SyncView {
+  id: string;
+  name: string;
+  tokenSet: boolean;
+  connected: boolean;
+  /** The user's answer covers what the dialog says now. False for an answer to an earlier text: nothing is sent until they confirm again. */
+  changesApproved: boolean;
+  syncedAt?: string;
+  problem?: string;
+  deletesWaiting: number;
+  intervalMinutes: number;
+  keepAll: boolean;
+  /** The kept project ids when `keepAll` is false, also ones the Connector's list no longer holds. */
+  keptIds: string[];
+  /** A Sync is requested or under way. */
+  running: boolean;
+  projects: SyncProject[];
+}
+
+/**
+ * What the user saves: `keepAll` keeps every project and ignores `projectIds`; neither keeps none. `unkept` answers
+ * what happens to the Tasks of a kept project that is dropped: "keep" leaves them as Tasks that are not linked,
+ * "remove" deletes them with the local Project. Rejected with "choice-needed" when it is missing and needed.
+ */
+export interface SyncSettings {
+  keepAll: boolean;
+  projectIds: string[];
+  intervalMinutes: number;
+  unkept?: "keep" | "remove";
+}
+
 export interface RoundSummary {
   outcome: "BRIEFED" | "NOTHING" | "UNCHANGED" | "YIELDED" | "EXPIRED" | "FAILED";
   endedAt: string;
@@ -559,12 +657,16 @@ export interface Transport {
   createProject(title: string, description: string): Promise<Project>;
   /** Rewrites the title and description. Rejects with invalid-fields for a blank title. */
   editProject(projectId: string, title: string, description: string): Promise<Project>;
+  /** Archives the Project, or brings it back for false. Resolves to the Project. */
+  archiveProject(projectId: string, archived: boolean): Promise<Project>;
   /** Deletes the Project; its Tasks stay, in no Project, keeping their place in the global rank. */
   deleteProject(projectId: string): Promise<void>;
   /** Moves the Project to `position`, 0 first. Resolves to every Project in the new order. */
   moveProject(projectId: string, position: number): Promise<Project[]>;
   /** Every Task of every Project in the one global rank, first priority first. */
   listTasks(): Promise<Task[]>;
+  /** The Tasks of the archived Projects, in the global rank; none of them is in `listTasks`. */
+  listArchivedTasks(): Promise<Task[]>;
   /** A new Task, last in the global rank, in the Project or in none. Rejects with invalid-fields for a blank title. */
   createTask(projectId: string | undefined, title: string, description: string, due?: string): Promise<Task>;
   /** Moves the Task to `position` in the global rank. Resolves to every Task in the new order. */
@@ -572,11 +674,24 @@ export interface Transport {
   /** Puts the Task in the Project, or in none, keeping its place in the global rank. Resolves to the Task. */
   assignTask(taskId: string, projectId: string | undefined): Promise<Task>;
   /** Replaces the title, description and due day: `due` undefined clears it. Rejects with invalid-fields for a blank
-   * title. */
-  editTask(taskId: string, title: string, description: string, due?: string): Promise<Task>;
+   * title. `base`: the values the edit form was opened with; a field sent unchanged from it keeps the value stored now. */
+  editTask(taskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
   /** Marks the Task done or not done, keeping its place in the global rank. Resolves to the Task. */
   setTaskDone(taskId: string, done: boolean): Promise<Task>;
+  /** Every Subtask of every Task, grouped by Task in the order of the Task's Subtasks. */
+  listSubtasks(): Promise<Subtask[]>;
+  /** A new Subtask, last among the Subtasks of the Task. Rejects with invalid-fields for a blank title. */
+  createSubtask(taskId: string, title: string, description: string, due?: string): Promise<Subtask>;
+  /** As `editTask`. */
+  editSubtask(subtaskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Subtask>;
+  /** Clears the mark that a Sync replaced a change here with the Connector's value. Resolves to the Task or Subtask. */
+  dismissReplacedTask(taskId: string): Promise<Task>;
+  dismissReplacedSubtask(subtaskId: string): Promise<Subtask>;
+  setSubtaskDone(subtaskId: string, done: boolean): Promise<Subtask>;
+  /** Moves the Subtask to `position` among the Subtasks of its Task. Resolves to those Subtasks in the new order. */
+  moveSubtask(subtaskId: string, position: number): Promise<Subtask[]>;
+  deleteSubtask(subtaskId: string): Promise<void>;
   /** The assistant's name (ADR 0035). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */
@@ -632,6 +747,19 @@ export interface Transport {
   chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
   /** Forgets the Vault chosen in the client: the configured one applies again. */
   forgetVault(): Promise<VaultView>;
+  /** Every task Extension the backend has, also one with no token. */
+  listSyncs(): Promise<SyncView[]>;
+  /** The user's answer to what the Extension reads and changes. Requests a Sync. Rejects with "no-token". */
+  connectSync(extension: string): Promise<SyncView>;
+  /** Removes that answer. No Sync runs after it. */
+  disconnectSync(extension: string): Promise<SyncView>;
+  /** Saves the settings and requests a Sync. Rejects with "invalid-fields" or "not-connected". */
+  saveSync(extension: string, settings: SyncSettings): Promise<SyncView>;
+  runSync(extension: string): Promise<SyncView>;
+  /** Stores the token for the Extension, in place of one stored before. Rejects with "invalid-fields" for a blank one, "connected" while connected. */
+  setSyncToken(extension: string, token: string): Promise<SyncView>;
+  /** Removes the Extension's token. Rejects with "connected" while connected. */
+  removeSyncToken(extension: string): Promise<SyncView>;
   /** Where Rounds stand, with the newest Latest developments (ADR 0040). */
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */

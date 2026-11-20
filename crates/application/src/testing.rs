@@ -21,22 +21,27 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
     FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId,
-    Subject, TaskId, Thread, ThreadId, ThreadSummary,
+    Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
 use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
-use pa_domain::tasks::{Project, Task, moved};
+use pa_domain::tasks::{
+    Completion, ExtensionSettings, Fields, Link, NewTask, Notice, PendingChange, Project, RemoteProject,
+    RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges, linked_title, moved,
+};
 use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
-    Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData, FactStore, HarnessStore,
-    ListedSession, MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn,
-    NotebookFolder, PageSources, PendingExtraction, PersonalDataStore, RelationRename, RelationStore,
+    Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData, ExtensionDescription,
+    ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedSession,
+    MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder,
+    PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore,
     ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
-    StoreError, StreamedReply, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, VaultEntry,
-    VaultError, VaultFolder, VaultSettingStore, VaultText, WrittenNote, WrittenPage,
+    StoreError, StreamedReply, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore,
+    ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore,
+    VaultText, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -55,6 +60,17 @@ struct State {
     relations: Vec<Relation>,
     projects: Vec<Project>,
     tasks: Vec<Task>,
+    subtasks: Vec<Subtask>,
+    /// For a linked Subtask, (connector, its id) to the id of its parent at the Connector.
+    subtask_parents: HashMap<(String, String), String>,
+    /// For a linked item, (connector, its id) to the values both sides last agreed on.
+    agreed: HashMap<(String, String), Fields>,
+    sync_points: HashMap<String, String>,
+    connector_projects: Vec<(String, RemoteProject)>,
+    extension_settings: HashMap<String, ExtensionSettings>,
+    /// (extension, key) to value.
+    extension_storage: HashMap<(String, String), String>,
+    changes: Vec<PendingChange>,
     summaries: HashMap<ThreadId, ThreadSummary>,
     pending_consolidations: Vec<ThreadId>,
     exchanges: Vec<(SessionId, MessageId, ConnectorExchange)>,
@@ -354,6 +370,8 @@ impl PersonalDataStore for InMemoryStore {
                 assistant_name: s.assistant_name.take(),
                 modes: s.modes.take(),
                 vault: s.vault.take(),
+                extension_settings: std::mem::take(&mut s.extension_settings),
+                extension_storage: std::mem::take(&mut s.extension_storage),
                 ..State::default()
             };
             erased
@@ -706,6 +724,14 @@ impl TaskStore for InMemoryStore {
         }))
     }
 
+    fn set_project_archived(&self, id: ProjectId, archived: bool) -> Result<Option<Project>, StoreError> {
+        Ok(self.with(|s| {
+            let project = s.projects.iter_mut().find(|p| p.id == id)?;
+            project.archived = archived;
+            Some(project.clone())
+        }))
+    }
+
     fn delete_project(&self, id: ProjectId) -> Result<Option<Project>, StoreError> {
         Ok(self.with(|s| {
             let at = s.projects.iter().position(|p| p.id == id)?;
@@ -762,6 +788,10 @@ impl TaskStore for InMemoryStore {
         Ok(self.with(|s| {
             let task = s.tasks.iter_mut().find(|t| t.id == id)?;
             (task.title, task.description, task.due) = (title.into(), description.into(), due);
+            if let Some(link) = &mut task.link {
+                *link.replaced = Replaced::default();
+                link.notice = None;
+            }
             Some(task.clone())
         }))
     }
@@ -770,15 +800,894 @@ impl TaskStore for InMemoryStore {
         Ok(self.with(|s| {
             let task = s.tasks.iter_mut().find(|t| t.id == id)?;
             task.done = done;
-            Some(task.clone())
+            let task = task.clone();
+            if done {
+                s.subtasks.iter_mut().filter(|t| t.task == id).for_each(|t| t.done = true);
+            }
+            Some(task)
         }))
     }
 
     fn delete_task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
         Ok(self.with(|s| {
             let at = s.tasks.iter().position(|t| t.id == id)?;
+            s.subtasks.retain(|t| t.task != id);
             Some(s.tasks.remove(at))
         }))
+    }
+
+    fn all_subtasks(&self) -> Result<Vec<Subtask>, StoreError> {
+        Ok(self.with(|s| s.subtasks.clone()))
+    }
+
+    fn add_subtask(&self, subtask: &Subtask) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let known = s.tasks.iter().any(|t| t.id == subtask.task);
+            if known {
+                s.subtasks.push(subtask.clone());
+            }
+            known
+        }))
+    }
+
+    fn move_subtask(&self, id: SubtaskId, position: usize) -> Result<Option<Vec<Subtask>>, StoreError> {
+        Ok(self.with(|s| {
+            let task = s.subtasks.iter().find(|t| t.id == id)?.task;
+            let ids: Vec<SubtaskId> = s.subtasks.iter().filter(|t| t.task == task).map(|t| t.id).collect();
+            let order = moved(&ids, id, position)?;
+            s.subtasks.sort_by_key(|t| order.iter().position(|id| *id == t.id));
+            Some(s.subtasks.iter().filter(|t| t.task == task).cloned().collect())
+        }))
+    }
+
+    fn edit_subtask(
+        &self,
+        id: SubtaskId,
+        title: &str,
+        description: &str,
+        due: Option<NaiveDate>,
+    ) -> Result<Option<Subtask>, StoreError> {
+        Ok(self.with(|s| {
+            let subtask = s.subtasks.iter_mut().find(|t| t.id == id)?;
+            (subtask.title, subtask.description, subtask.due) = (title.into(), description.into(), due);
+            if let Some(link) = &mut subtask.link {
+                *link.replaced = Replaced::default();
+                link.notice = None;
+            }
+            Some(subtask.clone())
+        }))
+    }
+
+    fn set_subtask_done(&self, id: SubtaskId, done: bool) -> Result<Option<Subtask>, StoreError> {
+        Ok(self.with(|s| {
+            let subtask = s.subtasks.iter_mut().find(|t| t.id == id)?;
+            subtask.done = done;
+            Some(subtask.clone())
+        }))
+    }
+
+    fn delete_subtask(&self, id: SubtaskId) -> Result<Option<Subtask>, StoreError> {
+        Ok(self.with(|s| {
+            let at = s.subtasks.iter().position(|t| t.id == id)?;
+            Some(s.subtasks.remove(at))
+        }))
+    }
+}
+
+impl ExtensionStore for InMemoryStore {
+    fn get(&self, extension: &str, key: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.with(|s| s.extension_storage.get(&(extension.into(), key.into())).cloned()))
+    }
+
+    fn set(&self, extension: &str, key: &str, value: &str) -> Result<(), StoreError> {
+        self.with(|s| s.extension_storage.insert((extension.into(), key.into()), value.into()));
+        Ok(())
+    }
+
+    fn remove(&self, extension: &str, key: &str) -> Result<(), StoreError> {
+        self.with(|s| s.extension_storage.remove(&(extension.into(), key.into())));
+        Ok(())
+    }
+}
+
+impl SyncStore for InMemoryStore {
+    fn extension_settings(&self, connector: &str) -> Result<ExtensionSettings, StoreError> {
+        Ok(self.with(|s| s.extension_settings.get(connector).cloned().unwrap_or_default()))
+    }
+
+    fn save_extension_settings(
+        &self,
+        connector: &str,
+        settings: &ExtensionSettings,
+    ) -> Result<(), StoreError> {
+        self.with(|s| s.extension_settings.insert(connector.into(), settings.clone()));
+        Ok(())
+    }
+
+    fn sync_point(&self, connector: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.with(|s| s.sync_points.get(connector).cloned()))
+    }
+
+    fn save_sync_point(&self, connector: &str, point: &str) -> Result<(), StoreError> {
+        self.with(|s| s.sync_points.insert(connector.into(), point.into()));
+        Ok(())
+    }
+
+    fn clear_sync_point(&self, connector: &str) -> Result<(), StoreError> {
+        self.with(|s| s.sync_points.remove(connector));
+        Ok(())
+    }
+
+    fn put_linked_project(
+        &self,
+        connector: &str,
+        connector_name: &str,
+        project: &RemoteProject,
+    ) -> Result<ProjectId, StoreError> {
+        Ok(self.with(|s| {
+            let linked = |p: &Project| {
+                p.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == project.id)
+            };
+            if let Some(at) = s.projects.iter().position(linked) {
+                let taken = s.projects.iter().enumerate().any(|(i, p)| i != at && p.title == project.name);
+                let known = &mut s.projects[at];
+                (known.title, known.archived) =
+                    (linked_title(connector_name, &project.name, taken), project.archived);
+                return known.id;
+            }
+            let id = ProjectId::mint();
+            let title = linked_title(
+                connector_name,
+                &project.name,
+                s.projects.iter().any(|p| p.title == project.name),
+            );
+            s.projects.push(Project {
+                id,
+                title,
+                description: String::new(),
+                archived: project.archived,
+                link: Some(Link {
+                    connector: connector.into(),
+                    external_id: project.id.clone(),
+                    pending: false,
+                    replaced: Box::default(),
+                    deleting: false,
+                    notice: None,
+                }),
+            });
+            id
+        }))
+    }
+
+    fn put_connector_project(&self, connector: &str, project: &RemoteProject) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.connector_projects.retain(|(c, p)| !(c == connector && p.id == project.id));
+            s.connector_projects.push((connector.into(), project.clone()));
+        });
+        Ok(())
+    }
+
+    fn connector_projects(&self, connector: &str) -> Result<Vec<RemoteProject>, StoreError> {
+        let mut projects: Vec<RemoteProject> = self.with(|s| {
+            s.connector_projects.iter().filter(|(c, _)| c == connector).map(|(_, p)| p.clone()).collect()
+        });
+        projects.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(projects)
+    }
+
+    fn linked_projects(&self, connector: &str) -> Result<Vec<LinkedProject>, StoreError> {
+        Ok(self.with(|s| {
+            s.projects
+                .iter()
+                .filter_map(|p| match &p.link {
+                    Some(link) if link.connector == connector => Some(LinkedProject {
+                        id: p.id,
+                        external_id: link.external_id.clone(),
+                        archived: p.archived,
+                    }),
+                    _ => None,
+                })
+                .collect()
+        }))
+    }
+
+    fn linked(&self, connector: &str) -> Result<Vec<LinkedItem>, StoreError> {
+        Ok(self.with(|s| {
+            let has = |link: &Option<Link>| link.as_ref().is_some_and(|l| l.connector == connector);
+            let project_of = |task: &Task| {
+                let project = s.projects.iter().find(|p| Some(p.id) == task.project)?;
+                project.link.as_ref().filter(|l| l.connector == connector).map(|l| l.external_id.clone())
+            };
+            let mut items: Vec<LinkedItem> = s
+                .tasks
+                .iter()
+                .filter(|t| has(&t.link))
+                .map(|t| {
+                    let link = t.link.as_ref().expect("linked");
+                    LinkedItem {
+                        local_id: t.id.to_string(),
+                        external_id: link.external_id.clone(),
+                        title: t.title.clone(),
+                        description: t.description.clone(),
+                        due: t.due,
+                        repeats: t.repeats.clone(),
+                        agreed: s.agreed.get(&(connector.to_string(), link.external_id.clone())).cloned(),
+                        replaced: (*link.replaced).clone(),
+                        done: t.done,
+                        project: project_of(t),
+                        task: None,
+                        parent: None,
+                    }
+                })
+                .collect();
+            for subtask in s.subtasks.iter().filter(|t| has(&t.link)) {
+                let project = s.tasks.iter().find(|t| t.id == subtask.task).and_then(project_of);
+                let link = subtask.link.as_ref().expect("linked");
+                items.push(LinkedItem {
+                    local_id: subtask.id.to_string(),
+                    external_id: link.external_id.clone(),
+                    title: subtask.title.clone(),
+                    description: subtask.description.clone(),
+                    due: subtask.due,
+                    repeats: subtask.repeats.clone(),
+                    agreed: s.agreed.get(&(connector.to_string(), link.external_id.clone())).cloned(),
+                    replaced: (*link.replaced).clone(),
+                    done: subtask.done,
+                    project,
+                    task: Some(subtask.task.to_string()),
+                    parent: s
+                        .subtask_parents
+                        .get(&(connector.to_string(), link.external_id.clone()))
+                        .cloned(),
+                });
+            }
+            items
+        }))
+    }
+
+    fn stored_connectors(&self) -> Result<Vec<String>, StoreError> {
+        Ok(self.with(|s| {
+            let named = |link: &Option<Link>| link.as_ref().map(|l| l.connector.clone());
+            let mut found: Vec<String> = s
+                .projects
+                .iter()
+                .filter_map(|p| named(&p.link))
+                .chain(s.tasks.iter().filter_map(|t| named(&t.link)))
+                .chain(s.subtasks.iter().filter_map(|t| named(&t.link)))
+                .chain(s.changes.iter().map(|c| c.connector.clone()))
+                .chain(s.extension_storage.keys().map(|(extension, _)| extension.clone()))
+                .chain(
+                    s.extension_settings
+                        .iter()
+                        .filter(|(_, settings)| settings.connected_at.is_some())
+                        .map(|(connector, _)| connector.clone()),
+                )
+                .collect();
+            found.sort();
+            found.dedup();
+            found
+        }))
+    }
+
+    fn pending_changes(&self) -> Result<Vec<PendingChange>, StoreError> {
+        Ok(self.with(|s| s.changes.clone()))
+    }
+
+    fn add_change(&self, change: &PendingChange) -> Result<(), StoreError> {
+        self.with(|s| s.changes.push(change.clone()));
+        Ok(())
+    }
+
+    fn remove_change(&self, key: &str) -> Result<(), StoreError> {
+        self.with(|s| s.changes.retain(|c| c.key != key));
+        Ok(())
+    }
+
+    fn note_attempt(&self, key: &str, sent: &Replaced) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(change) = s.changes.iter_mut().find(|c| c.key == key) {
+                change.attempts += 1;
+                if change.change != pa_domain::tasks::Change::Delete {
+                    change.tried = change.done_value().map(|done| (change.key.clone(), done));
+                }
+                change.tried_edit = sent.clone();
+            }
+        });
+        Ok(())
+    }
+
+    fn restore_attempt(&self, before: &pa_domain::tasks::PendingChange) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(change) = s.changes.iter_mut().find(|c| c.key == before.key) {
+                change.attempts = before.attempts;
+                change.tried = before.tried.clone();
+                change.tried_edit = before.tried_edit.clone();
+            }
+        });
+        Ok(())
+    }
+
+    fn save_agreed(
+        &self,
+        connector: &str,
+        external_id: &str,
+        agreed: &Fields,
+        replaced: &Replaced,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            };
+            let mut found = false;
+            for link in
+                s.tasks.iter_mut().map(|t| &mut t.link).chain(s.subtasks.iter_mut().map(|t| &mut t.link))
+            {
+                if is(link) {
+                    *link.as_mut().expect("linked").replaced = replaced.clone();
+                    found = true;
+                }
+            }
+            if found {
+                s.agreed.insert((connector.into(), external_id.into()), agreed.clone());
+            }
+        });
+        Ok(())
+    }
+
+    fn unsent_item(&self, connector: &str, local_id: &str) -> Result<Option<UnsentItem>, StoreError> {
+        Ok(self.with(|s| {
+            let project_of = |task: &Task| {
+                let project = s.projects.iter().find(|p| Some(p.id) == task.project)?;
+                project.link.as_ref().filter(|l| l.connector == connector).map(|l| l.external_id.clone())
+            };
+            if let Some(task) = s.tasks.iter().find(|t| t.id.to_string() == local_id && t.link.is_none()) {
+                return Some(UnsentItem {
+                    title: task.title.clone(),
+                    description: task.description.clone(),
+                    due: task.due,
+                    done: task.done,
+                    project: project_of(task),
+                    task: None,
+                    parent: None,
+                });
+            }
+            let subtask = s.subtasks.iter().find(|t| t.id.to_string() == local_id && t.link.is_none())?;
+            let task = s.tasks.iter().find(|t| t.id == subtask.task)?;
+            Some(UnsentItem {
+                title: subtask.title.clone(),
+                description: subtask.description.clone(),
+                due: subtask.due,
+                done: subtask.done,
+                project: project_of(task),
+                task: Some(task.id.to_string()),
+                parent: task
+                    .link
+                    .as_ref()
+                    .filter(|l| l.connector == connector)
+                    .map(|l| l.external_id.clone()),
+            })
+        }))
+    }
+
+    fn link_created(&self, connector: &str, local_id: &str, task: &RemoteTask) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let is_task = s.tasks.iter().any(|t| t.id.to_string() == local_id && t.link.is_none());
+            let is_subtask = s.subtasks.iter().any(|t| t.id.to_string() == local_id && t.link.is_none());
+            if !is_task && !is_subtask {
+                return false;
+            }
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == task.id)
+            };
+            let original = s.tasks.iter().find(|t| t.id.to_string() == local_id).map(|t| t.id);
+            // The copy a read made goes; its linked Subtasks belong to the original.
+            if let Some(at) = s.tasks.iter().position(|t| is(&t.link) && t.id.to_string() != local_id) {
+                let copy = s.tasks.remove(at).id;
+                if let Some(original) = original {
+                    s.subtasks.iter_mut().filter(|t| t.task == copy && t.link.is_some()).for_each(|t| {
+                        t.task = original;
+                    });
+                }
+                s.subtasks.retain(|t| t.task != copy);
+            }
+            s.subtasks.retain(|t| !(is(&t.link) && t.id.to_string() != local_id));
+            let link = Link {
+                connector: connector.into(),
+                external_id: task.id.clone(),
+                pending: false,
+                replaced: Box::default(),
+                deleting: false,
+                notice: None,
+            };
+            if let Some(t) = s.tasks.iter_mut().find(|t| t.id.to_string() == local_id) {
+                t.link = Some(link);
+                t.repeats = task.repeats.clone();
+            } else if let Some(t) = s.subtasks.iter_mut().find(|t| t.id.to_string() == local_id) {
+                t.link = Some(link);
+                t.repeats = task.repeats.clone();
+                match &task.parent {
+                    Some(above) => {
+                        s.subtask_parents.insert((connector.into(), task.id.clone()), above.clone())
+                    }
+                    None => s.subtask_parents.remove(&(connector.to_string(), task.id.clone())),
+                };
+            }
+            s.agreed.insert(
+                (connector.into(), task.id.clone()),
+                Fields { title: task.title.clone(), description: task.description.clone(), due: task.due },
+            );
+            true
+        }))
+    }
+
+    fn delete_unsent(&self, local_id: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            if let Some(at) = s.tasks.iter().position(|t| t.id.to_string() == local_id && t.link.is_none()) {
+                let id = s.tasks.remove(at).id;
+                s.subtasks.retain(|t| t.task != id);
+                return true;
+            }
+            let before = s.subtasks.len();
+            s.subtasks.retain(|t| !(t.id.to_string() == local_id && t.link.is_none()));
+            s.subtasks.len() != before
+        }))
+    }
+
+    fn set_notice(
+        &self,
+        connector: &str,
+        external_id: &str,
+        notice: Option<Notice>,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            };
+            for link in
+                s.tasks.iter_mut().map(|t| &mut t.link).chain(s.subtasks.iter_mut().map(|t| &mut t.link))
+            {
+                if is(link) {
+                    link.as_mut().expect("linked").notice = notice;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn complete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            };
+            let mut found = false;
+            s.tasks.iter_mut().filter(|t| is(&t.link)).for_each(|t| (t.done, found) = (true, true));
+            s.subtasks.iter_mut().filter(|t| is(&t.link)).for_each(|t| (t.done, found) = (true, true));
+            found
+        }))
+    }
+
+    fn delete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            };
+            if let Some(at) = s.tasks.iter().position(|t| is(&t.link)) {
+                let id = s.tasks.remove(at).id;
+                s.subtasks.retain(|t| t.task != id);
+                return true;
+            }
+            let before = s.subtasks.len();
+            s.subtasks.retain(|t| !is(&t.link));
+            s.subtasks.len() != before
+        }))
+    }
+
+    fn unlink_project(&self, connector: &str, external_id: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            let Some(project) = s.projects.iter().position(|p| {
+                p.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            }) else {
+                return;
+            };
+            let id = s.projects[project].id;
+            s.projects[project].link = None;
+            let own: Vec<TaskId> = s.tasks.iter().filter(|t| t.project == Some(id)).map(|t| t.id).collect();
+            for task in s.tasks.iter_mut().filter(|t| t.project == Some(id)) {
+                (task.link, task.repeats) = (None, None);
+            }
+            for subtask in s.subtasks.iter_mut().filter(|t| own.contains(&t.task)) {
+                (subtask.link, subtask.repeats) = (None, None);
+            }
+        });
+        Ok(())
+    }
+
+    fn remove_linked_project(&self, connector: &str, external_id: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            let Some(project) = s.projects.iter().position(|p| {
+                p.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            }) else {
+                return;
+            };
+            let id = s.projects.remove(project).id;
+            let gone: Vec<TaskId> = s
+                .tasks
+                .iter()
+                .filter(|t| {
+                    t.project == Some(id) && t.link.as_ref().is_some_and(|l| l.connector == connector)
+                })
+                .map(|t| t.id)
+                .collect();
+            s.tasks.retain(|t| !gone.contains(&t.id));
+            s.subtasks.retain(|t| !gone.contains(&t.task));
+            s.tasks.iter_mut().filter(|t| t.project == Some(id)).for_each(|t| t.project = None);
+        });
+        Ok(())
+    }
+
+    fn unlink_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            };
+            let mut found = false;
+            s.tasks.iter_mut().filter(|t| is(&t.link)).for_each(|t| {
+                (t.link, t.repeats, found) = (None, None, true);
+            });
+            s.subtasks.iter_mut().filter(|t| is(&t.link)).for_each(|t| {
+                (t.link, t.repeats, found) = (None, None, true);
+            });
+            found
+        }))
+    }
+
+    fn delete_linked_project(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let Some(at) = s.projects.iter().position(|p| {
+                p.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            }) else {
+                return false;
+            };
+            let id = s.projects[at].id;
+            if s.tasks.iter().any(|t| t.project == Some(id) && t.link.is_some()) {
+                return false;
+            }
+            s.tasks.iter_mut().filter(|t| t.project == Some(id)).for_each(|t| t.project = None);
+            s.projects.remove(at);
+            true
+        }))
+    }
+
+    fn drop_connector_project(&self, connector: &str, id: &str) -> Result<(), StoreError> {
+        self.with(|s| s.connector_projects.retain(|(c, p)| !(c == connector && p.id == id)));
+        Ok(())
+    }
+
+    fn top_level_of(&self, connector: &str, external_id: &str) -> Result<Option<TaskId>, StoreError> {
+        Ok(self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            };
+            s.tasks
+                .iter()
+                .find(|t| is(&t.link))
+                .map(|t| t.id)
+                .or_else(|| s.subtasks.iter().find(|t| is(&t.link)).map(|t| t.task))
+        }))
+    }
+
+    fn put_linked_subtask(
+        &self,
+        connector: &str,
+        parent: TaskId,
+        task: &RemoteTask,
+    ) -> Result<SubtaskId, StoreError> {
+        Ok(self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == task.id)
+            };
+            if let Some(at) = s.tasks.iter().position(|t| is(&t.link) && t.id != parent) {
+                let old = s.tasks.remove(at).id;
+                s.subtasks.iter_mut().filter(|t| t.task == old).for_each(|t| t.task = parent);
+            }
+            let key = (connector.to_string(), task.id.clone());
+            match &task.parent {
+                Some(above) => s.subtask_parents.insert(key, above.clone()),
+                None => s.subtask_parents.remove(&key),
+            };
+            if let Some(at) = s.subtasks.iter().position(|t| is(&t.link)) {
+                if s.subtasks[at].task == parent {
+                    let known = &mut s.subtasks[at];
+                    known.title = task.title.clone();
+                    known.description = task.description.clone();
+                    known.done = task.done;
+                    known.due = task.due;
+                    known.repeats = task.repeats.clone();
+                    let id = known.id;
+                    s.follow(connector, &task.id, parent);
+                    return id;
+                }
+                s.subtasks.remove(at);
+            }
+            let id = SubtaskId::mint();
+            s.subtasks.push(Subtask {
+                id,
+                task: parent,
+                title: task.title.clone(),
+                description: task.description.clone(),
+                done: task.done,
+                due: task.due,
+                link: Some(Link {
+                    connector: connector.into(),
+                    external_id: task.id.clone(),
+                    pending: false,
+                    replaced: Box::default(),
+                    deleting: false,
+                    notice: None,
+                }),
+                repeats: task.repeats.clone(),
+                unsent: None,
+                below: Vec::new(),
+            });
+            s.follow(connector, &task.id, parent);
+            id
+        }))
+    }
+
+    fn put_linked_task(
+        &self,
+        connector: &str,
+        project: ProjectId,
+        task: &RemoteTask,
+    ) -> Result<TaskId, StoreError> {
+        Ok(self.with(|s| {
+            let linked = |t: &Task| {
+                t.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == task.id)
+            };
+            if let Some(known) = s.tasks.iter_mut().find(|t| linked(t)) {
+                known.project = Some(project);
+                known.title = task.title.clone();
+                known.description = task.description.clone();
+                known.done = task.done;
+                known.due = task.due;
+                known.repeats = task.repeats.clone();
+                return known.id;
+            }
+            s.subtasks.retain(|t| {
+                !t.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == task.id)
+            });
+            let id = TaskId::mint();
+            s.tasks.push(Task {
+                id,
+                project: Some(project),
+                title: task.title.clone(),
+                description: task.description.clone(),
+                done: task.done,
+                due: task.due,
+                link: Some(Link {
+                    connector: connector.into(),
+                    external_id: task.id.clone(),
+                    pending: false,
+                    replaced: Box::default(),
+                    deleting: false,
+                    notice: None,
+                }),
+                repeats: task.repeats.clone(),
+                unsent: None,
+            });
+            s.follow(connector, &task.id, id);
+            id
+        }))
+    }
+}
+
+impl State {
+    /// The Subtasks below the task `external_id` at the Connector, at any depth, go under the Task `under`.
+    fn follow(&mut self, connector: &str, external_id: &str, under: TaskId) {
+        let mut ids = vec![external_id.to_string()];
+        let mut at = 0;
+        while at < ids.len() {
+            let parent = ids[at].clone();
+            for ((c, id), above) in &self.subtask_parents {
+                if c == connector && *above == parent && !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+            at += 1;
+        }
+        let (moving, staying): (Vec<Subtask>, Vec<Subtask>) =
+            std::mem::take(&mut self.subtasks).into_iter().partition(|t| {
+                t.task != under
+                    && t.link.as_ref().is_some_and(|l| {
+                        l.connector == connector
+                            && l.external_id != external_id
+                            && ids.contains(&l.external_id)
+                    })
+            });
+        self.subtasks = staying;
+        self.subtasks.extend(moving.into_iter().map(|t| Subtask { task: under, ..t }));
+    }
+}
+
+/// A Task Extension that answers from scripts and records what it was asked.
+#[derive(Default)]
+pub struct FakeTaskExtension {
+    reads: Mutex<VecDeque<Result<TaskChanges, ExtensionError>>>,
+    tasks: Mutex<HashMap<String, Result<Option<RemoteTask>, ExtensionError>>>,
+    asked_since: Mutex<Vec<Option<String>>>,
+    asked_ids: Mutex<Vec<String>>,
+    completions: Mutex<VecDeque<Result<Option<Completion>, ExtensionError>>>,
+    completed: Mutex<Vec<(String, bool, String)>>,
+    changes: Mutex<VecDeque<Result<Option<RemoteTask>, ExtensionError>>>,
+    changed: Mutex<Vec<(String, TaskChange, String)>>,
+    creations: Mutex<VecDeque<Result<Option<RemoteTask>, ExtensionError>>>,
+    created: Mutex<Vec<(NewTask, String)>>,
+    deletions: Mutex<VecDeque<Result<(), ExtensionError>>>,
+    deleted: Mutex<Vec<(String, String)>>,
+    hold: Mutex<Option<PageHold>>,
+    during_complete: Mutex<Option<Box<dyn FnMut() + Send>>>,
+}
+
+impl FakeTaskExtension {
+    /// The answer to the next read. A read with no script fails.
+    pub fn read(&self, changes: TaskChanges) {
+        self.reads.lock().unwrap().push_back(Ok(changes));
+    }
+
+    pub fn fail_read(&self, error: &str) {
+        self.reads.lock().unwrap().push_back(Err(ExtensionError(error.into())));
+    }
+
+    /// The next read fails with this error (for one that is not a plain status, such as "slow down").
+    pub fn read_fails_with(&self, error: ExtensionError) {
+        self.reads.lock().unwrap().push_back(Err(error));
+    }
+
+    /// The answer to a request for the task `id`, kept for every later request. Without one the request fails.
+    pub fn answer_task(&self, id: &str, answer: Result<Option<RemoteTask>, ExtensionError>) {
+        self.tasks.lock().unwrap().insert(id.into(), answer);
+    }
+
+    /// The point each read was asked for, in order.
+    pub fn asked_since(&self) -> Vec<Option<String>> {
+        self.asked_since.lock().unwrap().clone()
+    }
+
+    /// The id of each request for one task, in order.
+    pub fn asked_ids(&self) -> Vec<String> {
+        self.asked_ids.lock().unwrap().clone()
+    }
+
+    /// The answer to the next `complete`. One with no script fails.
+    pub fn complete_with(&self, answer: Result<Option<Completion>, ExtensionError>) {
+        self.completions.lock().unwrap().push_back(answer);
+    }
+
+    /// Each `complete` as asked, in order: the task id, done, and the key.
+    pub fn completed(&self) -> Vec<(String, bool, String)> {
+        self.completed.lock().unwrap().clone()
+    }
+
+    /// The answer to the next `change`. One with no script fails.
+    pub fn change_with(&self, answer: Result<Option<RemoteTask>, ExtensionError>) {
+        self.changes.lock().unwrap().push_back(answer);
+    }
+
+    /// Each `change` as asked, in order: the task id, the fields and the key.
+    pub fn changed(&self) -> Vec<(String, TaskChange, String)> {
+        self.changed.lock().unwrap().clone()
+    }
+
+    /// The answer to the next `create`. One with no script fails.
+    pub fn create_with(&self, answer: Result<Option<RemoteTask>, ExtensionError>) {
+        self.creations.lock().unwrap().push_back(answer);
+    }
+
+    /// Each `create` as asked, in order: the new task and the key.
+    pub fn created(&self) -> Vec<(NewTask, String)> {
+        self.created.lock().unwrap().clone()
+    }
+
+    /// The answer to the next `delete`. One with no script fails.
+    pub fn delete_with(&self, answer: Result<(), ExtensionError>) {
+        self.deletions.lock().unwrap().push_back(answer);
+    }
+
+    /// Each `delete` as asked, in order: the task id and the key.
+    pub fn deleted(&self) -> Vec<(String, String)> {
+        self.deleted.lock().unwrap().clone()
+    }
+
+    /// Runs `work` at the start of every `complete`, as the user or a disconnect can come in while a send waits.
+    pub fn during_complete(&self, work: impl FnMut() + Send + 'static) {
+        *self.during_complete.lock().unwrap() = Some(Box::new(work));
+    }
+
+    /// The next read waits until the hold is released.
+    pub fn hold_next_read(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+}
+
+#[async_trait]
+impl TaskExtension for FakeTaskExtension {
+    async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
+        self.asked_since.lock().unwrap().push(since.map(str::to_string));
+        let hold = self.hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.started.notify_one();
+            hold.released.notified().await;
+        }
+        self.reads
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(ExtensionError("no read scripted".into())))
+    }
+
+    async fn task(&self, id: &str) -> Result<Option<RemoteTask>, ExtensionError> {
+        self.asked_ids.lock().unwrap().push(id.into());
+        self.tasks
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
+    }
+
+    async fn complete(&self, id: &str, done: bool, key: &str) -> Result<Option<Completion>, ExtensionError> {
+        self.completed.lock().unwrap().push((id.into(), done, key.into()));
+        if let Some(work) = self.during_complete.lock().unwrap().as_mut() {
+            work();
+        }
+        self.completions
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
+    }
+
+    async fn change(
+        &self,
+        id: &str,
+        change: &TaskChange,
+        key: &str,
+    ) -> Result<Option<RemoteTask>, ExtensionError> {
+        self.changed.lock().unwrap().push((id.into(), change.clone(), key.into()));
+        if let Some(work) = self.during_complete.lock().unwrap().as_mut() {
+            work();
+        }
+        self.changes
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
+    }
+
+    async fn create(&self, task: &NewTask, key: &str) -> Result<Option<RemoteTask>, ExtensionError> {
+        self.created.lock().unwrap().push((task.clone(), key.into()));
+        if let Some(work) = self.during_complete.lock().unwrap().as_mut() {
+            work();
+        }
+        self.creations
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
+    }
+
+    async fn delete(&self, id: &str, key: &str) -> Result<(), ExtensionError> {
+        self.deleted.lock().unwrap().push((id.into(), key.into()));
+        if let Some(work) = self.during_complete.lock().unwrap().as_mut() {
+            work();
+        }
+        self.deletions
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
     }
 }
 
@@ -2188,6 +3097,9 @@ pub struct Fakes {
     pub transcriber: Option<Arc<ScriptedTranscriber>>,
     pub gmail: Option<Arc<FakeGmail>>,
     pub vault: Arc<InMemoryVault>,
+    pub task_extension: Option<Arc<FakeTaskExtension>>,
+    /// A second task Extension next to the first, with another id and name.
+    pub second_task_extension: Option<Arc<FakeTaskExtension>>,
 }
 
 impl Fakes {
@@ -2202,7 +3114,23 @@ impl Fakes {
             transcriber: None,
             gmail: None,
             vault: Arc::new(InMemoryVault::default()),
+            task_extension: None,
+            second_task_extension: None,
         }
+    }
+
+    /// The task Extension "acme", named Acme, with a token stored. Without it the Extension is listed with no token.
+    pub fn with_task_extension(mut self) -> Self {
+        self.task_extension = Some(Arc::new(FakeTaskExtension::default()));
+        self.store.set("acme", TOKEN_KEY, "acme-token").expect("in memory");
+        self
+    }
+
+    /// A second task Extension, "bolt", named "Bolt Tasks" (not its capitalised id), beside the first.
+    pub fn with_second_task_extension(mut self) -> Self {
+        self.second_task_extension = Some(Arc::new(FakeTaskExtension::default()));
+        self.store.set("bolt", TOKEN_KEY, "bolt-token").expect("in memory");
+        self
     }
 
     pub fn with_gmail(self) -> Self {
@@ -2281,6 +3209,20 @@ impl Fakes {
             notebook: self.folder.as_ref().map(|f| f.clone() as Arc<dyn NotebookFolder>),
             vault: self.vault.clone(),
             vault_settings: self.store.clone(),
+            task_extensions: [
+                ("acme", "Acme", &self.task_extension),
+                ("bolt", "Bolt Tasks", &self.second_task_extension),
+            ]
+            .into_iter()
+            // The second is listed only when asked for; the first always, as a token that is not set.
+            .filter(|(id, _, client)| *id == "acme" || client.is_some())
+            .map(|(id, name, client)| RegisteredExtension {
+                description: ExtensionDescription { id: id.into(), name: name.into() },
+                client: client.as_ref().map(|e| e.clone() as Arc<dyn TaskExtension>),
+            })
+            .collect(),
+            sync: self.store.clone(),
+            extension_storage: self.store.clone(),
         }
     }
 }

@@ -168,8 +168,8 @@ fn disclosures_list_newest_first_name_their_approval_and_can_be_erased() {
     let id = session(&db);
     let disclosure = |arguments: &str| Disclosure {
         id: DisclosureId::mint(),
-        session_id: id.clone(),
-        reply_id: MessageId::mint(),
+        session_id: Some(id.clone()),
+        reply_id: Some(MessageId::mint()),
         connector: "stub".into(),
         tool: "search".into(),
         arguments: arguments.into(),

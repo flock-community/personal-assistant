@@ -7,7 +7,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
     HarnessView, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, RoundRun,
-    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, Upcoming, VaultSource, VaultView,
+    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, Upcoming, VaultSource,
+    VaultView,
 };
 use pa_application::port::outbound::{MemoryShortfall, ServedModels};
 use pa_domain::attachment::Attachment;
@@ -19,7 +20,7 @@ use pa_domain::model::{
     UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief};
-use pa_domain::tasks::{Project, Task};
+use pa_domain::tasks::{Kept, Project, Subtask, Task, Unkept};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -191,6 +192,14 @@ pub(super) struct TaskChangeDto {
     #[serde(default)]
     pub description: String,
     pub due: Option<String>,
+    pub base: Option<TaskBaseDto>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct TaskBaseDto {
+    pub title: String,
+    pub description: String,
+    pub due: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -205,12 +214,17 @@ pub(super) struct DoneDto {
 }
 
 #[derive(Deserialize)]
+pub(super) struct ArchivedDto {
+    pub archived: bool,
+}
+
+#[derive(Deserialize)]
 pub(super) struct PositionDto {
     pub position: usize,
 }
 
 pub(super) fn project(project: &Project) -> Value {
-    json!({ "projectId": project.id.to_string(), "title": project.title, "description": project.description })
+    json!({ "projectId": project.id.to_string(), "title": project.title, "description": project.description, "archived": project.archived, "linked": project.link.as_ref().map(|l| &l.connector) })
 }
 
 pub(super) fn task(task: &Task) -> Value {
@@ -221,6 +235,49 @@ pub(super) fn task(task: &Task) -> Value {
         "description": task.description,
         "done": task.done,
         "due": task.due.map(|day| day.to_string()),
+        "linked": task.link.as_ref().map(|l| &l.connector),
+        "pending": task.waiting(),
+        "deleting": task.link.as_ref().is_some_and(|l| l.deleting),
+        "notice": notice(task.link.as_ref()),
+        "repeats": task.repeats,
+        "replaced": replaced(task.link.as_ref()),
+    })
+}
+
+pub(super) fn subtask(subtask: &Subtask) -> Value {
+    json!({
+        "subtaskId": subtask.id.to_string(),
+        "taskId": subtask.task.to_string(),
+        "title": subtask.title,
+        "description": subtask.description,
+        "done": subtask.done,
+        "due": subtask.due.map(|day| day.to_string()),
+        "linked": subtask.link.as_ref().map(|l| &l.connector),
+        "pending": subtask.waiting(),
+        "deleting": subtask.link.as_ref().is_some_and(|l| l.deleting),
+        "notice": notice(subtask.link.as_ref()),
+        "repeats": subtask.repeats,
+        "replaced": replaced(subtask.link.as_ref()),
+        "below": subtask.below.iter().map(ToString::to_string).collect::<Vec<_>>(),
+    })
+}
+
+/// What a Sync tells the user about a delete they made, or null.
+fn notice(link: Option<&pa_domain::tasks::Link>) -> Value {
+    match link.and_then(|l| l.notice) {
+        Some(pa_domain::tasks::Notice::DeleteFailed) => "delete-failed".into(),
+        Some(pa_domain::tasks::Notice::ChangedAtConnector) => "changed-at-connector".into(),
+        None => Value::Null,
+    }
+}
+
+/// The user's replaced values, or null when none. A due day the user had cleared is the empty string.
+fn replaced(link: Option<&pa_domain::tasks::Link>) -> Value {
+    let Some(replaced) = link.map(|l| &l.replaced).filter(|r| !r.is_empty()) else { return Value::Null };
+    json!({
+        "title": replaced.title,
+        "description": replaced.description,
+        "due": replaced.due.map(|due| due.map(|day| day.to_string()).unwrap_or_default()),
     })
 }
 
@@ -414,8 +471,8 @@ pub(super) fn standing_approval(standing: &StandingApproval) -> Value {
 pub(crate) fn disclosure(disclosure: &Disclosure) -> Value {
     json!({
         "disclosureId": disclosure.id.to_string(),
-        "sessionId": disclosure.session_id.0,
-        "replyId": disclosure.reply_id.to_string(),
+        "sessionId": disclosure.session_id.as_ref().map(|s| &s.0),
+        "replyId": disclosure.reply_id.map(|r| r.to_string()),
         "connector": disclosure.connector,
         "tool": disclosure.tool,
         "arguments": disclosure.arguments,
@@ -626,6 +683,62 @@ pub(super) struct VaultChoiceDto {
     pub path: String,
     #[serde(default)]
     pub writable_folder: Option<String>,
+}
+
+/// The token the user enters for an Extension (ADR 0051). No Debug: nothing prints it.
+#[derive(Deserialize)]
+pub(super) struct TokenDto {
+    pub token: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SyncSettingsDto {
+    pub keep_all: bool,
+    #[serde(default)]
+    pub project_ids: Vec<String>,
+    pub interval_minutes: u32,
+    #[serde(default)]
+    pub unkept: Option<String>,
+}
+
+impl SyncSettingsDto {
+    /// The answer for the Tasks of a project no longer kept: Ok(None) when absent, Err for a word that is neither.
+    pub(super) fn unkept(&self) -> Result<Option<Unkept>, ()> {
+        match self.unkept.as_deref() {
+            None => Ok(None),
+            Some("keep") => Ok(Some(Unkept::Keep)),
+            Some("remove") => Ok(Some(Unkept::Remove)),
+            Some(_) => Err(()),
+        }
+    }
+
+    pub(super) fn kept(&self) -> Kept {
+        if self.keep_all { Kept::All } else { Kept::Some(self.project_ids.clone()) }
+    }
+}
+
+pub(super) fn sync(view: &SyncView) -> Value {
+    let projects: Vec<Value> = view
+        .projects
+        .iter()
+        .map(|p| json!({ "projectId": p.id, "name": p.name, "chosen": view.settings.kept.holds(&p.id) }))
+        .collect();
+    json!({
+        "id": view.extension.id,
+        "name": view.extension.name,
+        "tokenSet": view.token_set,
+        "connected": view.settings.connected_at.is_some(),
+        "changesApproved": view.settings.approves_changes().is_some(),
+        "syncedAt": view.status.synced_at.map(instant),
+        "problem": view.status.problem,
+        "deletesWaiting": view.status.deletes_waiting,
+        "intervalMinutes": view.settings.interval_minutes,
+        "keepAll": view.settings.kept == Kept::All,
+        "keptIds": match &view.settings.kept { Kept::All => Vec::new(), Kept::Some(ids) => ids.clone() },
+        "running": view.status.running,
+        "projects": projects,
+    })
 }
 
 pub(super) fn vault(view: &VaultView) -> Value {

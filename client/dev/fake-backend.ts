@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import { answerTasks, createTaskData } from "./fake-tasks.ts";
 import type {
   ApprovalAnswer,
   ApprovalChoice,
@@ -950,6 +951,13 @@ function scheduleReply(store: Store, sessionId: string, answers: string[]): void
   }, store.replyDelayMs);
 }
 
+// The fake's one task Extension. It keeps only whether a token is set, never the value (ADR 0051); it is never connected.
+let todoistTokenSet = false;
+
+function todoistView() {
+  return { id: "todoist", name: "Todoist", tokenSet: todoistTokenSet, connected: false, changesApproved: false, syncedAt: null, problem: null, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
+}
+
 function log(fields: Record<string, unknown>): void {
   // Threat model requirement 1: method, path, messageId(s), counts and
   // timings. Never text, not once, not behind a flag.
@@ -989,6 +997,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 
 export function fakeBackend(): Plugin {
   const store = createStore();
+  let tasks = createTaskData();
   let asleep = false;
 
   async function handlePostMessages(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -1110,6 +1119,23 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
+        if (method === "POST" && url === "/__dev/backend/tasks-reset") {
+          tasks = createTaskData();
+          sendJson(res, 200, {});
+          return;
+        }
+        if (url.startsWith("/tasks") || url.startsWith("/subtasks") || url.startsWith("/projects") || url === "/archived-tasks") {
+          void readBody(req).then((body) => {
+            const answer = answerTasks(tasks, method ?? "GET", url, body);
+            if (!answer) {
+              next();
+              return;
+            }
+            sendJson(res, answer.status, answer.body);
+            log({ method, path: url, status: answer.status });
+          });
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/modes-reset") {
           store.modes = builtInModes();
           log({ method, path: url });
@@ -1209,6 +1235,23 @@ export function fakeBackend(): Plugin {
               log({ method, path: url, status: 200 });
             });
           } else next();
+          return;
+        }
+        if (url === "/sync/todoist/token" && (method === "PUT" || method === "DELETE") && !asleep) {
+          // The fake keeps whether a token is set, never the value.
+          void readBody(req).then((body) => {
+            const blank = method === "PUT" && (JSON.parse(body) as { token: string }).token.trim() === "";
+            if (blank) sendJson(res, 400, { code: "invalid-fields", description: "token" });
+            else {
+              todoistTokenSet = method === "PUT";
+              sendJson(res, 200, todoistView());
+            }
+            log({ method, path: url, status: blank ? 400 : 200 });
+          });
+          return;
+        }
+        if (url === "/sync" && method === "GET" && !asleep) {
+          sendJson(res, 200, [todoistView()]);
           return;
         }
         if (url === "/harness" || url === "/vault") {

@@ -3,14 +3,16 @@ use std::path::PathBuf;
 use chrono::{DateTime, NaiveDate, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, TaskStore,
-    ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
+    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, SyncStore,
+    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
     AssistantMessage, ClientGroupRef, Fact, FactId, Message, MessageId, Mode, ModeId, ModelPart, Provenance,
-    Relation, RelationId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    Relation, RelationId, Session, SessionId, Subject, SubtaskId, Thread, ThreadId, ThreadSummary,
+    UserMessage,
 };
+use pa_domain::tasks::Subtask;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -414,13 +416,21 @@ mod facts {
 
 mod tasks {
     use pa_application::port::inbound::TaskAssignment;
-    use pa_domain::model::{ProjectId, TaskId};
-    use pa_domain::tasks::{Project, Task};
+    use pa_domain::model::{ApprovalId, ProjectId, TaskId};
+    use pa_domain::tasks::{
+        Consent, ExtensionSettings, Kept, Link, Project, RemoteProject, RemoteTask, Task,
+    };
 
     use super::*;
 
     fn project(db: &Db, title: &str) -> Project {
-        let project = Project { id: ProjectId::mint(), title: title.into(), description: String::new() };
+        let project = Project {
+            id: ProjectId::mint(),
+            title: title.into(),
+            description: String::new(),
+            archived: false,
+            link: None,
+        };
         db.store.add_project(&project).unwrap();
         project
     }
@@ -433,6 +443,9 @@ mod tasks {
             description: "why".into(),
             done: false,
             due: None,
+            link: None,
+            repeats: None,
+            unsent: None,
         };
         assert!(db.store.add_task(&task).unwrap());
         task
@@ -460,6 +473,26 @@ mod tasks {
         assert_eq!(positions(&db, "projects"), [0, 1, 2]);
         project(&db, "D");
         assert_eq!(titles(&db.store.projects().unwrap(), |p| &p.title), ["C", "B", "A", "D"]);
+    }
+
+    #[test]
+    fn archiving_a_project_is_stored_and_changes_no_position_of_it_or_its_tasks() {
+        let db = db();
+        let (work, home) = (project(&db, "Work"), project(&db, "Home"));
+        task(&db, Some(&work), "Report");
+        task(&db, Some(&home), "Paint");
+        let before = positions(&db, "tasks");
+
+        let archived = db.store.set_project_archived(work.id, true).unwrap().unwrap();
+
+        assert_eq!(archived, Project { archived: true, ..work.clone() });
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(reopened.projects().unwrap(), [archived, home.clone()]);
+        assert_eq!(titles(&reopened.all_tasks().unwrap(), |t| &t.title), ["Report", "Paint"]);
+        assert_eq!(positions(&db, "tasks"), before);
+        assert_eq!(positions(&db, "projects"), [0, 1]);
+        assert!(!db.store.set_project_archived(work.id, false).unwrap().unwrap().archived);
+        assert_eq!(db.store.set_project_archived(ProjectId::mint(), true).unwrap(), None);
     }
 
     #[test]
@@ -495,6 +528,9 @@ mod tasks {
             description: String::new(),
             done: false,
             due: None,
+            link: None,
+            repeats: None,
+            unsent: None,
         };
 
         assert!(!db.store.add_task(&orphan).unwrap());
@@ -584,6 +620,9 @@ mod tasks {
             description: String::new(),
             done: false,
             due: Some(day),
+            link: None,
+            repeats: None,
+            unsent: None,
         };
         assert!(db.store.add_task(&dated).unwrap());
         assert_eq!(db.store.all_tasks().unwrap()[0], dated);
@@ -622,6 +661,494 @@ mod tasks {
         task(&db, None, "four");
         assert!(db.store.move_task(one.id, 99).unwrap());
         assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["three", "four", "one"]);
+    }
+
+    fn subtask(db: &Db, task: &Task, title: &str) -> Subtask {
+        let subtask = Subtask {
+            id: SubtaskId::mint(),
+            task: task.id,
+            title: title.into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            link: None,
+            repeats: None,
+            unsent: None,
+            below: Vec::new(),
+        };
+        assert!(db.store.add_subtask(&subtask).unwrap());
+        subtask
+    }
+
+    #[test]
+    fn subtasks_are_ordered_within_their_task_with_no_gap_and_leave_the_global_rank_alone() {
+        let db = db();
+        let (one, two) = (task(&db, None, "one"), task(&db, None, "two"));
+        let a = subtask(&db, &one, "a");
+        subtask(&db, &two, "x");
+        let b = subtask(&db, &one, "b");
+        let c = subtask(&db, &one, "c");
+        let of = |task: &Task| -> Vec<String> {
+            titles(
+                &db.store
+                    .all_subtasks()
+                    .unwrap()
+                    .into_iter()
+                    .filter(|s| s.task == task.id)
+                    .collect::<Vec<_>>(),
+                |s| &s.title,
+            )
+        };
+
+        let moved = db.store.move_subtask(c.id, 0).unwrap().unwrap();
+        assert_eq!(titles(&moved, |s| &s.title), ["c", "a", "b"]);
+        db.store.move_subtask(a.id, 99).unwrap().unwrap();
+        assert_eq!(of(&one), ["c", "b", "a"]);
+        assert_eq!(of(&two), ["x"]);
+        assert_eq!(db.store.move_subtask(SubtaskId::mint(), 0).unwrap(), None);
+        assert_eq!(db.store.delete_subtask(b.id).unwrap(), Some(b.clone()));
+        assert_eq!(db.store.delete_subtask(b.id).unwrap(), None);
+        subtask(&db, &one, "d");
+
+        assert_eq!(of(&one), ["c", "a", "d"]);
+        let raw = db.raw();
+        let positions: Vec<i64> = raw
+            .prepare("SELECT position FROM subtasks WHERE task_id = ?1 ORDER BY position")
+            .unwrap()
+            .query_map([one.id.to_string()], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(positions, [0, 1, 2]);
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["one", "two"]);
+        assert_eq!(positions_of_tasks(&db), [0, 1]);
+    }
+
+    fn positions_of_tasks(db: &Db) -> Vec<i64> {
+        positions(db, "tasks")
+    }
+
+    #[test]
+    fn a_subtask_of_an_unknown_task_is_not_stored_and_one_is_edited_and_marked_in_place() {
+        let db = db();
+        let one = task(&db, None, "one");
+        let stray = Subtask {
+            id: SubtaskId::mint(),
+            task: TaskId::mint(),
+            title: "stray".into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            link: None,
+            repeats: None,
+            unsent: None,
+            below: Vec::new(),
+        };
+        assert!(!db.store.add_subtask(&stray).unwrap());
+        let a = subtask(&db, &one, "a");
+        let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+
+        let edited = db.store.edit_subtask(a.id, "b", "why", Some(day)).unwrap().unwrap();
+        assert_eq!((edited.title.as_str(), edited.description.as_str(), edited.due), ("b", "why", Some(day)));
+        assert!(db.store.set_subtask_done(a.id, true).unwrap().unwrap().done);
+        assert!(!db.store.set_subtask_done(a.id, false).unwrap().unwrap().done);
+        assert_eq!(db.store.edit_subtask(SubtaskId::mint(), "x", "", None).unwrap(), None);
+        assert_eq!(db.store.all_subtasks().unwrap(), [Subtask { due: Some(day), ..edited }]);
+    }
+
+    #[test]
+    fn completing_a_task_completes_its_open_subtasks_in_one_step_and_deleting_it_deletes_them() {
+        let db = db();
+        let (one, two) = (task(&db, None, "one"), task(&db, None, "two"));
+        let a = subtask(&db, &one, "a");
+        let b = subtask(&db, &one, "b");
+        let x = subtask(&db, &two, "x");
+        db.store.set_subtask_done(b.id, true).unwrap();
+
+        db.store.set_task_done(one.id, true).unwrap();
+        let done = |id: SubtaskId| db.store.all_subtasks().unwrap().iter().find(|s| s.id == id).unwrap().done;
+        assert_eq!([done(a.id), done(b.id), done(x.id)], [true, true, false]);
+        db.store.set_task_done(one.id, false).unwrap();
+        assert_eq!([done(a.id), done(b.id)], [true, true]);
+
+        db.store.delete_task(one.id).unwrap();
+        assert_eq!(db.store.all_subtasks().unwrap(), [x]);
+    }
+
+    #[test]
+    fn deleting_a_project_leaves_its_tasks_with_their_subtasks() {
+        let db = db();
+        let work = project(&db, "Work");
+        let one = task(&db, Some(&work), "one");
+        subtask(&db, &one, "a");
+
+        db.store.delete_project(work.id).unwrap();
+
+        assert_eq!(db.store.all_tasks().unwrap()[0].project, None);
+        assert_eq!(db.store.all_subtasks().unwrap().len(), 1);
+    }
+    fn remote(id: &str, title: &str) -> RemoteTask {
+        RemoteTask {
+            id: id.into(),
+            project_id: "p1".into(),
+            parent: None,
+            title: title.into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            repeats: None,
+        }
+    }
+
+    fn linked_project(db: &Db) -> ProjectId {
+        db.store
+            .put_linked_project(
+                "acme",
+                "Acme",
+                &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_linked_task_is_stored_last_in_the_rank_and_reads_back_with_its_link() {
+        let db = db();
+        task(&db, None, "one");
+        task(&db, None, "two");
+        let shopping = linked_project(&db);
+
+        db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["one", "two", "Buy milk"]);
+        assert_eq!(
+            all[2].link,
+            Some(Link {
+                connector: "acme".into(),
+                external_id: "t1".into(),
+                pending: false,
+                replaced: Default::default(),
+                deleting: false,
+                notice: None,
+            })
+        );
+        assert_eq!(all[2].project, Some(shopping));
+        assert_eq!(all[0].link, None);
+        let projects = db.store.projects().unwrap();
+        assert_eq!(
+            projects[0].link,
+            Some(Link {
+                connector: "acme".into(),
+                external_id: "p1".into(),
+                pending: false,
+                replaced: Default::default(),
+                deleting: false,
+                notice: None,
+            })
+        );
+    }
+
+    #[test]
+    fn putting_a_linked_task_again_rewrites_its_text_and_keeps_its_position() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        task(&db, None, "other");
+        assert!(db.store.move_task(milk, 1).unwrap());
+        assert!(db.store.move_task(milk, 0).unwrap());
+
+        let again =
+            RemoteTask { repeats: Some("every day".into()), done: true, ..remote("t1", "Buy oat milk") };
+        assert_eq!(db.store.put_linked_task("acme", shopping, &again).unwrap(), milk);
+
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["Buy oat milk", "other"]);
+        assert_eq!((all[0].done, all[0].repeats.as_deref()), (true, Some("every day")));
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+    }
+
+    #[test]
+    fn the_point_of_the_last_read_is_stored_for_each_connector_and_can_be_cleared() {
+        let db = db();
+        assert_eq!(db.store.sync_point("acme").unwrap(), None);
+
+        db.store.save_sync_point("acme", "token-1").unwrap();
+        db.store.save_sync_point("other", "x").unwrap();
+        db.store.save_sync_point("acme", "token-2").unwrap();
+        assert_eq!(db.store.sync_point("acme").unwrap().as_deref(), Some("token-2"));
+
+        db.store.clear_sync_point("acme").unwrap();
+        assert_eq!(db.store.sync_point("acme").unwrap(), None);
+        assert_eq!(db.store.sync_point("other").unwrap().as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn the_settings_of_an_extension_start_as_not_connected_none_kept_five_minutes_and_read_back_as_saved() {
+        let db = db();
+        assert_eq!(
+            db.store.extension_settings("acme").unwrap(),
+            ExtensionSettings {
+                connected_at: None,
+                consent: None,
+                kept: Kept::Some(vec![]),
+                interval_minutes: 5
+            }
+        );
+
+        for kept in [Kept::All, Kept::Some(vec!["p1".into(), "p2".into()])] {
+            let saved = ExtensionSettings {
+                connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+                consent: Some(Consent { id: ApprovalId::mint(), version: 1 }),
+                kept,
+                interval_minutes: 15,
+            };
+            db.store.save_extension_settings("acme", &saved).unwrap();
+            assert_eq!(db.store.extension_settings("acme").unwrap(), saved);
+        }
+    }
+
+    #[test]
+    fn a_linked_task_is_listed_completed_and_deleted_by_its_link_and_a_task_without_one_is_not_touched() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        db.store.put_linked_task("acme", shopping, &remote("t2", "Buy bread")).unwrap();
+        task(&db, Some(&project(&db, "Home")), "local");
+
+        let listed = db.store.linked("acme").unwrap();
+        assert_eq!(
+            listed.iter().map(|i| (i.external_id.as_str(), i.done, i.project.as_deref())).collect::<Vec<_>>(),
+            [("t1", false, Some("p1")), ("t2", false, Some("p1"))]
+        );
+        assert!(db.store.linked("other").unwrap().is_empty());
+
+        assert!(db.store.complete_linked("acme", "t1").unwrap());
+        assert!(!db.store.complete_linked("acme", "nope").unwrap());
+        assert!(db.store.all_tasks().unwrap().iter().find(|t| t.id == milk).unwrap().done);
+
+        assert!(db.store.delete_linked("acme", "t1").unwrap());
+        assert!(!db.store.delete_linked("acme", "t1").unwrap());
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["Buy bread", "local"]);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+    }
+
+    #[test]
+    fn a_linked_project_is_deleted_only_when_no_linked_task_is_left_and_its_other_tasks_stay_in_none() {
+        let db = db();
+        let shopping = linked_project(&db);
+        db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        let mine = task(&db, None, "mine");
+        db.store.assign_task(mine.id, Some(shopping)).unwrap();
+        db.store
+            .put_connector_project(
+                "acme",
+                &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
+            )
+            .unwrap();
+
+        assert!(!db.store.delete_linked_project("acme", "p1").unwrap());
+        assert_eq!(db.store.projects().unwrap().len(), 1);
+        assert!(db.store.delete_linked("acme", "t1").unwrap());
+        assert!(db.store.delete_linked_project("acme", "p1").unwrap());
+
+        assert!(db.store.projects().unwrap().is_empty());
+        assert_eq!(db.store.all_tasks().unwrap()[0].project, None);
+        assert_eq!(db.store.connector_projects("acme").unwrap().len(), 1);
+        db.store.drop_connector_project("acme", "p1").unwrap();
+        assert!(db.store.connector_projects("acme").unwrap().is_empty());
+    }
+
+    fn sub(id: &str, title: &str, parent: &str) -> RemoteTask {
+        RemoteTask { parent: Some(parent.into()), ..remote(id, title) }
+    }
+
+    fn subtask_titles(db: &Db, task: TaskId) -> Vec<String> {
+        let all = db.store.all_subtasks().unwrap();
+        titles(&all.into_iter().filter(|s| s.task == task).collect::<Vec<_>>(), |s| &s.title)
+    }
+
+    #[test]
+    fn a_linked_subtask_is_stored_last_among_the_subtasks_of_its_task_and_reads_back_with_its_link() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        subtask(&db, &task(&db, None, "other"), "elsewhere");
+        let own = subtask(&db, &db.store.all_tasks().unwrap()[0], "mine");
+
+        let id = db.store.put_linked_subtask("acme", milk, &sub("s1", "Semi-skimmed", "t1")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s2", "Organic", "t1")).unwrap();
+
+        assert_eq!(subtask_titles(&db, milk), ["mine", "Semi-skimmed", "Organic"]);
+        let stored = db.store.all_subtasks().unwrap().into_iter().find(|s| s.id == id).unwrap();
+        assert_eq!(
+            stored.link,
+            Some(Link {
+                connector: "acme".into(),
+                external_id: "s1".into(),
+                pending: false,
+                replaced: Default::default(),
+                deleting: false,
+                notice: None,
+            })
+        );
+        assert_eq!(own.link, None);
+        assert_eq!(db.store.top_level_of("acme", "t1").unwrap(), Some(milk));
+        assert_eq!(db.store.top_level_of("acme", "s2").unwrap(), Some(milk));
+        assert_eq!(db.store.top_level_of("acme", "nope").unwrap(), None);
+        let again = RemoteTask { done: true, ..sub("s1", "Skimmed", "t1") };
+        assert_eq!(db.store.put_linked_subtask("acme", milk, &again).unwrap(), id);
+        assert_eq!(subtask_titles(&db, milk), ["mine", "Skimmed", "Organic"]);
+    }
+
+    #[test]
+    fn a_linked_task_that_became_a_sub_task_becomes_a_subtask_and_its_own_subtasks_move_with_it() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        let bread = db.store.put_linked_task("acme", shopping, &remote("t2", "Buy bread")).unwrap();
+        task(&db, None, "after");
+        db.store.put_linked_subtask("acme", bread, &sub("s1", "Rye", "t2")).unwrap();
+
+        db.store.put_linked_subtask("acme", milk, &sub("t2", "Buy bread", "t1")).unwrap();
+
+        assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["Buy milk", "after"]);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+        assert_eq!(subtask_titles(&db, milk), ["Rye", "Buy bread"]);
+        assert_eq!(db.store.all_subtasks().unwrap().len(), 2);
+        assert_eq!(db.store.top_level_of("acme", "s1").unwrap(), Some(milk));
+        let _ = bread;
+    }
+
+    #[test]
+    fn a_linked_subtask_that_became_a_top_level_task_becomes_a_task_last_in_the_rank() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s1", "Rye", "t1")).unwrap();
+        task(&db, None, "after");
+
+        let promoted = db.store.put_linked_task("acme", shopping, &remote("s1", "Rye")).unwrap();
+
+        assert!(db.store.all_subtasks().unwrap().is_empty());
+        let all = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&all, |t| &t.title), ["Buy milk", "after", "Rye"]);
+        assert_eq!(all[2].id, promoted);
+    }
+
+    #[test]
+    fn the_subtasks_below_a_subtask_follow_it_when_it_becomes_a_task_or_moves_to_another_task() {
+        let db = db();
+        let shopping = linked_project(&db);
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        let bread = db.store.put_linked_task("acme", shopping, &remote("t2", "Buy bread")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s1", "Rye", "t1")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s2", "Seeds", "s1")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s3", "Poppy", "s2")).unwrap();
+
+        db.store.put_linked_subtask("acme", bread, &sub("s1", "Rye", "t2")).unwrap();
+
+        assert_eq!(subtask_titles(&db, milk), Vec::<String>::new());
+        assert_eq!(subtask_titles(&db, bread), ["Rye", "Seeds", "Poppy"]);
+
+        let rye = db.store.put_linked_task("acme", shopping, &remote("s1", "Rye")).unwrap();
+
+        assert_eq!(subtask_titles(&db, bread), Vec::<String>::new());
+        assert_eq!(subtask_titles(&db, rye), ["Seeds", "Poppy"]);
+    }
+
+    /// A linked Project with a Linked Task "Buy milk" holding the Subtask "Rye", a Task of the user's own in it, and
+    /// a Task of the user's own elsewhere.
+    fn shopping(db: &Db) -> (ProjectId, TaskId, Task) {
+        let shopping = linked_project(db);
+        let milk = db
+            .store
+            .put_linked_task(
+                "acme",
+                shopping,
+                &RemoteTask { repeats: Some("every day".into()), ..remote("t1", "Buy milk") },
+            )
+            .unwrap();
+        db.store
+            .put_linked_subtask(
+                "acme",
+                milk,
+                &RemoteTask { repeats: Some("every day".into()), ..sub("s1", "Rye", "t1") },
+            )
+            .unwrap();
+        let mine = task(db, None, "mine");
+        db.store.assign_task(mine.id, Some(shopping)).unwrap();
+        (shopping, milk, mine)
+    }
+
+    #[test]
+    fn unlinking_a_project_leaves_the_project_its_tasks_and_their_subtasks_with_no_link_and_no_rule_text() {
+        let db = db();
+        let (shopping, milk, _) = shopping(&db);
+        let other = db
+            .store
+            .put_linked_project(
+                "acme",
+                "Acme",
+                &RemoteProject { id: "p2".into(), name: "Inbox".into(), archived: false },
+            )
+            .unwrap();
+        let elsewhere = db
+            .store
+            .put_linked_task("acme", other, &RemoteTask { project_id: "p2".into(), ..remote("t9", "Water") })
+            .unwrap();
+
+        db.store.unlink_project("acme", "p1").unwrap();
+
+        let projects = db.store.projects().unwrap();
+        assert_eq!(
+            projects.iter().map(|p| (p.title.as_str(), p.link.is_some())).collect::<Vec<_>>(),
+            [("Shopping", false), ("Inbox", true)]
+        );
+        let tasks = db.store.all_tasks().unwrap();
+        let milk_now = tasks.iter().find(|t| t.id == milk).unwrap();
+        assert_eq!(
+            (milk_now.link.clone(), milk_now.repeats.clone(), milk_now.project),
+            (None, None, Some(shopping))
+        );
+        assert!(tasks.iter().find(|t| t.id == elsewhere).unwrap().link.is_some());
+        let subtasks = db.store.all_subtasks().unwrap();
+        assert_eq!((subtasks[0].link.clone(), subtasks[0].repeats.clone()), (None, None));
+        assert_eq!(db.store.top_level_of("acme", "t1").unwrap(), None);
+        assert_eq!(db.store.top_level_of("acme", "s1").unwrap(), None);
+    }
+
+    #[test]
+    fn removing_a_linked_project_deletes_its_linked_tasks_and_leaves_a_task_that_is_not_linked_in_no_project()
+    {
+        let db = db();
+        let (_, _, mine) = shopping(&db);
+        task(&db, None, "after");
+
+        db.store.remove_linked_project("acme", "p1").unwrap();
+
+        assert!(db.store.projects().unwrap().is_empty());
+        assert!(db.store.all_subtasks().unwrap().is_empty());
+        let tasks = db.store.all_tasks().unwrap();
+        assert_eq!(titles(&tasks, |t| &t.title), ["mine", "after"]);
+        assert_eq!(tasks[0].project, None);
+        assert_eq!(tasks[0].id, mine.id);
+        assert_eq!(positions(&db, "tasks"), [0, 1]);
+    }
+
+    #[test]
+    fn a_linked_project_whose_title_a_local_project_has_gets_the_extensions_display_name_added() {
+        let db = db();
+        project(&db, "Shopping");
+        let remote = RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false };
+
+        let id = db.store.put_linked_project("ms-todo", "Microsoft To Do", &remote).unwrap();
+        db.store.put_linked_project("ms-todo", "Microsoft To Do", &remote).unwrap();
+
+        let titles: Vec<String> = db.store.projects().unwrap().into_iter().map(|p| p.title).collect();
+        assert_eq!(titles, ["Shopping", "Shopping (Microsoft To Do)"]);
+        let renamed = RemoteProject { name: "Garden".into(), ..remote };
+        assert_eq!(db.store.put_linked_project("ms-todo", "Microsoft To Do", &renamed).unwrap(), id);
+        assert_eq!(db.store.projects().unwrap()[1].title, "Garden");
     }
 }
 
@@ -1353,6 +1880,10 @@ mod modes {
 }
 
 mod migrations {
+    use pa_application::port::outbound::DisclosureStore;
+    use pa_domain::connector::{ApprovalChoice, Disclosure};
+    use pa_domain::model::{ApprovalId, DisclosureId};
+
     use super::*;
 
     #[test]
@@ -1365,7 +1896,357 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 21);
+        assert_eq!(versions, 29);
+    }
+
+    /// A database as it was at `version`, with the migrations up to it applied and recorded.
+    fn database_at(version: i64) -> (TempDir, PathBuf, Connection) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for each in 1..=version {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{each}__")))
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [each])
+                .unwrap();
+        }
+        (dir, path, raw)
+    }
+
+    #[test]
+    fn v25_adds_the_table_of_changes_and_the_consent_to_a_database_of_v24_and_an_old_answer_covers_no_send() {
+        use pa_application::port::outbound::SyncStore;
+        let (_dir, path, raw) = database_at(24);
+        raw.execute_batch(
+            "INSERT INTO extension_settings (connector, connected_at, keep_all, chosen, interval_minutes)
+             VALUES ('acme', 1000000, 1, '[]', 5)",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let settings = store.extension_settings("acme").unwrap();
+        assert!(settings.connected_at.is_some());
+        assert_eq!((settings.consent, settings.approves_changes()), (None, None));
+        assert!(store.pending_changes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn v27_keeps_the_linked_items_and_the_waiting_completions_of_a_database_of_v26_and_agrees_on_what_they_hold()
+     {
+        use pa_application::port::outbound::SyncStore;
+        use pa_domain::tasks::{Change, Fields, PendingChange};
+        let (_dir, path, raw) = database_at(26);
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position, connector, external_id)
+                 VALUES ('00000000-0000-4000-8000-000000000001', 'Shopping', '', 0, 'acme', 'p1');
+             INSERT INTO tasks (id, project_id, title, description, done, due, position, connector, external_id, repeats) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Milk', 'two litres', 0, '2026-11-20', 0, 'acme', 't1', NULL),
+                 ('00000000-0000-4000-8000-000000000003', NULL, 'Mine', 'only here', 0, NULL, 1, NULL, NULL, NULL);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position, connector, external_id, repeats) VALUES
+                 ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002', 'Oat', '', 0, NULL, 0, 'acme', 's1', NULL);
+             INSERT INTO pending_changes (write_key, connector, external_id, done, made_by, made_at, attempts, tried_key, tried_done) VALUES
+                 ('k1', 'acme', 't1', 1, 'user', 10, 2, 'k1', 1),
+                 ('k2', 'acme', 's1', 0, 'user', 11, 0, NULL, NULL);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let stored = store.pending_changes().unwrap();
+        assert_eq!(
+            stored
+                .iter()
+                .map(|c| (c.key.as_str(), c.change, c.attempts, c.tried.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("k1", Change::Done(true), 2, Some(("k1".to_string(), true))),
+                ("k2", Change::Done(false), 0, None)
+            ]
+        );
+        let linked = store.linked("acme").unwrap();
+        assert_eq!(
+            linked.iter().map(|i| (i.external_id.as_str(), i.agreed.clone())).collect::<Vec<_>>(),
+            [
+                (
+                    "t1",
+                    Some(Fields {
+                        title: "Milk".into(),
+                        description: "two litres".into(),
+                        due: "2026-11-20".parse().ok()
+                    })
+                ),
+                ("s1", Some(Fields { title: "Oat".into(), description: String::new(), due: None }))
+            ]
+        );
+        assert!(linked.iter().all(|i| i.replaced.is_empty()));
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(tasks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Milk", "Mine"]);
+        assert!(tasks[0].link.is_some() && tasks[1].link.is_none());
+        let raw = Connection::open(&path).unwrap();
+        let unlinked: Option<String> =
+            raw.query_row("SELECT agreed_title FROM tasks WHERE title = 'Mine'", [], |r| r.get(0)).unwrap();
+        assert_eq!(unlinked, None, "an item that is not linked has agreed on nothing");
+        // One row per item and kind: an edit and a completion of one item wait together, two completions do not.
+        let edit = PendingChange { change: Change::Edit, key: "k3".into(), ..stored[0].clone() };
+        store.add_change(&edit).unwrap();
+        assert!(store.add_change(&PendingChange { key: "k4".into(), ..stored[0].clone() }).is_err());
+    }
+
+    #[test]
+    fn v28_keeps_the_linked_items_and_every_stored_change_of_a_database_of_v27_and_adds_the_notice() {
+        use pa_application::port::outbound::SyncStore;
+        use pa_domain::tasks::{Change, Notice, PendingChange};
+        let (_dir, path, raw) = database_at(27);
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position, connector, external_id)
+                 VALUES ('00000000-0000-4000-8000-000000000001', 'Shopping', '', 0, 'acme', 'p1');
+             INSERT INTO tasks (id, project_id, title, description, done, due, position, connector, external_id, repeats,
+                                agreed_title, agreed_description, agreed_due, replaced) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Milk', '', 0, NULL, 0, 'acme', 't1', NULL,
+                  'Milk', '', NULL, '{\"title\":\"mine\"}'),
+                 ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000001', 'Eggs', '', 0, NULL, 1, NULL, NULL, NULL,
+                  NULL, NULL, NULL, NULL);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position, connector, external_id, repeats) VALUES
+                 ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002', 'Oat', '', 0, NULL, 0, 'acme', 's1', NULL);
+             INSERT INTO pending_changes (write_key, connector, external_id, kind, flag, made_by, made_at, attempts, tried_edit) VALUES
+                 ('k1', 'acme', 't1', 'done', 1, 'user', 10, 2, NULL),
+                 ('k2', 'acme', 't1', 'edit', NULL, 'user', 11, 0, '{\"title\":\"x\"}'),
+                 ('k3', 'acme', '00000000-0000-4000-8000-000000000003', 'create', NULL, 'user', 12, 1, NULL),
+                 ('k4', 'acme', 's1', 'delete', NULL, 'user', 13, 0, NULL);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let stored = store.pending_changes().unwrap();
+        assert_eq!(
+            stored.iter().map(|c| (c.key.as_str(), c.change, c.attempts)).collect::<Vec<_>>(),
+            [
+                ("k1", Change::Done(true), 2),
+                ("k2", Change::Edit, 0),
+                ("k3", Change::Create, 1),
+                ("k4", Change::Delete, 0)
+            ]
+        );
+        assert_eq!(stored[1].tried_edit.title.as_deref(), Some("x"));
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(tasks[0].link.as_ref().unwrap().replaced.title.as_deref(), Some("mine"));
+        assert!(tasks.iter().all(|t| t.link.as_ref().is_none_or(|l| l.notice.is_none() && !l.deleting)));
+        assert_eq!(store.linked("acme").unwrap().len(), 2);
+        // The new column takes the notices and rejects any other text.
+        store.set_notice("acme", "t1", Some(Notice::DeleteFailed)).unwrap();
+        store.set_notice("acme", "s1", Some(Notice::ChangedAtConnector)).unwrap();
+        assert_eq!(store.all_tasks().unwrap()[0].link.as_ref().unwrap().notice, Some(Notice::DeleteFailed));
+        assert_eq!(
+            store.all_subtasks().unwrap()[0].link.as_ref().unwrap().notice,
+            Some(Notice::ChangedAtConnector)
+        );
+        let raw = Connection::open(&path).unwrap();
+        assert!(raw.execute("UPDATE tasks SET notice = 'other'", []).is_err());
+        let kinds: i64 = raw.query_row("SELECT count(*) FROM pending_changes", [], |r| r.get(0)).unwrap();
+        assert_eq!(kinds, 4);
+        let _ = PendingChange::new_key;
+    }
+
+    #[test]
+    fn v26_lets_a_disclosure_belong_to_no_session_and_keeps_the_one_a_database_of_v25_had() {
+        let (_dir, path, raw) = database_at(25);
+        raw.execute_batch(
+            "INSERT INTO sessions (id, opened_at) VALUES ('s1', 0);
+             INSERT INTO disclosures (id, session_id, reply_id, connector, tool, arguments, approval_id, choice, disclosed_at) VALUES
+                 ('00000000-0000-4000-8000-000000000001', 's1', '00000000-0000-4000-8000-000000000002', 'gmail', 'search', '{}', '00000000-0000-4000-8000-000000000003', 'ONCE', 5),
+                 ('00000000-0000-4000-8000-000000000004', 's1', '00000000-0000-4000-8000-000000000005', 'gmail', 'get', '{}', '00000000-0000-4000-8000-000000000006', 'SESSION', 6);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let kept = DisclosureStore::all(&store).unwrap();
+        assert_eq!(kept.iter().map(|d| d.tool.as_str()).collect::<Vec<_>>(), ["get", "search"]);
+        assert!(kept.iter().all(|d| d.session_id == Some(SessionId("s1".into())) && d.reply_id.is_some()));
+        let sent = Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: "acme".into(),
+            tool: "item_close".into(),
+            arguments: r#"{"id":"t1","title":"Milk"}"#.into(),
+            approval_id: ApprovalId::mint(),
+            choice: ApprovalChoice::Always,
+            disclosed_at: instant("2026-11-19T08:00:00Z"),
+        };
+        DisclosureStore::save(&store, &sent).unwrap();
+        assert_eq!(DisclosureStore::all(&store).unwrap()[0], sent);
+        assert!(store.exists_for(sent.approval_id).unwrap());
+        assert_eq!(DisclosureStore::delete(&store, sent.id).unwrap(), Some(sent));
+    }
+
+    #[test]
+    fn v22_adds_subtasks_to_a_database_of_v21_and_keeps_its_projects_and_tasks() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for version in 1..=21 {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{version}__"))
+                })
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [version])
+                .unwrap();
+        }
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position) VALUES ('00000000-0000-4000-8000-000000000001', 'Work', 'd', 0);
+             INSERT INTO tasks (id, project_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Rent', 'pay', 1, '2026-11-20', 0),
+                 ('00000000-0000-4000-8000-000000000003', NULL, 'Gas', '', 0, NULL, 1);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(tasks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Rent", "Gas"]);
+        assert_eq!((tasks[0].done, tasks[0].due.map(|d| d.to_string())), (true, Some("2026-11-20".into())));
+        assert_eq!(store.projects().unwrap().len(), 1);
+        assert!(store.all_subtasks().unwrap().is_empty());
+        let subtask = Subtask {
+            id: SubtaskId::mint(),
+            task: tasks[1].id,
+            title: "Meter".into(),
+            description: String::new(),
+            done: false,
+            due: None,
+            link: None,
+            repeats: None,
+            unsent: None,
+            below: Vec::new(),
+        };
+        assert!(store.add_subtask(&subtask).unwrap());
+        assert_eq!(store.all_subtasks().unwrap(), [subtask]);
+    }
+
+    #[test]
+    fn v23_adds_archived_to_a_database_of_v22_and_keeps_its_projects_tasks_and_subtasks_not_archived() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for version in 1..=22 {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{version}__"))
+                })
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [version])
+                .unwrap();
+        }
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position) VALUES ('00000000-0000-4000-8000-000000000001', 'Work', 'd', 0);
+             INSERT INTO tasks (id, project_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Rent', 'pay', 1, '2026-11-20', 0);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', 'Call', '', 0, NULL, 0);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let projects = store.projects().unwrap();
+        assert_eq!(
+            projects.iter().map(|p| (p.title.as_str(), p.archived)).collect::<Vec<_>>(),
+            [("Work", false)]
+        );
+        assert_eq!(store.all_tasks().unwrap().len(), 1);
+        assert_eq!(store.all_subtasks().unwrap().len(), 1);
+        assert!(store.set_project_archived(projects[0].id, true).unwrap().unwrap().archived);
+        assert!(SqliteStore::open(&path).unwrap().projects().unwrap()[0].archived);
+    }
+
+    #[test]
+    fn v24_adds_links_to_a_database_of_v23_and_keeps_its_projects_tasks_and_subtasks_not_linked() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for version in 1..=23 {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{version}__"))
+                })
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [version])
+                .unwrap();
+        }
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position) VALUES ('00000000-0000-4000-8000-000000000001', 'Work', 'd', 0);
+             INSERT INTO tasks (id, project_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Rent', 'pay', 1, '2026-11-20', 0);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position) VALUES
+                 ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', 'Call', '', 0, NULL, 0);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let projects = store.projects().unwrap();
+        assert_eq!(
+            projects.iter().map(|p| (p.title.as_str(), p.link.clone())).collect::<Vec<_>>(),
+            [("Work", None)]
+        );
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|t| (t.title.as_str(), t.done, t.link.clone(), t.repeats.clone()))
+                .collect::<Vec<_>>(),
+            [("Rent", true, None, None)]
+        );
+        assert_eq!(tasks[0].project, Some(projects[0].id));
+        let subtasks = store.all_subtasks().unwrap();
+        assert_eq!(
+            subtasks.iter().map(|t| (t.title.as_str(), t.task, t.link.clone())).collect::<Vec<_>>(),
+            [("Call", tasks[0].id, None)]
+        );
     }
 
     #[test]

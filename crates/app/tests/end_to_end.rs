@@ -1,12 +1,15 @@
 use std::net::Ipv4Addr;
 use std::path::Path;
 
+use pa_adapters::outbound::persistence::SqliteStore;
 use pa_app::config::{Config, Encryption, Environment};
+use pa_application::port::outbound::SyncStore;
 use pa_domain::model::{MessageId, SessionId};
+use pa_domain::tasks::{ExtensionSettings, Kept};
 use serde_json::{Value, json};
 use topcoat::router::request::Request;
 use topcoat::router::{Body, Router};
-use wiremock::matchers::path;
+use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 struct NoVars;
@@ -337,4 +340,101 @@ async fn a_gmail_connector_switched_on_in_the_client_without_credentials_does_no
     let view = call(&restarted.router, "GET", "/harness", None).await;
     assert_eq!(view["settings"]["connectors"]["gmail"]["enabled"], true);
     assert_eq!(view["restartPending"], json!(["connectors.gmail.enabled"]));
+}
+
+/// The user enters the token in Settings (ADR 0051).
+async fn enter_token(app: &pa_app::App) {
+    let view = call(&app.router, "PUT", "/sync/todoist/token", Some(json!({ "token": "test-token" }))).await;
+    assert_eq!(view["tokenSet"], true);
+    assert!(!view.to_string().contains("test-token"));
+}
+
+async fn fake_todoist() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync"))
+        .and(header("Authorization", "Bearer test-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            include_str!("../../extension-todoist/tests/fixtures/everything.json"),
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    server
+}
+
+fn config_for(todoist: &MockServer, dir: &tempfile::TempDir) -> Config {
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.connectors.todoist.url = todoist.uri();
+    config.notebook.path = String::new();
+    config
+}
+
+fn connected_keeping_all(config: &Config) {
+    let store = SqliteStore::open(&config.database.path).unwrap();
+    let settings = ExtensionSettings {
+        connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+        consent: None,
+        kept: Kept::All,
+        interval_minutes: 5,
+    };
+    store.save_extension_settings("todoist", &settings).unwrap();
+}
+
+#[tokio::test]
+async fn a_task_at_a_fake_todoist_is_listed_as_a_linked_task() {
+    let todoist = fake_todoist().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let config = config_for(&todoist, &dir);
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    enter_token(&app).await;
+
+    call(&app.router, "POST", "/sync/todoist/connect", None).await;
+    let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
+    let view = call(&app.router, "PUT", "/sync/todoist/settings", Some(settings)).await;
+    assert_eq!(view["keepAll"], true);
+    // The request only asked for a Sync; the background loop is not started here, so the test runs it.
+    app.services.sync.get("todoist").unwrap().run().await;
+
+    let tasks = call(&app.router, "GET", "/tasks", None).await;
+    let linked: Vec<(&str, &str)> = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["title"].as_str().unwrap(), t["linked"].as_str().unwrap()))
+        .collect();
+    assert_eq!(linked, [("Buy Milk", "todoist"), ("Water the plants", "todoist")]);
+    assert_eq!(tasks[1]["repeats"], "every day");
+    let projects = call(&app.router, "GET", "/projects", None).await;
+    let names: Vec<(&str, &str)> = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["title"].as_str().unwrap(), p["linked"].as_str().unwrap()))
+        .collect();
+    assert_eq!(names, [("Shopping List", "todoist"), ("Inbox", "todoist")]);
+}
+
+#[tokio::test]
+async fn with_no_token_or_while_not_connected_nothing_is_sent_to_todoist() {
+    let todoist = fake_todoist().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let config = config_for(&todoist, &dir);
+
+    // No token stored: the start works, and the Sync does nothing even when the user's answer is stored.
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    connected_keeping_all(&config);
+    app.services.sync.get("todoist").unwrap().run().await;
+    app.services.sync.get("todoist").unwrap().run_if_due().await;
+    drop(app);
+    std::fs::remove_file(&config.database.path).unwrap();
+
+    // A token and no answer from the user.
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    enter_token(&app).await;
+    app.services.sync.get("todoist").unwrap().run().await;
+    app.services.sync.get("todoist").unwrap().run_if_due().await;
+
+    assert!(todoist.received_requests().await.unwrap().is_empty());
 }
