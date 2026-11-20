@@ -242,6 +242,9 @@ export function Composer({
             role="menu"
             aria-label="Mode"
             onKeyDown={onMenuKeyDown}
+            // WebKit (Safari, the desktop app) does not focus a button on click: pressing an option would blur the
+            // focused one with no relatedTarget, and the blur below would close the menu before the click lands.
+            onMouseDown={(event) => event.preventDefault()}
             className="mode-menu hud-popover bottom-full left-0 mb-2 w-[25rem] max-w-full"
           >
             <p aria-hidden="true" className="hud-label m-0 px-3 pt-2 pb-1">
@@ -316,7 +319,9 @@ export function Composer({
             aria-keyshortcuts={ariaKeys(MODE_KEY)}
             aria-label={`Mode: ${current.name}. Change mode`}
             title={`${current.name}${current.description ? `: ${current.description}` : ""} (${keysLabel(MODE_KEY)})`}
-            onClick={() => setMenuOpen((open) => !open)}
+            // As on the menu: in WebKit, pressing the switch would close the open menu on blur and the click reopen it.
+            onMouseDown={(event) => menuOpen && event.preventDefault()}
+            onClick={() => (menuOpen ? closeMenu() : setMenuOpen(true))}
             className="mode-switch flex-none self-stretch"
           >
             <span aria-hidden="true" className="mode-symbol">
