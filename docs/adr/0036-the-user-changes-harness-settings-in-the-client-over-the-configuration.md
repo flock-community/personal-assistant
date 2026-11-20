@@ -1,6 +1,7 @@
 # The user changes Harness Settings in the client over the configuration
 
 Amends ADR 0024.
+Amended by ADR 0052: the transcription of voice notes has Harness Settings, and the client starts its install.
 
 ## Context
 

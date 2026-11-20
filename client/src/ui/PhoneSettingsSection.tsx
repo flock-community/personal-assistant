@@ -1,5 +1,7 @@
 import { useEffect, useId, useState, useSyncExternalStore, type FormEvent } from "react";
+import type { TranscriptionView } from "../capture/port";
 import { outdated, reactorPlace, type AndroidApp, type SpeechPack, type Transcription } from "./android";
+import { laptopNote } from "./transcription";
 
 export const PACK_TEXT: Record<SpeechPack, string> = {
   installed: "The speech pack for this language is on the phone. The audio never leaves it.",
@@ -34,9 +36,18 @@ function Option({ label, chosen, onChoose }: { label: string; chosen: boolean; o
  * where a voice note becomes text (ADR 0035), and the voice notes that wait. They live in the app, not in the
  * backend, so they save on their own, at once, and show while the backend is unreachable.
  */
-export function PhoneSettingsSection({ app }: { app: AndroidApp }) {
+export function PhoneSettingsSection({
+  app,
+  laptop,
+}: {
+  app: AndroidApp;
+  /** Reads whether the laptop transcribes now (ADR 0052); undefined when it cannot be read. */
+  laptop?: () => Promise<TranscriptionView | undefined>;
+}) {
   const state = useSyncExternalStore(app.subscribe, app.state, app.state);
   const phone = state.phone;
+  const onLaptop = phone?.transcription === "laptop";
+  const [laptopView, setLaptopView] = useState<TranscriptionView | undefined>(undefined);
   // Undefined until the user types: the field then shows the app's address, also once the app has said it.
   const [typed, setTyped] = useState<string | undefined>(undefined);
   // The app's reason for refusing an address shows until the user types again.
@@ -44,6 +55,15 @@ export function PhoneSettingsSection({ app }: { app: AndroidApp }) {
   const addressId = useId();
 
   useEffect(() => app.call("checkSpeechPack"), [app]);
+
+  useEffect(() => {
+    if (!onLaptop || !laptop) return;
+    let current = true;
+    void laptop().then((view) => current && setLaptopView(view));
+    return () => {
+      current = false;
+    };
+  }, [onLaptop, laptop]);
 
   if (!phone) return null;
   const address = typed ?? phone.address ?? "";
@@ -104,6 +124,11 @@ export function PhoneSettingsSection({ app }: { app: AndroidApp }) {
         {TRANSCRIPTIONS.map(([key, label]) => (
           <Option key={key} label={label} chosen={phone.transcription === key} onChoose={() => app.call("setTranscription", key)} />
         ))}
+        {onLaptop && laptopView && laptopNote(laptopView) && (
+          <p role="status" className="m-0 mt-1 text-sm text-pending">
+            {laptopNote(laptopView)}
+          </p>
+        )}
       </div>
 
       {onPhone && (

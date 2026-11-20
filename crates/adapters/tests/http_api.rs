@@ -6,7 +6,7 @@ use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_application::port::outbound::{ReplyStreams, TranscriptionError};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
-use pa_application::testing::{Fakes, ScriptedTranscriber};
+use pa_application::testing::{FakeSpeechServer, Fakes, ScriptedTranscriber};
 use pa_domain::model::{MessageId, SessionId};
 use pa_domain::round::BriefReply;
 use serde_json::{Value, json};
@@ -1814,6 +1814,19 @@ impl Api {
         self.voice_note_as("text/plain; charset=utf-8", id, NOTE_AT, text.as_bytes().to_vec()).await
     }
 
+    async fn post_bytes(&self, uri: &str, media: &str, body: Vec<u8>) -> (u16, Value) {
+        let request = topcoat::router::request::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", media)
+            .body(Body::from(body))
+            .unwrap();
+        let response = self.router.handle(request).await;
+        let status = response.status().as_u16();
+        let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
     async fn voice_note_as(&self, media: &str, id: &str, authored_at: &str, body: Vec<u8>) -> (u16, Value) {
         let request = topcoat::router::request::Request::builder()
             .method("POST")
@@ -1943,6 +1956,85 @@ async fn a_voice_note_without_a_capture_id_a_capture_time_or_audio_is_a_bad_requ
         assert_eq!((status, problem["description"].as_str()), (400, Some(field)));
     }
     assert!(api.fakes.transcriber.as_ref().unwrap().heard().is_empty());
+}
+
+#[tokio::test]
+async fn a_voice_note_while_transcription_is_off_or_not_installed_is_kept_on_the_phone_with_the_reason() {
+    let api = api_on(
+        Fakes::new()
+            .with_transcriber(ScriptedTranscriber::hearing("Buy milk."))
+            .with_speech_server(FakeSpeechServer::empty()),
+    );
+
+    let (status, problem) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
+    assert_eq!((status, problem["code"].as_str()), (503, Some("transcription-off")));
+    assert_eq!(problem["description"], "The model large-v3-turbo is not installed");
+
+    let off = json!({ "transcription": { "enabled": false } });
+    assert_eq!(api.call("PUT", "/harness", Some(off)).await.0, 200);
+    let (status, problem) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
+    assert_eq!((status, problem["code"].as_str()), (503, Some("transcription-off")));
+    assert_eq!(problem["description"], "Transcription is switched off in Settings");
+    assert!(api.fakes.transcriber.as_ref().unwrap().heard().is_empty());
+}
+
+#[tokio::test]
+async fn the_transcription_view_lists_the_models_and_the_install_and_removal_follow_the_chosen_model() {
+    let api = api_on(Fakes::new().with_speech_server(FakeSpeechServer::empty()));
+    let choose = json!({ "transcription": { "model": "small", "idleMinutes": 10 } });
+    assert_eq!(api.call("PUT", "/harness", Some(choose)).await.0, 200);
+
+    let (status, view) = api.call("GET", "/transcription", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        (view["enabled"].clone(), view["model"].clone(), view["idleMinutes"].clone()),
+        (json!(true), json!("small"), json!(10))
+    );
+    assert_eq!(view["server"], "stopped");
+    assert_eq!(view["install"], json!({ "state": "idle" }));
+    let small = view["models"].as_array().unwrap().iter().find(|m| m["name"] == "small").unwrap().clone();
+    assert_eq!((small["bytes"].clone(), small["installed"].clone()), (json!(487_601_967u64), json!(false)));
+
+    let (status, view) = api.call("POST", "/transcription/install", None).await;
+    assert_eq!(status, 202);
+    assert_eq!(api.fakes.speech.installs(), ["small"]);
+    assert!(
+        view["models"].as_array().unwrap().iter().any(|m| m["name"] == "small" && m["installed"] == true)
+    );
+
+    assert_eq!(api.call("DELETE", "/transcription/models/small", None).await.0, 200);
+    assert_eq!(api.fakes.speech.removed(), ["small"]);
+    let (status, problem) = api.call("DELETE", "/transcription/models/tiny", None).await;
+    assert_eq!((status, problem["code"].as_str()), (404, Some("unknown-model")));
+}
+
+#[tokio::test]
+async fn speech_recorded_in_a_conversation_comes_back_as_text_and_nothing_is_stored() {
+    let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing(" Call Anouk.\n")));
+    let (_, before) = api.call("GET", "/sessions", None).await;
+
+    let (status, answer) = api.post_bytes("/transcriptions", "audio/wav", vec![0; 1024]).await;
+
+    assert_eq!((status, answer), (200, json!({ "text": "Call Anouk." })));
+    assert_eq!(api.fakes.transcriber.as_ref().unwrap().heard(), [1024]);
+    assert_eq!(api.call("GET", "/sessions", None).await.1, before);
+
+    let off = json!({ "transcription": { "enabled": false } });
+    assert_eq!(api.call("PUT", "/harness", Some(off)).await.0, 200);
+    let (status, problem) = api.post_bytes("/transcriptions", "audio/wav", vec![0; 1024]).await;
+    assert_eq!((status, problem["code"].as_str()), (503, Some("transcription-off")));
+    assert_eq!(api.post_bytes("/transcriptions", "audio/wav", vec![]).await.0, 400);
+}
+
+#[tokio::test]
+async fn a_model_outside_the_list_is_not_a_setting() {
+    let api = api();
+    let (status, problem) =
+        api.call("PUT", "/harness", Some(json!({ "transcription": { "model": "tiny" } }))).await;
+    assert_eq!(status, 400);
+    assert!(
+        problem["description"].as_str().unwrap().starts_with("transcription.model: must be one of small,")
+    );
 }
 
 #[tokio::test]

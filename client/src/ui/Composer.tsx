@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, ty
 import { BackendRejected, type AttachmentInfo, type Mode, type ModeCatalog, type PendingAttachment } from "../capture/port";
 import { MAX_ATTACHMENTS, filesOf, localInfo, pendingAttachment, readableSize, refusalText } from "./attachments";
 import { useAssistantName } from "./assistantName";
+import { DictationButton, insertSpoken } from "./DictationButton";
 import { menuModes, modeInfo } from "./modes";
 import { ariaKeys, isMac, keysLabel } from "./shortcuts";
 
@@ -25,6 +26,7 @@ export function Composer({
   autoFocus,
   onHasTextChange,
   offered,
+  transcribe,
 }: {
   /** Resolves true once the text and files are captured, or a command in it ran; the field clears only then. */
   onCapture: (text: string, mode: Mode, attachments: PendingAttachment[]) => Promise<boolean>;
@@ -44,6 +46,11 @@ export function Composer({
    * user to send, after what they already typed. A new key offers again.
    */
   offered?: { key: number; text: string };
+  /**
+   * Transcribes speech recorded here with Whisper on the laptop (ADR 0053). Absent while the laptop cannot transcribe,
+   * or inside the Android app: then the composer shows no microphone.
+   */
+  transcribe?: (wav: Blob) => Promise<string>;
 }) {
   const name = useAssistantName();
   const [text, setText] = useState("");
@@ -80,6 +87,18 @@ export function Composer({
   function setTextAndReportEmptiness(value: string) {
     setText(value);
     onHasTextChange(value.length > 0 || attached.length > 0);
+  }
+
+  /** What Whisper heard goes in at the cursor, for the user to read and send. */
+  function takeSpoken(spoken: string) {
+    const field = fieldRef.current;
+    const next = insertSpoken(field?.value ?? text, spoken, field?.selectionStart ?? text.length);
+    setTextAndReportEmptiness(next.text);
+    setNotice(undefined);
+    requestAnimationFrame(() => {
+      field?.focus();
+      field?.setSelectionRange(next.cursor, next.cursor);
+    });
   }
 
   function settle(id: string, change: (a: Attached) => Attached) {
@@ -327,6 +346,7 @@ export function Composer({
               <path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2" />
             </svg>
           </button>
+          {transcribe && <DictationButton transcribe={transcribe} onText={takeSpoken} onProblem={setNotice} />}
           <div className="min-w-0 flex-1">
             <textarea
               ref={fieldRef}

@@ -64,6 +64,7 @@ impl VoiceNotes for VoiceNoteService {
                         return Ok(match error {
                             TranscriptionError::Unavailable(_) => VoiceNoteOutcome::Unavailable,
                             TranscriptionError::Failed(_) => VoiceNoteOutcome::Unreadable,
+                            TranscriptionError::Off(why) => VoiceNoteOutcome::Off(why),
                         });
                     }
                 };

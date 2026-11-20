@@ -7,10 +7,11 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
     HarnessView, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, RoundRun,
-    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, Upcoming, VaultSource,
-    VaultView,
+    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView,
+    Upcoming, VaultSource, VaultView,
 };
-use pa_application::port::outbound::{MemoryShortfall, ServedModels};
+use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
+use pa_application::transcription::SPEECH_MODELS;
 use pa_domain::attachment::Attachment;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
@@ -674,6 +675,43 @@ pub(super) fn harness_values(body: &Value) -> Result<Vec<(String, String)>, Inva
     }
     walk("", body, &mut out)?;
     Ok(out)
+}
+
+/// The contract's TranscriptionView (ADR 0052).
+pub(super) fn transcription(view: &TranscriptionView) -> Value {
+    let status = &view.status;
+    let (server, server_model) = match &status.server {
+        _ if !status.configured => ("unconfigured", None),
+        SpeechServerState::Stopped => ("stopped", None),
+        SpeechServerState::Loading { model } => ("loading", Some(model.clone())),
+        SpeechServerState::Running { model } => ("running", Some(model.clone())),
+        SpeechServerState::Elsewhere => ("elsewhere", None),
+    };
+    let install = match &status.install {
+        InstallState::Idle => json!({ "state": "idle" }),
+        InstallState::Program => json!({ "state": "program" }),
+        InstallState::Model { model, done, total } => {
+            json!({ "state": "model", "model": model, "doneBytes": done, "totalBytes": total })
+        }
+        InstallState::Failed(problem) => json!({ "state": "failed", "problem": problem }),
+    };
+    json!({
+        "enabled": view.settings.enabled,
+        "model": view.settings.model,
+        "idleMinutes": view.settings.idle_minutes,
+        "program": status.program,
+        "installer": status.installer,
+        "models": SPEECH_MODELS.iter().map(|model| json!({
+            "name": model.name,
+            "label": model.label,
+            "bytes": model.bytes,
+            "note": model.note,
+            "installed": status.installed.iter().any(|name| name == model.name),
+        })).collect::<Vec<_>>(),
+        "server": server,
+        "serverModel": server_model,
+        "install": install,
+    })
 }
 
 /// The Vault the user chooses (ADR 0037). A blank `path` turns the Vault off.

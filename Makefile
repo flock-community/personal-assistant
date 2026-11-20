@@ -333,8 +333,10 @@ backend: ## Run the dev backend on :8090 with dev.db, against the model server
 	$(BACKEND_ENV) cargo run --bin personal-assistant
 
 # ADR 0034: speech to text for the voice notes of the Android app, by whisper.cpp's whisper-server on loopback. The
-# download below is the only step that reaches the network; the server itself makes no outbound call. large-v3-turbo
-# is 1.6 GB on disk and handles Dutch and English; WHISPER_MODEL=small (0.5 GB) fits next to a large chat model.
+# backend starts and stops one itself (ADR 0052), installed from the client's Settings; this target runs one in a
+# terminal instead, which the backend uses and never stops. The download below is the only step that reaches the
+# network; the server itself makes no outbound call. large-v3-turbo is 1.6 GB on disk and handles Dutch and English;
+# WHISPER_MODEL=small (0.5 GB) fits next to a large chat model.
 WHISPER_MODEL ?= large-v3-turbo
 WHISPER_PORT  ?= 8002
 WHISPER_FILE  := $(MODEL_DIR)/whisper/ggml-$(WHISPER_MODEL).bin

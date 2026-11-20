@@ -113,9 +113,9 @@ Open the `ts.net` URL on an iPhone and use "Add to Home Screen" in Safari. On An
 
 The Android app in [`android/`](android/) records a Braindump from the phone's side button, also while the phone is locked ([ADR-0034](docs/adr/0034-an-android-app-records-voice-notes-and-the-laptop-transcribes-them.md)). Press to start, press again to stop. The note waits on the phone until the laptop is reachable; the laptop transcribes it with Whisper and the assistant answers in a new Session. The audio is then deleted from the phone and is never stored on the laptop.
 
+Whisper is set up in the client's Settings, under **Transcription** ([ADR-0052](docs/adr/0052-the-backend-starts-whisper-when-a-voice-note-arrives-and-the-user-installs-it-in-settings.md)): **Install** gets whisper-server (Homebrew on macOS, a build on Linux) and downloads the chosen model, checked against its hash. The backend starts Whisper when there is speech to transcribe and stops it as soon as the transcription is done (raise *Stop Whisper after* under Advanced settings to keep it loaded between notes), so its memory goes back to the chat model; switch it off there and voice notes wait on the phone. A smaller model holds less memory. `make whisper` still runs a server in a terminal, which the backend uses and never stops. While Whisper can transcribe, the composer in the desktop app and in a browser also has a microphone: press it, speak, press again, and the text lands in the message box for you to check and send ([ADR-0053](docs/adr/0053-the-client-records-speech-in-a-conversation-and-whisper-on-the-laptop-writes-it-into-the-composer.md)).
+
 ```
-brew install whisper-cpp     # once; elsewhere build whisper.cpp's whisper-server
-make whisper                 # fetches the Whisper model the first time (1.6 GB), then serves on :8002
 make android-install         # with the phone on USB debugging; needs the Android SDK and JDK 17+
 make android-test            # the app's unit tests and lint
 make android-device-test     # the bridge on a real WebView; needs a running emulator or a phone on USB

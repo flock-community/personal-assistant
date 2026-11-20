@@ -31,6 +31,7 @@ use pa_domain::tasks::{
 use pa_domain::vault::{Vault, VaultChoice, VaultNote};
 
 use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
+use crate::transcription::SpeechModel;
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
 #[derive(Debug, thiserror::Error)]
@@ -1163,6 +1164,10 @@ pub enum TranscriptionError {
     /// The server answered and could not transcribe this audio. Sending it again gives the same answer.
     #[error("transcription failed: {0}")]
     Failed(String),
+    /// The user switched transcription off, or it is not installed (ADR 0052). The device keeps the voice note and
+    /// sends it again. The text says why, for the user.
+    #[error("transcription off: {0}")]
+    Off(String),
 }
 
 /// Turns the audio of a voice note into text on this machine (ADR 0034). The audio is held in memory for the call
@@ -1180,6 +1185,121 @@ pub struct NoTranscriber;
 impl Transcriber for NoTranscriber {
     async fn transcribe(&self, _: Vec<u8>) -> Result<String, TranscriptionError> {
         Err(TranscriptionError::Unavailable("no transcription server is configured".into()))
+    }
+}
+
+/// Whether the Whisper server answers, and who started it (ADR 0052).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SpeechServerState {
+    /// No server answers.
+    Stopped,
+    /// The backend started a server with this model, and it is loading the model.
+    Loading { model: String },
+    /// The backend started a server with this model, and it answers.
+    Running { model: String },
+    /// A server the backend did not start answers, such as one from `make whisper`. The backend never stops it.
+    Elsewhere,
+}
+
+/// What the install is doing, in the background (ADR 0052).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallState {
+    Idle,
+    /// Installing the `whisper-server` program.
+    Program,
+    /// Downloading a model: the bytes on disk so far, out of `total`.
+    Model {
+        model: String,
+        done: u64,
+        total: u64,
+    },
+    /// The last install stopped. The text says where, for the user; it holds no personal data.
+    Failed(String),
+}
+
+/// What the machine has for transcription, as the Whisper server adapter finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpeechStatus {
+    /// Whether a server address is configured at all. Without one nothing below applies.
+    pub configured: bool,
+    /// The path of the `whisper-server` program found, or None.
+    pub program: Option<String>,
+    /// How the install gets the program here, such as "Homebrew"; None when it cannot on this machine.
+    pub installer: Option<String>,
+    /// The names of the models on disk, of [`crate::transcription::SPEECH_MODELS`].
+    pub installed: Vec<String>,
+    pub server: SpeechServerState,
+    pub install: InstallState,
+}
+
+/// Why no server can transcribe now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotReady {
+    /// The program or the model is not here. The text says which, for the user.
+    NotInstalled(String),
+    /// The server did not start or did not load the model.
+    Failed(String),
+}
+
+/// Why an install did not start.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InstallRefusal {
+    #[error("an install is already running")]
+    Running,
+    #[error("no transcription server is configured")]
+    NotConfigured,
+}
+
+/// Runs whisper.cpp's `whisper-server` on this machine, on demand, and installs it (ADR 0052). The service decides
+/// when; this port only does it.
+#[async_trait]
+pub trait SpeechServer: Send + Sync {
+    async fn status(&self) -> SpeechStatus;
+
+    /// Returns once a server answers that transcribes with `model`. Starts one when none answers, and starts it again
+    /// when the one it started has another model. A server it did not start is used as it is.
+    async fn ready(&self, model: &'static SpeechModel) -> Result<(), NotReady>;
+
+    /// Stops the server it started, so its memory is free. Does nothing to a server it did not start.
+    async fn stop(&self);
+
+    /// Starts the install in the background: the program when it is not found, then `model` when it is not on disk.
+    fn install(&self, model: &'static SpeechModel) -> Result<(), InstallRefusal>;
+
+    /// Deletes the file of `model`, after it stops a server it started with it.
+    async fn remove(&self, model: &'static SpeechModel) -> Result<(), StoreError>;
+}
+
+/// No transcription server configured: `transcription.base_url` is empty.
+pub struct NoSpeechServer;
+
+#[async_trait]
+impl SpeechServer for NoSpeechServer {
+    async fn status(&self) -> SpeechStatus {
+        SpeechStatus {
+            configured: false,
+            program: None,
+            installer: None,
+            installed: Vec::new(),
+            server: SpeechServerState::Stopped,
+            install: InstallState::Idle,
+        }
+    }
+
+    async fn ready(&self, _: &'static SpeechModel) -> Result<(), NotReady> {
+        Err(NotReady::NotInstalled(
+            "No transcription server is configured: transcription.base_url is empty".into(),
+        ))
+    }
+
+    async fn stop(&self) {}
+
+    fn install(&self, _: &'static SpeechModel) -> Result<(), InstallRefusal> {
+        Err(InstallRefusal::NotConfigured)
+    }
+
+    async fn remove(&self, _: &'static SpeechModel) -> Result<(), StoreError> {
+        Ok(())
     }
 }
 

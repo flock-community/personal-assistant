@@ -42,12 +42,23 @@ embedding_base_url = "http://127.0.0.1:8001"
 # embedding_model = "Qwen3-Embedding-0.6B-8bit"
 enable_thinking = false
 
-# Speech to text for the voice notes the Android app sends (ADR 0034): whisper.cpp's whisper-server on this machine,
-# started by `make whisper`. While it does not answer the backend refuses a voice note and the phone keeps it;
-# base_url = "" does the same. language is a Whisper language code such as "nl" or "en", or "auto" to detect it.
+# Speech to text for the voice notes the Android app sends and for the microphone of the message box (ADR 0034,
+# ADR 0052, ADR 0053): whisper.cpp's whisper-server on this machine. The backend starts it on base_url's port when there
+# is speech to transcribe and stops it after idle_minutes with nothing to transcribe (0: as soon as each transcription
+# is done), so its memory goes back to the chat model; a server that already answers there, such as `make whisper`, is used
+# and never stopped. Install whisper-server and a model in the client's Settings, under Transcription. While none can
+# run, or with base_url = "", the backend refuses a voice note and the phone keeps it. language is a Whisper language
+# code such as "nl" or "en", or "auto" to detect it. model is one of small, large-v3-turbo-q5_0, large-v3-turbo-q8_0
+# and large-v3-turbo. enabled, model and idle_minutes can also be changed in the client. program = "" looks up
+# whisper-server on PATH, in the Homebrew folders and in the Linux build in models_dir.
 [transcription]
 base_url = "http://127.0.0.1:8002"
 language = "auto"
+enabled = true
+model = "large-v3-turbo"
+idle_minutes = 0
+models_dir = "~/models/whisper"
+program = ""
 
 [place]
 location = "Mykonos"

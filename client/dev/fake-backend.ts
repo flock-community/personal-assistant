@@ -18,6 +18,7 @@ import type {
   FindFactsRequest,
   HarnessSettings,
   HarnessView,
+  TranscriptionView,
   RelationName,
   RelationSummary,
   StandingApproval,
@@ -93,6 +94,8 @@ export interface Store {
   /** The Harness Settings the user saved over HARNESS_DEFAULTS (ADR 0036), nested as on the wire. */
   harness: HarnessSettings;
   vault: { path: string | null; writableFolder: string; source: "SAVED" | "CONFIGURATION" | "NONE"; available: boolean };
+  /** Whisper on the laptop (ADR 0052): the program found and the models on disk. The install lands at once. */
+  speech: { program: string | null; installed: string[] };
   /** Uploads (ADR 0044), by id, with their bytes. The fake trusts the declared type. */
   attachments: Map<string, { info: Attachment; bytes: Buffer }>;
   /** What the fake stored per mail: summary, verdict and draft, as GET /mail/{id}/assist reports them. */
@@ -143,6 +146,7 @@ export function createStore(): Store {
     links: [{ factId: "rf-4", statement: "Al is Alice.", a: "r-al", b: "r-alice" }],
     harness: structuredClone(HARNESS_DEFAULTS),
     vault: { path: null, writableFolder: "Assistant", source: "NONE", available: false },
+    speech: { program: "/opt/homebrew/bin/whisper-server", installed: ["large-v3-turbo"] },
     mailAssist: new Map(),
   };
 }
@@ -194,8 +198,32 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     sources: { vault: true, noteTasks: true, calendar: true, mail: false },
   },
   attachments: { vision: true, video: false, maxPerMessage: 10, maxFileMb: 25, maxVideoMb: 200, documentTokens: 4000 },
+  transcription: { enabled: true, model: "large-v3-turbo", idleMinutes: 0 },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
+
+/** The Whisper models of pa_application::transcription, as the backend lists them. */
+const SPEECH_MODELS = [
+  { name: "small", label: "Small", bytes: 487_601_967, note: "Fast and light. Mishears more names and mixed Dutch and English." },
+  { name: "large-v3-turbo-q5_0", label: "Large v3 turbo, compressed", bytes: 574_041_195, note: "Close to the full model at a third of its memory." },
+  { name: "large-v3-turbo-q8_0", label: "Large v3 turbo, lightly compressed", bytes: 874_188_075, note: "Nearly the full model at half its memory." },
+  { name: "large-v3-turbo", label: "Large v3 turbo", bytes: 1_624_555_275, note: "The best transcripts of Dutch, English and the two mixed." },
+];
+
+export function transcriptionView(store: Store): TranscriptionView {
+  const settings = store.harness.transcription!;
+  return {
+    enabled: settings.enabled!,
+    model: settings.model!,
+    idleMinutes: settings.idleMinutes!,
+    program: store.speech.program ?? undefined,
+    installer: "Homebrew",
+    models: SPEECH_MODELS.map((model) => ({ ...model, installed: store.speech.installed.includes(model.name) })),
+    server: "stopped",
+    serverModel: undefined,
+    install: { state: "idle", model: undefined, doneBytes: undefined, totalBytes: undefined, problem: undefined },
+  };
+}
 
 const HARNESS_AT_RESTART = ["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"];
 
@@ -1235,6 +1263,40 @@ export function fakeBackend(): Plugin {
               log({ method, path: url, status: 200 });
             });
           } else next();
+          return;
+        }
+        if (url === "/transcription" && method === "GET" && !asleep) {
+          sendJson(res, 200, transcriptionView(store));
+          return;
+        }
+        if (url === "/transcriptions" && method === "POST" && !asleep) {
+          // Speech from the composer (ADR 0053): a fixed transcript after a second, as Whisper takes about that long.
+          void readBody(req).then(() =>
+            setTimeout(() => {
+              if (!store.harness.transcription!.enabled) {
+                sendJson(res, 503, { code: "transcription-off", description: "Transcription is switched off in Settings" });
+              } else sendJson(res, 200, { text: "Remind me to call Anouk about the van tomorrow." });
+              log({ method, path: url, status: 200 });
+            }, 1000),
+          );
+          return;
+        }
+        if (url === "/transcription/install" && method === "POST" && !asleep) {
+          store.speech.program = "/opt/homebrew/bin/whisper-server";
+          const model = store.harness.transcription!.model!;
+          if (!store.speech.installed.includes(model)) store.speech.installed.push(model);
+          sendJson(res, 202, transcriptionView(store));
+          log({ method, path: url, status: 202 });
+          return;
+        }
+        const speechModelMatch = /^\/transcription\/models\/([^/]+)$/.exec(url);
+        if (speechModelMatch && method === "DELETE" && !asleep) {
+          const name = decodeURIComponent(speechModelMatch[1] ?? "");
+          if (!SPEECH_MODELS.some((model) => model.name === name)) sendJson(res, 404, { code: "unknown-model", description: name });
+          else {
+            store.speech.installed = store.speech.installed.filter((installed) => installed !== name);
+            sendJson(res, 200, transcriptionView(store));
+          }
           return;
         }
         if (url === "/sync/todoist/token" && (method === "PUT" || method === "DELETE") && !asleep) {

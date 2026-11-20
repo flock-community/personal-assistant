@@ -30,6 +30,7 @@ import {
   type StandingApproval,
   type SyncView,
   type VaultView,
+  type TranscriptionView,
 } from "../capture/port";
 import { AttachedMail, UseAsDraft } from "./MailChat";
 import { ApprovalCard } from "./ApprovalCard";
@@ -37,6 +38,7 @@ import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
 import type { SyncActions, SyncListOutcome, SyncOutcome } from "./ExtensionSection";
 import type { VaultActions, VaultOutcome } from "./VaultSection";
+import type { TranscriptionActions, TranscriptionOutcome } from "./TranscriptionSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
 import { TasksView } from "./TasksView";
@@ -75,6 +77,8 @@ import {
 import { androidApp, androidStore, pageLook, reactorPlace, storedVoiceNoteSession, voiceNotesNeedingUser } from "./android";
 import { clientUpdateReady, shouldLoadUpdate, subscribeClientUpdate } from "./update";
 import { PhoneSettingsSection } from "./PhoneSettingsSection";
+import { ready as laptopReady } from "./transcription";
+import { canRecord } from "../capture/recorder";
 import { FailedReply } from "./FailedReply";
 import { modelProblem } from "./models";
 import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
@@ -158,6 +162,12 @@ export function App() {
   const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
+  /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0053). Never inside the Android app. */
+  const [dictation, setDictation] = useState(false);
+  const noteDictation = useCallback(
+    (view: TranscriptionView | undefined) => setDictation(!android && canRecord() && view !== undefined && laptopReady(view)),
+    [android],
+  );
   const [viewError, setViewError] = useState<string | undefined>(undefined);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
@@ -870,6 +880,53 @@ export function App() {
     }),
     [vaultCall],
   );
+
+  /** A call of the settings page's Transcription section (ADR 0052), its failure in words. */
+  const transcriptionCall = useCallback(async (work: () => Promise<TranscriptionView>): Promise<TranscriptionOutcome> => {
+    try {
+      const value = await work();
+      noteDictation(value);
+      return { ok: true, value };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: error.message };
+      throw error;
+    }
+  }, [noteDictation]);
+  const transcriptionActions = useMemo<TranscriptionActions>(
+    () => ({
+      onLoad: () => transcriptionCall(() => transportRef.current.getTranscription()),
+      onSave: (values) =>
+        transcriptionCall(async () => {
+          await transportRef.current.saveHarness(values);
+          return transportRef.current.getTranscription();
+        }),
+      onInstall: () => transcriptionCall(() => transportRef.current.installTranscription()),
+      onRemove: (name) => transcriptionCall(() => transportRef.current.removeSpeechModel(name)),
+    }),
+    [transcriptionCall],
+  );
+  /** The laptop's Transcription for the phone's settings; undefined when it cannot be read. */
+  const laptopTranscription = useCallback(async (): Promise<TranscriptionView | undefined> => {
+    try {
+      return await transportRef.current.getTranscription();
+    } catch {
+      return undefined;
+    }
+  }, []);
+  // The composer's microphone follows the laptop: read at start and whenever the settings page opens or closes.
+  useEffect(() => {
+    if (android || !canRecord()) return;
+    let current = true;
+    void laptopTranscription().then((view) => current && noteDictation(view));
+    return () => {
+      current = false;
+    };
+  }, [android, laptopTranscription, noteDictation, settings === undefined]);
+  const transcribeSpeech = useCallback((wav: Blob) => transportRef.current.transcribe(wav), []);
 
   const syncActions = useMemo<SyncActions>(
     () => ({
@@ -1589,9 +1646,10 @@ export function App() {
                   onRenameAssistant={renameAssistant}
                   modes={modeActions}
                   vault={vaultActions}
-                  phone={android && <PhoneSettingsSection app={android} />}
+                  phone={android && <PhoneSettingsSection app={android} laptop={laptopTranscription} />}
                   sync={syncActions}
                   rounds={roundActions}
+                  transcription={transcriptionActions}
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} assist={mailAssist} />
@@ -1750,7 +1808,7 @@ export function App() {
               </div>
               {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
               <div hidden={pageOpen}>
-                <Composer onCapture={onCapture} onUpload={(a) => transportRef.current.uploadAttachment(a)} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} offered={offered} />
+                <Composer onCapture={onCapture} onUpload={(a) => transportRef.current.uploadAttachment(a)} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} offered={offered} transcribe={dictation ? transcribeSpeech : undefined} />
               </div>
             </div>
             {/*

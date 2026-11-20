@@ -82,9 +82,16 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// ADR 0052: the Whisper server and its install are the only programs the backend starts besides a Connector.
 #[test]
-fn the_only_place_that_starts_a_process_is_the_connector_process() {
-    let found = offenders(&PROCESS, &["crates/adapters/src/outbound/connector/process.rs"]);
+fn the_only_places_that_start_a_process_are_the_connector_process_and_the_whisper_server() {
+    let found = offenders(
+        &PROCESS,
+        &[
+            "crates/adapters/src/outbound/connector/process.rs",
+            "crates/adapters/src/outbound/transcription/server.rs",
+        ],
+    );
     assert!(found.is_empty(), "{found:?}");
 }
 
@@ -110,6 +117,7 @@ fn the_model_gateway_the_calendar_adapter_and_the_todoist_extension_get_their_cl
         "crates/adapters/src/outbound/model/endpoint.rs",
         "crates/adapters/src/outbound/calendar.rs",
         "crates/adapters/src/outbound/transcription.rs",
+        "crates/adapters/src/outbound/transcription/server.rs",
         "crates/extension-todoist/src/lib.rs",
     ] {
         let source = std::fs::read_to_string(workspace().join(file)).unwrap();
