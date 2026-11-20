@@ -138,7 +138,7 @@ content word with its expected Fact ("router", "vliegen", "savings").
 Below (PER-79): an Inflection column, for eight cases whose question differs from the expected Statement only by
 inflection (four Dutch, four English, each on a Statement already in the corpus). The first row is today's unicode61
 keyword index, before stemming; the second is the stemmed index (Dutch and English Snowball stems in their own
-columns, ADR 0046). Both rows are keyword only: no embedding model served on the machine that ran them. The rows are
+columns, ADR 0062). Both rows are keyword only: no embedding model served on the machine that ran them. The rows are
 the first ones the Rust evaluation wrote, over 64 cases, and do not compare with the rows above.
 
 | Date | Commit | Search | Limit | Min score | Max distance | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Inflection | Total |
