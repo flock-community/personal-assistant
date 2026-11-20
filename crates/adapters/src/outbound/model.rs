@@ -158,11 +158,11 @@ impl ModelServerGateway {
         }
         // Threat model, logging requirement 1: the status only, a body can carry model output.
         if !response.status().is_success() {
-            return Err(ModelError::Failed(format!(
-                "{} replied {}",
-                self.name(),
-                response.status().as_u16()
-            )));
+            let status = response.status().as_u16();
+            if body.carries_media() && refuses_media(response).await {
+                return Err(ModelError::MediaUnsupported);
+            }
+            return Err(ModelError::Failed(format!("{} replied {status}", self.name())));
         }
         self.check_no_warning(response.headers())?;
         Ok(response)
@@ -276,6 +276,14 @@ fn memory_figures(body: &str) -> (Option<f64>, Option<f64>) {
         number.parse::<f64>().ok().filter(|gb| gb.is_finite() && *gb >= 0.0)
     });
     (sizes.next(), sizes.next())
+}
+
+/// llama-server refuses an image or a video for a model it started without a vision projector, in words like "image
+/// input is not supported - hint: ... you may need to provide the mmproj". The body is only searched, never kept.
+async fn refuses_media(response: Response) -> bool {
+    let body = response.bytes().await.unwrap_or_default();
+    let body = String::from_utf8_lossy(&body[..body.len().min(MAX_REFUSAL_BODY)]).to_lowercase();
+    ["mmproj", "image input", "video input", "multimodal", "vision"].iter().any(|word| body.contains(word))
 }
 
 fn authorization(api_key: Option<&str>) -> Result<HeaderMap, ModelError> {

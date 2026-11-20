@@ -580,6 +580,7 @@ impl Core {
                     Failure::Model(e) if e.is_out_of_memory() => {
                         self.memory.shortfall().await.map_or(ReplyFailure::Other, ReplyFailure::OutOfMemory)
                     }
+                    Failure::Model(ModelError::MediaUnsupported) => ReplyFailure::MediaUnsupported,
                     _ => ReplyFailure::Other,
                 };
                 ports.streams.failed(session_id, &answers, &told);

@@ -197,9 +197,10 @@ export interface ReplyUpdate {
 
 /**
  * Why a reply failed, as the backend says it (ADR 0052). Unlike Unreachable, the backend was there and said why:
- * "OUT_OF_MEMORY" is the model server having no memory to load the model. "OTHER" tells nothing more.
+ * "OUT_OF_MEMORY" is the model server having no memory to load the model. "MEDIA_UNSUPPORTED" is the model not
+ * reading the attached images or videos (ADR 0059). "OTHER" tells nothing more.
  */
-export type FailureReason = "OUT_OF_MEMORY" | "OTHER";
+export type FailureReason = "OUT_OF_MEMORY" | "MEDIA_UNSUPPORTED" | "OTHER";
 
 /** A model the model server could not load. Sizes in GB, absent when the server did not say. */
 export interface MemoryShortfall {

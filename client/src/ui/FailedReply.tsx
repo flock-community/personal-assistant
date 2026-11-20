@@ -23,6 +23,7 @@ export function FailedReply({
 }) {
   const [busy, setBusy] = useState(false);
   const memory = failure === "OUT_OF_MEMORY";
+  const media = failure === "MEDIA_UNSUPPORTED";
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -43,10 +44,21 @@ export function FailedReply({
         </span>
       </header>
       <p role="alert" className="m-0 mb-1 text-[1.0625rem] leading-[1.45] break-words">
-        {memory && shortfall ? shortfallSentence(shortfall) : memory ? "Not enough memory to load the model." : "The reply failed before it was stored."}
+        {memory && shortfall
+          ? shortfallSentence(shortfall)
+          : memory
+            ? "Not enough memory to load the model."
+            : media
+              ? "The model cannot read the attached image or video."
+              : "The reply failed before it was stored."}
       </p>
       {memory && <p className="m-0 mb-3 text-sm text-muted">Close other apps to free memory, then retry, or use a smaller model.</p>}
-      <div className={`flex flex-wrap gap-2 ${memory ? "" : "mt-2"}`}>
+      {media && (
+        <p className="m-0 mb-3 text-sm text-muted">
+          Serve the model with its vision projector (mmproj), or switch to a model that reads images, then retry.
+        </p>
+      )}
+      <div className={`flex flex-wrap gap-2 ${memory || media ? "" : "mt-2"}`}>
         <button type="button" disabled={busy} onClick={() => void run(onRetry)} className="hud-button hud-button-danger">
           Retry
         </button>

@@ -61,6 +61,8 @@ pub struct ReplyEvent {
 pub enum FailureReason {
     /// The model server had no memory to load the model.
     OutOfMemory,
+    /// The model cannot read the images or videos the Messages carry.
+    MediaUnsupported,
     /// Any other failure; the client is told no more.
     Other,
 }
@@ -176,6 +178,7 @@ impl ReplyStreams for ReplyStreamHub {
                 ReplyFailure::OutOfMemory(shortfall) => {
                     (FailureReason::OutOfMemory, Some(super::http::memory_shortfall(shortfall)))
                 }
+                ReplyFailure::MediaUnsupported => (FailureReason::MediaUnsupported, None),
                 ReplyFailure::Other => (FailureReason::Other, None),
             };
             let _ = stream.sender.send(ReplyEvent {

@@ -242,6 +242,7 @@ pub struct ReplyStats {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum FailureReason {
     OutOfMemory,
+    MediaUnsupported,
     Other,
 }
 

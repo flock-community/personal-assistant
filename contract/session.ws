@@ -936,10 +936,12 @@ type ReplyStats {
   tokensPerSecond: Number
 }
 
-/* Why a reply FAILED (ADR 0052). OUT_OF_MEMORY: the model server had no memory to load the model. OTHER: anything
-   else; the client is told no more. */
+/* Why a reply FAILED (ADR 0052). OUT_OF_MEMORY: the model server had no memory to load the model. MEDIA_UNSUPPORTED:
+   the model cannot read the images or videos the Messages carry (ADR 0059). OTHER: anything else; the client is told
+   no more. */
 enum FailureReason {
   OUT_OF_MEMORY,
+  MEDIA_UNSUPPORTED,
   OTHER
 }
 

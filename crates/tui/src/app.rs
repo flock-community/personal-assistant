@@ -67,6 +67,9 @@ const TOAST_FOR: Duration = Duration::from_secs(4);
 pub const SIDEBAR_MIN_WIDTH: u16 = 90;
 pub const SIDEBAR_WIDTH: u16 = 34;
 const PAGE_STEP: usize = 10;
+
+const MEDIA_UNSUPPORTED: &str = "The model cannot read the attached image or video. Serve it with its vision projector (mmproj), or /retry with another model.";
+
 /// The AGENDA rows of the sidebar, the same as the React client's (client/src/ui/agenda.ts).
 pub const AGENDA_ROWS: usize = 6;
 pub const AGENDA_TITLE: usize = 15;
@@ -626,6 +629,7 @@ impl App {
                         "Not enough memory to load the model. Close other apps, /retry, or /model to switch."
                             .into(),
                     ),
+                    (Some(FailureReason::MediaUnsupported), _) => self.error(MEDIA_UNSUPPORTED.into()),
                     _ => self.error("The reply failed before it was stored. /retry asks again.".into()),
                 }
             }
@@ -1472,6 +1476,16 @@ mod tests {
         assert!(app.draft.is_none());
         assert_eq!(last_text(&app), "The reply failed before it was stored. /retry asks again.");
         assert_eq!(app.status().0, Status::Idle);
+    }
+
+    #[test]
+    fn a_reply_the_model_could_not_read_the_media_of_says_so() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let ids = vec![sent_id(&type_line(&mut app, "what is this image?"))];
+        let Event::Reply(event) = reply(ReplyKind::Failed, "s-1", &ids, "") else { unreachable!() };
+        app.handle(Event::Reply(ReplyEvent { failure: Some(FailureReason::MediaUnsupported), ..event }));
+        assert_eq!(last_text(&app), MEDIA_UNSUPPORTED);
     }
 
     #[test]

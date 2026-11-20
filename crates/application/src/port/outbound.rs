@@ -52,6 +52,10 @@ pub enum ModelError {
     /// came in is never kept.
     #[error("model: no memory to load {}", model.as_deref().unwrap_or("the model"))]
     OutOfMemory { model: Option<String>, model_gb: Option<f64>, ceiling_gb: Option<f64> },
+    /// The model server refused a request that carried images or videos because the loaded model cannot read them,
+    /// as llama-server does for a model started without its vision projector (ADR 0059).
+    #[error("model: the model server cannot read images or videos")]
+    MediaUnsupported,
 }
 
 impl ModelError {
@@ -85,6 +89,7 @@ pub struct ModelSizes {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReplyFailure {
     OutOfMemory(MemoryShortfall),
+    MediaUnsupported,
     Other,
 }
 

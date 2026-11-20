@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use pa_application::port::inbound::{
     Attachments, Erase, EverythingErasure, SendMessages, SendOutcome, Sessions, Upload, UploadOutcome,
 };
+use pa_application::port::outbound::{ModelError, ReplyFailure};
 use pa_application::settings::Settings;
+use pa_application::testing::StreamEvent;
 use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::model::{AttachmentId, Message, SessionId, UserMessage};
 use support::{App, settings};
@@ -157,6 +159,22 @@ async fn without_vision_the_model_is_told_it_cannot_see_the_image() {
     assert!(sent.text.contains("You cannot see images with the model in use"));
     assert!(sent.attachments.is_empty());
     assert!(app.fakes.model.last_context().media.is_empty());
+}
+
+#[tokio::test]
+async fn a_model_that_cannot_read_the_image_fails_the_reply_saying_so() {
+    let app = App::new();
+    app.fakes.model.reply(Err(ModelError::MediaUnsupported));
+    let image = app.stored(upload("cat.png", "image/png", PNG)).await;
+
+    app.send_with("what is this image?", &[&image]).await;
+
+    let events = app.fakes.streams.events.lock().unwrap().clone();
+    let failure = events.into_iter().find_map(|e| match e {
+        StreamEvent::Failed { failure, .. } => Some(failure),
+        _ => None,
+    });
+    assert_eq!(failure, Some(ReplyFailure::MediaUnsupported));
 }
 
 #[tokio::test]

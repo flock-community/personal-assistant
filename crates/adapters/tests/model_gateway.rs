@@ -805,6 +805,54 @@ mod attachments {
         assert_eq!(request["messages"][1]["content"], "one");
     }
 
+    const NO_MMPROJ: &str = r#"{"error":{"code":400,"message":"image input is not supported - hint: if this is unexpected, you may need to provide the mmproj","type":"invalid_request_error"}}"#;
+
+    fn with_image() -> Context {
+        let image = attachment(AttachmentKind::Image, "image/png");
+        let mut context = context();
+        let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
+        last.attachments = vec![image.clone()];
+        context.media.insert(image.id, Arc::new(b"png".to_vec()));
+        context
+    }
+
+    async fn refused(context: &Context) -> ModelError {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(NO_MMPROJ, "application/json"))
+            .mount(&mock)
+            .await;
+        gateway.stream_reply(context, &|_| {}).await.unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn a_model_served_without_its_vision_projector_refuses_an_image_as_media_it_cannot_read() {
+        assert!(matches!(refused(&with_image()).await, ModelError::MediaUnsupported));
+    }
+
+    #[tokio::test]
+    async fn the_same_refusal_of_a_request_without_media_names_the_status_only() {
+        let failure = refused(&context()).await;
+        assert!(
+            matches!(&failure, ModelError::Failed(reason) if reason == "llama-server replied 400"),
+            "{failure}"
+        );
+    }
+
+    #[tokio::test]
+    async fn another_refusal_of_a_request_with_media_names_the_status_only() {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("the prompt was: secret"))
+            .mount(&mock)
+            .await;
+        let failure = gateway.stream_reply(&with_image(), &|_| {}).await.unwrap_err();
+        assert!(
+            matches!(&failure, ModelError::Failed(reason) if reason == "llama-server replied 500"),
+            "{failure}"
+        );
+    }
+
     #[tokio::test]
     async fn an_attachment_without_bytes_in_the_context_leaves_the_text_alone() {
         let mut context = context();

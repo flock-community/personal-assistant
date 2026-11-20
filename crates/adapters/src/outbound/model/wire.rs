@@ -167,6 +167,12 @@ impl<'a> ChatCompletionRequest<'a> {
         Self { tools: Some(definitions), ..self }
     }
 
+    pub fn carries_media(&self) -> bool {
+        self.messages.iter().any(|m| {
+            matches!(&m.content, Some(Content::Parts(parts)) if parts.iter().any(|p| !matches!(p, Part::Text { .. })))
+        })
+    }
+
     pub fn streamed(self) -> Self {
         Self { stream: Some(true), stream_options: Some(StreamOptions { include_usage: true }), ..self }
     }
