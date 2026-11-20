@@ -5,7 +5,7 @@ plugins {
 }
 
 // The upload key for Google Play lives outside the checkout. Point at another properties file with
-// -PuploadKeyProperties=<path>. Without one, a release build is signed with the debug key, for sideloading (ADR 0034).
+// -PuploadKeyProperties=<path>. Without one, a release build is signed with the debug key, for sideloading (ADR 0056).
 val uploadKeyProperties = file(
     providers.gradleProperty("uploadKeyProperties").orNull
         ?: "${System.getProperty("user.home")}/.android/personal-assistant-upload.properties"

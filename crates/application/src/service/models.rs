@@ -8,7 +8,7 @@ use crate::port::outbound::{ModelError, ModelGateway, ModelSwitch, ServedModels,
 
 /// The model switcher (ADR 0024): the list comes from the model server, so it cannot name a model the server cannot
 /// load. The choice holds until the backend restarts. Also says whether the server has memory for the model
-/// (ADR 0028).
+/// (ADR 0052).
 pub struct ModelService {
     model: Arc<MemoryWatch>,
     ports: Ports,

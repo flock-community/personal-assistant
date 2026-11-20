@@ -1,6 +1,6 @@
 /**
- * Records speech in a conversation for Whisper on the laptop (ADR 0053). The samples stay in the page's memory and
- * leave it once, as a WAV file of 16 kHz mono 16-bit PCM: what whisper-server reads without ffmpeg (ADR 0034).
+ * Records speech in a conversation for Whisper on the laptop (ADR 0061). The samples stay in the page's memory and
+ * leave it once, as a WAV file of 16 kHz mono 16-bit PCM: what whisper-server reads without ffmpeg (ADR 0056).
  */
 
 export const WHISPER_RATE = 16_000;

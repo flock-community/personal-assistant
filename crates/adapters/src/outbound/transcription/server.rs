@@ -1,4 +1,4 @@
-//! whisper.cpp's `whisper-server` on this machine, started on demand and installed from Settings (ADR 0052). This is
+//! whisper.cpp's `whisper-server` on this machine, started on demand and installed from Settings (ADR 0060). This is
 //! the one module besides the Connector process that starts programs: the server itself, and for the install
 //! Homebrew or `git` and `cmake`, and `curl`. Those reach the network on their own, outside the Egress Allowlist; only
 //! the install starts them. The server's own origin is on the allowlist, for the health probe.

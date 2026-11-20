@@ -10,7 +10,7 @@ Amends ADR 0034 (the Mail tab).
 - Mail text is written by someone else. It reaches the model as data inside the `<connector-data>` markers.
 - The database is encrypted (ADR 0030). The model runs on the user's machine, so a mail does not cross the Custody
   Boundary when it goes to the model.
-- The model server can refuse a request when it has no memory (ADR 0028).
+- The model server can refuse a request when it has no memory (ADR 0052).
 
 ## Decision
 
@@ -81,7 +81,7 @@ Deleting the rows of one mail is a plain delete. It is not an Erase.
 - A lowered `wake_minutes` applies after the current sleep of the background task.
 - The Audit Export lists every row of `mail_assist`.
 
-## Amendment: the sweeper blanks unused mail Sessions (ADR 0044)
+## Amendment: the sweeper blanks unused mail Sessions (ADR 0058)
 
 A mail that the user attached with "Discuss in chat" is stored in its Session. Each sweep also blanks that copy in every
 Session the user never wrote in that is older than `mail_assist.summary.ttl_days`. The sweep logs only the count.

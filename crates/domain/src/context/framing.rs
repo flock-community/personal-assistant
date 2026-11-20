@@ -5,7 +5,7 @@ use chrono_tz::Tz;
 
 use crate::model::{MessageId, Session};
 
-/// The assistant's name until the user gives another (ADR 0035).
+/// The assistant's name until the user gives another (ADR 0055).
 pub const DEFAULT_ASSISTANT_NAME: &str = "Milo";
 
 const MAX_NAME_CHARS: usize = 40;

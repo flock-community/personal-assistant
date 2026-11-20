@@ -1,6 +1,6 @@
 # The app and the client talk in messages, and the client sends its look
 
-Amends ADR 0044 and ADR 0034.
+Amends ADR 0044 and ADR 0056.
 
 ## Context
 
@@ -16,7 +16,7 @@ Amends ADR 0044 and ADR 0034.
 - The app drew the Voice notes view in a copy of the client's three themes: the colours in `themes.xml`, and the place
   and size of the reactor from a CSS class name and a formula of `app.css`. A change of the CSS did not reach the app.
   A new theme needed a new app. A change of theme made the screen again, which loaded the client again.
-- The backend answers a voice note with the id of the Session it minted (ADR 0034). The app dropped the id.
+- The backend answers a voice note with the id of the Session it minted (ADR 0056). The app dropped the id.
 - The service worker shows the cached client and fetches the new one behind it (ADR 0010). The user saw a new build of
   the client at the second open after it. The app had no control to load the client again.
 - When the system kills the renderer of a WebView and the app does not handle that, the system stops the app.
@@ -81,8 +81,8 @@ When the renderer of the WebView is gone, the app puts a new WebView in its plac
 - **ADR 0044.** The bridge is a message listener. The client's theme key no longer reaches the app; its colours do.
   The reason of ADR 0044 that a call does nothing on a locked phone holds: on a locked phone the app answers only the
   `hello`, without shared text.
-- **ADR 0034.** A phone gets the app from the checkout over USB, or from Google Play, where the app is in internal
-  testing for a time. The phone's own transcription (ADR 0035) needs Android 13; on Android 12 the settings say that
+- **ADR 0056.** A phone gets the app from the checkout over USB, or from Google Play, where the app is in internal
+  testing for a time. The phone's own transcription (ADR 0057) needs Android 13; on Android 12 the settings say that
   the phone cannot transcribe. `make android-test` runs lint, which finds a call that a later Android brought.
 - **The bridge is asynchronous.** The client knows the phone's settings after the app's `hello`, not at its first
   script.

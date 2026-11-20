@@ -153,7 +153,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     Ok(App { router, services })
 }
 
-/// Where the backend looks for `whisper-server` and the programs of its install (ADR 0052): its `PATH`, then the
+/// Where the backend looks for `whisper-server` and the programs of its install (ADR 0060): its `PATH`, then the
 /// Homebrew folders, which the `PATH` of a program that launchd started leaves out.
 fn search_path(environment: &dyn Environment) -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> =
@@ -205,7 +205,7 @@ fn open_with_keychain(_: &Path) -> anyhow::Result<SqliteStore> {
 /// ADR 0015, Restart: queues the Extraction of every reply that has none and the turns of the Approvals answered
 /// before the stop (ADR 0020), before the server takes batches; then writes the pending Thread summaries, embeds the
 /// Facts without an embedding and updates the Notebook in the background. While the model server refuses for memory,
-/// that work is tried again every minute (ADR 0028).
+/// that work is tried again every minute (ADR 0052).
 pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let pending = services.replies.resume_pending_extractions()?;
     tracing::info!(pending, "queued pending extractions");
@@ -231,7 +231,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How often the work a refusal for memory left waiting is tried again while the refusal stands (ADR 0028). A model
+/// How often the work a refusal for memory left waiting is tried again while the refusal stands (ADR 0052). A model
 /// server with no memory refuses at once, so a try is cheap.
 const MEMORY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -283,11 +283,11 @@ fn watch_sync(services: Arc<Services>) {
     }
 }
 
-/// How often the backend looks whether the Whisper server it started has been idle long enough to stop (ADR 0052).
+/// How often the backend looks whether the Whisper server it started has been idle long enough to stop (ADR 0060).
 const TRANSCRIPTION_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Stops the Whisper server once it was idle for `transcription.idle_minutes`, or once the user switched
-/// transcription off, so its memory goes back to the chat model (ADR 0052).
+/// transcription off, so its memory goes back to the chat model (ADR 0060).
 fn watch_transcription(services: Arc<Services>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(TRANSCRIPTION_TICK);

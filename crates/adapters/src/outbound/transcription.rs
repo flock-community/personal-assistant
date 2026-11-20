@@ -1,4 +1,4 @@
-//! Speech to text for voice notes (ADR 0034): whisper.cpp's `whisper-server` on this machine. The audio goes to the
+//! Speech to text for voice notes (ADR 0056): whisper.cpp's `whisper-server` on this machine. The audio goes to the
 //! configured server in one request and is kept nowhere. Its client reaches only the origin of that server
 //! (ADR 0031). No log line and no error carries audio or a transcript.
 

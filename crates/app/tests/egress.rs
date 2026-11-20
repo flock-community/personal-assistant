@@ -1,7 +1,7 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
 //! calendar adapter reaches its configured host (ADR 0023), and so does the web search adapter its search origin
-//! (ADR 0034), and each task Extension its own origin (ADR 0046). The Todoist Extension is a crate of its own. The Gmail Connector is a program
+//! (ADR 0054), and each task Extension its own origin (ADR 0046). The Todoist Extension is a crate of its own. The Gmail Connector is a program
 //! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). The
 //! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
 //! libraries that open their own connections, and a base URL overridden at start-up.
@@ -82,7 +82,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// ADR 0052: the Whisper server and its install are the only programs the backend starts besides a Connector.
+/// ADR 0060: the Whisper server and its install are the only programs the backend starts besides a Connector.
 #[test]
 fn the_only_places_that_start_a_process_are_the_connector_process_and_the_whisper_server() {
     let found = offenders(

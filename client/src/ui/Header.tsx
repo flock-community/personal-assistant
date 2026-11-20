@@ -33,7 +33,7 @@ export interface HeaderProps {
   tokensPerSecond: number;
   backend: BackendStatus;
   pendingCount: number;
-  /** The model server's memory (ADR 0028): the light shows while a shortfall stands. */
+  /** The model server's memory (ADR 0052): the light shows while a shortfall stands. */
   memory?: ModelHealth;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;

@@ -2,7 +2,7 @@ import { useId, useState, type FormEvent } from "react";
 import { BackendRejected } from "../capture/port";
 import { useAssistantName } from "./assistantName";
 
-/** Renames the assistant (ADR 0035). The user can also ask the assistant itself in a Session. */
+/** Renames the assistant (ADR 0055). The user can also ask the assistant itself in a Session. */
 export function NameControl({ onRename }: { onRename: (name: string) => Promise<unknown> }) {
   const current = useAssistantName();
   const inputId = useId();

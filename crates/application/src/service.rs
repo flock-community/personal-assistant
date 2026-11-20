@@ -87,7 +87,7 @@ pub struct Ports {
     pub pages: Arc<dyn PageSources>,
     /// Erase Everything (ADR 0041).
     pub personal_data: Arc<dyn PersonalDataStore>,
-    /// The files the user sent with their Messages (ADR 0044).
+    /// The files the user sent with their Messages (ADR 0059).
     pub attachments: Arc<dyn AttachmentStore>,
     /// Reads the text of a PDF or a Word document.
     pub documents: Arc<dyn DocumentReader>,
@@ -95,9 +95,9 @@ pub struct Ports {
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
     pub calendar: Arc<dyn Calendar>,
-    /// Turns a voice note into text (ADR 0034), once `speech` has a server ready.
+    /// Turns a voice note into text (ADR 0056), once `speech` has a server ready.
     pub transcriber: Arc<dyn Transcriber>,
-    /// Starts, stops and installs the Whisper server on this machine (ADR 0052).
+    /// Starts, stops and installs the Whisper server on this machine (ADR 0060).
     pub speech: Arc<dyn SpeechServer>,
     /// The Connectors the user connected. Empty: the model is offered no tools.
     pub connectors: Vec<Arc<dyn Connector>>,
@@ -134,7 +134,7 @@ pub struct Services {
     pub modes: Arc<ModeService>,
     pub notebook: Arc<NotebookService>,
     pub models: Arc<ModelService>,
-    /// Every service's model port: the model server's, watched for refusals for memory (ADR 0028).
+    /// Every service's model port: the model server's, watched for refusals for memory (ADR 0052).
     pub memory: Arc<MemoryWatch>,
     /// The background work a refusal for memory leaves waiting.
     pub backlog: Arc<Backlog>,

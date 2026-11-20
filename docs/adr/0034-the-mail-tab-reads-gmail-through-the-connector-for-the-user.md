@@ -1,6 +1,6 @@
 # The Mail tab reads Gmail through the Connector for the user
 
-Amended by ADR 0038: the tab is no longer read-only; mail-assist results are stored and mail reaches the local model. Amended by ADR 0044: the user can attach a mail to a new Session.
+Amended by ADR 0038: the tab is no longer read-only; mail-assist results are stored and mail reaches the local model. Amended by ADR 0058: the user can attach a mail to a new Session.
 
 ## Context
 
@@ -36,7 +36,7 @@ The backend has a Mail service that calls the three Lookups of the Gmail Connect
 - A mail the user reads is not in Recall. Only what the user says about it in a Message enters Recall.
 - Labelling, archiving and replying from the tab need a new decision: they are Outward Acts.
 
-## Amendment: a mail goes into a Session on request (ADR 0044)
+## Amendment: a mail goes into a Session on request (ADR 0058)
 
 The user can send one mail from the tab into a new Session with "Discuss in chat". The model then reads that mail, and
 the saved draft, in the Session. A mail the user only reads in the tab still goes to no Session.

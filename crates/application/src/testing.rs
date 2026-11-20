@@ -3085,7 +3085,7 @@ impl crate::port::outbound::Transcriber for ScriptedTranscriber {
     }
 }
 
-/// A Whisper server that starts and stops in memory (ADR 0052), and records the installs and removals asked of it.
+/// A Whisper server that starts and stops in memory (ADR 0060), and records the installs and removals asked of it.
 pub struct FakeSpeechServer {
     installed: Mutex<Vec<String>>,
     state: Mutex<crate::port::outbound::SpeechServerState>,
@@ -3219,7 +3219,7 @@ pub struct Fakes {
     pub calendar: Option<Arc<FakeCalendar>>,
     pub folder: Option<Arc<InMemoryFolder>>,
     pub transcriber: Option<Arc<ScriptedTranscriber>>,
-    /// The Whisper server (ADR 0052): by default one another program runs, so a voice note is transcribed at once.
+    /// The Whisper server (ADR 0060): by default one another program runs, so a voice note is transcribed at once.
     pub speech: Arc<FakeSpeechServer>,
     pub gmail: Option<Arc<FakeGmail>>,
     pub vault: Arc<InMemoryVault>,

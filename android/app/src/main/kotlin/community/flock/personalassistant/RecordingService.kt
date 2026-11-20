@@ -25,7 +25,7 @@ import kotlin.concurrent.thread
 
 /**
  * Records one voice note. A foreground service, so the recording goes on while the screen is off and the phone is in
- * a pocket. The samples go to a file in the queue as they come; the audio is nowhere else (ADR 0034).
+ * a pocket. The samples go to a file in the queue as they come; the audio is nowhere else (ADR 0056).
  */
 class RecordingService : Service() {
     @Volatile

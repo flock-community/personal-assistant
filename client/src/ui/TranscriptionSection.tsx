@@ -16,7 +16,7 @@ export interface TranscriptionActions {
 const POLL_MS = 1000;
 
 /**
- * Transcription on the settings page (ADR 0052): whether the laptop transcribes the phone's voice notes with Whisper,
+ * Transcription on the settings page (ADR 0060): whether the laptop transcribes the phone's voice notes with Whisper,
  * with which model, and the install of the program and the model. The switch and the model are Harness Settings and
  * save at once. The server starts when there is speech to transcribe and stops when idle, so its memory goes back to the chat
  * model. `revision` changes when the page saved or reset the Harness Settings: the section reads the view again.

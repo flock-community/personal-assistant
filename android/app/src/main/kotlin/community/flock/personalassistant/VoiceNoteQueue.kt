@@ -10,7 +10,7 @@ fun Context.voiceNoteQueue(): VoiceNoteQueue = VoiceNoteQueue(File(filesDir, "vo
 
 /**
  * A recorded voice note that waits on this phone. [id] is the capture id the backend stores it under once. Its file
- * holds the audio, or the transcript once the phone transcribed it (ADR 0035).
+ * holds the audio, or the transcript once the phone transcribed it (ADR 0057).
  */
 data class VoiceNote(val id: UUID, val authoredAt: Instant, val file: File) {
     val isTranscript: Boolean
@@ -18,13 +18,13 @@ data class VoiceNote(val id: UUID, val authoredAt: Instant, val file: File) {
 }
 
 /**
- * The capture buffer of voice notes (ADR 0010, ADR 0034): one WAV file per voice note in a directory private to the
+ * The capture buffer of voice notes (ADR 0010, ADR 0056): one WAV file per voice note in a directory private to the
  * app. A file is there from the first sample and is deleted when the backend acknowledges it. The file name carries
  * the capture time and the capture id: `<epoch millis>-<uuid>.<state>`.
  *
  * - `.part`: being recorded, or cut off before it was finished.
  * - `.wav`: waiting to be sent, or, with transcription on the phone, to be transcribed.
- * - `.text`: the transcript the phone made of it, waiting to be sent; the audio is gone (ADR 0035).
+ * - `.text`: the transcript the phone made of it, waiting to be sent; the audio is gone (ADR 0057).
  * - `.untranscribed`: the phone could not transcribe it. Kept until the user tries again or deletes it.
  * - `.refused`, `.refused-text`: the backend could not read it. Kept until the user sends it again or deletes it.
  */

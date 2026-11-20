@@ -76,7 +76,7 @@ pub fn mail_reply_prompt(
     Some(MailPrompt { instruction, mail: format!("{mail}{draft}{request}") })
 }
 
-/// The result of the Lookup a Discuss in chat stores on the opening Message of its Session (ADR 0044): the user's
+/// The result of the Lookup a Discuss in chat stores on the opening Message of its Session (ADR 0058): the user's
 /// saved draft in its own block, then the mail inside the markers, capped to `limit` like a stored Lookup result.
 /// Each part is cut inside its own markers: the draft to half the limit, the mail to the room the draft leaves.
 pub fn discussed_mail(

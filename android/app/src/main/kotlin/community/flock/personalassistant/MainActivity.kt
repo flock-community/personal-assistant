@@ -45,7 +45,7 @@ import androidx.webkit.WebViewFeature
 
 /**
  * The one screen of the app (ADR 0044), with two views: Assistant, the web client of the assistant from its address,
- * and Voice notes, the recorder (ADR 0034). The client's Sessions panel opens Voice notes and starts a voice note, next
+ * and Voice notes, the recorder (ADR 0056). The client's Sessions panel opens Voice notes and starts a voice note, next
  * to New session; Voice notes goes back with its Assistant button or the back gesture. The assist action, the side
  * button's press and hold, opens Voice notes and starts a recording, and the next one stops it.
  *

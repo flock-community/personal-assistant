@@ -1,4 +1,4 @@
-//! Attachments (ADR 0044): the images, videos, documents and other files the user sends with a Message, how one is
+//! Attachments (ADR 0059): the images, videos, documents and other files the user sends with a Message, how one is
 //! recognised from its first bytes, and how each reaches the model.
 
 use std::collections::BTreeMap;
@@ -282,7 +282,7 @@ pub fn noted(message: &UserMessage) -> UserMessage {
     UserMessage { text, attachments: Vec::new(), ..message.clone() }
 }
 
-/// The Message as the model reads it (ADR 0044): after its text, each Document's text between `<attachment>` markers,
+/// The Message as the model reads it (ADR 0059): after its text, each Document's text between `<attachment>` markers,
 /// cut to `document_tokens` with a note that says so, and a line for each other Attachment. The Message keeps the
 /// Attachments `support` sends, so the model gateway puts each image or video after the text.
 pub fn shown(

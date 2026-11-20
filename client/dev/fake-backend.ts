@@ -94,9 +94,9 @@ export interface Store {
   /** The Harness Settings the user saved over HARNESS_DEFAULTS (ADR 0036), nested as on the wire. */
   harness: HarnessSettings;
   vault: { path: string | null; writableFolder: string; source: "SAVED" | "CONFIGURATION" | "NONE"; available: boolean };
-  /** Whisper on the laptop (ADR 0052): the program found and the models on disk. The install lands at once. */
+  /** Whisper on the laptop (ADR 0060): the program found and the models on disk. The install lands at once. */
   speech: { program: string | null; installed: string[] };
-  /** Uploads (ADR 0044), by id, with their bytes. The fake trusts the declared type. */
+  /** Uploads (ADR 0059), by id, with their bytes. The fake trusts the declared type. */
   attachments: Map<string, { info: Attachment; bytes: Buffer }>;
   /** What the fake stored per mail: summary, verdict and draft, as GET /mail/{id}/assist reports them. */
   mailAssist: Map<string, MailAssist>;
@@ -789,7 +789,7 @@ export function saveMailDraft(store: Store, id: string, body: string): MailAssis
   });
 }
 
-/** A new Session with the mail attached to its opening Message (ADR 0044). The fake keeps only the mail id. */
+/** A new Session with the mail attached to its opening Message (ADR 0058). The fake keeps only the mail id. */
 export function discussMail(store: Store, id: string): MailAssistResult<Session> {
   return assisted(store, id, () => {
     const session = mintSession(store, new Date().toISOString());
@@ -901,7 +901,7 @@ export function saveModes(store: Store, change: ModeCatalog): RelationResult<Mod
   return { status: 200, body: store.modes };
 }
 
-/** As the backend: trimmed, 1 to 40 characters on one line (ADR 0035). */
+/** As the backend: trimmed, 1 to 40 characters on one line (ADR 0055). */
 export function renameAssistant(store: Store, name: string): RelationResult<{ name: string }> {
   const wanted = name.trim();
   if (!wanted || [...wanted].length > 40 || /\p{Cc}/u.test(wanted)) return { status: 400, body: { code: "invalid-fields", description: "name" } };
@@ -913,7 +913,7 @@ export function renameAssistant(store: Store, name: string): RelationResult<{ na
 export function switchModel(store: Store, body: ModelChoice): SwitchModelResult {
   if (!store.models.available.includes(body.name)) return { status: 400, body: problem("model-not-served") };
   store.models = { ...store.models, current: body.name };
-  // Another model may fit where this one did not (ADR 0028).
+  // Another model may fit where this one did not (ADR 0052).
   store.shortfall = undefined;
   return { status: 200, body: store.models };
 }
@@ -925,7 +925,7 @@ export function modelHealth(store: Store): ModelHealth {
 
 type RetryResult = { status: 200; body: SendMessagesReceipt } | { status: 400 | 404 | 409; body: Problem };
 
-/** The user asks for a failed reply again (ADR 0028): only the Messages still unanswered are answered. */
+/** The user asks for a failed reply again (ADR 0052): only the Messages still unanswered are answered. */
 export function retryReply(store: Store, sessionId: string, body: RetryRequest): RetryResult {
   const session = store.sessions.get(sessionId);
   if (!session) return { status: 404, body: problem("session-not-found") };
@@ -1270,7 +1270,7 @@ export function fakeBackend(): Plugin {
           return;
         }
         if (url === "/transcriptions" && method === "POST" && !asleep) {
-          // Speech from the composer (ADR 0053): a fixed transcript after a second, as Whisper takes about that long.
+          // Speech from the composer (ADR 0061): a fixed transcript after a second, as Whisper takes about that long.
           void readBody(req).then(() =>
             setTimeout(() => {
               if (!store.harness.transcription!.enabled) {

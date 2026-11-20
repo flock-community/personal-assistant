@@ -1,6 +1,6 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
-// ADR 0028: a model server with no memory for the model.
+// ADR 0052: a model server with no memory for the model.
 test.use({ viewport: { width: 1280, height: 800 } });
 
 const QWEN = "Qwen3.8-27B-4bit";

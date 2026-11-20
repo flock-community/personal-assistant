@@ -11,7 +11,7 @@ export const PACK_TEXT: Record<SpeechPack, string> = {
   no_recogniser: "This phone has no on-device speech recognition. Transcribe on the laptop instead.",
 };
 
-/** The places a voice note becomes text (ADR 0035), under the app's keys. */
+/** The places a voice note becomes text (ADR 0057), under the app's keys. */
 export const TRANSCRIPTIONS: [Transcription, string][] = [
   ["laptop", "On the laptop"],
   ["phone", "On this phone"],
@@ -33,7 +33,7 @@ function Option({ label, chosen, onChoose }: { label: string; chosen: boolean; o
 
 /**
  * The settings of the phone the client runs on, in the Android app only (ADR 0044): the address of the assistant,
- * where a voice note becomes text (ADR 0035), and the voice notes that wait. They live in the app, not in the
+ * where a voice note becomes text (ADR 0057), and the voice notes that wait. They live in the app, not in the
  * backend, so they save on their own, at once, and show while the backend is unreachable.
  */
 export function PhoneSettingsSection({
@@ -41,7 +41,7 @@ export function PhoneSettingsSection({
   laptop,
 }: {
   app: AndroidApp;
-  /** Reads whether the laptop transcribes now (ADR 0052); undefined when it cannot be read. */
+  /** Reads whether the laptop transcribes now (ADR 0060); undefined when it cannot be read. */
   laptop?: () => Promise<TranscriptionView | undefined>;
 }) {
   const state = useSyncExternalStore(app.subscribe, app.state, app.state);

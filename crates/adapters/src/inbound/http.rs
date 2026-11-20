@@ -192,7 +192,7 @@ async fn post_messages(cx: &Cx, JsonBody(body): JsonBody<SendMessagesDto>) -> Re
     })
 }
 
-/// The largest upload the router buffers; the Harness Settings set the limit of each kind under it (ADR 0044).
+/// The largest upload the router buffers; the Harness Settings set the limit of each kind under it (ADR 0059).
 const UPLOAD_LIMIT: usize = MAX_UPLOAD_MB as usize * 1024 * 1024;
 
 fn attachment_id(cx: &Cx) -> Option<AttachmentId> {
@@ -200,7 +200,7 @@ fn attachment_id(cx: &Cx) -> Option<AttachmentId> {
     dto::is_message_id(&id).then(|| id.parse().ok().map(AttachmentId)).flatten()
 }
 
-/// A file the user sends with a Message, uploaded before the Message (ADR 0044). The client mints the id; the body is
+/// A file the user sends with a Message, uploaded before the Message (ADR 0059). The client mints the id; the body is
 /// the file, `Content-Type` the type it declares and `Attachment-Name` the file name, percent-encoded UTF-8.
 #[route(PUT "/attachments/{id}")]
 async fn upload_attachment(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
@@ -288,9 +288,9 @@ fn byte_range(header: &str, total: usize) -> Option<(usize, usize)> {
 /// recording before that.
 const VOICE_NOTE_LIMIT: usize = 64 * 1024 * 1024;
 
-/// A voice note from the phone (ADR 0034): a WAV body, with the capture id and the capture time in headers. The ack
+/// A voice note from the phone (ADR 0056): a WAV body, with the capture id and the capture time in headers. The ack
 /// follows the transcription and the durable write of the transcript as a Braindump Message; the audio is not
-/// stored. A `text/plain` body is the transcript the phone made itself (ADR 0035), stored the same way. Anything but
+/// stored. A `text/plain` body is the transcript the phone made itself (ADR 0057), stored the same way. Anything but
 /// a 200 tells the phone to keep the voice note.
 #[route(POST "/voice-notes")]
 async fn post_voice_note(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
@@ -376,7 +376,7 @@ async fn close_session(cx: &Cx) -> Result<JsonResponse> {
     })
 }
 
-/// Blanks the mail attached to the Session (ADR 0044). Replies that quoted it stay.
+/// Blanks the mail attached to the Session (ADR 0058). Replies that quoted it stay.
 #[route(DELETE "/sessions/{id}/mail")]
 async fn remove_session_mail(cx: &Cx) -> Result<JsonResponse> {
     Ok(match inbound(cx).sessions.remove_mail(&session_id(cx)).await? {
@@ -385,7 +385,7 @@ async fn remove_session_mail(cx: &Cx) -> Result<JsonResponse> {
     })
 }
 
-/// The user asks for a failed reply again (ADR 0028). Only the Messages still unanswered are answered; the reply
+/// The user asks for a failed reply again (ADR 0052). Only the Messages still unanswered are answered; the reply
 /// streams over the ReplyStream.
 #[route(POST "/sessions/{id}/retry")]
 async fn retry_reply(cx: &Cx, JsonBody(body): JsonBody<RetryReplyDto>) -> Result<JsonResponse> {
@@ -867,7 +867,7 @@ fn models_unavailable() -> JsonResponse {
     )
 }
 
-/// The assistant's name (ADR 0035).
+/// The assistant's name (ADR 0055).
 #[route(GET "/assistant")]
 async fn get_assistant(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(json!({ "name": inbound(cx).assistant.name().await? })))
@@ -950,7 +950,7 @@ async fn reset_harness(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::harness_view(&inbound(cx).harness.reset().await?)))
 }
 
-/// The Transcription of voice notes on this machine (ADR 0052): the settings, the models and which are on disk, the
+/// The Transcription of voice notes on this machine (ADR 0060): the settings, the models and which are on disk, the
 /// program, the server and the install.
 #[route(GET "/transcription")]
 async fn get_transcription(cx: &Cx) -> Result<JsonResponse> {
@@ -984,7 +984,7 @@ async fn remove_speech_model(cx: &Cx) -> Result<JsonResponse> {
     })
 }
 
-/// Speech the client recorded in a conversation (ADR 0053): a WAV body, 16 kHz mono 16-bit PCM, at most 64 MiB. The
+/// Speech the client recorded in a conversation (ADR 0061): a WAV body, 16 kHz mono 16-bit PCM, at most 64 MiB. The
 /// answer is the transcript for the composer; neither the audio nor the text is stored. 503 transcription-off or
 /// transcription-unavailable as for a voice note; 422 transcription-unreadable when the server cannot read the audio.
 #[route(POST "/transcriptions")]
@@ -1014,7 +1014,7 @@ fn invalid_setting(invalid: &InvalidSetting) -> JsonResponse {
     problem(StatusCode::BAD_REQUEST, "invalid-setting", Some(invalid.to_string()))
 }
 
-/// Whether the model server has memory for the model, and how much background work waits for it (ADR 0028).
+/// Whether the model server has memory for the model, and how much background work waits for it (ADR 0052).
 #[route(GET "/models/health")]
 async fn model_health(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::model_health(&inbound(cx).models.health().await?)))
@@ -1173,7 +1173,7 @@ async fn delete_mail_draft(cx: &Cx) -> Result<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0044).
+/// A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0058).
 #[route(POST "/mail/{id}/discuss")]
 async fn discuss_mail(cx: &Cx) -> Result<JsonResponse> {
     let id = path_param::<params::Id>(cx).to_string();

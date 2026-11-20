@@ -117,7 +117,7 @@ async function sendGroups(buffer: CaptureBuffer, transport: DrainTransport, capt
 }
 
 /**
- * Uploads come first and are idempotent: one sent before a lost answer is stored once (ADR 0044). Returns the Messages
+ * Uploads come first and are idempotent: one sent before a lost answer is stored once (ADR 0059). Returns the Messages
  * with a file the backend refused; Unreachable ends the batch.
  */
 async function uploadEach(batch: Batch, transport: DrainTransport): Promise<Set<MessageId>> {

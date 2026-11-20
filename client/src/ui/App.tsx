@@ -95,10 +95,10 @@ const POLL_INTERVAL_MS = 3000;
 const APPROVAL_POLL_EVERY = 6;
 // The title arrives with the first Extraction, after the reply that stops the poll.
 const SESSION_LIST_INTERVAL_MS = 15_000;
-// The model server's memory (ADR 0028): the header light follows it.
+// The model server's memory (ADR 0052): the header light follows it.
 const MODEL_HEALTH_INTERVAL_MS = 15_000;
 
-/** A reply that failed before it was stored, as the stream said it (ADR 0028). */
+/** A reply that failed before it was stored, as the stream said it (ADR 0052). */
 interface FailedTurn {
   answers: MessageId[];
   failure?: FailureReason;
@@ -148,7 +148,7 @@ export function App() {
   const isLg = useMediaQuery("(min-width: 1024px)");
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string | undefined>(undefined);
-  // The mail attached to the Session on screen, when it was opened with Discuss in chat (ADR 0044).
+  // The mail attached to the Session on screen, when it was opened with Discuss in chat (ADR 0058).
   const [sessionMail, setSessionMail] = useState<SessionView["mail"]>(undefined);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
@@ -162,7 +162,7 @@ export function App() {
   const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
-  /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0053). Never inside the Android app. */
+  /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0061). Never inside the Android app. */
   const [dictation, setDictation] = useState(false);
   const noteDictation = useCallback(
     (view: TranscriptionView | undefined) => setDictation(!android && canRecord() && view !== undefined && laptopReady(view)),
@@ -451,7 +451,7 @@ export function App() {
   }
 
   /**
-   * Discuss in chat (ADR 0044): the Session the backend opened on the mail replaces the one on screen, as a new
+   * Discuss in chat (ADR 0058): the Session the backend opened on the mail replaces the one on screen, as a new
    * Session does; captures still pending for the old one keep their own sessionId.
    */
   async function discussMail(mailId: string) {
@@ -881,7 +881,7 @@ export function App() {
     [vaultCall],
   );
 
-  /** A call of the settings page's Transcription section (ADR 0052), its failure in words. */
+  /** A call of the settings page's Transcription section (ADR 0060), its failure in words. */
   const transcriptionCall = useCallback(async (work: () => Promise<TranscriptionView>): Promise<TranscriptionOutcome> => {
     try {
       const value = await work();
@@ -1250,7 +1250,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** The user asks for the failed reply again (ADR 0028). Answered since, the failure simply goes. */
+  /** The user asks for the failed reply again (ADR 0052). Answered since, the failure simply goes. */
   async function retryFailed() {
     const sessionId = sessionIdRef.current;
     const turn = failed;

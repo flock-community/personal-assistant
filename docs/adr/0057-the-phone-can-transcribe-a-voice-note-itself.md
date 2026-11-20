@@ -1,10 +1,10 @@
 # The phone can transcribe a voice note itself
 
-Amends ADR 0034.
+Amends ADR 0056.
 
 ## Context
 
-- ADR 0034 sends each voice note to the laptop as a WAV file, and `whisper-server` there transcribes it. A voice note
+- ADR 0056 sends each voice note to the laptop as a WAV file, and `whisper-server` there transcribes it. A voice note
   waits on the phone as audio until the laptop is reachable, which can be hours (ADR 0010).
 - The user wants a setting in the Android app to transcribe on the phone instead, and to send the transcript.
 - Android 13 and later give an app an on-device speech recogniser, `SpeechRecognizer.createOnDeviceSpeechRecognizer`.
@@ -14,7 +14,7 @@ Amends ADR 0034.
 - On the user's phone (Samsung, Android 17, Google's Android System Intelligence as the recogniser) the installed pack
   is `en-US`. Dutch is neither installed nor offered for download. A recorded English note was transcribed in under a
   second; a Dutch one failed with `ERROR_LANGUAGE_NOT_SUPPORTED`.
-- `POST /voice-notes` already gives a voice note its idempotency and its Session (ADR 0034). `POST /messages` would
+- `POST /voice-notes` already gives a voice note its idempotency and its Session (ADR 0056). `POST /messages` would
   answer a note that is sent again after its Session closed with `session-closed`, which the phone cannot tell from a
   refusal.
 
@@ -43,7 +43,7 @@ Braindump Message of the voice note exactly as it stores the laptop's transcript
 
 ## Considered options
 
-- **Whisper inside the app.** Rejected by the user for now, as in ADR 0034. It would transcribe Dutch and mixed Dutch
+- **Whisper inside the app.** Rejected by the user for now, as in ADR 0056. It would transcribe Dutch and mixed Dutch
   and English, at the cost of native code and a model of several hundred megabytes.
 - **Send the audio to the laptop when the phone cannot transcribe it.** Rejected by the user. Audio leaves the phone
   only while the setting says the laptop transcribes.

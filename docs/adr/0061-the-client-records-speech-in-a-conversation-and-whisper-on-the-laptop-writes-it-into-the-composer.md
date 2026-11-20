@@ -1,18 +1,18 @@
 # The client records speech in a conversation, and Whisper on the laptop writes it into the composer
 
-Amends ADR 0003 and ADR 0052.
+Amends ADR 0003 and ADR 0060.
 
 ## Context
 
-- On the phone the user speaks a voice note, and Whisper on the laptop transcribes it into a new Session (ADR 0034,
-  ADR 0052). At the desk, the user dictates into the composer with the operating system's dictation (ADR 0003).
+- On the phone the user speaks a voice note, and Whisper on the laptop transcribes it into a new Session (ADR 0056,
+  ADR 0060). At the desk, the user dictates into the composer with the operating system's dictation (ADR 0003).
 - macOS dictation is outside the custody boundary for some languages, stops at a pause, and does not handle Dutch and
-  English mixed in one sentence. Whisper does (ADR 0034).
+  English mixed in one sentence. Whisper does (ADR 0056).
 - The user wants a microphone in the composer of the desktop app and of a browser, while Whisper is on.
 - A page reads the microphone with `getUserMedia` in a secure context: an `https` origin or `http://127.0.0.1`. The
   desktop app shows the client from `http://127.0.0.1` (ADR 0029). macOS asks the user once per app, and needs
   `NSMicrophoneUsageDescription` in the app's `Info.plist`.
-- `whisper-server` reads WAV without ffmpeg (ADR 0034). A browser's `MediaRecorder` writes WebM or MP4. The Web Audio
+- `whisper-server` reads WAV without ffmpeg (ADR 0056). A browser's `MediaRecorder` writes WebM or MP4. The Web Audio
   API gives the samples, which the client can write as WAV.
 - Inside the Android app the phone's own recorder records (ADR 0044).
 
@@ -40,7 +40,7 @@ text into the composer at the cursor. The user reads it and sends it, or not.
 
 - **Send the transcript as the next message at once.** Rejected by the user. A misheard word would be stored as said.
 - **A voice note into a new Session, as on the phone.** Rejected. The user speaks in the conversation that is open.
-- **`MediaRecorder` and ffmpeg in `whisper-server`.** Rejected. It adds ffmpeg to the install (ADR 0034).
+- **`MediaRecorder` and ffmpeg in `whisper-server`.** Rejected. It adds ffmpeg to the install (ADR 0056).
 - **The composer microphone inside the Android app.** Rejected by the user for now. The WebView needs the app to grant
   the microphone, and the phone already has its recorder.
 
@@ -48,7 +48,7 @@ text into the composer at the cursor. The user reads it and sends it, or not.
 
 - **ADR 0003.** The client now handles audio: in the memory of the page while it records, and in the memory of the
   backend for one transcription. The page holds no audio after the answer, and the Capture Buffer holds none. Raw audio
-  is already a protected asset (ADR 0034).
+  is already a protected asset (ADR 0056).
 - **Contract.** `POST /transcriptions` takes a WAV body of at most 64 MiB and answers `{ text }`. 503
   `transcription-off` or `transcription-unavailable`, 422 `transcription-unreadable`.
 - **The desktop app.** Its `Info.plist` carries `NSMicrophoneUsageDescription`. macOS asks once, on the first press.

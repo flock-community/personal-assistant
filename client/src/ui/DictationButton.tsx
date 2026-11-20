@@ -32,7 +32,7 @@ function clock(seconds: number): string {
 }
 
 /**
- * The composer's microphone (ADR 0053): press to record, press again to stop. Whisper on the laptop transcribes what
+ * The composer's microphone (ADR 0061): press to record, press again to stop. Whisper on the laptop transcribes what
  * was said, and `onText` puts it in the field. The audio stays in the page's memory until the answer, and no longer.
  */
 export function DictationButton({

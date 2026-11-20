@@ -40,7 +40,7 @@ impl SessionService {
         Self { ports, replies, consolidation, notebook, assistant, modes, settings }
     }
 
-    /// Each Message with the uploads `attached` names for it (ADR 0044), or why they cannot be sent with it.
+    /// Each Message with the uploads `attached` names for it (ADR 0059), or why they cannot be sent with it.
     fn with_attachments(
         &self,
         messages: Vec<UserMessage>,
@@ -112,7 +112,7 @@ impl SessionService {
         Ok(SessionView { session, thread, recalled, disclosures, mail })
     }
 
-    /// The exchange on the opening Message of a Session the user opened with Discuss in chat (ADR 0044). A reply to
+    /// The exchange on the opening Message of a Session the user opened with Discuss in chat (ADR 0058). A reply to
     /// the user always follows a Message of the user, so only an attached mail hangs on the first Message.
     fn attached_mail(&self, session: &Session) -> Result<Option<ConnectorExchange>, StoreError> {
         let Some(Message::Assistant(opening)) = session.messages.first() else { return Ok(None) };

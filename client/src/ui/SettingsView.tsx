@@ -149,7 +149,7 @@ export function SettingsView({
   loadError?: string;
   onSave: (values: HarnessValues) => Promise<Outcome<HarnessView>>;
   onReset: () => Promise<Outcome<HarnessView>>;
-  /** The assistant's name has its own route and store (ADR 0035); the page edits it there. */
+  /** The assistant's name has its own route and store (ADR 0055); the page edits it there. */
   onRenameAssistant?: (name: string) => Promise<unknown>;
   /** The Modes have their own route and store (ADR 0043). */
   modes?: ModeActions;
@@ -160,7 +160,7 @@ export function SettingsView({
   sync?: SyncActions;
   /** The last Round and its brief, read-only, under the Rounds settings (ADR 0040). */
   rounds?: RoundActions;
-  /** Whisper on the laptop and its install have their own route (ADR 0052). */
+  /** Whisper on the laptop and its install have their own route (ADR 0060). */
   transcription?: TranscriptionActions;
 }) {
   const [shown, setShown] = useState<HarnessView | undefined>(view);

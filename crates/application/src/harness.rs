@@ -54,7 +54,7 @@ pub struct Spec {
 
 const MAX_TOKENS: f64 = 1_048_576.0;
 
-/// The largest upload any setting allows, in MiB; the HTTP body limit of uploads is this size (ADR 0044).
+/// The largest upload any setting allows, in MiB; the HTTP body limit of uploads is this size (ADR 0059).
 pub const MAX_UPLOAD_MB: f64 = 512.0;
 
 const fn spec(key: &'static str, kind: Kind, min: f64, max: f64, applies: Applies) -> Spec {

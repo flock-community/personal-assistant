@@ -82,7 +82,7 @@ struct UserMessageDto {
     text: String,
     /// Absent, or a Mode the catalog does not know, means the default for a new Session; never refused (ADR 0042).
     mode: Option<String>,
-    /// The uploads sent with the Message (ADR 0044). Only `attachmentId` is read: the rest is what the upload stored.
+    /// The uploads sent with the Message (ADR 0059). Only `attachmentId` is read: the rest is what the upload stored.
     #[serde(default)]
     attachments: Vec<AttachmentRefDto>,
 }
@@ -93,7 +93,7 @@ struct AttachmentRefDto {
     attachment_id: String,
 }
 
-/// The user Messages a failed reply answered, to answer again (ADR 0028).
+/// The user Messages a failed reply answered, to answer again (ADR 0052).
 #[derive(Deserialize)]
 pub(super) struct RetryReplyDto {
     answers: Vec<String>,
@@ -404,7 +404,7 @@ fn message(message: &Message, view: &SessionView) -> Option<Value> {
     })
 }
 
-/// An Attachment as the client lists it (ADR 0044); its bytes are at `GET /attachments/{id}`.
+/// An Attachment as the client lists it (ADR 0059); its bytes are at `GET /attachments/{id}`.
 pub(super) fn attachment(a: &Attachment) -> Value {
     json!({
         "attachmentId": a.id.to_string(),
@@ -497,7 +497,7 @@ pub(super) fn model_list(models: &ServedModels) -> Value {
     json!({ "current": models.current, "available": models.available })
 }
 
-/// A refusal for memory as the contract's MemoryShortfall (ADR 0028).
+/// A refusal for memory as the contract's MemoryShortfall (ADR 0052).
 pub(crate) fn memory_shortfall(shortfall: &MemoryShortfall) -> Value {
     json!({
         "model": shortfall.model,
@@ -677,7 +677,7 @@ pub(super) fn harness_values(body: &Value) -> Result<Vec<(String, String)>, Inva
     Ok(out)
 }
 
-/// The contract's TranscriptionView (ADR 0052).
+/// The contract's TranscriptionView (ADR 0060).
 pub(super) fn transcription(view: &TranscriptionView) -> Value {
     let status = &view.status;
     let (server, server_model) = match &status.server {

@@ -297,7 +297,7 @@ A recording of the user speaking a Braindump, made by the Android app from the p
 _Avoid_: Voice memo, audio message, recording (for the thing the assistant holds), dictation
 
 **Transcription**:
-Turning the audio of a Voice note into the text of a Message, by a Whisper server on the laptop that the backend starts when a Voice note arrives and stops when idle (ADR 0052). It adds nothing and removes only what is not speech. What the user dictates into a text field is transcribed by the operating system instead, outside the custody boundary.
+Turning the audio of a Voice note into the text of a Message, by a Whisper server on the laptop that the backend starts when a Voice note arrives and stops when idle (ADR 0060). It adds nothing and removes only what is not speech. What the user dictates into a text field is transcribed by the operating system instead, outside the custody boundary.
 _Avoid_: Speech recognition, dictation, speech-to-text
 
 **Capture Buffer**:

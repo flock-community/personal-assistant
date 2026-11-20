@@ -11,7 +11,7 @@ object Recording {
         /** [startedAt] is on the clock of `SystemClock.elapsedRealtime`. */
         data class Active(val startedAt: Long) : State
 
-        /** The phone transcribes the voice note it just saved (ADR 0035). */
+        /** The phone transcribes the voice note it just saved (ADR 0057). */
         data object Transcribing : State
 
         data object Saved : State

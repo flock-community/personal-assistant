@@ -1,21 +1,21 @@
 # The backend starts Whisper when a voice note arrives, and the user installs it in Settings
 
-Amends ADR 0034 and ADR 0036.
-Amended by ADR 0053: the composer of the desktop app and of a browser also records speech for Whisper.
+Amends ADR 0056 and ADR 0036.
+Amended by ADR 0061: the composer of the desktop app and of a browser also records speech for Whisper.
 
 ## Context
 
-- The laptop transcribes a voice note with whisper.cpp's `whisper-server` (ADR 0034). The user starts it with
+- The laptop transcribes a voice note with whisper.cpp's `whisper-server` (ADR 0056). The user starts it with
   `make whisper` in a terminal. It holds its model in memory for as long as it runs: 1.6 GB for large-v3-turbo, next
   to the chat model.
-- A voice note arrives a few times a day. The chat model needs that memory during the rest of the day (ADR 0028).
+- A voice note arrives a few times a day. The chat model needs that memory during the rest of the day (ADR 0052).
 - `whisper-server` loads a model in a few seconds and answers on loopback once it has loaded the model.
 - To use Whisper, the user installs whisper.cpp (Homebrew on macOS, a build on Linux) and fetches a model. Today
   that is the README and `make whisper`. The user wants to do it in the client's Settings, and to switch Whisper off.
 - The Hugging Face address of a model redirects to a download host. The backend's HTTP clients follow no redirect
   (ADR 0031). Hugging Face publishes the size and the SHA-256 of each model file.
 - The server has no authentication (ADR 0036). Every route takes a request without an `Origin` header.
-- The phone sends a voice note again later on a 5xx, and keeps it apart on a 4xx (ADR 0034).
+- The phone sends a voice note again later on a 5xx, and keeps it apart on a 4xx (ADR 0056).
 
 ## Decision
 
@@ -68,7 +68,7 @@ that the laptop does not transcribe now.
 - **An Extension for Transcription.** Rejected for now by the user. It waits for a way to add Extensions that we do not
   ship.
 - **Fall back to the phone's recogniser while the laptop is off.** Rejected. It transcribes English only on the
-  user's phone (ADR 0035).
+  user's phone (ADR 0057).
 
 ## Consequences
 
@@ -85,7 +85,7 @@ that the laptop does not transcribe now.
 - **Programs on the path.** The backend looks for `whisper-server` on its `PATH`, in the Homebrew folders and in the
   Linux build. The install needs Homebrew on macOS, and `git`, `cmake` and a C++ compiler on Linux. It names what is
   missing.
-- **Memory.** While it runs, the server holds its model in memory next to the chat model, as in ADR 0034. A smaller
+- **Memory.** While it runs, the server holds its model in memory next to the chat model, as in ADR 0056. A smaller
   model in the list holds less.
 - `make whisper` stays for a server the user runs in a terminal. The backend uses it while it answers.
 - We open this decision again when the backend gets a way to add Extensions that we do not ship.

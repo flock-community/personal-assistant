@@ -13,7 +13,7 @@ use pa_domain::round::BriefReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// A message's content: text, or text and the images and videos after it (ADR 0044).
+/// A message's content: text, or text and the images and videos after it (ADR 0059).
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Content<'a> {
@@ -409,7 +409,7 @@ impl ToolCallFragments {
 }
 
 /// oMLX's `/v1/models/status`: its estimate of each model's size and the ceiling a model must fit under, in bytes
-/// (ADR 0028). oMLX writes GB for 2^30 bytes.
+/// (ADR 0052). oMLX writes GB for 2^30 bytes.
 #[derive(Deserialize)]
 pub(super) struct ModelStatusResponse {
     final_ceiling: Option<u64>,

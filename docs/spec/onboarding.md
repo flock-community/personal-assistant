@@ -31,7 +31,7 @@ A product with more than one user decides per user whether to offer the control.
 | Name, how to address the user | Asked |
 | Language(s) | Asked |
 | Expectations: what the user wants from the assistant, how hard to push back | Asked. Stored as Preferences |
-| Name of the assistant | Offered: the default is **Milo** (`assistant.name`), and the user can choose another. The assistant renames itself with its rename tool, and Extraction files the request as a Preference (ADR 0035) |
+| Name of the assistant | Offered: the default is **Milo** (`assistant.name`), and the user can choose another. The assistant renames itself with its rename tool, and Extraction files the request as a Preference (ADR 0055) |
 | Threads: what occupies the user now | Invited. The main theme |
 | Backstory | Invited, open. Not interrogated. Stored as Backstory (ADR 0019) |
 | Relations | Not asked. Accepted when the user mentions someone |

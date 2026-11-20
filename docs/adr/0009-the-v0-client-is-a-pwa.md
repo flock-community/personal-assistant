@@ -43,7 +43,7 @@ The v0 client is one Progressive Web App. It serves iOS, Android and the desktop
 A Tauri app on macOS runs the stack and shows this client in a WKWebView. It does not register the service worker.
 The phone keeps the PWA, and the client code and the HTTP contract are the same in both.
 
-## Amendment: an Android app for voice notes (ADR 0034)
+## Amendment: an Android app for voice notes (ADR 0056)
 
 A capture entry point became necessary for daily use: the side button of an Android phone, from sleep. A native
 Android app in `android/` records a voice note and sends it to the backend. It does nothing else. The Progressive Web

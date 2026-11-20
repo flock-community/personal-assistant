@@ -282,7 +282,7 @@ async function upload(attachment: PendingAttachment): Promise<AttachmentInfo> {
 }
 
 /**
- * Speech recorded in a conversation, transcribed by Whisper on the laptop (ADR 0053). A plain fetch, as for an upload.
+ * Speech recorded in a conversation, transcribed by Whisper on the laptop (ADR 0061). A plain fetch, as for an upload.
  * A 503 is a Problem the user reads (switched off, or the server did not answer), not an unreachable backend.
  */
 async function transcribeSpeech(wav: Blob): Promise<string> {
