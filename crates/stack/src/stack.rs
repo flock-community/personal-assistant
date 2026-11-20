@@ -221,6 +221,11 @@ impl Stack {
         &self.log.path
     }
 
+    /// Writes each log line to stderr too, for a runner without a status view.
+    pub fn echo_log(&self) {
+        self.log.echo.store(true, Ordering::Relaxed);
+    }
+
     pub fn start(self: &Arc<Self>) {
         self.exclusive(Phase::Starting, |stack| stack.bring_up());
     }
@@ -569,6 +574,7 @@ struct Log {
     path: PathBuf,
     file: Mutex<File>,
     tail: Mutex<VecDeque<String>>,
+    echo: AtomicBool,
 }
 
 impl Log {
@@ -577,12 +583,20 @@ impl Log {
         let path = dir.join("stack.log");
         rotate(&path)?;
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        Ok(Self { path, file: Mutex::new(file), tail: Mutex::new(VecDeque::new()) })
+        Ok(Self {
+            path,
+            file: Mutex::new(file),
+            tail: Mutex::new(VecDeque::new()),
+            echo: AtomicBool::new(false),
+        })
     }
 
     fn line(&self, source: &str, text: &str) {
         let line = format!("{} [{source}] {text}", chrono::Local::now().format("%H:%M:%S"));
         let _ = writeln!(self.file.lock().unwrap(), "{line}");
+        if self.echo.load(Ordering::Relaxed) {
+            eprintln!("{line}");
+        }
         let mut tail = self.tail.lock().unwrap();
         if tail.len() == LOG_TAIL {
             tail.pop_front();
@@ -741,13 +755,21 @@ mod tests {
     use super::*;
     use std::{env, net::TcpListener};
 
+    /// Reads the whole request first: closing with unread bytes resets the connection before the reply is read.
+    fn read_request(stream: &TcpStream) {
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+            line.clear();
+        }
+    }
+
     fn answer(response: &'static str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0u8; 256];
-            let _ = stream.read(&mut request);
+            read_request(&stream);
             let _ = stream.write_all(response.as_bytes());
         });
         port
@@ -765,7 +787,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.read(&mut [0u8; 256]);
+            read_request(&stream);
             stream.write_all(b"HTTP/1.1 2").unwrap();
             stream.flush().unwrap();
             thread::sleep(Duration::from_millis(50));

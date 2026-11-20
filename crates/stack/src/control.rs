@@ -1,5 +1,6 @@
 //! The client's Update and Restart over HTTP on loopback, so the same buttons work in the window and in a browser
-//! (the phone through `tailscale serve`). `vite preview` proxies `/desktop` here.
+//! (the phone through `tailscale serve`). `vite preview` proxies `/desktop` here. The desktop app and the headless
+//! `pa-stack` serve it alike; each says through [`Host`] how it relaunches.
 
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -10,12 +11,16 @@ use std::{
 };
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
 
-use crate::{
-    Launched,
-    stack::{CONTROL_PORT, Check, Stack},
-};
+use crate::stack::{CONTROL_PORT, Check, Stack};
+
+/// What runs the stack: the desktop app or the headless runner.
+pub trait Host: Send + Sync + 'static {
+    /// Whether a relaunch would run a newer build of the runner.
+    fn relaunch_pending(&self) -> bool;
+    /// Starts the runner again. The new runner takes the model server over, so the model stays loaded.
+    fn relaunch(&self);
+}
 
 /// A header a page of another origin cannot send without a preflight this server never answers, so only the client
 /// can start an update or a relaunch.
@@ -45,42 +50,38 @@ enum Route {
     NotFound,
 }
 
-pub fn serve(app: AppHandle) {
-    let stack = app.state::<Arc<Stack>>().inner().clone();
-    let listener = match TcpListener::bind(("127.0.0.1", CONTROL_PORT)) {
-        Ok(listener) => listener,
-        Err(e) => {
-            stack.note(&format!(
-                ":{CONTROL_PORT} is in use ({e}); a browser cannot update or restart the app"
-            ));
-            return;
-        }
-    };
+pub fn serve(stack: Arc<Stack>, host: impl Host) {
+    match TcpListener::bind(("127.0.0.1", CONTROL_PORT)) {
+        Ok(listener) => listen(listener, stack, Arc::new(host)),
+        Err(e) => stack
+            .note(&format!(":{CONTROL_PORT} is in use ({e}); a browser cannot update or restart the app")),
+    }
+}
+
+fn listen(listener: TcpListener, stack: Arc<Stack>, host: Arc<dyn Host>) {
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let app = app.clone();
+            let (stack, host) = (stack.clone(), host.clone());
             thread::spawn(move || {
-                let _ = answer(&app, stream);
+                let _ = answer(&stack, host.as_ref(), stream);
             });
         }
     });
 }
 
-fn answer(app: &AppHandle, mut stream: TcpStream) -> io::Result<()> {
+fn answer(stack: &Arc<Stack>, host: &dyn Host, mut stream: TcpStream) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let (method, path, confirmed) = read_request(&mut BufReader::new(&stream))?;
-    let stack = app.state::<Arc<Stack>>();
     let (status, body) = match route(&method, &path, confirmed) {
         Route::State => {
             let state = DesktopState {
                 update_available: stack.update_available(),
-                relaunch_pending: app.state::<Launched>().relaunch_pending(),
+                relaunch_pending: host.relaunch_pending(),
                 busy: stack.busy(),
             };
             ("200 OK", Some(serde_json::to_string(&state)?))
         }
         Route::Check => {
-            let stack = stack.inner().clone();
             let outcome = stack.check_for_updates();
             ("200 OK", Some(serde_json::to_string(&CheckReply { outcome })?))
         }
@@ -90,9 +91,7 @@ fn answer(app: &AppHandle, mut stream: TcpStream) -> io::Result<()> {
         }
         Route::Relaunch => {
             stack.note("relaunching the app");
-            // The relaunched app takes the model server over, so the model stays loaded.
-            crate::keep_model_server_without_asking(app, true);
-            app.request_restart();
+            host.relaunch();
             ("202 Accepted", None)
         }
         Route::Forbidden => ("403 Forbidden", None),
@@ -145,6 +144,7 @@ fn route(method: &str, path: &str, confirmed: bool) -> Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{io::Read, sync::mpsc};
 
     #[test]
     fn reads_the_method_path_and_confirm_header() {
@@ -164,5 +164,52 @@ mod tests {
     fn only_the_state_is_read_with_get() {
         assert_eq!(route("GET", "/desktop/state", false), Route::State);
         assert_eq!(route("GET", "/desktop/update", true), Route::NotFound);
+    }
+
+    struct FakeHost {
+        pending: bool,
+        relaunched: mpsc::Sender<()>,
+    }
+
+    impl Host for FakeHost {
+        fn relaunch_pending(&self) -> bool {
+            self.pending
+        }
+
+        fn relaunch(&self) {
+            self.relaunched.send(()).unwrap();
+        }
+    }
+
+    fn request(port: u16, request: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
+    }
+
+    #[test]
+    fn answers_the_state_and_relaunches_through_the_host() {
+        let dir = std::env::temp_dir().join(format!("pa-stack-control-{}", std::process::id()));
+        let stack = Stack::new(dir.clone(), &dir, Box::new(|_| {})).unwrap();
+        let (relaunched, relaunches) = mpsc::channel();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listen(listener, stack, Arc::new(FakeHost { pending: true, relaunched }));
+
+        let state = request(port, "GET /desktop/state HTTP/1.1\r\n\r\n");
+        assert!(state.starts_with("HTTP/1.1 200 OK\r\n"), "{state}");
+        let body = state.split_once("\r\n\r\n").unwrap().1;
+        assert_eq!(body, r#"{"updateAvailable":false,"relaunchPending":true,"busy":null}"#);
+
+        let refused = request(port, "POST /desktop/relaunch HTTP/1.1\r\n\r\n");
+        assert!(refused.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{refused}");
+        assert!(relaunches.try_recv().is_err());
+
+        let accepted = request(port, "POST /desktop/relaunch HTTP/1.1\r\nx-desktop-control: 1\r\n\r\n");
+        assert!(accepted.starts_with("HTTP/1.1 202 Accepted\r\n"), "{accepted}");
+        relaunches.recv_timeout(Duration::from_secs(5)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

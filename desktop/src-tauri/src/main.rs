@@ -1,22 +1,17 @@
-mod control;
-mod login_env;
-mod stack;
-
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
     thread,
-    time::SystemTime,
 };
 
+use pa_stack::{CLIENT_PORT, Launched, Screen, Stack, Status, control};
 use serde::Deserialize;
 use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
     iterator::Signals,
 };
-use stack::{CLIENT_PORT, Screen, Stack, Status};
 use tauri::{
     AppHandle, Manager, RunEvent, Runtime, State, Url, WindowEvent,
     menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
@@ -213,18 +208,17 @@ fn answer_quit(app: AppHandle, stack: State<Arc<Stack>>, keep: Option<bool>, rem
     app.exit(0);
 }
 
-struct Launched {
-    exe: Option<PathBuf>,
-    at: SystemTime,
-}
+/// Update and Restart from the client: a relaunch is pending once `make desktop` rebuilt the app.
+struct Window(AppHandle);
 
-impl Launched {
-    /// Whether the app's binary was rebuilt (`make desktop`) since it started, so a relaunch would run the new one.
+impl control::Host for Window {
     fn relaunch_pending(&self) -> bool {
-        self.exe
-            .as_ref()
-            .and_then(|exe| fs::metadata(exe).and_then(|meta| meta.modified()).ok())
-            .is_some_and(|modified| modified > self.at)
+        self.0.state::<Launched>().relaunch_pending()
+    }
+
+    fn relaunch(&self) {
+        keep_model_server_without_asking(&self.0, true);
+        self.0.request_restart();
     }
 }
 
@@ -287,7 +281,7 @@ fn main() {
             };
             let stack = Stack::new(repo, &app.path().app_log_dir()?, Box::new(to_screen))?;
             app.manage(status_url);
-            app.manage(Launched { exe: env::current_exe().ok(), at: SystemTime::now() });
+            app.manage(Launched::now());
             app.manage(stack.clone());
             if let Some(client) = demo_client() {
                 app.get_webview_window("main").expect("the main window").navigate(client)?;
@@ -295,7 +289,7 @@ fn main() {
                 return Ok(());
             }
             app.set_menu(menu(&handle)?)?;
-            control::serve(handle.clone());
+            control::serve(stack.clone(), Window(handle.clone()));
             quit_on_signal(handle);
             stack.start();
             stack.watch_for_updates();
