@@ -208,13 +208,16 @@ ROUTER_DIR    := .llama-router
 ROUTER_PRESET := $(ROUTER_DIR)/models.ini
 ROUTER_NAMES   = $(shell $(PRESENT_NAMES))
 # One preset section: the first top-level .gguf of the model directory (mtp/ and mmproj files are not models), the
-# catalog file in the HF cache otherwise, and the model's flags. The model in .model loads at start.
+# catalog file in the HF cache otherwise, and the model's flags. An mmproj file next to the model is its vision
+# projector: without it llama-server refuses every image (ADR 0059). The model in .model loads at start.
 define router_preset
 gguf=$$({ find "$(MODEL_DIR)/$(1)" -maxdepth 1 -name '*.gguf' ! -name 'mmproj*' 2>/dev/null || true; } | sort | head -1); \
 [ -n "$$gguf" ] || gguf="$(call cached_gguf,$(1))"; \
 mtp=$$({ find "$(MODEL_DIR)/$(1)/mtp" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
+mmproj=$$({ find "$(MODEL_DIR)/$(1)" -maxdepth 1 -name 'mmproj*.gguf' 2>/dev/null || true; } | sort | head -1); \
 if [ -n "$$gguf" ]; then \
   printf '\n[%s]\nmodel = %s\n' "$(1)" "$$gguf"; \
+  [ -z "$$mmproj" ] || printf 'mmproj = %s\n' "$$mmproj"; \
   $(if $(CPU_MOE_$(1)),echo 'n-gpu-layers = 99'; echo 'n-cpu-moe = $(CPU_MOE_$(1))';,$(if $(NGL_$(1)),echo 'n-gpu-layers = $(NGL_$(1))';)) \
   $(foreach kv,$(PRESET_$(1)),echo '$(subst =, = ,$(kv))';) \
   $(if $(filter 1,$(LLAMA_MTP)),[ -z "$$mtp" ] || printf 'spec-type = draft-mtp\nmodel-draft = %s\nn-gpu-layers-draft = all\nspec-draft-n-max = 3\n' "$$mtp";) \
