@@ -25,3 +25,15 @@ The user's own assistant (`make assistant`) listens on 18080 and keeps its datab
 `PA_DB_PATH`. Do not open that folder, any `personal-assistant.db`, or the API on port 18080: they hold the user's
 private conversations. The database is encrypted (ADR 0030). Do not read its key: the `community.flock.personal-assistant`
 item in the macOS Keychain, or `~/.config/personal-assistant/`. Test encryption with a scratch `PA_DB_KEY_FILE`.
+
+## Demo videos
+
+Record demos (`demo-video`, `tauri-demo-video`) in the Catppuccin Mocha theme unless the user asks for another one.
+The theme is the `theme` key in localStorage, read by `index.html` before first paint, so set it before the first
+load. In a `demo-video` steps module, before the first `page.goto`:
+
+```js
+await page.addInitScript(() => localStorage.setItem("theme", "catppuccin-mocha"));
+```
+
+In the desktop app, pick Catppuccin Mocha under Settings before recording.
