@@ -44,10 +44,12 @@ MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
 FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
+MMPROJ_gemma-4-26b-a4b-it-Q4_K_M := mmproj-F16.gguf
 SIZE_gemma-4-26b-a4b-it-Q4_K_M := 16.9 GB
 
 REPO_Qwen3.8-27B-Q4_K_M := unsloth/Qwen3.8-27B-GGUF
 FILE_Qwen3.8-27B-Q4_K_M := Qwen3.8-27B-UD-Q4_K_M.gguf
+MMPROJ_Qwen3.8-27B-Q4_K_M := mmproj-F16.gguf
 SIZE_Qwen3.8-27B-Q4_K_M := 16.5 GB
 
 # A catalog model already fetched with a plain `hf download` sits in the HF cache; use it from there.
@@ -89,7 +91,8 @@ CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # without MTP 32 layers fill 11.7 GB and decode 4.6 tok/s. A ubatch of 1024 decodes no faster and costs ~375 MB.
 NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),24,32)
 # The model card's sampling for non-thinking mode, which the backend uses (enable_thinking is off by default).
-PRESET_Qwen3.8-27B-Q4_K_M ?= ubatch-size=512 temp=0.7 top-p=0.8 top-k=20 min-p=0 presence-penalty=1.5
+# The mmproj stays on the CPU: with 24 layers and the MTP draft on the GPU it does not fit.
+PRESET_Qwen3.8-27B-Q4_K_M ?= ubatch-size=512 temp=0.7 top-p=0.8 top-k=20 min-p=0 presence-penalty=1.5 no-mmproj-offload=true
 # 1 drafts tokens with the MTP head in <model dir>/mtp/*.gguf, for the models that have one.
 LLAMA_MTP       ?= 1
 LLAMA_CTX       ?= 32768
@@ -213,8 +216,10 @@ define router_preset
 gguf=$$({ find "$(MODEL_DIR)/$(1)" -maxdepth 1 -name '*.gguf' ! -name 'mmproj*' 2>/dev/null || true; } | sort | head -1); \
 [ -n "$$gguf" ] || gguf="$(call cached_gguf,$(1))"; \
 mtp=$$({ find "$(MODEL_DIR)/$(1)/mtp" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
+mmproj=$$({ find "$(MODEL_DIR)/$(1)" -maxdepth 1 -name 'mmproj*.gguf' 2>/dev/null || true; } | sort | head -1); \
 if [ -n "$$gguf" ]; then \
   printf '\n[%s]\nmodel = %s\n' "$(1)" "$$gguf"; \
+  [ -z "$$mmproj" ] || printf 'mmproj = %s\n' "$$mmproj"; \
   $(if $(CPU_MOE_$(1)),echo 'n-gpu-layers = 99'; echo 'n-cpu-moe = $(CPU_MOE_$(1))';,$(if $(NGL_$(1)),echo 'n-gpu-layers = $(NGL_$(1))';)) \
   $(foreach kv,$(PRESET_$(1)),echo '$(subst =, = ,$(kv))';) \
   $(if $(filter 1,$(LLAMA_MTP)),[ -z "$$mtp" ] || printf 'spec-type = draft-mtp\nmodel-draft = %s\nn-gpu-layers-draft = all\nspec-draft-n-max = 3\n' "$$mtp";) \
@@ -247,6 +252,11 @@ fetch:
 	  echo "==> downloading $(REPO_$(MODEL))"; \
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
+	fi; \
+	if [ -n "$(MMPROJ_$(MODEL))" ] && [ ! -f "$(MODEL_PATH)/$(MMPROJ_$(MODEL))" ]; then \
+	  echo "==> downloading the vision projector of $(MODEL)"; \
+	  hf download "$(REPO_$(MODEL))" $(MMPROJ_$(MODEL)) --local-dir "$(MODEL_PATH)" \
+	    || echo "warning: no vision projector, so the model cannot read images. 'make fetch' tries again."; \
 	fi
 
 # ADR 0031: the model server runs offline. The download above is the only step that reaches the Hugging Face hub; the
