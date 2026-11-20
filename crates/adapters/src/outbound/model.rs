@@ -258,7 +258,7 @@ impl ModelServerGateway {
 /// The longest 507 body read for its figures; oMLX's is one sentence.
 const MAX_REFUSAL_BODY: usize = 4_096;
 
-/// oMLX answers 507 when the model does not fit in the memory it can free (ADR 0028). The two sizes are read from its
+/// oMLX answers 507 when the model does not fit in the memory it can free (ADR 0052). The two sizes are read from its
 /// body and the text is dropped: threat model, logging requirement 1 still holds, as a number carries no model output.
 async fn out_of_memory(model: Option<String>, response: Response) -> ModelError {
     let body = response.bytes().await.unwrap_or_default();
@@ -501,7 +501,7 @@ impl ModelGateway for ModelServerGateway {
         Ok(ModelSwitch::Switched(ServedModels { current: Some(name.to_string()), available }))
     }
 
-    /// oMLX estimates each model's size, and the ceiling it must fit under, without loading one (ADR 0028).
+    /// oMLX estimates each model's size, and the ceiling it must fit under, without loading one (ADR 0052).
     async fn model_sizes(&self) -> Result<Option<ModelSizes>, ModelError> {
         if self.server.engine != Engine::Omlx {
             return Ok(None);

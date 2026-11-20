@@ -332,7 +332,7 @@ backend: ## Run the dev backend on :8090 with dev.db, against the model server
 	cargo build --bin connector-gmail; \
 	$(BACKEND_ENV) cargo run --bin personal-assistant
 
-# ADR 0034: speech to text for the voice notes of the Android app, by whisper.cpp's whisper-server on loopback. The
+# ADR 0056: speech to text for the voice notes of the Android app, by whisper.cpp's whisper-server on loopback. The
 # download below is the only step that reaches the network; the server itself makes no outbound call. large-v3-turbo
 # is 1.6 GB on disk and handles Dutch and English; WHISPER_MODEL=small (0.5 GB) fits next to a large chat model.
 WHISPER_MODEL ?= large-v3-turbo
@@ -349,7 +349,7 @@ whisper: ## Serve speech to text for voice notes on :8002 (fetches the Whisper m
 	@echo "==> whisper-server  model=$(WHISPER_MODEL)  port=$(WHISPER_PORT)"
 	whisper-server -m "$(WHISPER_FILE)" --host 127.0.0.1 --port $(WHISPER_PORT) -l auto
 
-# ADR 0034: SearXNG for the web search Connector, in a container on 127.0.0.1:8888 (docker-compose.yml).
+# ADR 0054: SearXNG for the web search Connector, in a container on 127.0.0.1:8888 (docker-compose.yml).
 COMPOSE ?= docker compose
 
 # $(call web_search,key): a shell command that prints key of [connectors.web_search] in $$conf, quotes removed.
@@ -362,7 +362,7 @@ searxng: ## Run SearXNG for web search on :8888 in Docker (COMPOSE="podman compo
 	@$(RUNTIME) info >/dev/null 2>&1 || { $(runtime_down); exit 1; }
 	$(COMPOSE) up -d --wait searxng
 
-# ADR 0034, ADR 0044: the Android app, the client on Android that also records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
+# ADR 0056, ADR 0044: the Android app, the client on Android that also records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
 ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ANDROID_APK  := android/app/build/outputs/apk/release/app-release.apk
 ANDROID_AAB  := android/app/build/outputs/bundle/release/app-release.aab
@@ -494,7 +494,7 @@ gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the ref
 	@set -a; [ -f .env ] && . ./.env; set +a; \
 	cargo run --bin gmail-consent
 
-# The desktop app (ADR 0029, ADR 0030): a macOS or Linux app that runs the model server, your own assistant
+# The desktop app (ADR 0029, ADR 0053): a macOS or Linux app that runs the model server, your own assistant
 # (`make assistant`) and the built client from this checkout, and shows the client. Its Update menu item runs
 # desktop-update. On Linux it is the release binary, which desktop-install adds to the application launcher.
 DESKTOP := desktop/src-tauri

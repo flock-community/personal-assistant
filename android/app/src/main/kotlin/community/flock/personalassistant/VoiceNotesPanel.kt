@@ -11,7 +11,7 @@ import android.widget.Chronometer
 import android.widget.TextView
 
 /**
- * The Voice notes view (ADR 0034, ADR 0044): the state of the recorder, the voice notes that wait, and those the user
+ * The Voice notes view (ADR 0056, ADR 0044): the state of the recorder, the voice notes that wait, and those the user
  * must act on. Over the lock screen it shows the state and a count, and nothing the user said.
  */
 class VoiceNotesPanel(private val activity: Activity, private val onRecord: () -> Unit, private val changed: () -> Unit) {

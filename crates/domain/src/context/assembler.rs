@@ -120,7 +120,7 @@ pub struct SessionState {
 
 /// `system` is parts 1 and 2. Chat templates accept a system message only before the first turn. `media` holds the
 /// bytes of the images and videos the user Messages carry; Context Assembly leaves it empty and the reply service
-/// fills it before the model call (ADR 0044).
+/// fills it before the model call (ADR 0059).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Context {
     pub system: String,
@@ -299,7 +299,7 @@ impl<'t> ContextAssembler<'t> {
         self.tokens.count(text)
     }
 
-    /// A Message's text and the images and videos it sends (ADR 0044).
+    /// A Message's text and the images and videos it sends (ADR 0059).
     fn user_size(&self, message: &UserMessage) -> usize {
         self.count(&message.text) + media_tokens(message)
     }
@@ -381,7 +381,7 @@ impl<'t> ContextAssembler<'t> {
             start -= 1;
         }
         // An exchange stays with its reply: the window neither starts on an exchange nor between one and its reply.
-        // The start of the Session splits nothing; a mail attached with Discuss in chat is there (ADR 0044).
+        // The start of the Session splits nothing; a mail attached with Discuss in chat is there (ADR 0058).
         let splits_exchange = |index: usize| {
             index > 0
                 && index < candidates.len()

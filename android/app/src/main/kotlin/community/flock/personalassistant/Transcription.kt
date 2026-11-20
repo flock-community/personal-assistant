@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
 
-/** Where a voice note becomes text (ADR 0035). The laptop is the default, as ADR 0034 decided. */
+/** Where a voice note becomes text (ADR 0057). The laptop is the default, as ADR 0056 decided. */
 enum class Transcription(val key: String) {
     LAPTOP("laptop"),
     PHONE("phone"),

@@ -26,7 +26,7 @@ use crate::port::outbound::{
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
 /// for the batch; a client group ref maps every batch with that ref to one Session (ADR 0011).
-/// `attached` names, per Message, the uploads the user sent with it, in order (ADR 0044); a Message it leaves out has
+/// `attached` names, per Message, the uploads the user sent with it, in order (ADR 0059); a Message it leaves out has
 /// none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SendMessages {
@@ -50,7 +50,7 @@ pub enum SendOutcome {
     InvalidAttachments(String),
 }
 
-/// What came of the user asking for a failed reply again (ADR 0028).
+/// What came of the user asking for a failed reply again (ADR 0052).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RetryOutcome {
     /// The reply to these Messages is queued again.
@@ -62,7 +62,7 @@ pub enum RetryOutcome {
     NothingToRetry,
 }
 
-/// Whether the model server has memory for the model (ADR 0028). `shortfall` is set while the last model call was
+/// Whether the model server has memory for the model (ADR 0052). `shortfall` is set while the last model call was
 /// refused for memory and none succeeded since; `waiting` counts the Extractions and Thread summaries still to do.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelHealth {
@@ -79,7 +79,7 @@ pub struct SessionView {
     pub recalled: HashMap<FactId, Fact>,
     /// The calls that left the machine for each reply (ADR 0020), shown under it.
     pub disclosures: HashMap<MessageId, Vec<Disclosure>>,
-    /// Set when the user opened the Session with Discuss in chat (ADR 0044).
+    /// Set when the user opened the Session with Discuss in chat (ADR 0058).
     pub mail: Option<SessionMail>,
 }
 
@@ -107,7 +107,7 @@ pub trait Sessions: Send + Sync {
     /// Stores the batch and queues its reply.
     async fn send(&self, command: SendMessages) -> Result<SendOutcome, StoreError>;
 
-    /// Queues the reply to `answers` again, after it failed (ADR 0028). Only the Messages among them that are still
+    /// Queues the reply to `answers` again, after it failed (ADR 0052). Only the Messages among them that are still
     /// unanswered and wait on no Approval are answered.
     async fn retry(&self, id: &SessionId, answers: &[MessageId]) -> Result<RetryOutcome, StoreError>;
 
@@ -119,7 +119,7 @@ pub trait Sessions: Send + Sync {
     /// Only the user closes a Session (ADR 0011). Closing twice keeps the first close time and consolidates once.
     async fn close(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError>;
 
-    /// Blanks the mail attached to the Session (ADR 0044). Replies that quoted it stay. None: no such Session, or no
+    /// Blanks the mail attached to the Session (ADR 0058). Replies that quoted it stay. None: no such Session, or no
     /// mail is attached to it.
     async fn remove_mail(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError>;
 
@@ -127,7 +127,7 @@ pub trait Sessions: Send + Sync {
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError>;
 }
 
-/// A voice note from the user's phone (ADR 0034): one Braindump, with the capture id and the capture time the device
+/// A voice note from the user's phone (ADR 0056): one Braindump, with the capture id and the capture time the device
 /// gave it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VoiceNote {
@@ -137,7 +137,7 @@ pub struct VoiceNote {
 }
 
 /// What the phone sends of a voice note: the audio for the laptop to transcribe, or the transcript the phone made
-/// itself when the user chose transcription on the phone (ADR 0035).
+/// itself when the user chose transcription on the phone (ADR 0057).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VoiceNoteContent {
     /// A WAV file. Dropped when the call returns.
@@ -157,7 +157,7 @@ pub enum VoiceNoteOutcome {
     Unreadable,
 }
 
-/// A file the client uploads before the Message it is sent with (ADR 0044). The client mints `id`; an upload sent again
+/// A file the client uploads before the Message it is sent with (ADR 0059). The client mints `id`; an upload sent again
 /// under the same id is stored once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Upload {
@@ -180,7 +180,7 @@ pub enum UploadOutcome {
     NotTheDeclaredType,
 }
 
-/// The files the user sends with a Message (ADR 0044).
+/// The files the user sends with a Message (ADR 0059).
 #[async_trait]
 pub trait Attachments: Send + Sync {
     async fn upload(&self, upload: Upload) -> Result<UploadOutcome, StoreError>;
@@ -189,7 +189,7 @@ pub trait Attachments: Send + Sync {
     fn download(&self, id: AttachmentId) -> Result<Option<(Attachment, Vec<u8>)>, StoreError>;
 }
 
-/// Voice notes as the phone sends them (ADR 0034).
+/// Voice notes as the phone sends them (ADR 0056).
 #[async_trait]
 pub trait VoiceNotes: Send + Sync {
     /// Transcribes the audio, unless the phone sent its own transcript, and stores the transcript as a Braindump
@@ -548,7 +548,7 @@ pub trait Approvals: Send + Sync {
     async fn erase_blocked_calls(&self) -> Result<usize, StoreError>;
 }
 
-/// The assistant's name (ADR 0035), the configured one until the user gives another.
+/// The assistant's name (ADR 0055), the configured one until the user gives another.
 #[async_trait]
 pub trait Assistant: Send + Sync {
     async fn name(&self) -> Result<String, StoreError>;
@@ -576,7 +576,7 @@ pub trait Models: Send + Sync {
 
     async fn switch(&self, name: &str) -> Result<ModelSwitch, ModelError>;
 
-    /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0028).
+    /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0052).
     async fn health(&self) -> Result<ModelHealth, StoreError>;
 }
 
@@ -756,7 +756,7 @@ pub trait MailAssist: Send + Sync {
     async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError>;
 
     /// Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message
-    /// (ADR 0044). No model call.
+    /// (ADR 0058). No model call.
     async fn discuss(&self, mail_id: &str) -> Result<Option<SessionId>, MailAssistError>;
 }
 

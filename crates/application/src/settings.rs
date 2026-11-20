@@ -77,7 +77,7 @@ pub struct RoundSettings {
     pub sources: RoundSources,
 }
 
-/// What the user may send with a Message and what reaches the model (ADR 0044). `vision` and `video` say whether the
+/// What the user may send with a Message and what reaches the model (ADR 0059). `vision` and `video` say whether the
 /// model in use takes images and videos: the model server does not tell. The sizes are in MiB.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttachmentSettings {
@@ -113,7 +113,7 @@ pub struct Settings {
     pub calendar_days: u32,
     pub mail_assist: MailAssistSettings,
     pub rounds: RoundSettings,
-    /// The assistant's name until the user gives another (ADR 0035).
+    /// The assistant's name until the user gives another (ADR 0055).
     pub assistant_name: String,
     /// The Vault the configuration names (ADR 0037); one the user saves in the client takes its place.
     pub vault: Option<VaultChoice>,

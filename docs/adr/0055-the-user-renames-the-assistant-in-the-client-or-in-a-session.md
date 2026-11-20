@@ -46,3 +46,6 @@ System Framing and the next Onboarding opening use the name from the next turn o
   words and in the stored value.
 - The model is offered one tool even without a Connector.
 - The stored name is not in the Audit Export and Erase does not reach it. The user changes it by renaming.
+
+This ADR was numbered 0035 until 2026-11-20. The comment in `V11__assistant_name.sql` still says 0035, because merged
+migrations are not edited (ADR 0016).

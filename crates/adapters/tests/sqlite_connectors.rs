@@ -229,7 +229,7 @@ fn opening(text: &str) -> AssistantMessage {
     }
 }
 
-/// A Session opened with Discuss in chat (ADR 0044) at `opened_at`.
+/// A Session opened with Discuss in chat (ADR 0058) at `opened_at`.
 fn discussed(db: &Db, opened_at: &str) -> (SessionId, AssistantMessage) {
     let session = Session::new(SessionId::mint(), at(opened_at), None);
     let opening = opening("I've attached a mail.");

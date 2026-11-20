@@ -144,7 +144,7 @@ export function SettingsView({
   loadError?: string;
   onSave: (values: HarnessValues) => Promise<Outcome<HarnessView>>;
   onReset: () => Promise<Outcome<HarnessView>>;
-  /** The assistant's name has its own route and store (ADR 0035); the page edits it there. */
+  /** The assistant's name has its own route and store (ADR 0055); the page edits it there. */
   onRenameAssistant?: (name: string) => Promise<unknown>;
   /** The Modes have their own route and store (ADR 0043). */
   modes?: ModeActions;

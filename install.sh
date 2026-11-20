@@ -535,7 +535,7 @@ fi
 
 # ── 10 ────────────────────────────────────────────────────────────────────
 stage "Web search (optional)"
-say "The assistant can search the web through SearXNG, a search engine you host yourself (ADR 0034)."
+say "The assistant can search the web through SearXNG, a search engine you host yourself (ADR 0054)."
 say "Every search asks you first and shows the query. The query goes to SearXNG, then to the engines it asks."
 if confirm "Set up web search?"; then
   current_url=$(toml_get connectors.web_search url)
@@ -615,7 +615,7 @@ app=""
 if [[ "$OS" != Darwin ]]; then
   LINUX_APP="$PA_DIR/desktop/src-tauri/target/release/pa-desktop"
   say "A desktop app that starts the model server, your assistant and the client from this checkout,"
-  say "shows the client in its own window, and stops them when you quit; it asks whether the model server keeps running (ADR 0029, 0030)."
+  say "shows the client in its own window, and stops them when you quit; it asks whether the model server keeps running (ADR 0029, 0053)."
   if confirm "Build the desktop app and add it to the application launcher? (installs tauri-cli once; several minutes)"; then
     case "$PKG" in
       pacman) pkg_install webkit2gtk-4.1 ;;

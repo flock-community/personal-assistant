@@ -28,7 +28,7 @@ There is no audio port, no speech-to-text adapter and no audio in the capture bu
 - The app accepts text and returns text. The operating system handles voice input.
 - Transcription quality, for example for mixed Dutch and English, is a product-quality topic. It has no effect on privacy, because the app never receives the audio.
 
-## Amendment: voice notes (ADR 0034)
+## Amendment: voice notes (ADR 0056)
 
 The Android app records voice notes, and the backend sends their audio to a Whisper server on the laptop. The
 assistant therefore handles audio in two places: the queue of the Android app, and the memory of the backend for the

@@ -1,4 +1,4 @@
-# SearXNG for the web search Connector (ADR 0034): `make searxng`, or install.sh's web search stage.
+# SearXNG for the web search Connector (ADR 0054): `make searxng`, or install.sh's web search stage.
 # One project name, so every checkout and worktree shares the one container and its volume.
 name: personal-assistant
 

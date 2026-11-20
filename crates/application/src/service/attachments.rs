@@ -12,7 +12,7 @@ use crate::port::inbound::{Attachments, Upload, UploadOutcome};
 use crate::port::outbound::{AttachmentStore, Clock, DocumentReader, StoreError};
 use crate::settings::LiveSettings;
 
-/// The most characters of a Document's text that are stored. Context Assembly shows far fewer (ADR 0044); the rest is
+/// The most characters of a Document's text that are stored. Context Assembly shows far fewer (ADR 0059); the rest is
 /// kept so a larger `attachments.document_tokens` shows more of a file sent earlier.
 pub const MAX_STORED_TEXT: usize = 2_000_000;
 
@@ -20,7 +20,7 @@ pub const MAX_STORED_TEXT: usize = 2_000_000;
 /// from the capture buffer.
 const UNSENT_KEPT_FOR: Duration = Duration::days(7);
 
-/// Receives the files the user sends with a Message (ADR 0044): recognises each from its bytes, reads the text of a
+/// Receives the files the user sends with a Message (ADR 0059): recognises each from its bytes, reads the text of a
 /// Document, and stores it until the Message that names it arrives.
 pub struct AttachmentService {
     store: Arc<dyn AttachmentStore>,

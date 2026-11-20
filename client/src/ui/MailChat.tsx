@@ -2,7 +2,7 @@ import { useState } from "react";
 import { assistFailure } from "./mail";
 
 /**
- * Under the opening Message of a Session opened with Discuss in chat (ADR 0044): a way to remove the mail, or the
+ * Under the opening Message of a Session opened with Discuss in chat (ADR 0058): a way to remove the mail, or the
  * line that says it was removed. `confirming` is where the question starts; the tests set it.
  */
 export function AttachedMail({
@@ -62,7 +62,7 @@ export function AttachedMail({
 export type DraftUse = "idle" | "busy" | "confirm" | "saved" | { failed: string };
 
 /**
- * "Use as draft" under a reply in a Session with an attached mail (ADR 0044): the whole reply becomes the mail's saved
+ * "Use as draft" under a reply in a Session with an attached mail (ADR 0058): the whole reply becomes the mail's saved
  * draft, after a question when a draft is saved. `initial` is where it starts; the tests set it.
  */
 export function UseAsDraft({

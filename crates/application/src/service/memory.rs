@@ -1,4 +1,4 @@
-//! ADR 0028: the model server can refuse a call because it has no memory to load the model. The watch keeps the last
+//! ADR 0052: the model server can refuse a call because it has no memory to load the model. The watch keeps the last
 //! refusal and the model sizes refusals named, and asks the server for its own estimates, so the user is told what
 //! did not fit and what does; the background work the refusals left waiting runs again once memory frees.
 

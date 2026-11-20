@@ -1,4 +1,4 @@
-//! ADR 0028: a model server with no memory for the model.
+//! ADR 0052: a model server with no memory for the model.
 
 mod support;
 

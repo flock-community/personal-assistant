@@ -306,7 +306,7 @@ impl Core {
     }
 
     /// The Message as the model reads it, with the text of its Documents and the images and videos the model takes
-    /// (ADR 0044).
+    /// (ADR 0059).
     fn shown(&self, message: &UserMessage) -> UserMessage {
         let attachments = self.settings().attachments;
         shown(message, attachments.support(), attachments.document_tokens, self.tokens.as_ref())
@@ -323,7 +323,7 @@ impl Core {
     }
 
     /// The Context Extraction reads, assembled from the noted Messages: a note per Attachment and never what a file
-    /// holds (ADR 0044).
+    /// holds (ADR 0059).
     #[allow(clippy::too_many_arguments)]
     fn extraction_context(
         &self,
@@ -378,7 +378,7 @@ impl Core {
     /// told the user went on. Done here, in the Session's order, so a turn still running when the Message arrived
     /// has stored its request by now.
     async fn reply(&self, session_id: &SessionId, batch: &[UserMessage]) -> Result<(), Failure> {
-        // A retry the user asked for twice (ADR 0028) finds the Messages answered by the first.
+        // A retry the user asked for twice (ADR 0052) finds the Messages answered by the first.
         let answered: HashSet<MessageId> = match self.ports.sessions.find(session_id)? {
             Some(session) => session
                 .messages
@@ -723,7 +723,7 @@ impl Core {
     /// changed since. A long input continues after the chunks whose Extraction ran.
     async fn pending_extraction(&self, pending: &PendingExtraction) -> Result<(), Failure> {
         let ports = &self.ports;
-        // Queued again after a refusal for memory (ADR 0028), it may have run since: the store says what is left.
+        // Queued again after a refusal for memory (ADR 0052), it may have run since: the store says what is left.
         let Some(pending) =
             ports.sessions.pending_extractions()?.into_iter().find(|p| p.reply_id == pending.reply_id)
         else {
@@ -888,7 +888,7 @@ impl Core {
     ) -> Result<(), Failure> {
         let inputs = self.assembler().extraction_inputs(batch);
         // ADR 0021: Extraction writes no Facts from what a Connector returned, so it does not read it. Nor does it
-        // look at images or videos: a file is not something the user said (ADR 0044).
+        // look at images or videos: a file is not something the user said (ADR 0059).
         let context = &Context {
             system: context.system.clone(),
             messages: context.messages.iter().filter(|m| m.as_exchange().is_none()).cloned().collect(),

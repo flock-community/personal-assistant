@@ -1,7 +1,7 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
 //! calendar adapter reaches its configured host (ADR 0023), and so does the web search adapter its search origin
-//! (ADR 0034), and each task Extension its own origin (ADR 0046). The Todoist Extension is a crate of its own. The Gmail Connector is a program
+//! (ADR 0054), and each task Extension its own origin (ADR 0046). The Todoist Extension is a crate of its own. The Gmail Connector is a program
 //! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). The
 //! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
 //! libraries that open their own connections, and a base URL overridden at start-up.

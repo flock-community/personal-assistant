@@ -47,7 +47,7 @@ export interface ModeCatalog {
   voiceNoteDefault: Mode;
 }
 
-/** What the assistant does with an Attachment (ADR 0044). */
+/** What the assistant does with an Attachment (ADR 0059). */
 export type AttachmentKind = "IMAGE" | "VIDEO" | "DOCUMENT" | "FILE";
 
 /** A file the backend stored. `mediaType` and `kind` are what it recognised from the bytes. */
@@ -91,7 +91,7 @@ export interface Capture {
   braindump?: boolean;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
-  /** The files sent with it (ADR 0044), uploaded before the Message. */
+  /** The files sent with it (ADR 0059), uploaded before the Message. */
   attachments?: PendingAttachment[];
 }
 
@@ -137,7 +137,7 @@ export interface SessionView {
   title?: string;
   messages: Message[];
   /**
-   * Set for a Session opened with Discuss in chat (ADR 0044): the mail hangs on its opening Message. `mailId` is
+   * Set for a Session opened with Discuss in chat (ADR 0058): the mail hangs on its opening Message. `mailId` is
    * absent once the mail was removed from the Session.
    */
   mail?: { mailId?: string };
@@ -189,14 +189,14 @@ export interface ReplyUpdate {
   stats: ReplyStats;
   /** Present on "approval_needed": the request to show in full. */
   approval?: ApprovalRequest;
-  /** Present on "failed": why, as the backend told it (ADR 0028). */
+  /** Present on "failed": why, as the backend told it (ADR 0052). */
   failure?: FailureReason;
   /** Present on "failed" for "OUT_OF_MEMORY": what did not fit. */
   shortfall?: MemoryShortfall;
 }
 
 /**
- * Why a reply failed, as the backend says it (ADR 0028). Unlike Unreachable, the backend was there and said why:
+ * Why a reply failed, as the backend says it (ADR 0052). Unlike Unreachable, the backend was there and said why:
  * "OUT_OF_MEMORY" is the model server having no memory to load the model. "OTHER" tells nothing more.
  */
 export type FailureReason = "OUT_OF_MEMORY" | "OTHER";
@@ -608,7 +608,7 @@ export class BackendRejected extends Error {
 export interface Transport {
   postMessages(batch: Batch): Promise<Receipt>;
   /**
-   * Uploads a file before the Message that names it (ADR 0044). Sending it again is harmless. Rejects with
+   * Uploads a file before the Message that names it (ADR 0059). Sending it again is harmless. Rejects with
    * BackendRejected "attachment-too-large" or "unsupported-media-type".
    */
   uploadAttachment(attachment: PendingAttachment): Promise<AttachmentInfo>;
@@ -692,7 +692,7 @@ export interface Transport {
   /** Moves the Subtask to `position` among the Subtasks of its Task. Resolves to those Subtasks in the new order. */
   moveSubtask(subtaskId: string, position: number): Promise<Subtask[]>;
   deleteSubtask(subtaskId: string): Promise<void>;
-  /** The assistant's name (ADR 0035). */
+  /** The assistant's name (ADR 0055). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */
   renameAssistant(name: string): Promise<string>;
@@ -706,7 +706,7 @@ export interface Transport {
   switchModel(name: string): Promise<ModelList>;
   getModelHealth(): Promise<ModelHealth>;
   /**
-   * Asks for a failed reply again (ADR 0028). Resolves to the Messages it answers; rejects with BackendRejected
+   * Asks for a failed reply again (ADR 0052). Resolves to the Messages it answers; rejects with BackendRejected
    * "nothing-to-retry" when none is left to answer.
    */
   retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]>;
@@ -730,7 +730,7 @@ export interface Transport {
   /** Saves the draft over the stored one. Rejects with BackendRejected "drafts-full" when the drafts are at their cap. */
   saveMailDraft(id: string, body: string): Promise<MailDraft>;
   deleteMailDraft(id: string): Promise<void>;
-  /** A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0044). */
+  /** A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0058). */
   discussMail(id: string): Promise<SessionView>;
   /** Removes the attached mail from the Session; replies that quoted it stay. */
   removeSessionMail(id: SessionId): Promise<SessionView>;

@@ -193,7 +193,7 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Voice notes the phone could not transcribe: amber, they wait for the user (ADR 0035). -->
+                <!-- Voice notes the phone could not transcribe: amber, they wait for the user (ADR 0057). -->
                 <LinearLayout
                     android:id="@+id/untranscribed"
                     android:layout_width="match_parent"

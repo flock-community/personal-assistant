@@ -1375,7 +1375,7 @@ body {
     background: var(--color-muted);
   }
 
-  /* A failed reply (ADR 0028): a red alert where the reply would have been. It does not dim the transcript. */
+  /* A failed reply (ADR 0052): a red alert where the reply would have been. It does not dim the transcript. */
   .failed-reply {
     --frame: var(--color-danger);
     padding: 0.875rem 1.125rem 1.125rem;
@@ -1575,7 +1575,7 @@ body {
     min-width: 4.5rem;
   }
 
-  /* Attachments (ADR 0044): the paperclip, the files waiting in the composer, and the files of a sent Message. */
+  /* Attachments (ADR 0059): the paperclip, the files waiting in the composer, and the files of a sent Message. */
   .attach-button {
     display: flex;
     align-items: center;

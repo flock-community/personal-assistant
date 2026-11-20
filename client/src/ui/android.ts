@@ -92,11 +92,11 @@ export interface PhoneSettings {
 
 interface CallArgs {
   hello: [];
-  /** Starts a voice note in the Voice notes view, as the side button does (ADR 0034). */
+  /** Starts a voice note in the Voice notes view, as the side button does (ADR 0056). */
   recordVoiceNote: [ReactorPlace | null];
   openVoiceNotes: [ReactorPlace | null];
   setLook: [Look];
-  /** The assistant's name (ADR 0035), for the header of the Voice notes view. */
+  /** The assistant's name (ADR 0055), for the header of the Voice notes view. */
   setAssistantName: [string];
   /** The app asks the user before it moves; an address it does not take comes back as addressRefused. */
   setAddress: [string];

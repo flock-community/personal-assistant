@@ -237,7 +237,7 @@ pub struct ReplyStats {
     pub tokens_per_second: f64,
 }
 
-/// Why a reply FAILED (ADR 0028).
+/// Why a reply FAILED (ADR 0052).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum FailureReason {
@@ -245,7 +245,7 @@ pub enum FailureReason {
     Other,
 }
 
-/// The model server had no memory to load `model` (ADR 0028). Sizes in GB, absent when the server did not say.
+/// The model server had no memory to load `model` (ADR 0052). Sizes in GB, absent when the server did not say.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryShortfall {
@@ -260,7 +260,7 @@ pub struct MemoryShortfall {
     pub at: String,
 }
 
-/// Whether the model server has memory for the model, and how much background work waits for it (ADR 0028).
+/// Whether the model server has memory for the model, and how much background work waits for it (ADR 0052).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelHealth {
@@ -381,7 +381,7 @@ impl Backend {
         self.call(self.http.get(self.url(&["models", "health"])?)).await
     }
 
-    /// Asks for a failed reply again (ADR 0028). None when nothing was left to answer (409 nothing-to-retry).
+    /// Asks for a failed reply again (ADR 0052). None when nothing was left to answer (409 nothing-to-retry).
     pub async fn retry_reply(&self, session_id: &str, answers: &[String]) -> Result<Option<Receipt>, String> {
         let body = serde_json::json!({ "answers": answers });
         match self.call(self.http.post(self.url(&["sessions", session_id, "retry"])?).json(&body)).await {
@@ -424,7 +424,7 @@ impl Backend {
         self.call(self.http.get(self.url(&["mail", id, "assist"])?)).await
     }
 
-    /// Opens a new Session with the mail attached (ADR 0044).
+    /// Opens a new Session with the mail attached (ADR 0058).
     pub async fn discuss_mail(&self, id: &str) -> Result<Session, String> {
         self.call(self.http.post(self.url(&["mail", id, "discuss"])?)).await
     }

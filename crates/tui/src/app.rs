@@ -132,11 +132,11 @@ pub enum Event {
     Notebook(Result<String, String>),
     Audit(Result<Vec<AuditPage>, String>),
     Models(Result<ModelList, String>),
-    /// The assistant's name (ADR 0035), as read and as the user renamed it.
+    /// The assistant's name (ADR 0055), as read and as the user renamed it.
     Named(Result<String, String>),
     Renamed(Result<String, String>),
     ModelSwitched(Result<ModelList, String>),
-    /// Time to ask whether the model server has memory for the model (ADR 0028).
+    /// Time to ask whether the model server has memory for the model (ADR 0052).
     HealthDue,
     Health(Result<ModelHealth, String>),
     /// None: nothing was left to answer.
@@ -290,7 +290,7 @@ pub struct App {
     pub mail: Option<MailBox>,
     pub current_model: Option<String>,
     pub assistant_name: String,
-    /// Set while the model server has no memory for the model (ADR 0028).
+    /// Set while the model server has no memory for the model (ADR 0052).
     pub memory: Option<ModelHealth>,
     /// The Session and Messages of the last reply that failed, for /retry.
     failed: Option<(String, Vec<String>)>,
@@ -370,7 +370,7 @@ impl App {
         ]
     }
 
-    /// The status-bar warning while the model server has no memory for the model (ADR 0028).
+    /// The status-bar warning while the model server has no memory for the model (ADR 0052).
     pub fn memory_label(&self) -> Option<String> {
         let health = self.memory.as_ref()?;
         health.shortfall.as_ref()?;
@@ -1038,7 +1038,7 @@ impl App {
     }
 }
 
-/// What a reply refused for memory says (ADR 0028): what did not fit, and what to do about it.
+/// What a reply refused for memory says (ADR 0052): what did not fit, and what to do about it.
 fn memory_failure_text(shortfall: &MemoryShortfall) -> String {
     let sizes = match (shortfall.model_gb, shortfall.ceiling_gb) {
         (Some(need), Some(free)) => format!(": needs {need:.1} GB, {free:.1} GB free"),

@@ -47,7 +47,7 @@ pub enum ModelError {
     /// body, which can carry model output (threat model, logging requirement 1).
     #[error("model: {0}")]
     Failed(String),
-    /// The model server had no room to load the model (oMLX answers 507, ADR 0028). `model` is the model the call
+    /// The model server had no room to load the model (oMLX answers 507, ADR 0052). `model` is the model the call
     /// named, when it named one; the sizes are the server's, in GB, when it gave them. Numbers only: the text they
     /// came in is never kept.
     #[error("model: no memory to load {}", model.as_deref().unwrap_or("the model"))]
@@ -60,7 +60,7 @@ impl ModelError {
     }
 }
 
-/// A model the model server could not load for lack of memory, as the user is shown it (ADR 0028). `fits` are the
+/// A model the model server could not load for lack of memory, as the user is shown it (ADR 0052). `fits` are the
 /// served models whose size, learned from an earlier refusal, is under the ceiling; `size_unknown` are the served
 /// models whose size the backend has not learned. Neither lists `model`.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,7 +74,7 @@ pub struct MemoryShortfall {
 }
 
 /// How much memory each served model needs and the ceiling it must fit under, as the model server estimates them
-/// before loading anything (ADR 0028). In GB.
+/// before loading anything (ADR 0052). In GB.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelSizes {
     pub ceiling_gb: Option<f64>,
@@ -212,7 +212,7 @@ pub trait SessionRepository: Send + Sync {
     ) -> Result<(), StoreError>;
 
     /// Stores a new Session with its opening Message and one exchange on it, in one write: a mail the user attached
-    /// with Discuss in chat (ADR 0044). No Extraction is recorded as pending.
+    /// with Discuss in chat (ADR 0058). No Extraction is recorded as pending.
     fn open_with_exchange(
         &self,
         session: &Session,
@@ -233,7 +233,7 @@ pub trait SessionRepository: Send + Sync {
     ) -> Result<(), StoreError>;
 
     /// Blanks, as `erase_exchange_content` does, the exchanges of every Session opened before `opened_before` that
-    /// holds no Message from the user (ADR 0044). Returns how many it blanked.
+    /// holds no Message from the user (ADR 0058). Returns how many it blanked.
     fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError>;
 
     /// The replies whose Extraction has not run, in the order they were appended.
@@ -498,7 +498,7 @@ pub trait ModelGateway: Send + Sync {
     async fn switch_model(&self, name: &str) -> Result<ModelSwitch, ModelError>;
 
     /// The size of each served model and the memory ceiling, when the server tells them without loading a model
-    /// (ADR 0028). None from a server that does not.
+    /// (ADR 0052). None from a server that does not.
     async fn model_sizes(&self) -> Result<Option<ModelSizes>, ModelError> {
         Ok(None)
     }
@@ -742,7 +742,7 @@ pub struct ErasedVaultNotes {
     pub kept: usize,
 }
 
-/// The name the user gave the assistant (ADR 0035). None until they give one.
+/// The name the user gave the assistant (ADR 0055). None until they give one.
 pub trait AssistantNameStore: Send + Sync {
     fn assistant_name(&self) -> Result<Option<String>, StoreError>;
 
@@ -1165,7 +1165,7 @@ pub enum TranscriptionError {
     Failed(String),
 }
 
-/// Turns the audio of a voice note into text on this machine (ADR 0034). The audio is held in memory for the call
+/// Turns the audio of a voice note into text on this machine (ADR 0056). The audio is held in memory for the call
 /// and nowhere else.
 #[async_trait]
 pub trait Transcriber: Send + Sync {
@@ -1353,7 +1353,7 @@ impl Clock for SystemClock {
     }
 }
 
-/// The Attachments the user uploaded, with their bytes (ADR 0044). Personal Data: Erase Everything destroys them with
+/// The Attachments the user uploaded, with their bytes (ADR 0059). Personal Data: Erase Everything destroys them with
 /// the Messages.
 pub trait AttachmentStore: Send + Sync {
     /// Stores an upload under its id. An id already stored keeps what it holds: the client sends an upload again
@@ -1374,7 +1374,7 @@ pub trait AttachmentStore: Send + Sync {
     fn erase_unsent(&self, before: DateTime<Utc>) -> Result<usize, StoreError>;
 }
 
-/// Reads the text of a PDF or a Word document (ADR 0044). None when the file holds no text it can read.
+/// Reads the text of a PDF or a Word document (ADR 0059). None when the file holds no text it can read.
 pub trait DocumentReader: Send + Sync {
     fn text(&self, format: DocumentFormat, bytes: &[u8]) -> Option<String>;
 }

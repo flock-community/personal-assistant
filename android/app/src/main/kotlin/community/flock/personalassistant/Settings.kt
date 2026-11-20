@@ -29,7 +29,7 @@ object Settings {
         preferences(context).edit().putString(LOOK, palette.stored()).apply()
     }
 
-    /** The assistant's name (ADR 0035), as the client last told it; null until it has. */
+    /** The assistant's name (ADR 0055), as the client last told it; null until it has. */
     fun assistantName(context: Context): String? = preferences(context).getString(ASSISTANT_NAME, null)
 
     fun setAssistantName(context: Context, name: String) {
@@ -54,7 +54,7 @@ object Settings {
         preferences(context).edit().remove(STORED_IN).apply()
     }
 
-    /** Where a voice note becomes text: on the laptop, the default, or on this phone (ADR 0035). */
+    /** Where a voice note becomes text: on the laptop, the default, or on this phone (ADR 0057). */
     fun transcription(context: Context): Transcription =
         Transcription.resolve(preferences(context).getString(TRANSCRIPTION, null))
 

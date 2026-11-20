@@ -18,7 +18,7 @@ port = 8090
 # `[5173,4173]` lists ports. `*` alone trusts every origin.
 trusted_origins = ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net"]
 
-# What the assistant calls itself until you rename it, in the settings or by asking it in a Session (ADR 0035).
+# What the assistant calls itself until you rename it, in the settings or by asking it in a Session (ADR 0055).
 [assistant]
 name = "Milo"
 
@@ -42,7 +42,7 @@ embedding_base_url = "http://127.0.0.1:8001"
 # embedding_model = "Qwen3-Embedding-0.6B-8bit"
 enable_thinking = false
 
-# Speech to text for the voice notes the Android app sends (ADR 0034): whisper.cpp's whisper-server on this machine,
+# Speech to text for the voice notes the Android app sends (ADR 0056): whisper.cpp's whisper-server on this machine,
 # started by `make whisper`. While it does not answer the backend refuses a voice note and the phone keeps it;
 # base_url = "" does the same. language is a Whisper language code such as "nl" or "en", or "auto" to detect it.
 [transcription]
@@ -136,7 +136,7 @@ lookback_hours = 24
 max_round_seconds = 120
 sources = { vault = true, note_tasks = true, calendar = true, mail = false }
 
-# Attachments (ADR 0044): images, videos, documents and other files you send with a Message. vision says the chat model
+# Attachments (ADR 0059): images, videos, documents and other files you send with a Message. vision says the chat model
 # takes images, video that it takes videos; the model server does not tell, so set them for the model you serve. A
 # model without them is told the file's name, type and size instead. The text of a PDF, a Word document or a text file
 # reaches the model up to document_tokens per document. Sizes are in MiB, at most 512.
@@ -155,7 +155,7 @@ document_tokens = 4000
 enabled = false
 # command = "/path/to/connector-gmail"
 
-# The web search Connector (ADR 0034), off by default: a SearXNG instance at url, with json in its search.formats. Each
+# The web search Connector (ADR 0054), off by default: a SearXNG instance at url, with json in its search.formats. Each
 # search asks for an Approval that shows the query, and offers "once" only. PA_SEARXNG_URL overrides url.
 # `make searxng` runs one in Docker on 127.0.0.1:8888 (docker-compose.yml); set enabled = true and restart.
 [connectors.web_search]

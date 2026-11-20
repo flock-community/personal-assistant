@@ -28,7 +28,7 @@ export function Composer({
 }: {
   /** Resolves true once the text and files are captured, or a command in it ran; the field clears only then. */
   onCapture: (text: string, mode: Mode, attachments: PendingAttachment[]) => Promise<boolean>;
-  /** Uploads a file as soon as it is added, so a refusal shows before Send (ADR 0044). */
+  /** Uploads a file as soon as it is added, so a refusal shows before Send (ADR 0059). */
   onUpload?: (attachment: PendingAttachment) => Promise<AttachmentInfo>;
   /** The Mode the next Message is sent in (ADR 0042). */
   mode: Mode;

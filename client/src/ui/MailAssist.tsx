@@ -11,7 +11,7 @@ export interface MailAssistActions {
   onRevise: (id: string, current?: string, instruction?: string) => Promise<string>;
   onSave: (id: string, body: string) => Promise<MailDraft>;
   onDiscard: (id: string) => Promise<void>;
-  /** Opens a new Session with the mail attached, and shows it in the chat (ADR 0044). */
+  /** Opens a new Session with the mail attached, and shows it in the chat (ADR 0058). */
   onDiscuss: (id: string) => Promise<void>;
 }
 
