@@ -164,7 +164,7 @@ export function FeaturesView({
       setProblem({
         id: view.id,
         text: outcome.problem,
-        key: refusedKey(outcome.problem),
+        key: refusedKey(outcome.problem, view),
       });
     return false;
   }

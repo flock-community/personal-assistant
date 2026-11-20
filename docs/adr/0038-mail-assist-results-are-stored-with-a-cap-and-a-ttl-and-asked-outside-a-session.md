@@ -1,6 +1,7 @@
 # Mail-assist results are stored with a cap and a TTL and asked outside a Session
 
 Amends ADR 0034 (the Mail tab).
+Amended by ADR 0062: Mail assist has a switch on the Features page, `mail_assist.enabled`; off, nothing new is written.
 
 ## Context
 

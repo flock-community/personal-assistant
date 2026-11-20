@@ -1,6 +1,6 @@
 # The user installs, sets up and switches on Features on a Features page
 
-Amends ADR 0036, ADR 0046, ADR 0051 and ADR 0060.
+Amends ADR 0023, ADR 0036, ADR 0037, ADR 0038, ADR 0040, ADR 0046, ADR 0051 and ADR 0060.
 
 ## Context
 
@@ -42,7 +42,23 @@ as typed fields and its actions. `FeatureRegistry` adds the rules that hold for 
 - A Feature whose required Feature is off keeps its switch, and does nothing until that Feature is on. Nothing is
   switched for the user.
 
-The composition root lists the Features of the build, and that list is the only place that names them.
+The composition root lists the Features of the build, and that list is the only place that names them. The build
+ships these Features: Gmail, Web search, the Calendar and the task Extension (Connectors); Voice notes (Voice); the
+Vault, Mail assist and Rounds (Local). Mail assist requires Gmail.
+
+**Switches.** Every Feature has a switch. The Calendar, the Vault and Mail assist had none: they were on while set up.
+They get the Harness Settings `calendar.enabled`, `vault.enabled` and `mail_assist.enabled`. Each is on by default, so
+nothing changes for a user who does not touch it, and each applies live:
+
+- The Calendar off reads nothing. The calendar block, the Agenda and the Rounds leave it out.
+- The Vault off is not in use: no tools, no block of recent notes, nothing for a Round. The chosen folder stays. Erase
+  Everything still removes the notes the assistant wrote.
+- Mail assist off summarises, checks and drafts nothing new, and the prefetch does not run. What is kept stays until
+  the sweeper deletes it at its time.
+
+`pa_application::feature::HarnessFeature` is a Feature whose switch and settings are Harness Settings. Gmail, Web
+search, the Calendar, Mail assist and Rounds use it. Rounds adds when the last Round ran, its brief and "Run a Round
+now".
 
 **Fields and actions.** A field is a switch, a number with a range, a choice, a multi-choice whose options the backend
 serves, a text, a path, a secret, or a fixed value. A secret is write-only: the view says whether one is set and where
@@ -53,15 +69,17 @@ answer. The client renders every Feature from this description and names none.
 
 **Storage.** A Feature keeps its values where they are now. Plain values stay Harness Settings, under their keys of
 `config.toml`. Secrets go to the storage of ADR 0051, which is for each Feature. A value from the environment or the
-Keychain wins over a stored one, and the view says so. Tables of a Feature, such as the kept projects, stay.
+Keychain wins over a stored one, and the view says so. Tables of a Feature, such as the kept projects, stay. The
+credentials of Gmail and the address of the Calendar still come from the environment only: the page says whether each
+is set and which variable it comes from, and refuses to take one. Until they are set, the Feature is not set up.
 
 **Packaging.** Every Feature is in the end a crate of its own. A Feature that is not yet one lives in `features/` of the
 composition root, and a test lists it. The Features move one at a time, each with the ports it needs: the Calendar, the
-Vault, Voice notes, Mail assist, then Rounds.
+Vault, Voice notes, Gmail, Web search, Mail assist, then Rounds.
 
 **HTTP.** `GET /features`, `GET /features/{id}`, `POST /features/{id}/switch`, `PUT /features/{id}/settings`,
 `PUT` and `DELETE /features/{id}/secrets/{key}`, `POST /features/{id}/actions/{action}` and
-`GET /features/{id}/media/{name}`. The routes of `/sync`, `/transcription` and `/harness` stay. Both call the same
+`GET /features/{id}/media/{name}`. The routes of `/sync`, `/transcription`, `/vault`, `/rounds` and `/harness` stay. Both call the same
 services, so a value and a refusal are the same whichever route the user takes.
 
 **Client.** The Features page opens from a button in the header and from the command palette. It has two tabs:
@@ -101,12 +119,14 @@ Features again every 2 seconds while one is busy and every 10 seconds otherwise.
 
 ## Consequences
 
-- The first Features are Voice notes and the task Extension. Their sections leave the settings page. A task
-  Extension the build no longer ships still shows on the settings page, so the user can disconnect it (ADR 0046).
+- Every optional part is a Feature. The sections of the Connectors, the Calendar, Mail assist, Rounds, the Vault,
+  Whisper and the task Extension leave the settings page. A task Extension the build no longer ships still shows on
+  the settings page, so the user can disconnect it (ADR 0046). The settings page keeps the core: inference, the place,
+  onboarding, the budgets of Context Assembly, Recall, the Modes and the attachments.
 - The text of a refused transcription now points at the Features page.
-- Next, in this order: the Vault, the Calendar and Rounds; then Gmail, Web search and Mail assist, with the secrets
-  entered on the page and the Restart button; then the surfaces of a Feature hidden while it is off, and System Framing
-  that tells the model which Features are off so that it can point the user at them; then the moves to crates.
+- Next, in this order: the secrets of Gmail and the Calendar entered on the page, with the Restart button; then the
+  surfaces of a Feature hidden while it is off, such as the Mail tab while Gmail is off, and System Framing that tells
+  the model which Features are off so that it can point the user at them; then the moves to crates.
 - A Feature has no screenshots yet. They come from the development database, never the user's data, and are added to
   its crate.
 - The Privacy tab points at Privacy Status for the Disclosures. A list for each Feature needs the Disclosures to name

@@ -100,6 +100,10 @@ impl HarnessSettings for HarnessService {
         self.probed(view).await
     }
 
+    async fn settings_view(&self) -> HarnessView {
+        self.view_of(&self.saved.lock().expect("harness lock"))
+    }
+
     async fn save(&self, values: &[(String, String)]) -> Result<HarnessSave, StoreError> {
         let saved = {
             let mut saved = self.saved.lock().expect("harness lock");

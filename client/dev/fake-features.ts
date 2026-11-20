@@ -1,7 +1,8 @@
-// The Features page of the fake backend (ADR 0062): Voice notes over the fake's Whisper and Harness Settings, and a task
-// Extension whose token, switch and kept projects live in memory. Enough to click through the page with FAKE_BACKEND.
+// The Features page of the fake backend (ADR 0062): Voice notes over the fake's Whisper and Harness Settings, a task
+// Extension whose token, switch and kept projects live in memory, the Vault over the fake's /vault, and the Features
+// whose switch and settings are Harness Settings. Enough to click through the page with FAKE_BACKEND.
 
-import type { FeatureView } from "../src/capture/port.ts";
+import type { FeatureField, FeatureView } from "../src/capture/port.ts";
 
 export interface FakeSpeech {
   program: string | null;
@@ -12,6 +13,13 @@ export interface FakeTranscription {
   enabled?: boolean;
   model?: string;
   idleMinutes?: number;
+}
+
+export interface FakeVault {
+  path: string | null;
+  writableFolder: string;
+  source: "SAVED" | "CONFIGURATION" | "NONE";
+  available: boolean;
 }
 
 export interface FakeFeatureState {
@@ -28,7 +36,9 @@ const SPEECH_MODELS = [
 ];
 
 function size(bytes: number): string {
-  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+  return bytes >= 1e9
+    ? `${(bytes / 1e9).toFixed(1)} GB`
+    : `${Math.round(bytes / 1e6)} MB`;
 }
 
 const PROJECTS = [
@@ -36,21 +46,37 @@ const PROJECTS = [
   { value: "b", label: "Inbox" },
 ];
 
-function voiceNotes(speech: FakeSpeech, transcription: FakeTranscription): FeatureView {
-  const model = SPEECH_MODELS.find((m) => m.name === transcription.model) ?? SPEECH_MODELS[1]!;
-  const ready = speech.program !== null && speech.installed.includes(model.name);
+function voiceNotes(
+  speech: FakeSpeech,
+  transcription: FakeTranscription,
+): FeatureView {
+  const model =
+    SPEECH_MODELS.find((m) => m.name === transcription.model) ??
+    SPEECH_MODELS[1]!;
+  const ready =
+    speech.program !== null && speech.installed.includes(model.name);
   return {
     id: "voice-notes",
     name: "Voice notes",
-    summary: "Whisper on this laptop turns speech into text: what you say into the message box, and the voice notes from the phone.",
+    summary:
+      "Whisper on this laptop turns speech into text: what you say into the message box, and the voice notes from the phone.",
     group: "VOICE",
-    overview: "Whisper runs on this laptop and turns speech into text. The audio never leaves the laptop.",
+    overview:
+      "Whisper runs on this laptop and turns speech into text. The audio never leaves the laptop.",
     icon: undefined,
     screenshots: [],
-    surfaces: ["The microphone in the message box", "Voice notes from the phone, transcribed on the laptop"],
+    surfaces: [
+      "The microphone in the message box",
+      "Voice notes from the phone, transcribed on the laptop",
+    ],
     requires: [],
     waitingFor: [],
-    reach: [{ kind: "Local only", text: "Speech is turned into text on this laptop. The audio does not leave it." }],
+    reach: [
+      {
+        kind: "Local only",
+        text: "Speech is turned into text on this laptop. The audio does not leave it.",
+      },
+    ],
     crosses: false,
     appliesAtRestart: false,
     stage: ready ? "READY" : "NOT_INSTALLED",
@@ -58,7 +84,9 @@ function voiceNotes(speech: FakeSpeech, transcription: FakeTranscription): Featu
     confirmed: true,
     waitsForRestart: false,
     busy: false,
-    status: transcription.enabled ? "Not running, so it uses no memory. It starts when there is speech to transcribe." : "Off. The Whisper server does not run and uses no memory.",
+    status: transcription.enabled
+      ? "Not running, so it uses no memory. It starts when there is speech to transcribe."
+      : "Off. The Whisper server does not run and uses no memory.",
     fields: [
       {
         key: "model",
@@ -66,22 +94,59 @@ function voiceNotes(speech: FakeSpeech, transcription: FakeTranscription): Featu
         kind: "CHOICE",
         value: model.name,
         values: [],
-        options: SPEECH_MODELS.map((m) => ({ value: m.name, label: m.label, meta: size(m.bytes), note: speech.installed.includes(m.name) ? "On the laptop." : "Not downloaded." })),
+        options: SPEECH_MODELS.map((m) => ({
+          value: m.name,
+          label: m.label,
+          meta: size(m.bytes),
+          note: speech.installed.includes(m.name)
+            ? "On the laptop."
+            : "Not downloaded.",
+        })),
       },
-      { key: "idle_minutes", label: "Stop Whisper after", kind: "NUMBER", value: String(transcription.idleMinutes ?? 0), values: [], options: [], min: 0, max: 1440, unit: "minutes" },
-      { key: "program", label: "whisper-server", kind: "FIXED", value: speech.program ?? "Not installed. Install gets it with Homebrew.", values: [], options: [] },
+      {
+        key: "idle_minutes",
+        label: "Stop Whisper after",
+        kind: "NUMBER",
+        value: String(transcription.idleMinutes ?? 0),
+        values: [],
+        options: [],
+        min: 0,
+        max: 1440,
+        unit: "minutes",
+      },
+      {
+        key: "program",
+        label: "whisper-server",
+        kind: "FIXED",
+        value:
+          speech.program ?? "Not installed. Install gets it with Homebrew.",
+        values: [],
+        options: [],
+      },
     ],
     actions: [
-      ...(ready ? [] : [{ id: "install", label: `Download ${model.label} (${size(model.bytes)})`, place: "SETTINGS" as const, primary: true, enabled: true }]),
-      ...SPEECH_MODELS.filter((m) => speech.installed.includes(m.name)).map((m) => ({
-        id: "remove-model",
-        argument: m.name,
-        label: `Remove ${m.label}`,
-        place: "REMOVE" as const,
-        primary: false,
-        enabled: true,
-        confirm: `Remove ${m.label} (${size(m.bytes)}) from the laptop? Download it again to use it.`,
-      })),
+      ...(ready
+        ? []
+        : [
+            {
+              id: "install",
+              label: `Download ${model.label} (${size(model.bytes)})`,
+              place: "SETTINGS" as const,
+              primary: true,
+              enabled: true,
+            },
+          ]),
+      ...SPEECH_MODELS.filter((m) => speech.installed.includes(m.name)).map(
+        (m) => ({
+          id: "remove-model",
+          argument: m.name,
+          label: `Remove ${m.label}`,
+          place: "REMOVE" as const,
+          primary: false,
+          enabled: true,
+          confirm: `Remove ${m.label} (${size(m.bytes)}) from the laptop? Download it again to use it.`,
+        }),
+      ),
     ],
   };
 }
@@ -92,17 +157,25 @@ function tasks(state: FakeFeatureState): FeatureView {
   return {
     id: "todoist",
     name: "Todoist Tasks",
-    summary: "Keeps the tasks of the Todoist projects you choose here as Linked Tasks, and carries your changes back to Todoist.",
+    summary:
+      "Keeps the tasks of the Todoist projects you choose here as Linked Tasks, and carries your changes back to Todoist.",
     group: "CONNECTORS",
-    overview: "The tasks of the Todoist projects you choose show up in Tasks as Linked Tasks.",
+    overview:
+      "The tasks of the Todoist projects you choose show up in Tasks as Linked Tasks.",
     icon: undefined,
     screenshots: [],
     surfaces: ["Linked projects and tasks from Todoist in Tasks"],
     requires: [],
     waitingFor: [],
     reach: [
-      { kind: "Reads", text: "Your Todoist projects and all their tasks and sub-tasks, on every Sync." },
-      { kind: "Changes", text: "A task you complete or reopen here is completed or reopened at Todoist." },
+      {
+        kind: "Reads",
+        text: "Your Todoist projects and all their tasks and sub-tasks, on every Sync.",
+      },
+      {
+        kind: "Changes",
+        text: "A task you complete or reopen here is completed or reopened at Todoist.",
+      },
     ],
     crosses: true,
     appliesAtRestart: false,
@@ -113,18 +186,499 @@ function tasks(state: FakeFeatureState): FeatureView {
     busy: false,
     status: on ? "No Sync yet." : "Off. Nothing is read or sent.",
     fields: [
-      { key: "token", label: "API token", kind: "SECRET", values: [], options: [], secretSource: tokenSet ? "STORED" : undefined, locked: on ? "Turn Todoist off before you replace or remove the token: another token can be another account." : undefined },
+      {
+        key: "token",
+        label: "API token",
+        kind: "SECRET",
+        values: [],
+        options: [],
+        secretSource: tokenSet ? "STORED" : undefined,
+        locked: on
+          ? "Turn Todoist off before you replace or remove the token: another token can be another account."
+          : undefined,
+      },
       ...(ready
         ? [
-            { key: "projects", label: "Projects to keep", kind: "MULTI" as const, values: kept, options: [{ value: "*", label: "All projects, also new ones" }, ...PROJECTS], locked: on ? undefined : "Turn Todoist on to choose what it keeps." },
-            { key: "interval", label: "Minutes between two Syncs", kind: "NUMBER" as const, value: String(interval), values: [], options: [], min: 1, max: 1440, unit: "minutes", locked: on ? undefined : "Turn Todoist on to choose what it keeps." },
+            {
+              key: "projects",
+              label: "Projects to keep",
+              kind: "MULTI" as const,
+              values: kept,
+              options: [
+                { value: "*", label: "All projects, also new ones" },
+                ...PROJECTS,
+              ],
+              locked: on
+                ? undefined
+                : "Turn Todoist on to choose what it keeps.",
+            },
+            {
+              key: "interval",
+              label: "Minutes between two Syncs",
+              kind: "NUMBER" as const,
+              value: String(interval),
+              values: [],
+              options: [],
+              min: 1,
+              max: 1440,
+              unit: "minutes",
+              locked: on
+                ? undefined
+                : "Turn Todoist on to choose what it keeps.",
+            },
           ]
         : []),
     ],
     actions: [
-      { id: "sync", label: "Sync now", place: "SETTINGS", primary: false, enabled: on },
-      { id: "forget", label: "Forget setup", place: "REMOVE", primary: false, enabled: ready, confirm: "Forget the setup of Todoist? It is turned off and its token is removed." },
-      { id: "remove-data", label: "Remove its data", place: "REMOVE", primary: false, enabled: !on, note: "Erases the copy kept here. Nothing is deleted at Todoist.", confirm: "Remove what Todoist brought in? Nothing is deleted at Todoist, which keeps everything." },
+      {
+        id: "sync",
+        label: "Sync now",
+        place: "SETTINGS",
+        primary: false,
+        enabled: on,
+      },
+      {
+        id: "forget",
+        label: "Forget setup",
+        place: "REMOVE",
+        primary: false,
+        enabled: ready,
+        confirm:
+          "Forget the setup of Todoist? It is turned off and its token is removed.",
+      },
+      {
+        id: "remove-data",
+        label: "Remove its data",
+        place: "REMOVE",
+        primary: false,
+        enabled: !on,
+        note: "Erases the copy kept here. Nothing is deleted at Todoist.",
+        confirm:
+          "Remove what Todoist brought in? Nothing is deleted at Todoist, which keeps everything.",
+      },
+    ],
+  };
+}
+
+/** The value under a config.toml key in the fake's nested, camelCase Harness Settings. */
+function leaf(harness: object, key: string): unknown {
+  const camel = (part: string) =>
+    part.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+  return key
+    .split(".")
+    .reduce<unknown>(
+      (node, part) =>
+        (node as Record<string, unknown> | undefined)?.[camel(part)],
+      harness,
+    );
+}
+
+function setLeaf(harness: object, key: string, value: unknown) {
+  const parts = key
+    .split(".")
+    .map((part) =>
+      part.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+    );
+  let node = harness as Record<string, unknown>;
+  for (const part of parts.slice(0, -1))
+    node = (node[part] ??= {}) as Record<string, unknown>;
+  node[parts.at(-1)!] = value;
+}
+
+interface Setting {
+  key: string;
+  label: string;
+  min?: number;
+  max?: number;
+  unit?: string;
+  note?: string;
+}
+
+/** A Feature of the fake whose switch and settings are Harness Settings; `secrets` are never set in the fake. */
+interface HarnessBacked {
+  id: string;
+  name: string;
+  summary: string;
+  group: FeatureView["group"];
+  overview: string;
+  surfaces: string[];
+  requires: string[];
+  reach: FeatureView["reach"];
+  crosses: boolean;
+  appliesAtRestart: boolean;
+  switch: string;
+  settings: Setting[];
+  secrets: { key: string; label: string; source: string }[];
+  fixed: { key: string; label: string; value: string }[];
+}
+
+const HARNESS_BACKED: HarnessBacked[] = [
+  {
+    id: "gmail",
+    name: "Gmail",
+    summary:
+      "Reads your mailbox, read-only: the Mail tab, and a mail the assistant looks up when you ask.",
+    group: "CONNECTORS",
+    overview:
+      "Gmail reads your mailbox, read-only. Every lookup in a conversation asks for an Approval first.",
+    surfaces: [
+      "The Mail tab",
+      "Mail lookups in a conversation, each after an Approval",
+    ],
+    requires: [],
+    reach: [
+      {
+        kind: "Reads",
+        text: "Your mailbox at Google: the inbox list, and a mail you open or the assistant looks up.",
+      },
+      {
+        kind: "Changes",
+        text: "Nothing. It cannot send, delete or change a mail.",
+      },
+    ],
+    crosses: true,
+    appliesAtRestart: true,
+    switch: "connectors.gmail.enabled",
+    settings: [],
+    secrets: [
+      { key: "client_id", label: "Client id", source: "GMAIL_CLIENT_ID" },
+      {
+        key: "client_secret",
+        label: "Client secret",
+        source: "GMAIL_CLIENT_SECRET",
+      },
+      {
+        key: "refresh_token",
+        label: "Refresh token",
+        source: "GMAIL_REFRESH_TOKEN",
+      },
+    ],
+    fixed: [],
+  },
+  {
+    id: "web-search",
+    name: "Web search",
+    summary:
+      "Searches the web through your own SearXNG, after an Approval for every query.",
+    group: "CONNECTORS",
+    overview:
+      "Web search lets the assistant search the web through a SearXNG instance you run. Every query asks for an Approval.",
+    surfaces: ["Web searches in a conversation, each after an Approval"],
+    requires: [],
+    reach: [
+      {
+        kind: "Sends",
+        text: "Each query you approve, to SearXNG, which passes it on to the search engines it uses.",
+      },
+    ],
+    crosses: true,
+    appliesAtRestart: true,
+    switch: "connectors.web_search.enabled",
+    settings: [],
+    secrets: [],
+    fixed: [
+      {
+        key: "connectors.web_search.url",
+        label: "SearXNG address",
+        value: "http://127.0.0.1:8888",
+      },
+    ],
+  },
+  {
+    id: "calendar",
+    name: "Calendar",
+    summary:
+      "Reads your coming events from the calendar's secret address, for the Agenda and each conversation.",
+    group: "CONNECTORS",
+    overview: "The calendar reads your events from its secret ICS address.",
+    surfaces: [
+      "The Agenda",
+      "The coming days in each conversation",
+      "The next day in a Round",
+    ],
+    requires: [],
+    reach: [
+      {
+        kind: "Reads",
+        text: "Your events, from the calendar's secret ICS address.",
+      },
+      { kind: "Changes", text: "Nothing." },
+    ],
+    crosses: true,
+    appliesAtRestart: false,
+    switch: "calendar.enabled",
+    settings: [
+      {
+        key: "calendar.days",
+        label: "Days ahead",
+        min: 1,
+        max: 60,
+        unit: "days",
+        note: "How far ahead each conversation sees.",
+      },
+    ],
+    secrets: [
+      { key: "address", label: "Calendar address", source: "CALENDAR_ICS_URL" },
+    ],
+    fixed: [],
+  },
+  {
+    id: "mail-assist",
+    name: "Mail assist",
+    summary:
+      "Summarises a mail, checks it for phishing and drafts a reply, with the model on this laptop.",
+    group: "LOCAL",
+    overview:
+      "Mail assist summarises a mail, checks it for signs of phishing and drafts a reply, with the model on this laptop.",
+    surfaces: ["Summary, check and draft in the Mail tab"],
+    requires: ["gmail"],
+    reach: [
+      {
+        kind: "Local only",
+        text: "A mail goes to the model on this laptop. Results are kept here, with a cap and a lifetime.",
+      },
+    ],
+    crosses: false,
+    appliesAtRestart: false,
+    switch: "mail_assist.enabled",
+    settings: [
+      {
+        key: "mail_assist.summarize_on_open",
+        label: "Summarise and check on open",
+      },
+      {
+        key: "mail_assist.prefetch",
+        label: "Prefetch",
+        note: "Summarise and check new mail in the background, before you open it.",
+      },
+      {
+        key: "mail_assist.prefetch_every_hours",
+        label: "Prefetch every",
+        min: 1,
+        max: 168,
+        unit: "hours",
+      },
+      {
+        key: "mail_assist.summary.ttl_days",
+        label: "Summary lifetime",
+        min: 1,
+        max: 365,
+        unit: "days",
+      },
+    ],
+    secrets: [],
+    fixed: [],
+  },
+  {
+    id: "rounds",
+    name: "Rounds",
+    summary:
+      "While you are idle, the assistant reads what changed and writes itself a brief for your next conversation. A Round never acts.",
+    group: "LOCAL",
+    overview:
+      "While you are idle, a Round reads your changed Vault notes, their open checkboxes and the next day's calendar, and writes itself a short brief.",
+    surfaces: ["The latest developments, read in your next conversation"],
+    requires: [],
+    reach: [
+      {
+        kind: "Local only",
+        text: "Your changed Vault notes, their open checkboxes and the next day's calendar go to the model on this laptop, in the background.",
+      },
+    ],
+    crosses: false,
+    appliesAtRestart: false,
+    switch: "rounds.enabled",
+    settings: [
+      {
+        key: "rounds.quiet_start",
+        label: "Quiet from",
+        min: 0,
+        max: 23,
+        unit: "h",
+      },
+      {
+        key: "rounds.quiet_end",
+        label: "Quiet until",
+        min: 0,
+        max: 23,
+        unit: "h",
+      },
+      { key: "rounds.sources.vault", label: "Read changed notes" },
+      { key: "rounds.sources.calendar", label: "Read the calendar" },
+      {
+        key: "rounds.sources.mail",
+        label: "Read the newest inbox mails",
+        note: "Asks Gmail for the inbox in the background.",
+      },
+    ],
+    secrets: [],
+    fixed: [],
+  },
+];
+
+function harnessBacked(spec: HarnessBacked, harness: object): FeatureView {
+  const ready = spec.secrets.length === 0;
+  const on = leaf(harness, spec.switch) === true;
+  const fields: FeatureField[] = [
+    ...spec.secrets.map((secret) => ({
+      key: secret.key,
+      label: secret.label,
+      kind: "SECRET" as const,
+      values: [],
+      options: [],
+      locked: `Comes from ${secret.source} in the environment of the backend. Set it there and start the backend again.`,
+    })),
+    ...spec.settings.map((setting) => {
+      const value = leaf(harness, setting.key);
+      return typeof value === "boolean"
+        ? {
+            key: setting.key,
+            label: setting.label,
+            kind: "SWITCH" as const,
+            value: String(value),
+            values: [],
+            options: [],
+            note: setting.note,
+          }
+        : {
+            key: setting.key,
+            label: setting.label,
+            kind: "NUMBER" as const,
+            value: String(value ?? ""),
+            values: [],
+            options: [],
+            min: setting.min,
+            max: setting.max,
+            unit: setting.unit,
+            note: setting.note,
+          };
+    }),
+    ...spec.fixed.map((fixed) => ({
+      key: fixed.key,
+      label: fixed.label,
+      kind: "FIXED" as const,
+      value: fixed.value,
+      values: [],
+      options: [],
+    })),
+  ];
+  return {
+    id: spec.id,
+    name: spec.name,
+    summary: spec.summary,
+    group: spec.group,
+    overview: spec.overview,
+    icon: undefined,
+    screenshots: [],
+    surfaces: spec.surfaces,
+    requires: spec.requires,
+    waitingFor: [],
+    reach: spec.reach,
+    crosses: spec.crosses,
+    appliesAtRestart: spec.appliesAtRestart,
+    stage: ready ? "READY" : "NOT_SET_UP",
+    on,
+    confirmed: true,
+    waitsForRestart: false,
+    busy: false,
+    status: ready
+      ? spec.id === "rounds"
+        ? "No Round yet."
+        : undefined
+      : `Needs ${spec.secrets.map((secret) => secret.label).join(", ")} in the environment of the backend.`,
+    fields,
+    actions: [
+      ...(spec.id === "rounds"
+        ? [
+            {
+              id: "run",
+              label: "Run a Round now",
+              place: "SETTINGS" as const,
+              primary: false,
+              enabled: true,
+            },
+          ]
+        : []),
+      ...(spec.settings.length > 0
+        ? [
+            {
+              id: "forget",
+              label: "Forget setup",
+              place: "REMOVE" as const,
+              primary: false,
+              enabled: true,
+              confirm: `Forget the setup of ${spec.name}? It is switched off and its settings go back to the configuration.`,
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+function vaultFeature(vault: FakeVault, harness: object): FeatureView {
+  return {
+    id: "vault",
+    name: "Vault",
+    summary:
+      "Your own folder of notes: the assistant searches and reads it, and writes only in its own folder.",
+    group: "LOCAL",
+    overview:
+      "The Vault is your own folder of notes, such as an Obsidian vault.",
+    icon: undefined,
+    screenshots: [],
+    surfaces: [
+      "Searching and reading notes in a conversation",
+      "The notes you changed last, in each conversation",
+    ],
+    requires: [],
+    waitingFor: [],
+    reach: [
+      {
+        kind: "Reads",
+        text: "The notes in the folder you choose, on this laptop.",
+      },
+      {
+        kind: "Writes",
+        text: "Only in its own folder inside it. Each write asks for an Approval.",
+      },
+    ],
+    crosses: false,
+    appliesAtRestart: false,
+    stage: vault.path ? "READY" : "NOT_SET_UP",
+    on: leaf(harness, "vault.enabled") === true,
+    confirmed: true,
+    waitsForRestart: false,
+    busy: false,
+    status: vault.path ?? undefined,
+    fields: [
+      {
+        key: "path",
+        label: "Folder",
+        kind: "PATH",
+        value: vault.path ?? "",
+        values: [],
+        options: [],
+        note: "The folder of your notes, such as an Obsidian vault.",
+      },
+      {
+        key: "writable_folder",
+        label: "The assistant writes in",
+        kind: "TEXT",
+        value: vault.writableFolder,
+        values: [],
+        options: [],
+      },
+    ],
+    actions: [
+      {
+        id: "forget",
+        label: "Forget setup",
+        place: "REMOVE",
+        primary: false,
+        enabled: vault.source === "SAVED",
+        confirm:
+          "Forget the folder you chose for the Vault? Your notes stay where they are.",
+      },
     ],
   };
 }
@@ -138,41 +692,185 @@ export type FeatureAnswer = { status: number; body: unknown };
 export function answerFeatures(
   state: FakeFeatureState,
   speech: FakeSpeech,
-  transcription: FakeTranscription,
+  harness: { transcription?: FakeTranscription },
+  vault: FakeVault,
   method: string,
   url: string,
   body: unknown,
 ): FeatureAnswer | undefined {
-  const views = () => [voiceNotes(speech, transcription), tasks(state)];
-  if (url === "/features" && method === "GET") return { status: 200, body: views() };
-  const match = /^\/features\/([^/]+)(?:\/(switch|settings|secrets|actions)(?:\/([^/]+))?)?$/.exec(url);
+  const transcription = harness.transcription!;
+  const backed = (id: string) => HARNESS_BACKED.find((spec) => spec.id === id);
+  const views = () => {
+    const all = [
+      ...HARNESS_BACKED.filter((spec) => spec.group === "CONNECTORS").map(
+        (spec) => harnessBacked(spec, harness),
+      ),
+      tasks(state),
+      voiceNotes(speech, transcription),
+      vaultFeature(vault, harness),
+      ...HARNESS_BACKED.filter((spec) => spec.group === "LOCAL").map((spec) =>
+        harnessBacked(spec, harness),
+      ),
+    ];
+    const on = new Map(all.map((view) => [view.id, view]));
+    return all.map((view) => ({
+      ...view,
+      waitingFor: view.requires
+        .filter((id) => !on.get(id)?.on)
+        .map((id) => on.get(id)!.name),
+    }));
+  };
+  if (url === "/features" && method === "GET")
+    return { status: 200, body: views() };
+  const match =
+    /^\/features\/([^/]+)(?:\/(switch|settings|secrets|actions)(?:\/([^/]+))?)?$/.exec(
+      url,
+    );
   if (!match) return undefined;
   const [, id, part, name] = match;
   const view = () => views().find((feature) => feature.id === id)!;
-  if (id !== "voice-notes" && id !== "todoist") return { status: 404, body: { code: "feature-not-found" } };
-  const refuse = (code: string, description?: string) => ({ status: 409, body: { code, description } });
+  if (!views().some((feature) => feature.id === id))
+    return { status: 404, body: { code: "feature-not-found" } };
+  const refuse = (code: string, description?: string) => ({
+    status: 409,
+    body: { code, description },
+  });
 
   if (!part && method === "GET") return { status: 200, body: view() };
+  const spec = backed(id!);
+  if (spec || id === "vault") {
+    const current = view();
+    if (part === "switch" && method === "POST") {
+      const { on, confirmed } = body as { on: boolean; confirmed: boolean };
+      if (on && current.stage !== "READY")
+        return refuse("not-ready", `${current.name} is not set up yet.`);
+      if (on && current.waitingFor.length > 0)
+        return refuse(
+          "requires",
+          `Turn on ${current.waitingFor.join(", ")} first.`,
+        );
+      if (on && current.crosses && !current.on && !confirmed)
+        return refuse("confirm-needed");
+      setLeaf(harness, spec ? spec.switch : "vault.enabled", on);
+      return { status: 200, body: view() };
+    }
+    if (part === "settings" && method === "PUT") {
+      const values = (body as { values: { key: string; value?: string }[] })
+        .values;
+      if (id === "vault") {
+        const path =
+          values.find((input) => input.key === "path")?.value?.trim() ??
+          vault.path ??
+          "";
+        if (path === "")
+          return {
+            status: 400,
+            body: {
+              code: "invalid-fields",
+              description: "path: Choose a folder, or turn the Vault off.",
+            },
+          };
+        vault.path = path;
+        vault.writableFolder =
+          values
+            .find((input) => input.key === "writable_folder")
+            ?.value?.trim() || vault.writableFolder;
+        vault.source = "SAVED";
+        vault.available = true;
+        return { status: 200, body: view() };
+      }
+      for (const input of values) {
+        const setting = spec!.settings.find(
+          (candidate) => candidate.key === input.key,
+        );
+        if (!setting)
+          return {
+            status: 400,
+            body: {
+              code: "invalid-fields",
+              description: `${input.key}: Not a setting of ${spec!.name}.`,
+            },
+          };
+        if (typeof leaf(harness, setting.key) === "boolean")
+          setLeaf(harness, setting.key, input.value === "true");
+        else {
+          const number = Number(input.value);
+          if (
+            !Number.isInteger(number) ||
+            (setting.min !== undefined && number < setting.min) ||
+            (setting.max !== undefined && number > setting.max)
+          ) {
+            return {
+              status: 400,
+              body: {
+                code: "invalid-fields",
+                description: `${setting.key}: must be from ${setting.min} to ${setting.max}`,
+              },
+            };
+          }
+          setLeaf(harness, setting.key, number);
+        }
+      }
+      return { status: 200, body: view() };
+    }
+    if (part === "secrets")
+      return refuse(
+        "secret-from-environment",
+        "It comes from the environment of the backend; set it there.",
+      );
+    if (part === "actions" && method === "POST") {
+      if (name === "forget" && id === "vault")
+        Object.assign(vault, {
+          path: null,
+          writableFolder: "Assistant",
+          source: "NONE",
+          available: false,
+        });
+      else if (name === "forget") setLeaf(harness, spec!.switch, false);
+      else if (name === "run" && id === "rounds") {
+        if (!vault.path)
+          return refuse(
+            "round-no-source",
+            "No Round ran: there is nothing to read, no Vault, calendar or mail.",
+          );
+      } else return { status: 404, body: { code: "unknown-action" } };
+      return { status: 200, body: view() };
+    }
+    return { status: 404, body: { code: "not-found" } };
+  }
   if (part === "switch" && method === "POST") {
     const { on, confirmed } = body as { on: boolean; confirmed: boolean };
     if (id === "voice-notes") transcription.enabled = on;
     else {
-      if (on && !state.tasks.tokenSet) return refuse("not-ready", "Todoist is not set up yet.");
+      if (on && !state.tasks.tokenSet)
+        return refuse("not-ready", "Todoist is not set up yet.");
       if (on && !state.tasks.on && !confirmed) return refuse("confirm-needed");
       state.tasks.on = on;
     }
     return { status: 200, body: view() };
   }
   if (part === "settings" && method === "PUT") {
-    const values = (body as { values: { key: string; value?: string; values: string[] }[] }).values;
+    const values = (
+      body as { values: { key: string; value?: string; values: string[] }[] }
+    ).values;
     for (const input of values) {
-      if (id === "voice-notes" && input.key === "model") transcription.model = input.value;
-      else if (id === "voice-notes" && input.key === "idle_minutes") transcription.idleMinutes = Number(input.value);
-      else if (id === "todoist" && input.key === "projects") state.tasks.kept = input.values;
+      if (id === "voice-notes" && input.key === "model")
+        transcription.model = input.value;
+      else if (id === "voice-notes" && input.key === "idle_minutes")
+        transcription.idleMinutes = Number(input.value);
+      else if (id === "todoist" && input.key === "projects")
+        state.tasks.kept = input.values;
       else if (id === "todoist" && input.key === "interval") {
         const minutes = Number(input.value);
         if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
-          return { status: 400, body: { code: "invalid-fields", description: "interval: A whole number of minutes from 1 to 1440." } };
+          return {
+            status: 400,
+            body: {
+              code: "invalid-fields",
+              description:
+                "interval: A whole number of minutes from 1 to 1440.",
+            },
+          };
         }
         state.tasks.interval = minutes;
       }
@@ -180,9 +878,22 @@ export function answerFeatures(
     return { status: 200, body: view() };
   }
   if (part === "secrets" && name === "token" && id === "todoist") {
-    if (state.tasks.on) return refuse("connected", "Turn Todoist off before you replace or remove the token.");
-    if (method === "PUT" && ((body as { value: string }).value ?? "").trim() === "") {
-      return { status: 400, body: { code: "invalid-fields", description: "token: The token is blank." } };
+    if (state.tasks.on)
+      return refuse(
+        "connected",
+        "Turn Todoist off before you replace or remove the token.",
+      );
+    if (
+      method === "PUT" &&
+      ((body as { value: string }).value ?? "").trim() === ""
+    ) {
+      return {
+        status: 400,
+        body: {
+          code: "invalid-fields",
+          description: "token: The token is blank.",
+        },
+      };
     }
     state.tasks.tokenSet = method === "PUT";
     return { status: 200, body: view() };
@@ -194,11 +905,17 @@ export function answerFeatures(
       const model = transcription.model ?? "large-v3-turbo";
       if (!speech.installed.includes(model)) speech.installed.push(model);
     } else if (id === "voice-notes" && name === "remove-model") {
-      speech.installed = speech.installed.filter((installed) => installed !== argument);
+      speech.installed = speech.installed.filter(
+        (installed) => installed !== argument,
+      );
     } else if (id === "todoist" && name === "forget") {
       state.tasks = { ...state.tasks, on: false, tokenSet: false };
     } else if (id === "todoist" && name === "remove-data") {
-      if (state.tasks.on) return refuse("connected", "Turn Todoist off first: its next Sync would bring the copy back.");
+      if (state.tasks.on)
+        return refuse(
+          "connected",
+          "Turn Todoist off first: its next Sync would bring the copy back.",
+        );
     } else if (!(id === "todoist" && name === "sync")) {
       return { status: 404, body: { code: "unknown-action" } };
     }

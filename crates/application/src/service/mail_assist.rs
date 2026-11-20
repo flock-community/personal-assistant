@@ -200,6 +200,11 @@ impl MailAssistService {
 
     /// Minutes between two wakes of the background task, as saved now, and at least 1: the configuration file has no
     /// range check.
+    /// Refuses while the user switched Mail assist off: nothing new is summarised, checked or drafted.
+    fn switched_on(&self) -> Result<(), MailAssistUnavailable> {
+        if self.settings.get().mail_assist.enabled { Ok(()) } else { Err(MailAssistUnavailable::Off) }
+    }
+
     pub fn wake_minutes(&self) -> u32 {
         self.settings.get().mail_assist.wake_minutes.max(1)
     }
@@ -226,8 +231,11 @@ impl MailAssistService {
         }
         let settings = self.settings.get().mail_assist;
         let now = self.clock.now();
+        // The sweep runs also while Mail assist is off: what is stored still goes at its time.
         self.sweep(&settings, now);
-        self.prefetch(&settings, now).await;
+        if settings.enabled {
+            self.prefetch(&settings, now).await;
+        }
     }
 
     /// Whether the task last ran at least `hours` ago, or never. A store that cannot answer counts as not due.
@@ -389,6 +397,7 @@ impl MailAssist for MailAssistService {
         if let Some(row) = self.store.find(mail_id, MailAssistKind::Summary)? {
             return Ok(Some(row.body));
         }
+        self.switched_on()?;
         match self.read(mail_id).await? {
             Some(mail) => self.write_summary(&mail).await.map(Some),
             None => Ok(None),
@@ -399,6 +408,7 @@ impl MailAssist for MailAssistService {
         if let Some(stored) = self.stored_verdict(mail_id)? {
             return Ok(Some(stored));
         }
+        self.switched_on()?;
         match self.read(mail_id).await? {
             Some(mail) => self.write_verdict(&mail).await.map(Some),
             None => Ok(None),
@@ -411,6 +421,7 @@ impl MailAssist for MailAssistService {
         current: Option<&str>,
         instruction: Option<&str>,
     ) -> Result<Option<String>, MailAssistError> {
+        self.switched_on()?;
         let Some(mail) = self.read(mail_id).await? else { return Ok(None) };
         let prompt = prompt_of(&mail, &self.settings, |text, room| {
             mail_reply_prompt(text, current, instruction, room, &*self.tokens)

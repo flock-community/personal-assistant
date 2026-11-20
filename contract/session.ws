@@ -393,8 +393,15 @@ type ContextSettings {
   parts: ContextPartSwitches?
 }
 
+/* enabled: the switch of the Calendar on the Features page (ADR 0062); off, nothing reads the calendar. */
 type CalendarSettings {
+  enabled: Boolean?,
   days: Integer?
+}
+
+/* enabled: the switch of the Vault on the Features page (ADR 0062); off, no Vault is in use and the choice stays. */
+type VaultSwitch {
+  enabled: Boolean?
 }
 
 type MailAssistLimit {
@@ -402,9 +409,11 @@ type MailAssistLimit {
   ttlDays: Integer?
 }
 
-/* summarizeOnOpen: the client asks for the summary and the verdict of a mail when the user opens it. The backend does
+/* enabled: the switch of Mail assist on the Features page (ADR 0062); off, nothing new is summarised, checked or
+   drafted. summarizeOnOpen: the client asks for the summary and the verdict of a mail when the user opens it. The backend does
    not read it. */
 type MailAssistSettings {
+  enabled: Boolean?,
   summary: MailAssistLimit?,
   verdict: MailAssistLimit?,
   draft: MailAssistLimit?,
@@ -471,6 +480,7 @@ type HarnessSettings {
   onboarding: OnboardingSettings?,
   context: ContextSettings?,
   calendar: CalendarSettings?,
+  vault: VaultSwitch?,
   mailAssist: MailAssistSettings?,
   rounds: RoundSettings?,
   attachments: AttachmentSettings?,

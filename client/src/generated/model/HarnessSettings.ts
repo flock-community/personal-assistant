@@ -6,6 +6,7 @@ import type {PlaceSettings} from './PlaceSettings';
 import type {OnboardingSettings} from './OnboardingSettings';
 import type {ContextSettings} from './ContextSettings';
 import type {CalendarSettings} from './CalendarSettings';
+import type {VaultSwitch} from './VaultSwitch';
 import type {MailAssistSettings} from './MailAssistSettings';
 import type {RoundSettings} from './RoundSettings';
 import type {AttachmentSettings} from './AttachmentSettings';
@@ -17,6 +18,7 @@ export type HarnessSettings = {
   "onboarding": OnboardingSettings | undefined,
   "context": ContextSettings | undefined,
   "calendar": CalendarSettings | undefined,
+  "vault": VaultSwitch | undefined,
   "mailAssist": MailAssistSettings | undefined,
   "rounds": RoundSettings | undefined,
   "attachments": AttachmentSettings | undefined,

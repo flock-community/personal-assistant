@@ -1,6 +1,7 @@
 # A Round keeps the assistant up to date while the user is idle and never acts
 
 Amended by ADR 0049: a Sync may act in the background; a Round still never acts.
+Amended by ADR 0062: Rounds are switched and set on the Features page.
 
 ## Context
 

@@ -212,3 +212,15 @@ async fn a_vault_folder_that_disappears_is_shown_unavailable_and_its_tools_are_w
     assert!(offered(&app).is_empty());
     assert!(!app.vault.vault().await.unwrap().available);
 }
+
+#[tokio::test]
+async fn with_the_vault_switched_off_its_tools_and_notes_are_gone_and_the_choice_stays() {
+    let off = Settings { vault_enabled: false, ..configured() };
+    let app = App::on(fakes(), off);
+
+    app.send(None, "morning").await;
+
+    assert!(offered(&app).is_empty());
+    assert!(!app.last_input().contains("<vault>"));
+    assert_eq!(app.vault.vault().await.unwrap().path.as_deref(), Some(VAULT));
+}

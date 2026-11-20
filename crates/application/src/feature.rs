@@ -3,6 +3,7 @@
 //! shows every Feature without knowing any. The registry is the one place the core keeps them; the composition root
 //! lists which ones the build ships.
 
+mod harness_backed;
 mod tasks;
 
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
+pub use harness_backed::{HarnessFeature, Secret, Setting};
 pub use tasks::TaskSyncFeature;
 
 pub use crate::harness::Applies;

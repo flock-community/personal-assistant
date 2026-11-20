@@ -2,7 +2,13 @@
 //! page shows them within a group. Every Feature ends up in a crate of its own; the built-in ones in `features/` still
 //! live here and move one at a time, and `NOT_YET_IN_A_CRATE` names them so the debt stays visible.
 
+mod calendar;
+mod gmail;
+mod mail_assist;
+mod rounds;
+mod vault;
 mod voice_notes;
+mod web_search;
 
 use std::sync::Arc;
 
@@ -14,14 +20,17 @@ use crate::extensions;
 
 /// The built-in Features whose code is still in the composition root. The test below keeps it true.
 #[cfg(test)]
-const NOT_YET_IN_A_CRATE: [&str; 1] = [voice_notes::ID];
+const NOT_YET_IN_A_CRATE: [&str; 7] =
+    [gmail::ID, web_search::ID, calendar::ID, voice_notes::ID, vault::ID, mail_assist::ID, rounds::ID];
 
 /// Every Feature of the build: the built-in ones over the services, and one for each shipped task Extension.
 pub fn registry(config: &Config, services: &Services) -> FeatureRegistry {
-    let mut features: Vec<Arc<dyn Feature>> = vec![Arc::new(voice_notes::VoiceNotesFeature::new(
-        services.transcription.clone(),
-        services.harness.clone(),
-    ))];
+    let harness = services.harness.clone();
+    let mut features: Vec<Arc<dyn Feature>> = vec![
+        Arc::new(gmail::feature(harness.clone())),
+        Arc::new(web_search::feature(harness.clone())),
+        Arc::new(calendar::feature(harness.clone())),
+    ];
     for shipped in extensions::shipped(config) {
         features.push(Arc::new(TaskSyncFeature::new(
             services.sync.clone(),
@@ -30,6 +39,12 @@ pub fn registry(config: &Config, services: &Services) -> FeatureRegistry {
             Vec::new(),
         )));
     }
+    features.extend::<[Arc<dyn Feature>; 4]>([
+        Arc::new(voice_notes::VoiceNotesFeature::new(services.transcription.clone(), harness.clone())),
+        Arc::new(vault::VaultFeature::new(services.vault.clone(), harness.clone())),
+        Arc::new(mail_assist::feature(harness.clone())),
+        Arc::new(rounds::RoundsFeature::new(harness, services.rounds.clone())),
+    ]);
     FeatureRegistry::new(features)
 }
 

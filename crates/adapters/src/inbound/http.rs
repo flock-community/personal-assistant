@@ -1124,6 +1124,11 @@ fn mail_assisted<T>(
             "model-unavailable",
             Some("The model did not answer with a usable result".into()),
         ),
+        Err(MailAssistError::Unavailable(MailAssistUnavailable::Off)) => problem(
+            StatusCode::CONFLICT,
+            "mail-assist-off",
+            Some("Mail assist is switched off under Features".into()),
+        ),
         Err(MailAssistError::Unavailable(MailAssistUnavailable::NoRoom)) => problem(
             StatusCode::UNPROCESSABLE_ENTITY,
             "mail-too-long",

@@ -2,7 +2,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { FeatureField, FeatureView } from "../capture/port";
 import { FeaturesView, type FeatureActions } from "./FeaturesView";
-import { cannotSwitchOn, inputs, installed, invalid, refusedKey, shown, stateWord, statusLine } from "./features";
+import {
+  cannotSwitchOn,
+  inputs,
+  installed,
+  invalid,
+  refusedKey,
+  shown,
+  stateWord,
+  statusLine,
+} from "./features";
 
 const never = () => new Promise<never>(() => {});
 const actions: FeatureActions = {
@@ -48,7 +57,15 @@ const voice = feature({
   stage: "NOT_INSTALLED",
   on: true,
   icon: "icon.svg",
-  actions: [{ id: "install", label: "Download Large v3 turbo (1.6 GB)", place: "SETTINGS", primary: true, enabled: true }],
+  actions: [
+    {
+      id: "install",
+      label: "Download Large v3 turbo (1.6 GB)",
+      place: "SETTINGS",
+      primary: true,
+      enabled: true,
+    },
+  ],
 });
 
 const number = (patch: Partial<FeatureField>): FeatureField => ({
@@ -73,29 +90,49 @@ describe("the state of a Feature", () => {
   it("says what it waits for before what its switch says", () => {
     expect(stateWord(voice)).toBe("Not installed");
     expect(stateWord(feature({ stage: "INSTALLING" }))).toBe("Installing");
-    expect(stateWord(feature({ on: true, waitingFor: ["Gmail"] }))).toBe("Waiting for Gmail");
-    expect(stateWord(feature({ on: true, confirmed: false }))).toBe("Waits for your confirmation");
+    expect(stateWord(feature({ on: true, waitingFor: ["Gmail"] }))).toBe(
+      "Waiting for Gmail",
+    );
+    expect(stateWord(feature({ on: true, confirmed: false }))).toBe(
+      "Waits for your confirmation",
+    );
     expect(stateWord(feature({ on: true, confirmed: true }))).toBe("On");
-    expect(stateWord(feature({ waitsForRestart: true, on: true }))).toBe("On at next start");
+    expect(stateWord(feature({ waitsForRestart: true, on: true }))).toBe(
+      "On at next start",
+    );
     expect(stateWord(feature({}))).toBe("Off");
   });
 
   it("cannot be switched on while it is not ready or what it requires is off; switching off is always possible", () => {
     expect(cannotSwitchOn(feature({ stage: "NOT_SET_UP" }))).toBe("Not set up");
-    expect(cannotSwitchOn(feature({ waitingFor: ["Gmail"] }))).toBe("Needs Gmail on");
+    expect(cannotSwitchOn(feature({ waitingFor: ["Gmail"] }))).toBe(
+      "Needs Gmail on",
+    );
     expect(cannotSwitchOn(feature({}))).toBeUndefined();
-    expect(cannotSwitchOn(feature({ on: true, waitingFor: ["Gmail"] }))).toBeUndefined();
+    expect(
+      cannotSwitchOn(feature({ on: true, waitingFor: ["Gmail"] })),
+    ).toBeUndefined();
   });
 
   it("shows the time its status speaks of", () => {
-    expect(statusLine(feature({ status: "No Sync yet." }))).toBe("No Sync yet.");
-    expect(statusLine(feature({ status: "Last Sync", statusAt: "2026-11-19T08:00:00Z" }))).toMatch(/^Last Sync: .*2026/);
+    expect(statusLine(feature({ status: "No Sync yet." }))).toBe(
+      "No Sync yet.",
+    );
+    expect(
+      statusLine(
+        feature({ status: "Last Sync", statusAt: "2026-11-19T08:00:00Z" }),
+      ),
+    ).toMatch(/^Last Sync: .*2026/);
   });
 
   it("is found by its name or its summary, in its own tab", () => {
-    expect(shown([feature({}), voice], "installed", "acme").map((view) => view.id)).toEqual(["acme"]);
+    expect(
+      shown([feature({}), voice], "installed", "acme").map((view) => view.id),
+    ).toEqual(["acme"]);
     expect(shown([feature({}), voice], "installed", "voice")).toEqual([]);
-    expect(shown([feature({}), voice], "available", "").map((view) => view.id)).toEqual(["voice-notes"]);
+    expect(
+      shown([feature({}), voice], "available", "").map((view) => view.id),
+    ).toEqual(["voice-notes"]);
   });
 });
 
@@ -103,11 +140,25 @@ describe("the settings of a Feature", () => {
   it("saves only what the user changed, a multi-choice as its values", () => {
     const fields: FeatureField[] = [
       number({}),
-      { key: "projects", label: "Projects", kind: "MULTI", values: ["a"], options: [] },
-      { key: "token", label: "API token", kind: "SECRET", values: [], options: [] },
+      {
+        key: "projects",
+        label: "Projects",
+        kind: "MULTI",
+        values: ["a"],
+        options: [],
+      },
+      {
+        key: "token",
+        label: "API token",
+        kind: "SECRET",
+        values: [],
+        options: [],
+      },
     ];
     expect(inputs(fields, {})).toEqual([]);
-    expect(inputs(fields, { interval: "10", projects: ["a", "b"], token: "never" })).toEqual([
+    expect(
+      inputs(fields, { interval: "10", projects: ["a", "b"], token: "never" }),
+    ).toEqual([
       { key: "interval", value: "10" },
       { key: "projects", values: ["a", "b"] },
     ]);
@@ -121,14 +172,27 @@ describe("the settings of a Feature", () => {
   });
 
   it("names the field a refusal of the backend is about", () => {
-    expect(refusedKey("interval: A whole number of minutes from 1 to 1440.")).toBe("interval");
-    expect(refusedKey("Backend unreachable.")).toBeUndefined();
+    const view = { fields: [{ key: "interval" }] } as unknown as Parameters<
+      typeof refusedKey
+    >[1];
+    expect(
+      refusedKey("interval: A whole number of minutes from 1 to 1440.", view),
+    ).toBe("interval");
+    expect(refusedKey("Backend unreachable.", view)).toBeUndefined();
+    expect(
+      refusedKey(
+        "Turn Todoist off first: its next Sync would bring the copy back.",
+        view,
+      ),
+    ).toBeUndefined();
   });
 });
 
 describe("the Features page", () => {
   it("lists the Installed Features with their switch and shows the first one with its Overview", () => {
-    const html = renderToStaticMarkup(<FeaturesView actions={actions} initial={[feature({}), voice]} />);
+    const html = renderToStaticMarkup(
+      <FeaturesView actions={actions} initial={[feature({}), voice]} />,
+    );
 
     expect(html).toContain('aria-label="Installed Features"');
     expect(html).toContain('role="switch" aria-label="Acme Tasks"');
@@ -139,36 +203,73 @@ describe("the Features page", () => {
   });
 
   it("opens on Available when nothing is installed yet, with the next step of each Feature", () => {
-    const html = renderToStaticMarkup(<FeaturesView actions={actions} initial={[voice, feature({ stage: "NOT_SET_UP" })]} />);
+    const html = renderToStaticMarkup(
+      <FeaturesView
+        actions={actions}
+        initial={[voice, feature({ stage: "NOT_SET_UP" })]}
+      />,
+    );
 
     expect(html).toContain('aria-label="Available Features"');
     expect(html).toContain('aria-label="Install Voice notes"');
     expect(html).toContain('aria-label="Set up Acme Tasks"');
     expect(html).toContain('<section aria-label="Acme Tasks"');
 
-    const alone = renderToStaticMarkup(<FeaturesView actions={actions} initial={[voice]} />);
+    const alone = renderToStaticMarkup(
+      <FeaturesView actions={actions} initial={[voice]} />,
+    );
     expect(alone).toContain(">Download Large v3 turbo (1.6 GB)</button>");
     expect(alone).not.toContain(">Disable</button>");
   });
 
   it("draws the icon the build carries in the theme's colour, and initials for a Feature without one", () => {
-    const html = renderToStaticMarkup(<FeaturesView actions={actions} initial={[voice]} mediaUrl={(id, name) => `/m/${id}/${name}`} />);
+    const html = renderToStaticMarkup(
+      <FeaturesView
+        actions={actions}
+        initial={[voice]}
+        mediaUrl={(id, name) => `/m/${id}/${name}`}
+      />,
+    );
 
-    expect(html).toContain("--feature-icon:url(&quot;/m/voice-notes/icon.svg&quot;)");
-    expect(renderToStaticMarkup(<FeaturesView actions={actions} initial={[feature({})]} />)).toContain(">AT</span>");
+    expect(html).toContain(
+      "--feature-icon:url(&quot;/m/voice-notes/icon.svg&quot;)",
+    );
+    expect(
+      renderToStaticMarkup(
+        <FeaturesView actions={actions} initial={[feature({})]} />,
+      ),
+    ).toContain(">AT</span>");
   });
 
   it("asks a Feature that is on under an earlier reach to be confirmed again", () => {
     const html = renderToStaticMarkup(
-      <FeaturesView actions={actions} initial={[feature({ on: true, confirmed: false, problem: "What Acme changes has grown since you turned it on." })]} />,
+      <FeaturesView
+        actions={actions}
+        initial={[
+          feature({
+            on: true,
+            confirmed: false,
+            problem: "What Acme changes has grown since you turned it on.",
+          }),
+        ]}
+      />,
     );
 
-    expect(html).toContain("What Acme changes has grown since you turned it on.");
+    expect(html).toContain(
+      "What Acme changes has grown since you turned it on.",
+    );
     expect(html).toContain("Confirm what Acme Tasks reaches");
   });
 
   it("says a Feature waits for the one it requires", () => {
-    const html = renderToStaticMarkup(<FeaturesView actions={actions} initial={[feature({ on: true, confirmed: true, waitingFor: ["Gmail"] })]} />);
+    const html = renderToStaticMarkup(
+      <FeaturesView
+        actions={actions}
+        initial={[
+          feature({ on: true, confirmed: true, waitingFor: ["Gmail"] }),
+        ]}
+      />,
+    );
 
     expect(html).toContain("Requires Gmail, which is off.");
   });

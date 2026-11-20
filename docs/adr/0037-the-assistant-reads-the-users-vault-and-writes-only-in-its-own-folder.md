@@ -1,6 +1,7 @@
 # The assistant reads the user's Vault and writes only in its own folder
 
 Amends ADR 0020, ADR 0021 and ADR 0036.
+Amended by ADR 0062: the Vault is chosen and switched on the Features page; off, no Vault is in use and the choice stays.
 
 ## Context
 

@@ -3,6 +3,7 @@ import type {Wirespec} from '../Wirespec';
 
 import type {MailAssistLimit} from './MailAssistLimit';
 export type MailAssistSettings = {
+  "enabled": boolean | undefined,
   "summary": MailAssistLimit | undefined,
   "verdict": MailAssistLimit | undefined,
   "draft": MailAssistLimit | undefined,

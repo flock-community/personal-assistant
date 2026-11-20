@@ -824,3 +824,23 @@ async fn the_sweeper_blanks_the_mail_of_old_sessions_the_user_never_wrote_in_and
     }
     assert!(!attached(&fakes, &unused).connector_content);
 }
+
+#[tokio::test]
+async fn switched_off_it_writes_nothing_new_serves_what_is_kept_and_skips_the_prefetch() {
+    let fakes = Fakes::new().with_gmail_mails(5);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    fakes.store.save(&row("m1", MailAssistKind::Summary, clock.now())).unwrap();
+    save_settings(&services, &[("mail_assist.prefetch", "true"), ("mail_assist.enabled", "false")]).await;
+
+    let kept = services.mail_assist.summary("m1").await.unwrap();
+    let refused = services.mail_assist.summary("m2").await;
+    let draft = services.mail_assist.draft_revision("m2", None, None).await;
+    services.mail_assist.wake().await;
+
+    assert!(kept.is_some());
+    assert!(matches!(refused, Err(MailAssistError::Unavailable(MailAssistUnavailable::Off))));
+    assert!(matches!(draft, Err(MailAssistError::Unavailable(MailAssistUnavailable::Off))));
+    assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1"]);
+    assert!(fakes.model.mail_prompts.lock().unwrap().is_empty());
+}

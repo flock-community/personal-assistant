@@ -85,13 +85,15 @@ impl Default for AttachmentsConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct VaultConfig {
+    /// The switch of the Features page (ADR 0062): off, no Vault is in use and the chosen folder stays.
+    pub enabled: bool,
     pub path: String,
     pub writable_folder: String,
 }
 
 impl Default for VaultConfig {
     fn default() -> Self {
-        Self { path: String::new(), writable_folder: DEFAULT_WRITABLE_FOLDER.into() }
+        Self { enabled: true, path: String::new(), writable_folder: DEFAULT_WRITABLE_FOLDER.into() }
     }
 }
 
@@ -126,6 +128,8 @@ pub struct MailAssistKindConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct MailAssistConfig {
+    /// The switch of the Features page (ADR 0062).
+    pub enabled: bool,
     pub summary: MailAssistKindConfig,
     pub verdict: MailAssistKindConfig,
     pub draft: MailAssistKindConfig,
@@ -141,6 +145,7 @@ impl From<MailAssistSettings> for MailAssistConfig {
     fn from(m: MailAssistSettings) -> Self {
         let kind = |l: KindLimit| MailAssistKindConfig { cap: l.cap, ttl_days: l.ttl_days };
         Self {
+            enabled: m.enabled,
             summary: kind(m.summary),
             verdict: kind(m.verdict),
             draft: kind(m.draft),
@@ -244,6 +249,8 @@ impl Default for RoundsConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct CalendarConfig {
+    /// The switch of the Features page (ADR 0062): off, nothing reads the calendar.
+    pub enabled: bool,
     pub days: u32,
     #[serde(skip)]
     pub ics_url: String,
@@ -293,7 +300,7 @@ impl GmailConfig {
 
 impl Default for CalendarConfig {
     fn default() -> Self {
-        Self { days: 7, ics_url: String::new() }
+        Self { enabled: true, days: 7, ics_url: String::new() }
     }
 }
 
@@ -740,11 +747,13 @@ impl Config {
                 session_state: c.parts.session_state,
                 thread_summaries: c.parts.thread_summaries,
             },
+            calendar_enabled: self.calendar.enabled,
             calendar_days: self.calendar.days,
             mail_assist: {
                 let m = &self.mail_assist;
                 let kind = |k: &MailAssistKindConfig| KindLimit { cap: k.cap, ttl_days: k.ttl_days };
                 MailAssistSettings {
+                    enabled: m.enabled,
                     summary: kind(&m.summary),
                     verdict: kind(&m.verdict),
                     draft: kind(&m.draft),
@@ -760,6 +769,7 @@ impl Config {
             assistant_name: assistant_name(&self.assistant.name)
                 .context("assistant.name must be 1 to 40 characters on one line")?,
             vault: self.vault_choice(),
+            vault_enabled: self.vault.enabled,
             attachments: (&self.attachments).into(),
             transcription: {
                 let t = &self.transcription;
@@ -829,7 +839,9 @@ impl Config {
         config.onboarding =
             OnboardingConfig { user_messages: s.onboarding.user_messages, minutes: s.onboarding.minutes };
         config.place = PlaceConfig { location: s.place.location.clone(), zone: s.place.zone.name().into() };
+        config.calendar.enabled = s.calendar_enabled;
         config.calendar.days = s.calendar_days;
+        config.vault.enabled = s.vault_enabled;
         config.mail_assist = s.mail_assist.into();
         config.rounds = s.rounds.into();
         config.attachments = s.attachments.into();

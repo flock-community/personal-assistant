@@ -652,6 +652,12 @@ pub enum HarnessSave {
 pub trait HarnessSettings: Send + Sync {
     async fn view(&self) -> HarnessView;
 
+    /// The view without asking any Connector whether its service answers: `unreachable` is empty. Cheap enough for
+    /// the Features page to read on each poll.
+    async fn settings_view(&self) -> HarnessView {
+        self.view().await
+    }
+
     /// Sets each key to its value over what is saved, all or none.
     async fn save(&self, values: &[(String, String)]) -> Result<HarnessSave, StoreError>;
 
@@ -734,6 +740,9 @@ pub enum MailAssistUnavailable {
     /// The room in the model window cannot hold even the headers of the mail, so no call is made.
     #[error("the mail is too long for the model")]
     NoRoom,
+    /// The user switched Mail assist off on the Features page (ADR 0062).
+    #[error("mail assist is switched off")]
+    Off,
 }
 
 #[derive(Debug, thiserror::Error)]

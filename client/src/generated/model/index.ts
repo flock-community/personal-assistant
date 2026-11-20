@@ -39,6 +39,7 @@ export type {RecallTuning} from './RecallTuning';
 export type {ContextPartSwitches} from './ContextPartSwitches';
 export type {ContextSettings} from './ContextSettings';
 export type {CalendarSettings} from './CalendarSettings';
+export type {VaultSwitch} from './VaultSwitch';
 export type {MailAssistLimit} from './MailAssistLimit';
 export type {MailAssistSettings} from './MailAssistSettings';
 export type {RoundSources} from './RoundSources';
