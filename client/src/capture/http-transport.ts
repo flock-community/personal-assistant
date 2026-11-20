@@ -22,6 +22,7 @@ import type {
   SessionSummary as WireSessionSummary,
   Round as WireRound,
   SyncView as WireSyncView,
+  TranscriptionView as WireTranscriptionView,
   UserMessage,
   VaultSetting,
 } from "../generated/model/index";
@@ -71,6 +72,9 @@ import {
   type RoundSummary,
   type Transport,
   type VaultView,
+  type SpeechInstall,
+  type SpeechServer,
+  type TranscriptionView,
   type TaskBase,
 } from "./port";
 
@@ -187,6 +191,29 @@ function toVaultView(setting: VaultSetting): VaultView {
   };
 }
 
+function toTranscriptionView(view: WireTranscriptionView): TranscriptionView {
+  const install = view.install;
+  const installState: SpeechInstall =
+    install.state === "program"
+      ? { state: "program" }
+      : install.state === "model"
+        ? { state: "model", model: install.model ?? "", doneBytes: install.doneBytes ?? 0, totalBytes: install.totalBytes ?? 0 }
+        : install.state === "failed"
+          ? { state: "failed", problem: install.problem ?? "The install stopped." }
+          : { state: "idle" };
+  return {
+    enabled: view.enabled,
+    model: view.model,
+    idleMinutes: view.idleMinutes,
+    program: view.program ?? undefined,
+    installer: view.installer ?? undefined,
+    models: view.models,
+    server: view.server as SpeechServer,
+    serverModel: view.serverModel ?? undefined,
+    install: installState,
+  };
+}
+
 function toSyncView(view: WireSyncView): SyncView {
   return { ...view, syncedAt: view.syncedAt ?? undefined, problem: view.problem ?? undefined };
 }
@@ -250,6 +277,28 @@ async function upload(attachment: PendingAttachment): Promise<AttachmentInfo> {
     throw response.ok ? new Unreachable() : new BackendRejected(`http-${response.status}`);
   }
   if (response.ok) return toAttachmentInfo(body as WireAttachment);
+  const problem = body as { code?: string; description?: string | null };
+  throw new BackendRejected(problem.code ?? `http-${response.status}`, problem.description ?? undefined);
+}
+
+/**
+ * Speech recorded in a conversation, transcribed by Whisper on the laptop (ADR 0061). A plain fetch, as for an upload.
+ * A 503 is a Problem the user reads (switched off, or the server did not answer), not an unreachable backend.
+ */
+async function transcribeSpeech(wav: Blob): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch("/transcriptions", { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
+  } catch {
+    throw new Unreachable();
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw response.ok || response.status >= 502 ? new Unreachable() : new BackendRejected(`http-${response.status}`);
+  }
+  if (response.ok) return (body as { text: string }).text;
   const problem = body as { code?: string; description?: string | null };
   throw new BackendRejected(problem.code ?? `http-${response.status}`, problem.description ?? undefined);
 }
@@ -697,6 +746,24 @@ export function httpTransport(): Transport {
 
     async forgetVault(): Promise<VaultView> {
       return toVaultView((await answered(() => api.ForgetVault())).body);
+    },
+
+    transcribe: transcribeSpeech,
+
+    async getTranscription(): Promise<TranscriptionView> {
+      return toTranscriptionView((await answered(() => api.GetTranscription())).body);
+    },
+
+    async installTranscription(): Promise<TranscriptionView> {
+      const response = await answered(() => api.InstallTranscription());
+      if (response.status === 202) return toTranscriptionView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description ?? undefined);
+    },
+
+    async removeSpeechModel(name: string): Promise<TranscriptionView> {
+      const response = await answered(() => api.RemoveSpeechModel({ name }));
+      if (response.status === 200) return toTranscriptionView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description ?? undefined);
     },
 
     async listSyncs(): Promise<SyncView[]> {

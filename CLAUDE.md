@@ -20,10 +20,11 @@ one you ran and what it showed.
 
 ## The user's data
 
-The user's own assistant (`make assistant`) listens on 18080 and keeps its database in
+The user's own assistant (`make assistant`) liste ns on 18080 and keeps its database in
 `~/.local/share/personal-assistant/`. Develop against `dev.db` (the `make backend` default, on 8090) or a scratch
 `PA_DB_PATH`. Do not open that folder, any `personal-assistant.db`, or the API on port 18080: they hold the user's
-private conversations. The database is encrypted (ADR 0030). Do not read its key: the `community.flock.personal-assistant`
+private conversations. The database is encrypted (ADR 0030). Do not read its key: the
+`community.flock.personal-assistant`
 item in the macOS Keychain, or `~/.config/personal-assistant/`. Test encryption with a scratch `PA_DB_KEY_FILE`.
 
 ## Demo videos

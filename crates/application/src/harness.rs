@@ -5,6 +5,7 @@ use chrono_tz::Tz;
 use pa_domain::context::Place;
 
 use crate::settings::Settings;
+use crate::transcription::{SPEECH_MODELS, speech_model};
 
 /// Which Connectors the backend starts. A Connector starts only at a start of the backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +38,8 @@ pub enum Kind {
     Number,
     Text,
     Zone,
+    /// One name of a fixed list, such as a Whisper model.
+    Choice,
 }
 
 /// One Harness Setting: its key in `config.toml`, its kind, the range a value must fall in, and when it applies.
@@ -67,7 +70,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 60] = [
+pub const SPECS: [Spec; 63] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -126,6 +129,9 @@ pub const SPECS: [Spec; 60] = [
     spec("attachments.max_file_mb", Kind::Count, 1.0, MAX_UPLOAD_MB, Applies::Live),
     spec("attachments.max_video_mb", Kind::Count, 1.0, MAX_UPLOAD_MB, Applies::Live),
     tokens("attachments.document_tokens", 0.0),
+    switch("transcription.enabled", Applies::Live),
+    spec("transcription.model", Kind::Choice, 0.0, 0.0, Applies::Live),
+    spec("transcription.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
     switch("connectors.gmail.enabled", Applies::AtRestart),
     switch("connectors.web_search.enabled", Applies::AtRestart),
 ];
@@ -159,6 +165,7 @@ enum Slot<'a> {
     Number(&'a mut f64),
     Location(&'a mut String),
     Zone(&'a mut Place),
+    SpeechModel(&'a mut String),
 }
 
 impl Harness {
@@ -233,6 +240,9 @@ impl Harness {
             "attachments.max_file_mb" => Slot::Small(&mut s.attachments.max_file_mb),
             "attachments.max_video_mb" => Slot::Small(&mut s.attachments.max_video_mb),
             "attachments.document_tokens" => Slot::Size(&mut s.attachments.document_tokens),
+            "transcription.enabled" => Slot::Switch(&mut s.transcription.enabled),
+            "transcription.model" => Slot::SpeechModel(&mut s.transcription.model),
+            "transcription.idle_minutes" => Slot::Small(&mut s.transcription.idle_minutes),
             "connectors.gmail.enabled" => Slot::Switch(&mut self.connectors.gmail),
             "connectors.web_search.enabled" => Slot::Switch(&mut self.connectors.web_search),
             _ => return None,
@@ -249,6 +259,7 @@ impl Harness {
             Slot::Number(v) => v.to_string(),
             Slot::Location(v) => v.clone(),
             Slot::Zone(place) => place.zone.name().to_string(),
+            Slot::SpeechModel(v) => v.clone(),
         })
     }
 
@@ -287,6 +298,13 @@ impl Harness {
                 place.zone = value.trim().parse::<Tz>().map_err(|_| {
                     InvalidSetting::new(key, "must be an IANA time zone, such as Europe/Athens")
                 })?;
+            }
+            Slot::SpeechModel(v) => {
+                let model = speech_model(value.trim()).ok_or_else(|| {
+                    let names: Vec<&str> = SPEECH_MODELS.iter().map(|model| model.name).collect();
+                    InvalidSetting::new(key, format!("must be one of {}", names.join(", ")))
+                })?;
+                *v = model.name.to_string();
             }
         }
         Ok(())

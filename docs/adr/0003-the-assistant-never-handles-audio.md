@@ -38,3 +38,9 @@ the laptop never stores it.
 
 What the user dictates into the Progressive Web App is still transcribed by the operating system, and the rest of this
 decision holds for it.
+
+## Amendment: speech in a conversation (ADR 0061)
+
+In the desktop app and in a browser, the composer records speech and the backend transcribes it with Whisper on the
+laptop, into the composer. The page holds the audio in memory until the answer; the backend holds it for one
+transcription. Neither stores it.

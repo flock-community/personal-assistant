@@ -8,12 +8,12 @@ pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
-    AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, Linked, MailAssistError,
-    MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange,
-    SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, Upload, UploadOutcome, VaultChange,
-    VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, InstallOutcome, Linked,
+    MailAssistError, MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure,
+    SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, Upload,
+    UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
-use pa_application::port::outbound::ModelSwitch;
+use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_domain::attachment::SENT_TYPES;
 use pa_domain::connector::ApprovalChoice;
 use pa_domain::model::{
@@ -48,6 +48,7 @@ mod params {
 pub fn routes(builder: RouterBuilder) -> RouterBuilder {
     builder
         .layer(BodyLimit::max(VOICE_NOTE_LIMIT).at("/voice-notes"))
+        .layer(BodyLimit::max(VOICE_NOTE_LIMIT).at("/transcriptions"))
         .layer(BodyLimit::max(UPLOAD_LIMIT).at("/attachments"))
         .route(post_messages)
         .route(upload_attachment)
@@ -100,6 +101,10 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(get_harness)
         .route(save_harness)
         .route(reset_harness)
+        .route(get_transcription)
+        .route(install_transcription)
+        .route(remove_speech_model)
+        .route(post_transcription)
         .route(get_calendar)
         .route(mail_labels)
         .route(list_mail)
@@ -331,6 +336,9 @@ async fn post_voice_note(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
             "transcription-unavailable",
             Some("The transcription server did not answer. Send the voice note again later".into()),
         ),
+        VoiceNoteOutcome::Off(why) => {
+            problem(StatusCode::SERVICE_UNAVAILABLE, "transcription-off", Some(why))
+        }
         VoiceNoteOutcome::Unreadable => problem(
             StatusCode::UNPROCESSABLE_ENTITY,
             "voice-note-unreadable",
@@ -940,6 +948,66 @@ async fn save_harness(cx: &Cx, JsonBody(body): JsonBody<Value>) -> Result<JsonRe
 #[route(DELETE "/harness")]
 async fn reset_harness(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::harness_view(&inbound(cx).harness.reset().await?)))
+}
+
+/// The Transcription of voice notes on this machine (ADR 0060): the settings, the models and which are on disk, the
+/// program, the server and the install.
+#[route(GET "/transcription")]
+async fn get_transcription(cx: &Cx) -> Result<JsonResponse> {
+    Ok(ok(dto::transcription(&inbound(cx).transcription.view().await)))
+}
+
+/// Starts the one install: the program when it is not found, then the chosen model when it is not on disk. 409
+/// install-running while one runs; 409 transcription-unconfigured without a server address on loopback.
+#[route(POST "/transcription/install")]
+async fn install_transcription(cx: &Cx) -> Result<JsonResponse> {
+    Ok(match inbound(cx).transcription.install().await {
+        InstallOutcome::Started(view) => (StatusCode::ACCEPTED, Json(dto::transcription(&view))),
+        InstallOutcome::Refused(InstallRefusal::Running) => {
+            problem(StatusCode::CONFLICT, "install-running", Some("An install is already running".into()))
+        }
+        InstallOutcome::Refused(InstallRefusal::NotConfigured) => problem(
+            StatusCode::CONFLICT,
+            "transcription-unconfigured",
+            Some("transcription.base_url is empty or not on this machine".into()),
+        ),
+    })
+}
+
+/// Deletes a downloaded model, after it stops the server the backend runs with it. 404 for a name not in the list.
+#[route(DELETE "/transcription/models/{id}")]
+async fn remove_speech_model(cx: &Cx) -> Result<JsonResponse> {
+    let name = path_param::<params::Id>(cx).to_string();
+    Ok(match inbound(cx).transcription.remove(&name).await? {
+        Some(view) => ok(dto::transcription(&view)),
+        None => problem(StatusCode::NOT_FOUND, "unknown-model", Some(name)),
+    })
+}
+
+/// Speech the client recorded in a conversation (ADR 0061): a WAV body, 16 kHz mono 16-bit PCM, at most 64 MiB. The
+/// answer is the transcript for the composer; neither the audio nor the text is stored. 503 transcription-off or
+/// transcription-unavailable as for a voice note; 422 transcription-unreadable when the server cannot read the audio.
+#[route(POST "/transcriptions")]
+async fn post_transcription(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
+    if body.is_empty() {
+        return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("body".into())));
+    }
+    Ok(match inbound(cx).transcription.transcribe(body.to_vec()).await {
+        Ok(text) => ok(json!({ "text": text })),
+        Err(TranscriptionError::Off(why)) => {
+            problem(StatusCode::SERVICE_UNAVAILABLE, "transcription-off", Some(why))
+        }
+        Err(TranscriptionError::Unavailable(_)) => problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "transcription-unavailable",
+            Some("The transcription server did not answer. Try again".into()),
+        ),
+        Err(TranscriptionError::Failed(_)) => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "transcription-unreadable",
+            Some("The transcription server could not read the audio".into()),
+        ),
+    })
 }
 
 fn invalid_setting(invalid: &InvalidSetting) -> JsonResponse {

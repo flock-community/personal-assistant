@@ -24,6 +24,8 @@ export const apiPrefixes = [
   "/subtasks",
   "/sync",
   "/tasks",
+  "/transcription",
+  "/transcriptions",
   "/vault",
   "/voice-notes",
 ] as const;

@@ -7,6 +7,7 @@ import { RoundsLine, type RoundActions } from "./RoundsLine";
 import { ExtensionSections, type SyncActions } from "./ExtensionSection";
 import { VaultSection, type VaultActions } from "./VaultSection";
 import { ModesSection, type ModeActions } from "./ModesSection";
+import { TranscriptionSection, type TranscriptionActions } from "./TranscriptionSection";
 
 const FIXED_LABELS: Record<string, string> = {
   "inference.engine": "Inference engine",
@@ -16,6 +17,9 @@ const FIXED_LABELS: Record<string, string> = {
   "inference.embedding_model": "Embedding model",
   "notebook.path": "Notebook folder",
   "connectors.web_search.url": "Web search (SearXNG)",
+  "transcription.base_url": "Whisper server",
+  "transcription.language": "Whisper language",
+  "transcription.models_dir": "Whisper models folder",
 };
 
 function visible(field: Field, settings: HarnessValues, draft: Draft): boolean {
@@ -139,6 +143,7 @@ export function SettingsView({
   vault,
   phone, sync,
   rounds,
+  transcription,
 }: {
   view?: HarnessView;
   loadError?: string;
@@ -155,6 +160,8 @@ export function SettingsView({
   sync?: SyncActions;
   /** The last Round and its brief, read-only, under the Rounds settings (ADR 0040). */
   rounds?: RoundActions;
+  /** Whisper on the laptop and its install have their own route (ADR 0060). */
+  transcription?: TranscriptionActions;
 }) {
   const [shown, setShown] = useState<HarnessView | undefined>(view);
   const [draft, setDraft] = useState<Draft>(() => (view ? draftOf(view.settings) : {}));
@@ -370,6 +377,11 @@ export function SettingsView({
       {vault && (
         <div className="mt-8">
           <VaultSection {...vault} />
+        </div>
+      )}
+      {transcription && (
+        <div className="mt-8">
+          <TranscriptionSection {...transcription} revision={shown} />
         </div>
       )}
       {sync && <ExtensionSections {...sync} />}

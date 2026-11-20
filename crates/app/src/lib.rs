@@ -17,12 +17,13 @@ use pa_adapters::outbound::notebook::NotebookDirectory;
 #[cfg(target_os = "macos")]
 use pa_adapters::outbound::persistence::Keychain;
 use pa_adapters::outbound::persistence::{KeyFile, SqliteStore};
-use pa_adapters::outbound::transcription::WhisperServer;
+use pa_adapters::outbound::transcription::{WhisperProcess, WhisperProcessConfig, WhisperServer};
 use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
 use pa_application::port::inbound::{Consolidation, Mail, Notebook};
 use pa_application::port::outbound::{
-    BlockedCallLog, Calendar, Connector, NoTranscriber, NotebookFolder, SystemClock, Transcriber,
+    BlockedCallLog, Calendar, Connector, NoSpeechServer, NoTranscriber, NotebookFolder, SpeechServer,
+    SystemClock, Transcriber,
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{HarnessStart, Ports, Services};
@@ -54,13 +55,30 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
             HttpGet::new(&config.calendar.ics_url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?,
         ),
     )?);
-    let transcriber: Arc<dyn Transcriber> = match config.transcription.base_url.trim() {
-        "" => Arc::new(NoTranscriber),
-        url => Arc::new(
-            WhisperServer::new(url, &config.transcription.language, Arc::new(store.clone()))
-                .map_err(anyhow::Error::msg)?,
-        ),
-    };
+    let (transcriber, speech): (Arc<dyn Transcriber>, Arc<dyn SpeechServer>) =
+        match (config.transcription.base_url.trim(), config.speech_models_dir(environment)) {
+            ("", _) | (_, None) => (Arc::new(NoTranscriber), Arc::new(NoSpeechServer)),
+            (url, Some(models_dir)) => {
+                let language = &config.transcription.language;
+                let program = config.transcription.program.trim();
+                let process = WhisperProcessConfig {
+                    base_url: url.to_string(),
+                    language: language.clone(),
+                    models_dir,
+                    program: (!program.is_empty()).then(|| program.into()),
+                    search_path: search_path(environment),
+                };
+                (
+                    Arc::new(
+                        WhisperServer::new(url, language, Arc::new(store.clone()))
+                            .map_err(anyhow::Error::msg)?,
+                    ),
+                    Arc::new(
+                        WhisperProcess::new(process, Arc::new(store.clone())).map_err(anyhow::Error::msg)?,
+                    ),
+                )
+            }
+        };
     let mut connectors: Vec<Arc<dyn Connector>> = Vec::new();
     if let Some(variables) = config.gmail_environment(environment)? {
         let command = config.connectors.gmail.program().canonicalize()?.to_string_lossy().to_string();
@@ -111,6 +129,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         clock: Arc::new(SystemClock),
         calendar,
         transcriber,
+        speech,
         connectors,
         notebook,
         vault: Arc::new(vault),
@@ -132,6 +151,19 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let builder = trusted.guard(Router::builder()).app_context(Inbound::over(&services, streams));
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services })
+}
+
+/// Where the backend looks for `whisper-server` and the programs of its install (ADR 0060): its `PATH`, then the
+/// Homebrew folders, which the `PATH` of a program that launchd started leaves out.
+fn search_path(environment: &dyn Environment) -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> =
+        environment.var("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        if !dirs.iter().any(|known| known == std::path::Path::new(dir)) {
+            dirs.push(dir.into());
+        }
+    }
+    dirs
 }
 
 /// `saved`, less a Connector the user switched on in the client that cannot start: without its credentials or program a
@@ -181,6 +213,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let services_for_mail = services.clone();
     let services_for_rounds = services.clone();
     let services_for_sync = services.clone();
+    let services_for_transcription = services.clone();
     let services = services.clone();
     tokio::spawn(async move {
         services.consolidation.write_pending_summaries().await;
@@ -194,6 +227,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     }
     watch_rounds(services_for_rounds);
     watch_sync(services_for_sync);
+    watch_transcription(services_for_transcription);
     Ok(())
 }
 
@@ -247,6 +281,21 @@ fn watch_sync(services: Arc<Services>) {
             }
         });
     }
+}
+
+/// How often the backend looks whether the Whisper server it started has been idle long enough to stop (ADR 0060).
+const TRANSCRIPTION_TICK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Stops the Whisper server once it was idle for `transcription.idle_minutes`, or once the user switched
+/// transcription off, so its memory goes back to the chat model (ADR 0060).
+fn watch_transcription(services: Arc<Services>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(TRANSCRIPTION_TICK);
+        loop {
+            tick.tick().await;
+            services.transcription.stop_when_idle().await;
+        }
+    });
 }
 
 fn watch_memory(services: Arc<Services>) {

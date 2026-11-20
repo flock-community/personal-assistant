@@ -5,6 +5,7 @@ import {PostMessages} from "./endpoint/PostMessages"
 import {UploadAttachment} from "./endpoint/UploadAttachment"
 import {GetAttachment} from "./endpoint/GetAttachment"
 import {PostVoiceNote} from "./endpoint/PostVoiceNote"
+import {PostTranscription} from "./endpoint/PostTranscription"
 import {OpenSession} from "./endpoint/OpenSession"
 import {ListSessions} from "./endpoint/ListSessions"
 import {GetSession} from "./endpoint/GetSession"
@@ -23,6 +24,9 @@ import {SwitchModel} from "./endpoint/SwitchModel"
 import {GetHarness} from "./endpoint/GetHarness"
 import {SaveHarness} from "./endpoint/SaveHarness"
 import {ResetHarness} from "./endpoint/ResetHarness"
+import {GetTranscription} from "./endpoint/GetTranscription"
+import {InstallTranscription} from "./endpoint/InstallTranscription"
+import {RemoveSpeechModel} from "./endpoint/RemoveSpeechModel"
 import {GetCalendar} from "./endpoint/GetCalendar"
 import {ListMailLabels} from "./endpoint/ListMailLabels"
 import {ListMail} from "./endpoint/ListMail"
@@ -102,6 +106,7 @@ import {type SendMessages} from "./model/SendMessages"
 import {type SendMessagesReceipt} from "./model/SendMessagesReceipt"
 import {type Problem} from "./model/Problem"
 import {type VoiceNoteReceipt} from "./model/VoiceNoteReceipt"
+import {type Transcript} from "./model/Transcript"
 import {type OpenSessionRequest} from "./model/OpenSessionRequest"
 import {type Session} from "./model/Session"
 import {type SessionSummary} from "./model/SessionSummary"
@@ -129,11 +134,15 @@ import {type CalendarSettings} from "./model/CalendarSettings"
 import {type MailAssistSettings} from "./model/MailAssistSettings"
 import {type RoundSettings} from "./model/RoundSettings"
 import {type AttachmentSettings} from "./model/AttachmentSettings"
+import {type TranscriptionSettings} from "./model/TranscriptionSettings"
 import {type ConnectorSettings} from "./model/ConnectorSettings"
 import {type HarnessSettings} from "./model/HarnessSettings"
 import {type FixedSetting} from "./model/FixedSetting"
 import {type SecretStatus} from "./model/SecretStatus"
 import {type HarnessView} from "./model/HarnessView"
+import {type SpeechModelView} from "./model/SpeechModelView"
+import {type SpeechInstall} from "./model/SpeechInstall"
+import {type TranscriptionView} from "./model/TranscriptionView"
 import {type CalendarEvent} from "./model/CalendarEvent"
 import {type Calendar} from "./model/Calendar"
 import {type MailLabel} from "./model/MailLabel"
@@ -226,6 +235,12 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = PostVoiceNote.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return PostVoiceNote.client(serialization).from(rawResponse)
+  },
+  PostTranscription: async (params: {"body": ArrayBuffer}) => {
+    const req = PostTranscription.request(params)
+    const rawRequest = PostTranscription.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return PostTranscription.client(serialization).from(rawResponse)
   },
   OpenSession: async (params: {"body": OpenSessionRequest}) => {
     const req = OpenSession.request(params)
@@ -334,6 +349,24 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = ResetHarness.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return ResetHarness.client(serialization).from(rawResponse)
+  },
+  GetTranscription: async () => {
+    const req = GetTranscription.request()
+    const rawRequest = GetTranscription.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetTranscription.client(serialization).from(rawResponse)
+  },
+  InstallTranscription: async () => {
+    const req = InstallTranscription.request()
+    const rawRequest = InstallTranscription.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return InstallTranscription.client(serialization).from(rawResponse)
+  },
+  RemoveSpeechModel: async (params: {"name": string}) => {
+    const req = RemoveSpeechModel.request(params)
+    const rawRequest = RemoveSpeechModel.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RemoveSpeechModel.client(serialization).from(rawResponse)
   },
   GetCalendar: async (params: {"from": string | undefined, "to": string | undefined}) => {
     const req = GetCalendar.request(params)

@@ -154,9 +154,24 @@ type VoiceNoteReceipt {
   sessionId: SessionId?
 }
 
-/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0057); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. */
+/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0057); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. 503 transcription-off: transcription is switched off or not installed on the laptop (ADR 0060), and the description says which; the phone also sends it again later. */
 endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant} -> {
   200 -> VoiceNoteReceipt
+  400 -> Problem
+  422 -> Problem
+  503 -> Problem
+}
+
+/* The words spoken in speech the client recorded in a conversation (ADR 0061), for its composer. */
+type Transcript {
+  text: String
+}
+
+/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. The backend transcribes it with Whisper on the
+   laptop and stores neither the audio nor the text. 400 invalid-fields: an empty body. 422 transcription-unreadable.
+   503 transcription-off (switched off or not installed; the description says which) or transcription-unavailable. */
+endpoint PostTranscription POST Bytes /transcriptions -> {
+  200 -> Transcript
   400 -> Problem
   422 -> Problem
   503 -> Problem
@@ -432,6 +447,15 @@ type AttachmentSettings {
   documentTokens: Integer?
 }
 
+/* Transcription on the laptop of voice notes and of the composer's microphone (ADR 0060, ADR 0061). model: a name of
+   TranscriptionView.models. idleMinutes: the backend stops the Whisper server it started once it had nothing to
+   transcribe for this long, so its memory is free. */
+type TranscriptionSettings {
+  enabled: Boolean?,
+  model: String?,
+  idleMinutes: Integer?
+}
+
 type ConnectorSwitch {
   enabled: Boolean?
 }
@@ -450,6 +474,7 @@ type HarnessSettings {
   mailAssist: MailAssistSettings?,
   rounds: RoundSettings?,
   attachments: AttachmentSettings?,
+  transcription: TranscriptionSettings?,
   connectors: ConnectorSettings?
 }
 
@@ -496,6 +521,60 @@ endpoint SaveHarness PUT HarnessSettings /harness -> {
 /* Removes every saved value: the configuration applies again. */
 endpoint ResetHarness DELETE /harness -> {
   200 -> HarnessView
+}
+
+/* A Whisper model the backend can install (ADR 0060). bytes: its size on disk. installed: on disk with that size. */
+type SpeechModelView {
+  name: String,
+  label: String,
+  bytes: Integer,
+  note: String,
+  installed: Boolean
+}
+
+/* state: idle, program (installing whisper-server), model (downloading model: doneBytes of totalBytes) or failed
+   (problem says where, for the user). */
+type SpeechInstall {
+  state: String,
+  model: String?,
+  doneBytes: Integer?,
+  totalBytes: Integer?,
+  problem: String?
+}
+
+/* enabled, model and idleMinutes are the Harness Settings of transcription; change them with PUT /harness.
+   program: the path of the whisper-server found, absent when it is not installed. installer: how the install gets it
+   here, such as Homebrew; absent when it cannot. server: unconfigured (transcription.base_url is empty), stopped,
+   loading (the backend started it, serverModel is loading), running (the backend runs it with serverModel; it holds
+   that model in memory) or elsewhere (another program runs one, such as make whisper; the backend never stops it). */
+type TranscriptionView {
+  enabled: Boolean,
+  model: String,
+  idleMinutes: Integer,
+  program: String?,
+  installer: String?,
+  models: SpeechModelView[],
+  server: String,
+  serverModel: String?,
+  install: SpeechInstall
+}
+
+endpoint GetTranscription GET /transcription -> {
+  200 -> TranscriptionView
+}
+
+/* Starts the install in the background: whisper-server when it is not found, then the chosen model when it is not on
+   disk, checked against its size and SHA-256. Poll GetTranscription for its progress. 409 install-running: one runs;
+   409 transcription-unconfigured: transcription.base_url is empty or not on loopback. */
+endpoint InstallTranscription POST /transcription/install -> {
+  202 -> TranscriptionView
+  409 -> Problem
+}
+
+/* Deletes a downloaded model, after it stops the server the backend runs with it. 404 unknown-model. */
+endpoint RemoveSpeechModel DELETE /transcription/models/{name: String} -> {
+  200 -> TranscriptionView
+  404 -> Problem
 }
 
 /* One event from the user's calendar (ADR 0023). start carries the offset of place.zone, so a client reads the date

@@ -20,6 +20,7 @@ mod round;
 mod sessions;
 mod sync;
 mod tasks;
+mod transcription;
 mod vault;
 mod voice_notes;
 
@@ -44,6 +45,7 @@ pub use round::RoundService;
 pub use sessions::SessionService;
 pub use sync::{MAX_DELETES_PER_SYNC, SyncService, Syncs};
 pub use tasks::{TaskService, TaskTaint};
+pub use transcription::TranscriptionService;
 pub use vault::{VaultService, VaultTasks, VaultTools};
 pub use voice_notes::VoiceNoteService;
 
@@ -56,8 +58,8 @@ use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
     Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore, MailAssistStore,
     ModeStore, ModelGateway, NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension,
-    RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore,
-    ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
+    RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SpeechServer, SyncStore,
+    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -93,8 +95,10 @@ pub struct Ports {
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
     pub calendar: Arc<dyn Calendar>,
-    /// Turns a voice note into text (ADR 0056).
+    /// Turns a voice note into text (ADR 0056), once `speech` has a server ready.
     pub transcriber: Arc<dyn Transcriber>,
+    /// Starts, stops and installs the Whisper server on this machine (ADR 0060).
+    pub speech: Arc<dyn SpeechServer>,
     /// The Connectors the user connected. Empty: the model is offered no tools.
     pub connectors: Vec<Arc<dyn Connector>>,
     /// None turns the Notebook off.
@@ -136,6 +140,7 @@ pub struct Services {
     pub backlog: Arc<Backlog>,
     pub calendar: Arc<CalendarService>,
     pub voice_notes: Arc<VoiceNoteService>,
+    pub transcription: Arc<TranscriptionService>,
     pub mail: Arc<MailService>,
     pub mail_assist: Arc<MailAssistService>,
     pub rounds: Arc<RoundService>,
@@ -252,6 +257,12 @@ impl Services {
             settings.clone(),
         ));
         let sync = Arc::new(Syncs::new(&ports));
+        let transcription = Arc::new(TranscriptionService::new(
+            ports.transcriber.clone(),
+            ports.speech.clone(),
+            settings.clone(),
+            ports.clock.clone(),
+        ));
         Ok(Self {
             attachments: Arc::new(AttachmentService::new(
                 ports.attachments.clone(),
@@ -260,10 +271,11 @@ impl Services {
                 settings.clone(),
             )),
             voice_notes: Arc::new(VoiceNoteService::new(
-                ports.transcriber.clone(),
+                transcription.clone(),
                 sessions.clone(),
                 modes.clone(),
             )),
+            transcription,
             modes,
             sessions,
             erase: Arc::new(EraseService::new(

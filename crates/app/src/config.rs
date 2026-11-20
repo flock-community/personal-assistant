@@ -11,6 +11,7 @@ use pa_application::settings::{
     AttachmentSettings, ContextParts, KindLimit, MailAssistSettings, RecallSettings, RoundSettings,
     RoundSources, Settings,
 };
+use pa_application::transcription::TranscriptionSettings;
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
 use pa_domain::vault::{DEFAULT_WRITABLE_FOLDER, VaultChoice};
 use serde::Deserialize;
@@ -345,19 +346,38 @@ pub struct InferenceConfig {
     pub enable_thinking: bool,
 }
 
-/// Speech to text for voice notes (ADR 0056): a whisper.cpp `whisper-server` on this machine. While it does not
-/// answer, or with an empty `base_url`, the backend refuses a voice note so the phone keeps it.
+/// Speech to text for voice notes and the composer's microphone (ADR 0056, ADR 0060, ADR 0061): a whisper.cpp
+/// `whisper-server` on this machine, which the backend starts when there is speech to transcribe and stops when it was
+/// idle for `idle_minutes`. While none can run, or with an empty `base_url`, the backend refuses a voice note so the
+/// phone keeps it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct TranscriptionConfig {
     pub base_url: String,
     /// A Whisper language code such as `nl` or `en`, or `auto`.
     pub language: String,
+    pub enabled: bool,
+    /// One of `pa_application::transcription::SPEECH_MODELS`.
+    pub model: String,
+    pub idle_minutes: u32,
+    /// Where the models are kept; `~` is the home folder. `make whisper` keeps them there too.
+    pub models_dir: String,
+    /// The `whisper-server` program. Empty: looked up on `PATH`, in the Homebrew folders and in the Linux build.
+    pub program: String,
 }
 
 impl Default for TranscriptionConfig {
     fn default() -> Self {
-        Self { base_url: "http://127.0.0.1:8002".into(), language: "auto".into() }
+        let settings = TranscriptionSettings::default();
+        Self {
+            base_url: "http://127.0.0.1:8002".into(),
+            language: "auto".into(),
+            enabled: settings.enabled,
+            model: settings.model,
+            idle_minutes: settings.idle_minutes,
+            models_dir: "~/models/whisper".into(),
+            program: String::new(),
+        }
     }
 }
 
@@ -741,7 +761,27 @@ impl Config {
                 .context("assistant.name must be 1 to 40 characters on one line")?,
             vault: self.vault_choice(),
             attachments: (&self.attachments).into(),
+            transcription: {
+                let t = &self.transcription;
+                if pa_application::transcription::speech_model(&t.model).is_none() {
+                    bail!("transcription.model {} is not a Whisper model the backend knows", t.model);
+                }
+                if t.idle_minutes > 1440 {
+                    bail!("transcription.idle_minutes must be from 0 to 1440");
+                }
+                TranscriptionSettings {
+                    enabled: t.enabled,
+                    model: t.model.clone(),
+                    idle_minutes: t.idle_minutes,
+                }
+            },
         })
+    }
+
+    /// The folder the Whisper models are kept in, or None when `transcription.models_dir` is blank or names `~`
+    /// without a home folder.
+    pub fn speech_models_dir(&self, environment: &dyn Environment) -> Option<PathBuf> {
+        expand_home(&self.transcription.models_dir, environment)
     }
 
     /// The configured Vault, or None when `vault.path` is blank.
@@ -793,6 +833,9 @@ impl Config {
         config.mail_assist = s.mail_assist.into();
         config.rounds = s.rounds.into();
         config.attachments = s.attachments.into();
+        config.transcription.enabled = s.transcription.enabled;
+        config.transcription.model = s.transcription.model.clone();
+        config.transcription.idle_minutes = s.transcription.idle_minutes;
         config.inference.enable_thinking = harness.enable_thinking;
         config.connectors.gmail.enabled = harness.connectors.gmail;
         config.connectors.web_search.enabled = harness.connectors.web_search;
@@ -810,6 +853,12 @@ impl Config {
             ("inference.embedding_model", self.inference.embedding_model.clone()),
             ("notebook.path", self.notebook_folder(environment).map(|path| path.display().to_string())),
             ("connectors.web_search.url", Some(self.connectors.web_search.url.clone())),
+            ("transcription.base_url", Some(self.transcription.base_url.clone())),
+            ("transcription.language", Some(self.transcription.language.clone())),
+            (
+                "transcription.models_dir",
+                self.speech_models_dir(environment).map(|path| path.display().to_string()),
+            ),
         ];
         fixed.extend(
             crate::extensions::shipped(self)

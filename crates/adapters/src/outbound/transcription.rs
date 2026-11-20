@@ -12,6 +12,10 @@ use serde::Deserialize;
 
 use super::egress::{Egress, GuardedClient};
 
+mod server;
+
+pub use server::{WHISPER_CPP_TAG, WhisperProcess, WhisperProcessConfig};
+
 pub struct WhisperServer {
     client: GuardedClient,
     inference: String,

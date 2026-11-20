@@ -167,6 +167,23 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
+    id: "transcription",
+    title: "Transcription",
+    hint: "Whisper on the laptop. The switch and the model are in the Transcription section.",
+    fields: [
+      {
+        key: "transcription.idle_minutes",
+        label: "Stop Whisper after",
+        kind: "count",
+        min: 0,
+        max: 1440,
+        unit: "min",
+        hint: "With nothing to transcribe for this long, the backend stops the Whisper server and its memory is free. 0 stops it as soon as each transcription is done; the next one loads the model again, in about a second.",
+        advanced: true,
+      },
+    ],
+  },
+  {
     id: "connectors",
     title: "Connectors",
     hint: "A Connector also needs its credentials. Every call still asks for an Approval.",

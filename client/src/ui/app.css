@@ -1598,6 +1598,22 @@ body {
     outline-offset: -1px;
   }
 
+  .dictation-button {
+    gap: 0.35rem;
+    padding-inline: 0.5rem;
+  }
+
+  .dictation-button[data-state="recording"] {
+    color: var(--color-danger);
+    background: color-mix(in oklab, var(--color-danger) 14%, transparent);
+    animation: dictation-pulse 1.6s ease-in-out infinite;
+  }
+
+  .dictation-button[data-state="transcribing"] {
+    color: var(--color-accent);
+    cursor: progress;
+  }
+
   .composer[data-dragging] .command-bar {
     border-color: var(--color-accent);
     box-shadow: inset 0 0 30px color-mix(in oklab, var(--color-accent) 22%, transparent);
@@ -2447,6 +2463,17 @@ body {
 @keyframes spin-back {
   to {
     transform: rotate(-360deg);
+  }
+}
+
+/* The microphone while it records: its colour pulses, and it keeps its place and size so it stays easy to press. */
+@keyframes dictation-pulse {
+  0%,
+  100% {
+    background: color-mix(in oklab, var(--color-danger) 8%, transparent);
+  }
+  50% {
+    background: color-mix(in oklab, var(--color-danger) 26%, transparent);
   }
 }
 

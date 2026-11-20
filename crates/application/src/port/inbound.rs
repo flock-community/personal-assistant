@@ -20,9 +20,10 @@ use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, 
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
-    ErasedData, ErasedVaultNotes, ExtensionDescription, MemoryShortfall, ModelError, ModelSwitch,
-    ServedModels, StoreError,
+    ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal, MemoryShortfall, ModelError,
+    ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
 };
+use crate::transcription::TranscriptionSettings;
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
 /// for the batch; a client group ref maps every batch with that ref to one Session (ADR 0011).
@@ -155,6 +156,9 @@ pub enum VoiceNoteOutcome {
     Unavailable,
     /// The transcription server refused this audio. The device keeps the voice note for the user to decide on.
     Unreadable,
+    /// Transcription is switched off or not installed on this machine (ADR 0060). The device keeps the voice note
+    /// and sends it again. The text says why, for the user.
+    Off(String),
 }
 
 /// A file the client uploads before the Message it is sent with (ADR 0059). The client mints `id`; an upload sent again
@@ -196,6 +200,36 @@ pub trait VoiceNotes: Send + Sync {
     /// Message. A repeated `message_id` is stored
     /// once (ADR 0010).
     async fn receive(&self, note: VoiceNote) -> Result<VoiceNoteOutcome, StoreError>;
+}
+
+/// The Transcription of voice notes on this machine as the client's Settings show it (ADR 0060).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscriptionView {
+    pub settings: TranscriptionSettings,
+    pub status: SpeechStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallOutcome {
+    Started(Box<TranscriptionView>),
+    Refused(InstallRefusal),
+}
+
+/// Install, look at and remove what the laptop transcribes with (ADR 0060). Switching it on and choosing the model are
+/// Harness Settings.
+#[async_trait]
+pub trait Transcription: Send + Sync {
+    async fn view(&self) -> TranscriptionView;
+
+    /// Installs what the chosen model needs, in the background.
+    async fn install(&self) -> InstallOutcome;
+
+    /// Removes a downloaded model. None: no model of that name is in the list.
+    async fn remove(&self, model: &str) -> Result<Option<TranscriptionView>, StoreError>;
+
+    /// The words spoken in `audio`, a WAV file the client recorded in a conversation (ADR 0061). Nothing is stored:
+    /// the client puts the text in its composer, and the user sends it or not.
+    async fn transcribe(&self, audio: Vec<u8>) -> Result<String, TranscriptionError>;
 }
 
 /// Erase as the user asks for it (ADR 0013): a find step that destroys nothing, then an erase of the Facts the user

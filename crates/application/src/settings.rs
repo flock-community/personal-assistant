@@ -4,6 +4,8 @@ use pa_domain::attachment::{AttachmentKind, MediaSupport};
 use pa_domain::context::{Budget, OnboardingLength, Place};
 use pa_domain::vault::VaultChoice;
 
+use crate::transcription::TranscriptionSettings;
+
 /// How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), the cosine
 /// distance a vector match may not exceed (ADR 0017), and how many of the user's last turns before the batch form
 /// the window query.
@@ -118,6 +120,8 @@ pub struct Settings {
     /// The Vault the configuration names (ADR 0037); one the user saves in the client takes its place.
     pub vault: Option<VaultChoice>,
     pub attachments: AttachmentSettings,
+    /// Whether and how the backend transcribes a voice note (ADR 0060).
+    pub transcription: TranscriptionSettings,
 }
 
 impl Default for Settings {
@@ -177,6 +181,7 @@ impl Default for Settings {
                 max_video_mb: 200,
                 document_tokens: 4_000,
             },
+            transcription: TranscriptionSettings::default(),
         }
     }
 }

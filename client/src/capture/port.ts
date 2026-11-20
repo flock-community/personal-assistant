@@ -508,6 +508,44 @@ export interface VaultView {
   available: boolean;
 }
 
+/** A Whisper model the laptop can install (ADR 0060). `bytes`: its size on disk. */
+export interface SpeechModel {
+  name: string;
+  label: string;
+  bytes: number;
+  note: string;
+  installed: boolean;
+}
+
+/** What the install is doing: installing whisper-server, downloading a model, or where the last one stopped. */
+export type SpeechInstall =
+  | { state: "idle" }
+  | { state: "program" }
+  | { state: "model"; model: string; doneBytes: number; totalBytes: number }
+  | { state: "failed"; problem: string };
+
+/**
+ * Whether the laptop is running the Whisper server: not configured, stopped, loading or running (the backend started
+ * it with `serverModel`), or elsewhere (another program runs it, such as `make whisper`, and the backend never stops it).
+ */
+export type SpeechServer = "unconfigured" | "stopped" | "loading" | "running" | "elsewhere";
+
+/**
+ * The Transcription of voice notes on the laptop (ADR 0060). `enabled`, `model` and `idleMinutes` are Harness Settings.
+ * `program` is the path of the whisper-server found; `installer` says how the install gets it, such as Homebrew.
+ */
+export interface TranscriptionView {
+  enabled: boolean;
+  model: string;
+  idleMinutes: number;
+  program?: string;
+  installer?: string;
+  models: SpeechModel[];
+  server: SpeechServer;
+  serverModel?: string;
+  install: SpeechInstall;
+}
+
 /** A project at the Connector. `chosen`: the Sync keeps its tasks as Linked Tasks. */
 export interface SyncProject {
   projectId: string;
@@ -747,6 +785,16 @@ export interface Transport {
   chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
   /** Forgets the Vault chosen in the client: the configured one applies again. */
   forgetVault(): Promise<VaultView>;
+  getTranscription(): Promise<TranscriptionView>;
+  /**
+   * The words spoken in `wav`, recorded in a conversation, for the composer (ADR 0061). Nothing is stored. Rejects with
+   * BackendRejected "transcription-off", "transcription-unavailable" or "transcription-unreadable".
+   */
+  transcribe(wav: Blob): Promise<string>;
+  /** Starts the install of whisper-server and the chosen model. Rejects with "install-running" or "transcription-unconfigured". */
+  installTranscription(): Promise<TranscriptionView>;
+  /** Deletes a downloaded model. Rejects with "unknown-model". */
+  removeSpeechModel(name: string): Promise<TranscriptionView>;
   /** Every task Extension the backend has, also one with no token. */
   listSyncs(): Promise<SyncView[]>;
   /** The user's answer to what the Extension reads and changes. Requests a Sync. Rejects with "no-token". */

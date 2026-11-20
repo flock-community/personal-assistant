@@ -3085,6 +3085,130 @@ impl crate::port::outbound::Transcriber for ScriptedTranscriber {
     }
 }
 
+/// A Whisper server that starts and stops in memory (ADR 0060), and records the installs and removals asked of it.
+pub struct FakeSpeechServer {
+    installed: Mutex<Vec<String>>,
+    state: Mutex<crate::port::outbound::SpeechServerState>,
+    failing: Option<String>,
+    installs: Mutex<Vec<String>>,
+    removed: Mutex<Vec<String>>,
+    starts: Mutex<usize>,
+}
+
+impl FakeSpeechServer {
+    fn with(
+        installed: &[&str],
+        state: crate::port::outbound::SpeechServerState,
+        failing: Option<&str>,
+    ) -> Self {
+        Self {
+            installed: Mutex::new(installed.iter().map(|name| name.to_string()).collect()),
+            state: Mutex::new(state),
+            failing: failing.map(str::to_string),
+            installs: Mutex::new(Vec::new()),
+            removed: Mutex::new(Vec::new()),
+            starts: Mutex::new(0),
+        }
+    }
+
+    /// A server another program runs, such as `make whisper`: it is always ready, and a stop does not reach it.
+    pub fn elsewhere() -> Self {
+        Self::with(&[], crate::port::outbound::SpeechServerState::Elsewhere, None)
+    }
+
+    /// The program and every model are installed; no server runs.
+    pub fn installed() -> Self {
+        let names: Vec<&str> = crate::transcription::SPEECH_MODELS.iter().map(|m| m.name).collect();
+        Self::with(&names, crate::port::outbound::SpeechServerState::Stopped, None)
+    }
+
+    /// The program is installed and no model is.
+    pub fn empty() -> Self {
+        Self::with(&[], crate::port::outbound::SpeechServerState::Stopped, None)
+    }
+
+    /// Installed, and the server does not start.
+    pub fn failing(cause: &str) -> Self {
+        Self { failing: Some(cause.into()), ..Self::installed() }
+    }
+
+    pub fn state(&self) -> crate::port::outbound::SpeechServerState {
+        self.state.lock().unwrap().clone()
+    }
+
+    pub fn installs(&self) -> Vec<String> {
+        self.installs.lock().unwrap().clone()
+    }
+
+    pub fn removed(&self) -> Vec<String> {
+        self.removed.lock().unwrap().clone()
+    }
+
+    /// How many times a server was started.
+    pub fn starts(&self) -> usize {
+        *self.starts.lock().unwrap()
+    }
+}
+
+#[async_trait]
+impl crate::port::outbound::SpeechServer for FakeSpeechServer {
+    async fn status(&self) -> crate::port::outbound::SpeechStatus {
+        crate::port::outbound::SpeechStatus {
+            configured: true,
+            program: Some("/opt/homebrew/bin/whisper-server".into()),
+            installer: Some("Homebrew".into()),
+            installed: self.installed.lock().unwrap().clone(),
+            server: self.state(),
+            install: crate::port::outbound::InstallState::Idle,
+        }
+    }
+
+    async fn ready(
+        &self,
+        model: &'static crate::transcription::SpeechModel,
+    ) -> Result<(), crate::port::outbound::NotReady> {
+        use crate::port::outbound::{NotReady, SpeechServerState};
+        let mut state = self.state.lock().unwrap();
+        if *state == SpeechServerState::Elsewhere {
+            return Ok(());
+        }
+        if let Some(cause) = &self.failing {
+            return Err(NotReady::Failed(cause.clone()));
+        }
+        if !self.installed.lock().unwrap().iter().any(|name| name == model.name) {
+            return Err(NotReady::NotInstalled(format!("The model {} is not installed", model.name)));
+        }
+        if *state != (SpeechServerState::Running { model: model.name.into() }) {
+            *self.starts.lock().unwrap() += 1;
+        }
+        *state = SpeechServerState::Running { model: model.name.into() };
+        Ok(())
+    }
+
+    async fn stop(&self) {
+        use crate::port::outbound::SpeechServerState;
+        let mut state = self.state.lock().unwrap();
+        if *state != SpeechServerState::Elsewhere {
+            *state = SpeechServerState::Stopped;
+        }
+    }
+
+    fn install(
+        &self,
+        model: &'static crate::transcription::SpeechModel,
+    ) -> Result<(), crate::port::outbound::InstallRefusal> {
+        self.installs.lock().unwrap().push(model.name.into());
+        self.installed.lock().unwrap().push(model.name.into());
+        Ok(())
+    }
+
+    async fn remove(&self, model: &'static crate::transcription::SpeechModel) -> Result<(), StoreError> {
+        self.removed.lock().unwrap().push(model.name.into());
+        self.installed.lock().unwrap().retain(|name| name != model.name);
+        Ok(())
+    }
+}
+
 /// The fakes, wired as the ports the services take.
 #[derive(Clone)]
 pub struct Fakes {
@@ -3095,6 +3219,8 @@ pub struct Fakes {
     pub calendar: Option<Arc<FakeCalendar>>,
     pub folder: Option<Arc<InMemoryFolder>>,
     pub transcriber: Option<Arc<ScriptedTranscriber>>,
+    /// The Whisper server (ADR 0060): by default one another program runs, so a voice note is transcribed at once.
+    pub speech: Arc<FakeSpeechServer>,
     pub gmail: Option<Arc<FakeGmail>>,
     pub vault: Arc<InMemoryVault>,
     pub task_extension: Option<Arc<FakeTaskExtension>>,
@@ -3112,6 +3238,7 @@ impl Fakes {
             calendar: None,
             folder: None,
             transcriber: None,
+            speech: Arc::new(FakeSpeechServer::elsewhere()),
             gmail: None,
             vault: Arc::new(InMemoryVault::default()),
             task_extension: None,
@@ -3159,6 +3286,11 @@ impl Fakes {
         self
     }
 
+    pub fn with_speech_server(mut self, server: FakeSpeechServer) -> Self {
+        self.speech = Arc::new(server);
+        self
+    }
+
     pub fn with_folder(mut self) -> Self {
         self.folder = Some(Arc::new(InMemoryFolder::default()));
         self
@@ -3200,6 +3332,7 @@ impl Fakes {
                 Some(transcriber) => transcriber.clone(),
                 None => Arc::new(crate::port::outbound::NoTranscriber),
             },
+            speech: self.speech.clone(),
             connectors: self
                 .connectors
                 .iter()

@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, ty
 import { BackendRejected, type AttachmentInfo, type Mode, type ModeCatalog, type PendingAttachment } from "../capture/port";
 import { MAX_ATTACHMENTS, filesOf, localInfo, pendingAttachment, readableSize, refusalText } from "./attachments";
 import { useAssistantName } from "./assistantName";
+import { DictationButton, insertSpoken } from "./DictationButton";
 import { menuModes, modeInfo } from "./modes";
 import { ariaKeys, isMac, keysLabel } from "./shortcuts";
 
@@ -25,6 +26,7 @@ export function Composer({
   autoFocus,
   onHasTextChange,
   offered,
+  transcribe,
 }: {
   /** Resolves true once the text and files are captured, or a command in it ran; the field clears only then. */
   onCapture: (text: string, mode: Mode, attachments: PendingAttachment[]) => Promise<boolean>;
@@ -44,6 +46,11 @@ export function Composer({
    * user to send, after what they already typed. A new key offers again.
    */
   offered?: { key: number; text: string };
+  /**
+   * Transcribes speech recorded here with Whisper on the laptop (ADR 0061). Absent while the laptop cannot transcribe,
+   * or inside the Android app: then the composer shows no microphone.
+   */
+  transcribe?: (wav: Blob) => Promise<string>;
 }) {
   const name = useAssistantName();
   const [text, setText] = useState("");
@@ -80,6 +87,18 @@ export function Composer({
   function setTextAndReportEmptiness(value: string) {
     setText(value);
     onHasTextChange(value.length > 0 || attached.length > 0);
+  }
+
+  /** What Whisper heard goes in at the cursor, for the user to read and send. */
+  function takeSpoken(spoken: string) {
+    const field = fieldRef.current;
+    const next = insertSpoken(field?.value ?? text, spoken, field?.selectionStart ?? text.length);
+    setTextAndReportEmptiness(next.text);
+    setNotice(undefined);
+    requestAnimationFrame(() => {
+      field?.focus();
+      field?.setSelectionRange(next.cursor, next.cursor);
+    });
   }
 
   function settle(id: string, change: (a: Attached) => Attached) {
@@ -223,6 +242,9 @@ export function Composer({
             role="menu"
             aria-label="Mode"
             onKeyDown={onMenuKeyDown}
+            // WebKit (Safari, the desktop app) does not focus a button on click: pressing an option would blur the
+            // focused one with no relatedTarget, and the blur below would close the menu before the click lands.
+            onMouseDown={(event) => event.preventDefault()}
             className="mode-menu hud-popover bottom-full left-0 mb-2 w-[25rem] max-w-full"
           >
             <p aria-hidden="true" className="hud-label m-0 px-3 pt-2 pb-1">
@@ -297,7 +319,9 @@ export function Composer({
             aria-keyshortcuts={ariaKeys(MODE_KEY)}
             aria-label={`Mode: ${current.name}. Change mode`}
             title={`${current.name}${current.description ? `: ${current.description}` : ""} (${keysLabel(MODE_KEY)})`}
-            onClick={() => setMenuOpen((open) => !open)}
+            // As on the menu: in WebKit, pressing the switch would close the open menu on blur and the click reopen it.
+            onMouseDown={(event) => menuOpen && event.preventDefault()}
+            onClick={() => (menuOpen ? closeMenu() : setMenuOpen(true))}
             className="mode-switch flex-none self-stretch"
           >
             <span aria-hidden="true" className="mode-symbol">
@@ -327,6 +351,7 @@ export function Composer({
               <path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2" />
             </svg>
           </button>
+          {transcribe && <DictationButton transcribe={transcribe} onText={takeSpoken} onProblem={setNotice} />}
           <div className="min-w-0 flex-1">
             <textarea
               ref={fieldRef}
