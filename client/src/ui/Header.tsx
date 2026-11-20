@@ -4,6 +4,7 @@ import { memoryLightText, shortfallSentence } from "./memory";
 import { useAssistantName } from "./assistantName";
 import { Clock } from "./Clock";
 import { DesktopUpdate } from "./DesktopUpdate";
+import { Icon } from "./Icon";
 import { Reactor } from "./Reactor";
 import type { ReactorState } from "./reactorState";
 import { ThemeControl } from "./ThemeControl";
@@ -44,6 +45,9 @@ export interface HeaderProps {
   /** The settings page (ADR 0036). */
   settingsOpen: boolean;
   onToggleSettings: () => void;
+  /** The Features page (ADR 0062). */
+  featuresOpen: boolean;
+  onToggleFeatures: () => void;
 }
 
 /** A drawer toggle: an icon on a phone, the word beside it from sm up. The word is the name either way. */
@@ -87,6 +91,8 @@ export function Header({
   onToggleTelemetry,
   settingsOpen,
   onToggleSettings,
+  featuresOpen,
+  onToggleFeatures,
 }: HeaderProps) {
   const name = useAssistantName();
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -123,6 +129,16 @@ export function Header({
           icon={<path d="M2 14V9M6 14V5M10 14V7M14 14V2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />}
         />
         <DesktopUpdate />
+        <button
+          type="button"
+          aria-pressed={featuresOpen}
+          aria-label="Features"
+          title="Features"
+          onClick={onToggleFeatures}
+          className="hud-button hud-button-quiet min-w-11 flex-none"
+        >
+          <Icon name="features" />
+        </button>
         <button
           type="button"
           aria-pressed={settingsOpen}

@@ -1850,6 +1850,146 @@ body {
     color: var(--color-accent);
   }
 
+  /* The Features page (ADR 0062): the list of one tab beside the detail of the Feature selected; stacked on a phone. */
+  .page-wide {
+    max-width: 80rem;
+  }
+
+  .features-layout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 1rem;
+  }
+
+  .features-list {
+    display: flex;
+    flex: 1 1 18rem;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+  }
+
+  .features-detail {
+    flex: 999 1 32rem;
+    min-width: 0;
+    padding: 1rem 1.25rem 1.25rem;
+  }
+
+  /* One cut box: the Feature on the left, its switch or next step in the last section, behind a divider. */
+  .feature-row {
+    --cut: 5px;
+    --edge: var(--color-line-soft);
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    border: 1px solid var(--color-line-soft);
+    clip-path: polygon(
+      var(--cut) 0,
+      calc(100% - var(--cut)) 0,
+      100% var(--cut),
+      100% calc(100% - var(--cut)),
+      calc(100% - var(--cut)) 100%,
+      var(--cut) 100%,
+      0 calc(100% - var(--cut)),
+      0 var(--cut)
+    );
+  }
+
+  .feature-row::after {
+    --edge-width: 1px;
+    content: "";
+    position: absolute;
+    inset: -1px;
+    pointer-events: none;
+    background:
+      linear-gradient(to bottom right, var(--edge) calc(50% + var(--edge-width)), transparent 0) top left / var(--cut) var(--cut) no-repeat,
+      linear-gradient(to bottom left, var(--edge) calc(50% + var(--edge-width)), transparent 0) top right / var(--cut) var(--cut) no-repeat,
+      linear-gradient(to top left, var(--edge) calc(50% + var(--edge-width)), transparent 0) bottom right / var(--cut) var(--cut) no-repeat,
+      linear-gradient(to top right, var(--edge) calc(50% + var(--edge-width)), transparent 0) bottom left / var(--cut) var(--cut) no-repeat;
+  }
+
+  .feature-row:has(> .feature-row-select:enabled:hover) {
+    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+  }
+
+  .feature-row:has(> .feature-row-select[aria-pressed="true"]) {
+    --edge: var(--color-line);
+    border-color: var(--color-line);
+    background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+  }
+
+  .feature-row-select {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+    min-height: 3rem;
+    padding: 0.375rem 0.625rem;
+    text-align: left;
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+
+  .feature-row-select[aria-pressed="true"] {
+    color: var(--color-accent-strong);
+  }
+
+  .feature-row-select:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -3px;
+  }
+
+  .feature-row-end {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    min-width: 3.25rem;
+    padding: 0 0.625rem;
+    border-left: 1px solid var(--edge);
+  }
+
+  .feature-icon {
+    --cut: 4px;
+    --edge: var(--color-line);
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    font-family: var(--font-display);
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-accent);
+    background: var(--bevel), color-mix(in oklab, var(--color-accent) 6%, transparent);
+    border: 1px solid var(--color-line);
+  }
+
+  .feature-icon-large {
+    width: 3.5rem;
+    height: 3.5rem;
+    font-size: 1.25rem;
+  }
+
+  /* The icon file is a shape; the theme gives it its colour. */
+  .feature-icon-mask {
+    width: 62%;
+    height: 62%;
+    background: currentColor;
+    mask: var(--feature-icon) center / contain no-repeat;
+  }
+
+  .feature-shots {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem;
+  }
+
   .record {
     --cut: 4px;
     --edge: var(--color-line-soft);
@@ -2117,11 +2257,44 @@ body {
     border-color: var(--color-line);
   }
 
+  /* A HUD toggle: a square track with a square knob that slides to the right and glows when on. */
   .settings-switch {
-    width: 1.25rem;
+    appearance: none;
+    flex: none;
+    width: 2.25rem;
     height: 1.25rem;
-    accent-color: var(--color-accent);
+    margin: 0;
+    border: 1px solid var(--color-line);
+    background:
+      linear-gradient(var(--color-muted), var(--color-muted)) no-repeat 3px 50% / 0.75rem 0.75rem,
+      color-mix(in oklab, var(--color-page) 60%, transparent);
     cursor: pointer;
+    transition:
+      background-position 120ms ease,
+      border-color 120ms ease;
+  }
+
+  .settings-switch:checked {
+    border-color: var(--color-accent);
+    background:
+      linear-gradient(var(--color-accent), var(--color-accent)) no-repeat calc(100% - 3px) 50% / 0.75rem 0.75rem,
+      color-mix(in oklab, var(--color-accent) 16%, transparent);
+    box-shadow: 0 0 8px color-mix(in oklab, var(--color-accent) 35%, transparent);
+  }
+
+  .settings-switch:enabled:hover {
+    border-color: var(--color-accent);
+  }
+
+  .settings-switch:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .settings-switch {
+      transition: none;
+    }
   }
 
   .settings-switch:focus-visible,
@@ -2151,6 +2324,14 @@ body {
     padding: 0.75rem 0;
     background: var(--color-page);
     border-top: 1px solid var(--color-line-soft);
+  }
+
+  /* In a Feature's detail the Save sits in the panel: no sticky bar painted in the page's colour. */
+  .feature-save {
+    position: static;
+    padding-bottom: 0;
+    background: transparent;
+    border-top: 0;
   }
 
   .settings-list {

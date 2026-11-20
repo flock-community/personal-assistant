@@ -18,6 +18,7 @@ const PATHS = {
   pencil: <path d="M2.5 13.5l.75-3 7.5-7.5 2.25 2.25-7.5 7.5zM9.5 4.25l2.25 2.25" />,
   trash: <path d="M2.5 4h11M6 4V2.5h4V4M3.75 4l.75 9.5h7l.75-9.5M6.5 6.5v4.5M9.5 6.5v4.5" />,
   warning: <path d="M8 1.75l6.5 12H1.5zM8 6v4M8 11.75v.5" />,
+  features: <path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM11.5 9v5M9 11.5h5" />,
   grip:<path d="M6 3.5h.01M10 3.5h.01M6 8h.01M10 8h.01M6 12.5h.01M10 12.5h.01" />,
 };
 

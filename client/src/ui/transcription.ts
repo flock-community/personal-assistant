@@ -45,9 +45,9 @@ export function laptopNote(view: TranscriptionView): string | undefined {
   if (ready(view)) return undefined;
   if (view.server === "unconfigured") return "The laptop is not set up to transcribe. Voice notes wait on this phone.";
   if (!view.enabled) {
-    return "Transcription is switched off on the laptop. Voice notes wait on this phone until you switch it on under Transcription, or transcribe on this phone.";
+    return "Transcription is switched off on the laptop. Voice notes wait on this phone until you switch it on under Features, Voice notes, or transcribe on this phone.";
   }
-  return "Whisper is not installed on the laptop. Voice notes wait on this phone until you install it under Transcription.";
+  return "Whisper is not installed on the laptop. Voice notes wait on this phone until you install it under Features, Voice notes.";
 }
 
 /** The label of the Install button, or undefined when everything the chosen model needs is there. */

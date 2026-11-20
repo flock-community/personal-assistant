@@ -213,6 +213,14 @@ _Avoid_: Plugin, provider, adapter, integration
 A key-value store in the database that belongs to one Extension, where it keeps what it needs between requests, such as the token for its Connector. An Extension reaches only its own keys. Every value is secret: no route, log line or export shows one. It is setup, so Erase Everything leaves it.
 _Avoid_: Settings, config, vault
 
+**Feature**:
+An optional part of the assistant that the user installs, sets up and switches on, on the Features page: a Connector, an Extension, or a capability of the backend such as Voice notes. The build ships every Feature; none is fetched. It goes through Install, then Set up, then its switch, and skips a step it does not need. The switch is apart from the setup, so switching it off keeps both. One that crosses the Custody Boundary switches on only after the user confirmed what it reaches. One that requires another does nothing while that one is off, and keeps its switch. The core of the assistant is not a Feature: the Modes, Recall and the budgets of Context Assembly stay on the settings page (ADR 0062).
+_Avoid_: Plugin, add-on, integration, module, app
+
+**Features page**:
+Where the user installs, sets up and switches on the Features: a list of the Installed or the Available ones beside the detail of one, with its Overview, Settings and Privacy. The model has none of its controls.
+_Avoid_: Marketplace, store, plugin manager
+
 **Sync**:
 Bringing the Linked Tasks and their counterparts at a Connector into agreement, in the background and outside any Session: the assistant takes in what changed at the Connector with a fixed Lookup, and sends each change the user made to a Linked Task as an Outward Act, under the Approval the user gave when they connected that Connector. A change the model made asks the user first. The model never starts one and never reads the Connector in a turn: it reads the local Tasks. It is not a Round: a Round only reads and never acts.
 _Avoid_: Import, mirror, write-back, replication

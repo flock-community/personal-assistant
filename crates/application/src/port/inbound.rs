@@ -973,4 +973,10 @@ pub trait TaskSync: Send + Sync {
 
     /// Starts a Sync now, for the user's button and after a change to a Linked item of this Extension.
     async fn run_now(&self, extension: &str) -> Result<Option<SyncView>, StoreError>;
+
+    /// Erases the local copy of what the Extension brought in (ADR 0062): its linked Projects, Linked Tasks and linked
+    /// Subtasks, and the projects it listed. Nothing is sent to the Connector, which keeps everything. A Task of the
+    /// user's own in a linked Project stays, in no Project. The token, the kept projects and the interval stay.
+    /// Connected while connected: the next Sync would bring the copy back.
+    async fn remove_local(&self, extension: &str) -> Result<SyncChange, StoreError>;
 }

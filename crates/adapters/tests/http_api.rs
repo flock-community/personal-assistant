@@ -1974,7 +1974,7 @@ async fn a_voice_note_while_transcription_is_off_or_not_installed_is_kept_on_the
     assert_eq!(api.call("PUT", "/harness", Some(off)).await.0, 200);
     let (status, problem) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
     assert_eq!((status, problem["code"].as_str()), (503, Some("transcription-off")));
-    assert_eq!(problem["description"], "Transcription is switched off in Settings");
+    assert_eq!(problem["description"], "Transcription is switched off under Features, Voice notes");
     assert!(api.fakes.transcriber.as_ref().unwrap().heard().is_empty());
 }
 

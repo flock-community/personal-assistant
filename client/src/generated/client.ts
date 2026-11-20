@@ -48,6 +48,14 @@ import {SaveSyncSettings} from "./endpoint/SaveSyncSettings"
 import {SetSyncToken} from "./endpoint/SetSyncToken"
 import {RemoveSyncToken} from "./endpoint/RemoveSyncToken"
 import {RunSync} from "./endpoint/RunSync"
+import {GetFeatures} from "./endpoint/GetFeatures"
+import {GetFeature} from "./endpoint/GetFeature"
+import {SwitchFeature} from "./endpoint/SwitchFeature"
+import {SaveFeatureSettings} from "./endpoint/SaveFeatureSettings"
+import {SetFeatureSecret} from "./endpoint/SetFeatureSecret"
+import {RemoveFeatureSecret} from "./endpoint/RemoveFeatureSecret"
+import {RunFeatureAction} from "./endpoint/RunFeatureAction"
+import {GetFeatureMedia} from "./endpoint/GetFeatureMedia"
 import {GetRounds} from "./endpoint/GetRounds"
 import {RunRound} from "./endpoint/RunRound"
 import {AnswerApproval} from "./endpoint/AnswerApproval"
@@ -164,6 +172,23 @@ import {type SyncProject} from "./model/SyncProject"
 import {type SyncView} from "./model/SyncView"
 import {type SyncSettings} from "./model/SyncSettings"
 import {type SyncToken} from "./model/SyncToken"
+import {type FeatureFieldKind} from "./model/FeatureFieldKind"
+import {type FeatureFieldOption} from "./model/FeatureFieldOption"
+import {type FeatureActionPlace} from "./model/FeatureActionPlace"
+import {type FeatureGroup} from "./model/FeatureGroup"
+import {type FeatureMedia} from "./model/FeatureMedia"
+import {type FeatureReach} from "./model/FeatureReach"
+import {type FeatureStage} from "./model/FeatureStage"
+import {type FeatureField} from "./model/FeatureField"
+import {type FeatureAction} from "./model/FeatureAction"
+import {type FeatureQuestion} from "./model/FeatureQuestion"
+import {type FeatureFieldInput} from "./model/FeatureFieldInput"
+import {type FeatureView} from "./model/FeatureView"
+import {type FeatureSwitch} from "./model/FeatureSwitch"
+import {type FeatureProblem} from "./model/FeatureProblem"
+import {type FeatureSettings} from "./model/FeatureSettings"
+import {type FeatureSecret} from "./model/FeatureSecret"
+import {type FeatureActionRequest} from "./model/FeatureActionRequest"
 import {type RoundOutcome} from "./model/RoundOutcome"
 import {type Round} from "./model/Round"
 import {type RoundBrief} from "./model/RoundBrief"
@@ -493,6 +518,54 @@ export const client = (serialization: Wirespec.Serialization, handler: RawHandle
     const rawRequest = RunSync.client(serialization).to(req)
     const rawResponse = await handler(rawRequest)
     return RunSync.client(serialization).from(rawResponse)
+  },
+  GetFeatures: async () => {
+    const req = GetFeatures.request()
+    const rawRequest = GetFeatures.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetFeatures.client(serialization).from(rawResponse)
+  },
+  GetFeature: async (params: {"id": string}) => {
+    const req = GetFeature.request(params)
+    const rawRequest = GetFeature.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetFeature.client(serialization).from(rawResponse)
+  },
+  SwitchFeature: async (params: {"id": string, "body": FeatureSwitch}) => {
+    const req = SwitchFeature.request(params)
+    const rawRequest = SwitchFeature.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SwitchFeature.client(serialization).from(rawResponse)
+  },
+  SaveFeatureSettings: async (params: {"id": string, "body": FeatureSettings}) => {
+    const req = SaveFeatureSettings.request(params)
+    const rawRequest = SaveFeatureSettings.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SaveFeatureSettings.client(serialization).from(rawResponse)
+  },
+  SetFeatureSecret: async (params: {"id": string, "key": string, "body": FeatureSecret}) => {
+    const req = SetFeatureSecret.request(params)
+    const rawRequest = SetFeatureSecret.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return SetFeatureSecret.client(serialization).from(rawResponse)
+  },
+  RemoveFeatureSecret: async (params: {"id": string, "key": string}) => {
+    const req = RemoveFeatureSecret.request(params)
+    const rawRequest = RemoveFeatureSecret.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RemoveFeatureSecret.client(serialization).from(rawResponse)
+  },
+  RunFeatureAction: async (params: {"id": string, "action": string, "body": FeatureActionRequest}) => {
+    const req = RunFeatureAction.request(params)
+    const rawRequest = RunFeatureAction.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return RunFeatureAction.client(serialization).from(rawResponse)
+  },
+  GetFeatureMedia: async (params: {"id": string, "name": string}) => {
+    const req = GetFeatureMedia.request(params)
+    const rawRequest = GetFeatureMedia.client(serialization).to(req)
+    const rawResponse = await handler(rawRequest)
+    return GetFeatureMedia.client(serialization).from(rawResponse)
   },
   GetRounds: async () => {
     const req = GetRounds.request()

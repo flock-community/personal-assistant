@@ -16,8 +16,8 @@ describe("DictationButton", () => {
   it("says why no text came, in the words of the backend where it gave them", () => {
     expect(dictationProblem(new DOMException("no", "NotAllowedError"))).toContain("microphone is not allowed");
     expect(dictationProblem(new Unreachable())).toContain("record it again");
-    expect(dictationProblem(new BackendRejected("transcription-off", "Transcription is switched off in Settings"))).toBe(
-      "Transcription is switched off in Settings",
+    expect(dictationProblem(new BackendRejected("transcription-off", "Transcription is switched off under Features, Voice notes"))).toBe(
+      "Transcription is switched off under Features, Voice notes",
     );
   });
 

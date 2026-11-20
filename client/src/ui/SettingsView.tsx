@@ -7,7 +7,6 @@ import { RoundsLine, type RoundActions } from "./RoundsLine";
 import { ExtensionSections, type SyncActions } from "./ExtensionSection";
 import { VaultSection, type VaultActions } from "./VaultSection";
 import { ModesSection, type ModeActions } from "./ModesSection";
-import { TranscriptionSection, type TranscriptionActions } from "./TranscriptionSection";
 
 const FIXED_LABELS: Record<string, string> = {
   "inference.engine": "Inference engine",
@@ -143,7 +142,6 @@ export function SettingsView({
   vault,
   phone, sync,
   rounds,
-  transcription,
 }: {
   view?: HarnessView;
   loadError?: string;
@@ -156,12 +154,13 @@ export function SettingsView({
   vault?: VaultActions;
   /** The settings of the phone, in the Android app (ADR 0044): they do not need the backend. */
   phone?: ReactNode;
-  /** The task Extensions and their Syncs have their own routes (ADR 0047). */
+  /**
+   * The task Extensions that are not a Feature, such as one the build no longer ships (ADR 0046). The others, and Whisper
+   * on the laptop, are on the Features page (ADR 0062).
+   */
   sync?: SyncActions;
   /** The last Round and its brief, read-only, under the Rounds settings (ADR 0040). */
   rounds?: RoundActions;
-  /** Whisper on the laptop and its install have their own route (ADR 0060). */
-  transcription?: TranscriptionActions;
 }) {
   const [shown, setShown] = useState<HarnessView | undefined>(view);
   const [draft, setDraft] = useState<Draft>(() => (view ? draftOf(view.settings) : {}));
@@ -377,11 +376,6 @@ export function SettingsView({
       {vault && (
         <div className="mt-8">
           <VaultSection {...vault} />
-        </div>
-      )}
-      {transcription && (
-        <div className="mt-8">
-          <TranscriptionSection {...transcription} revision={shown} />
         </div>
       )}
       {sync && <ExtensionSections {...sync} />}

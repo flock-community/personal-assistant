@@ -6,6 +6,8 @@ import { httpTransport } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
 import {
   BackendRejected,
+  FeatureQuestionAsked,
+  type FeatureView,
   Unreachable,
   type ApprovalChoice,
   type ApprovalId,
@@ -38,7 +40,6 @@ import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
 import type { SyncActions, SyncListOutcome, SyncOutcome } from "./ExtensionSection";
 import type { VaultActions, VaultOutcome } from "./VaultSection";
-import type { TranscriptionActions, TranscriptionOutcome } from "./TranscriptionSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
 import { TasksView } from "./TasksView";
@@ -51,6 +52,7 @@ import { AuditView } from "./AuditView";
 import type { MailAssistActions } from "./MailAssist";
 import { MailView } from "./MailView";
 import { SettingsView } from "./SettingsView";
+import { FeaturesView, type FeatureActions, type FeatureOutcome } from "./FeaturesView";
 import { Composer } from "./Composer";
 import { BootSequence } from "./BootSequence";
 import { AssistantName } from "./assistantName";
@@ -165,6 +167,8 @@ export function App() {
   const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
+  /** The Features page (ADR 0062). */
+  const [featuresOpen, setFeaturesOpen] = useState(false);
   /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0061). Never inside the Android app. */
   const [dictation, setDictation] = useState(false);
   const noteDictation = useCallback(
@@ -227,7 +231,7 @@ export function App() {
       current = false;
     };
   }, [tasksOpen]);
-  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || tasksOpen || calendarOpen || settings !== undefined;
+  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || tasksOpen || calendarOpen || settings !== undefined || featuresOpen;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
@@ -396,6 +400,7 @@ export function App() {
     setTasksOpen(false);
     setCalendarOpen(false);
     setSettings(undefined);
+    setFeaturesOpen(false);
   }
 
   function clearSession() {
@@ -729,6 +734,7 @@ export function App() {
       setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
+      setFeaturesOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Notebook: ${error.message}`);
@@ -749,6 +755,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setSettings(undefined);
+    setFeaturesOpen(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTasksOpen(false);
@@ -766,16 +773,37 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setSettings(undefined);
+    setFeaturesOpen(false);
     setMail(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTasksOpen(true);
   }
 
+  function onToggleFeatures() {
+    setViewError(undefined);
+    if (featuresOpen) {
+      setFeaturesOpen(false);
+      return;
+    }
+    setNotebook(undefined);
+    setAudit(undefined);
+    setPrivacy(undefined);
+    setErase(undefined);
+    setMail(false);
+    setTasksOpen(false);
+    setCalendarOpen(false);
+    setSettings(undefined);
+    setSessionsOpen(false);
+    setTelemetryOpen(false);
+    setFeaturesOpen(true);
+  }
+
   async function onToggleSettings() {
     setViewError(undefined);
     if (settings !== undefined) {
       setSettings(undefined);
+      setFeaturesOpen(false);
       return;
     }
     setNotebook(undefined);
@@ -787,6 +815,7 @@ export function App() {
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTelemetryOpen(false);
+    setFeaturesOpen(false);
     setSettings({});
     try {
       const view = await transportRef.current.getHarness();
@@ -840,6 +869,48 @@ export function App() {
       throw error;
     }
   }, []);
+  /** A call of the Features page (ADR 0062), its failure in words; a question the user must answer comes back as one. */
+  const featureCall = useCallback(
+    async (work: () => Promise<FeatureView>): Promise<FeatureOutcome> => {
+      try {
+        const value = await work();
+        // A Feature can change what the composer offers, such as its microphone.
+        void transportRef.current.getTranscription().then(noteDictation, () => undefined);
+        return { ok: true, value };
+      } catch (error) {
+        if (error instanceof Unreachable) {
+          setBackend({ kind: "unreachable" });
+          return { ok: false, problem: "Backend unreachable. Nothing was changed." };
+        }
+        if (error instanceof FeatureQuestionAsked) return { ok: false, problem: error.message, code: error.code, question: error.question };
+        if (error instanceof BackendRejected) return { ok: false, problem: error.message, code: error.code };
+        throw error;
+      }
+    },
+    [noteDictation],
+  );
+  const featureActions = useMemo<FeatureActions>(
+    () => ({
+      onList: async () => {
+        try {
+          return { ok: true, value: await transportRef.current.listFeatures() };
+        } catch (error) {
+          if (error instanceof Unreachable) {
+            setBackend({ kind: "unreachable" });
+            return { ok: false, problem: "Backend unreachable. The Features could not be read." };
+          }
+          if (error instanceof BackendRejected) return { ok: false, problem: `The backend did not return the Features: ${error.message}` };
+          throw error;
+        }
+      },
+      onSwitch: (id, on, confirmed) => featureCall(() => transportRef.current.switchFeature(id, on, confirmed)),
+      onSave: (id, values) => featureCall(() => transportRef.current.saveFeatureSettings(id, values)),
+      onSetSecret: (id, key, value) => featureCall(() => transportRef.current.setFeatureSecret(id, key, value)),
+      onRemoveSecret: (id, key) => featureCall(() => transportRef.current.removeFeatureSecret(id, key)),
+      onAction: (id, action, argument) => featureCall(() => transportRef.current.runFeatureAction(id, action, argument)),
+    }),
+    [featureCall],
+  );
   const listSyncs = useCallback(async (): Promise<SyncListOutcome> => {
     try {
       return { ok: true, value: await transportRef.current.listSyncs() };
@@ -852,6 +923,16 @@ export function App() {
       throw error;
     }
   }, []);
+  /**
+   * The task Extensions the Settings page still shows: only those that are not a Feature, such as one the build no
+   * longer ships but that stored rows still name (ADR 0046). The others are on the Features page.
+   */
+  const listOrphanSyncs = useCallback(async (): Promise<SyncListOutcome> => {
+    const all = await listSyncs();
+    if (!all.ok) return all;
+    const features = await transportRef.current.listFeatures().catch(() => [] as FeatureView[]);
+    return { ok: true, value: all.value.filter((view) => !features.some((feature) => feature.id === view.id)) };
+  }, [listSyncs]);
   const modeCall = useCallback(async (work: () => Promise<ModeCatalog>): Promise<ModesOutcome> => {
     try {
       return { ok: true, value: await work() };
@@ -884,34 +965,6 @@ export function App() {
     [vaultCall],
   );
 
-  /** A call of the settings page's Transcription section (ADR 0060), its failure in words. */
-  const transcriptionCall = useCallback(async (work: () => Promise<TranscriptionView>): Promise<TranscriptionOutcome> => {
-    try {
-      const value = await work();
-      noteDictation(value);
-      return { ok: true, value };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
-      }
-      if (error instanceof BackendRejected) return { ok: false, problem: error.message };
-      throw error;
-    }
-  }, [noteDictation]);
-  const transcriptionActions = useMemo<TranscriptionActions>(
-    () => ({
-      onLoad: () => transcriptionCall(() => transportRef.current.getTranscription()),
-      onSave: (values) =>
-        transcriptionCall(async () => {
-          await transportRef.current.saveHarness(values);
-          return transportRef.current.getTranscription();
-        }),
-      onInstall: () => transcriptionCall(() => transportRef.current.installTranscription()),
-      onRemove: (name) => transcriptionCall(() => transportRef.current.removeSpeechModel(name)),
-    }),
-    [transcriptionCall],
-  );
   /** The laptop's Transcription for the phone's settings; undefined when it cannot be read. */
   const laptopTranscription = useCallback(async (): Promise<TranscriptionView | undefined> => {
     try {
@@ -938,12 +991,12 @@ export function App() {
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [android, laptopTranscription, noteDictation, settings === undefined]);
+  }, [android, laptopTranscription, noteDictation, settings === undefined, featuresOpen]);
   const transcribeSpeech = useCallback((wav: Blob) => transportRef.current.transcribe(wav), []);
 
   const syncActions = useMemo<SyncActions>(
     () => ({
-      onList: listSyncs,
+      onList: listOrphanSyncs,
       onConnect: (extension) => syncCall(() => transportRef.current.connectSync(extension)),
       onDisconnect: (extension) => syncCall(() => transportRef.current.disconnectSync(extension)),
       onSave: (extension, settings) => syncCall(() => transportRef.current.saveSync(extension, settings)),
@@ -951,7 +1004,7 @@ export function App() {
       onSetToken: (extension, token) => syncCall(() => transportRef.current.setSyncToken(extension, token)),
       onRemoveToken: (extension) => syncCall(() => transportRef.current.removeSyncToken(extension)),
     }),
-    [syncCall],
+    [syncCall, listOrphanSyncs],
   );
 
   function onToggleCalendar() {
@@ -967,6 +1020,7 @@ export function App() {
     setMail(false);
     setTasksOpen(false);
     setSettings(undefined);
+    setFeaturesOpen(false);
     setSessionsOpen(false);
     setCalendarOpen(true);
   }
@@ -1020,6 +1074,7 @@ export function App() {
       setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
+      setFeaturesOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return the Audit: ${error.message}`);
@@ -1043,6 +1098,7 @@ export function App() {
       setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
+      setFeaturesOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected) setViewError(`The backend did not return Privacy Status: ${error.message}`);
@@ -1074,6 +1130,7 @@ export function App() {
     setTasksOpen(false);
     setCalendarOpen(false);
     setSettings(undefined);
+    setFeaturesOpen(false);
     setViewError(undefined);
     setSessionsOpen(false);
     eraseOpenings.current += 1;
@@ -1562,6 +1619,7 @@ export function App() {
       { id: "audit", group: "Views", label: "Audit", run: () => void onToggleAudit() },
       { id: "privacy", group: "Views", label: "Privacy Status", run: () => void onTogglePrivacy() },
       { id: "erase", group: "Views", label: "Erase", run: onToggleErase },
+      { id: "features", group: "Views", label: "Features", run: onToggleFeatures },
       { id: "settings", group: "Views", label: "Settings", shortcut: keysLabel(","), run: () => void onToggleSettings() },
       ...THEMES.map((name) => ({
         id: `theme-${name}`,
@@ -1641,6 +1699,8 @@ export function App() {
           }}
           settingsOpen={settings !== undefined}
           onToggleSettings={() => void onToggleSettings()}
+          featuresOpen={featuresOpen}
+          onToggleFeatures={onToggleFeatures}
         />
         <div className="relative flex min-h-0 flex-1">
           {sessionsPanel("hidden w-68 flex-none border-r md:flex")}
@@ -1650,7 +1710,9 @@ export function App() {
               onScroll={onTranscriptScroll}
               className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
             >
-              {settings !== undefined ? (
+              {featuresOpen ? (
+                <FeaturesView actions={featureActions} />
+              ) : settings !== undefined ? (
                 <SettingsView
                   view={settings.view}
                   loadError={settings.error}
@@ -1662,7 +1724,6 @@ export function App() {
                   phone={android && <PhoneSettingsSection app={android} laptop={laptopTranscription} />}
                   sync={syncActions}
                   rounds={roundActions}
-                  transcription={transcriptionActions}
                 />
               ) : mail ? (
                 <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} assist={mailAssist} />

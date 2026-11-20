@@ -893,6 +893,223 @@ endpoint RunSync POST /sync/{extension: String}/run -> {
   404 -> Problem
 }
 
+/* Features (ADR 0062): the optional parts of the assistant the user installs, sets up and switches on, on the Features
+   page. The build ships them; nothing is fetched to list them. A Feature describes its settings as typed fields and
+   what can be done with it as actions, so the client shows each one without knowing it. The routes of /sync,
+   /transcription and /harness stay, over the same services. */
+enum FeatureGroup {
+  CONNECTORS,
+  VOICE,
+  LOCAL
+}
+
+/* NOT_INSTALLED: its runtime pieces are not on this machine. INSTALLING: an install runs. NOT_SET_UP: a value or a
+   secret it needs is missing. READY: it can be switched on. */
+enum FeatureStage {
+  NOT_INSTALLED,
+  INSTALLING,
+  NOT_SET_UP,
+  READY
+}
+
+enum FeatureFieldKind {
+  SWITCH,
+  NUMBER,
+  CHOICE,
+  MULTI,
+  TEXT,
+  PATH,
+  SECRET,
+  FIXED
+}
+
+/* SETTINGS: offered with the settings. REMOVE: offered under Remove, on the Privacy tab. */
+enum FeatureActionPlace {
+  SETTINGS,
+  REMOVE
+}
+
+/* What a Feature reaches, in words: kind is a short heading such as Reads or Changes. */
+type FeatureReach {
+  kind: String,
+  text: String
+}
+
+/* A screenshot the build carries, read with GetFeatureMedia by its name. */
+type FeatureMedia {
+  name: String,
+  caption: String
+}
+
+type FeatureFieldOption {
+  value: String,
+  label: String,
+  meta: String?,
+  note: String?
+}
+
+/* One setting. value: of every kind but MULTI, which has values ("true" or "false" for a SWITCH). min, max and unit:
+   of a NUMBER. secretSource: of a SECRET that is set, STORED or ENVIRONMENT; absent when none is set. A secret's value
+   is never sent. locked: why it cannot be changed now. */
+type FeatureField {
+  key: String,
+  label: String,
+  kind: FeatureFieldKind,
+  value: String?,
+  values: String[],
+  options: FeatureFieldOption[],
+  min: Integer?,
+  max: Integer?,
+  unit: String?,
+  secretSource: String?,
+  note: String?,
+  locked: String?
+}
+
+/* argument: sent back with the action, such as the name of a model. primary: the next step the Feature needs, which
+   the client also offers in its header. confirm: the question the client asks before it runs it. */
+type FeatureAction {
+  id: String,
+  argument: String?,
+  label: String,
+  note: String?,
+  place: FeatureActionPlace,
+  primary: Boolean,
+  enabled: Boolean,
+  confirm: String?
+}
+
+/* icon: the name of its icon for GetFeatureMedia. requires: the ids of the Features it needs on. waitingFor: the names
+   of those that are off now; while any is, it does nothing, whatever on says. crosses: something it does leaves the
+   Custody Boundary, and switching it on needs the user's confirmation of reach. confirmed: the user confirmed reach as
+   it is now. appliesAtRestart: its switch applies when the backend starts again; waitsForRestart: a change of it waits
+   for that. busy: its state changes on its own, such as during an install: read it again soon. statusAt: the time
+   status speaks of. */
+type FeatureView {
+  id: String,
+  name: String,
+  summary: String,
+  group: FeatureGroup,
+  overview: String,
+  icon: String?,
+  screenshots: FeatureMedia[],
+  surfaces: String[],
+  requires: String[],
+  waitingFor: String[],
+  reach: FeatureReach[],
+  crosses: Boolean,
+  appliesAtRestart: Boolean,
+  stage: FeatureStage,
+  on: Boolean,
+  confirmed: Boolean,
+  waitsForRestart: Boolean,
+  busy: Boolean,
+  status: String?,
+  statusAt: Instant?,
+  problem: String?,
+  fields: FeatureField[],
+  actions: FeatureAction[]
+}
+
+/* What the user must decide before a save goes on. The client saves the same values again with the answer as the value
+   under key. */
+type FeatureQuestion {
+  key: String,
+  text: String,
+  options: FeatureFieldOption[]
+}
+
+/* A Problem that may carry a question: code question when it does. */
+type FeatureProblem {
+  code: String,
+  description: String?,
+  question: FeatureQuestion?
+}
+
+/* confirmed: the user confirmed the reach the client showed. */
+type FeatureSwitch {
+  on: Boolean,
+  confirmed: Boolean
+}
+
+/* value for every kind but MULTI, values for MULTI. */
+type FeatureFieldInput {
+  key: String,
+  value: String?,
+  values: String[]
+}
+
+type FeatureSettings {
+  values: FeatureFieldInput[]
+}
+
+type FeatureSecret {
+  value: String
+}
+
+type FeatureActionRequest {
+  argument: String?
+}
+
+/* Every Feature of the build, in the order it lists them. */
+endpoint GetFeatures GET /features -> {
+  200 -> FeatureView[]
+}
+
+/* 404 feature-not-found. */
+endpoint GetFeature GET /features/{id: String} -> {
+  200 -> FeatureView
+  404 -> Problem
+}
+
+/* Switches a Feature on or off. Switching on is refused with 409: not-ready (not installed or set up), requires (the
+   description names the Features that are off), confirm-needed (it crosses the Custody Boundary and confirmed is
+   false), or a code of the Feature's own. Switching on what is on records the confirmation again. */
+endpoint SwitchFeature POST FeatureSwitch /features/{id: String}/switch -> {
+  200 -> FeatureView
+  404 -> Problem
+  409 -> FeatureProblem
+}
+
+/* All or none. 400 invalid-fields: the description starts with the key that refused it, then ": ". 409 question: the
+   user must answer the question first; nothing was saved. */
+endpoint SaveFeatureSettings PUT FeatureSettings /features/{id: String}/settings -> {
+  200 -> FeatureView
+  400 -> Problem
+  404 -> Problem
+  409 -> FeatureProblem
+}
+
+/* Stores a secret of the Feature. It is never sent back. 400 invalid-fields when blank; 409 when the Feature refuses it
+   now, such as while it is on. */
+endpoint SetFeatureSecret PUT FeatureSecret /features/{id: String}/secrets/{key: String} -> {
+  200 -> FeatureView
+  400 -> Problem
+  404 -> Problem
+  409 -> FeatureProblem
+}
+
+endpoint RemoveFeatureSecret DELETE /features/{id: String}/secrets/{key: String} -> {
+  200 -> FeatureView
+  404 -> Problem
+  409 -> FeatureProblem
+}
+
+/* Runs one of the Feature's actions, such as its install; one that takes long runs in the background and the view says
+   busy. 404 unknown-action. */
+endpoint RunFeatureAction POST FeatureActionRequest /features/{id: String}/actions/{action: String} -> {
+  200 -> FeatureView
+  400 -> Problem
+  404 -> Problem
+  409 -> FeatureProblem
+}
+
+/* The icon or a screenshot of a Feature, with its type. */
+endpoint GetFeatureMedia GET /features/{id: String}/media/{name: String} -> {
+  200 -> Bytes
+  404 -> Problem
+}
+
 /* Rounds (ADR 0040): a background pass, while the user is idle, over the changed Vault notes, their open note tasks, the
    calendar of the next 24 hours and, when switched on, the newest inbox mails. It writes the Latest developments, a
    short brief the next turn reads next to today's focus. It never acts. 

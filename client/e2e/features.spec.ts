@@ -1,0 +1,249 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// The Features page (ADR 0062) against the fake backend, which keeps Voice notes and a Todoist task Extension in memory.
+test.use({ viewport: { width: 1280, height: 800 } });
+
+test.beforeEach(async ({ page }) => {
+  await page.request.post("/__dev/backend/features-reset");
+});
+
+test.afterEach(async ({ page }) => {
+  await page.request.post("/__dev/backend/features-reset");
+  await page.request.delete("/harness");
+});
+
+async function openFeatures(page: Page) {
+  await page.goto("/");
+  const button = page.getByRole("button", { name: "Features", exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  return page.getByRole("article", { name: "Features" });
+}
+
+/** A task Extension that is set up and on, as GET /features answers it; `patch` changes it. */
+function todoist(patch: object = {}) {
+  return {
+    id: "todoist",
+    name: "Todoist Tasks",
+    summary: "Keeps the tasks of the Todoist projects you choose here as Linked Tasks.",
+    group: "CONNECTORS",
+    overview: "The tasks of the Todoist projects you choose show up in Tasks.",
+    icon: null,
+    screenshots: [],
+    surfaces: ["Linked projects and tasks from Todoist in Tasks"],
+    requires: [],
+    waitingFor: [],
+    reach: [
+      { kind: "Reads", text: "Your Todoist projects and all their tasks and sub-tasks, on every Sync." },
+      { kind: "Changes", text: "A task you complete or reopen here is completed or reopened at Todoist." },
+    ],
+    crosses: true,
+    appliesAtRestart: false,
+    stage: "READY",
+    on: true,
+    confirmed: true,
+    waitsForRestart: false,
+    busy: false,
+    status: "Last Sync",
+    statusAt: "2026-11-19T08:00:00Z",
+    problem: null,
+    fields: [
+      { key: "token", label: "API token", kind: "SECRET", value: null, values: [], options: [], secretSource: "STORED", locked: "Turn Todoist off first." },
+      {
+        key: "projects",
+        label: "Projects to keep",
+        kind: "MULTI",
+        value: null,
+        values: ["a"],
+        options: [
+          { value: "*", label: "All projects, also new ones" },
+          { value: "a", label: "Shopping List" },
+          { value: "b", label: "Inbox" },
+        ],
+      },
+      { key: "interval", label: "Minutes between two Syncs", kind: "NUMBER", value: "5", values: [], options: [], min: 1, max: 1440, unit: "minutes" },
+    ],
+    actions: [
+      { id: "sync", label: "Sync now", place: "SETTINGS", primary: false, enabled: true },
+      { id: "forget", label: "Forget setup", place: "REMOVE", primary: false, enabled: true, confirm: "Forget the setup of Todoist?" },
+    ],
+    ...patch,
+  };
+}
+
+/** Answers every /features request with `current`, after `onRequest` saw it. */
+async function serve(page: Page, current: () => object, onRequest: (method: string, path: string, body: unknown) => object | void) {
+  await page.route((url) => /^\/features(\/|$)/.test(url.pathname), async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const answer = onRequest(request.method(), path, request.postDataJSON());
+    if (answer) await route.fulfill(answer);
+    else await route.fulfill({ json: path === "/features" ? [current()] : current() });
+  });
+}
+
+test("the header opens the Features page: Voice notes is installed and Todoist is offered to set up", async ({ page }) => {
+  const features = await openFeatures(page);
+
+  const installed = features.getByRole("navigation", { name: "Installed Features" });
+  await expect(installed.getByRole("switch", { name: "Voice notes" })).toBeChecked();
+  await expect(installed.getByText("Todoist Tasks")).toHaveCount(0);
+
+  await features.getByRole("button", { name: /^Available/ }).click();
+  await expect(features.getByRole("navigation", { name: "Available Features" }).getByRole("button", { name: "Set up Todoist Tasks" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Features", exact: true }).click();
+  await expect(features).toHaveCount(0);
+});
+
+test("a token is stored, never shown again, and Forget setup removes it", async ({ page }) => {
+  const features = await openFeatures(page);
+  await features.getByRole("button", { name: /^Available/ }).click();
+  await features.getByRole("button", { name: "Set up Todoist Tasks" }).click();
+
+  const detail = features.getByRole("region", { name: "Todoist Tasks" });
+  const field = detail.getByLabel("API token");
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(field).toHaveAttribute("autocomplete", "new-password");
+  await field.fill("secret-value");
+  await detail.getByRole("button", { name: "Store" }).click();
+
+  await expect(detail.getByText("Stored", { exact: true })).toBeVisible();
+  await expect(detail.getByLabel("API token")).toHaveValue("");
+  await expect(page.getByText("secret-value")).toHaveCount(0);
+  await expect(features.getByRole("navigation", { name: "Installed Features" }).getByRole("switch", { name: "Todoist Tasks" })).not.toBeChecked();
+
+  await detail.getByRole("button", { name: "Privacy" }).click();
+  await detail.getByRole("button", { name: "Forget setup" }).click();
+  const dialog = page.getByRole("dialog", { name: "Forget setup" });
+  await expect(dialog).toContainText("Forget the setup of Todoist?");
+  await dialog.getByRole("button", { name: "Forget setup" }).click();
+
+  await expect(features.getByRole("navigation", { name: "Installed Features" }).getByText("Todoist Tasks")).toHaveCount(0);
+});
+
+test("turning Todoist on first shows what it reaches; Cancel sends nothing and Turn on switches it on", async ({ page }) => {
+  await page.request.put("/features/todoist/secrets/token", { data: { value: "t" } });
+  const features = await openFeatures(page);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.startsWith("/features/")) requests.push(new URL(request.url()).pathname);
+  });
+
+  const toggle = features.getByRole("switch", { name: "Todoist Tasks" });
+  await toggle.click();
+  const dialog = page.getByRole("dialog", { name: "Turn on Todoist Tasks" });
+  await expect(dialog).toContainText("Your Todoist projects and all their tasks and sub-tasks");
+  await expect(dialog).toContainText("Only you can answer this; the assistant cannot.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(requests).toEqual([]);
+  await expect(toggle).not.toBeChecked();
+
+  await toggle.click();
+  await dialog.getByRole("button", { name: "Turn on" }).click();
+
+  await expect(toggle).toBeChecked();
+  expect(requests).toEqual(["/features/todoist/switch"]);
+});
+
+test("the user chooses a project and the interval; only what changed is saved", async ({ page }) => {
+  let current = todoist();
+  const saved: unknown[] = [];
+  await serve(page, () => current, (method, _, body) => {
+    if (method === "PUT") {
+      saved.push(body);
+      current = todoist({ fields: current.fields.map((field) => (field.key === "interval" ? { ...field, value: "10" } : field)) });
+    }
+  });
+  const features = await openFeatures(page);
+  const detail = features.getByRole("region", { name: "Todoist Tasks" });
+  await expect(detail.getByRole("status").first()).toContainText("Last Sync: ");
+  await detail.getByRole("button", { name: "Settings" }).click();
+
+  await detail.getByLabel("Minutes between two Syncs").fill("0");
+  await expect(detail.getByText("At least 1.")).toBeVisible();
+  await expect(detail.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await detail.getByLabel("Minutes between two Syncs").fill("10");
+  await detail.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect.poll(() => saved).toEqual([{ values: [{ key: "interval", value: "10", values: [] }] }]);
+  await expect(detail.getByLabel("Minutes between two Syncs")).toHaveValue("10");
+});
+
+test("stopping keeping a project asks what happens to its tasks, and the answer is saved with the change", async ({ page }) => {
+  const saved: unknown[] = [];
+  await serve(page, () => todoist(), (method, _, body) => {
+    if (method !== "PUT") return;
+    saved.push(body);
+    if (saved.length === 1) {
+      return {
+        status: 409,
+        json: {
+          code: "question",
+          description: "You stop keeping Shopping List. Todoist keeps everything. What happens to their tasks here?",
+          question: {
+            key: "unkept",
+            text: "You stop keeping Shopping List. Todoist keeps everything. What happens to their tasks here?",
+            options: [
+              { value: "keep", label: "Keep the tasks here, not linked" },
+              { value: "remove", label: "Remove the tasks and the project here" },
+            ],
+          },
+        },
+      };
+    }
+  });
+  const features = await openFeatures(page);
+  const detail = features.getByRole("region", { name: "Todoist Tasks" });
+  await detail.getByRole("button", { name: "Settings" }).click();
+
+  await detail.getByRole("checkbox", { name: "Shopping List" }).uncheck();
+  await detail.getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Todoist Tasks" });
+  await expect(dialog).toContainText("You stop keeping Shopping List. Todoist keeps everything.");
+  await dialog.getByRole("button", { name: "Keep the tasks here, not linked" }).click();
+
+  await expect.poll(() => saved).toEqual([
+    { values: [{ key: "projects", values: [] }] },
+    { values: [{ key: "projects", values: [] }, { key: "unkept", value: "keep", values: [] }] },
+  ]);
+});
+
+test("a Feature on under an earlier reach asks to be confirmed again, and confirming sends the confirmation", async ({ page }) => {
+  let current = todoist({ confirmed: false, problem: "What Todoist changes has grown since you turned it on. Until you confirm it again, changes you make to Todoist tasks here wait and are not sent." });
+  const switches: unknown[] = [];
+  await serve(page, () => current, (method, path, body) => {
+    if (method === "POST" && path === "/features/todoist/switch") {
+      switches.push(body);
+      current = todoist();
+    }
+  });
+  const features = await openFeatures(page);
+  const detail = features.getByRole("region", { name: "Todoist Tasks" });
+
+  await expect(detail).toContainText("changes you make to Todoist tasks here wait and are not sent");
+  await detail.getByRole("button", { name: "Confirm what Todoist Tasks reaches" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm Todoist Tasks" });
+  expect(switches).toEqual([]);
+  await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+
+  await expect(detail).not.toContainText("wait and are not sent");
+  expect(switches).toEqual([{ on: true, confirmed: true }]);
+});
+
+test("Voice notes: another model is chosen and saved, and a downloaded model is removed after a confirmation", async ({ page }) => {
+  const features = await openFeatures(page);
+  const detail = features.getByRole("region", { name: "Voice notes" });
+  await detail.getByRole("button", { name: "Settings" }).click();
+
+  await detail.getByRole("radio", { name: /^Small/ }).click();
+  await detail.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(detail.getByRole("radio", { name: /^Small/ })).toHaveAttribute("aria-checked", "true");
+  expect((await (await page.request.get("/transcription")).json()).model).toBe("small");
+
+  await detail.getByRole("button", { name: "Privacy" }).click();
+  await detail.getByRole("button", { name: "Remove Large v3 turbo" }).click();
+  await page.getByRole("dialog", { name: "Remove Large v3 turbo" }).getByRole("button", { name: "Remove Large v3 turbo" }).click();
+
+  await expect(detail.getByRole("button", { name: "Remove Large v3 turbo" })).toHaveCount(0);
+});

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use pa_application::feature::Media;
 use pa_application::port::outbound::{
     BlockedCallLog, ExtensionDescription, ExtensionStorage, ExtensionStore, RegisteredExtension,
     TaskExtension,
@@ -21,6 +22,8 @@ pub struct Shipped {
     pub description: ExtensionDescription,
     /// Configuration key and value; never a secret.
     pub settings: Vec<(&'static str, String)>,
+    /// Its icon on the Features page (ADR 0062).
+    pub icon: Option<Media>,
     connect: Connect,
 }
 
@@ -30,6 +33,7 @@ pub fn shipped(config: &Config) -> Vec<Shipped> {
     vec![Shipped {
         description: pa_extension_todoist::description(),
         settings: vec![("connectors.todoist.url", todoist.url.clone())],
+        icon: Some(pa_extension_todoist::ICON),
         connect: Box::new(move |storage, blocked| {
             Ok(Arc::new(TodoistExtension::new(&todoist.url, storage, blocked)?))
         }),

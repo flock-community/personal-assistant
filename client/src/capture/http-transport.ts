@@ -22,12 +22,17 @@ import type {
   SessionSummary as WireSessionSummary,
   Round as WireRound,
   SyncView as WireSyncView,
+  FeatureView as WireFeatureView,
+  FeatureProblem as WireFeatureProblem,
   TranscriptionView as WireTranscriptionView,
   UserMessage,
   VaultSetting,
 } from "../generated/model/index";
 import {
   BackendRejected,
+  FeatureQuestionAsked,
+  type FeatureFieldInput,
+  type FeatureView,
   type MailAssist,
   type MailDraft,
   type MailVerdict,
@@ -212,6 +217,27 @@ function toTranscriptionView(view: WireTranscriptionView): TranscriptionView {
     serverModel: view.serverModel ?? undefined,
     install: installState,
   };
+}
+
+/** The backend sends an absent value as null; the client's types leave it out. */
+function withoutNulls<T>(value: T): T {
+  if (value === null) return undefined as T;
+  if (Array.isArray(value)) return value.map(withoutNulls) as T;
+  if (typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as object).map(([key, item]) => [key, withoutNulls(item)])) as T;
+  }
+  return value;
+}
+
+function toFeatureView(view: WireFeatureView): FeatureView {
+  return withoutNulls(view) as FeatureView;
+}
+
+/** A refusal of a Feature: a question to answer, or a Problem. */
+function featureRefused(body: WireFeatureProblem | { code: string; description?: string | null }): never {
+  const problem = withoutNulls(body) as { code: string; description?: string; question?: FeatureQuestionAsked["question"] };
+  if (problem.code === "question" && problem.question) throw new FeatureQuestionAsked(problem.question);
+  throw new BackendRejected(problem.code, problem.description);
 }
 
 function toSyncView(view: WireSyncView): SyncView {
@@ -764,6 +790,41 @@ export function httpTransport(): Transport {
       const response = await answered(() => api.RemoveSpeechModel({ name }));
       if (response.status === 200) return toTranscriptionView(response.body);
       throw new BackendRejected(response.body.code, response.body.description ?? undefined);
+    },
+
+    async listFeatures(): Promise<FeatureView[]> {
+      return (await answered(() => api.GetFeatures())).body.map(toFeatureView);
+    },
+
+    async switchFeature(id: string, on: boolean, confirmed: boolean): Promise<FeatureView> {
+      const response = await answered(() => api.SwitchFeature({ id, body: { on, confirmed } }));
+      if (response.status === 200) return toFeatureView(response.body);
+      return featureRefused(response.body);
+    },
+
+    async saveFeatureSettings(id: string, values: FeatureFieldInput[]): Promise<FeatureView> {
+      const body = { values: values.map((input) => ({ key: input.key, value: input.value, values: input.values ?? [] })) };
+      const response = await answered(() => api.SaveFeatureSettings({ id, body }));
+      if (response.status === 200) return toFeatureView(response.body);
+      return featureRefused(response.body);
+    },
+
+    async setFeatureSecret(id: string, key: string, value: string): Promise<FeatureView> {
+      const response = await answered(() => api.SetFeatureSecret({ id, key, body: { value } }));
+      if (response.status === 200) return toFeatureView(response.body);
+      return featureRefused(response.body);
+    },
+
+    async removeFeatureSecret(id: string, key: string): Promise<FeatureView> {
+      const response = await answered(() => api.RemoveFeatureSecret({ id, key }));
+      if (response.status === 200) return toFeatureView(response.body);
+      return featureRefused(response.body);
+    },
+
+    async runFeatureAction(id: string, action: string, argument?: string): Promise<FeatureView> {
+      const response = await answered(() => api.RunFeatureAction({ id, action, body: { argument } }));
+      if (response.status === 200) return toFeatureView(response.body);
+      return featureRefused(response.body);
     },
 
     async listSyncs(): Promise<SyncView[]> {

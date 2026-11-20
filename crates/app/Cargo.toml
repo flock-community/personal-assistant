@@ -17,6 +17,7 @@ pa-adapters.workspace = true
 pa-extension-todoist.workspace = true
 pa-web.workspace = true
 anyhow.workspace = true
+async-trait.workspace = true
 serde.workspace = true
 tokio.workspace = true
 toml.workspace = true

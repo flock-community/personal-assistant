@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import { answerFeatures, createFeatureState } from "./fake-features.ts";
 import { answerTasks, createTaskData } from "./fake-tasks.ts";
 import type {
   ApprovalAnswer,
@@ -982,6 +983,9 @@ function scheduleReply(store: Store, sessionId: string, answers: string[]): void
 // The fake's one task Extension. It keeps only whether a token is set, never the value (ADR 0051); it is never connected.
 let todoistTokenSet = false;
 
+/** The Features page (ADR 0062); POST /__dev/backend/features-reset starts it again. */
+let featureState = createFeatureState();
+
 function todoistView() {
   return { id: "todoist", name: "Todoist", tokenSet: todoistTokenSet, connected: false, changesApproved: false, syncedAt: null, problem: null, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
 }
@@ -1170,6 +1174,14 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
+        if (method === "POST" && url === "/__dev/backend/features-reset") {
+          featureState = createFeatureState();
+          store.speech = createStore().speech;
+          store.harness.transcription = structuredClone(HARNESS_DEFAULTS.transcription);
+          log({ method, path: url });
+          sendJson(res, 200, {});
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/people-reset") {
           const fresh = createStore();
           store.people = fresh.people;
@@ -1274,7 +1286,7 @@ export function fakeBackend(): Plugin {
           void readBody(req).then(() =>
             setTimeout(() => {
               if (!store.harness.transcription!.enabled) {
-                sendJson(res, 503, { code: "transcription-off", description: "Transcription is switched off in Settings" });
+                sendJson(res, 503, { code: "transcription-off", description: "Transcription is switched off under Features, Voice notes" });
               } else sendJson(res, 200, { text: "Remind me to call Anouk about the van tomorrow." });
               log({ method, path: url, status: 200 });
             }, 1000),
@@ -1309,6 +1321,18 @@ export function fakeBackend(): Plugin {
               sendJson(res, 200, todoistView());
             }
             log({ method, path: url, status: blank ? 400 : 200 });
+          });
+          return;
+        }
+        if (/^\/features(\/|$)/.test(url) && !asleep) {
+          void readBody(req).then((raw) => {
+            const answer = answerFeatures(featureState, store.speech, store.harness.transcription!, method, url, raw ? JSON.parse(raw) : undefined);
+            if (!answer) {
+              next();
+              return;
+            }
+            sendJson(res, answer.status, answer.body);
+            log({ method, path: url, status: answer.status });
           });
           return;
         }

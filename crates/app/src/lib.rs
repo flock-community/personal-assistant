@@ -2,6 +2,7 @@
 
 pub mod config;
 mod extensions;
+mod features;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -148,7 +149,10 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let services = Arc::new(Services::with_harness(ports, start, Arc::new(EstimatedTokenCounter))?);
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
-    let builder = trusted.guard(Router::builder()).app_context(Inbound::over(&services, streams));
+    let features = Arc::new(features::registry(config, &services));
+    let builder = trusted
+        .guard(Router::builder())
+        .app_context(Inbound::over(&services, streams).with_features(features));
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services })
 }
