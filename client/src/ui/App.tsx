@@ -110,6 +110,9 @@ interface FailedTurn {
 type DevWindow = Window & { __seedLongSession?: () => void };
 
 /** Replaceable (ADR 0009): the surface over the capture buffer. */
+/** How often the composer's microphone checks whether the laptop can transcribe (ADR 0061). */
+const DICTATION_RECHECK_MS = 30_000;
+
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
   // The Android app's bridge (ADR 0044): there from the first script, or not at all.
@@ -917,13 +920,23 @@ export function App() {
       return undefined;
     }
   }, []);
-  // The composer's microphone follows the laptop: read at start and whenever the settings page opens or closes.
+  // The composer's microphone follows the laptop: read at start, when the settings page opens or closes, when the
+  // window comes back to the front, and every half minute. An install that finished after the start, a backend that
+  // was not up yet, or Whisper set up from another device then shows the microphone without a reload.
   useEffect(() => {
     if (android || !canRecord()) return;
     let current = true;
-    void laptopTranscription().then((view) => current && noteDictation(view));
+    const read = () => void laptopTranscription().then((view) => current && noteDictation(view));
+    const visible = () => document.visibilityState === "visible" && read();
+    read();
+    const timer = setInterval(visible, DICTATION_RECHECK_MS);
+    window.addEventListener("focus", read);
+    document.addEventListener("visibilitychange", visible);
     return () => {
       current = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", read);
+      document.removeEventListener("visibilitychange", visible);
     };
   }, [android, laptopTranscription, noteDictation, settings === undefined]);
   const transcribeSpeech = useCallback((wav: Blob) => transportRef.current.transcribe(wav), []);
