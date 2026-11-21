@@ -54,7 +54,7 @@ display only. The authority is the arguments, as for every Approval (ADR 0020).
 The tool descriptions state the limits first: one note for each call (or one pair), an Approval for each call, no
 folders, no hidden folders, no restore from `.trash/`, and no change to a note that was cut on read. A tool result
 states what was done and nothing more. The System Framing tells the model to claim only what a tool result shows: to
-say that a note was written, changed or trashed only when a tool result in the same turn says so, and to say that the
+say that a note was written, changed or trashed only when a tool result in this conversation says so, and to say that the
 user will be asked before it proposes a change.
 
 ## Why
@@ -98,8 +98,9 @@ user will be asked before it proposes a change.
   then a note over 24 kB cannot be changed or trashed.
 - **A version the backend keeps from the last read in the Session.** Rejected. The model copies a short version, and the
   Approval is then bound to it with the other arguments. The backend keeps no state for it.
-- **A lock on the note from the check to the rename.** Rejected. Obsidian and Syncthing do not honour it, and the
-  window is milliseconds. See Consequences.
+- **A file lock on the note from the check to the rename.** Rejected. Obsidian and Syncthing do not honour it, and the
+  window is milliseconds. See Consequences. The backend does hold a lock of its own around the check and the rename,
+  so two of its own changes to one note never cross.
 
 ## Consequences
 
@@ -115,14 +116,31 @@ user will be asked before it proposes a change.
 - **Writing.** The adapter reads the note, checks the version, applies the changes in memory, and writes the result to
   a file next to the note that it then renames over the note. A change by another program between the check and the
   rename is lost. This is an accepted risk: the window is a few milliseconds. Syncthing makes a conflict copy when
-  another device changed the note at the same time.
+  another device changed the note at the same time. The file next to the note is hidden and named
+  `.syncthing.<name>.<id>.tmp`, as Syncthing names its own, so Syncthing does not sync it; it gets the note's
+  permissions when it is made. The rename makes a new file: the note loses its birth time, its extended attributes, and
+  any hard link to it, which keeps the old text.
+- **Escaped text.** A `read` reaches the model with `&`, `<` and `>` escaped, as every Connector result does. A change
+  whose `old` text occurs once only after `&amp;`, `&lt;` and `&gt;` are undone is applied with both its texts undone.
+  `write` undoes them in its content, and Erase Everything compares the undone content. The tool descriptions tell the
+  model to send raw characters. A note that holds a literal `&amp;` and that the model writes anew loses it.
+- **Line ends.** A change whose `old` text is not in a note with `\r\n` line ends is tried with `\r\n` in both texts,
+  so the note keeps its line ends.
+- **The diff** shows control characters and invisible format characters, such as `\r`, zero-width spaces and bidi
+  overrides, as `\u{..}` escapes, so the user sees every change. An `edit` that changes nothing is refused.
+- **Trash.** A pair checks before the change that `.trash/` can take the merged note, so only a change to that note in
+  the moments since stops the trash after the note is changed. Where a hard link cannot be made, the move is a rename;
+  a note that reaches `.trash/` under the same name between the check and the rename is then replaced. This is an
+  accepted risk: it needs another program writing that name in `.trash/` in the same milliseconds.
 - **Disclosure.** An `edit` records the path, the version and the changes, so the before and after text of each change.
   A `trash` records the path and the path in `.trash/`. A pair records both in one Disclosure. All are Personal Data.
+  The path a note went to is recorded once the act did it; a `write` or `trash` that failed records none.
   Erase of the Disclosure does not undo the change.
 - **Erase Everything** (ADR 0041) with the Vault notes still deletes only the notes that `write` created and nobody
   changed, wherever they are in the Vault. It does not undo an `edit` and does not empty `.trash/`. A note the
   assistant wrote and later changed with `edit` counts as changed and stays.
-- **Rounds** (ADR 0040) never act. They get none of these tools.
+- **Rounds** (ADR 0040) never act. They get none of these tools. They read the tasks in the notes changed since the
+  last Round, outside the writable folder, and a note the assistant wrote or changed there counts as the user's.
 - **The client** shows a diff in the Approval prompt for `edit`, the path for `trash`, both for a pair, and the full
   text for `write`. The request for an Approval carries the diff next to the arguments.
 - **Wording.** "Trash" in the tools and the client, never "delete", so that the model and the user say what happens.
