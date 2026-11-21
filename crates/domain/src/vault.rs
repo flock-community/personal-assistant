@@ -217,8 +217,8 @@ pub fn trash_name(name: &str, number: usize) -> String {
         return name.to_string();
     }
     match name.rsplit_once('.') {
-        Some((stem, extension)) if !stem.is_empty() => format!("{stem} {number}.{extension}"),
-        _ => format!("{name} {number}"),
+        Some((stem, extension)) => format!("{stem} {number}.{extension}"),
+        None => format!("{name} {number}"),
     }
 }
 
@@ -239,6 +239,7 @@ pub enum ChangeError {
     Ambiguous(usize),
     Overlapping,
     TooLong,
+    Unchanged,
 }
 
 impl ChangeError {
@@ -258,6 +259,7 @@ impl ChangeError {
             ),
             ChangeError::Overlapping => "Two changes overlap in the note.".into(),
             ChangeError::TooLong => "The note would be longer than 100 kB.".into(),
+            ChangeError::Unchanged => "The edit changes nothing: each new text is its old text.".into(),
         }
     }
 }
@@ -278,16 +280,15 @@ pub fn apply_changes(text: &str, changes: &[NoteChange]) -> Result<ChangedNote, 
     if changes.len() > MAX_CHANGES {
         return Err(ChangeError::TooMany);
     }
-    let mut spans = Vec::new();
-    for (index, change) in changes.iter().enumerate() {
-        let at = index + 1;
-        let first = change.old.chars().next().ok_or(ChangeError::EmptyOld(at))?;
-        let start = text.find(&change.old).ok_or(ChangeError::Missing(at))?;
-        if text[start + first.len_utf8()..].contains(&change.old) {
-            return Err(ChangeError::Ambiguous(at));
-        }
-        spans.push((start, start + change.old.len(), change.new.as_str()));
-    }
+    let located = changes
+        .iter()
+        .enumerate()
+        .map(|(index, change)| locate(text, change, index + 1))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut spans: Vec<(usize, usize, &str)> = located
+        .iter()
+        .map(|(start, change)| (*start, start + change.old.len(), change.new.as_str()))
+        .collect();
     spans.sort_by_key(|span| span.0);
     if spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
         return Err(ChangeError::Overlapping);
@@ -304,6 +305,9 @@ pub fn apply_changes(text: &str, changes: &[NoteChange]) -> Result<ChangedNote, 
         out
     };
     let changed = replaced(0, text.len());
+    if changed == text {
+        return Err(ChangeError::Unchanged);
+    }
     if changed.len() > MAX_NOTE_BYTES {
         return Err(ChangeError::TooLong);
     }
@@ -321,9 +325,9 @@ pub fn apply_changes(text: &str, changes: &[NoteChange]) -> Result<ChangedNote, 
         .iter()
         .map(|&(from, to)| {
             let line = text[..from].matches('\n').count() + 1;
-            let before = text[from..to].lines().map(|l| format!("-{l}"));
+            let before = text[from..to].split('\n').map(|l| format!("-{}", shown(l)));
             let after = replaced(from, to);
-            let after = after.lines().map(|l| format!("+{l}"));
+            let after = after.split('\n').map(|l| format!("+{}", shown(l)));
             std::iter::once(format!("@@ line {line} @@"))
                 .chain(before)
                 .chain(after)
@@ -333,6 +337,81 @@ pub fn apply_changes(text: &str, changes: &[NoteChange]) -> Result<ChangedNote, 
         .collect::<Vec<_>>()
         .join("\n");
     Ok(ChangedNote { text: changed, diff })
+}
+
+/// Where `change` occurs exactly once in `text`, and the change as it applies there. Read results reach the model
+/// with `& < >` escaped (`wrap_connector_content`), and a note may end its lines with `\r\n` where the model writes
+/// `\n`: when the text as given does not occur once, the change is tried unescaped and with the note's line ends.
+fn locate(text: &str, change: &NoteChange, at: usize) -> Result<(usize, NoteChange), ChangeError> {
+    if change.old.is_empty() {
+        return Err(ChangeError::EmptyOld(at));
+    }
+    let occurs_once = |old: &str| {
+        let start = text.find(old)?;
+        let first = old.chars().next()?.len_utf8();
+        (!text[start + first..].contains(old)).then_some(start)
+    };
+    let mut tried = vec![change.clone()];
+    let unescaped = NoteChange { old: unescape(&change.old), new: unescape(&change.new) };
+    if unescaped != *change {
+        tried.push(unescaped);
+    }
+    if text.contains("\r\n") {
+        let crlf = |s: &str| s.replace("\r\n", "\n").replace('\n', "\r\n");
+        let with_crlf: Vec<NoteChange> =
+            tried.iter().map(|c| NoteChange { old: crlf(&c.old), new: crlf(&c.new) }).collect();
+        tried.extend(with_crlf);
+    }
+    if let Some((start, found)) = tried.iter().find_map(|c| occurs_once(&c.old).map(|start| (start, c))) {
+        return Ok((start, found.clone()));
+    }
+    Err(if text.contains(&change.old) { ChangeError::Ambiguous(at) } else { ChangeError::Missing(at) })
+}
+
+/// Undoes the escaping of `& < >` that a Connector result gets (`wrap_connector_content`).
+pub fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// A diff line as the user can check it: control and invisible format characters, such as `\r`, zero-width spaces
+/// and bidi overrides, shown as escapes. A tab stays.
+fn shown(line: &str) -> String {
+    line.chars()
+        .map(|c| {
+            if c != '\t' && (c.is_control() || is_format(c)) {
+                c.escape_unicode().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// Unicode's format characters (category Cf).
+fn is_format(c: char) -> bool {
+    matches!(
+        c as u32,
+        0xAD | 0x600..=0x605
+            | 0x61C
+            | 0x6DD
+            | 0x70F
+            | 0x890..=0x891
+            | 0x8E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
 }
 
 /// The block of the notes the user changed most recently, newest first, within `cap` tokens; None when there are
@@ -533,6 +612,36 @@ mod tests {
                 ConflictedNote { path: "b.md".into(), copies: 1 },
             ]
         );
+    }
+
+    #[test]
+    fn an_old_text_copied_escaped_from_a_read_matches_the_raw_note_and_its_new_text_is_unescaped() {
+        let changed =
+            apply_changes("Tom & Jerry <3\n", &[change("Tom &amp; Jerry &lt;3", "Tom &amp; Anouk")]).unwrap();
+        assert_eq!(changed.text, "Tom & Anouk\n");
+    }
+
+    #[test]
+    fn a_raw_old_text_that_occurs_once_is_taken_as_it_is() {
+        let changed = apply_changes("a &amp; b", &[change("&amp;", "&amp;amp;")]).unwrap();
+        assert_eq!(changed.text, "a &amp;amp; b");
+    }
+
+    #[test]
+    fn a_note_with_crlf_line_ends_matches_an_old_text_with_lf_and_keeps_crlf() {
+        let changed = apply_changes("one\r\ntwo\r\nthree\r\n", &[change("one\ntwo", "one\n2")]).unwrap();
+        assert_eq!(changed.text, "one\r\n2\r\nthree\r\n");
+    }
+
+    #[test]
+    fn an_edit_whose_changes_change_nothing_is_refused() {
+        assert_eq!(apply_changes("a b", &[change("a", "a"), change("b", "b")]), Err(ChangeError::Unchanged));
+    }
+
+    #[test]
+    fn the_diff_shows_control_and_invisible_characters_as_escapes() {
+        let changed = apply_changes("pay Tom\r\nend", &[change("Tom", "T\u{200B}om\u{202E}")]).unwrap();
+        assert_eq!(changed.diff, "@@ line 1 @@\n-pay Tom\\u{d}\n+pay T\\u{200b}om\\u{202e}\\u{d}");
     }
 
     #[test]
