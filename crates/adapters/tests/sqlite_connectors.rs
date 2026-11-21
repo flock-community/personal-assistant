@@ -58,6 +58,7 @@ fn request(session_id: &SessionId, tool: &str, arguments: &str) -> PendingApprov
         offered: vec![ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Deny],
         call: ToolCall { id: "call_9".into(), name: format!("stub_{tool}"), arguments: arguments.into() },
         arguments_hash: "hash".into(),
+        diff: None,
         answers: vec![MessageId::mint()],
         reply_id: MessageId::mint(),
         exchanges: vec![exchange("stub_search", r#"{"query":"one"}"#, "mail one")],
@@ -137,6 +138,25 @@ fn erase_content_blanks_the_call_wherever_a_request_of_the_session_holds_it() {
 }
 
 #[test]
+fn the_diff_of_a_request_round_trips_and_is_erased_with_its_arguments() {
+    let db = db();
+    let id = session(&db);
+    let pending = PendingApproval {
+        diff: Some("Changes a.md\n@@ line 1 @@\n-old\n+new".into()),
+        ..request(&id, "edit", r#"{"path":"a.md"}"#)
+    };
+    ApprovalStore::save(&db.store, &pending).unwrap();
+    assert_eq!(ApprovalStore::find(&db.store, pending.id).unwrap(), Some(pending.clone()));
+
+    db.store.answer(pending.id, ApprovalChoice::Once, None, at("2026-09-25T07:00:00Z")).unwrap();
+    db.store.mark_resumed(pending.id).unwrap();
+    db.store.erase_content(&id, "stub", "edit", r#"{"path":"a.md"}"#).unwrap();
+
+    let erased = ApprovalStore::find(&db.store, pending.id).unwrap().unwrap();
+    assert_eq!((erased.call.arguments.as_str(), erased.diff), ("{}", None));
+}
+
+#[test]
 fn standing_approvals_are_unique_by_scope_and_a_session_approval_ends_with_its_session() {
     let db = db();
     let id = session(&db);
@@ -173,11 +193,13 @@ fn disclosures_list_newest_first_name_their_approval_and_can_be_erased() {
         connector: "stub".into(),
         tool: "search".into(),
         arguments: arguments.into(),
+        destination: None,
         approval_id: ApprovalId::mint(),
         choice: ApprovalChoice::Once,
         disclosed_at: at("2026-09-25T06:00:00Z"),
     };
-    let (first, second) = (disclosure("1"), disclosure("2"));
+    let first = disclosure("1");
+    let second = Disclosure { destination: Some(".trash/2026-11-10 1.md".into()), ..disclosure("2") };
     DisclosureStore::save(&db.store, &first).unwrap();
     DisclosureStore::save(&db.store, &second).unwrap();
 

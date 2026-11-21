@@ -1,5 +1,6 @@
-//! ADR 0037: the Vault folder reads only inside the Vault, never through a link that leads out, into a hidden
-//! folder or into the Notebook, and writes only new notes inside its writable folder.
+//! ADR 0037 and ADR 0064: the Vault folder reads only inside the Vault, never through a link that leads out, into a
+//! hidden folder or into the Notebook. It writes new notes, never over a file, changes a note only while its version
+//! holds, and trashes a note by moving it into `.trash/`.
 
 use std::fs::{self, File};
 use std::os::unix::fs::symlink;
@@ -7,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use pa_adapters::outbound::vault::VaultDirectory;
-use pa_application::port::outbound::{VaultFolder, WrittenNote};
-use pa_domain::vault::Vault;
+use pa_application::port::outbound::{NOTE_CHANGED, NOTE_CUT, VaultFolder, WrittenNote};
+use pa_domain::vault::{Vault, note_version};
 use tempfile::TempDir;
 
 struct Setup {
@@ -148,16 +149,19 @@ fn search_finds_every_word_in_the_path_or_the_text_ignoring_case_path_matches_fi
 }
 
 #[test]
-fn a_new_note_is_written_in_the_writable_folder_only_and_never_over_a_file() {
+fn a_new_note_is_written_where_the_model_names_it_and_never_over_a_file() {
     let s = setup();
 
-    let written = s.folder.create(&s.vault, "Research/Heat pumps", "# Heat pumps").unwrap();
+    let written = s.folder.create(&s.vault, "Assistant/Research/Heat pumps", "# Heat pumps").unwrap();
+    let day = s.folder.create(&s.vault, "Journal/2026-11-11", "A new day.").unwrap();
 
     assert_eq!(written, "Assistant/Research/Heat pumps.md");
+    assert_eq!(day, "Journal/2026-11-11.md");
     assert_eq!(fs::read_to_string(s.vault.root.join(&written)).unwrap(), "# Heat pumps");
-    assert!(s.folder.create(&s.vault, "Research/Heat pumps.md", "again").is_err());
+    assert!(s.folder.create(&s.vault, "Assistant/Research/Heat pumps.md", "again").is_err());
     assert_eq!(fs::read_to_string(s.vault.root.join(&written)).unwrap(), "# Heat pumps");
-    for path in ["../Projects/House.md", "/tmp/x.md", ".hidden/x.md", ""] {
+    for path in ["../Projects/House.md", "/tmp/x.md", ".hidden/x.md", ".trash/x.md", "", "Projects/House.md"]
+    {
         assert!(s.folder.create(&s.vault, path, "x").is_err(), "{path}");
     }
     assert_eq!(
@@ -169,19 +173,14 @@ fn a_new_note_is_written_in_the_writable_folder_only_and_never_over_a_file() {
 #[test]
 fn a_write_through_a_link_or_into_the_notebook_is_refused_and_leaves_nothing_outside() {
     let s = setup();
-    symlink(&s.outside, s.vault.root.join("Assistant")).unwrap();
-    assert!(s.folder.create(&s.vault, "x.md", "leak").is_err());
+    symlink(&s.outside, s.vault.root.join("Out")).unwrap();
+    assert!(s.folder.create(&s.vault, "Out/x.md", "leak").is_err());
     assert!(!s.outside.join("x.md").exists());
 
-    let into_notebook = Vault { writable_folder: "assistant-pages".into(), ..s.vault.clone() };
-    assert!(s.folder.create(&into_notebook, "Threads/New.md", "x").is_err());
+    assert!(s.folder.create(&s.vault, "assistant-pages/Threads/New.md", "x").is_err());
     assert!(!s.vault.root.join("assistant-pages/Threads/New.md").exists());
 
-    fs::remove_file(s.vault.root.join("Assistant")).unwrap();
-    fs::create_dir(s.vault.root.join("Assistant")).unwrap();
-    symlink(&s.outside, s.vault.root.join("Assistant/Out")).unwrap();
-    assert!(s.folder.create(&s.vault, "Out/x.md", "leak").is_err());
-    symlink(s.outside.join("secret.md"), s.vault.root.join("Assistant/secret.md")).unwrap();
+    symlink(s.outside.join("secret.md"), s.vault.root.join("secret.md")).unwrap();
     assert!(s.folder.create(&s.vault, "secret.md", "overwritten").is_err());
     assert_eq!(fs::read_to_string(s.outside.join("secret.md")).unwrap(), "the outside secret");
 }
@@ -198,22 +197,22 @@ fn a_long_note_is_cut_at_the_read_limit() {
 #[test]
 fn erase_written_deletes_a_note_only_while_it_holds_what_the_assistant_wrote() {
     let s = setup();
-    s.folder.create(&s.vault, "Research/Heat pumps", "# Heat pumps").unwrap();
-    s.folder.create(&s.vault, "Plan", "# Plan").unwrap();
-    fs::write(s.vault.root.join("Assistant/Plan.md"), "# Plan\n\nMy own edit.").unwrap();
+    s.folder.create(&s.vault, "Assistant/Research/Heat pumps", "# Heat pumps").unwrap();
+    s.folder.create(&s.vault, "Journal/Plan", "# Plan").unwrap();
+    fs::write(s.vault.root.join("Journal/Plan.md"), "# Plan\n\nMy own edit.").unwrap();
 
     assert_eq!(
-        s.folder.erase_written(&s.vault, "Research/Heat pumps", "# Heat pumps").unwrap(),
+        s.folder.erase_written(&s.vault, "Assistant/Research/Heat pumps.md", "# Heat pumps").unwrap(),
         WrittenNote::Erased
     );
-    assert_eq!(s.folder.erase_written(&s.vault, "Plan", "# Plan").unwrap(), WrittenNote::Changed);
+    assert_eq!(s.folder.erase_written(&s.vault, "Journal/Plan.md", "# Plan").unwrap(), WrittenNote::Changed);
     assert_eq!(
-        s.folder.erase_written(&s.vault, "Research/Heat pumps", "# Heat pumps").unwrap(),
+        s.folder.erase_written(&s.vault, "Assistant/Research/Heat pumps.md", "# Heat pumps").unwrap(),
         WrittenNote::Gone
     );
 
     assert!(!s.vault.root.join("Assistant/Research/Heat pumps.md").exists());
-    assert_eq!(fs::read_to_string(s.vault.root.join("Assistant/Plan.md")).unwrap(), "# Plan\n\nMy own edit.");
+    assert_eq!(fs::read_to_string(s.vault.root.join("Journal/Plan.md")).unwrap(), "# Plan\n\nMy own edit.");
 }
 
 #[test]
@@ -222,14 +221,20 @@ fn erase_written_follows_no_link_and_keeps_a_longer_note() {
     fs::create_dir_all(s.vault.root.join("Assistant")).unwrap();
     symlink(&s.outside, s.vault.root.join("Assistant/Out")).unwrap();
     symlink(s.outside.join("secret.md"), s.vault.root.join("Assistant/secret.md")).unwrap();
-    s.folder.create(&s.vault, "Plan", "# Plan and more").unwrap();
+    s.folder.create(&s.vault, "Assistant/Plan", "# Plan and more").unwrap();
 
     assert_eq!(
-        s.folder.erase_written(&s.vault, "Out/secret", "the outside secret").unwrap(),
+        s.folder.erase_written(&s.vault, "Assistant/Out/secret.md", "the outside secret").unwrap(),
         WrittenNote::Gone
     );
-    assert_eq!(s.folder.erase_written(&s.vault, "secret", "the outside secret").unwrap(), WrittenNote::Gone);
-    assert_eq!(s.folder.erase_written(&s.vault, "Plan", "# Plan").unwrap(), WrittenNote::Changed);
+    assert_eq!(
+        s.folder.erase_written(&s.vault, "Assistant/secret.md", "the outside secret").unwrap(),
+        WrittenNote::Gone
+    );
+    assert_eq!(
+        s.folder.erase_written(&s.vault, "Assistant/Plan.md", "# Plan").unwrap(),
+        WrittenNote::Changed
+    );
 
     assert_eq!(fs::read_to_string(s.outside.join("secret.md")).unwrap(), "the outside secret");
     assert!(s.vault.root.join("Assistant/secret.md").symlink_metadata().is_ok());
@@ -261,55 +266,7 @@ fn a_sync_conflict_is_the_note_with_its_conflict_files_next_to_it() {
 }
 
 #[test]
-fn resolving_writes_the_merge_over_the_note_and_moves_the_conflict_files_into_the_assistants_folder() {
-    let s = with_conflicts();
-    let before = s.folder.sync_conflict(&s.vault, DAY).unwrap();
-
-    let moved =
-        s.folder.resolve_conflict(&s.vault, DAY, "Ran 5 km. Called mum. Bought bread.", &before).unwrap();
-
-    let archive = "Assistant/Sync conflicts/Journal/2026/11 - November";
-    assert_eq!(
-        moved,
-        [
-            format!("{archive}/2026-11-19.sync-conflict-20261121-095422-Y5QQ2OF.md"),
-            format!("{archive}/2026-11-19.sync-conflict-20261121-101500-ABCDEFG.md"),
-        ]
-    );
-    assert_eq!(fs::read_to_string(s.vault.root.join(DAY)).unwrap(), "Ran 5 km. Called mum. Bought bread.");
-    assert!(!s.vault.root.join(CONFLICT_A).exists() && !s.vault.root.join(CONFLICT_B).exists());
-    assert_eq!(fs::read_to_string(s.vault.root.join(&moved[0])).unwrap(), "Ran 5 km. Called mum.");
-    assert_eq!(fs::read_to_string(s.vault.root.join(&moved[1])).unwrap(), "Bought bread.");
-    let left: Vec<String> = fs::read_dir(s.vault.root.join("Journal/2026/11 - November"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .collect();
-    assert_eq!(left.len(), 2, "{left:?}");
-    assert!(s.folder.sync_conflict(&s.vault, DAY).is_err());
-}
-
-#[test]
-fn resolving_changes_nothing_when_the_note_changed_or_an_archived_file_is_in_the_way() {
-    let s = with_conflicts();
-    let before = s.folder.sync_conflict(&s.vault, DAY).unwrap();
-    note(&s.vault.root, DAY, "Ran 5 km. Edited on the phone.", 0);
-    assert!(s.folder.resolve_conflict(&s.vault, DAY, "merged", &before).is_err());
-    assert_eq!(fs::read_to_string(s.vault.root.join(DAY)).unwrap(), "Ran 5 km. Edited on the phone.");
-
-    let before = s.folder.sync_conflict(&s.vault, DAY).unwrap();
-    note(
-        &s.vault.root,
-        "Assistant/Sync conflicts/Journal/2026/11 - November/2026-11-19.sync-conflict-20261121-101500-ABCDEFG.md",
-        "archived before",
-        0,
-    );
-    assert!(s.folder.resolve_conflict(&s.vault, DAY, "merged", &before).is_err());
-    assert_eq!(fs::read_to_string(s.vault.root.join(DAY)).unwrap(), "Ran 5 km. Edited on the phone.");
-    assert!(s.vault.root.join(CONFLICT_A).exists() && s.vault.root.join(CONFLICT_B).exists());
-}
-
-#[test]
-fn resolving_follows_no_link_and_leaves_nothing_outside() {
+fn a_sync_conflict_follows_no_link_out_of_the_vault() {
     let s = setup();
     note(&s.vault.root, "Day.sync-conflict-20261121-095422-Y5QQ2OF.md", "conflict", 0);
     symlink(s.outside.join("secret.md"), s.vault.root.join("Day.md")).unwrap();
@@ -323,14 +280,6 @@ fn resolving_follows_no_link_and_leaves_nothing_outside() {
     symlink(s.outside.join("secret.md"), s.vault.root.join("Plan.sync-conflict-20261121-095422-Y5QQ2OF.md"))
         .unwrap();
     assert!(s.folder.sync_conflict(&s.vault, "Plan.md").is_err());
-
-    note(&s.vault.root, "Plan.sync-conflict-20261121-101500-ABCDEFG.md", "plan b", 0);
-    let before = s.folder.sync_conflict(&s.vault, "Plan.md").unwrap();
-    symlink(&s.outside, s.vault.root.join("Assistant")).unwrap();
-    assert!(s.folder.resolve_conflict(&s.vault, "Plan.md", "merged", &before).is_err());
-    assert_eq!(fs::read_to_string(s.vault.root.join("Plan.md")).unwrap(), "plan");
-    assert_eq!(fs::read_to_string(s.outside.join("secret.md")).unwrap(), "the outside secret");
-    assert!(!s.outside.join("Sync conflicts").exists());
 }
 
 #[test]
@@ -353,4 +302,107 @@ fn the_conflicted_notes_skip_the_archive_hidden_folders_and_links() {
 
     let found: Vec<(&str, usize)> = found.iter().map(|n| (n.path.as_str(), n.copies)).collect();
     assert_eq!(found, [(DAY, 2), ("Plan.md", 1)]);
+}
+
+const JOURNAL: &str = "Journal/2026-11-10.md";
+const JOURNAL_TEXT: &str = "---\ntags: [day]\n---\n# Tuesday\n\nSlept badly. Called Anouk.";
+
+#[test]
+fn a_read_ends_with_the_version_and_a_cut_note_has_none() {
+    let s = setup();
+    assert_eq!(
+        s.folder.read(&s.vault, JOURNAL).unwrap().version,
+        Some(note_version(JOURNAL_TEXT.as_bytes()))
+    );
+    note(&s.vault.root, "Long.md", &"word ".repeat(10_000), 0);
+    assert_eq!(s.folder.read(&s.vault, "Long.md").unwrap().version, None);
+    assert_eq!(s.folder.whole(&s.vault, "Long.md").unwrap_err().0, NOTE_CUT);
+}
+
+#[test]
+fn a_change_is_written_over_the_note_only_while_its_version_holds_and_leaves_no_temporary_file() {
+    let s = setup();
+    let whole = s.folder.whole(&s.vault, JOURNAL).unwrap();
+    assert_eq!(whole.text, JOURNAL_TEXT);
+
+    assert_eq!(s.folder.replace(&s.vault, JOURNAL, "0123456789abcdef", "lost").unwrap_err().0, NOTE_CHANGED);
+    s.folder.replace(&s.vault, JOURNAL, &whole.version, "Slept well.").unwrap();
+
+    assert_eq!(fs::read_to_string(s.vault.root.join(JOURNAL)).unwrap(), "Slept well.");
+    let left: Vec<_> =
+        fs::read_dir(s.vault.root.join("Journal")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, ["2026-11-10.md"]);
+}
+
+#[test]
+fn a_hidden_note_a_note_in_the_notebook_or_one_through_a_link_that_leads_out_is_not_changed_or_trashed() {
+    let s = setup();
+    symlink(&s.outside, s.vault.root.join("Out")).unwrap();
+    symlink(s.outside.join("secret.md"), s.vault.root.join("Linked.md")).unwrap();
+    let secret = note_version(b"the outside secret");
+    for path in [
+        ".obsidian/workspace.md",
+        ".trash/old.md",
+        "assistant-pages/Threads/House.md",
+        "Out/secret.md",
+        "Linked.md",
+        "attachment.png",
+    ] {
+        assert!(s.folder.whole(&s.vault, path).is_err(), "{path}");
+        assert!(s.folder.replace(&s.vault, path, &secret, "x").is_err(), "{path}");
+        assert!(s.folder.trash(&s.vault, path, &secret).is_err(), "{path}");
+    }
+    assert_eq!(fs::read_to_string(s.outside.join("secret.md")).unwrap(), "the outside secret");
+    assert_eq!(fs::read_to_string(s.vault.root.join(".trash/old.md")).unwrap(), "thrown away");
+}
+
+#[test]
+fn a_trashed_note_keeps_its_name_in_the_vault_trash_and_gets_a_number_on_a_clash() {
+    let s = setup();
+    note(&s.vault.root, ".trash/2026-11-10.md", "trashed before", 0);
+    let version = note_version(JOURNAL_TEXT.as_bytes());
+
+    assert_eq!(s.folder.trash(&s.vault, JOURNAL, "0123456789abcdef").unwrap_err().0, NOTE_CHANGED);
+    assert_eq!(s.folder.trash_destination(&s.vault, JOURNAL).unwrap(), ".trash/2026-11-10 1.md");
+    let trashed = s.folder.trash(&s.vault, JOURNAL, &version).unwrap();
+
+    assert_eq!(trashed, ".trash/2026-11-10 1.md");
+    assert!(!s.vault.root.join(JOURNAL).exists());
+    assert_eq!(fs::read_to_string(s.vault.root.join(&trashed)).unwrap(), JOURNAL_TEXT);
+    assert_eq!(fs::read_to_string(s.vault.root.join(".trash/2026-11-10.md")).unwrap(), "trashed before");
+}
+
+#[test]
+fn the_trash_is_made_when_the_vault_has_none() {
+    let s = setup();
+    fs::remove_dir_all(s.vault.root.join(".trash")).unwrap();
+    let version = note_version(b"Leek and potato.");
+
+    assert_eq!(s.folder.trash(&s.vault, "Recipes/Soup.md", &version).unwrap(), ".trash/Soup.md");
+    assert!(s.vault.root.join(".trash/Soup.md").is_file());
+}
+
+#[test]
+fn a_changed_note_keeps_its_permissions_and_its_canonical_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup();
+    let file = s.vault.root.join(JOURNAL);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let whole = s.folder.whole(&s.vault, "./Journal//2026-11-10.md").unwrap();
+    assert_eq!(whole.path, JOURNAL);
+
+    s.folder.replace(&s.vault, JOURNAL, &whole.version, "Slept well.").unwrap();
+
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn the_trash_destination_makes_nothing_and_refuses_a_trash_that_is_a_file() {
+    let s = setup();
+    fs::remove_dir_all(s.vault.root.join(".trash")).unwrap();
+    assert_eq!(s.folder.trash_destination(&s.vault, JOURNAL).unwrap(), ".trash/2026-11-10.md");
+    assert!(!s.vault.root.join(".trash").exists());
+
+    fs::write(s.vault.root.join(".trash"), "a file").unwrap();
+    assert!(s.folder.trash_destination(&s.vault, JOURNAL).is_err());
 }

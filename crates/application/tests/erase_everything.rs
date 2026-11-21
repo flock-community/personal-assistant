@@ -6,14 +6,15 @@ use std::time::Duration;
 
 use pa_application::port::inbound::{Approvals, Erase, EverythingErasure, Notebook, Sessions};
 use pa_application::port::outbound::{
-    ApprovalStore, AssistantNameStore, ErasedData, ErasedVaultNotes, HarnessStore, SessionRepository,
-    SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, VaultSettingStore,
+    ApprovalStore, AssistantNameStore, DisclosureStore, ErasedData, ErasedVaultNotes, HarnessStore,
+    SessionRepository, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, VaultSettingStore,
 };
 use pa_application::settings::Settings;
 use pa_application::testing::{Fakes, InMemoryFolder};
 use pa_domain::connector::ApprovalChoice;
+use pa_domain::connector::Disclosure;
 use pa_domain::connector::StandingApproval;
-use pa_domain::model::ApprovalId;
+use pa_domain::model::{ApprovalId, DisclosureId};
 use pa_domain::vault::VaultChoice;
 use support::{App, extraction, says, settings};
 
@@ -182,7 +183,7 @@ async fn a_notebook_file_that_cannot_be_deleted_does_not_keep_the_others_and_a_s
 
 const VAULT: &str = "/home/me/vault";
 
-/// An app with a Vault in which the assistant wrote `notes`, each approved Once, as paths in its writable folder.
+/// An app with a Vault in which the assistant wrote `notes`, each approved Once, as paths relative to the Vault.
 async fn wrote_in_the_vault(notes: &[(&str, &str)]) -> App {
     let fakes = Fakes::new();
     fakes.vault.folder(VAULT);
@@ -201,7 +202,7 @@ async fn wrote_in_the_vault(notes: &[(&str, &str)]) -> App {
 
 #[tokio::test]
 async fn the_vault_notes_the_assistant_wrote_stay_unless_the_user_asks_for_them_too() {
-    let app = wrote_in_the_vault(&[("Research/Heat pumps", "# Heat pumps")]).await;
+    let app = wrote_in_the_vault(&[("Assistant/Research/Heat pumps", "# Heat pumps")]).await;
 
     let EverythingErasure::Erased { vault_notes, .. } = app.erase_everything().await else {
         panic!("confirmed")
@@ -213,8 +214,10 @@ async fn the_vault_notes_the_assistant_wrote_stay_unless_the_user_asks_for_them_
 
 #[tokio::test]
 async fn asked_for_the_vault_notes_too_it_erases_those_the_user_left_as_written_and_keeps_the_changed_ones() {
-    let app = wrote_in_the_vault(&[("Research/Heat pumps", "# Heat pumps"), ("Plan", "# Plan")]).await;
-    app.fakes.vault.put("Assistant/Plan.md", "# Plan\n\nMy own edit.", "2026-09-25T09:00:00Z");
+    let app =
+        wrote_in_the_vault(&[("Assistant/Research/Heat pumps", "# Heat pumps"), ("Journal/Plan", "# Plan")])
+            .await;
+    app.fakes.vault.put("Journal/Plan.md", "# Plan\n\nMy own edit.", "2026-09-25T09:00:00Z");
 
     let EverythingErasure::Erased { data, vault_notes, .. } =
         app.erase.erase_everything("ERASE", true).await.unwrap()
@@ -225,13 +228,44 @@ async fn asked_for_the_vault_notes_too_it_erases_those_the_user_left_as_written_
     assert_eq!(data.disclosures, 2);
     assert_eq!(vault_notes, ErasedVaultNotes { erased: 1, kept: 1 });
     assert_eq!(app.fakes.vault.get("Assistant/Research/Heat pumps.md"), None);
-    assert_eq!(app.fakes.vault.get("Assistant/Plan.md").as_deref(), Some("# Plan\n\nMy own edit."));
+    assert_eq!(app.fakes.vault.get("Journal/Plan.md").as_deref(), Some("# Plan\n\nMy own edit."));
     assert_eq!(app.fakes.vault.get("Journal/2026-09-20.md").as_deref(), Some("Written by the user."));
 }
 
 #[tokio::test]
+async fn a_note_written_before_writes_named_the_vault_path_is_found_in_the_writable_folder() {
+    let app = wrote_in_the_vault(&[]).await;
+    app.fakes.vault.put("Assistant/Old/Plan.md", "# Old", "2026-09-01T00:00:00Z");
+    DisclosureStore::save(
+        app.fakes.store.as_ref(),
+        &Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: "vault".into(),
+            tool: "write".into(),
+            arguments: r##"{"content":"# Old","path":"Old/Plan"}"##.into(),
+            destination: None,
+            approval_id: ApprovalId::mint(),
+            choice: ApprovalChoice::Once,
+            disclosed_at: "2026-09-01T00:00:00Z".parse().unwrap(),
+        },
+    )
+    .unwrap();
+
+    let EverythingErasure::Erased { vault_notes, .. } =
+        app.erase.erase_everything("ERASE", true).await.unwrap()
+    else {
+        panic!("confirmed")
+    };
+
+    assert_eq!(vault_notes, ErasedVaultNotes { erased: 1, kept: 0 });
+    assert_eq!(app.fakes.vault.get("Assistant/Old/Plan.md"), None);
+}
+
+#[tokio::test]
 async fn without_the_typed_confirmation_no_vault_note_is_erased() {
-    let app = wrote_in_the_vault(&[("Research/Heat pumps", "# Heat pumps")]).await;
+    let app = wrote_in_the_vault(&[("Assistant/Research/Heat pumps", "# Heat pumps")]).await;
 
     assert_eq!(app.erase.erase_everything("erase", true).await.unwrap(), EverythingErasure::NotConfirmed);
 
@@ -393,4 +427,25 @@ async fn erase_everything_sends_no_delete_and_removes_a_task_that_is_being_delet
     fake.answer_task("t1", Ok(Some(milk)));
     app.sync.run().await;
     assert!(fake.deleted().is_empty(), "nothing is deleted at the Connector");
+}
+
+#[tokio::test]
+async fn a_write_that_failed_over_the_users_own_note_leaves_no_destination_and_the_note_stays() {
+    let app = wrote_in_the_vault(&[]).await;
+    app.fakes.vault.put("Journal/Plan.md", "# Plan", "2026-09-01T00:00:00Z");
+    app.fakes.model.call("vault_write", r##"{"path":"Journal/Plan","content":"# Plan"}"##);
+    app.send(None, "write it down").await;
+    let request = app.approvals.pending().await.unwrap().remove(0);
+    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    app.replies.all_idle().await;
+    assert_eq!(DisclosureStore::all(app.fakes.store.as_ref()).unwrap()[0].destination, None);
+
+    let EverythingErasure::Erased { vault_notes, .. } =
+        app.erase.erase_everything("ERASE", true).await.unwrap()
+    else {
+        panic!("confirmed")
+    };
+
+    assert_eq!(vault_notes, ErasedVaultNotes::default());
+    assert_eq!(app.fakes.vault.get("Journal/Plan.md").as_deref(), Some("# Plan"));
 }

@@ -1,26 +1,28 @@
 //! The user's Vault on this machine (ADR 0037): a folder of their own notes, such as an Obsidian vault. Every path is
 //! checked by the domain's rules first, then resolved and refused unless it stays inside the Vault: a link that
 //! leads out, into a hidden folder or into the Notebook folder is not followed. Walks skip links, hidden folders
-//! (`.obsidian`, `.trash`) and the Notebook folder. The assistant writes only new notes, only in its writable folder,
-//! except a merge of a sync conflict (ADR 0063), which writes over the note and moves its conflict files there.
+//! (`.obsidian`, `.trash`) and the Notebook folder. The assistant writes new notes, changes a note through a file it
+//! renames over it, and moves a note into `.trash/`, which is the one hidden folder it writes in and never reads
+//! (ADR 0064). A sync conflict is merged the same way.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{
-    SyncConflict, VaultEntry, VaultError, VaultFolder, VaultText, WrittenNote,
+    NOTE_CHANGED, NOTE_CUT, SyncConflict, VaultEntry, VaultError, VaultFolder, VaultText, WholeNote,
+    WrittenNote,
 };
 use pa_domain::vault::{
-    ConflictedNote, SYNC_CONFLICTS_FOLDER, Vault, VaultNote, VaultPathError, conflicted_notes,
-    is_sync_conflict, note_to_write, vault_path,
+    ConflictedNote, SYNC_CONFLICTS_FOLDER, TRASH_FOLDER, Vault, VaultNote, VaultPathError, conflicted_notes,
+    is_note_name, is_sync_conflict, note_to_change, note_to_write, note_version, trash_name, vault_path,
 };
 
-const NOTE_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
 /// A read returns at most this much of a note; the stored result is cut further to its token cap (ADR 0021).
-const MAX_READ_BYTES: u64 = 24_000;
+const MAX_READ_BYTES: u64 = pa_domain::vault::MAX_READ_BYTES as u64;
 /// A larger note is matched by its path only.
 const MAX_SEARCHED_NOTE_BYTES: u64 = 1_000_000;
 /// One search reads at most this much text in all.
@@ -30,11 +32,12 @@ const MAX_NOTES: usize = 20_000;
 const MAX_LISTED: usize = 200;
 const EXCERPT_BYTES: u64 = 4_096;
 const EXCERPT_CHARS: usize = 200;
-const MERGE_TEMPORARY: &str = ".pa-merge";
 
 pub struct VaultDirectory {
     excluded: Vec<PathBuf>,
     home: Option<PathBuf>,
+    /// One change or trash at a time, from its version check to its rename.
+    changing: Mutex<()>,
 }
 
 struct Found {
@@ -57,13 +60,6 @@ fn io(operation: &'static str) -> impl Fn(std::io::Error) -> VaultError {
     move |e| VaultError(format!("Could not {operation} ({:?}).", e.kind()))
 }
 
-fn is_note(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| NOTE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
-}
-
 fn relative(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
@@ -76,13 +72,18 @@ fn relative(root: &Path, path: &Path) -> String {
 fn read_start(file: &Path, limit: u64) -> std::io::Result<(String, bool)> {
     let mut bytes = Vec::new();
     File::open(file)?.take(limit + 1).read_to_end(&mut bytes)?;
+    Ok(start_of(bytes, limit))
+}
+
+/// The text of `bytes` up to `limit`, and whether it was cut there.
+fn start_of(mut bytes: Vec<u8>, limit: u64) -> (String, bool) {
     let cut = bytes.len() as u64 > limit;
     bytes.truncate(limit as usize);
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
     if cut && text.ends_with('\u{FFFD}') {
         text.pop();
     }
-    Ok((text, cut))
+    (text, cut)
 }
 
 /// The first words of a note: its text after the frontmatter, headings without their marks, on one line.
@@ -118,7 +119,7 @@ impl VaultDirectory {
     /// `home` expands a leading `~` in a chosen path.
     pub fn new(excluded: impl IntoIterator<Item = PathBuf>, home: Option<PathBuf>) -> Self {
         let excluded = excluded.into_iter().map(|path| fs::canonicalize(&path).unwrap_or(path)).collect();
-        Self { excluded, home }
+        Self { excluded, home, changing: Mutex::new(()) }
     }
 
     fn is_excluded(&self, path: &Path) -> bool {
@@ -157,7 +158,7 @@ impl VaultDirectory {
                     if depth < MAX_DEPTH && !self.is_excluded(&path) {
                         folders.push((path, depth + 1));
                     }
-                } else if kind.is_file() && is_note(&name) && !self.is_excluded(&path) {
+                } else if kind.is_file() && is_note_name(&name) && !self.is_excluded(&path) {
                     let Ok(metadata) = entry.metadata() else { continue };
                     found.push(Found {
                         path: relative(&vault.root, &path),
@@ -183,7 +184,7 @@ impl VaultDirectory {
     /// The note at `parts`, reached step by step without following a link.
     fn plain_note(&self, vault: &Vault, parts: &[String]) -> Result<PathBuf, VaultError> {
         let Some((name, folders)) = parts.split_last() else { return Err(refused(VaultPathError::Empty)) };
-        if !is_note(name) {
+        if !is_note_name(name) {
             return Err(error("Only Markdown and text notes can be merged."));
         }
         let mut file = vault.root.clone();
@@ -222,6 +223,47 @@ impl VaultDirectory {
     }
 }
 
+impl VaultDirectory {
+    /// The resolved file of a note that may be changed or trashed, and its whole text, when it is not longer than a
+    /// read returns and is UTF-8.
+    fn whole_note(&self, vault: &Vault, note: &str) -> Result<(PathBuf, WholeNote), VaultError> {
+        let file = self.inside(vault, &note_to_change(note).map_err(refused)?)?;
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if !file.is_file() || !is_note_name(&name) {
+            return Err(refused(VaultPathError::NotANote));
+        }
+        let mut bytes = Vec::new();
+        File::open(&file)
+            .and_then(|f| f.take(MAX_READ_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(io("read the note"))?;
+        if bytes.len() as u64 > MAX_READ_BYTES {
+            return Err(error(NOTE_CUT));
+        }
+        let version = note_version(&bytes);
+        let text = String::from_utf8(bytes)
+            .map_err(|_| error("The note is not UTF-8 text, so it cannot be changed."))?;
+        Ok((file.clone(), WholeNote { path: relative(&vault.root, &file), text, version }))
+    }
+
+    /// `.trash/` with the note's name, numbered on a clash, and whether `.trash/` is still to be made. Refuses a
+    /// `.trash` that is a link or a file. Only asks whether a name is taken; it reads nothing in `.trash/`.
+    fn trash_destination_of(&self, vault: &Vault, file: &Path) -> Result<(String, bool), VaultError> {
+        let trash = vault.root.join(TRASH_FOLDER);
+        let missing = match fs::symlink_metadata(&trash) {
+            Ok(metadata) if metadata.is_dir() => false,
+            Ok(_) => return Err(error("The vault's .trash is not a folder.")),
+            Err(e) if e.kind() == ErrorKind::NotFound => true,
+            Err(e) => return Err(io("open .trash")(e)),
+        };
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        (0..10_000)
+            .map(|number| trash_name(&name, number))
+            .find(|candidate| missing || fs::symlink_metadata(trash.join(candidate)).is_err())
+            .map(|free| (format!("{TRASH_FOLDER}/{free}"), missing))
+            .ok_or_else(|| error("The trash holds too many notes with that name."))
+    }
+}
+
 fn note(found: &Found, excerpt: String) -> VaultNote {
     VaultNote { path: found.path.clone(), modified: DateTime::<Utc>::from(found.modified), excerpt }
 }
@@ -257,7 +299,7 @@ impl VaultFolder for VaultDirectory {
             if name.starts_with('.') || kind.is_symlink() || self.is_excluded(&path) {
                 continue;
             }
-            if kind.is_dir() || (kind.is_file() && is_note(&name)) {
+            if kind.is_dir() || (kind.is_file() && is_note_name(&name)) {
                 entries.push(VaultEntry { path: relative(&vault.root, &path), folder: kind.is_dir() });
             }
         }
@@ -273,11 +315,16 @@ impl VaultFolder for VaultDirectory {
         }
         let file = self.inside(vault, &parts)?;
         let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if !file.is_file() || !is_note(&name) {
+        if !file.is_file() || !is_note_name(&name) {
             return Err(error("Only Markdown and text notes can be read."));
         }
-        let (text, truncated) = read_start(&file, MAX_READ_BYTES).map_err(io("read the note"))?;
-        Ok(VaultText { text, truncated })
+        let mut bytes = Vec::new();
+        File::open(&file)
+            .and_then(|f| f.take(MAX_READ_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(io("read the note"))?;
+        let version = (bytes.len() as u64 <= MAX_READ_BYTES).then(|| note_version(&bytes));
+        let (text, truncated) = start_of(bytes, MAX_READ_BYTES);
+        Ok(VaultText { text, truncated, version })
     }
 
     fn search(&self, vault: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
@@ -326,14 +373,9 @@ impl VaultFolder for VaultDirectory {
     }
 
     fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError> {
-        let writable = vault_path(&vault.writable_folder).map_err(refused)?;
-        if writable.is_empty() {
-            return Err(refused(VaultPathError::Empty));
-        }
         let mut parts = note_to_write(note).map_err(refused)?;
         let name = parts.pop().expect("a note has a name");
-        let folder = self.make_folders(&vault.root, &writable)?;
-        let folder = self.make_folders(&folder, &parts)?;
+        let folder = self.make_folders(&vault.root, &parts)?;
         let file = folder.join(&name);
         let mut opened = OpenOptions::new().write(true).create_new(true).open(&file).map_err(|e| {
             if e.kind() == ErrorKind::AlreadyExists {
@@ -350,16 +392,85 @@ impl VaultFolder for VaultDirectory {
         Ok(relative(&vault.root, &file))
     }
 
+    fn whole(&self, vault: &Vault, note: &str) -> Result<WholeNote, VaultError> {
+        self.whole_note(vault, note).map(|(_, whole)| whole)
+    }
+
+    fn replace(&self, vault: &Vault, note: &str, version: &str, text: &str) -> Result<(), VaultError> {
+        let _changing = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+        let (file, whole) = self.whole_note(vault, note)?;
+        if whole.version != version {
+            return Err(error(NOTE_CHANGED));
+        }
+        let folder = file.parent().ok_or_else(|| error("The note has no folder."))?;
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        // Hidden, so Obsidian and the walks here skip it, and named as Syncthing names its own, so it is not synced.
+        let temporary = folder.join(format!(".syncthing.{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
+        let permissions = fs::metadata(&file).map_err(io("read the note"))?.permissions();
+        let written = (|| {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(
+                &mut options,
+                std::os::unix::fs::PermissionsExt::mode(&permissions),
+            );
+            let mut opened = options.open(&temporary)?;
+            opened.set_permissions(permissions.clone())?;
+            opened.write_all(text.as_bytes())?;
+            opened.sync_all()?;
+            fs::rename(&temporary, &file)
+        })();
+        if let Err(e) = written {
+            let _ = fs::remove_file(&temporary);
+            return Err(io("change the note")(e));
+        }
+        Ok(())
+    }
+
+    fn trash(&self, vault: &Vault, note: &str, version: &str) -> Result<String, VaultError> {
+        let _changing = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+        let (file, whole) = self.whole_note(vault, note)?;
+        if whole.version != version {
+            return Err(error(NOTE_CHANGED));
+        }
+        let (destination, missing) = self.trash_destination_of(vault, &file)?;
+        if missing {
+            fs::create_dir(vault.root.join(TRASH_FOLDER)).map_err(io("create .trash"))?;
+        }
+        let target = vault.root.join(&destination);
+        // A link and a remove never write over a note that reached `.trash/` since the name was chosen.
+        match fs::hard_link(&file, &target) {
+            Ok(()) => {
+                if let Err(e) = fs::remove_file(&file) {
+                    let _ = fs::remove_file(&target);
+                    return Err(io("move the note to the trash")(e));
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                return Err(error(
+                    "A note with that name just reached .trash, so nothing was moved. Try again.",
+                ));
+            }
+            Err(_) => fs::rename(&file, &target).map_err(io("move the note to the trash"))?,
+        }
+        Ok(destination)
+    }
+
+    fn trash_destination(&self, vault: &Vault, note: &str) -> Result<String, VaultError> {
+        let (file, _) = self.whole_note(vault, note)?;
+        self.trash_destination_of(vault, &file).map(|(destination, _)| destination)
+    }
+
     fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
-        let writable = vault_path(&vault.writable_folder).map_err(refused)?;
-        if writable.is_empty() {
+        let parts = vault_path(note).map_err(refused)?;
+        if parts.is_empty() {
             return Err(refused(VaultPathError::Empty));
         }
-        let parts = note_to_write(note).map_err(refused)?;
         // Step by step and without following a link, as `create` made the path.
         let mut file = vault.root.clone();
-        let count = writable.len() + parts.len();
-        for (at, part) in writable.iter().chain(parts.iter()).enumerate() {
+        let count = parts.len();
+        for (at, part) in parts.iter().enumerate() {
             file.push(part);
             if self.is_excluded(&file) {
                 return Ok(WrittenNote::Gone);
@@ -413,56 +524,5 @@ impl VaultFolder for VaultDirectory {
         let archive = format!("{}/{SYNC_CONFLICTS_FOLDER}/", vault.writable_folder);
         let found = self.walk(vault);
         Ok(conflicted_notes(found.iter().map(|f| f.path.as_str()).filter(|path| !path.starts_with(&archive))))
-    }
-
-    fn resolve_conflict(
-        &self,
-        vault: &Vault,
-        note: &str,
-        merged: &str,
-        before: &SyncConflict,
-    ) -> Result<Vec<String>, VaultError> {
-        if self.sync_conflict(vault, note)? != *before {
-            return Err(error("The note or its conflict files changed; read them again."));
-        }
-        let parts = vault_path(note).map_err(refused)?;
-        let file = self.plain_note(vault, &parts)?;
-        let writable = vault_path(&vault.writable_folder).map_err(refused)?;
-        if writable.is_empty() {
-            return Err(refused(VaultPathError::Empty));
-        }
-        let mut archive_parts = vec![SYNC_CONFLICTS_FOLDER.to_string()];
-        archive_parts.extend(parts[..parts.len() - 1].iter().cloned());
-        let archive = self.make_folders(&self.make_folders(&vault.root, &writable)?, &archive_parts)?;
-        let moves: Vec<(PathBuf, PathBuf)> = before
-            .conflicts
-            .iter()
-            .map(|conflict| {
-                let from = vault.root.join(conflict);
-                let to = archive.join(from.file_name().expect("a conflict file has a name"));
-                (from, to)
-            })
-            .collect();
-        if moves.iter().any(|(_, to)| fs::symlink_metadata(to).is_ok()) {
-            return Err(error("A file with that name is already in the sync conflicts folder."));
-        }
-        let name = file.file_name().expect("a note has a name").to_string_lossy();
-        let temporary = file.with_file_name(format!(".{name}{MERGE_TEMPORARY}"));
-        let written = File::create(&temporary)
-            .and_then(|mut opened| opened.write_all(merged.as_bytes()).and_then(|()| opened.sync_all()));
-        if let Err(e) = written {
-            let _ = fs::remove_file(&temporary);
-            return Err(io("write the note")(e));
-        }
-        // Next to its target, so the rename is atomic and Obsidian or Syncthing never see half a note.
-        fs::rename(&temporary, &file).map_err(io("write the note"))?;
-        let mut moved = Vec::new();
-        for (from, to) in moves {
-            // A hard link fails on a file that exists, so nothing is moved over one.
-            fs::hard_link(&from, &to).map_err(io("move a conflict file"))?;
-            fs::remove_file(&from).map_err(io("move a conflict file"))?;
-            moved.push(relative(&vault.root, &to));
-        }
-        Ok(moved)
     }
 }

@@ -144,6 +144,9 @@ pub struct PendingApproval {
     pub offered: Vec<ApprovalChoice>,
     pub call: ToolCall,
     pub arguments_hash: String,
+    /// What the user is shown besides the arguments, such as the diff of a Vault note (ADR 0064). Display only: the
+    /// arguments stay the authority.
+    pub diff: Option<String>,
     pub answers: Vec<MessageId>,
     pub reply_id: MessageId,
     pub exchanges: Vec<ToolExchange>,
@@ -169,6 +172,12 @@ pub struct StandingApproval {
     pub granted_at: DateTime<Utc>,
 }
 
+impl StandingApproval {
+    pub fn choice(&self) -> ApprovalChoice {
+        if self.session_id.is_none() { ApprovalChoice::Always } else { ApprovalChoice::Session }
+    }
+}
+
 /// The record of one call that left the machine, written before it was sent. Personal Data. A Sync sends outside any
 /// Session (ADR 0049): its Disclosure has no Session and no reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,6 +188,8 @@ pub struct Disclosure {
     pub connector: String,
     pub tool: String,
     pub arguments: String,
+    /// Where an Outward Act on the Vault put a note (ADR 0064), once it did: a written note, or its path in `.trash/`.
+    pub destination: Option<String>,
     pub approval_id: ApprovalId,
     pub choice: ApprovalChoice,
     pub disclosed_at: DateTime<Utc>,

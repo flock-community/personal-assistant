@@ -97,11 +97,11 @@ A change the user made to a Notebook page in the Notebook folder. The assistant 
 _Avoid_: Sync, import, write-back
 
 **Vault**:
-The user's own folder of notes, such as an Obsidian vault, which the assistant reads for context and, on the user's Approval, adds new notes to, only in a folder of its own inside it. The notes stay on this machine, so a read needs no Approval and leaves no Disclosure; the notes the user changed last lead every turn. The model reaches it through tools offered like a Connector's, though no outside service is involved. It is not the Notebook: the user writes the Vault, the model writes the Notebook, and the Notebook folder is never read as part of the Vault. It is not Recall: a note becomes no Fact. The user chooses it on the settings page, next to the Harness Settings but not one of them: it is a path, checked against the file system when saved.
+The user's own folder of notes, such as an Obsidian vault, which the assistant reads for context and, on the user's Approval for each one, adds new notes to, changes, and moves to the vault's own trash, anywhere but its hidden folders and the Notebook folder. The user sees each change before it happens, and a note that changed since the assistant read it is not changed. The notes stay on this machine, so a read needs no Approval and leaves no Disclosure; the notes the user changed last lead every turn. The model reaches it through tools offered like a Connector's, though no outside service is involved. It is not the Notebook: the user writes the Vault, the model writes the Notebook, and the Notebook folder is never read as part of the Vault. It is not Recall: a note becomes no Fact. The user chooses it on the settings page, next to the Harness Settings but not one of them: it is a path, checked against the file system when saved.
 _Avoid_: Second brain, knowledge base, notes folder, personal vault
 
 **Sync conflict**:
-A Vault note with the copies Syncthing put next to it when two devices changed it before they synced, named `<note>.sync-conflict-<date>-<time>-<device>.<ext>`. On the user's Approval the assistant writes one merged text over the note and moves the copies to the `Sync conflicts` folder inside its own folder; it deletes none of them (ADR 0063). The model finds every one with the `vault_conflicts` Lookup, so the user need not name the files.
+A Vault note with the copies Syncthing put next to it when two devices changed it before they synced, named `<note>.sync-conflict-<date>-<time>-<device>.<ext>`. The model finds every one with the `vault_conflicts` Lookup, so the user need not name the files, and merges the copies into the note with an edit that moves the first copy to the vault's trash, then moves each further copy there too, each on the user's Approval; it deletes none of them (ADR 0064).
 _Avoid_: Duplicate, conflict copy
 
 **Statement**:
@@ -230,7 +230,7 @@ Reading from a Connector. What the request carries, such as search words, leaves
 _Avoid_: Fetch, sourcing, retrieval
 
 **Outward Act**:
-Anything the assistant causes to happen outside the Custody Boundary that changes something there: a label, a draft, a sent mail. Acting outward on an Inference is Presumptuous; an Outward Act on the user's Approval is not.
+Anything the assistant causes to happen outside the Custody Boundary that changes something there: a label, a draft, a sent mail. A change to the user's own notes in the Vault counts as one too, though the Vault is inside the boundary. Acting outward on an Inference is Presumptuous; an Outward Act on the user's Approval is not.
 _Avoid_: Action, side effect, write
 
 **Approval**:

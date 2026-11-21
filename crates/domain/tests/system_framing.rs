@@ -196,7 +196,7 @@ fn the_framing_lets_the_model_use_the_connector_tools_it_is_offered() {
 fn the_framing_tells_the_model_it_can_use_task_tools_and_cannot_erase_memories() {
     let framing = system_framing(&session(at(), vec![question()]), "Milo", &place(), LENGTH, SPARRING);
 
-    assert!(framing.contains("tools for mail, the internet and the user's tasks"));
+    assert!(framing.contains("tools for mail, the internet, the user's notes and tasks"));
     assert!(framing.contains("Only the user deletes what you remember, with /erase."));
 }
 
