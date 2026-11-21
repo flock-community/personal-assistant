@@ -501,7 +501,7 @@ pub(super) fn model_health(health: &ModelHealth) -> wire::ModelHealth {
     }
 }
 
-/// The generated types of `session.ws` this file builds instead of a `json!` (docs/research/wirespec-rust-story.md).
+/// The generated types of `session.ws` this file builds instead of a `json!` (PER-178).
 pub(super) mod wire {
     pub use pa_contract::model::memory_shortfall::MemoryShortfall;
     pub use pa_contract::model::model_health::ModelHealth;

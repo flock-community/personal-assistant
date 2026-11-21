@@ -1,5 +1,5 @@
 //! The HTTP contract of `contract/session.ws`. The leaf types come from `pa-contract`, which Wirespec generates; the
-//! rest is written out by hand until the emitter can say what the wire says (docs/research/wirespec-rust-story.md):
+//! rest is written out by hand until the emitter can say what the wire says (PER-178):
 //! `Message` is told apart by `role`, not a `type` tag, and an absent optional field is left out, not sent as null.
 
 use std::any::{Any, TypeId};
