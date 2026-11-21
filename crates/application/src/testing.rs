@@ -43,8 +43,8 @@ use crate::port::outbound::{
     NOTE_CUT, NotebookFolder, PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension,
     RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels,
     SessionRepository, SessionStateStore, StoreError, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY,
-    TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError,
-    VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
+    TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry,
+    VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -2478,30 +2478,6 @@ impl VaultFolder for InMemoryVault {
         Ok(conflicted_notes(notes.keys().map(String::as_str).filter(|path| {
             !path.starts_with(&archive) && !path.split('/').any(|part| part.starts_with('.'))
         })))
-    }
-
-    fn resolve_conflict(
-        &self,
-        vault: &Vault,
-        note: &str,
-        merged: &str,
-        before: &SyncConflict,
-    ) -> Result<Vec<String>, VaultError> {
-        if self.sync_conflict(vault, note)? != *before {
-            return Err(VaultError("The note or its conflict files changed; read them again.".into()));
-        }
-        let path = vault_path(note).map_err(refused)?.join("/");
-        let mut notes = self.notes.lock().unwrap();
-        let at = "2026-09-24T10:00:00Z".parse().expect("valid instant");
-        notes.insert(path, (merged.into(), at));
-        let mut moved = Vec::new();
-        for conflict in &before.conflicts {
-            let to = format!("{}/{SYNC_CONFLICTS_FOLDER}/{conflict}", vault.writable_folder);
-            let kept = notes.remove(conflict).expect("checked above");
-            notes.insert(to.clone(), kept);
-            moved.push(to);
-        }
-        Ok(moved)
     }
 }
 

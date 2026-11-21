@@ -785,13 +785,6 @@ pub trait Connector: Send + Sync {
         false
     }
 
-    /// The arguments the user is asked to approve for an Outward Act. The Vault completes `resolve_conflict` with what
-    /// it reads on this machine (ADR 0063), so the prompt and the Disclosure show it; an error is told to the model
-    /// and nothing is asked.
-    fn prepare(&self, _tool: &str, arguments: &str) -> Result<String, ConnectorError> {
-        Ok(arguments.to_string())
-    }
-
     /// Why the service behind the Connector does not answer now, as a sentence for the user. None when it answers or
     /// when the Connector has nothing to check.
     async fn unreachable(&self) -> Option<String> {
@@ -799,7 +792,7 @@ pub trait Connector: Send + Sync {
     }
 
     /// What the user is shown besides the arguments when asked to approve a call, such as the diff of a Vault note
-    /// (ADR 0060), or why the call is refused before the user is asked. Display only. Checked again by `call`.
+    /// (ADR 0064), or why the call is refused before the user is asked. Display only. Checked again by `call`.
     fn preview(&self, _tool: &str, _arguments: &str) -> Result<Option<String>, ConnectorError> {
         Ok(None)
     }
@@ -808,7 +801,7 @@ pub trait Connector: Send + Sync {
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError>;
 
     /// Sends a call as `call` does, and says where it put something on this machine, for its Disclosure
-    /// (ADR 0060). None for a Connector that puts nothing on this machine: the OutboundPort then uses `call`.
+    /// (ADR 0064). None for a Connector that puts nothing on this machine: the OutboundPort then uses `call`.
     async fn act(&self, _tool: &str, _arguments: &str) -> Option<Result<Acted, ConnectorError>> {
         None
     }
@@ -1362,7 +1355,7 @@ pub struct VaultEntry {
     pub folder: bool,
 }
 
-/// A note as read, cut when it was longer than the read limit. A cut note has no version (ADR 0060).
+/// A note as read, cut when it was longer than the read limit. A cut note has no version (ADR 0064).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultText {
     pub text: String,
@@ -1379,7 +1372,7 @@ pub struct WholeNote {
     pub version: String,
 }
 
-/// The fixed texts the model is told when a note it names cannot be changed (ADR 0060).
+/// The fixed texts the model is told when a note it names cannot be changed (ADR 0064).
 pub const NOTE_CHANGED: &str = "The note changed since you read it, so nothing was changed. Read it again.";
 pub const NOTE_CUT: &str = "The note is longer than a read returns, so it cannot be changed or trashed.";
 
@@ -1403,7 +1396,7 @@ pub trait VaultFolder: Send + Sync {
     /// The `limit` most recently changed notes, newest first.
     fn recent(&self, vault: &Vault, limit: usize) -> Result<Vec<VaultNote>, VaultError>;
 
-    /// Writes a new note at `note`, relative to the Vault (ADR 0060), and returns its path. Never writes over a file.
+    /// Writes a new note at `note`, relative to the Vault (ADR 0064), and returns its path. Never writes over a file.
     fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError>;
 
     /// The whole of the note at `note`, checked with `pa_domain::vault::note_to_change`. Refused with [`NOTE_CUT`]
@@ -1425,24 +1418,13 @@ pub trait VaultFolder: Send + Sync {
     /// the Vault, only while its text is still exactly `content`. A note the user changed stays. Follows no link.
     fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError>;
 
-    /// The text of `note` and its sync conflict files (ADR 0063). Refused when there are none, or when one of them is
+    /// The text of `note` and its sync conflict files (ADR 0063, ADR 0064). Refused when there are none, or when one of them is
     /// longer than the read limit, since the model could not have read it in full. Follows no link.
     fn sync_conflict(&self, vault: &Vault, note: &str) -> Result<SyncConflict, VaultError>;
 
     /// Every note that has sync conflict files next to it, with how many, sorted by path (ADR 0063). Skips what a
-    /// walk of the Vault skips and the sync conflicts folder of the writable folder.
+    /// walk of the Vault skips and the sync conflicts folder of the writable folder, where a merge of ADR 0063 moved them.
     fn sync_conflicts(&self, vault: &Vault) -> Result<Vec<ConflictedNote>, VaultError>;
-
-    /// Writes `merged` over `note` and moves each conflict file into the sync conflicts folder of the writable folder,
-    /// at the note's own path, and returns where they went. Refused, changing nothing, unless the note and its
-    /// conflict files are still `before`. Deletes nothing and moves nothing over a file. Follows no link.
-    fn resolve_conflict(
-        &self,
-        vault: &Vault,
-        note: &str,
-        merged: &str,
-        before: &SyncConflict,
-    ) -> Result<Vec<String>, VaultError>;
 }
 
 /// A note with the sync conflict files next to it (ADR 0063), each read in full. `conflicts` are paths relative to the
@@ -1516,16 +1498,6 @@ impl VaultFolder for NoVault {
     }
 
     fn sync_conflicts(&self, _: &Vault) -> Result<Vec<ConflictedNote>, VaultError> {
-        Err(VaultError("no vault can be used here".into()))
-    }
-
-    fn resolve_conflict(
-        &self,
-        _: &Vault,
-        _: &str,
-        _: &str,
-        _: &SyncConflict,
-    ) -> Result<Vec<String>, VaultError> {
         Err(VaultError("no vault can be used here".into()))
     }
 }

@@ -1,4 +1,4 @@
-//! ADR 0037 and ADR 0060: the Vault folder reads only inside the Vault, never through a link that leads out, into a
+//! ADR 0037 and ADR 0064: the Vault folder reads only inside the Vault, never through a link that leads out, into a
 //! hidden folder or into the Notebook. It writes new notes, never over a file, changes a note only while its version
 //! holds, and trashes a note by moving it into `.trash/`.
 
@@ -266,55 +266,7 @@ fn a_sync_conflict_is_the_note_with_its_conflict_files_next_to_it() {
 }
 
 #[test]
-fn resolving_writes_the_merge_over_the_note_and_moves_the_conflict_files_into_the_assistants_folder() {
-    let s = with_conflicts();
-    let before = s.folder.sync_conflict(&s.vault, DAY).unwrap();
-
-    let moved =
-        s.folder.resolve_conflict(&s.vault, DAY, "Ran 5 km. Called mum. Bought bread.", &before).unwrap();
-
-    let archive = "Assistant/Sync conflicts/Journal/2026/11 - November";
-    assert_eq!(
-        moved,
-        [
-            format!("{archive}/2026-11-19.sync-conflict-20261121-095422-Y5QQ2OF.md"),
-            format!("{archive}/2026-11-19.sync-conflict-20261121-101500-ABCDEFG.md"),
-        ]
-    );
-    assert_eq!(fs::read_to_string(s.vault.root.join(DAY)).unwrap(), "Ran 5 km. Called mum. Bought bread.");
-    assert!(!s.vault.root.join(CONFLICT_A).exists() && !s.vault.root.join(CONFLICT_B).exists());
-    assert_eq!(fs::read_to_string(s.vault.root.join(&moved[0])).unwrap(), "Ran 5 km. Called mum.");
-    assert_eq!(fs::read_to_string(s.vault.root.join(&moved[1])).unwrap(), "Bought bread.");
-    let left: Vec<String> = fs::read_dir(s.vault.root.join("Journal/2026/11 - November"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .collect();
-    assert_eq!(left.len(), 2, "{left:?}");
-    assert!(s.folder.sync_conflict(&s.vault, DAY).is_err());
-}
-
-#[test]
-fn resolving_changes_nothing_when_the_note_changed_or_an_archived_file_is_in_the_way() {
-    let s = with_conflicts();
-    let before = s.folder.sync_conflict(&s.vault, DAY).unwrap();
-    note(&s.vault.root, DAY, "Ran 5 km. Edited on the phone.", 0);
-    assert!(s.folder.resolve_conflict(&s.vault, DAY, "merged", &before).is_err());
-    assert_eq!(fs::read_to_string(s.vault.root.join(DAY)).unwrap(), "Ran 5 km. Edited on the phone.");
-
-    let before = s.folder.sync_conflict(&s.vault, DAY).unwrap();
-    note(
-        &s.vault.root,
-        "Assistant/Sync conflicts/Journal/2026/11 - November/2026-11-19.sync-conflict-20261121-101500-ABCDEFG.md",
-        "archived before",
-        0,
-    );
-    assert!(s.folder.resolve_conflict(&s.vault, DAY, "merged", &before).is_err());
-    assert_eq!(fs::read_to_string(s.vault.root.join(DAY)).unwrap(), "Ran 5 km. Edited on the phone.");
-    assert!(s.vault.root.join(CONFLICT_A).exists() && s.vault.root.join(CONFLICT_B).exists());
-}
-
-#[test]
-fn resolving_follows_no_link_and_leaves_nothing_outside() {
+fn a_sync_conflict_follows_no_link_out_of_the_vault() {
     let s = setup();
     note(&s.vault.root, "Day.sync-conflict-20261121-095422-Y5QQ2OF.md", "conflict", 0);
     symlink(s.outside.join("secret.md"), s.vault.root.join("Day.md")).unwrap();
@@ -328,14 +280,6 @@ fn resolving_follows_no_link_and_leaves_nothing_outside() {
     symlink(s.outside.join("secret.md"), s.vault.root.join("Plan.sync-conflict-20261121-095422-Y5QQ2OF.md"))
         .unwrap();
     assert!(s.folder.sync_conflict(&s.vault, "Plan.md").is_err());
-
-    note(&s.vault.root, "Plan.sync-conflict-20261121-101500-ABCDEFG.md", "plan b", 0);
-    let before = s.folder.sync_conflict(&s.vault, "Plan.md").unwrap();
-    symlink(&s.outside, s.vault.root.join("Assistant")).unwrap();
-    assert!(s.folder.resolve_conflict(&s.vault, "Plan.md", "merged", &before).is_err());
-    assert_eq!(fs::read_to_string(s.vault.root.join("Plan.md")).unwrap(), "plan");
-    assert_eq!(fs::read_to_string(s.outside.join("secret.md")).unwrap(), "the outside secret");
-    assert!(!s.outside.join("Sync conflicts").exists());
 }
 
 #[test]

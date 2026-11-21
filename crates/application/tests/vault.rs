@@ -1,4 +1,4 @@
-//! ADR 0037 and ADR 0060: the user's Vault. Its Lookups read on this machine without an Approval or a Disclosure, its
+//! ADR 0037 and ADR 0064: the user's Vault. Its Lookups read on this machine without an Approval or a Disclosure, its
 //! write, edit and trash are Outward Acts asked Once, a change is made only to the note as the model read it, the notes
 //! the user changed last lead the current Message, and a Vault saved in the client takes the place of the configured
 //! one.
@@ -61,8 +61,7 @@ async fn with_a_vault_the_model_is_offered_its_tools_and_without_one_none() {
             "vault_conflicts",
             "vault_write",
             "vault_edit",
-            "vault_trash",
-            "vault_resolve_conflict"
+            "vault_trash"
         ]
     );
 
@@ -183,84 +182,6 @@ fn with_conflicts() -> App {
     app
 }
 
-fn resolution(content: &str) -> String {
-    serde_json::json!({ "path": DAY, "content": content }).to_string()
-}
-
-#[tokio::test]
-async fn a_merge_asks_once_with_the_old_text_and_the_conflict_files_and_archives_them() {
-    let app = with_conflicts();
-    app.fakes.model.call("vault_resolve_conflict", &resolution("Ran 5 km. Called mum. Bought bread."));
-
-    app.send(None, "merge these and clean up the duplicates").await;
-
-    let request = app.approvals.pending().await.unwrap().remove(0);
-    assert_eq!((request.connector.as_str(), request.tool.as_str()), ("vault", "resolve_conflict"));
-    assert_eq!(request.kind, ToolKind::OutwardAct);
-    assert_eq!(request.offered, [ApprovalChoice::Once, ApprovalChoice::Deny]);
-    let shown: serde_json::Value = serde_json::from_str(&request.call.arguments).unwrap();
-    assert_eq!(shown["previous"], "Ran 5 km.");
-    assert_eq!(shown["conflicts"], serde_json::json!([CONFLICT_A, CONFLICT_B]));
-    assert_eq!(app.fakes.vault.get(DAY).as_deref(), Some("Ran 5 km."));
-
-    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
-    app.replies.all_idle().await;
-
-    assert_eq!(app.fakes.vault.get(DAY).as_deref(), Some("Ran 5 km. Called mum. Bought bread."));
-    assert_eq!(app.fakes.vault.get(CONFLICT_A), None);
-    assert_eq!(app.fakes.vault.get(CONFLICT_B), None);
-    assert_eq!(
-        app.fakes.vault.get(&format!("Assistant/Sync conflicts/{CONFLICT_A}")).as_deref(),
-        Some("Ran 5 km. Called mum.")
-    );
-    assert_eq!(
-        app.fakes.vault.get(&format!("Assistant/Sync conflicts/{CONFLICT_B}")).as_deref(),
-        Some("Bought bread.")
-    );
-    let disclosure = app.approvals.disclosures().await.unwrap().remove(0);
-    assert!(disclosure.arguments.contains(r#""previous":"Ran 5 km.""#));
-    assert!(app.fakes.model.last_told().contains("Merged into Journal/2026/11 - November/2026-11-19.md"));
-}
-
-#[tokio::test]
-async fn a_merge_of_a_note_without_conflict_files_is_refused_without_asking() {
-    let app = app();
-    app.fakes.model.call("vault_resolve_conflict", r#"{"path":"Projects/House.md","content":"gone"}"#);
-
-    app.send(None, "merge it").await;
-
-    assert!(app.approvals.pending().await.unwrap().is_empty());
-    assert_eq!(app.fakes.model.last_told(), "The call failed: The note has no sync conflict files.");
-    assert_eq!(app.fakes.vault.get("Projects/House.md").as_deref(), Some("Offer on the flat in Kerkstraat."));
-}
-
-#[tokio::test]
-async fn a_merge_out_of_the_vault_is_refused_with_the_rule_without_asking() {
-    let app = with_conflicts();
-    app.fakes.model.call("vault_resolve_conflict", r#"{"path":"../outside.md","content":"x"}"#);
-
-    app.send(None, "merge it").await;
-
-    assert!(app.approvals.pending().await.unwrap().is_empty());
-    assert_eq!(app.fakes.model.last_told(), "The call failed: The path may not use '..'.");
-}
-
-#[tokio::test]
-async fn a_merge_is_refused_when_the_note_changed_after_the_user_was_asked() {
-    let app = with_conflicts();
-    app.fakes.model.call("vault_resolve_conflict", &resolution("merged"));
-    app.send(None, "merge these").await;
-    let request = app.approvals.pending().await.unwrap().remove(0);
-    app.fakes.vault.put(DAY, "Ran 5 km. Added on the phone.", "2026-11-21T10:00:00Z");
-
-    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
-    app.replies.all_idle().await;
-
-    assert_eq!(app.fakes.vault.get(DAY).as_deref(), Some("Ran 5 km. Added on the phone."));
-    assert!(app.fakes.vault.get(CONFLICT_A).is_some());
-    assert!(app.fakes.model.last_told().contains("changed; read them again"));
-}
-
 #[tokio::test]
 async fn conflicts_lists_the_notes_with_copies_and_skips_the_archive_and_hidden_folders() {
     let app = with_conflicts();
@@ -304,17 +225,42 @@ async fn conflicts_of_a_note_returns_its_text_and_every_copy_in_one_result() {
     app.send(None, "show the conflict").await;
 
     let told = app.fakes.model.last_told();
-    let note = told.find(&format!("Note {DAY}:\nRan 5 km.")).unwrap();
-    let a = told.find(&format!("Copy 1 of 2, {CONFLICT_A}:\nRan 5 km. Called mum.")).unwrap();
-    let b = told.find(&format!("Copy 2 of 2, {CONFLICT_B}:\nBought bread.")).unwrap();
+    let versioned = |text: &str| {
+        format!(
+            "{text}
+[Version: {}]",
+            note_version(text.as_bytes())
+        )
+    };
+    let note = told
+        .find(&format!(
+            "Note {DAY}:
+{}",
+            versioned("Ran 5 km.")
+        ))
+        .unwrap();
+    let a = told
+        .find(&format!(
+            "Copy 1 of 2, {CONFLICT_A}:
+{}",
+            versioned("Ran 5 km. Called mum.")
+        ))
+        .unwrap();
+    let b = told
+        .find(&format!(
+            "Copy 2 of 2, {CONFLICT_B}:
+{}",
+            versioned("Bought bread.")
+        ))
+        .unwrap();
     assert!(note < a && a < b);
 }
 
 #[tokio::test]
 async fn conflicts_of_a_note_too_long_to_merge_at_once_is_refused_with_the_reason() {
     let app = with_conflicts();
-    app.fakes.vault.put(CONFLICT_A, &"a".repeat(30_000), "2026-11-20T08:00:00Z");
-    app.fakes.vault.put(CONFLICT_B, &"b".repeat(30_000), "2026-11-21T09:00:00Z");
+    app.fakes.vault.put(CONFLICT_A, &"a".repeat(23_990), "2026-11-20T08:00:00Z");
+    app.fakes.vault.put(CONFLICT_B, &"b".repeat(23_990), "2026-11-21T09:00:00Z");
     app.fakes.model.call("vault_conflicts", &serde_json::json!({ "path": DAY }).to_string());
 
     app.send(None, "show the conflict").await;
@@ -326,26 +272,47 @@ async fn conflicts_of_a_note_too_long_to_merge_at_once_is_refused_with_the_reaso
 }
 
 #[tokio::test]
-async fn fix_my_sync_conflicts_lists_gets_one_note_and_asks_to_resolve_it_in_one_turn() {
+async fn fix_my_sync_conflicts_merges_with_an_edit_that_trashes_the_first_copy_then_trashes_the_other() {
     let app = with_conflicts();
     app.fakes.model.call("vault_conflicts", "{}");
     app.fakes.model.call("vault_conflicts", &serde_json::json!({ "path": DAY }).to_string());
-    app.fakes.model.call("vault_resolve_conflict", &resolution("Ran 5 km. Called mum. Bought bread."));
+    let merge = serde_json::json!({
+        "path": DAY,
+        "version": version("Ran 5 km."),
+        "changes": [{ "old": "Ran 5 km.", "new": "Ran 5 km. Called mum. Bought bread." }],
+        "trash": { "path": CONFLICT_A, "version": version("Ran 5 km. Called mum.") },
+    });
+    app.fakes.model.call("vault_edit", &merge.to_string());
+    let further = serde_json::json!({ "path": CONFLICT_B, "version": version("Bought bread.") });
+    app.fakes.model.call("vault_trash", &further.to_string());
 
     app.send(None, "fix my sync conflicts").await;
 
     let exchanges = app.fakes.model.last_turn().exchanges;
     assert_eq!(exchanges.len(), 2);
     assert!(exchanges[0].result.contains(&format!("{DAY} (2 copies)")));
-    assert!(exchanges[1].result.contains("Bought bread."));
+    assert!(exchanges[1].result.contains(&format!(
+        "Bought bread.
+[Version: {}]",
+        version("Bought bread.")
+    )));
     let request = app.approvals.pending().await.unwrap().remove(0);
-    assert_eq!(request.tool, "resolve_conflict");
-
-    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
-    app.replies.all_idle().await;
+    assert_eq!(request.tool, "edit");
+    assert!(request.diff.as_deref().unwrap().ends_with(&format!(
+        "
+And moves {CONFLICT_A} to .trash"
+    )));
+    approve(&app, &request).await;
 
     assert_eq!(app.fakes.vault.get(DAY).as_deref(), Some("Ran 5 km. Called mum. Bought bread."));
     assert_eq!(app.fakes.vault.get(CONFLICT_A), None);
+    let request = app.approvals.pending().await.unwrap().remove(0);
+    assert_eq!(request.tool, "trash");
+    approve(&app, &request).await;
+
+    assert_eq!(app.fakes.vault.get(CONFLICT_B), None);
+    assert!(app.fakes.vault.get(".trash/2026-11-19.sync-conflict-20261121-095422-Y5QQ2OF.md").is_some());
+    assert!(app.fakes.vault.get(".trash/2026-11-19.sync-conflict-20261121-101500-ABCDEFG.md").is_some());
 }
 
 #[tokio::test]

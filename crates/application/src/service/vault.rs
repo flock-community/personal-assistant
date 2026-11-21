@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::port::inbound::{VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView};
 use crate::port::outbound::{
-    Acted, Connector, ConnectorError, ErasedVaultNotes, NOTE_CHANGED, NoteTaskSource, StoreError, SyncConflict,
+    Acted, Connector, ConnectorError, ErasedVaultNotes, NOTE_CHANGED, NOTE_CUT, NoteTaskSource, StoreError,
     VaultError, VaultFolder, VaultSettingStore, WholeNote, WrittenNote,
 };
 
@@ -83,7 +83,7 @@ impl VaultService {
             else {
                 continue;
             };
-            // Before ADR 0060 a write named its note inside the writable folder, and its Disclosure no destination.
+            // Before ADR 0064 a write named its note inside the writable folder, and its Disclosure no destination.
             let written = match &disclosure.destination {
                 Some(destination) => destination.clone(),
                 None => match note_to_write(path) {
@@ -167,11 +167,11 @@ impl VaultSettings for VaultService {
     }
 }
 
-/// The Vault's tools as the model calls them (ADR 0037, ADR 0060). The Lookups read inside the Custody Boundary and
+/// The Vault's tools as the model calls them (ADR 0037, ADR 0064). The Lookups read inside the Custody Boundary and
 /// need no Approval. `write`, `edit` and `trash` are Outward Acts on the user's own files, each offered Once only: one
-/// note for each call, or an `edit` and the `trash` of the note it merged from as one pair. `resolve_conflict`
-/// (ADR 0063) writes a merge over a note that has sync conflict files and moves those into the writable folder, also
-/// Once only. What they return is the user's note text, or only what was done, and it reaches the model as marked data.
+/// note for each call, or an `edit` and the `trash` of the note it merged from as one pair. A sync conflict is merged
+/// with those too (ADR 0064). What they return is the user's note text, or only what was done, and it reaches the
+/// model as marked data.
 pub struct VaultTools {
     vault: Arc<VaultService>,
 }
@@ -196,18 +196,6 @@ fn arguments(raw: &str) -> Result<Value, ConnectorError> {
         .ok()
         .filter(Value::is_object)
         .ok_or_else(|| failed("The arguments are not a JSON object"))
-}
-
-fn text_argument<'a>(arguments: &'a Value, name: &str, missing: &str) -> Result<&'a str, ConnectorError> {
-    arguments[name].as_str().ok_or_else(|| failed(missing))
-}
-
-fn note_content(arguments: &Value) -> Result<&str, ConnectorError> {
-    let content = text_argument(arguments, "content", "The content is missing")?;
-    if content.len() > MAX_NOTE_BYTES {
-        return Err(failed("The note is longer than 100 kB"));
-    }
-    Ok(content)
 }
 
 fn count(arguments: &Value) -> usize {
@@ -362,7 +350,7 @@ impl Connector for VaultTools {
             ),
             tool(
                 "conflicts",
-                "Find the notes of the user's notes vault that have sync conflict copies. Without a path it lists them; with a path it returns that note and all its copies. To fix sync conflicts, for each listed note: call this with its path, merge the texts keeping all information, then call vault_resolve_conflict. If you run out of tool calls, tell the user how many notes are left and to say \"continue\".",
+                "Find the notes of the user's notes vault that have Syncthing sync conflict copies. Without a path it lists them; with a path it returns that note and each copy, each ending with its version. To fix one note: call this with its path, then call vault_edit on the note with changes that add what only the copies hold, each fact once, and with trash set to the first copy's path and version; then call vault_trash for each further copy with its version. The user approves each call. If you run out of tool calls, tell the user how many notes are left and to say \"continue\".",
                 r#"{"type":"object","properties":{"path":{"type":"string","description":"A note from the list. Leave it out to list the notes."}}}"#,
                 ToolKind::Lookup,
                 &[],
@@ -378,44 +366,19 @@ impl Connector for VaultTools {
             ),
             tool(
                 "edit",
-                "Limits: changes one existing note per call; the user approves each call after seeing the diff; no folders, no hidden folders, no restore from .trash; a note cut on read cannot be changed; at most 20 changes; if the note changed since you read it, nothing is changed. Each old text must occur exactly once in the note and is replaced by its new text; an empty new text removes it. Send raw characters, not escaped ones: & and <, not &amp; and &lt;. To merge one note into another, such as a Syncthing conflict copy into its note, add trash with the merged note's path and version: one approval then covers the change and the trash, and neither happens if either note changed.",
+                "Limits: changes one existing note per call; the user approves each call after seeing the diff; no folders, no hidden folders, no restore from .trash; a note cut on read cannot be changed; at most 20 changes; if the note changed since you read it, nothing is changed. Each old text must occur exactly once in the note and is replaced by its new text; an empty new text removes it. Send raw characters, not escaped ones: & and <, not &amp; and &lt;. To merge one note into another, such as a Syncthing conflict copy into its note, add trash with the merged note's path and version: one approval then covers the change and the trash, and neither happens if either note changed. With several conflict copies, merge them all in one edit, add trash for the first, and trash the others with vault_trash.",
                 r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the note relative to the vault"},"version":{"type":"string","description":"The version the last read of the note ended with"},"changes":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"old":{"type":"string","description":"Text copied exactly from the note, occurring once in it"},"new":{"type":"string","description":"The text that takes its place"}},"required":["old","new"]}},"trash":{"type":"object","description":"Only for a merge: the note whose text this edit merges in, moved to .trash after the change","properties":{"path":{"type":"string"},"version":{"type":"string"}},"required":["path","version"]}},"required":["path","version","changes"]}"#,
                 ToolKind::OutwardAct,
                 &[ApprovalChoice::Once],
             ),
             tool(
                 "trash",
-                "Limits: moves one note per call to the vault's .trash folder, where the user can restore it; it never deletes; the user approves each call; no folders, no hidden folders; a note cut on read cannot be trashed; if the note changed since you read it, nothing happens. To trash a note whose text you merge into another, use edit with trash instead.",
+                "Limits: moves one note per call to the vault's .trash folder, where the user can restore it; it never deletes; the user approves each call; no folders, no hidden folders; a note cut on read cannot be trashed; if the note changed since you read it, nothing happens. To trash a note whose text you merge into another, add it as trash to that edit instead; only further conflict copies merged by the same edit are trashed with this tool.",
                 r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the note relative to the vault"},"version":{"type":"string","description":"The version the last read of the note ended with"}},"required":["path","version"]}"#,
                 ToolKind::OutwardAct,
                 &[ApprovalChoice::Once],
             ),
-            tool(
-                "resolve_conflict",
-                "Merge a note of the user's notes vault with its sync conflict copies, the files named like <note>.sync-conflict-<date>-<time>-<id>.md next to it. First get the note and its copies with vault_conflicts. Then write one merged note that keeps all information from all of them, each fact once, and call this tool with the note's path and the merged text. It replaces the note's text and moves the conflict copies to the assistant's folder; it deletes nothing. The user approves each merge. Only for a note that has conflict copies.",
-                r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the note itself relative to the vault, not of a conflict copy, such as Journal/2026/11 - November/2026-11-19.md"},"content":{"type":"string","description":"The merged note in Markdown, with all information from the note and every conflict copy"}},"required":["path","content"]}"#,
-                ToolKind::OutwardAct,
-                &[ApprovalChoice::Once],
-            ),
         ]
-    }
-
-    fn prepare(&self, tool: &str, raw: &str) -> Result<String, ConnectorError> {
-        if tool != "resolve_conflict" {
-            return Ok(raw.to_string());
-        }
-        let vault = self.vault.in_use().ok_or_else(|| failed("No notes vault is connected"))?;
-        let arguments = arguments(raw)?;
-        let path = text_argument(&arguments, "path", "The path is missing")?;
-        let content = note_content(&arguments)?;
-        let found = self.vault.folder.sync_conflict(&vault, path).map_err(|e| ConnectorError(e.0))?;
-        Ok(serde_json::json!({
-            "path": path,
-            "content": content,
-            "conflicts": found.conflicts,
-            "previous": found.text,
-        })
-        .to_string())
     }
 
     fn preview(&self, tool: &str, raw: &str) -> Result<Option<String>, ConnectorError> {
@@ -513,10 +476,16 @@ impl VaultTools {
                 }
                 Some(path) => {
                     let found = folder.sync_conflict(&vault, path).map_err(told)?;
-                    let mut parts = vec![format!("Note {path}:\n{}", found.text)];
+                    let versioned = |note: &str| -> Result<String, ConnectorError> {
+                        let read = folder.read(&vault, note).map_err(told)?;
+                        let version =
+                            read.version.filter(|_| !read.truncated).ok_or_else(|| failed(NOTE_CUT))?;
+                        Ok(format!("{}\n[Version: {version}]", read.text))
+                    };
+                    let mut parts = vec![format!("Note {path}:\n{}", versioned(path)?)];
                     for (at, copy) in found.conflicts.iter().enumerate() {
-                        let text = folder.read(&vault, copy).map_err(told)?.text;
-                        parts.push(format!("Copy {} of {}, {copy}:\n{text}", at + 1, found.conflicts.len()));
+                        let n = found.conflicts.len();
+                        parts.push(format!("Copy {} of {n}, {copy}:\n{}", at + 1, versioned(copy)?));
                     }
                     let result = parts.join("\n\n");
                     if result.len() > MAX_CONFLICT_BYTES {
@@ -536,24 +505,6 @@ impl VaultTools {
                 }
                 let written = folder.create(&vault, path, &content).map_err(told)?;
                 Ok(Acted { content: format!("Wrote {written}"), destination: Some(written) })
-            }
-            "resolve_conflict" => {
-                let path = text_argument(&arguments, "path", "The path is missing")?;
-                let content = note_content(&arguments)?;
-                let before = SyncConflict {
-                    text: text_argument(
-                        &arguments,
-                        "previous",
-                        "The note's text before the merge is missing",
-                    )?
-                    .to_string(),
-                    conflicts: arguments["conflicts"]
-                        .as_array()
-                        .map(|paths| paths.iter().filter_map(Value::as_str).map(String::from).collect())
-                        .ok_or_else(|| failed("The conflict files are missing"))?,
-                };
-                let moved = folder.resolve_conflict(&vault, path, content, &before).map_err(told)?;
-                Ok(answered(format!("Merged into {path}. Moved the conflict files to: {}", moved.join(", "))))
             }
             "edit" => {
                 let edit = self.edit(&vault, &arguments)?;

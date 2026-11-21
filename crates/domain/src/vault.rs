@@ -1,4 +1,4 @@
-//! The user's Vault (ADR 0037, ADR 0060): their own folder of notes, such as an Obsidian vault, which the assistant
+//! The user's Vault (ADR 0037, ADR 0064): their own folder of notes, such as an Obsidian vault, which the assistant
 //! reads for context and, on the user's Approval for each change, writes new notes in, changes and trashes. Paths the
 //! model names are checked here before any file is touched; the adapter checks what the file system resolves them to.
 
@@ -15,7 +15,8 @@ pub const OPEN: &str = "<vault>";
 pub const CLOSE: &str = "</vault>";
 /// The folder inside the Vault the assistant writes in, unless the user names another.
 pub const DEFAULT_WRITABLE_FOLDER: &str = "Assistant";
-/// The folder inside the writable folder that a resolved sync conflict's files are moved to (ADR 0063).
+/// The folder inside the writable folder that ADR 0063 moved a resolved sync conflict's files to. Nothing writes there
+/// since ADR 0064; `vault_conflicts` still skips it.
 pub const SYNC_CONFLICTS_FOLDER: &str = "Sync conflicts";
 /// How many recently changed notes the block in the first current Message lists at most.
 pub const RECENT_IN_CONTEXT: usize = 8;
@@ -206,7 +207,7 @@ pub fn is_note_name(name: &str) -> bool {
         .is_some_and(|e| NOTE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
 }
 
-/// The version of a note (ADR 0060): the first 16 hex digits of the SHA-256 of its bytes.
+/// The version of a note (ADR 0064): the first 16 hex digits of the SHA-256 of its bytes.
 pub fn note_version(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }

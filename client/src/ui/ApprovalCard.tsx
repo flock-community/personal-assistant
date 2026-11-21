@@ -17,7 +17,7 @@ const CHOICE_CLASS: Record<ApprovalChoice, string> = {
   DENY: "hud-button hud-button-danger",
 };
 
-/** The change the backend computed for the prompt (ADR 0060): removed lines red, added lines green. Display only. */
+/** The change the backend computed for the prompt (ADR 0064): removed lines red, added lines green. Display only. */
 function ChangeDiff({ diff }: { diff: string }) {
   return (
     <>

@@ -144,7 +144,7 @@ pub struct PendingApproval {
     pub offered: Vec<ApprovalChoice>,
     pub call: ToolCall,
     pub arguments_hash: String,
-    /// What the user is shown besides the arguments, such as the diff of a Vault note (ADR 0060). Display only: the
+    /// What the user is shown besides the arguments, such as the diff of a Vault note (ADR 0064). Display only: the
     /// arguments stay the authority.
     pub diff: Option<String>,
     pub answers: Vec<MessageId>,
@@ -188,7 +188,7 @@ pub struct Disclosure {
     pub connector: String,
     pub tool: String,
     pub arguments: String,
-    /// Where an Outward Act on the Vault put a note (ADR 0060), once it did: a written note, or its path in `.trash/`.
+    /// Where an Outward Act on the Vault put a note (ADR 0064), once it did: a written note, or its path in `.trash/`.
     pub destination: Option<String>,
     pub approval_id: ApprovalId,
     pub choice: ApprovalChoice,

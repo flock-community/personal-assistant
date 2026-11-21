@@ -3,8 +3,7 @@
 //! leads out, into a hidden folder or into the Notebook folder is not followed. Walks skip links, hidden folders
 //! (`.obsidian`, `.trash`) and the Notebook folder. The assistant writes new notes, changes a note through a file it
 //! renames over it, and moves a note into `.trash/`, which is the one hidden folder it writes in and never reads
-//! (ADR 0060). A merge of a sync conflict (ADR 0063) writes over the note and moves its conflict files into the
-//! writable folder.
+//! (ADR 0064). A sync conflict is merged the same way.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -14,7 +13,8 @@ use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{
-    NOTE_CHANGED, NOTE_CUT, SyncConflict, VaultEntry, VaultError, VaultFolder, VaultText, WholeNote, WrittenNote,
+    NOTE_CHANGED, NOTE_CUT, SyncConflict, VaultEntry, VaultError, VaultFolder, VaultText, WholeNote,
+    WrittenNote,
 };
 use pa_domain::vault::{
     ConflictedNote, SYNC_CONFLICTS_FOLDER, TRASH_FOLDER, Vault, VaultNote, VaultPathError, conflicted_notes,
@@ -32,7 +32,6 @@ const MAX_NOTES: usize = 20_000;
 const MAX_LISTED: usize = 200;
 const EXCERPT_BYTES: u64 = 4_096;
 const EXCERPT_CHARS: usize = 200;
-const MERGE_TEMPORARY: &str = ".pa-merge";
 
 pub struct VaultDirectory {
     excluded: Vec<PathBuf>,
@@ -525,56 +524,5 @@ impl VaultFolder for VaultDirectory {
         let archive = format!("{}/{SYNC_CONFLICTS_FOLDER}/", vault.writable_folder);
         let found = self.walk(vault);
         Ok(conflicted_notes(found.iter().map(|f| f.path.as_str()).filter(|path| !path.starts_with(&archive))))
-    }
-
-    fn resolve_conflict(
-        &self,
-        vault: &Vault,
-        note: &str,
-        merged: &str,
-        before: &SyncConflict,
-    ) -> Result<Vec<String>, VaultError> {
-        if self.sync_conflict(vault, note)? != *before {
-            return Err(error("The note or its conflict files changed; read them again."));
-        }
-        let parts = vault_path(note).map_err(refused)?;
-        let file = self.plain_note(vault, &parts)?;
-        let writable = vault_path(&vault.writable_folder).map_err(refused)?;
-        if writable.is_empty() {
-            return Err(refused(VaultPathError::Empty));
-        }
-        let mut archive_parts = vec![SYNC_CONFLICTS_FOLDER.to_string()];
-        archive_parts.extend(parts[..parts.len() - 1].iter().cloned());
-        let archive = self.make_folders(&self.make_folders(&vault.root, &writable)?, &archive_parts)?;
-        let moves: Vec<(PathBuf, PathBuf)> = before
-            .conflicts
-            .iter()
-            .map(|conflict| {
-                let from = vault.root.join(conflict);
-                let to = archive.join(from.file_name().expect("a conflict file has a name"));
-                (from, to)
-            })
-            .collect();
-        if moves.iter().any(|(_, to)| fs::symlink_metadata(to).is_ok()) {
-            return Err(error("A file with that name is already in the sync conflicts folder."));
-        }
-        let name = file.file_name().expect("a note has a name").to_string_lossy();
-        let temporary = file.with_file_name(format!(".{name}{MERGE_TEMPORARY}"));
-        let written = File::create(&temporary)
-            .and_then(|mut opened| opened.write_all(merged.as_bytes()).and_then(|()| opened.sync_all()));
-        if let Err(e) = written {
-            let _ = fs::remove_file(&temporary);
-            return Err(io("write the note")(e));
-        }
-        // Next to its target, so the rename is atomic and Obsidian or Syncthing never see half a note.
-        fs::rename(&temporary, &file).map_err(io("write the note"))?;
-        let mut moved = Vec::new();
-        for (from, to) in moves {
-            // A hard link fails on a file that exists, so nothing is moved over one.
-            fs::hard_link(&from, &to).map_err(io("move a conflict file"))?;
-            fs::remove_file(&from).map_err(io("move a conflict file"))?;
-            moved.push(relative(&vault.root, &to));
-        }
-        Ok(moved)
     }
 }
