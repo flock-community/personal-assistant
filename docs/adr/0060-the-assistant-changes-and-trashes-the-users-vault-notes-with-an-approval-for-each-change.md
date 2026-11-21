@@ -7,8 +7,9 @@ Amends ADR 0037.
 - ADR 0037 lets the assistant read the whole Vault. It writes only new notes, only in its writable folder
   (`Assistant` by default), and never over a file. It has no tool to change, move or delete a note.
 - The user syncs the Vault between devices with Syncthing. When two devices change one note, Syncthing keeps both:
-  the note and a copy named `<name>.sync-conflict-YYYYMMDD-HHMMSS-XXXX.md`. The user asked the assistant to merge such
-  copies of their journal into the notes and to delete the copies. The assistant could not do it.
+  the note and a copy named `<name>.sync-conflict-YYYYMMDD-HHMMSS-<DEVICEID7>.md`, where `<DEVICEID7>` is the first 7
+  characters of the ID of the device that made the other change. The user asked the assistant to merge such copies of
+  their journal into the notes and to delete the copies. The assistant could not do it.
 - In that Session the model said it would change and delete the notes before it knew it could not. Later it said it had
   deleted files it never touched. The tool descriptions did not say what the tools cannot do.
 - The user decided: "I want to be able to collaborate with the agents in my notes."
@@ -18,42 +19,59 @@ Amends ADR 0037.
   amendment).
 - Obsidian, Syncthing and the user can change a note at any time, also between the model's read and the change. An
   Approval can be answered hours after it was asked (ADR 0020).
-- Obsidian moves a deleted note to `.trash/` at the top of the vault when the user chose "Move to Obsidian trash". The
-  user can restore it from there.
+- Obsidian moves a deleted note to `.trash/` at the top of the vault when the user chose "Move to Obsidian trash". It
+  keeps the file name and drops the folder. Obsidian does not show `.trash/`; the user restores a note from it with a
+  file manager or a plugin.
 - `read` returns at most 24 kB of a note (ADR 0037). The model does not see the rest of a longer note.
 
 ## Decision
 
-The `vault` Connector gets two Outward Acts. Each one offers Once only.
+The `vault` Connector gets two new Outward Acts, and `write` reaches the whole Vault. Each act offers Once only. No
+act offers "for the Session".
 
 - **`edit`** changes one existing note anywhere in the Vault. Its arguments are the path, the version of the note that
   the model read, and a list of changes. A change is an `old` text and a `new` text. Each `old` text must occur exactly
-  once in the note. An empty `new` text removes the `old` text.
+  once in the note. An empty `new` text removes the `old` text. The frontmatter is text like the rest of the note: an
+  `edit` may change it, and the diff shows it.
 - **`trash`** moves one note to `.trash/` at the top of the Vault. Its arguments are the path and the version the model
   read. In `.trash/` the note keeps its name. When a file with that name is there already, the name gets a number.
+- **`write`** creates a new note anywhere in the Vault that `edit` reaches, not only in the writable folder. It never
+  writes over a file. Its Approval shows the full text, as before.
+
+Each act asks once, with one exception. An `edit` and a `trash` form a pair when the `edit` merges the text of the
+trashed note into the edited one, such as a Syncthing conflict copy into its note. The model asks for the pair in one
+call. One Once Approval then covers both: the prompt shows the diff of the edited note and the path of the trashed note.
+The backend checks the version of both notes. When either one changed, neither act happens.
 
 `read` ends its result with the version of the note: the first 16 hex digits of the SHA-256 of its bytes. A note that
-`read` had to cut gets no version, so the assistant cannot change or trash it.
+`read` had to cut gets no version, so the assistant cannot change or trash a note over 24 kB.
 
 The backend checks the version twice: when it asks for the Approval, and again right before the change. When the note
 changed, it asks nothing or changes nothing, and the model is told to read the note again. When it asks, the Approval
 prompt shows the path and a diff of the note before and after the change. The backend computes the diff; it is for
 display only. The authority is the arguments, as for every Approval (ADR 0020).
 
-`write` keeps its rules: a new note, only in the writable folder, never over a file.
-
-The tool descriptions state the limits first: one note for each call, an Approval for each call, no folders, no hidden
-folders, no restore from `.trash/`, and no change to a note that was cut on read. A tool result states what was done
-and nothing more. The System Framing tells the model to say that a note was written, changed or trashed only when a
-tool result in the same turn says so, and to say that the user will be asked before it proposes a change.
+The tool descriptions state the limits first: one note for each call (or one pair), an Approval for each call, no
+folders, no hidden folders, no restore from `.trash/`, and no change to a note that was cut on read. A tool result
+states what was done and nothing more. The System Framing tells the model to claim only what a tool result shows: to
+say that a note was written, changed or trashed only when a tool result in the same turn says so, and to say that the
+user will be asked before it proposes a change.
 
 ## Why
 
 - Collaboration in the user's notes means to change them. A new note next to the old one leaves the merge to the user.
 - Once with a diff shows the user each change before it happens. A change to the user's own text is not a Lookup, and
   an instruction in a note must not be able to change another note without the user.
+- The pair halves the prompts of a merge of conflict copies, and the user still sees every change. The trash of a
+  copy whose text was just merged is part of the same change. The prompt shows both, so nothing happens that the user
+  did not see.
+- No "for the Session": after a read the turn is tainted, and one yes would let a note's text change other notes.
 - Changes as `old` and `new` texts keep the rest of the note out of the model's hands. The model cannot drop or rewrite
   a paragraph it did not name. The diff is short and easy to read on the phone.
+- The frontmatter is plain text in the file. A rule of its own would add code and no protection; the diff shows the
+  change.
+- `write` creates only new files, so it cannot destroy text anywhere. The user wants new notes where they belong, such
+  as a day note in the journal folder.
 - The version check stops a change against a note that someone changed after the model read it. The user's newer text
   is not lost, and the diff the user approved is the change that is made.
 - Without a version for a cut note, the model never changes a note it did not see in full.
@@ -70,45 +88,43 @@ tool result in the same turn says so, and to say that the user will be asked bef
 - **`move` and rename.** Deferred. Obsidian rewrites the links to a note that the user renames in Obsidian. The
   assistant would break those links. They come back when the assistant can update the links too.
 - **Changes in the writable folder only.** Rejected. The user wants to work in their own notes, such as the journal.
-- **"For the Session" for `edit`, to merge many notes in a row.** Rejected for now. Each change is to the user's own
-  text, and the turn is tainted after a read. See open questions.
+- **"For the Session" for `edit` or `trash`, to merge many notes in a row.** Rejected. Each change is to the user's
+  own text, and the turn is tainted after a read. The pair covers the common case.
+- **One Approval for any list of acts.** Rejected. A long list on the phone gets approved without being read.
+- **`write` only in the writable folder.** Rejected. A new note cannot destroy text, and the user wants notes in their
+  own folders.
+- **Keep `edit` out of the frontmatter.** Rejected. See Why.
+- **Read and change long notes in parts.** Deferred. It needs a read in parts and a version of the whole note. Until
+  then a note over 24 kB cannot be changed or trashed.
 - **A version the backend keeps from the last read in the Session.** Rejected. The model copies a short version, and the
   Approval is then bound to it with the other arguments. The backend keeps no state for it.
+- **A lock on the note from the check to the rename.** Rejected. Obsidian and Syncthing do not honour it, and the
+  window is milliseconds. See Consequences.
 
 ## Consequences
 
-- **Where.** `edit` and `trash` reach every note `read` reaches. They never reach a hidden folder, the Notebook folder
-  when it lies inside the Vault, a link that leads out of the Vault, or a file other than `.md`, `.markdown` and
-  `.txt`. The domain and the adapter check the path, as for `write` (ADR 0037). The adapter writes only the trash move
-  into a hidden folder; it never reads `.trash/`.
-- **Bounds.** One note for each call, at most 20 changes in one `edit`, a note of at most 100 kB after the change. No
-  call takes a folder or a pattern. Merging ten conflict copies is ten `edit` calls and ten `trash` calls, each with its
-  own Approval.
+- **Where.** `edit`, `trash` and `write` reach every note `read` reaches. They never reach a hidden folder, the
+  Notebook folder when it lies inside the Vault, a link that leads out of the Vault, or a file other than `.md`,
+  `.markdown` and `.txt`. The domain and the adapter check the path, as for `write` (ADR 0037). The adapter writes only
+  the trash move into a hidden folder; it never reads `.trash/`.
+- **The writable folder** no longer limits `write`. The tool description names it as the place for the assistant's
+  own notes, such as summaries, when the user names no other folder. The settings page still shows it.
+- **Bounds.** One note for each call, or one `edit` and one `trash` as a pair. At most 20 changes in one `edit`, a note
+  of at most 100 kB after the change. No call takes a folder or a pattern. Merging ten conflict copies is ten paired
+  calls, each with its own Approval.
 - **Writing.** The adapter reads the note, checks the version, applies the changes in memory, and writes the result to
   a file next to the note that it then renames over the note. A change by another program between the check and the
-  rename is lost. We accept this window of milliseconds. Syncthing makes a conflict copy when another device changed
-  the note at the same time.
+  rename is lost. This is an accepted risk: the window is a few milliseconds. Syncthing makes a conflict copy when
+  another device changed the note at the same time.
 - **Disclosure.** An `edit` records the path, the version and the changes, so the before and after text of each change.
-  A `trash` records the path and the path in `.trash/`. Both are Personal Data. Erase of the Disclosure does not undo
-  the change.
+  A `trash` records the path and the path in `.trash/`. A pair records both in one Disclosure. All are Personal Data.
+  Erase of the Disclosure does not undo the change.
 - **Erase Everything** (ADR 0041) with the Vault notes still deletes only the notes that `write` created and nobody
-  changed. It does not undo an `edit` and does not empty `.trash/`. A note the assistant wrote and later changed with
-  `edit` counts as changed and stays.
+  changed, wherever they are in the Vault. It does not undo an `edit` and does not empty `.trash/`. A note the
+  assistant wrote and later changed with `edit` counts as changed and stays.
 - **Rounds** (ADR 0040) never act. They get none of these tools.
-- **The client** shows a diff in the Approval prompt for `edit` and `trash`. The request for an Approval carries the
-  diff next to the arguments.
+- **The client** shows a diff in the Approval prompt for `edit`, the path for `trash`, both for a pair, and the full
+  text for `write`. The request for an Approval carries the diff next to the arguments.
 - **Wording.** "Trash" in the tools and the client, never "delete", so that the model and the user say what happens.
-- We open this decision again when the user wants several changes approved at once, when a whole-note replace passes
-  an evaluation, or when the assistant should rename notes.
-
-## Open questions
-
-- **Several changes under one Approval.** A merge of many conflict copies asks many times. A "for the Session" choice
-  for `trash` only, or one Approval for an `edit` and the `trash` of its conflict copy, would cut the prompts. Both
-  weaken the rule that each change to the user's text is seen.
-- **Size.** The read limit of 24 kB also limits which notes can be changed. A long note needs a read in parts and a
-  version of the whole note.
-- **`write` outside the writable folder.** The user may want a new note in their journal folder. This ADR keeps `write`
-  in the writable folder.
-- **Frontmatter and Obsidian properties.** Whether the backend keeps `edit` out of the frontmatter, or shows it in the
-  diff like any other text.
+- We open this decision again when a whole-note replace passes an evaluation, when the assistant should rename notes,
+  or when long notes need a change.
