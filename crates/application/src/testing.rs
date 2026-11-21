@@ -2028,6 +2028,16 @@ impl DisclosureStore for InMemoryStore {
     fn exists_for(&self, approval_id: ApprovalId) -> Result<bool, StoreError> {
         Ok(self.with(|s| s.disclosures.iter().any(|d| d.approval_id == approval_id)))
     }
+
+    fn set_destination(&self, id: DisclosureId, destination: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.disclosures
+                .iter_mut()
+                .filter(|d| d.id == id)
+                .for_each(|d| d.destination = Some(destination.into()))
+        });
+        Ok(())
+    }
 }
 
 impl HarnessStore for InMemoryStore {
@@ -2391,7 +2401,7 @@ impl VaultFolder for InMemoryVault {
         if text.len() > MAX_READ_BYTES {
             return Err(VaultError(NOTE_CUT.into()));
         }
-        Ok(WholeNote { version: note_version(text.as_bytes()), text })
+        Ok(WholeNote { path, version: note_version(text.as_bytes()), text })
     }
 
     fn replace(&self, vault: &Vault, note: &str, version: &str, text: &str) -> Result<(), VaultError> {
@@ -2420,6 +2430,9 @@ impl VaultFolder for InMemoryVault {
         let parts = note_to_change(note).map_err(refused)?;
         let name = parts.last().expect("a note has a name");
         let notes = self.notes.lock().unwrap();
+        if notes.contains_key(TRASH_FOLDER) {
+            return Err(VaultError("The vault's .trash is not a folder.".into()));
+        }
         Ok((0..)
             .map(|number| format!("{TRASH_FOLDER}/{}", trash_name(name, number)))
             .find(|destination| !notes.contains_key(destination))

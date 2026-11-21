@@ -428,3 +428,24 @@ async fn erase_everything_sends_no_delete_and_removes_a_task_that_is_being_delet
     app.sync.run().await;
     assert!(fake.deleted().is_empty(), "nothing is deleted at the Connector");
 }
+
+#[tokio::test]
+async fn a_write_that_failed_over_the_users_own_note_leaves_no_destination_and_the_note_stays() {
+    let app = wrote_in_the_vault(&[]).await;
+    app.fakes.vault.put("Journal/Plan.md", "# Plan", "2026-09-01T00:00:00Z");
+    app.fakes.model.call("vault_write", r##"{"path":"Journal/Plan","content":"# Plan"}"##);
+    app.send(None, "write it down").await;
+    let request = app.approvals.pending().await.unwrap().remove(0);
+    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    app.replies.all_idle().await;
+    assert_eq!(DisclosureStore::all(app.fakes.store.as_ref()).unwrap()[0].destination, None);
+
+    let EverythingErasure::Erased { vault_notes, .. } =
+        app.erase.erase_everything("ERASE", true).await.unwrap()
+    else {
+        panic!("confirmed")
+    };
+
+    assert_eq!(vault_notes, ErasedVaultNotes::default());
+    assert_eq!(app.fakes.vault.get("Journal/Plan.md").as_deref(), Some("# Plan"));
+}

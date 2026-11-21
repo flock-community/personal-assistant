@@ -10,7 +10,9 @@ use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::port::outbound::{ApprovalStore, BlockedCallLog, Clock, Connector, DisclosureStore, StoreError};
+use crate::port::outbound::{
+    Acted, ApprovalStore, BlockedCallLog, Clock, Connector, DisclosureStore, StoreError,
+};
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
 pub const WITHDRAWN_NOTE: &str = "The user went on without approving this request, so it was not made.";
@@ -153,10 +155,9 @@ impl OutboundPort {
         let connector = target.connector.name();
         if !ask_again
             && let Some(standing) = self.approvals.standing(connector, &target.tool.name, turn.session_id)?
+            && target.tool.offered().contains(&standing.choice())
         {
-            let choice =
-                if standing.session_id.is_none() { ApprovalChoice::Always } else { ApprovalChoice::Session };
-            return Ok(Assessment::Covered { call, standing: standing.id, choice });
+            return Ok(Assessment::Covered { call, standing: standing.id, choice: standing.choice() });
         }
         let diff = match target.connector.preview(&target.tool.name, &arguments) {
             Ok(diff) => diff,
@@ -272,25 +273,39 @@ impl OutboundPort {
         if asks_for_a_page(&call.arguments) {
             return Ok(ToolExchange::told(call.clone(), "The call failed, so there is no result."));
         }
+        let id = DisclosureId::mint();
         self.disclosures.save(&Disclosure {
-            id: DisclosureId::mint(),
+            id,
             session_id: Some(session_id.clone()),
             reply_id: Some(reply_id),
             connector: connector.to_string(),
             tool: tool.clone(),
             arguments: call.arguments.clone(),
-            destination: target.connector.destination(tool, &call.arguments),
+            destination: None,
             approval_id: approval,
             choice,
             disclosed_at: self.clock.now(),
         })?;
         tracing::debug!(session = %session_id, connector, tool, approval = %approval, "sending");
-        Ok(match target.connector.call(tool, &call.arguments).await {
-            Ok(content) => ToolExchange {
-                call: call.clone(),
-                result: wrap_connector_content(connector, tool, &content),
-                connector_content: true,
-            },
+        let answered = match target.connector.act(tool, &call.arguments).await {
+            Some(acted) => acted,
+            None => target
+                .connector
+                .call(tool, &call.arguments)
+                .await
+                .map(|content| Acted { content, destination: None }),
+        };
+        Ok(match answered {
+            Ok(acted) => {
+                if let Some(destination) = &acted.destination {
+                    self.disclosures.set_destination(id, destination)?;
+                }
+                ToolExchange {
+                    call: call.clone(),
+                    result: wrap_connector_content(connector, tool, &acted.content),
+                    connector_content: true,
+                }
+            }
             // The Vault's failures are fixed texts about this machine's files, and a refused write wrote nothing.
             Err(e) if target.connector.within_custody() => {
                 tracing::warn!(session = %session_id, connector, tool, "vault call refused");

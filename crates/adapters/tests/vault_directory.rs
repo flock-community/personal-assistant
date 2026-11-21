@@ -437,3 +437,28 @@ fn the_trash_is_made_when_the_vault_has_none() {
     assert_eq!(s.folder.trash(&s.vault, "Recipes/Soup.md", &version).unwrap(), ".trash/Soup.md");
     assert!(s.vault.root.join(".trash/Soup.md").is_file());
 }
+
+#[test]
+fn a_changed_note_keeps_its_permissions_and_its_canonical_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup();
+    let file = s.vault.root.join(JOURNAL);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let whole = s.folder.whole(&s.vault, "./Journal//2026-11-10.md").unwrap();
+    assert_eq!(whole.path, JOURNAL);
+
+    s.folder.replace(&s.vault, JOURNAL, &whole.version, "Slept well.").unwrap();
+
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn the_trash_destination_makes_nothing_and_refuses_a_trash_that_is_a_file() {
+    let s = setup();
+    fs::remove_dir_all(s.vault.root.join(".trash")).unwrap();
+    assert_eq!(s.folder.trash_destination(&s.vault, JOURNAL).unwrap(), ".trash/2026-11-10.md");
+    assert!(!s.vault.root.join(".trash").exists());
+
+    fs::write(s.vault.root.join(".trash"), "a file").unwrap();
+    assert!(s.folder.trash_destination(&s.vault, JOURNAL).is_err());
+}

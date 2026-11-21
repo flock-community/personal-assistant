@@ -172,6 +172,12 @@ pub struct StandingApproval {
     pub granted_at: DateTime<Utc>,
 }
 
+impl StandingApproval {
+    pub fn choice(&self) -> ApprovalChoice {
+        if self.session_id.is_none() { ApprovalChoice::Always } else { ApprovalChoice::Session }
+    }
+}
+
 /// The record of one call that left the machine, written before it was sent. Personal Data. A Sync sends outside any
 /// Session (ADR 0049): its Disclosure has no Session and no reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,7 +188,7 @@ pub struct Disclosure {
     pub connector: String,
     pub tool: String,
     pub arguments: String,
-    /// Where an Outward Act on the Vault puts a note (ADR 0060): the path of a written note, or the path in `.trash/`.
+    /// Where an Outward Act on the Vault put a note (ADR 0060), once it did: a written note, or its path in `.trash/`.
     pub destination: Option<String>,
     pub approval_id: ApprovalId,
     pub choice: ApprovalChoice,

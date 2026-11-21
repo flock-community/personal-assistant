@@ -637,3 +637,63 @@ async fn when_the_merged_note_changed_neither_the_edit_nor_the_trash_happens() {
     assert_eq!(app.fakes.vault.get(COPY).as_deref(), Some("Woke at six. And at seven."));
     assert!(app.fakes.model.last_told().contains("The note changed since you read it"));
 }
+
+#[tokio::test]
+async fn a_merge_whose_trash_cannot_be_made_is_refused_before_the_user_is_asked_and_changes_nothing() {
+    let app = app();
+    app.fakes.vault.put(COPY, "Woke at six.", "2026-09-21T08:00:00Z");
+    app.fakes.vault.put(".trash", "a file, not a folder", "2026-09-01T00:00:00Z");
+    app.fakes.model.call("vault_edit", &merge(&version("Woke at six.")));
+
+    app.send(None, "merge the conflict").await;
+
+    assert!(app.approvals.pending().await.unwrap().is_empty());
+    assert_eq!(app.fakes.vault.get(JOURNAL).as_deref(), Some(JOURNAL_TEXT));
+    assert!(app.fakes.model.last_told().contains("The vault's .trash is not a folder."));
+}
+
+#[tokio::test]
+async fn a_merge_into_the_note_itself_by_another_spelling_is_refused() {
+    let app = app();
+    let mut call: serde_json::Value = serde_json::from_str(&merge(&version(JOURNAL_TEXT))).unwrap();
+    call["trash"]["path"] = format!("./{JOURNAL}").into();
+    app.fakes.model.call("vault_edit", &call.to_string());
+
+    app.send(None, "merge it").await;
+
+    assert!(app.approvals.pending().await.unwrap().is_empty());
+    assert!(app.fakes.model.last_told().contains("A pair trashes another note than the one it changes."));
+}
+
+#[tokio::test]
+async fn an_edit_that_changes_nothing_is_refused_before_the_user_is_asked() {
+    let app = app();
+    app.fakes.model.call("vault_edit", &edit(JOURNAL, &version(JOURNAL_TEXT), "badly", "badly"));
+
+    app.send(None, "fix my journal").await;
+
+    assert!(app.approvals.pending().await.unwrap().is_empty());
+    assert!(app.fakes.model.last_told().contains("The edit changes nothing"));
+}
+
+#[tokio::test]
+async fn an_ampersand_read_escaped_is_changed_and_written_as_the_raw_character() {
+    let app = app();
+    let text = "Tom & Jerry <3";
+    app.fakes.vault.put("Friends.md", text, "2026-09-24T07:00:00Z");
+    app.fakes.model.call("vault_read", r#"{"path":"Friends.md"}"#);
+    app.send(None, "read it").await;
+    assert!(app.fakes.model.last_told().contains("Tom &amp; Jerry &lt;3"));
+
+    app.fakes
+        .model
+        .call("vault_edit", &edit("Friends.md", &version(text), "Tom &amp; Jerry", "Tom &amp; Anouk"));
+    let request = asked(&app, "change it").await;
+    approve(&app, &request).await;
+    assert_eq!(app.fakes.vault.get("Friends.md").as_deref(), Some("Tom & Anouk <3"));
+
+    app.fakes.model.call("vault_write", r#"{"path":"Pairs","content":"Salt &amp; pepper"}"#);
+    let request = asked(&app, "write it").await;
+    approve(&app, &request).await;
+    assert_eq!(app.fakes.vault.get("Pairs.md").as_deref(), Some("Salt & pepper"));
+}

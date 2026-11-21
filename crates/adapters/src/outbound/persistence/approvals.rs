@@ -452,4 +452,11 @@ impl DisclosureStore for SqliteStore {
         })
         .map(|count| count > 0)
     }
+
+    fn set_destination(&self, id: DisclosureId, destination: &str) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute("UPDATE disclosures SET destination = ?1 WHERE id = ?2", params![destination, Id(id.0)])
+        })
+        .map(drop)
+    }
 }

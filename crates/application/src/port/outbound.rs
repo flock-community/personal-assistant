@@ -616,6 +616,9 @@ pub trait DisclosureStore: Send + Sync {
     fn delete(&self, id: DisclosureId) -> Result<Option<Disclosure>, StoreError>;
 
     fn exists_for(&self, approval_id: ApprovalId) -> Result<bool, StoreError>;
+
+    /// Records where the act the Disclosure is about put a note, once it did.
+    fn set_destination(&self, id: DisclosureId, destination: &str) -> Result<(), StoreError>;
 }
 
 /// The Blocked Calls (ADR 0031), stored so the user can read them. Recording is synchronous, so an HTTP client can
@@ -801,13 +804,21 @@ pub trait Connector: Send + Sync {
         Ok(None)
     }
 
-    /// Where the call puts something on this machine, for its Disclosure (ADR 0060). Asked right before the call.
-    fn destination(&self, _tool: &str, _arguments: &str) -> Option<String> {
-        None
-    }
-
     /// Sends one call of `tool` with the JSON `arguments` and returns the text the service answered with.
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError>;
+
+    /// Sends a call as `call` does, and says where it put something on this machine, for its Disclosure
+    /// (ADR 0060). None for a Connector that puts nothing on this machine: the OutboundPort then uses `call`.
+    async fn act(&self, _tool: &str, _arguments: &str) -> Option<Result<Acted, ConnectorError>> {
+        None
+    }
+}
+
+/// What an Outward Act answered, and where it put a note: the path of a written note, or the path in `.trash/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Acted {
+    pub content: String,
+    pub destination: Option<String>,
 }
 
 /// The user's calendar, read by a fixed request that carries nothing from the conversation (ADR 0023). Read-only.
@@ -1362,6 +1373,8 @@ pub struct VaultText {
 /// The whole of a note that may be changed or trashed, with its version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WholeNote {
+    /// The note's path relative to the Vault, as the file system resolves it.
+    pub path: String,
     pub text: String,
     pub version: String,
 }
@@ -1405,7 +1418,7 @@ pub trait VaultFolder: Send + Sync {
     /// [`NOTE_CHANGED`]. Returns its path in `.trash/`. Never deletes.
     fn trash(&self, vault: &Vault, note: &str, version: &str) -> Result<String, VaultError>;
 
-    /// Where [`VaultFolder::trash`] would move the note now, relative to the Vault.
+    /// Where [`VaultFolder::trash`] would move the note now, relative to the Vault, or why it could not. Makes nothing.
     fn trash_destination(&self, vault: &Vault, note: &str) -> Result<String, VaultError>;
 
     /// Erase Everything with the Vault notes (ADR 0041): deletes the note the assistant wrote at `note`, relative to
