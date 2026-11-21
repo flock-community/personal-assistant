@@ -993,7 +993,8 @@ enum ApprovalStatus {
 
 /* What the user is asked to approve. arguments is the exact JSON the Connector receives, keys sorted, to be shown in
    full, never shortened. The backend binds the Approval to the Session, connector, tool and a hash of these arguments;
-   it never reads this copy back as authority. */
+   it never reads this copy back as authority. diff is what the call changes, computed by the backend for display only,
+   such as the lines of a Vault note before (-) and after (+) an edit and the note a pair moves to .trash (ADR 0060). */
 type ApprovalRequest {
   approvalId: ApprovalId,
   sessionId: SessionId,
@@ -1001,6 +1002,7 @@ type ApprovalRequest {
   tool: String,
   kind: ToolKind,
   arguments: String,
+  diff: String?,
   offered: ApprovalChoice[],
   requestedAt: Instant
 }
@@ -1087,7 +1089,8 @@ endpoint RevokeStandingApproval DELETE /approvals/standing/{id: ApprovalId} -> {
 /* One thing that left the machine (ADR 0020): the exact arguments sent, written before the call. replyId is the reply
    the call was made for; it can be absent from the Session when the turn did not end in a reply. sessionId and replyId
    are both absent for a send of a Sync, which runs outside any Session (ADR 0049). approvalId names the answer or
-   standing Approval the call went out under, and choice what it allowed. Personal Data. */
+   standing Approval the call went out under, and choice what it allowed. destination is where a Vault act put a note:
+   the path of a written note, or the path in .trash/ (ADR 0060). Personal Data. */
 type Disclosure {
   disclosureId: String,
   sessionId: SessionId?,
@@ -1095,6 +1098,7 @@ type Disclosure {
   connector: String,
   tool: String,
   arguments: String,
+  destination: String?,
   approvalId: ApprovalId,
   choice: ApprovalChoice,
   disclosedAt: Instant

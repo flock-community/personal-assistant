@@ -39,6 +39,9 @@ pub enum Assessment {
     WithinCustody(ToolCall),
     /// The Connector could not prepare the call (ADR 0063): the model is told why and nothing is asked.
     Told(ToolExchange),
+    /// The Connector refused the call before the user was asked, such as a change to a Vault note that changed since
+    /// the model read it (ADR 0060). Nothing was asked or sent; the exchange tells the model why.
+    Declined(ToolExchange),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -155,6 +158,15 @@ impl OutboundPort {
                 if standing.session_id.is_none() { ApprovalChoice::Always } else { ApprovalChoice::Session };
             return Ok(Assessment::Covered { call, standing: standing.id, choice });
         }
+        let diff = match target.connector.preview(&target.tool.name, &arguments) {
+            Ok(diff) => diff,
+            Err(e) => {
+                return Ok(Assessment::Declined(ToolExchange::told(
+                    call,
+                    format!("The call failed: {}", e.0),
+                )));
+            }
+        };
         Ok(Assessment::NeedsApproval(Box::new(PendingApproval {
             id: ApprovalId::mint(),
             session_id: turn.session_id.clone(),
@@ -163,6 +175,7 @@ impl OutboundPort {
             kind: target.tool.kind,
             offered: target.tool.offered(),
             arguments_hash: hash(&arguments),
+            diff,
             call,
             answers: turn.answers.to_vec(),
             reply_id: turn.reply_id,
@@ -266,6 +279,7 @@ impl OutboundPort {
             connector: connector.to_string(),
             tool: tool.clone(),
             arguments: call.arguments.clone(),
+            destination: target.connector.destination(tool, &call.arguments),
             approval_id: approval,
             choice,
             disclosed_at: self.clock.now(),

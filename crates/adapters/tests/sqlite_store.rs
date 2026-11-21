@@ -1927,7 +1927,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 30);
+        assert_eq!(versions, 31);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2116,6 +2116,7 @@ mod migrations {
             connector: "acme".into(),
             tool: "item_close".into(),
             arguments: r#"{"id":"t1","title":"Milk"}"#.into(),
+            destination: None,
             approval_id: ApprovalId::mint(),
             choice: ApprovalChoice::Always,
             disclosed_at: instant("2026-11-19T08:00:00Z"),

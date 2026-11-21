@@ -687,6 +687,7 @@ impl Core {
                             Assessment::WithinCustody(call) => {
                                 self.outbound.read_within_custody(turn.session_id, &call).await
                             }
+                            Assessment::Declined(exchange) => exchange,
                             Assessment::Refused => ToolExchange::told(call, NOT_ON_OFFER),
                             Assessment::Told(exchange) => exchange,
                         }

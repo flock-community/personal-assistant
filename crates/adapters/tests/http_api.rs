@@ -1401,6 +1401,7 @@ mod tasks {
             connector: "acme".into(),
             tool: "complete".into(),
             arguments: r#"{"id":"t1","key":"k1"}"#.into(),
+            destination: None,
             approval_id: ApprovalId::mint(),
             choice: ApprovalChoice::Always,
             disclosed_at: "2026-11-19T08:00:00Z".parse().unwrap(),

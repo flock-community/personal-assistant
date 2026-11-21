@@ -795,6 +795,17 @@ pub trait Connector: Send + Sync {
         None
     }
 
+    /// What the user is shown besides the arguments when asked to approve a call, such as the diff of a Vault note
+    /// (ADR 0060), or why the call is refused before the user is asked. Display only. Checked again by `call`.
+    fn preview(&self, _tool: &str, _arguments: &str) -> Result<Option<String>, ConnectorError> {
+        Ok(None)
+    }
+
+    /// Where the call puts something on this machine, for its Disclosure (ADR 0060). Asked right before the call.
+    fn destination(&self, _tool: &str, _arguments: &str) -> Option<String> {
+        None
+    }
+
     /// Sends one call of `tool` with the JSON `arguments` and returns the text the service answered with.
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError>;
 }
@@ -1340,12 +1351,24 @@ pub struct VaultEntry {
     pub folder: bool,
 }
 
-/// A note as read, cut when it was longer than the read limit.
+/// A note as read, cut when it was longer than the read limit. A cut note has no version (ADR 0060).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultText {
     pub text: String,
     pub truncated: bool,
+    pub version: Option<String>,
 }
+
+/// The whole of a note that may be changed or trashed, with its version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WholeNote {
+    pub text: String,
+    pub version: String,
+}
+
+/// The fixed texts the model is told when a note it names cannot be changed (ADR 0060).
+pub const NOTE_CHANGED: &str = "The note changed since you read it, so nothing was changed. Read it again.";
+pub const NOTE_CUT: &str = "The note is longer than a read returns, so it cannot be changed or trashed.";
 
 /// The user's Vault on this machine (ADR 0037). Paths are relative to `vault.root`, checked with
 /// `pa_domain::vault::vault_path`, and never resolve outside it, also through a link; hidden folders such as
@@ -1367,13 +1390,26 @@ pub trait VaultFolder: Send + Sync {
     /// The `limit` most recently changed notes, newest first.
     fn recent(&self, vault: &Vault, limit: usize) -> Result<Vec<VaultNote>, VaultError>;
 
-    /// Writes a new note at `note`, relative to the writable folder, and returns its path relative to the Vault.
-    /// Never writes over a file, and never outside the writable folder.
+    /// Writes a new note at `note`, relative to the Vault (ADR 0060), and returns its path. Never writes over a file.
     fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError>;
 
+    /// The whole of the note at `note`, checked with `pa_domain::vault::note_to_change`. Refused with [`NOTE_CUT`]
+    /// when it is longer than a read returns.
+    fn whole(&self, vault: &Vault, note: &str) -> Result<WholeNote, VaultError>;
+
+    /// Writes `text` over the note while its version is still `version`, else refuses with [`NOTE_CHANGED`]. Writes a
+    /// file next to the note and renames it over the note.
+    fn replace(&self, vault: &Vault, note: &str, version: &str, text: &str) -> Result<(), VaultError>;
+
+    /// Moves the note to `.trash/` at the top of the Vault while its version is still `version`, else refuses with
+    /// [`NOTE_CHANGED`]. Returns its path in `.trash/`. Never deletes.
+    fn trash(&self, vault: &Vault, note: &str, version: &str) -> Result<String, VaultError>;
+
+    /// Where [`VaultFolder::trash`] would move the note now, relative to the Vault.
+    fn trash_destination(&self, vault: &Vault, note: &str) -> Result<String, VaultError>;
+
     /// Erase Everything with the Vault notes (ADR 0041): deletes the note the assistant wrote at `note`, relative to
-    /// the writable folder, only while its text is still exactly `content`. A note the user changed stays. Follows
-    /// no link.
+    /// the Vault, only while its text is still exactly `content`. A note the user changed stays. Follows no link.
     fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError>;
 
     /// The text of `note` and its sync conflict files (ADR 0063). Refused when there are none, or when one of them is
@@ -1439,6 +1475,22 @@ impl VaultFolder for NoVault {
     }
 
     fn create(&self, _: &Vault, _: &str, _: &str) -> Result<String, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
+    }
+
+    fn whole(&self, _: &Vault, _: &str) -> Result<WholeNote, VaultError> {
+        Err(VaultError("no such note".into()))
+    }
+
+    fn replace(&self, _: &Vault, _: &str, _: &str, _: &str) -> Result<(), VaultError> {
+        Err(VaultError("no vault can be used here".into()))
+    }
+
+    fn trash(&self, _: &Vault, _: &str, _: &str) -> Result<String, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
+    }
+
+    fn trash_destination(&self, _: &Vault, _: &str) -> Result<String, VaultError> {
         Err(VaultError("no vault can be used here".into()))
     }
 

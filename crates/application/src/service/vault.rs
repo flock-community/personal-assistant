@@ -4,20 +4,22 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use pa_domain::connector::{ApprovalChoice, ConnectorTool, Disclosure, ToolKind};
 use pa_domain::round::{NoteTask, changed_notes, open_tasks};
-use pa_domain::vault::{Vault, VaultChoice, VaultNote, text, writable_folder};
+use pa_domain::vault::{
+    MAX_NOTE_BYTES, NoteChange, Vault, VaultChoice, VaultNote, apply_changes, note_to_change, note_to_write,
+    text, writable_folder,
+};
 use serde_json::Value;
 
 use crate::port::inbound::{VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView};
 use crate::port::outbound::{
-    Connector, ConnectorError, ErasedVaultNotes, NoteTaskSource, StoreError, SyncConflict, VaultFolder,
-    VaultSettingStore, WrittenNote,
+    Connector, ConnectorError, ErasedVaultNotes, NOTE_CHANGED, NoteTaskSource, StoreError, SyncConflict, VaultError,
+    VaultFolder, VaultSettingStore, WrittenNote,
 };
 
 const NAME: &str = "vault";
 const MAX_RESULTS: u64 = 20;
 const DEFAULT_RESULTS: u64 = 8;
 const MAX_QUERY_CHARS: usize = 200;
-const MAX_NOTE_BYTES: usize = 100_000;
 /// A note and its conflict files are returned together up to this size, so the model can merge them in one turn.
 const MAX_CONFLICT_BYTES: usize = 48_000;
 const EXCERPT: usize = 160;
@@ -81,7 +83,15 @@ impl VaultService {
             else {
                 continue;
             };
-            match self.folder.erase_written(&vault, path, content) {
+            // Before ADR 0060 a write named its note inside the writable folder, and its Disclosure no destination.
+            let written = match &disclosure.destination {
+                Some(destination) => destination.clone(),
+                None => match note_to_write(path) {
+                    Ok(parts) => format!("{}/{}", vault.writable_folder, parts.join("/")),
+                    Err(_) => continue,
+                },
+            };
+            match self.folder.erase_written(&vault, &written, content) {
                 Ok(WrittenNote::Erased) => erased.erased += 1,
                 Ok(WrittenNote::Changed) => erased.kept += 1,
                 Ok(WrittenNote::Gone) => {}
@@ -157,10 +167,11 @@ impl VaultSettings for VaultService {
     }
 }
 
-/// The Vault's tools as the model calls them (ADR 0037). The Lookups read inside the Custody Boundary and need no
-/// Approval; `write` is an Outward Act on the user's own files, offered Once only, and writes only new notes in the
-/// writable folder. `resolve_conflict` (ADR 0063) writes a merge over a note that has sync conflict files and moves
-/// those into the writable folder, also Once only. What they return is the user's note text, so it reaches the model as marked data.
+/// The Vault's tools as the model calls them (ADR 0037, ADR 0060). The Lookups read inside the Custody Boundary and
+/// need no Approval. `write`, `edit` and `trash` are Outward Acts on the user's own files, each offered Once only: one
+/// note for each call, or an `edit` and the `trash` of the note it merged from as one pair. `resolve_conflict`
+/// (ADR 0063) writes a merge over a note that has sync conflict files and moves those into the writable folder, also
+/// Once only. What they return is the user's note text, or only what was done, and it reaches the model as marked data.
 pub struct VaultTools {
     vault: Arc<VaultService>,
 }
@@ -173,6 +184,10 @@ impl VaultTools {
 
 fn failed(text: &str) -> ConnectorError {
     ConnectorError(text.into())
+}
+
+fn told(e: VaultError) -> ConnectorError {
+    ConnectorError(e.0)
 }
 
 fn arguments(raw: &str) -> Result<Value, ConnectorError> {
@@ -234,6 +249,74 @@ fn tool(
     }
 }
 
+/// One note the model names to change or trash, with the version it read.
+struct Named {
+    path: String,
+    version: String,
+}
+
+fn named(arguments: &Value) -> Result<Named, ConnectorError> {
+    let path = arguments["path"].as_str().ok_or_else(|| failed("The path is missing"))?;
+    note_to_change(path).map_err(|e| failed(e.told()))?;
+    let version = arguments["version"].as_str().filter(|v| !v.trim().is_empty()).ok_or_else(|| {
+        failed("The version is missing. Read the note first; the read ends with its version.")
+    })?;
+    Ok(Named { path: path.into(), version: version.trim().into() })
+}
+
+/// An `edit` checked against the notes as they are now: the new text of the note, its diff, and the note it merged
+/// from when the call is a pair.
+struct Edit {
+    note: Named,
+    text: String,
+    diff: String,
+    trash: Option<Named>,
+}
+
+impl VaultTools {
+    /// The whole note when its version is still the one the model read.
+    fn current(&self, vault: &Vault, note: &Named) -> Result<String, ConnectorError> {
+        let whole = self.vault.folder.whole(vault, &note.path).map_err(told)?;
+        if whole.version != note.version {
+            return Err(failed(NOTE_CHANGED));
+        }
+        Ok(whole.text)
+    }
+
+    fn edit(&self, vault: &Vault, arguments: &Value) -> Result<Edit, ConnectorError> {
+        let note = named(arguments)?;
+        let changes = arguments["changes"].as_array().ok_or_else(|| failed("The changes are missing"))?;
+        let changes = changes
+            .iter()
+            .map(|change| {
+                let old = change["old"].as_str();
+                let new = change.get("new").map_or(Some(""), Value::as_str);
+                match (old, new) {
+                    (Some(old), Some(new)) => Ok(NoteChange { old: old.into(), new: new.into() }),
+                    _ => Err(failed("Each change is an object with an old and a new text")),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let trash = match arguments.get("trash").filter(|t| !t.is_null()) {
+            Some(trash) => Some(named(trash)?),
+            None => None,
+        };
+        if trash.as_ref().is_some_and(|trash| same_note(&trash.path, &note.path)) {
+            return Err(failed("A pair trashes another note than the one it changes."));
+        }
+        let changed =
+            apply_changes(&self.current(vault, &note)?, &changes).map_err(|e| ConnectorError(e.told()))?;
+        if let Some(trash) = &trash {
+            self.current(vault, trash)?;
+        }
+        Ok(Edit { note, text: changed.text, diff: changed.diff, trash })
+    }
+}
+
+fn same_note(a: &str, b: &str) -> bool {
+    note_to_change(a).ok() == note_to_change(b).ok()
+}
+
 #[async_trait]
 impl Connector for VaultTools {
     fn name(&self) -> &str {
@@ -273,7 +356,7 @@ impl Connector for VaultTools {
             ),
             tool(
                 "read",
-                "Read one note of the user's notes vault in full, by its path relative to the vault.",
+                "Read one note of the user's notes vault, by its path relative to the vault. Returns at most 24 kB. The result ends with the note's version, which edit and trash need; a note cut at 24 kB has no version and cannot be changed or trashed.",
                 r#"{"type":"object","properties":{"path":{"type":"string","description":"Path relative to the vault, such as Journal/2026-11-10.md"}},"required":["path"]}"#,
                 ToolKind::Lookup,
                 &[],
@@ -287,8 +370,22 @@ impl Connector for VaultTools {
             ),
             tool(
                 "write",
-                "Write a new Markdown note with research or other work for the user in the assistant's own folder of their notes vault. The user approves each note. It never changes an existing note.",
-                r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the new note inside the assistant's folder, such as Research/Heat pumps.md"},"content":{"type":"string","description":"The note in Markdown"}},"required":["path","content"]}"#,
+                "Limits: creates one new note per call, never over an existing file, never in a hidden folder; the user approves each note before it is written. Write a new Markdown note anywhere in the user's notes vault. When the user names no folder, write in the assistant's own folder (Assistant, unless the user chose another).",
+                r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the new note relative to the vault, such as Assistant/Research/Heat pumps.md or Journal/2026-11-21.md"},"content":{"type":"string","description":"The note in Markdown, at most 100 kB"}},"required":["path","content"]}"#,
+                ToolKind::OutwardAct,
+                &[ApprovalChoice::Once],
+            ),
+            tool(
+                "edit",
+                "Limits: changes one existing note per call; the user approves each call after seeing the diff; no folders, no hidden folders, no restore from .trash; a note cut on read cannot be changed; at most 20 changes; if the note changed since you read it, nothing is changed. Each old text must occur exactly once in the note and is replaced by its new text; an empty new text removes it. To merge one note into another, such as a Syncthing conflict copy into its note, add trash with the merged note's path and version: one approval then covers the change and the trash, and neither happens if either note changed.",
+                r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the note relative to the vault"},"version":{"type":"string","description":"The version the last read of the note ended with"},"changes":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"old":{"type":"string","description":"Text copied exactly from the note, occurring once in it"},"new":{"type":"string","description":"The text that takes its place"}},"required":["old","new"]}},"trash":{"type":"object","description":"Only for a merge: the note whose text this edit merges in, moved to .trash after the change","properties":{"path":{"type":"string"},"version":{"type":"string"}},"required":["path","version"]}},"required":["path","version","changes"]}"#,
+                ToolKind::OutwardAct,
+                &[ApprovalChoice::Once],
+            ),
+            tool(
+                "trash",
+                "Limits: moves one note per call to the vault's .trash folder, where the user can restore it; it never deletes; the user approves each call; no folders, no hidden folders; a note cut on read cannot be trashed; if the note changed since you read it, nothing happens. To trash a note whose text you merge into another, use edit with trash instead.",
+                r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the note relative to the vault"},"version":{"type":"string","description":"The version the last read of the note ended with"}},"required":["path","version"]}"#,
                 ToolKind::OutwardAct,
                 &[ApprovalChoice::Once],
             ),
@@ -320,11 +417,41 @@ impl Connector for VaultTools {
         .to_string())
     }
 
+    fn preview(&self, tool: &str, raw: &str) -> Result<Option<String>, ConnectorError> {
+        let Some(vault) = self.vault.in_use() else { return Ok(None) };
+        let arguments = arguments(raw)?;
+        match tool {
+            "edit" => {
+                let edit = self.edit(&vault, &arguments)?;
+                let trash =
+                    edit.trash.map(|t| format!("\nAnd moves {} to .trash", t.path)).unwrap_or_default();
+                Ok(Some(format!("Changes {}\n{}{trash}", edit.note.path, edit.diff)))
+            }
+            "trash" => {
+                let note = named(&arguments)?;
+                self.current(&vault, &note)?;
+                Ok(Some(format!("Moves {} to .trash", note.path)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn destination(&self, tool: &str, raw: &str) -> Option<String> {
+        let vault = self.vault.in_use()?;
+        let arguments = arguments(raw).ok()?;
+        let path = match tool {
+            "write" => return note_to_write(arguments["path"].as_str()?).ok().map(|parts| parts.join("/")),
+            "trash" => arguments["path"].as_str()?,
+            "edit" => arguments["trash"]["path"].as_str()?,
+            _ => return None,
+        };
+        self.vault.folder.trash_destination(&vault, path).ok()
+    }
+
     async fn call(&self, tool: &str, raw: &str) -> Result<String, ConnectorError> {
         let vault = self.vault.in_use().ok_or_else(|| failed("No notes vault is connected"))?;
         let folder = &self.vault.folder;
         let arguments = arguments(raw)?;
-        let told = |e: crate::port::outbound::VaultError| ConnectorError(e.0);
         match tool {
             "recent" => Ok(listed(
                 &folder.recent(&vault, count(&arguments)).map_err(told)?,
@@ -353,10 +480,12 @@ impl Connector for VaultTools {
             "read" => {
                 let path = arguments["path"].as_str().ok_or_else(|| failed("The path is missing"))?;
                 let note = folder.read(&vault, path).map_err(told)?;
-                Ok(if note.truncated {
-                    format!("{}\n\n[Cut here: the note is longer than the read limit.]", note.text)
-                } else {
-                    note.text
+                Ok(match note.version {
+                    Some(version) if !note.truncated => format!("{}\n\n[Version: {version}]", note.text),
+                    _ => format!(
+                        "{}\n\n[Cut here: the note is longer than the read limit. It has no version, so it cannot be changed or trashed.]",
+                        note.text
+                    ),
                 })
             }
             "conflicts" => match arguments["path"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
@@ -412,6 +541,26 @@ impl Connector for VaultTools {
                 };
                 let moved = folder.resolve_conflict(&vault, path, content, &before).map_err(told)?;
                 Ok(format!("Merged into {path}. Moved the conflict files to: {}", moved.join(", ")))
+            }
+            "edit" => {
+                let edit = self.edit(&vault, &arguments)?;
+                folder.replace(&vault, &edit.note.path, &edit.note.version, &edit.text).map_err(told)?;
+                let Some(trash) = edit.trash else { return Ok(format!("Changed {}", edit.note.path)) };
+                // Both versions were checked just before the change; only a change in the milliseconds since stops it.
+                match folder.trash(&vault, &trash.path, &trash.version) {
+                    Ok(trashed) => {
+                        Ok(format!("Changed {}. Moved {} to {trashed}", edit.note.path, trash.path))
+                    }
+                    Err(e) => Ok(format!(
+                        "Changed {}. Did not move {} to .trash: {}",
+                        edit.note.path, trash.path, e.0
+                    )),
+                }
+            }
+            "trash" => {
+                let note = named(&arguments)?;
+                let trashed = folder.trash(&vault, &note.path, &note.version).map_err(told)?;
+                Ok(format!("Moved {} to {trashed}", note.path))
             }
             _ => Err(failed("That is not a tool of this Connector")),
         }

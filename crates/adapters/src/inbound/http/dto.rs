@@ -445,6 +445,7 @@ pub(crate) fn approval_request(approval: &PendingApproval) -> Value {
         "tool": approval.tool,
         "kind": approval.kind.name(),
         "arguments": approval.call.arguments,
+        "diff": approval.diff,
         "offered": ApprovalChoice::ALL.iter().filter(|c| approval.offered.contains(c)).map(|c| c.name()).collect::<Vec<_>>(),
         "requestedAt": instant(approval.requested_at),
     })
@@ -477,6 +478,7 @@ pub(crate) fn disclosure(disclosure: &Disclosure) -> Value {
         "connector": disclosure.connector,
         "tool": disclosure.tool,
         "arguments": disclosure.arguments,
+        "destination": disclosure.destination,
         "approvalId": disclosure.approval_id.to_string(),
         "choice": disclosure.choice.name(),
         "disclosedAt": instant(disclosure.disclosed_at),
