@@ -28,7 +28,7 @@ use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, NewTask, Notice, PendingChange, Project, RemoteProject,
     RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges,
 };
-use pa_domain::vault::{Vault, VaultChoice, VaultNote};
+use pa_domain::vault::{ConflictedNote, Vault, VaultChoice, VaultNote};
 
 use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 use crate::transcription::SpeechModel;
@@ -782,6 +782,13 @@ pub trait Connector: Send + Sync {
         false
     }
 
+    /// The arguments the user is asked to approve for an Outward Act. The Vault completes `resolve_conflict` with what
+    /// it reads on this machine (ADR 0063), so the prompt and the Disclosure show it; an error is told to the model
+    /// and nothing is asked.
+    fn prepare(&self, _tool: &str, arguments: &str) -> Result<String, ConnectorError> {
+        Ok(arguments.to_string())
+    }
+
     /// Why the service behind the Connector does not answer now, as a sentence for the user. None when it answers or
     /// when the Connector has nothing to check.
     async fn unreachable(&self) -> Option<String> {
@@ -1368,6 +1375,33 @@ pub trait VaultFolder: Send + Sync {
     /// the writable folder, only while its text is still exactly `content`. A note the user changed stays. Follows
     /// no link.
     fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError>;
+
+    /// The text of `note` and its sync conflict files (ADR 0063). Refused when there are none, or when one of them is
+    /// longer than the read limit, since the model could not have read it in full. Follows no link.
+    fn sync_conflict(&self, vault: &Vault, note: &str) -> Result<SyncConflict, VaultError>;
+
+    /// Every note that has sync conflict files next to it, with how many, sorted by path (ADR 0063). Skips what a
+    /// walk of the Vault skips and the sync conflicts folder of the writable folder.
+    fn sync_conflicts(&self, vault: &Vault) -> Result<Vec<ConflictedNote>, VaultError>;
+
+    /// Writes `merged` over `note` and moves each conflict file into the sync conflicts folder of the writable folder,
+    /// at the note's own path, and returns where they went. Refused, changing nothing, unless the note and its
+    /// conflict files are still `before`. Deletes nothing and moves nothing over a file. Follows no link.
+    fn resolve_conflict(
+        &self,
+        vault: &Vault,
+        note: &str,
+        merged: &str,
+        before: &SyncConflict,
+    ) -> Result<Vec<String>, VaultError>;
+}
+
+/// A note with the sync conflict files next to it (ADR 0063), each read in full. `conflicts` are paths relative to the
+/// Vault, sorted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncConflict {
+    pub text: String,
+    pub conflicts: Vec<String>,
 }
 
 /// What became of a note the assistant wrote when Erase Everything was asked to take it too.
@@ -1410,6 +1444,24 @@ impl VaultFolder for NoVault {
 
     fn erase_written(&self, _: &Vault, _: &str, _: &str) -> Result<WrittenNote, VaultError> {
         Ok(WrittenNote::Gone)
+    }
+
+    fn sync_conflict(&self, _: &Vault, _: &str) -> Result<SyncConflict, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
+    }
+
+    fn sync_conflicts(&self, _: &Vault) -> Result<Vec<ConflictedNote>, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
+    }
+
+    fn resolve_conflict(
+        &self,
+        _: &Vault,
+        _: &str,
+        _: &str,
+        _: &SyncConflict,
+    ) -> Result<Vec<String>, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
     }
 }
 

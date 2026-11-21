@@ -676,6 +676,7 @@ impl Core {
                                 self.outbound.read_within_custody(turn.session_id, &call).await
                             }
                             Assessment::Refused => ToolExchange::told(call, NOT_ON_OFFER),
+                            Assessment::Told(exchange) => exchange,
                         }
                     };
                     let note = if ignored_calls == 0 {
