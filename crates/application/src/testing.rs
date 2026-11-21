@@ -30,7 +30,8 @@ use pa_domain::tasks::{
     RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges, linked_title, moved,
 };
 use pa_domain::vault::{
-    SYNC_CONFLICTS_FOLDER, Vault, VaultChoice, VaultNote, is_sync_conflict, note_to_write, vault_path,
+    ConflictedNote, SYNC_CONFLICTS_FOLDER, Vault, VaultChoice, VaultNote, conflicted_notes, is_sync_conflict,
+    note_to_write, vault_path,
 };
 
 use crate::port::inbound::TaskAssignment;
@@ -2409,6 +2410,14 @@ impl VaultFolder for InMemoryVault {
             return Err(VaultError("The note has no sync conflict files.".into()));
         }
         Ok(SyncConflict { text: text.clone(), conflicts })
+    }
+
+    fn sync_conflicts(&self, vault: &Vault) -> Result<Vec<ConflictedNote>, VaultError> {
+        let archive = format!("{}/{SYNC_CONFLICTS_FOLDER}/", vault.writable_folder);
+        let notes = self.notes.lock().unwrap();
+        Ok(conflicted_notes(notes.keys().map(String::as_str).filter(|path| {
+            !path.starts_with(&archive) && !path.split('/').any(|part| part.starts_with('.'))
+        })))
     }
 
     fn resolve_conflict(

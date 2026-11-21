@@ -101,7 +101,7 @@ The user's own folder of notes, such as an Obsidian vault, which the assistant r
 _Avoid_: Second brain, knowledge base, notes folder, personal vault
 
 **Sync conflict**:
-A Vault note with the copies Syncthing put next to it when two devices changed it before they synced, named `<note>.sync-conflict-<date>-<time>-<device>.<ext>`. On the user's Approval the assistant writes one merged text over the note and moves the copies to the `Sync conflicts` folder inside its own folder; it deletes none of them (ADR 0063).
+A Vault note with the copies Syncthing put next to it when two devices changed it before they synced, named `<note>.sync-conflict-<date>-<time>-<device>.<ext>`. On the user's Approval the assistant writes one merged text over the note and moves the copies to the `Sync conflicts` folder inside its own folder; it deletes none of them (ADR 0063). The model finds every one with the `vault_conflicts` Lookup, so the user need not name the files.
 _Avoid_: Duplicate, conflict copy
 
 **Statement**:

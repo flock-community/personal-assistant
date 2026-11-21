@@ -14,7 +14,8 @@ use pa_application::port::outbound::{
     SyncConflict, VaultEntry, VaultError, VaultFolder, VaultText, WrittenNote,
 };
 use pa_domain::vault::{
-    SYNC_CONFLICTS_FOLDER, Vault, VaultNote, VaultPathError, is_sync_conflict, note_to_write, vault_path,
+    ConflictedNote, SYNC_CONFLICTS_FOLDER, Vault, VaultNote, VaultPathError, conflicted_notes,
+    is_sync_conflict, note_to_write, vault_path,
 };
 
 const NOTE_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
@@ -406,6 +407,12 @@ impl VaultFolder for VaultDirectory {
         }
         conflicts.sort();
         Ok(SyncConflict { text, conflicts })
+    }
+
+    fn sync_conflicts(&self, vault: &Vault) -> Result<Vec<ConflictedNote>, VaultError> {
+        let archive = format!("{}/{SYNC_CONFLICTS_FOLDER}/", vault.writable_folder);
+        let found = self.walk(vault);
+        Ok(conflicted_notes(found.iter().map(|f| f.path.as_str()).filter(|path| !path.starts_with(&archive))))
     }
 
     fn resolve_conflict(

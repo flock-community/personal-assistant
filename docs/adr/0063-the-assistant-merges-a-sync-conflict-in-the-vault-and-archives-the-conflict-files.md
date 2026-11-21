@@ -11,6 +11,8 @@ Amends ADR 0037.
   Vault's tools can read the files, but `write` (ADR 0037) only creates new notes in the writable folder.
 - ADR 0037 made `write` unable to change or destroy the user's text. A merge must change a note of the user.
 - The model reads the note and each conflict file with `read`, which returns at most 24 kB of a note.
+- The user wants to say only "fix my sync conflicts". The model cannot find the conflicted notes without walking the
+  Vault, and one turn allows 4 tool calls: a `read` of the note and of each copy leaves no call for the merge.
 
 ## Decision
 
@@ -28,6 +30,19 @@ same folder named `<stem>.sync-conflict-<marker>.<ext>` for the note `<stem>.<ex
   still as approved. It writes the merged text over the note, then moves each conflict file into
   `<writable folder>/Sync conflicts/<the note's folder>/`. It deletes no file and moves no file over another.
 
+The Vault also gets a Lookup, `conflicts` (`vault_conflicts`), with no Approval, like `list` and `search`:
+
+- **Without a path** it lists the notes that have conflict files, with how many each has, sorted by path: at most
+  20, and the total. It skips what every walk of the Vault skips (links, hidden folders, the Notebook folder) and
+  `<writable folder>/Sync conflicts/`, so archived files never show up again.
+- **With a path** it returns the note's text and the text of each conflict file in one result. It refuses, as
+  `resolve_conflict` does, a note without conflict files or a file longer than the read limit, and also a note and
+  copies longer than 48 kB together, with the reason.
+
+So one note costs 2 calls: `conflicts` with its path, then `resolve_conflict`. The tool descriptions tell the model
+to list first, take the notes one at a time, and, when it runs out of calls, tell the user how many are left and to
+say "continue".
+
 Paths are checked as for the other Vault tools: the domain refuses absolute paths, `..` and hidden folders, and the
 adapter follows no link on the way to the note, to a conflict file or into the writable folder.
 
@@ -43,6 +58,9 @@ adapter follows no link on the way to the note, to a conflict file or into the w
   shows the note once, and the user's text stays on disk. The Disclosure keeps the note's old text. Together they
   make the merge reversible.
 - A merge of a note the model could read only in part would drop the rest. The read limit is the limit of the merge.
+- One Lookup that finds every conflicted note, and one that returns a note with all its copies, let "fix my sync
+  conflicts" work without file names and within the calls of a turn. Conflict files are matched by the same rule
+  as `resolve_conflict` uses, so every listed note can be resolved.
 
 ## Considered options
 
@@ -51,6 +69,8 @@ adapter follows no link on the way to the note, to a conflict file or into the w
 - **Delete the conflict files.** Rejected. The user's text would be gone after one Approval.
 - **The model names the conflict files.** Rejected. The model could leave one out, or name a note that is not a
   conflict file, and the user would have to check the names.
+- **The model finds the conflicts with `search` and reads each copy with `read`.** Rejected. `search` matches words,
+  not file names reliably, and a note with two copies takes 3 reads before the merge: more than a turn allows.
 - **Approval Session or Always.** Rejected. Each merge changes a note of the user; the user reads each one.
 
 ## Consequences
@@ -60,4 +80,7 @@ adapter follows no link on the way to the note, to a conflict file or into the w
 - **Erase Everything** (ADR 0041) leaves the merged note and the archived conflict files: they hold the user's text,
   not text the assistant wrote. Their Disclosures are erased, with the previous text.
 - A conflict file whose name is already in the archive folder stops the merge. The user moves or renames that file.
-- A note longer than 24 kB, or with a conflict file that long, is merged by hand.
+- A note longer than 24 kB, or with a conflict file that long, or a note and copies longer than 48 kB together, is
+  merged by hand.
+- A conflict file whose note is gone is not listed. The user renames or deletes it by hand.
+- The list walks the whole Vault, as `search` does, so it stops at the same number of notes and depth.

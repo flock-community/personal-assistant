@@ -18,6 +18,8 @@ const MAX_RESULTS: u64 = 20;
 const DEFAULT_RESULTS: u64 = 8;
 const MAX_QUERY_CHARS: usize = 200;
 const MAX_NOTE_BYTES: usize = 100_000;
+/// A note and its conflict files are returned together up to this size, so the model can merge them in one turn.
+const MAX_CONFLICT_BYTES: usize = 48_000;
 const EXCERPT: usize = 160;
 
 /// The user's Vault (ADR 0037): which folder is in use, as the user chose it in the client or the configuration
@@ -277,6 +279,13 @@ impl Connector for VaultTools {
                 &[],
             ),
             tool(
+                "conflicts",
+                "Find the notes of the user's notes vault that have sync conflict copies. Without a path it lists them; with a path it returns that note and all its copies. To fix sync conflicts, for each listed note: call this with its path, merge the texts keeping all information, then call vault_resolve_conflict. If you run out of tool calls, tell the user how many notes are left and to say \"continue\".",
+                r#"{"type":"object","properties":{"path":{"type":"string","description":"A note from the list. Leave it out to list the notes."}}}"#,
+                ToolKind::Lookup,
+                &[],
+            ),
+            tool(
                 "write",
                 "Write a new Markdown note with research or other work for the user in the assistant's own folder of their notes vault. The user approves each note. It never changes an existing note.",
                 r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the new note inside the assistant's folder, such as Research/Heat pumps.md"},"content":{"type":"string","description":"The note in Markdown"}},"required":["path","content"]}"#,
@@ -285,7 +294,7 @@ impl Connector for VaultTools {
             ),
             tool(
                 "resolve_conflict",
-                "Merge a note of the user's notes vault with its sync conflict copies, the files named like <note>.sync-conflict-<date>-<time>-<id>.md next to it. First read the note and every conflict copy with vault_read. Then write one merged note that keeps all information from all of them, each fact once, and call this tool with the note's path and the merged text. It replaces the note's text and moves the conflict copies to the assistant's folder; it deletes nothing. The user approves each merge. Only for a note that has conflict copies.",
+                "Merge a note of the user's notes vault with its sync conflict copies, the files named like <note>.sync-conflict-<date>-<time>-<id>.md next to it. First get the note and its copies with vault_conflicts. Then write one merged note that keeps all information from all of them, each fact once, and call this tool with the note's path and the merged text. It replaces the note's text and moves the conflict copies to the assistant's folder; it deletes nothing. The user approves each merge. Only for a note that has conflict copies.",
                 r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the note itself relative to the vault, not of a conflict copy, such as Journal/2026/11 - November/2026-11-19.md"},"content":{"type":"string","description":"The merged note in Markdown, with all information from the note and every conflict copy"}},"required":["path","content"]}"#,
                 ToolKind::OutwardAct,
                 &[ApprovalChoice::Once],
@@ -350,6 +359,36 @@ impl Connector for VaultTools {
                     note.text
                 })
             }
+            "conflicts" => match arguments["path"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+                None => {
+                    let notes = folder.sync_conflicts(&vault).map_err(told)?;
+                    if notes.is_empty() {
+                        return Ok("No note has sync conflict copies.".into());
+                    }
+                    let shown = notes.len().min(MAX_RESULTS as usize);
+                    let mut lines =
+                        vec![format!("{} notes have sync conflict copies; showing {shown}:", notes.len())];
+                    lines.extend(notes[..shown].iter().map(|n| {
+                        format!("{} ({} {})", n.path, n.copies, if n.copies == 1 { "copy" } else { "copies" })
+                    }));
+                    Ok(lines.join("\n"))
+                }
+                Some(path) => {
+                    let found = folder.sync_conflict(&vault, path).map_err(told)?;
+                    let mut parts = vec![format!("Note {path}:\n{}", found.text)];
+                    for (at, copy) in found.conflicts.iter().enumerate() {
+                        let text = folder.read(&vault, copy).map_err(told)?.text;
+                        parts.push(format!("Copy {} of {}, {copy}:\n{text}", at + 1, found.conflicts.len()));
+                    }
+                    let result = parts.join("\n\n");
+                    if result.len() > MAX_CONFLICT_BYTES {
+                        return Err(failed(
+                            "The note and its copies are longer than 48 kB together; merge them by hand.",
+                        ));
+                    }
+                    Ok(result)
+                }
+            },
             "write" => {
                 let path = text_argument(&arguments, "path", "The path is missing")?;
                 let content = note_content(&arguments)?;

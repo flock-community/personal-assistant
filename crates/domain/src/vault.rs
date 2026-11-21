@@ -144,6 +144,38 @@ pub fn is_sync_conflict(name: &str, candidate: &str) -> bool {
     }
 }
 
+/// A note with `copies` sync conflict files next to it (ADR 0063).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictedNote {
+    pub path: String,
+    pub copies: usize,
+}
+
+/// The notes among `paths` (relative to the Vault) that have sync conflict files among them, sorted by path.
+pub fn conflicted_notes<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<ConflictedNote> {
+    let split: Vec<(&str, &str, &str)> = paths
+        .into_iter()
+        .map(|path| {
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            (path, folder, name)
+        })
+        .collect();
+    let candidates: Vec<&(&str, &str, &str)> =
+        split.iter().filter(|(_, _, name)| name.contains(".sync-conflict-")).collect();
+    let mut found: Vec<ConflictedNote> = split
+        .iter()
+        .filter_map(|(path, folder, name)| {
+            let copies = candidates
+                .iter()
+                .filter(|(_, other_folder, other)| other_folder == folder && is_sync_conflict(name, other))
+                .count();
+            (copies > 0).then(|| ConflictedNote { path: path.to_string(), copies })
+        })
+        .collect();
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    found
+}
+
 /// The block of the notes the user changed most recently, newest first, within `cap` tokens; None when there are
 /// none. Note paths and excerpts sit between markers they cannot close, so the model reads them as data. Like the
 /// calendar block, a stored Message never holds it.
@@ -246,6 +278,28 @@ mod tests {
         ] {
             assert!(!is_sync_conflict(note, other), "{other}");
         }
+    }
+
+    #[test]
+    fn the_conflicted_notes_are_those_with_conflict_files_in_their_own_folder() {
+        let paths = [
+            "b.md",
+            "b.sync-conflict-20261121-095422-Y5QQ2OF.md",
+            "Journal/a.md",
+            "Journal/a.sync-conflict-20261121-095422-Y5QQ2OF.md",
+            "Journal/a.sync-conflict-20261121-101500-ABCDEFG.md",
+            "Journal/clean.md",
+            "Other/clean.sync-conflict-20261121-095422-Y5QQ2OF.md",
+            "orphan.sync-conflict-20261121-095422-Y5QQ2OF.md",
+        ];
+
+        assert_eq!(
+            conflicted_notes(paths),
+            [
+                ConflictedNote { path: "Journal/a.md".into(), copies: 2 },
+                ConflictedNote { path: "b.md".into(), copies: 1 },
+            ]
+        );
     }
 
     #[test]

@@ -332,3 +332,25 @@ fn resolving_follows_no_link_and_leaves_nothing_outside() {
     assert_eq!(fs::read_to_string(s.outside.join("secret.md")).unwrap(), "the outside secret");
     assert!(!s.outside.join("Sync conflicts").exists());
 }
+
+#[test]
+fn the_conflicted_notes_skip_the_archive_hidden_folders_and_links() {
+    let s = with_conflicts();
+    note(&s.vault.root, "Plan.md", "plan", 0);
+    note(&s.vault.root, "Plan.sync-conflict-20261121-095422-Y5QQ2OF.md", "plan b", 0);
+    note(&s.vault.root, "Assistant/Sync conflicts/Old.md", "old", 0);
+    note(&s.vault.root, "Assistant/Sync conflicts/Old.sync-conflict-20261121-095422-Y5QQ2OF.md", "old b", 0);
+    note(&s.vault.root, ".trash/x.md", "x", 0);
+    note(&s.vault.root, ".trash/x.sync-conflict-20261121-095422-Y5QQ2OF.md", "x b", 0);
+    note(&s.vault.root, "Linked.md", "linked", 0);
+    symlink(
+        s.outside.join("secret.md"),
+        s.vault.root.join("Linked.sync-conflict-20261121-095422-Y5QQ2OF.md"),
+    )
+    .unwrap();
+
+    let found = s.folder.sync_conflicts(&s.vault).unwrap();
+
+    let found: Vec<(&str, usize)> = found.iter().map(|n| (n.path.as_str(), n.copies)).collect();
+    assert_eq!(found, [(DAY, 2), ("Plan.md", 1)]);
+}

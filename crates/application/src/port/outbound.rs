@@ -28,7 +28,7 @@ use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, NewTask, Notice, PendingChange, Project, RemoteProject,
     RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges,
 };
-use pa_domain::vault::{Vault, VaultChoice, VaultNote};
+use pa_domain::vault::{ConflictedNote, Vault, VaultChoice, VaultNote};
 
 use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 use crate::transcription::SpeechModel;
@@ -1380,6 +1380,10 @@ pub trait VaultFolder: Send + Sync {
     /// longer than the read limit, since the model could not have read it in full. Follows no link.
     fn sync_conflict(&self, vault: &Vault, note: &str) -> Result<SyncConflict, VaultError>;
 
+    /// Every note that has sync conflict files next to it, with how many, sorted by path (ADR 0063). Skips what a
+    /// walk of the Vault skips and the sync conflicts folder of the writable folder.
+    fn sync_conflicts(&self, vault: &Vault) -> Result<Vec<ConflictedNote>, VaultError>;
+
     /// Writes `merged` over `note` and moves each conflict file into the sync conflicts folder of the writable folder,
     /// at the note's own path, and returns where they went. Refused, changing nothing, unless the note and its
     /// conflict files are still `before`. Deletes nothing and moves nothing over a file. Follows no link.
@@ -1443,6 +1447,10 @@ impl VaultFolder for NoVault {
     }
 
     fn sync_conflict(&self, _: &Vault, _: &str) -> Result<SyncConflict, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
+    }
+
+    fn sync_conflicts(&self, _: &Vault) -> Result<Vec<ConflictedNote>, VaultError> {
         Err(VaultError("no vault can be used here".into()))
     }
 

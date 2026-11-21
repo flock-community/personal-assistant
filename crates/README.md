@@ -43,7 +43,8 @@ the log filter; log lines carry ids, counts and timings only.
   `vault_recent`, `vault_list`, `vault_search` and `vault_read`, which read only inside the folder, skip hidden folders
   and the Notebook folder, and need no Approval, and `vault_write`, which creates a new note in `vault.writable_folder`
   after an Approval of Once, and `vault_resolve_conflict`, which writes a merged text over a note that has Syncthing
-  conflict files and moves those to `Sync conflicts/` in the writable folder, also Once only (ADR 0063). The notes
+  conflict files and moves those to `Sync conflicts/` in the writable folder, also Once only, and `vault_conflicts`,
+  which lists the notes with conflict files or returns one with all its copies (ADR 0063). The notes
   changed last lead the first current Message between `<vault>` markers.
 - **Calendar** (ADR 0023): set `CALENDAR_ICS_URL` to the calendar's secret iCal address (https only). The next
   `calendar.days` days lead the first current Message, between `<calendar>` markers.
