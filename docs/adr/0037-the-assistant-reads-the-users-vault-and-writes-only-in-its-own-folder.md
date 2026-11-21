@@ -1,5 +1,7 @@
 # The assistant reads the user's Vault and writes only in its own folder
 
+Amended by ADR 0060: the assistant changes and trashes notes anywhere in the Vault, with an Approval for each change.
+
 Amends ADR 0020, ADR 0021 and ADR 0036.
 
 ## Context
