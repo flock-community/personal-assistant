@@ -1,6 +1,7 @@
 # The assistant merges a sync conflict in the Vault and archives the conflict files
 
-Amends ADR 0037.
+Amends ADR 0037. Amended by ADR 0064: `edit` with a paired `trash` replaces `resolve_conflict`, and the copies go to
+`.trash/`; the `conflicts` Lookup stays and returns versions.
 
 ## Context
 

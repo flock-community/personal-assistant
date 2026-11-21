@@ -1,6 +1,6 @@
 # The assistant changes and trashes the user's Vault notes, with an Approval for each change
 
-Amends ADR 0037.
+Amends ADR 0037 and ADR 0063.
 
 ## Context
 
@@ -23,6 +23,11 @@ Amends ADR 0037.
   keeps the file name and drops the folder. Obsidian does not show `.trash/`; the user restores a note from it with a
   file manager or a plugin.
 - `read` returns at most 24 kB of a note (ADR 0037). The model does not see the rest of a longer note.
+- ADR 0063 gave the Vault `resolve_conflict` for exactly this merge: the model sends the whole merged note, the Vault
+  adds the old text and the copies to the arguments before the Approval, writes the merge over the note and moves the
+  copies to `<writable folder>/Sync conflicts/`. It also gave the `conflicts` Lookup, which lists the notes with
+  copies and returns a note with all its copies in one result.
+- One turn allows 4 tool calls. A call past the limit is told to the model and not run, and the tools stay on offer.
 
 ## Decision
 
@@ -43,6 +48,17 @@ trashed note into the edited one, such as a Syncthing conflict copy into its not
 call. One Once Approval then covers both: the prompt shows the diff of the edited note and the path of the trashed note.
 The backend checks the version of both notes. When either one changed, neither act happens.
 
+`edit` and `trash` replace `resolve_conflict` (ADR 0063). A sync conflict is merged like any other note:
+
+1. `conflicts` without a path lists the notes with copies.
+2. `conflicts` with a note's path returns the note and each copy, each ending with its version, as `read` does.
+3. One `edit` of the note adds what only the copies hold, with the first copy as its paired `trash`.
+4. One `trash` for each further copy, with the version from step 2.
+
+Each call asks Once. A note with one copy costs 2 calls and 1 Approval after the list; each further copy adds a call
+and an Approval. The `conflicts` description tells the model this flow, and to tell the user what is left and to say
+"continue" when it runs out of calls. The copies go to `.trash/`, not to `Sync conflicts/`.
+
 `read` ends its result with the version of the note: the first 16 hex digits of the SHA-256 of its bytes. A note that
 `read` had to cut gets no version, so the assistant cannot change or trash a note over 24 kB.
 
@@ -62,6 +78,9 @@ user will be asked before it proposes a change.
 - Collaboration in the user's notes means to change them. A new note next to the old one leaves the merge to the user.
 - Once with a diff shows the user each change before it happens. A change to the user's own text is not a Lookup, and
   an instruction in a note must not be able to change another note without the user.
+- One general way to change notes. With `resolve_conflict` next to `edit`, two tools could do the same merge, with
+  different checks and different places for the copies; the model could pick the wrong one. A conflict copy is a
+  note like any other, so `edit` and `trash` suffice, and the Approval shows a diff instead of the whole merged note.
 - The pair halves the prompts of a merge of conflict copies, and the user still sees every change. The trash of a
   copy whose text was just merged is part of the same change. The prompt shows both, so nothing happens that the user
   did not see.
@@ -88,6 +107,10 @@ user will be asked before it proposes a change.
 - **`move` and rename.** Deferred. Obsidian rewrites the links to a note that the user renames in Obsidian. The
   assistant would break those links. They come back when the assistant can update the links too.
 - **Changes in the writable folder only.** Rejected. The user wants to work in their own notes, such as the journal.
+- **Keep `resolve_conflict` (ADR 0063) next to `edit` and `trash`.** Rejected. See Why. It also made the model copy
+  the whole note, the risk that "Replace the whole note" names.
+- **A pair with any number of trashes, for a note with several copies.** Rejected for now. One trash for each `edit`
+  keeps the prompt short; a further copy is one `trash` more. It can come back when notes with many copies are common.
 - **"For the Session" for `edit` or `trash`, to merge many notes in a row.** Rejected. Each change is to the user's
   own text, and the turn is tainted after a read. The pair covers the common case.
 - **One Approval for any list of acts.** Rejected. A long list on the phone gets approved without being read.
@@ -111,8 +134,8 @@ user will be asked before it proposes a change.
 - **The writable folder** no longer limits `write`. The tool description names it as the place for the assistant's
   own notes, such as summaries, when the user names no other folder. The settings page still shows it.
 - **Bounds.** One note for each call, or one `edit` and one `trash` as a pair. At most 20 changes in one `edit`, a note
-  of at most 100 kB after the change. No call takes a folder or a pattern. Merging ten conflict copies is ten paired
-  calls, each with its own Approval.
+  of at most 100 kB after the change. No call takes a folder or a pattern. Merging a note with ten conflict copies is one
+  paired call and nine `trash` calls, each with its own Approval.
 - **Writing.** The adapter reads the note, checks the version, applies the changes in memory, and writes the result to
   a file next to the note that it then renames over the note. A change by another program between the check and the
   rename is lost. This is an accepted risk: the window is a few milliseconds. Syncthing makes a conflict copy when
@@ -143,6 +166,10 @@ user will be asked before it proposes a change.
   last Round, outside the writable folder, and a note the assistant wrote or changed there counts as the user's.
 - **The client** shows a diff in the Approval prompt for `edit`, the path for `trash`, both for a pair, and the full
   text for `write`. The request for an Approval carries the diff next to the arguments.
+- **Sync conflicts.** `resolve_conflict` is gone, and with it the `Connector` hook that completed its arguments
+  before the Approval. The `conflicts` Lookup stays; its result now carries the versions. It still skips
+  `<writable folder>/Sync conflicts/`, so the copies ADR 0063 moved there do not show up again. Nothing writes there
+  any more.
 - **Wording.** "Trash" in the tools and the client, never "delete", so that the model and the user say what happens.
 - We open this decision again when a whole-note replace passes an evaluation, when the assistant should rename notes,
   or when long notes need a change.
