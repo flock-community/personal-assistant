@@ -26,7 +26,7 @@ function ChangeDiff({ diff }: { diff: string }) {
         {diff.split("\n").map((line, index) => (
           <span
             key={index}
-            className={`block ${line.startsWith("+") ? "text-ok" : line.startsWith("-") ? "text-danger" : "text-muted"}`}
+            className={`block ${line.startsWith("+") ? "text-ok" : line.startsWith("-") || line.startsWith("And moves ") ? "text-danger" : "text-muted"}`}
           >
             {line}
           </span>
