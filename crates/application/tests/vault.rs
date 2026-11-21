@@ -212,3 +212,31 @@ async fn a_vault_folder_that_disappears_is_shown_unavailable_and_its_tools_are_w
     assert!(offered(&app).is_empty());
     assert!(!app.vault.vault().await.unwrap().available);
 }
+
+#[tokio::test]
+async fn past_the_call_limit_the_tools_stay_on_offer_and_a_further_call_is_told_not_run() {
+    let app = app();
+    for _ in 0..5 {
+        app.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
+    }
+    app.fakes.model.reply(Ok("You made an offer."));
+
+    let id = app.send(None, "what about the house?").await;
+
+    assert!(offered(&app).contains(&"vault_read".to_string()));
+    assert!(app.fakes.model.last_told().starts_with("That is more calls than one turn allows."));
+    assert_eq!(app.session(&id).await.session.messages[1].text(), "You made an offer.");
+}
+
+#[tokio::test]
+async fn a_model_that_keeps_calling_past_the_limit_gets_no_reply() {
+    let app = app();
+    for _ in 0..7 {
+        app.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
+    }
+
+    let id = app.send(None, "what about the house?").await;
+
+    assert_eq!(app.session(&id).await.session.messages.len(), 1);
+    assert_eq!(app.fakes.model.remaining(), 0);
+}
