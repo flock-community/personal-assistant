@@ -510,8 +510,11 @@ if confirm "Set up Gmail?"; then
   step "Pick or create a project, then click Enable."
   pause "Enabled? Press Enter."
   open_url "https://console.cloud.google.com/auth/audience"
-  step "Configure the consent screen if asked (External), then set Publishing status to 'In production'."
-  note "Leave it unverified. In 'Testing' the refresh token expires after 7 days."
+  step "Configure the consent screen if asked (External), leave Publishing status at 'Testing'."
+  step "Under Test users, click '+ Add users' and add the Gmail address you will sign in with."
+  note "Without it, sign-in fails with 'Error 403: access_denied'."
+  note "In 'Testing' the refresh token expires after 7 days: re-run 'make gmail-consent' weekly."
+  note "'Publish app' removes the expiry but asks for a homepage and privacy policy."
   pause "Done? Press Enter."
   open_url "https://console.cloud.google.com/auth/clients"
   step "Create client → Application type 'Desktop app' → Create."
@@ -524,6 +527,7 @@ if confirm "Set up Gmail?"; then
   if [[ -n "$(_existing GMAIL_REFRESH_TOKEN || true)" ]] && ! confirm "A refresh token is already saved. Run the consent flow again?"; then
     :
   else
+    note "Google warns the app is unverified: click Advanced, then Go to <app name> (unsafe)."
     run_cmd "the Gmail consent flow" make gmail-consent
     ask_secret GMAIL_REFRESH_TOKEN "Paste the refresh token it printed:"
     [[ -n "$GMAIL_REFRESH_TOKEN" ]] && write_env GMAIL_REFRESH_TOKEN "$GMAIL_REFRESH_TOKEN"
