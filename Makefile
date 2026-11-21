@@ -89,10 +89,12 @@ CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # Qwen3.8 27B is dense: each layer off the GPU costs decode speed. Measured 2026-11-11 next to the embedding server
 # (2.6 GB), 32k context, q8_0 KV, ubatch 512: with MTP 24 layers fill 11.8 GB and decode 7-9 tok/s (26 does not load);
 # without MTP 32 layers fill 11.7 GB and decode 4.6 tok/s. A ubatch of 1024 decodes no faster and costs ~375 MB.
-NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),24,32)
+# The vision projector (885 MB) needs the GPU too: on the CPU a 920x2000 screenshot took 6.5 minutes to read. Measured
+# 2026-11-21 with it on the GPU: with MTP 18 layers fill 11.4 GB, read that screenshot in 6.5 s and decode 5.2 tok/s
+# (20 runs out of memory on the image); without MTP 26 layers fill 11.4 GB, 5.6 s and 4.1 tok/s.
+NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),18,26)
 # The model card's sampling for non-thinking mode, which the backend uses (enable_thinking is off by default).
-# The mmproj stays on the CPU: with 24 layers and the MTP draft on the GPU it does not fit.
-PRESET_Qwen3.8-27B-Q4_K_M ?= ubatch-size=512 temp=0.7 top-p=0.8 top-k=20 min-p=0 presence-penalty=1.5 no-mmproj-offload=true
+PRESET_Qwen3.8-27B-Q4_K_M ?= ubatch-size=512 temp=0.7 top-p=0.8 top-k=20 min-p=0 presence-penalty=1.5
 # 1 drafts tokens with the MTP head in <model dir>/mtp/*.gguf, for the models that have one.
 LLAMA_MTP       ?= 1
 LLAMA_CTX       ?= 32768
