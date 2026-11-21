@@ -113,6 +113,7 @@ export interface ApprovalTemplate {
   tool: string;
   kind: ApprovalRequest["kind"];
   arguments: string;
+  diff?: string;
   offered: ApprovalChoice[];
 }
 
@@ -615,6 +616,7 @@ function resumeTurn(store: Store, stored: StoredApproval, choice: ApprovalChoice
         connector: stored.request.connector,
         tool: stored.request.tool,
         arguments: stored.request.arguments,
+        destination: undefined,
         approvalId: stored.request.approvalId,
         choice,
         disclosedAt: new Date().toISOString(),
@@ -633,7 +635,7 @@ export function revokeStanding(store: Store, standingId: string): { status: 200;
 
 function requestApproval(store: Store, sessionId: string, answers: string[], template: ApprovalTemplate): void {
   const approvalId = `ap-${store.nextApprovalSeq++}`;
-  const request: ApprovalRequest = { approvalId, sessionId, ...template, requestedAt: new Date().toISOString() };
+  const request: ApprovalRequest = { approvalId, sessionId, diff: undefined, ...template, requestedAt: new Date().toISOString() };
   store.approvals.set(approvalId, { request, decision: { approvalId, status: "PENDING", choice: undefined, reason: undefined }, answers });
   log({ event: "approval-requested", sessionId });
 }

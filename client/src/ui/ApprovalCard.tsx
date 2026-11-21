@@ -17,6 +17,25 @@ const CHOICE_CLASS: Record<ApprovalChoice, string> = {
   DENY: "hud-button hud-button-danger",
 };
 
+/** The change the backend computed for the prompt (ADR 0060): removed lines red, added lines green. Display only. */
+function ChangeDiff({ diff }: { diff: string }) {
+  return (
+    <>
+      <p className="hud-label m-0 mb-1 text-warn">What changes</p>
+      <pre tabIndex={0} aria-label="What changes" className="code-block code-block-warn mb-3">
+        {diff.split("\n").map((line, index) => (
+          <span
+            key={index}
+            className={`block ${line.startsWith("+") ? "text-ok" : line.startsWith("-") ? "text-danger" : "text-muted"}`}
+          >
+            {line}
+          </span>
+        ))}
+      </pre>
+    </>
+  );
+}
+
 /**
  * The question the app asks before a Connector call leaves the machine (ADR 0020). A control the model cannot trigger,
  * so it is not a speech card: an amber alert that spans the column and dims the transcript behind it while it waits,
@@ -65,6 +84,7 @@ export function ApprovalCard({
       <p className="m-0 mb-3 text-sm text-muted">{toolKindExplanation(request.kind)}</p>
       {/* The slot for the injection warning (ADR 0021): not wired yet. */}
       <div data-injection-warning-slot />
+      {request.diff && <ChangeDiff diff={request.diff} />}
       <p className="hud-label m-0 mb-1 text-warn">Exactly what is sent</p>
       <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mb-3">
         {formatArguments(request.arguments)}

@@ -232,6 +232,8 @@ export interface ApprovalRequest {
   tool: string;
   kind: "LOOKUP" | "OUTWARD_ACT";
   arguments: string;
+  /** What the call changes, computed by the backend for display only, such as a Vault note's lines before (-) and after (+) (ADR 0060). */
+  diff?: string | null;
   /** Always includes "DENY". */
   offered: ApprovalChoice[];
   requestedAt: string;
@@ -267,6 +269,8 @@ export interface Disclosure {
   connector: string;
   tool: string;
   arguments: string;
+  /** Where a Vault act put a note: the written note, or its path in `.trash/` (ADR 0060). */
+  destination?: string | null;
   approvalId: ApprovalId;
   choice: ApprovalChoice;
   disclosedAt: string;

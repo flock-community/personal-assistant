@@ -17,6 +17,7 @@ export type Disclosure = {
   "connector": string,
   "tool": string,
   "arguments": string,
+  "destination": string | undefined,
   "approvalId": ApprovalId,
   "choice": ApprovalChoice,
   "disclosedAt": Instant,
