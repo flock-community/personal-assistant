@@ -42,12 +42,14 @@ test("the browser without the desktop app shows neither Update nor Restart", asy
   await expect(banner.getByRole("button", { name: /^(Update|Restart)$/ })).toHaveCount(0);
 });
 
-test("Restart stays hidden until a rebuilt app is waiting", async ({ page }) => {
-  await asDesktopApp(page);
+test("Restart restarts the stack when no rebuilt app is waiting", async ({ page }) => {
+  const fake = await asDesktopApp(page);
   await page.goto("/");
-  const banner = page.getByRole("banner");
-  await expect(banner.getByRole("button", { name: "Update" })).toBeVisible();
-  await expect(banner.getByRole("button", { name: "Restart" })).toHaveCount(0);
+  const restart = page.getByRole("banner").getByRole("button", { name: "Restart" });
+  await restart.click();
+  await expect.poll(() => fake.calls).toContain("restart");
+  expect(fake.calls).not.toContain("relaunch");
+  await expect(restart).toHaveAttribute("aria-busy", "true");
 });
 
 test("Restart relaunches the app when a rebuilt app is waiting", async ({ page }) => {

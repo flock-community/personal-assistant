@@ -23,7 +23,7 @@ pub trait Host: Send + Sync + 'static {
 }
 
 /// A header a page of another origin cannot send without a preflight this server never answers, so only the client
-/// can start an update or a relaunch.
+/// can start an update, a restart or a relaunch.
 const CONFIRM_HEADER: &str = "x-desktop-control";
 
 #[derive(Serialize)]
@@ -46,6 +46,7 @@ enum Route {
     Check,
     Update,
     Relaunch,
+    Restart,
     Forbidden,
     NotFound,
 }
@@ -94,6 +95,10 @@ fn answer(stack: &Arc<Stack>, host: &dyn Host, mut stream: TcpStream) -> io::Res
             host.relaunch();
             ("202 Accepted", None)
         }
+        Route::Restart => {
+            stack.restart();
+            ("202 Accepted", None)
+        }
         Route::Forbidden => ("403 Forbidden", None),
         Route::NotFound => ("404 Not Found", None),
     };
@@ -131,12 +136,15 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<(String, String, bool)>
 fn route(method: &str, path: &str, confirmed: bool) -> Route {
     match (method, path) {
         ("GET", "/desktop/state") => Route::State,
-        ("POST", "/desktop/check" | "/desktop/update" | "/desktop/relaunch") if !confirmed => {
+        ("POST", "/desktop/check" | "/desktop/update" | "/desktop/relaunch" | "/desktop/restart")
+            if !confirmed =>
+        {
             Route::Forbidden
         }
         ("POST", "/desktop/check") => Route::Check,
         ("POST", "/desktop/update") => Route::Update,
         ("POST", "/desktop/relaunch") => Route::Relaunch,
+        ("POST", "/desktop/restart") => Route::Restart,
         _ => Route::NotFound,
     }
 }
@@ -157,6 +165,8 @@ mod tests {
     fn a_post_without_the_confirm_header_is_refused() {
         assert_eq!(route("POST", "/desktop/update", false), Route::Forbidden);
         assert_eq!(route("POST", "/desktop/relaunch", false), Route::Forbidden);
+        assert_eq!(route("POST", "/desktop/restart", false), Route::Forbidden);
+        assert_eq!(route("POST", "/desktop/restart", true), Route::Restart);
         assert_eq!(route("POST", "/desktop/update", true), Route::Update);
     }
 
