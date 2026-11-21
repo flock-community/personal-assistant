@@ -2,6 +2,5 @@
 import type {Wirespec} from '../Wirespec';
 
 export type ClientGroupRef = string;
-export const validateClientGroupRef = (value: string): value is ClientGroupRef => {
-  return true;
-}
+export const validateClientGroupRef = (value: string) =>
+  true;

@@ -2,6 +2,5 @@
 import type {Wirespec} from '../Wirespec';
 
 export type Instant = string;
-export const validateInstant = (value: string): value is Instant => {
-  return true;
-}
+export const validateInstant = (value: string) =>
+  true;
