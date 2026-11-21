@@ -76,14 +76,22 @@ fn midnight(zone: Tz, day: NaiveDate) -> DateTime<Utc> {
 impl CalendarEvents for CalendarService {
     async fn upcoming(&self) -> Upcoming {
         let settings = self.settings.get();
-        let events = self.calendar.upcoming(self.clock.now(), settings.calendar_days).await;
+        let events = if settings.calendar_enabled {
+            self.calendar.upcoming(self.clock.now(), settings.calendar_days).await
+        } else {
+            None
+        };
         self.listing(settings.place.zone, events)
     }
 
     async fn between(&self, from: NaiveDate, until: NaiveDate) -> Upcoming {
-        let zone = self.settings.get().place.zone;
-        let events =
-            self.calendar.between(self.clock.now(), midnight(zone, from), midnight(zone, until)).await;
+        let settings = self.settings.get();
+        let zone = settings.place.zone;
+        let events = if settings.calendar_enabled {
+            self.calendar.between(self.clock.now(), midnight(zone, from), midnight(zone, until)).await
+        } else {
+            None
+        };
         self.listing(zone, events)
     }
 }

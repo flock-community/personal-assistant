@@ -88,6 +88,10 @@ describe("onOpen", () => {
 });
 
 describe("assistFailure", () => {
+  it("offers no retry while Mail assist is switched off under Features: asking again gives the same answer", () => {
+    expect(assistFailure(new BackendRejected("mail-assist-off", "Mail assist is switched off under Features")).retry).toBe(false);
+  });
+
   it("words each failure, with no retry for a mail too long for the model", () => {
     expect(assistFailure(new BackendRejected("model-unavailable"))).toEqual({ text: "The model did not answer.", retry: true });
     expect(assistFailure(new BackendRejected("mail-unavailable"))).toEqual({ text: "Gmail did not answer.", retry: true });

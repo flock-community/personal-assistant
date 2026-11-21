@@ -198,13 +198,13 @@ impl MailAssistService {
         Ok(self.store.save(&entry)?)
     }
 
-    /// Minutes between two wakes of the background task, as saved now, and at least 1: the configuration file has no
-    /// range check.
     /// Refuses while the user switched Mail assist off: nothing new is summarised, checked or drafted.
     fn switched_on(&self) -> Result<(), MailAssistUnavailable> {
         if self.settings.get().mail_assist.enabled { Ok(()) } else { Err(MailAssistUnavailable::Off) }
     }
 
+    /// Minutes between two wakes of the background task, as saved now, and at least 1: the configuration file has no
+    /// range check.
     pub fn wake_minutes(&self) -> u32 {
         self.settings.get().mail_assist.wake_minutes.max(1)
     }
@@ -301,7 +301,7 @@ impl MailAssistService {
         let mut turns = self.turns.clone();
         let (mut handled, mut skipped) = (0usize, 0usize);
         for id in &ids {
-            if *turns.borrow() > 0 || self.memory.refused() {
+            if *turns.borrow() > 0 || self.memory.refused() || self.switched_on().is_err() {
                 tracing::info!(handled, skipped, "the mail-assist prefetch stopped");
                 return;
             }

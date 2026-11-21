@@ -181,7 +181,7 @@ describe("the settings of a Feature", () => {
     expect(refusedKey("Backend unreachable.", view)).toBeUndefined();
     expect(
       refusedKey(
-        "Turn Todoist off first: its next Sync would bring the copy back.",
+        "Turn Acme Tasks off first: its next Sync would bring the copy back.",
         view,
       ),
     ).toBeUndefined();

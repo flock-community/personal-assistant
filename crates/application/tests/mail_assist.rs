@@ -844,3 +844,29 @@ async fn switched_off_it_writes_nothing_new_serves_what_is_kept_and_skips_the_pr
     assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1"]);
     assert!(fakes.model.mail_prompts.lock().unwrap().is_empty());
 }
+
+/// ADR 0062: Mail assist off "summarises, checks and drafts nothing new, and the prefetch does not run", live. A
+/// prefetch that runs when the user switches it off stops at the next mail, as it does for a turn.
+#[tokio::test]
+async fn switched_off_while_a_prefetch_runs_the_prefetch_stops_and_summarises_no_further_mail() {
+    let fakes = Fakes::new().with_gmail_mails(3);
+    let clock = TestClock::new();
+    let services = Arc::new(services_on(&fakes, &clock));
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
+    let summary = fakes.model.hold_next_mail_summary();
+    let wake = tokio::spawn({
+        let services = services.clone();
+        async move { services.mail_assist.wake().await }
+    });
+    summary.started.notified().await;
+
+    save_settings(&services, &[("mail_assist.enabled", "false")]).await;
+    summary.released.notify_one();
+    wake.await.unwrap();
+
+    let summarised = ids(&fakes, MailAssistKind::Summary);
+    assert!(
+        !summarised.iter().any(|id| id == "m2" || id == "m3"),
+        "summarised after the switch went off: {summarised:?}"
+    );
+}
