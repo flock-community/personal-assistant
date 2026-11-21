@@ -43,8 +43,13 @@ pub struct ReplyService {
     queues: Mutex<HashMap<SessionId, mpsc::UnboundedSender<Job>>>,
 }
 
-/// After this many Connector calls in one turn the model is offered no tools.
+/// After this many calls in one turn a further call is not run: the model is told [`CALL_LIMIT`] instead. The tools
+/// stay on offer, because without them llama-server does not parse a call the model writes anyway and it reaches the
+/// user as text.
 const MAX_CALLS_PER_TURN: usize = 4;
+/// A model that asks for this many calls past [`MAX_CALLS_PER_TURN`] fails the turn.
+const MAX_CALLS_PAST_LIMIT: usize = 2;
+const CALL_LIMIT: &str = "That is more calls than one turn allows. Nothing was run. Reply now with what you have, without calling a tool.";
 
 enum Job {
     Reply(Vec<UserMessage>),
@@ -613,7 +618,7 @@ impl Core {
 
     /// Asks the model until it replies or asks for a call that needs an Approval. A call a standing Approval covers
     /// is sent at once, and what comes of it goes back to the model. After [`MAX_CALLS_PER_TURN`] calls the model is
-    /// offered no tools.
+    /// told [`CALL_LIMIT`] instead.
     async fn converse(
         &self,
         turn: &TurnState<'_>,
@@ -626,8 +631,7 @@ impl Core {
         tools.extend(TaskService::tools());
         let mut exchanges = carried;
         loop {
-            let offered = if exchanges.len() < MAX_CALLS_PER_TURN { tools.as_slice() } else { &[] };
-            match self.ports.model.stream_turn(context, offered, &exchanges, on_delta).await? {
+            match self.ports.model.stream_turn(context, &tools, &exchanges, on_delta).await? {
                 ModelTurn::Reply(streamed) => return Ok(Conversation::Replied(streamed, exchanges)),
                 ModelTurn::ToolRequest { call, ignored_calls } => {
                     let in_turn = TurnInProgress {
@@ -637,8 +641,16 @@ impl Core {
                         exchanges: &exchanges,
                         context_tainted: turn.tainted,
                     };
+                    if exchanges.len() >= MAX_CALLS_PER_TURN + MAX_CALLS_PAST_LIMIT {
+                        return Err(ModelError::Failed(
+                            "the model kept asking for calls past the limit".into(),
+                        )
+                        .into());
+                    }
                     let tainted = turn.tainted || exchanges.iter().any(|e| e.connector_content);
-                    let exchange = if call.name == RENAME_TOOL {
+                    let exchange = if exchanges.len() >= MAX_CALLS_PER_TURN {
+                        ToolExchange::told(call, CALL_LIMIT)
+                    } else if call.name == RENAME_TOOL {
                         self.assistant.answer(call, tainted)?
                     } else if TaskService::offers(&call.name) {
                         let outside = turn.outside
