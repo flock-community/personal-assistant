@@ -14,6 +14,8 @@ pub const OPEN: &str = "<vault>";
 pub const CLOSE: &str = "</vault>";
 /// The folder inside the Vault the assistant writes in, unless the user names another.
 pub const DEFAULT_WRITABLE_FOLDER: &str = "Assistant";
+/// The folder inside the writable folder that a resolved sync conflict's files are moved to (ADR 0063).
+pub const SYNC_CONFLICTS_FOLDER: &str = "Sync conflicts";
 /// How many recently changed notes the block in the first current Message lists at most.
 pub const RECENT_IN_CONTEXT: usize = 8;
 const MAX_PATH: usize = 100;
@@ -127,6 +129,21 @@ pub fn note_to_write(input: &str) -> Result<Vec<String>, VaultPathError> {
     Ok(parts)
 }
 
+/// True when `candidate` is a sync conflict file Syncthing made next to the note `name`: `<stem>.sync-conflict-<…>.<ext>`
+/// for `<stem>.<ext>` (ADR 0063).
+pub fn is_sync_conflict(name: &str, candidate: &str) -> bool {
+    let (stem, extension) = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).unwrap_or((name, ""));
+    let rest = candidate.strip_prefix(stem).and_then(|rest| rest.strip_prefix(".sync-conflict-"));
+    match rest {
+        Some(rest) if extension.is_empty() => !rest.is_empty() && !rest.contains('.'),
+        Some(rest) => rest
+            .strip_suffix(extension)
+            .and_then(|marker| marker.strip_suffix('.'))
+            .is_some_and(|marker| !marker.is_empty() && !marker.contains('.')),
+        None => false,
+    }
+}
+
 /// The block of the notes the user changed most recently, newest first, within `cap` tokens; None when there are
 /// none. Note paths and excerpts sit between markers they cannot close, so the model reads them as data. Like the
 /// calendar block, a stored Message never holds it.
@@ -213,6 +230,22 @@ mod tests {
         assert_eq!(note_to_write("research/rust").unwrap(), ["research", "rust.md"]);
         assert_eq!(note_to_write("Plan.MD").unwrap(), ["Plan.MD"]);
         assert_eq!(note_to_write(""), Err(VaultPathError::Empty));
+    }
+
+    #[test]
+    fn a_sync_conflict_is_a_sibling_with_the_notes_stem_a_conflict_marker_and_the_same_extension() {
+        let note = "2026-11-19.md";
+        assert!(is_sync_conflict(note, "2026-11-19.sync-conflict-20261121-095422-Y5QQ2OF.md"));
+        assert!(is_sync_conflict("a.b.md", "a.b.sync-conflict-20261121-095422-Y5QQ2OF.md"));
+        for other in [
+            "2026-11-19.md",
+            "2026-11-19.sync-conflict-.md",
+            "2026-11-19.sync-conflict-20261121-095422-Y5QQ2OF.txt",
+            "2026-11-190.sync-conflict-20261121-095422-Y5QQ2OF.md",
+            "2026-11-19.sync-conflict-1.sync-conflict-2.md",
+        ] {
+            assert!(!is_sync_conflict(note, other), "{other}");
+        }
     }
 
     #[test]

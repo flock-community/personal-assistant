@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use crate::port::inbound::{VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView};
 use crate::port::outbound::{
-    Connector, ConnectorError, ErasedVaultNotes, NoteTaskSource, StoreError, VaultFolder, VaultSettingStore,
-    WrittenNote,
+    Connector, ConnectorError, ErasedVaultNotes, NoteTaskSource, StoreError, SyncConflict, VaultFolder,
+    VaultSettingStore, WrittenNote,
 };
 
 const NAME: &str = "vault";
@@ -157,7 +157,8 @@ impl VaultSettings for VaultService {
 
 /// The Vault's tools as the model calls them (ADR 0037). The Lookups read inside the Custody Boundary and need no
 /// Approval; `write` is an Outward Act on the user's own files, offered Once only, and writes only new notes in the
-/// writable folder. What they return is the user's note text, so it reaches the model as marked data.
+/// writable folder. `resolve_conflict` (ADR 0063) writes a merge over a note that has sync conflict files and moves
+/// those into the writable folder, also Once only. What they return is the user's note text, so it reaches the model as marked data.
 pub struct VaultTools {
     vault: Arc<VaultService>,
 }
@@ -178,6 +179,18 @@ fn arguments(raw: &str) -> Result<Value, ConnectorError> {
         .ok()
         .filter(Value::is_object)
         .ok_or_else(|| failed("The arguments are not a JSON object"))
+}
+
+fn text_argument<'a>(arguments: &'a Value, name: &str, missing: &str) -> Result<&'a str, ConnectorError> {
+    arguments[name].as_str().ok_or_else(|| failed(missing))
+}
+
+fn note_content(arguments: &Value) -> Result<&str, ConnectorError> {
+    let content = text_argument(arguments, "content", "The content is missing")?;
+    if content.len() > MAX_NOTE_BYTES {
+        return Err(failed("The note is longer than 100 kB"));
+    }
+    Ok(content)
 }
 
 fn count(arguments: &Value) -> usize {
@@ -270,7 +283,32 @@ impl Connector for VaultTools {
                 ToolKind::OutwardAct,
                 &[ApprovalChoice::Once],
             ),
+            tool(
+                "resolve_conflict",
+                "Merge a note of the user's notes vault with its sync conflict copies, the files named like <note>.sync-conflict-<date>-<time>-<id>.md next to it. First read the note and every conflict copy with vault_read. Then write one merged note that keeps all information from all of them, each fact once, and call this tool with the note's path and the merged text. It replaces the note's text and moves the conflict copies to the assistant's folder; it deletes nothing. The user approves each merge. Only for a note that has conflict copies.",
+                r#"{"type":"object","properties":{"path":{"type":"string","description":"Path of the note itself relative to the vault, not of a conflict copy, such as Journal/2026/11 - November/2026-11-19.md"},"content":{"type":"string","description":"The merged note in Markdown, with all information from the note and every conflict copy"}},"required":["path","content"]}"#,
+                ToolKind::OutwardAct,
+                &[ApprovalChoice::Once],
+            ),
         ]
+    }
+
+    fn prepare(&self, tool: &str, raw: &str) -> Result<String, ConnectorError> {
+        if tool != "resolve_conflict" {
+            return Ok(raw.to_string());
+        }
+        let vault = self.vault.in_use().ok_or_else(|| failed("No notes vault is connected"))?;
+        let arguments = arguments(raw)?;
+        let path = text_argument(&arguments, "path", "The path is missing")?;
+        let content = note_content(&arguments)?;
+        let found = self.vault.folder.sync_conflict(&vault, path).map_err(|e| ConnectorError(e.0))?;
+        Ok(serde_json::json!({
+            "path": path,
+            "content": content,
+            "conflicts": found.conflicts,
+            "previous": found.text,
+        })
+        .to_string())
     }
 
     async fn call(&self, tool: &str, raw: &str) -> Result<String, ConnectorError> {
@@ -313,14 +351,28 @@ impl Connector for VaultTools {
                 })
             }
             "write" => {
-                let path = arguments["path"].as_str().ok_or_else(|| failed("The path is missing"))?;
-                let content =
-                    arguments["content"].as_str().ok_or_else(|| failed("The content is missing"))?;
-                if content.len() > MAX_NOTE_BYTES {
-                    return Err(failed("The note is longer than 100 kB"));
-                }
+                let path = text_argument(&arguments, "path", "The path is missing")?;
+                let content = note_content(&arguments)?;
                 let written = folder.create(&vault, path, content).map_err(told)?;
                 Ok(format!("Wrote {written}"))
+            }
+            "resolve_conflict" => {
+                let path = text_argument(&arguments, "path", "The path is missing")?;
+                let content = note_content(&arguments)?;
+                let before = SyncConflict {
+                    text: text_argument(
+                        &arguments,
+                        "previous",
+                        "The note's text before the merge is missing",
+                    )?
+                    .to_string(),
+                    conflicts: arguments["conflicts"]
+                        .as_array()
+                        .map(|paths| paths.iter().filter_map(Value::as_str).map(String::from).collect())
+                        .ok_or_else(|| failed("The conflict files are missing"))?,
+                };
+                let moved = folder.resolve_conflict(&vault, path, content, &before).map_err(told)?;
+                Ok(format!("Merged into {path}. Moved the conflict files to: {}", moved.join(", ")))
             }
             _ => Err(failed("That is not a tool of this Connector")),
         }

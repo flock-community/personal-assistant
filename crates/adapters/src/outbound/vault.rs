@@ -1,7 +1,8 @@
 //! The user's Vault on this machine (ADR 0037): a folder of their own notes, such as an Obsidian vault. Every path is
 //! checked by the domain's rules first, then resolved and refused unless it stays inside the Vault: a link that
 //! leads out, into a hidden folder or into the Notebook folder is not followed. Walks skip links, hidden folders
-//! (`.obsidian`, `.trash`) and the Notebook folder. The assistant writes only new notes, only in its writable folder.
+//! (`.obsidian`, `.trash`) and the Notebook folder. The assistant writes only new notes, only in its writable folder,
+//! except a merge of a sync conflict (ADR 0063), which writes over the note and moves its conflict files there.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -9,8 +10,12 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
-use pa_application::port::outbound::{VaultEntry, VaultError, VaultFolder, VaultText, WrittenNote};
-use pa_domain::vault::{Vault, VaultNote, VaultPathError, note_to_write, vault_path};
+use pa_application::port::outbound::{
+    SyncConflict, VaultEntry, VaultError, VaultFolder, VaultText, WrittenNote,
+};
+use pa_domain::vault::{
+    SYNC_CONFLICTS_FOLDER, Vault, VaultNote, VaultPathError, is_sync_conflict, note_to_write, vault_path,
+};
 
 const NOTE_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
 /// A read returns at most this much of a note; the stored result is cut further to its token cap (ADR 0021).
@@ -24,6 +29,7 @@ const MAX_NOTES: usize = 20_000;
 const MAX_LISTED: usize = 200;
 const EXCERPT_BYTES: u64 = 4_096;
 const EXCERPT_CHARS: usize = 200;
+const MERGE_TEMPORARY: &str = ".pa-merge";
 
 pub struct VaultDirectory {
     excluded: Vec<PathBuf>,
@@ -171,6 +177,27 @@ impl VaultDirectory {
         let mut found = self.walk(vault);
         found.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
         found
+    }
+
+    /// The note at `parts`, reached step by step without following a link.
+    fn plain_note(&self, vault: &Vault, parts: &[String]) -> Result<PathBuf, VaultError> {
+        let Some((name, folders)) = parts.split_last() else { return Err(refused(VaultPathError::Empty)) };
+        if !is_note(name) {
+            return Err(error("Only Markdown and text notes can be merged."));
+        }
+        let mut file = vault.root.clone();
+        for (at, part) in parts.iter().enumerate() {
+            file.push(part);
+            if self.is_excluded(&file) {
+                return Err(error("The assistant's own Notebook is not read through the vault."));
+            }
+            let metadata = fs::symlink_metadata(&file).map_err(|_| error("There is no such note."))?;
+            let last = at == folders.len();
+            if (last && !metadata.is_file()) || (!last && !metadata.is_dir()) {
+                return Err(error("A part of the path is a link, or not a folder or a note."));
+            }
+        }
+        Ok(file)
     }
 
     /// Steps into `parts` below `folder`, creating each missing folder, and refuses a link or a file on the way.
@@ -352,5 +379,83 @@ impl VaultFolder for VaultDirectory {
         }
         fs::remove_file(&file).map_err(io("delete the note"))?;
         Ok(WrittenNote::Erased)
+    }
+
+    fn sync_conflict(&self, vault: &Vault, note: &str) -> Result<SyncConflict, VaultError> {
+        let file = self.plain_note(vault, &vault_path(note).map_err(refused)?)?;
+        let whole = |file: &Path| match read_start(file, MAX_READ_BYTES) {
+            Ok((_, true)) => {
+                Err(error("A note or conflict file is longer than the read limit; merge it by hand."))
+            }
+            Ok((text, false)) => Ok(text),
+            Err(e) => Err(io("read the note")(e)),
+        };
+        let text = whole(&file)?;
+        let name = file.file_name().expect("a note has a name").to_string_lossy().to_string();
+        let folder = file.parent().expect("a note lies in a folder");
+        let mut conflicts = Vec::new();
+        for entry in fs::read_dir(folder).map_err(io("list the folder"))?.flatten() {
+            let other = entry.file_name().to_string_lossy().to_string();
+            if entry.file_type().is_ok_and(|kind| kind.is_file()) && is_sync_conflict(&name, &other) {
+                whole(&entry.path())?;
+                conflicts.push(relative(&vault.root, &entry.path()));
+            }
+        }
+        if conflicts.is_empty() {
+            return Err(error("The note has no sync conflict files."));
+        }
+        conflicts.sort();
+        Ok(SyncConflict { text, conflicts })
+    }
+
+    fn resolve_conflict(
+        &self,
+        vault: &Vault,
+        note: &str,
+        merged: &str,
+        before: &SyncConflict,
+    ) -> Result<Vec<String>, VaultError> {
+        if self.sync_conflict(vault, note)? != *before {
+            return Err(error("The note or its conflict files changed; read them again."));
+        }
+        let parts = vault_path(note).map_err(refused)?;
+        let file = self.plain_note(vault, &parts)?;
+        let writable = vault_path(&vault.writable_folder).map_err(refused)?;
+        if writable.is_empty() {
+            return Err(refused(VaultPathError::Empty));
+        }
+        let mut archive_parts = vec![SYNC_CONFLICTS_FOLDER.to_string()];
+        archive_parts.extend(parts[..parts.len() - 1].iter().cloned());
+        let archive = self.make_folders(&self.make_folders(&vault.root, &writable)?, &archive_parts)?;
+        let moves: Vec<(PathBuf, PathBuf)> = before
+            .conflicts
+            .iter()
+            .map(|conflict| {
+                let from = vault.root.join(conflict);
+                let to = archive.join(from.file_name().expect("a conflict file has a name"));
+                (from, to)
+            })
+            .collect();
+        if moves.iter().any(|(_, to)| fs::symlink_metadata(to).is_ok()) {
+            return Err(error("A file with that name is already in the sync conflicts folder."));
+        }
+        let name = file.file_name().expect("a note has a name").to_string_lossy();
+        let temporary = file.with_file_name(format!(".{name}{MERGE_TEMPORARY}"));
+        let written = File::create(&temporary)
+            .and_then(|mut opened| opened.write_all(merged.as_bytes()).and_then(|()| opened.sync_all()));
+        if let Err(e) = written {
+            let _ = fs::remove_file(&temporary);
+            return Err(io("write the note")(e));
+        }
+        // Next to its target, so the rename is atomic and Obsidian or Syncthing never see half a note.
+        fs::rename(&temporary, &file).map_err(io("write the note"))?;
+        let mut moved = Vec::new();
+        for (from, to) in moves {
+            // A hard link fails on a file that exists, so nothing is moved over one.
+            fs::hard_link(&from, &to).map_err(io("move a conflict file"))?;
+            fs::remove_file(&from).map_err(io("move a conflict file"))?;
+            moved.push(relative(&vault.root, &to));
+        }
+        Ok(moved)
     }
 }

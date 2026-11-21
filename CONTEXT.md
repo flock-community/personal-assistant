@@ -100,6 +100,10 @@ _Avoid_: Sync, import, write-back
 The user's own folder of notes, such as an Obsidian vault, which the assistant reads for context and, on the user's Approval, adds new notes to, only in a folder of its own inside it. The notes stay on this machine, so a read needs no Approval and leaves no Disclosure; the notes the user changed last lead every turn. The model reaches it through tools offered like a Connector's, though no outside service is involved. It is not the Notebook: the user writes the Vault, the model writes the Notebook, and the Notebook folder is never read as part of the Vault. It is not Recall: a note becomes no Fact. The user chooses it on the settings page, next to the Harness Settings but not one of them: it is a path, checked against the file system when saved.
 _Avoid_: Second brain, knowledge base, notes folder, personal vault
 
+**Sync conflict**:
+A Vault note with the copies Syncthing put next to it when two devices changed it before they synced, named `<note>.sync-conflict-<date>-<time>-<device>.<ext>`. On the user's Approval the assistant writes one merged text over the note and moves the copies to the `Sync conflicts` folder inside its own folder; it deletes none of them (ADR 0063).
+_Avoid_: Duplicate, conflict copy
+
 **Statement**:
 A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written when the Fact is extracted, rewritten only by Correct, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term. It says one thing, in the first person for what the user says about themself ("I bike to work"), and names anyone else ("Anouk lives in Lisbon").
 _Avoid_: Summary, paraphrase, rendering, description

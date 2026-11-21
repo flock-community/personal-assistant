@@ -29,7 +29,9 @@ use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, Link, NewTask, Notice, PendingChange, Project, RemoteProject,
     RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges, linked_title, moved,
 };
-use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
+use pa_domain::vault::{
+    SYNC_CONFLICTS_FOLDER, Vault, VaultChoice, VaultNote, is_sync_conflict, note_to_write, vault_path,
+};
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
@@ -39,7 +41,7 @@ use crate::port::outbound::{
     MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder,
     PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore,
     ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
-    StoreError, StreamedReply, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore,
+    StoreError, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore,
     ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore,
     VaultText, WrittenNote, WrittenPage,
 };
@@ -2387,6 +2389,50 @@ impl VaultFolder for InMemoryVault {
                 Ok(WrittenNote::Erased)
             }
         }
+    }
+
+    fn sync_conflict(&self, _: &Vault, note: &str) -> Result<SyncConflict, VaultError> {
+        let path = vault_path(note).map_err(refused)?.join("/");
+        let notes = self.notes.lock().unwrap();
+        let (text, _) = notes.get(&path).ok_or_else(|| VaultError("There is no such note.".into()))?;
+        let (folder, name) = path.rsplit_once('/').map_or(("", path.as_str()), |(f, n)| (f, n));
+        let conflicts: Vec<String> = notes
+            .keys()
+            .filter(|other| {
+                let (other_folder, other_name) =
+                    other.rsplit_once('/').map_or(("", other.as_str()), |(f, n)| (f, n));
+                other_folder == folder && is_sync_conflict(name, other_name)
+            })
+            .cloned()
+            .collect();
+        if conflicts.is_empty() {
+            return Err(VaultError("The note has no sync conflict files.".into()));
+        }
+        Ok(SyncConflict { text: text.clone(), conflicts })
+    }
+
+    fn resolve_conflict(
+        &self,
+        vault: &Vault,
+        note: &str,
+        merged: &str,
+        before: &SyncConflict,
+    ) -> Result<Vec<String>, VaultError> {
+        if self.sync_conflict(vault, note)? != *before {
+            return Err(VaultError("The note or its conflict files changed; read them again.".into()));
+        }
+        let path = vault_path(note).map_err(refused)?.join("/");
+        let mut notes = self.notes.lock().unwrap();
+        let at = "2026-09-24T10:00:00Z".parse().expect("valid instant");
+        notes.insert(path, (merged.into(), at));
+        let mut moved = Vec::new();
+        for conflict in &before.conflicts {
+            let to = format!("{}/{SYNC_CONFLICTS_FOLDER}/{conflict}", vault.writable_folder);
+            let kept = notes.remove(conflict).expect("checked above");
+            notes.insert(to.clone(), kept);
+            moved.push(to);
+        }
+        Ok(moved)
     }
 }
 

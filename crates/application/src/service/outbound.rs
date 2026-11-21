@@ -37,6 +37,8 @@ pub enum Assessment {
     NeedsApproval(Box<PendingApproval>),
     /// A Lookup of the Vault, which reads inside the Custody Boundary (ADR 0037): no Approval, no Disclosure.
     WithinCustody(ToolCall),
+    /// The Connector could not prepare the call (ADR 0063): the model is told why and nothing is asked.
+    Told(ToolExchange),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -130,10 +132,17 @@ impl OutboundPort {
             return Ok(Assessment::Refused);
         };
         let Some(arguments) = canonical_json(&call.arguments) else { return Ok(Assessment::Refused) };
-        let call = ToolCall { arguments: arguments.clone(), ..call.clone() };
         if target.tool.kind == ToolKind::Lookup && target.connector.within_custody() {
-            return Ok(Assessment::WithinCustody(call));
+            return Ok(Assessment::WithinCustody(ToolCall { arguments, ..call.clone() }));
         }
+        let arguments = match target.connector.prepare(&target.tool.name, &arguments) {
+            Ok(prepared) => canonical_json(&prepared).unwrap_or(arguments),
+            Err(e) => {
+                let call = ToolCall { arguments, ..call.clone() };
+                return Ok(Assessment::Told(ToolExchange::told(call, format!("The call failed: {}", e.0))));
+            }
+        };
+        let call = ToolCall { arguments: arguments.clone(), ..call.clone() };
         // ADR 0020 amendment: while the model reads Connector content, in its Context or from a call of this turn,
         // an Outward Act is asked again, even under Always.
         let ask_again = target.tool.kind == ToolKind::OutwardAct
