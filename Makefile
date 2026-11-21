@@ -106,7 +106,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: whisper searxng android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: generate-rust whisper searxng android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
 
 help: ## Show this help
@@ -462,6 +462,14 @@ release: ## Build the workspace with optimisations
 
 test: ## Run the workspace's tests
 	cargo test --workspace
+
+# The Rust types of contract/session.ws (crates/contract). Checked in, as client/src/generated is, so a build needs no
+# Node. The emitter writes generator/ and channel/ too, which its mod.rs does not declare and which are not valid Rust.
+WIRESPEC_RUST := 0.23.11
+generate-rust: ## Regenerate crates/contract from contract/session.ws
+	rm -rf crates/contract/src/generated
+	npx -y @flock/wirespec@$(WIRESPEC_RUST) compile -i contract -o crates/contract/src -l Rust --shared -e RustSerde -p generated
+	rm -rf crates/contract/src/generated/generator crates/contract/src/generated/channel
 
 lint: ## Run clippy with warnings as errors
 	cargo clippy --workspace --all-targets --all-features -- -D warnings

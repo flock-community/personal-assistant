@@ -1,0 +1,16 @@
+use super::super::wirespec::*;
+use super::super::endpoint::list_projects;
+use super::super::model::project::Project;
+
+pub struct ListProjectsClient<'a, S: Serialization, T: Transportation> {
+    pub serialization: &'a S,
+    pub transportation: &'a T,
+}
+impl<'a, S: Serialization, T: Transportation> list_projects::ListProjects::Call for ListProjectsClient<'a, S, T> {
+    async fn list_projects(&self) -> list_projects::Response {
+        let request = list_projects::Request::new();
+        let raw_request = list_projects::ListProjects::to_raw_request(self.serialization, request);
+        let raw_response = self.transportation.transport(&raw_request).await;
+        list_projects::ListProjects::from_raw_response(self.serialization, raw_response)
+    }
+}

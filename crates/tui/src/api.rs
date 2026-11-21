@@ -1,11 +1,42 @@
-//! The HTTP contract of `contract/session.ws`, written out by hand: Wirespec has no Rust emitter.
+//! The HTTP contract of `contract/session.ws`. The leaf types come from `pa-contract`, which Wirespec generates; the
+//! rest is written out by hand until the emitter can say what the wire says (docs/research/wirespec-rust-story.md):
+//! `Message` is told apart by `role`, not a `type` tag, and an absent optional field is left out, not sent as null.
 
+use std::any::{Any, TypeId};
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use reqwest::{Client, Response, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use pa_contract::endpoint::list_mail::{self, ListMail};
+use pa_contract::endpoint::list_models::{self, ListModels};
+use pa_contract::model::assistant_name::AssistantName;
+pub use pa_contract::model::audit_export::AuditExport;
+pub use pa_contract::model::audit_page::AuditPage;
+pub use pa_contract::model::calendar::Calendar;
+pub use pa_contract::model::calendar_event::CalendarEvent;
+pub use pa_contract::model::mail_assist::MailAssist;
+#[cfg(test)]
+pub use pa_contract::model::mail_draft::MailDraft;
+pub use pa_contract::model::mail_labels::MailLabels;
+pub use pa_contract::model::mail_list::MailList as MailListing;
+pub use pa_contract::model::mail_message::MailMessage;
+pub use pa_contract::model::mail_summary::MailSummary;
+pub use pa_contract::model::mail_verdict_view::MailVerdictView as MailVerdict;
+pub use pa_contract::model::memory_shortfall::MemoryShortfall;
+pub use pa_contract::model::model_health::ModelHealth;
+pub use pa_contract::model::model_list::ModelList;
+use pa_contract::model::notebook::Notebook;
+use pa_contract::model::problem::Problem;
+pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
+#[cfg(test)]
+pub use pa_contract::model::{instant::Instant, message_id::MessageId, session_id::SessionId};
+use pa_contract::wirespec::{
+    BodyDeserializer, BodySerializer, Deserializer, ParamDeserializer, ParamSerializer, PathDeserializer,
+    PathSerializer, RawRequest, Serialization, Serializer,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
@@ -82,139 +113,6 @@ pub struct SendMessages {
     pub messages: Vec<UserMessage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Receipt {
-    pub session_id: String,
-    pub accepted: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct AuditPage {
-    pub path: String,
-    pub title: String,
-    pub markdown: String,
-}
-
-#[derive(Deserialize)]
-struct AuditExport {
-    pages: Vec<AuditPage>,
-}
-
-#[derive(Deserialize)]
-struct Notebook {
-    markdown: String,
-}
-
-/// The chat models the model server serves, and the one the assistant uses now (ADR 0024).
-#[derive(Deserialize)]
-struct AssistantName {
-    name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelList {
-    pub current: Option<String>,
-    pub available: Vec<String>,
-}
-
-/// One event from the user's calendar (ADR 0023). `start` carries the offset of the configured place.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CalendarEvent {
-    pub title: String,
-    pub start: String,
-    pub all_day: bool,
-}
-
-/// The coming events, soonest first. `events` is None while no read of the calendar has worked yet.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct Calendar {
-    pub configured: bool,
-    pub events: Option<Vec<CalendarEvent>>,
-}
-
-/// One hit of a mail search (ADR 0034). `date` is the Date header as Gmail returned it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailSummary {
-    pub id: String,
-    pub from: String,
-    pub subject: String,
-    pub date: String,
-    pub snippet: String,
-}
-
-/// A page of the mailbox. `configured` is false when the Gmail Connector is off. `next` asks for the page after
-/// this one; `capped` says the search has more than the 200 most recent mails, which are all the backend reads.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailListing {
-    pub configured: bool,
-    pub messages: Vec<MailSummary>,
-    pub next: Option<String>,
-    pub capped: bool,
-}
-
-/// The labels endpoint is part of the client; /mail does not list labels yet.
-#[allow(dead_code)]
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailLabels {
-    pub configured: bool,
-    pub labels: Vec<MailLabel>,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailLabel {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailMessage {
-    pub id: String,
-    pub from: String,
-    pub to: String,
-    pub subject: String,
-    pub date: String,
-    pub body: String,
-    pub truncated: bool,
-}
-
-/// What the model said of a mail (ADR 0038): hints about text an attacker may write, so never shown as "safe". `auth`
-/// is pass, fail or missing; `auth_domain` is the domain DMARC checked.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MailVerdict {
-    pub spam_or_phishing: bool,
-    pub assistant_instructions: bool,
-    pub auth: String,
-    pub auth_domain: Option<String>,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MailDraft {
-    pub body: String,
-    pub kept_until: String,
-}
-
-/// The stored summary, verdict and draft of a mail; each is absent when there is none.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct MailAssist {
-    pub summary: Option<String>,
-    pub verdict: Option<MailVerdict>,
-    pub draft: Option<MailDraft>,
-}
-
-#[derive(Deserialize)]
-struct Problem {
-    code: String,
-    description: Option<String>,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum ReplyKind {
@@ -243,30 +141,6 @@ pub struct ReplyStats {
 pub enum FailureReason {
     OutOfMemory,
     Other,
-}
-
-/// The model server had no memory to load `model` (ADR 0052). Sizes in GB, absent when the server did not say.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MemoryShortfall {
-    pub model: String,
-    pub model_gb: Option<f64>,
-    pub ceiling_gb: Option<f64>,
-    #[serde(default)]
-    pub fits: Vec<String>,
-    #[serde(default)]
-    pub size_unknown: Vec<String>,
-    #[serde(default)]
-    pub at: String,
-}
-
-/// Whether the model server has memory for the model, and how much background work waits for it (ADR 0052).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelHealth {
-    pub shortfall: Option<MemoryShortfall>,
-    #[serde(default)]
-    pub waiting: i64,
 }
 
 /// One frame of the ReplyStream channel (docs/spec/streaming.md).
@@ -369,7 +243,7 @@ impl Backend {
     }
 
     pub async fn models(&self) -> Result<ModelList, String> {
-        self.call(self.http.get(self.url(&["models"])?)).await
+        self.send_raw(ListModels::to_raw_request(&Json, list_models::Request::new())).await
     }
 
     pub async fn switch_model(&self, name: &str) -> Result<ModelList, String> {
@@ -397,17 +271,9 @@ impl Backend {
 
     /// A page of the mail matching a Gmail `query`; the inbox when it is blank. `after` is the `next` of the page before.
     pub async fn mail(&self, query: &str, after: Option<&str>) -> Result<MailListing, String> {
-        let mut url = self.url(&["mail"])?;
-        {
-            let mut pairs = url.query_pairs_mut();
-            if !query.trim().is_empty() {
-                pairs.append_pair("q", query.trim());
-            }
-            if let Some(after) = after {
-                pairs.append_pair("after", after);
-            }
-        }
-        self.call(self.http.get(url)).await
+        let q = Some(query.trim()).filter(|q| !q.is_empty()).map(str::to_string);
+        self.send_raw(ListMail::to_raw_request(&Json, list_mail::Request::new(q, after.map(str::to_string))))
+            .await
     }
 
     #[allow(dead_code)]
@@ -429,6 +295,24 @@ impl Backend {
         self.call(self.http.post(self.url(&["mail", id, "discuss"])?)).await
     }
 
+    /// Sends a request the generated endpoint built. The endpoint's own `from_raw_response` is not used: it panics on
+    /// a status the contract does not list (a proxy's 502) and on a body that does not parse.
+    async fn send_raw<T: DeserializeOwned>(&self, raw: RawRequest) -> Result<T, String> {
+        let segments: Vec<&str> = raw.path.iter().map(String::as_str).collect();
+        let mut url = self.url(&segments)?;
+        for (name, values) in &raw.queries {
+            for value in values {
+                url.query_pairs_mut().append_pair(name, value);
+            }
+        }
+        let method = reqwest::Method::from_bytes(raw.method.as_bytes()).map_err(|e| e.to_string())?;
+        let mut request = self.http.request(method, url);
+        if let Some(body) = raw.body {
+            request = request.header("content-type", "application/json").body(body);
+        }
+        self.call(request).await
+    }
+
     fn url(&self, segments: &[&str]) -> Result<Url, String> {
         endpoint(&self.base, segments).ok_or_else(|| format!("not a backend URL: {}", self.base))
     }
@@ -439,6 +323,55 @@ impl Backend {
         decode(response).await
     }
 }
+
+/// The JSON Wirespec's generated endpoints serialize with. Every method is infallible in the generated traits, so a
+/// path or parameter that does not parse panics; only the request side is used here, where that cannot happen.
+struct Json;
+
+impl BodySerializer for Json {
+    fn serialize_body<T: Serialize + 'static>(&self, t: &T, _: TypeId) -> Vec<u8> {
+        serde_json::to_vec(t).unwrap_or_default()
+    }
+}
+
+impl BodyDeserializer for Json {
+    fn deserialize_body<T: DeserializeOwned + 'static>(&self, raw: &[u8], _: TypeId) -> T {
+        serde_json::from_slice(raw).expect("a body the contract describes")
+    }
+}
+
+impl PathSerializer for Json {
+    fn serialize_path<T: std::fmt::Display>(&self, t: &T, _: TypeId) -> String {
+        t.to_string()
+    }
+}
+
+impl PathDeserializer for Json {
+    fn deserialize_path<T: std::str::FromStr>(&self, raw: &str, _: TypeId) -> T
+    where
+        T::Err: std::fmt::Debug,
+    {
+        raw.parse().expect("a path segment the contract describes")
+    }
+}
+
+/// shortcut: only String parameters, which is all the endpoints the terminal client calls through Json take.
+impl ParamSerializer for Json {
+    fn serialize_param<T: 'static>(&self, value: &T, _: TypeId) -> Vec<String> {
+        (value as &dyn Any).downcast_ref::<String>().map(|s| vec![s.clone()]).unwrap_or_default()
+    }
+}
+
+impl ParamDeserializer for Json {
+    fn deserialize_param<T: 'static>(&self, values: &[String], _: TypeId) -> T {
+        let first: Box<dyn Any> = Box::new(values.first().cloned().unwrap_or_default());
+        *first.downcast::<T>().expect("a String parameter")
+    }
+}
+
+impl Serializer for Json {}
+impl Deserializer for Json {}
+impl Serialization for Json {}
 
 /// A 5xx says the request failed, not what the backend thinks of it: a proxy in front of a sleeping laptop answers 502.
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, String> {
@@ -623,18 +556,27 @@ mod tests {
         )
         .unwrap();
         assert!(assist.summary.is_none() && assist.verdict.unwrap().assistant_instructions);
-        assert_eq!(assist.draft.unwrap().kept_until, "2026-11-25T10:00:00Z");
+        assert_eq!(assist.draft.unwrap().kept_until.value, "2026-11-25T10:00:00Z");
         let labels: MailLabels = serde_json::from_str(r#"{"configured":false,"labels":[]}"#).unwrap();
         assert!(!labels.configured && labels.labels.is_empty());
     }
 
     #[test]
     fn a_calendar_reads_its_events_and_an_absent_list() {
-        let json = r#"{"configured": true, "events": [{"title": "Dentist", "start": "2026-10-27T14:00:00+01:00", "allDay": false, "location": null}]}"#;
+        let json = r#"{"configured": true, "events": [{"title": "Dentist", "start": "2026-10-27T14:00:00+01:00", "end": "2026-10-27T15:00:00+01:00", "allDay": false, "location": null}]}"#;
         let calendar: Calendar = serde_json::from_str(json).unwrap();
-        assert_eq!(calendar.events.unwrap()[0].start, "2026-10-27T14:00:00+01:00");
+        assert_eq!(calendar.events.unwrap()[0].start.value, "2026-10-27T14:00:00+01:00");
         let calendar: Calendar = serde_json::from_str(r#"{"configured": false, "events": null}"#).unwrap();
         assert!(!calendar.configured && calendar.events.is_none());
+    }
+
+    #[test]
+    fn the_generated_endpoint_builds_the_mail_request_and_leaves_out_an_absent_query() {
+        let raw = ListMail::to_raw_request(&Json, list_mail::Request::new(None, Some("p2".into())));
+        assert_eq!((raw.method.as_str(), raw.path.as_slice()), ("GET", ["mail".to_string()].as_slice()));
+        assert_eq!(raw.queries["q"], Vec::<String>::new());
+        assert_eq!(raw.queries["after"], vec!["p2"]);
+        assert!(raw.body.is_none());
     }
 
     #[test]

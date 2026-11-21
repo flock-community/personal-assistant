@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use pa_application::port::outbound::{ReplyFailure, ReplyStats, ReplyStreams};
+use pa_contract::model::memory_shortfall::MemoryShortfall;
 use pa_domain::connector::PendingApproval;
 use pa_domain::model::{AssistantMessage, MessageId, SessionId};
 use serde::Serialize;
@@ -53,7 +54,7 @@ pub struct ReplyEvent {
     pub failure: Option<FailureReason>,
     /// What did not fit, with FAILED for OUT_OF_MEMORY.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub shortfall: Option<Value>,
+    pub shortfall: Option<MemoryShortfall>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -455,7 +455,7 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
     use super::*;
-    use crate::api::{Calendar, CalendarEvent, ReplyEvent, ReplyKind, ReplyStats, Session};
+    use crate::api::{Calendar, CalendarEvent, Instant as Stamp, ReplyEvent, ReplyKind, ReplyStats, Session};
     use crate::app::Event;
 
     fn app(width: u16) -> App {
@@ -572,8 +572,9 @@ mod tests {
             configured: true,
             events: Some(vec![CalendarEvent {
                 title: "Quarterly planning review".into(),
-                start: "2026-10-26T09:30:00+01:00".into(),
+                start: Stamp { value: "2026-10-26T09:30:00+01:00".into() },
                 all_day: false,
+                ..Default::default()
             }]),
         })));
         app.handle(Event::Reply(ReplyEvent {

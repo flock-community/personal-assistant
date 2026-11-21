@@ -12,6 +12,8 @@ use pa_application::port::inbound::{
 };
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
+use pa_contract::model::instant::Instant;
+use pa_contract::model::retry_request::RetryRequest;
 use pa_domain::attachment::Attachment;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
@@ -93,30 +95,18 @@ struct AttachmentRefDto {
     attachment_id: String,
 }
 
-/// The user Messages a failed reply answered, to answer again (ADR 0052).
-#[derive(Deserialize)]
-pub(super) struct RetryReplyDto {
-    answers: Vec<String>,
-}
-
-impl RetryReplyDto {
-    /// The ids, or the description of the Problem that refuses them.
-    pub fn ids(&self) -> Result<Vec<MessageId>, String> {
-        self.answers
-            .iter()
-            .enumerate()
-            .map(|(i, id)| {
-                id.parse().map(MessageId).map_err(|_| format!("answers[{i}]")).and_then(|parsed| {
-                    if MESSAGE_ID.is_match(id) { Ok(parsed) } else { Err(format!("answers[{i}]")) }
-                })
-            })
-            .collect()
+/// The user Messages a failed reply answered, to answer again (ADR 0052): the ids, or the description of the Problem
+/// that refuses them. The generated `validate` names the fields the pattern refuses, in the contract's own words.
+pub(super) fn retry_ids(request: &RetryRequest) -> Result<Vec<MessageId>, String> {
+    if let Some(field) = request.validate().into_iter().next() {
+        return Err(field);
     }
-}
-
-#[derive(Deserialize)]
-pub(super) struct FindFactsDto {
-    pub request: String,
+    request
+        .answers
+        .iter()
+        .enumerate()
+        .map(|(i, id)| id.value.parse().map(MessageId).map_err(|_| format!("answers[{i}]")))
+        .collect()
 }
 
 /// What the user typed to confirm Erase Everything (ADR 0041).
@@ -431,11 +421,6 @@ pub(super) struct ApprovalAnswerDto {
     pub reason: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub(super) struct ModelChoiceDto {
-    pub name: String,
-}
-
 /// What the user is asked to approve: the exact arguments the Connector receives, keys sorted, to be shown in full.
 pub(crate) fn approval_request(approval: &PendingApproval) -> Value {
     json!({
@@ -493,24 +478,34 @@ pub(super) fn blocked_call(call: &BlockedCall) -> Value {
     })
 }
 
-pub(super) fn model_list(models: &ServedModels) -> Value {
-    json!({ "current": models.current, "available": models.available })
+pub(super) fn model_list(models: &ServedModels) -> wire::ModelList {
+    wire::ModelList { current: models.current.clone(), available: models.available.clone() }
 }
 
 /// A refusal for memory as the contract's MemoryShortfall (ADR 0052).
-pub(crate) fn memory_shortfall(shortfall: &MemoryShortfall) -> Value {
-    json!({
-        "model": shortfall.model,
-        "modelGb": shortfall.model_gb,
-        "ceilingGb": shortfall.ceiling_gb,
-        "fits": shortfall.fits,
-        "sizeUnknown": shortfall.size_unknown,
-        "at": instant(shortfall.at),
-    })
+pub(crate) fn memory_shortfall(shortfall: &MemoryShortfall) -> wire::MemoryShortfall {
+    wire::MemoryShortfall {
+        model: shortfall.model.clone(),
+        model_gb: shortfall.model_gb,
+        ceiling_gb: shortfall.ceiling_gb,
+        fits: shortfall.fits.clone(),
+        size_unknown: shortfall.size_unknown.clone(),
+        at: Instant { value: instant(shortfall.at) },
+    }
 }
 
-pub(super) fn model_health(health: &ModelHealth) -> Value {
-    json!({ "shortfall": health.shortfall.as_ref().map(memory_shortfall), "waiting": health.waiting })
+pub(super) fn model_health(health: &ModelHealth) -> wire::ModelHealth {
+    wire::ModelHealth {
+        shortfall: health.shortfall.as_ref().map(memory_shortfall),
+        waiting: i64::try_from(health.waiting).unwrap_or(i64::MAX),
+    }
+}
+
+/// The generated types of `session.ws` this file builds instead of a `json!` (docs/research/wirespec-rust-story.md).
+pub(super) mod wire {
+    pub use pa_contract::model::memory_shortfall::MemoryShortfall;
+    pub use pa_contract::model::model_health::ModelHealth;
+    pub use pa_contract::model::model_list::ModelList;
 }
 
 /// `start` keeps the offset of the zone, so a client reads the wall-clock time the model's calendar block shows.
