@@ -2,6 +2,5 @@
 import type {Wirespec} from '../Wirespec';
 
 export type SessionId = string;
-export const validateSessionId = (value: string): value is SessionId => {
-  return true;
-}
+export const validateSessionId = (value: string) =>
+  true;

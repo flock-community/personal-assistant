@@ -27,7 +27,7 @@
     "temporal-polyfill": "^1.0.8"
   },
   "devDependencies": {
-    "@flock/wirespec": "0.19.7",
+    "@flock/wirespec": "0.23.10",
     "@playwright/test": "^1.63.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^26.6.2",

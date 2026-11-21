@@ -2,6 +2,5 @@
 import type {Wirespec} from '../Wirespec';
 
 export type MessageId = string;
-export const validateMessageId = (value: string): value is MessageId => {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/g.test(value);
-}
+export const validateMessageId = (value: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/g.test(value);
