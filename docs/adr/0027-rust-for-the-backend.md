@@ -63,3 +63,13 @@ checked in. Rust uses a generated type only where it reads JSON: the terminal cl
 bodies that have no union. Responses the backend writes, `Message`, `Session` and the request batch stay hand-written,
 because the emitter tags unions with a `type` field and sends an absent optional field as null, which the wire does not
 do. The `wirespec_wire` tests in `crates/adapters/tests/http_api.rs` pin both mismatches.
+
+## Amendment: Wirespec 0.23.12 leaves unions untagged (2026-11-22)
+
+Since 0.23.12 the emitter writes `Message` as an untagged union, so a `Session` reads and writes without a `type`
+field. The backend now writes `Session`, `SessionSummary` and `Attachment` through the generated types; their fields
+it leaves empty were null on the wire already. Serde picks the first variant that fits, and every reply fits
+`UserMessage`, whose extra fields are optional: a reply reads as a `UserMessage` with role `ASSISTANT` and loses its
+answers and recalled Facts. So `role`, not the variant, tells them apart, and the terminal client still reads
+`Session` and `Message` through its own types. An absent optional field still goes out as null, so the request batch
+stays hand-written too. The `wirespec_wire` tests pin both.
