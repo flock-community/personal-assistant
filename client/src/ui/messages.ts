@@ -26,9 +26,15 @@ export function mergeServerMessages(current: LocalMessage[], serverMessages: Mes
   const answeredIds = new Set<MessageId>(
     serverMessages.flatMap((message) => (message.role === "assistant" ? (message.answers ?? []) : [])),
   );
+  // A Message whose Approval a later Message withdrew gets no reply of its own in Sessions from before the backend fix.
+  const lastAnswered = serverMessages
+    .filter((message) => message.role === "user" && answeredIds.has(message.messageId))
+    .reduce((latest, message) => (message.authoredAt > latest ? message.authoredAt : latest), "");
   const merged = serverMessages.map((message) => {
     const status: Status =
-      message.role === "assistant" ? "answered" : answeredIds.has(message.messageId) ? "answered" : "stored";
+      message.role === "assistant" || answeredIds.has(message.messageId) || message.authoredAt <= lastAnswered
+        ? "answered"
+        : "stored";
     return toLocalMessage(message, status);
   });
 
