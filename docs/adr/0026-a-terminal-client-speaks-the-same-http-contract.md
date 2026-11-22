@@ -49,3 +49,11 @@ types are written by hand in `crates/tui/src/api.rs`.
 The contract is `contract/session.ws`. The backend is now a Rust workspace as well, at the repository root. The
 terminal client is a member of that workspace (`crates/tui`) and still writes the wire types out by hand: it does not
 depend on the backend crates, so the two can change apart.
+
+## Amendment: Wirespec 0.23.11 has a Rust emitter (2026-11-22, PER-178)
+
+Wirespec has a Rust emitter since 0.23.11. `make generate-rust` writes its output to `crates/contract` (`pa-contract`),
+checked in. Rust uses a generated type only where it reads JSON: the terminal client's views and the backend's request
+bodies that have no union. Responses the backend writes, `Message`, `Session` and the request batch stay hand-written,
+because the emitter tags unions with a `type` field and sends an absent optional field as null, which the wire does not
+do. The `wirespec_wire` tests in `crates/adapters/tests/http_api.rs` pin both mismatches.

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 pa-domain.workspace = true
 pa-application.workspace = true
+pa-contract.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true

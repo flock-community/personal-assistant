@@ -1936,6 +1936,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "pa-application",
+ "pa-contract",
  "pa-domain",
  "parking_lot 0.13.0",
  "pdf-extract",
@@ -2019,6 +2020,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pa-contract"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+]
+
+[[package]]
 name = "pa-domain"
 version = "0.1.0"
 dependencies = [
@@ -2083,6 +2092,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "futures-util",
+ "pa-contract",
  "ratatui",
  "reqwest",
  "serde",

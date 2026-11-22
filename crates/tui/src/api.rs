@@ -1,4 +1,6 @@
-//! The HTTP contract of `contract/session.ws`, written out by hand: Wirespec has no Rust emitter.
+//! The HTTP contract of `contract/session.ws`. The leaf types come from `pa-contract`, which Wirespec generates; the
+//! rest is written out by hand until the emitter can say what the wire says (PER-178):
+//! `Message` is told apart by `role`, not a `type` tag, and an absent optional field is left out, not sent as null.
 
 use std::time::Duration;
 
@@ -7,6 +9,27 @@ use reqwest::{Client, Response, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use pa_contract::model::assistant_name::AssistantName;
+pub use pa_contract::model::audit_export::AuditExport;
+pub use pa_contract::model::audit_page::AuditPage;
+pub use pa_contract::model::calendar::Calendar;
+pub use pa_contract::model::calendar_event::CalendarEvent;
+pub use pa_contract::model::mail_assist::MailAssist;
+#[cfg(test)]
+pub use pa_contract::model::mail_draft::MailDraft;
+pub use pa_contract::model::mail_labels::MailLabels;
+pub use pa_contract::model::mail_list::MailList as MailListing;
+pub use pa_contract::model::mail_message::MailMessage;
+pub use pa_contract::model::mail_summary::MailSummary;
+pub use pa_contract::model::mail_verdict_view::MailVerdictView as MailVerdict;
+pub use pa_contract::model::memory_shortfall::MemoryShortfall;
+pub use pa_contract::model::model_health::ModelHealth;
+pub use pa_contract::model::model_list::ModelList;
+use pa_contract::model::notebook::Notebook;
+use pa_contract::model::problem::Problem;
+pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
+#[cfg(test)]
+pub use pa_contract::model::{instant::Instant, message_id::MessageId, session_id::SessionId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Role {
@@ -82,139 +105,6 @@ pub struct SendMessages {
     pub messages: Vec<UserMessage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Receipt {
-    pub session_id: String,
-    pub accepted: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct AuditPage {
-    pub path: String,
-    pub title: String,
-    pub markdown: String,
-}
-
-#[derive(Deserialize)]
-struct AuditExport {
-    pages: Vec<AuditPage>,
-}
-
-#[derive(Deserialize)]
-struct Notebook {
-    markdown: String,
-}
-
-/// The chat models the model server serves, and the one the assistant uses now (ADR 0024).
-#[derive(Deserialize)]
-struct AssistantName {
-    name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelList {
-    pub current: Option<String>,
-    pub available: Vec<String>,
-}
-
-/// One event from the user's calendar (ADR 0023). `start` carries the offset of the configured place.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CalendarEvent {
-    pub title: String,
-    pub start: String,
-    pub all_day: bool,
-}
-
-/// The coming events, soonest first. `events` is None while no read of the calendar has worked yet.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct Calendar {
-    pub configured: bool,
-    pub events: Option<Vec<CalendarEvent>>,
-}
-
-/// One hit of a mail search (ADR 0034). `date` is the Date header as Gmail returned it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailSummary {
-    pub id: String,
-    pub from: String,
-    pub subject: String,
-    pub date: String,
-    pub snippet: String,
-}
-
-/// A page of the mailbox. `configured` is false when the Gmail Connector is off. `next` asks for the page after
-/// this one; `capped` says the search has more than the 200 most recent mails, which are all the backend reads.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailListing {
-    pub configured: bool,
-    pub messages: Vec<MailSummary>,
-    pub next: Option<String>,
-    pub capped: bool,
-}
-
-/// The labels endpoint is part of the client; /mail does not list labels yet.
-#[allow(dead_code)]
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailLabels {
-    pub configured: bool,
-    pub labels: Vec<MailLabel>,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailLabel {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct MailMessage {
-    pub id: String,
-    pub from: String,
-    pub to: String,
-    pub subject: String,
-    pub date: String,
-    pub body: String,
-    pub truncated: bool,
-}
-
-/// What the model said of a mail (ADR 0038): hints about text an attacker may write, so never shown as "safe". `auth`
-/// is pass, fail or missing; `auth_domain` is the domain DMARC checked.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MailVerdict {
-    pub spam_or_phishing: bool,
-    pub assistant_instructions: bool,
-    pub auth: String,
-    pub auth_domain: Option<String>,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MailDraft {
-    pub body: String,
-    pub kept_until: String,
-}
-
-/// The stored summary, verdict and draft of a mail; each is absent when there is none.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct MailAssist {
-    pub summary: Option<String>,
-    pub verdict: Option<MailVerdict>,
-    pub draft: Option<MailDraft>,
-}
-
-#[derive(Deserialize)]
-struct Problem {
-    code: String,
-    description: Option<String>,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum ReplyKind {
@@ -243,30 +133,6 @@ pub struct ReplyStats {
 pub enum FailureReason {
     OutOfMemory,
     Other,
-}
-
-/// The model server had no memory to load `model` (ADR 0052). Sizes in GB, absent when the server did not say.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MemoryShortfall {
-    pub model: String,
-    pub model_gb: Option<f64>,
-    pub ceiling_gb: Option<f64>,
-    #[serde(default)]
-    pub fits: Vec<String>,
-    #[serde(default)]
-    pub size_unknown: Vec<String>,
-    #[serde(default)]
-    pub at: String,
-}
-
-/// Whether the model server has memory for the model, and how much background work waits for it (ADR 0052).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelHealth {
-    pub shortfall: Option<MemoryShortfall>,
-    #[serde(default)]
-    pub waiting: i64,
 }
 
 /// One frame of the ReplyStream channel (docs/spec/streaming.md).
@@ -623,16 +489,16 @@ mod tests {
         )
         .unwrap();
         assert!(assist.summary.is_none() && assist.verdict.unwrap().assistant_instructions);
-        assert_eq!(assist.draft.unwrap().kept_until, "2026-11-25T10:00:00Z");
+        assert_eq!(assist.draft.unwrap().kept_until.value, "2026-11-25T10:00:00Z");
         let labels: MailLabels = serde_json::from_str(r#"{"configured":false,"labels":[]}"#).unwrap();
         assert!(!labels.configured && labels.labels.is_empty());
     }
 
     #[test]
     fn a_calendar_reads_its_events_and_an_absent_list() {
-        let json = r#"{"configured": true, "events": [{"title": "Dentist", "start": "2026-10-27T14:00:00+01:00", "allDay": false, "location": null}]}"#;
+        let json = r#"{"configured": true, "events": [{"title": "Dentist", "start": "2026-10-27T14:00:00+01:00", "end": "2026-10-27T15:00:00+01:00", "allDay": false, "location": null}]}"#;
         let calendar: Calendar = serde_json::from_str(json).unwrap();
-        assert_eq!(calendar.events.unwrap()[0].start, "2026-10-27T14:00:00+01:00");
+        assert_eq!(calendar.events.unwrap()[0].start.value, "2026-10-27T14:00:00+01:00");
         let calendar: Calendar = serde_json::from_str(r#"{"configured": false, "events": null}"#).unwrap();
         assert!(!calendar.configured && calendar.events.is_none());
     }

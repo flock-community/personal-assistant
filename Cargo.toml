@@ -18,6 +18,7 @@ pa-adapters = { path = "crates/adapters" }
 pa-extension-todoist = { path = "crates/extension-todoist" }
 pa-web = { path = "crates/web" }
 pa-app = { path = "crates/app" }
+pa-contract = { path = "crates/contract" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
