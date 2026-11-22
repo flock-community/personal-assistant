@@ -36,6 +36,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Full debug info is linked into every test binary on Linux: target/ grew to 12 GB and filled the runner.
+  # Line tables keep file:line in backtraces at 5.5 GB. The test profile inherits this from dev.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   check:
