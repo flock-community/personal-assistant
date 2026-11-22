@@ -12,6 +12,7 @@ use pa_application::port::inbound::{
 };
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
+use pa_contract::model::retry_request::RetryRequest;
 use pa_domain::attachment::Attachment;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
@@ -93,30 +94,18 @@ struct AttachmentRefDto {
     attachment_id: String,
 }
 
-/// The user Messages a failed reply answered, to answer again (ADR 0052).
-#[derive(Deserialize)]
-pub(super) struct RetryReplyDto {
-    answers: Vec<String>,
-}
-
-impl RetryReplyDto {
-    /// The ids, or the description of the Problem that refuses them.
-    pub fn ids(&self) -> Result<Vec<MessageId>, String> {
-        self.answers
-            .iter()
-            .enumerate()
-            .map(|(i, id)| {
-                id.parse().map(MessageId).map_err(|_| format!("answers[{i}]")).and_then(|parsed| {
-                    if MESSAGE_ID.is_match(id) { Ok(parsed) } else { Err(format!("answers[{i}]")) }
-                })
-            })
-            .collect()
+/// The user Messages a failed reply answered, to answer again (ADR 0052): the ids, or the description of the Problem
+/// that refuses them. The generated `validate` names the fields the pattern refuses, in the contract's own words.
+pub(super) fn retry_ids(request: &RetryRequest) -> Result<Vec<MessageId>, String> {
+    if let Some(field) = request.validate().into_iter().next() {
+        return Err(field);
     }
-}
-
-#[derive(Deserialize)]
-pub(super) struct FindFactsDto {
-    pub request: String,
+    request
+        .answers
+        .iter()
+        .enumerate()
+        .map(|(i, id)| id.value.parse().map(MessageId).map_err(|_| format!("answers[{i}]")))
+        .collect()
 }
 
 /// What the user typed to confirm Erase Everything (ADR 0041).
@@ -429,11 +418,6 @@ pub(super) fn session_summary(listed: &SessionListItem) -> Value {
 pub(super) struct ApprovalAnswerDto {
     pub choice: String,
     pub reason: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct ModelChoiceDto {
-    pub name: String,
 }
 
 /// What the user is asked to approve: the exact arguments the Connector receives, keys sorted, to be shown in full.

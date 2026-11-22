@@ -34,10 +34,13 @@ use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, ro
 use super::Inbound;
 use dto::{
     ApprovalAnswerDto, ArchivedDto, AssignmentDto, DoneDto, DraftDto, DraftRevisionDto, EraseEverythingDto,
-    EraseFactsDto, FindFactsDto, MailDraftBodyDto, ModeCatalogDto, ModelChoiceDto, NameDto,
-    OpenSessionRequest, PositionDto, RetryReplyDto, SendMessagesDto, SyncSettingsDto, TaskBaseDto,
-    TaskChangeDto, TaskDraftDto, TokenDto, VaultChoiceDto,
+    EraseFactsDto, MailDraftBodyDto, ModeCatalogDto, NameDto, OpenSessionRequest, PositionDto,
+    SendMessagesDto, SyncSettingsDto, TaskBaseDto, TaskChangeDto, TaskDraftDto, TokenDto, VaultChoiceDto,
 };
+
+use pa_contract::model::find_facts_request::FindFactsRequest;
+use pa_contract::model::model_choice::ModelChoice;
+use pa_contract::model::retry_request::RetryRequest;
 
 mod params {
     topcoat::router::path_param!(pub id);
@@ -388,8 +391,8 @@ async fn remove_session_mail(cx: &Cx) -> Result<JsonResponse> {
 /// The user asks for a failed reply again (ADR 0052). Only the Messages still unanswered are answered; the reply
 /// streams over the ReplyStream.
 #[route(POST "/sessions/{id}/retry")]
-async fn retry_reply(cx: &Cx, JsonBody(body): JsonBody<RetryReplyDto>) -> Result<JsonResponse> {
-    let answers = match body.ids() {
+async fn retry_reply(cx: &Cx, JsonBody(body): JsonBody<RetryRequest>) -> Result<JsonResponse> {
+    let answers = match dto::retry_ids(&body) {
         Ok(answers) => answers,
         Err(field) => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field))),
     };
@@ -426,7 +429,7 @@ async fn get_audit(cx: &Cx) -> Result<JsonResponse> {
 
 /// The find step of Erase (ADR 0013): destroys nothing. A POST, so the user's words stay out of the URL and its logs.
 #[route(POST "/facts/find")]
-async fn find_facts(cx: &Cx, JsonBody(body): JsonBody<FindFactsDto>) -> Result<JsonResponse> {
+async fn find_facts(cx: &Cx, JsonBody(body): JsonBody<FindFactsRequest>) -> Result<JsonResponse> {
     let found = inbound(cx).erase.find(&body.request).await?;
     Ok(ok(Value::Array(found.iter().map(dto::erasable_fact).collect())))
 }
@@ -906,7 +909,7 @@ async fn list_models(cx: &Cx) -> Result<JsonResponse> {
 }
 
 #[route(PUT "/models/current")]
-async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoiceDto>) -> Result<JsonResponse> {
+async fn switch_model(cx: &Cx, JsonBody(body): JsonBody<ModelChoice>) -> Result<JsonResponse> {
     Ok(match inbound(cx).models.switch(&body.name).await {
         Ok(ModelSwitch::Switched(models)) => ok(dto::model_list(&models)),
         Ok(ModelSwitch::NotServed(_)) => problem(

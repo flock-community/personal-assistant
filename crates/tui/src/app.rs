@@ -245,8 +245,8 @@ pub fn ellipsize(text: &str, width: usize) -> String {
 
 /// The date and time the event has in the configured place, sliced from `start` so this machine's zone cannot move it.
 pub fn agenda_start(event: &CalendarEvent) -> String {
-    let time = if event.all_day { "all day" } else { event.start.get(11..16).unwrap_or_default() };
-    format!("{} {time:<7}", event.start.get(5..10).unwrap_or_default())
+    let time = if event.all_day { "all day" } else { event.start.value.get(11..16).unwrap_or_default() };
+    format!("{} {time:<7}", event.start.value.get(5..10).unwrap_or_default())
 }
 
 pub fn agenda_notice(calendar: Option<&Calendar>) -> Option<&'static str> {
@@ -653,11 +653,11 @@ impl App {
                 if self.session.is_none() {
                     let opened_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
                     self.session = Some(Session {
-                        session_id: receipt.session_id.clone(),
+                        session_id: receipt.session_id.value.clone(),
                         opened_at,
                         ..Default::default()
                     });
-                    fx.push(Effect::Follow(Some(receipt.session_id)));
+                    fx.push(Effect::Follow(Some(receipt.session_id.value)));
                 }
                 fx.push(Effect::ListSessions);
             }
@@ -1168,9 +1168,9 @@ fn assist_lines(assist: &MailAssist) -> Vec<Line<'static>> {
     };
     out.extend(assist.verdict.as_ref().map(verdict_lines).unwrap_or_default());
     if let Some(draft) = &assist.draft {
-        let day = DateTime::parse_from_rfc3339(&draft.kept_until)
+        let day = DateTime::parse_from_rfc3339(&draft.kept_until.value)
             .map(|t| t.with_timezone(&Local).format("%-d %b %Y").to_string())
-            .unwrap_or_else(|_| draft.kept_until.clone());
+            .unwrap_or_else(|_| draft.kept_until.value.clone());
         out.push(Line::styled(format!("Saved draft · Kept until {day}"), Style::new().fg(GOLD_DIM)));
         out.extend(draft.body.lines().map(|line| Line::raw(line.to_string())));
     }
@@ -1253,6 +1253,7 @@ pub fn role_color(role: Role) -> Option<Color> {
 mod tests {
     use super::*;
     use crate::api::RecalledFact;
+    use crate::api::{Instant as Stamp, MessageId, SessionId};
 
     pub(crate) fn app() -> App {
         App::new("http://127.0.0.1:8080", Instant::now(), "09:30".into())
@@ -1350,8 +1351,9 @@ mod tests {
                     .iter()
                     .map(|(title, start, all_day)| CalendarEvent {
                         title: title.to_string(),
-                        start: start.to_string(),
+                        start: Stamp { value: start.to_string() },
                         all_day: *all_day,
+                        ..Default::default()
                     })
                     .collect(),
             ),
@@ -1420,7 +1422,10 @@ mod tests {
         let id = sent_id(&type_line(&mut app, "hello"));
         app.handle(Event::Sent {
             message_id: id.clone(),
-            result: Ok(Receipt { session_id: "s-1".into(), accepted: vec![id.clone()] }),
+            result: Ok(Receipt {
+                session_id: SessionId { value: "s-1".into() },
+                accepted: vec![MessageId { value: id.clone() }],
+            }),
         });
         let ids = vec![id.clone()];
         app.handle(reply(ReplyKind::Delta, "s-1", &ids, "**Hel"));
@@ -1525,7 +1530,10 @@ mod tests {
         let id = batch.messages[0].message_id.clone();
         let fx = app.handle(Event::Sent {
             message_id: id.clone(),
-            result: Ok(Receipt { session_id: "s-2".into(), accepted: vec![id] }),
+            result: Ok(Receipt {
+                session_id: SessionId { value: "s-2".into() },
+                accepted: vec![MessageId { value: id }],
+            }),
         });
         assert_eq!(fx, vec![Effect::Follow(Some("s-2".into())), Effect::ListSessions]);
         assert_eq!(app.session_id().as_deref(), Some("s-2"));
@@ -1744,7 +1752,7 @@ mod tests {
                 verdict: Some(verdict(false, false, "pass")),
                 draft: Some(crate::api::MailDraft {
                     body: "Thursday works.".into(),
-                    kept_until: "2026-11-25T12:00:00Z".into(),
+                    kept_until: Stamp { value: "2026-11-25T12:00:00Z".into() },
                 }),
             }),
         });
@@ -2007,7 +2015,7 @@ mod tests {
             ceiling_gb: Some(14.64),
             fits: fits.iter().map(|s| s.to_string()).collect(),
             size_unknown: unknown.iter().map(|s| s.to_string()).collect(),
-            at: String::new(),
+            at: Stamp::default(),
         }
     }
 

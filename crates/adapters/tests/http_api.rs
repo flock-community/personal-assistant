@@ -122,6 +122,20 @@ async fn a_message_id_that_is_not_a_lowercase_uuid_or_a_time_without_offset_is_a
 }
 
 #[tokio::test]
+async fn a_retry_names_the_answer_that_is_not_a_lowercase_uuid() {
+    let api = api();
+    let answers =
+        json!({ "answers": [MessageId::mint().to_string(), "ABCDEF00-0000-4000-8000-000000000000"] });
+
+    let (status, problem) = api.call("POST", "/sessions/s-1/retry", Some(answers)).await;
+
+    assert_eq!(
+        (status, problem["code"].as_str(), problem["description"].as_str()),
+        (400, Some("invalid-fields"), Some("answers[1]"))
+    );
+}
+
+#[tokio::test]
 async fn an_onboarding_session_opens_with_the_opening_message_and_a_closed_session_takes_no_new_messages() {
     let api = api();
     let (status, session) = api.call("POST", "/sessions", Some(json!({ "onboarding": true }))).await;
@@ -2491,5 +2505,96 @@ mod sync {
             (status, saved["keptIds"].clone(), saved["intervalMinutes"].clone()),
             (200, json!(["p1"]), json!(10))
         );
+    }
+}
+
+/// What the types Wirespec 0.23.11 generates for Rust make of this backend's wire (PER-178).
+/// Each test pins today's answer; one that flips means the emitter changed.
+mod wirespec_wire {
+    use pa_contract::model::context_settings::ContextSettings;
+    use pa_contract::model::harness_settings::HarnessSettings;
+    use pa_contract::model::harness_view::HarnessView;
+    use pa_contract::model::instant::Instant;
+    use pa_contract::model::message_id::MessageId as WireMessageId;
+    use pa_contract::model::model_health::ModelHealth;
+    use pa_contract::model::model_list::ModelList;
+    use pa_contract::model::role::Role;
+    use pa_contract::model::send_messages::SendMessages;
+    use pa_contract::model::send_messages_receipt::SendMessagesReceipt;
+    use pa_contract::model::session::Session;
+    use pa_contract::model::session_summary::SessionSummary;
+    use pa_contract::model::user_message::UserMessage;
+
+    use super::*;
+
+    fn batch(attachments: Option<Vec<pa_contract::model::attachment::Attachment>>) -> SendMessages {
+        SendMessages {
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![UserMessage {
+                role: Role::USER,
+                message_id: WireMessageId { value: MessageId::mint().to_string() },
+                authored_at: Instant { value: "2026-09-24T10:00:00+02:00".into() },
+                text: "hi".into(),
+                mode: None,
+                attachments,
+            }],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_with_messages_does_not_read_as_the_generated_session_for_want_of_a_type_tag() {
+        let api = api();
+        let (_, receipt) = api.send(None, "hi").await;
+        let id = receipt["sessionId"].as_str().unwrap().to_string();
+        api.services.replies.idle(&SessionId(id.clone())).await;
+        let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+
+        let error = serde_json::from_value::<Session>(session).unwrap_err().to_string();
+
+        assert!(error.contains("missing field `type`"), "{error}");
+        let (_, list) = api.call("GET", "/sessions", None).await;
+        assert_eq!(serde_json::from_value::<Vec<SessionSummary>>(list).unwrap()[0].session_id.value, id);
+    }
+
+    #[tokio::test]
+    async fn a_generated_batch_is_refused_while_its_absent_attachments_go_out_as_null() {
+        let api = api();
+        let sent = serde_json::to_value(batch(None)).unwrap();
+        assert_eq!(sent["messages"][0]["attachments"], Value::Null);
+        assert_eq!(sent["clientGroupRef"], Value::Null);
+
+        let (status, _) = api.call("POST", "/messages", Some(sent)).await;
+        assert_eq!(status, 400);
+
+        let (status, receipt) =
+            api.call("POST", "/messages", Some(serde_json::to_value(batch(Some(vec![]))).unwrap())).await;
+        assert_eq!(status, 200);
+        assert_eq!(serde_json::from_value::<SendMessagesReceipt>(receipt).unwrap().accepted.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_generated_partial_harness_save_is_refused_for_the_nulls_of_the_fields_it_leaves_out() {
+        let api = api();
+        let save = HarnessSettings {
+            context: Some(ContextSettings { part5_floor: Some(2000), ..Default::default() }),
+            ..Default::default()
+        };
+        let (status, problem) = api.call("PUT", "/harness", Some(serde_json::to_value(save).unwrap())).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-setting")));
+        assert!(problem["description"].as_str().unwrap().ends_with(": must be a value"), "{problem}");
+    }
+
+    #[tokio::test]
+    async fn the_leaf_views_read_as_the_generated_types() {
+        let api = api();
+        let (_, health) = api.call("GET", "/models/health", None).await;
+        assert_eq!(serde_json::from_value::<ModelHealth>(health).unwrap().waiting, 0);
+        let (_, view) = api.call("GET", "/harness", None).await;
+        let view = serde_json::from_value::<HarnessView>(view).unwrap();
+        assert_eq!(view.settings.context.unwrap().window, Some(16000));
+        let (status, models) = api.call("GET", "/models", None).await;
+        assert_eq!(status, 200, "{models}");
+        serde_json::from_value::<ModelList>(models).unwrap();
     }
 }

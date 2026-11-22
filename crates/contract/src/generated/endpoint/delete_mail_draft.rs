@@ -1,0 +1,106 @@
+use super::super::wirespec::*;
+use regex;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Path {
+    pub id: String,
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Queries;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RequestHeaders;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Request {
+    pub path: Path,
+    pub method: Method,
+    pub queries: Queries,
+    pub headers: RequestHeaders,
+    pub body: (),
+}
+impl Request {
+    pub fn new(id: String) -> Self {
+        Request {
+            path: Path { id: id },
+            method: Method::DELETE,
+            queries: Queries {},
+            headers: RequestHeaders {},
+            body: ()
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Response {
+    Response204(Response204),
+}
+impl From<Response204> for Response { fn from(value: Response204) -> Self { Response::Response204(value) } }
+#[derive(Debug, Clone, PartialEq)]
+pub enum Response2XX {
+    Response204(Response204),
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResponseUnit {
+    Response204(Response204),
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response204Headers;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response204 {
+    pub status: i32,
+    pub headers: Response204Headers,
+    pub body: (),
+}
+impl Response204 {
+    pub fn new() -> Self {
+        Response204 {
+            status: 204_i32,
+            headers: Response204Headers {},
+            body: ()
+        }
+    }
+}
+pub mod DeleteMailDraft {
+    use super::*;
+    pub trait Handler {
+        async fn delete_mail_draft(&self, request: Request) -> Response;
+    }
+    pub trait Call {
+        async fn delete_mail_draft(&self, id: String) -> Response;
+    }
+    pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("mail"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>()), String::from("draft")], queries: std::collections::HashMap::new(), headers: std::collections::HashMap::new(), body: None };
+    }
+    pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> Request {
+        return Request::new(serialization.deserialize_path(&request.path[1], std::any::TypeId::of::<String>()));
+    }
+    pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
+        match response {
+            Response::Response204(r) => {
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: None };
+            }
+        }
+    }
+    pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> Response {
+        match response.status_code {
+            204_i32 => {
+                return Response::Response204(Response204::new());
+            }
+            _ => {
+                panic!("Cannot match response with status: {}", response.status_code);
+            }
+        }
+    }
+    impl<C: Client> Handler for C {
+        async fn delete_mail_draft(&self, request: Request) -> Response {
+            let raw = to_raw_request(self.serialization(), request);
+            let resp = self.transport().transport(&raw).await;
+            from_raw_response(self.serialization(), resp)
+        }
+    }
+    pub struct Api;
+    impl Server for Api {
+        type Req = Request;
+        type Res = Response;
+        fn path_template(&self) -> &'static str { "/mail/{id}/draft" }
+        fn method(&self) -> Method { Method::DELETE }
+    }
+}
