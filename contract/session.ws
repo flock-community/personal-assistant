@@ -117,6 +117,9 @@ type AuditExport {
   pages: AuditPage[]
 }
 
+/* Any endpoint that reads a JSON body answers 400 with code invalid-fields when the body is not the JSON it reads;
+   description names the field, or says what is wrong with the JSON. A body over the size the backend takes is 413
+   with code too-large. */
 type Problem {
   code: String,
   description: String?
@@ -142,10 +145,13 @@ endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachme
 }
 
 /* The bytes of an Attachment. An image or a video comes inline with its type; any other file as a download of type
-   application/octet-stream, so it never runs as a page of the client's origin. */
-endpoint GetAttachment GET /attachments/{id: AttachmentId} -> {
+   application/octet-stream, so it never runs as a page of the client's origin. Range asks for one span, bytes=start-end,
+   as WebKit does before it plays a video: 206 with that span, or 416 when the span is not in the file. */
+endpoint GetAttachment GET /attachments/{id: AttachmentId} # {`Range`: String?} -> {
   200 -> Bytes
+  206 -> Bytes
   404 -> Problem
+  416 -> Unit
 }
 
 /* A voice note the Android app recorded (ADR 0056). sessionId is the Session minted for its transcript; absent when nothing was said in the audio, so nothing was stored. Either way the phone deletes the voice note. */
@@ -158,6 +164,7 @@ type VoiceNoteReceipt {
 endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant} -> {
   200 -> VoiceNoteReceipt
   400 -> Problem
+  413 -> Problem
   422 -> Problem
   503 -> Problem
 }
@@ -173,6 +180,7 @@ type Transcript {
 endpoint PostTranscription POST Bytes /transcriptions -> {
   200 -> Transcript
   400 -> Problem
+  413 -> Problem
   422 -> Problem
   503 -> Problem
 }
@@ -185,6 +193,7 @@ type OpenSessionRequest {
 /* The user opens a Session (ADR 0011). A Session minted for a batch of captures never carries the opening Message. */
 endpoint OpenSession POST OpenSessionRequest /sessions -> {
   200 -> Session
+  400 -> Problem
 }
 
 /* Every Session with a Message from the user, open and closed, newest first. A Session the user has said nothing in is left out. */
@@ -643,16 +652,19 @@ type MailMessage {
 
 endpoint ListMailLabels GET /mail/labels -> {
   200 -> MailLabels
+  424 -> Problem
 }
 
 /* q is a Gmail search query; absent lists the inbox. after is the next of the page before. A failed read answers 424. */
 endpoint ListMail GET /mail ?{q: String?, after: String?} -> {
   200 -> MailList
+  424 -> Problem
 }
 
 endpoint GetMail GET /mail/{id: String} -> {
   200 -> MailMessage
   404 -> Problem
+  424 -> Problem
 }
 
 /* Mail assist (ADR 0038): what the local model writes about one mail, stored with a cap and a TTL. The model's flags
@@ -728,6 +740,7 @@ endpoint CheckMail POST /mail/{id: String}/verdict -> {
    SummarizeMail. */
 endpoint ReviseMailDraft POST DraftRevisionRequest /mail/{id: String}/draft/revision -> {
   200 -> DraftRevision
+  400 -> Problem
   404 -> Problem
   422 -> Problem
   424 -> Problem
@@ -738,6 +751,7 @@ endpoint ReviseMailDraft POST DraftRevisionRequest /mail/{id: String}/draft/revi
    is deleted to make room. 404 mail-not-found. 424 mail-unavailable. */
 endpoint SaveMailDraft PUT MailDraftBody /mail/{id: String}/draft -> {
   200 -> MailDraft
+  400 -> Problem
   404 -> Problem
   409 -> Problem
   424 -> Problem
@@ -1142,6 +1156,7 @@ type FindFactsRequest {
    store, so the client shows exactly what this returns. */
 endpoint FindFacts POST FindFactsRequest /facts/find -> {
   200 -> ErasableFact[]
+  400 -> Problem
 }
 
 /* The Facts the user confirmed in the client, in a control the model cannot trigger. */
@@ -1438,6 +1453,7 @@ endpoint DeleteProject DELETE /projects/{id: String} -> {
    its Tasks or Subtasks can be changed, or others put into it: 409 with code project-archived. It can be deleted. */
 endpoint ArchiveProject PUT ProjectArchived /projects/{id: String}/archived -> {
   200 -> Project
+  400 -> Problem
   404 -> Problem
   409 -> Problem
 }
@@ -1445,6 +1461,7 @@ endpoint ArchiveProject PUT ProjectArchived /projects/{id: String}/archived -> {
 /* Answers every Project in the order after the move. */
 endpoint MoveProject PUT Position /projects/{id: String}/position -> {
   200 -> Project[]
+  400 -> Problem
   404 -> Problem
 }
 
@@ -1501,6 +1518,7 @@ endpoint DeleteTask DELETE /tasks/{id: String} -> {
    the next Sync sends it, so the answer has pending true until then (ADR 0049). */
 endpoint SetTaskDone PUT TaskDone /tasks/{id: String}/done -> {
   200 -> Task
+  400 -> Problem
   404 -> Problem
   409 -> Problem
 }
@@ -1508,6 +1526,7 @@ endpoint SetTaskDone PUT TaskDone /tasks/{id: String}/done -> {
 /* Moves the Task to the position in the global rank. Answers every Task in the order after the move. */
 endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
   200 -> Task[]
+  400 -> Problem
   404 -> Problem
   409 -> Problem
 }
@@ -1516,6 +1535,7 @@ endpoint MoveTask PUT Position /tasks/{id: String}/position -> {
    task-not-found or project-not-found. */
 endpoint AssignTask PUT TaskProject /tasks/{id: String}/project -> {
   200 -> Task
+  400 -> Problem
   404 -> Problem
   409 -> Problem
 }
@@ -1562,6 +1582,7 @@ endpoint DeleteSubtask DELETE /subtasks/{id: String} -> {
 /* Marks the Subtask done, or not done for false. A linked Subtask is sent as a Linked Task is (pending). */
 endpoint SetSubtaskDone PUT TaskDone /subtasks/{id: String}/done -> {
   200 -> Subtask
+  400 -> Problem
   404 -> Problem
   409 -> Problem
 }
@@ -1570,6 +1591,7 @@ endpoint SetSubtaskDone PUT TaskDone /subtasks/{id: String}/done -> {
    move. The global rank is not touched. */
 endpoint MoveSubtask PUT Position /subtasks/{id: String}/position -> {
   200 -> Subtask[]
+  400 -> Problem
   404 -> Problem
   409 -> Problem
 }

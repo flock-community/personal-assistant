@@ -2,6 +2,7 @@ use super::super::wirespec::*;
 use super::super::endpoint::find_facts;
 use super::super::model::find_facts_request::FindFactsRequest;
 use super::super::model::erasable_fact::ErasableFact;
+use super::super::model::problem::Problem;
 
 pub struct FindFactsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,

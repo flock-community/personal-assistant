@@ -29,10 +29,10 @@ export namespace PostVoiceNote {
   })
   export type Response<T = unknown> = Response2XX | Response4XX | Response5XX | ResponseVoiceNoteReceipt | ResponseProblem
   export type Response2XX<T = unknown> = Response200
-  export type Response4XX<T = unknown> = Response400 | Response422
+  export type Response4XX<T = unknown> = Response400 | Response413 | Response422
   export type Response5XX<T = unknown> = Response503
   export type ResponseVoiceNoteReceipt = Response200
-  export type ResponseProblem = Response400 | Response422 | Response503
+  export type ResponseProblem = Response400 | Response413 | Response422 | Response503
   export type Response200Headers = {}
   export type Response200 = {
     "status": 200,
@@ -54,6 +54,18 @@ export namespace PostVoiceNote {
   export type Response400Params = {"body": Problem}
   export const response400 = (params: Response400Params): Response400 => ({
     status: 400,
+    headers: {},
+    body: params.body,
+  })
+  export type Response413Headers = {}
+  export type Response413 = {
+    "status": 413,
+    "headers": Response413Headers,
+    "body": Problem,
+  }
+  export type Response413Params = {"body": Problem}
+  export const response413 = (params: Response413Params): Response413 => ({
+    status: 413,
     headers: {},
     body: params.body,
   })
@@ -103,6 +115,10 @@ export namespace PostVoiceNote {
         const r = response as Response400;
         return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
       }
+      case 413: {
+        const r = response as Response413;
+        return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
+      }
       case 422: {
         const r = response as Response422;
         return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
@@ -123,6 +139,9 @@ export namespace PostVoiceNote {
         break;
       case 400:
         return response400({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});
+        break;
+      case 413:
+        return response413({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});
         break;
       case 422:
         return response422({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});

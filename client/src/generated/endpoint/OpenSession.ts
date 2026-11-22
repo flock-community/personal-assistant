@@ -2,6 +2,7 @@
 import type {Wirespec} from '../Wirespec';
 import {type OpenSessionRequest} from '../model'
 import {type Session} from '../model'
+import {type Problem} from '../model'
 
 export namespace OpenSession {
   export type Path = {}
@@ -22,9 +23,11 @@ export namespace OpenSession {
     headers: {},
     body: params.body,
   })
-  export type Response<T = unknown> = Response2XX | ResponseSession
+  export type Response<T = unknown> = Response2XX | Response4XX | ResponseSession | ResponseProblem
   export type Response2XX<T = unknown> = Response200
+  export type Response4XX<T = unknown> = Response400
   export type ResponseSession = Response200
+  export type ResponseProblem = Response400
   export type Response200Headers = {}
   export type Response200 = {
     "status": 200,
@@ -34,6 +37,18 @@ export namespace OpenSession {
   export type Response200Params = {"body": Session}
   export const response200 = (params: Response200Params): Response200 => ({
     status: 200,
+    headers: {},
+    body: params.body,
+  })
+  export type Response400Headers = {}
+  export type Response400 = {
+    "status": 400,
+    "headers": Response400Headers,
+    "body": Problem,
+  }
+  export type Response400Params = {"body": Problem}
+  export const response400 = (params: Response400Params): Response400 => ({
+    status: 400,
     headers: {},
     body: params.body,
   })
@@ -55,6 +70,10 @@ export namespace OpenSession {
         const r = response as Response200;
         return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Session") };
       }
+      case 400: {
+        const r = response as Response400;
+        return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
+      }
       default: {
         throw new Error('Cannot match response with status:');
       }
@@ -64,6 +83,9 @@ export namespace OpenSession {
     switch (response.statusCode) {
       case 200:
         return response200({"body": response.body != null ? serialization.deserializeBody(response.body, "Session") : (() => { throw new Error('body is null') })()});
+        break;
+      case 400:
+        return response400({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});
         break;
       default:
         throw new Error('Cannot match response with status:');

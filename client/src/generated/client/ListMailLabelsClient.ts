@@ -2,6 +2,7 @@
 import type {Wirespec} from '../Wirespec';
 import {ListMailLabels} from '../endpoint/ListMailLabels'
 import {type MailLabels} from '../model'
+import {type Problem} from '../model'
 
 export const listMailLabelsClient = (serialization: Wirespec.Serialization, transportation: Wirespec.Transportation) => ({
   listMailLabels: async (): Promise<ListMailLabels.Response<unknown>> => {

@@ -26,9 +26,9 @@ export namespace GetMail {
   })
   export type Response<T = unknown> = Response2XX | Response4XX | ResponseMailMessage | ResponseProblem
   export type Response2XX<T = unknown> = Response200
-  export type Response4XX<T = unknown> = Response404
+  export type Response4XX<T = unknown> = Response404 | Response424
   export type ResponseMailMessage = Response200
-  export type ResponseProblem = Response404
+  export type ResponseProblem = Response404 | Response424
   export type Response200Headers = {}
   export type Response200 = {
     "status": 200,
@@ -50,6 +50,18 @@ export namespace GetMail {
   export type Response404Params = {"body": Problem}
   export const response404 = (params: Response404Params): Response404 => ({
     status: 404,
+    headers: {},
+    body: params.body,
+  })
+  export type Response424Headers = {}
+  export type Response424 = {
+    "status": 424,
+    "headers": Response424Headers,
+    "body": Problem,
+  }
+  export type Response424Params = {"body": Problem}
+  export const response424 = (params: Response424Params): Response424 => ({
+    status: 424,
     headers: {},
     body: params.body,
   })
@@ -75,6 +87,10 @@ export namespace GetMail {
         const r = response as Response404;
         return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
       }
+      case 424: {
+        const r = response as Response424;
+        return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
+      }
       default: {
         throw new Error('Cannot match response with status:');
       }
@@ -87,6 +103,9 @@ export namespace GetMail {
         break;
       case 404:
         return response404({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});
+        break;
+      case 424:
+        return response424({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});
         break;
       default:
         throw new Error('Cannot match response with status:');

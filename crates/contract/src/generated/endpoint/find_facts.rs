@@ -2,6 +2,7 @@ use super::super::wirespec::*;
 use regex;
 use super::super::model::find_facts_request::FindFactsRequest;
 use super::super::model::erasable_fact::ErasableFact;
+use super::super::model::problem::Problem;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Path;
@@ -31,15 +32,25 @@ impl Request {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response {
     Response200(Response200),
+    Response400(Response400),
 }
 impl From<Response200> for Response { fn from(value: Response200) -> Self { Response::Response200(value) } }
+impl From<Response400> for Response { fn from(value: Response400) -> Self { Response::Response400(value) } }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response2XX {
     Response200(Response200),
 }
 #[derive(Debug, Clone, PartialEq)]
+pub enum Response4XX {
+    Response400(Response400),
+}
+#[derive(Debug, Clone, PartialEq)]
 pub enum ResponseListErasableFact {
     Response200(Response200),
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResponseProblem {
+    Response400(Response400),
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response200Headers;
@@ -54,6 +65,23 @@ impl Response200 {
         Response200 {
             status: 200_i32,
             headers: Response200Headers {},
+            body: body
+        }
+    }
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response400Headers;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response400 {
+    pub status: i32,
+    pub headers: Response400Headers,
+    pub body: Problem,
+}
+impl Response400 {
+    pub fn new(body: Problem) -> Self {
+        Response400 {
+            status: 400_i32,
+            headers: Response400Headers {},
             body: body
         }
     }
@@ -77,12 +105,18 @@ pub mod FindFacts {
             Response::Response200(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Vec<ErasableFact>>())) };
             }
+            Response::Response400(r) => {
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+            }
         }
     }
     pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> std::result::Result<Response, WirespecError> {
         match response.status_code {
             200_i32 => {
                 return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<ErasableFact>>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+            }
+            400_i32 => {
+                return Ok(Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
                 return Err(WirespecError::UnexpectedStatus(response.status_code));

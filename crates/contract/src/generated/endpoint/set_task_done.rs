@@ -34,10 +34,12 @@ impl Request {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response {
     Response200(Response200),
+    Response400(Response400),
     Response404(Response404),
     Response409(Response409),
 }
 impl From<Response200> for Response { fn from(value: Response200) -> Self { Response::Response200(value) } }
+impl From<Response400> for Response { fn from(value: Response400) -> Self { Response::Response400(value) } }
 impl From<Response404> for Response { fn from(value: Response404) -> Self { Response::Response404(value) } }
 impl From<Response409> for Response { fn from(value: Response409) -> Self { Response::Response409(value) } }
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +48,7 @@ pub enum Response2XX {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response4XX {
+    Response400(Response400),
     Response404(Response404),
     Response409(Response409),
 }
@@ -55,6 +58,7 @@ pub enum ResponseTask {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResponseProblem {
+    Response400(Response400),
     Response404(Response404),
     Response409(Response409),
 }
@@ -71,6 +75,23 @@ impl Response200 {
         Response200 {
             status: 200_i32,
             headers: Response200Headers {},
+            body: body
+        }
+    }
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response400Headers;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response400 {
+    pub status: i32,
+    pub headers: Response400Headers,
+    pub body: Problem,
+}
+impl Response400 {
+    pub fn new(body: Problem) -> Self {
+        Response400 {
+            status: 400_i32,
+            headers: Response400Headers {},
             body: body
         }
     }
@@ -128,6 +149,9 @@ pub mod SetTaskDone {
             Response::Response200(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Task>())) };
             }
+            Response::Response400(r) => {
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+            }
             Response::Response404(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
@@ -140,6 +164,9 @@ pub mod SetTaskDone {
         match response.status_code {
             200_i32 => {
                 return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Task>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+            }
+            400_i32 => {
+                return Ok(Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             404_i32 => {
                 return Ok(Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));

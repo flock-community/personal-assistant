@@ -27,10 +27,10 @@ export namespace ReviseMailDraft {
   })
   export type Response<T = unknown> = Response2XX | Response4XX | Response5XX | ResponseDraftRevision | ResponseProblem
   export type Response2XX<T = unknown> = Response200
-  export type Response4XX<T = unknown> = Response404 | Response422 | Response424
+  export type Response4XX<T = unknown> = Response400 | Response404 | Response422 | Response424
   export type Response5XX<T = unknown> = Response503
   export type ResponseDraftRevision = Response200
-  export type ResponseProblem = Response404 | Response422 | Response424 | Response503
+  export type ResponseProblem = Response400 | Response404 | Response422 | Response424 | Response503
   export type Response200Headers = {}
   export type Response200 = {
     "status": 200,
@@ -40,6 +40,18 @@ export namespace ReviseMailDraft {
   export type Response200Params = {"body": DraftRevision}
   export const response200 = (params: Response200Params): Response200 => ({
     status: 200,
+    headers: {},
+    body: params.body,
+  })
+  export type Response400Headers = {}
+  export type Response400 = {
+    "status": 400,
+    "headers": Response400Headers,
+    "body": Problem,
+  }
+  export type Response400Params = {"body": Problem}
+  export const response400 = (params: Response400Params): Response400 => ({
+    status: 400,
     headers: {},
     body: params.body,
   })
@@ -109,6 +121,10 @@ export namespace ReviseMailDraft {
         const r = response as Response200;
         return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "DraftRevision") };
       }
+      case 400: {
+        const r = response as Response400;
+        return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
+      }
       case 404: {
         const r = response as Response404;
         return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
@@ -134,6 +150,9 @@ export namespace ReviseMailDraft {
     switch (response.statusCode) {
       case 200:
         return response200({"body": response.body != null ? serialization.deserializeBody(response.body, "DraftRevision") : (() => { throw new Error('body is null') })()});
+        break;
+      case 400:
+        return response400({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});
         break;
       case 404:
         return response404({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});

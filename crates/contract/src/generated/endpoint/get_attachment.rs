@@ -10,7 +10,9 @@ pub struct Path {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Queries;
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct RequestHeaders;
+pub struct RequestHeaders {
+    pub range: Option<String>,
+}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Request {
     pub path: Path,
@@ -20,12 +22,12 @@ pub struct Request {
     pub body: (),
 }
 impl Request {
-    pub fn new(id: AttachmentId) -> Self {
+    pub fn new(id: AttachmentId, range: Option<String>) -> Self {
         Request {
             path: Path { id: id },
             method: Method::GET,
             queries: Queries {},
-            headers: RequestHeaders {},
+            headers: RequestHeaders { range: range },
             body: ()
         }
     }
@@ -33,25 +35,36 @@ impl Request {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response {
     Response200(Response200),
+    Response206(Response206),
     Response404(Response404),
+    Response416(Response416),
 }
 impl From<Response200> for Response { fn from(value: Response200) -> Self { Response::Response200(value) } }
+impl From<Response206> for Response { fn from(value: Response206) -> Self { Response::Response206(value) } }
 impl From<Response404> for Response { fn from(value: Response404) -> Self { Response::Response404(value) } }
+impl From<Response416> for Response { fn from(value: Response416) -> Self { Response::Response416(value) } }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response2XX {
     Response200(Response200),
+    Response206(Response206),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response4XX {
     Response404(Response404),
+    Response416(Response416),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResponseBytes {
     Response200(Response200),
+    Response206(Response206),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResponseProblem {
     Response404(Response404),
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResponseUnit {
+    Response416(Response416),
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response200Headers;
@@ -66,6 +79,23 @@ impl Response200 {
         Response200 {
             status: 200_i32,
             headers: Response200Headers {},
+            body: body
+        }
+    }
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response206Headers;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response206 {
+    pub status: i32,
+    pub headers: Response206Headers,
+    pub body: Vec<u8>,
+}
+impl Response206 {
+    pub fn new(body: Vec<u8>) -> Self {
+        Response206 {
+            status: 206_i32,
+            headers: Response206Headers {},
             body: body
         }
     }
@@ -87,27 +117,50 @@ impl Response404 {
         }
     }
 }
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response416Headers;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response416 {
+    pub status: i32,
+    pub headers: Response416Headers,
+    pub body: (),
+}
+impl Response416 {
+    pub fn new() -> Self {
+        Response416 {
+            status: 416_i32,
+            headers: Response416Headers {},
+            body: ()
+        }
+    }
+}
 pub mod GetAttachment {
     use super::*;
     pub trait Handler {
         async fn get_attachment(&self, request: Request) -> Response;
     }
     pub trait Call {
-        async fn get_attachment(&self, id: AttachmentId) -> std::result::Result<Response, WirespecError>;
+        async fn get_attachment(&self, id: AttachmentId, range: Option<String>) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("attachments"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<AttachmentId>())], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("attachments"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<AttachmentId>())], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::from([(String::from("Range"), request.headers.range.as_ref().map(|it| serialization.serialize_param(it, std::any::TypeId::of::<String>())).unwrap_or(Vec::<String>::new()))]), body: None };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(serialization.deserialize_path(&request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?, std::any::TypeId::of::<AttachmentId>())?));
+        return Ok(Request::new(serialization.deserialize_path(&request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?, std::any::TypeId::of::<AttachmentId>())?, request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Range")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<String>())).transpose()?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
             Response::Response200(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Vec<u8>>())) };
             }
+            Response::Response206(r) => {
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Vec<u8>>())) };
+            }
             Response::Response404(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+            }
+            Response::Response416(r) => {
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
             }
         }
     }
@@ -116,8 +169,14 @@ pub mod GetAttachment {
             200_i32 => {
                 return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
+            206_i32 => {
+                return Ok(Response::Response206(Response206::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+            }
             404_i32 => {
                 return Ok(Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+            }
+            416_i32 => {
+                return Ok(Response::Response416(Response416::new()));
             }
             _ => {
                 return Err(WirespecError::UnexpectedStatus(response.status_code));
