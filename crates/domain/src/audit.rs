@@ -394,8 +394,9 @@ impl<'a> Pages<'a> {
     }
 
     fn disclosure_line(&self, disclosure: &Disclosure) -> String {
+        let destination = disclosure.destination.as_ref().map(|d| format!(" → {d}")).unwrap_or_default();
         format!(
-            "{} · {} {} · {} · {} · {}",
+            "{} · {} {} · {}{destination} · {} · {}",
             minute(disclosure.disclosed_at),
             disclosure.connector,
             disclosure.tool,

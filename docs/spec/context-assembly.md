@@ -115,7 +115,8 @@ Recall fires before every reply (ADR 0015). The backend runs it; the model does 
   vector, so ties favour the batch (ADR 0015 amendment). The vector query embeds the batch, and the window, each on
   its own.
 - **Search target.** All currently valid Statements, across all Threads. A keyword match scores by full-text match,
-  every word weighted the same; a vector match scores by cosine distance (ADR 0017).
+  every word weighted the same, on the Statement and on its Dutch and English stems, so another inflection of a word
+  matches too (ADR 0062); a vector match scores by cosine distance (ADR 0017).
 - **Left out.** Facts that part 2 or part 3 already show (not the ones their caps cut), and Facts whose source Message is in part 5 or in the current
   batch: the model reads that Message verbatim. The rule matches Message ids, so a Fact from another Session is never
   left out.
@@ -136,8 +137,8 @@ punctuation from folding into phrases) removed the floor's only purpose: Abstent
 and at 0.0 once that fix lands (6/8, up from 2/8 before it). A floor also remains wrong in kind for a store that starts
 empty: idf is exactly `ln(1) = 0` on a store as small as two Facts, so any floor above 0 makes keyword search return
 nothing during a new user's first sessions — a production defect, not a test artefact. Seven tests against stores of
-one to three Facts already failed with min-score 2 set. PER-79 (the tokenizer change) still changes every bm25 score
-and may need its own evaluation.
+one to three Facts already failed with min-score 2 set. PER-79 (the Dutch and English stems, ADR 0062) changed every
+bm25 score; with no floor applied, it needed no new sweep, only its own evaluation row.
 
 ## Presentation
 

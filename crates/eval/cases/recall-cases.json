@@ -721,6 +721,62 @@
       ],
       "batch": ["Did we ever settle anything about that?"],
       "expected": ["fence-quote"]
+    },
+    {
+      "name": "stolen bike (Dutch, plurals)",
+      "kind": "INFLECTION",
+      "facts": [{ "key": "stolen-nl", "statement": "Mijn fiets is vorige maand gestolen bij het station.", "daysAgo": 30 }],
+      "batch": ["Welke van mijn fietsen is bij een van de stations verdwenen?"],
+      "expected": ["stolen-nl"]
+    },
+    {
+      "name": "fear of flying (Dutch, verb form and plural)",
+      "kind": "INFLECTION",
+      "facts": [{ "key": "no-flying-nl", "statement": "Ik heb een hekel aan vliegen en neem liever de trein.", "daysAgo": 60 }],
+      "batch": ["Vlieg ik graag, of reis ik met treinen?"],
+      "expected": ["no-flying-nl"]
+    },
+    {
+      "name": "night shifts (Dutch, plural and singular)",
+      "kind": "INFLECTION",
+      "facts": [{ "key": "night-shifts-nl", "statement": "Anouk werkt deze maand in nachtdiensten.", "daysAgo": 10 }],
+      "batch": ["In welke maanden heeft ze een nachtdienst?"],
+      "expected": ["night-shifts-nl"]
+    },
+    {
+      "name": "photography course budget (Dutch, plurals)",
+      "kind": "INFLECTION",
+      "facts": [{ "key": "cursus-budget-nl", "statement": "We hebben 300 euro budget vrijgemaakt voor de fotografiecursus.", "daysAgo": 20 }],
+      "batch": ["Welke budgetten hadden we voor fotografiecursussen?"],
+      "expected": ["cursus-budget-nl"]
+    },
+    {
+      "name": "car insurance (English, plural and -ing)",
+      "kind": "INFLECTION",
+      "facts": [{ "key": "insurance-en", "statement": "My car insurance with Centraal Beheer renews on 1 November.", "daysAgo": 200 }],
+      "batch": ["Are any of my insurances renewing soon?"],
+      "expected": ["insurance-en"]
+    },
+    {
+      "name": "fear of the dentist (English, plural)",
+      "kind": "INFLECTION",
+      "facts": [{ "key": "dentist-en", "statement": "I have been afraid of the dentist since a bad root canal treatment.", "daysAgo": 300 }],
+      "batch": ["Do dentists still scare me?"],
+      "expected": ["dentist-en"]
+    },
+    {
+      "name": "neighbours (English, singular and plural)",
+      "kind": "INFLECTION",
+      "facts": [{ "key": "neighbours-en", "statement": "Our next-door neighbours are Fatima and Karim, who have a big dog.", "daysAgo": 90 }],
+      "batch": ["Which neighbour owns the dogs?"],
+      "expected": ["neighbours-en"]
+    },
+    {
+      "name": "physio running limit (English, -ing, singular and plural)",
+      "kind": "INFLECTION",
+      "facts": [{ "key": "physio-limit-en", "statement": "My physiotherapist said I should not run more than 15 kilometres until my knee is stronger.", "daysAgo": 25 }],
+      "batch": ["How many kilometre can I be running on these knees?"],
+      "expected": ["physio-limit-en"]
     }
   ]
 }

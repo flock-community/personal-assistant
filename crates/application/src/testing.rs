@@ -29,19 +29,22 @@ use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, Link, NewTask, Notice, PendingChange, Project, RemoteProject,
     RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges, linked_title, moved,
 };
-use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
+use pa_domain::vault::{
+    ConflictedNote, MAX_READ_BYTES, SYNC_CONFLICTS_FOLDER, TRASH_FOLDER, Vault, VaultChoice, VaultNote,
+    conflicted_notes, is_sync_conflict, note_to_change, note_to_write, note_version, trash_name, vault_path,
+};
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
     Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData, ExtensionDescription,
     ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedSession,
-    MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NotebookFolder,
-    PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore,
-    ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
-    StoreError, StreamedReply, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore,
-    ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore,
-    VaultText, WrittenNote, WrittenPage,
+    MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED,
+    NOTE_CUT, NotebookFolder, PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension,
+    RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels,
+    SessionRepository, SessionStateStore, StoreError, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY,
+    TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry,
+    VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
 
@@ -2025,6 +2028,16 @@ impl DisclosureStore for InMemoryStore {
     fn exists_for(&self, approval_id: ApprovalId) -> Result<bool, StoreError> {
         Ok(self.with(|s| s.disclosures.iter().any(|d| d.approval_id == approval_id)))
     }
+
+    fn set_destination(&self, id: DisclosureId, destination: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.disclosures
+                .iter_mut()
+                .filter(|d| d.id == id)
+                .for_each(|d| d.destination = Some(destination.into()))
+        });
+        Ok(())
+    }
 }
 
 impl HarnessStore for InMemoryStore {
@@ -2299,6 +2312,7 @@ impl InMemoryVault {
             .lock()
             .unwrap()
             .iter()
+            .filter(|(path, _)| !path.starts_with('.'))
             .map(|(path, (content, at))| VaultNote {
                 path: path.clone(),
                 modified: *at,
@@ -2344,7 +2358,12 @@ impl VaultFolder for InMemoryVault {
     fn read(&self, _: &Vault, note: &str) -> Result<VaultText, VaultError> {
         let path = vault_path(note).map_err(refused)?.join("/");
         let text = self.get(&path).ok_or_else(|| VaultError("There is no such note.".into()))?;
-        Ok(VaultText { text, truncated: false })
+        if text.len() > MAX_READ_BYTES {
+            let cut =
+                text.char_indices().take_while(|(at, _)| *at < MAX_READ_BYTES).map(|(_, c)| c).collect();
+            return Ok(VaultText { text: cut, truncated: true, version: None });
+        }
+        Ok(VaultText { version: Some(note_version(text.as_bytes())), text, truncated: false })
     }
 
     fn search(&self, _: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
@@ -2365,8 +2384,8 @@ impl VaultFolder for InMemoryVault {
         Ok(self.summaries().into_iter().take(limit).collect())
     }
 
-    fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError> {
-        let path = format!("{}/{}", vault.writable_folder, note_to_write(note).map_err(refused)?.join("/"));
+    fn create(&self, _: &Vault, note: &str, content: &str) -> Result<String, VaultError> {
+        let path = note_to_write(note).map_err(refused)?.join("/");
         let mut notes = self.notes.lock().unwrap();
         if notes.contains_key(&path) {
             return Err(VaultError("A note with that name exists; choose another name.".into()));
@@ -2376,8 +2395,52 @@ impl VaultFolder for InMemoryVault {
         Ok(path)
     }
 
-    fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
-        let path = format!("{}/{}", vault.writable_folder, note_to_write(note).map_err(refused)?.join("/"));
+    fn whole(&self, _: &Vault, note: &str) -> Result<WholeNote, VaultError> {
+        let path = note_to_change(note).map_err(refused)?.join("/");
+        let text = self.get(&path).ok_or_else(|| VaultError("There is no such note or folder.".into()))?;
+        if text.len() > MAX_READ_BYTES {
+            return Err(VaultError(NOTE_CUT.into()));
+        }
+        Ok(WholeNote { path, version: note_version(text.as_bytes()), text })
+    }
+
+    fn replace(&self, vault: &Vault, note: &str, version: &str, text: &str) -> Result<(), VaultError> {
+        if self.whole(vault, note)?.version != version {
+            return Err(VaultError(NOTE_CHANGED.into()));
+        }
+        let path = note_to_change(note).map_err(refused)?.join("/");
+        let at = "2026-09-25T10:00:00Z".parse().expect("valid instant");
+        self.notes.lock().unwrap().insert(path, (text.into(), at));
+        Ok(())
+    }
+
+    fn trash(&self, vault: &Vault, note: &str, version: &str) -> Result<String, VaultError> {
+        if self.whole(vault, note)?.version != version {
+            return Err(VaultError(NOTE_CHANGED.into()));
+        }
+        let destination = self.trash_destination(vault, note)?;
+        let path = note_to_change(note).map_err(refused)?.join("/");
+        let mut notes = self.notes.lock().unwrap();
+        let moved = notes.remove(&path).expect("checked above");
+        notes.insert(destination.clone(), moved);
+        Ok(destination)
+    }
+
+    fn trash_destination(&self, _: &Vault, note: &str) -> Result<String, VaultError> {
+        let parts = note_to_change(note).map_err(refused)?;
+        let name = parts.last().expect("a note has a name");
+        let notes = self.notes.lock().unwrap();
+        if notes.contains_key(TRASH_FOLDER) {
+            return Err(VaultError("The vault's .trash is not a folder.".into()));
+        }
+        Ok((0..)
+            .map(|number| format!("{TRASH_FOLDER}/{}", trash_name(name, number)))
+            .find(|destination| !notes.contains_key(destination))
+            .expect("a free name"))
+    }
+
+    fn erase_written(&self, _: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
+        let path = vault_path(note).map_err(refused)?.join("/");
         let mut notes = self.notes.lock().unwrap();
         match notes.get(&path) {
             None => Ok(WrittenNote::Gone),
@@ -2387,6 +2450,34 @@ impl VaultFolder for InMemoryVault {
                 Ok(WrittenNote::Erased)
             }
         }
+    }
+
+    fn sync_conflict(&self, _: &Vault, note: &str) -> Result<SyncConflict, VaultError> {
+        let path = vault_path(note).map_err(refused)?.join("/");
+        let notes = self.notes.lock().unwrap();
+        let (text, _) = notes.get(&path).ok_or_else(|| VaultError("There is no such note.".into()))?;
+        let (folder, name) = path.rsplit_once('/').map_or(("", path.as_str()), |(f, n)| (f, n));
+        let conflicts: Vec<String> = notes
+            .keys()
+            .filter(|other| {
+                let (other_folder, other_name) =
+                    other.rsplit_once('/').map_or(("", other.as_str()), |(f, n)| (f, n));
+                other_folder == folder && is_sync_conflict(name, other_name)
+            })
+            .cloned()
+            .collect();
+        if conflicts.is_empty() {
+            return Err(VaultError("The note has no sync conflict files.".into()));
+        }
+        Ok(SyncConflict { text: text.clone(), conflicts })
+    }
+
+    fn sync_conflicts(&self, vault: &Vault) -> Result<Vec<ConflictedNote>, VaultError> {
+        let archive = format!("{}/{SYNC_CONFLICTS_FOLDER}/", vault.writable_folder);
+        let notes = self.notes.lock().unwrap();
+        Ok(conflicted_notes(notes.keys().map(String::as_str).filter(|path| {
+            !path.starts_with(&archive) && !path.split('/').any(|part| part.starts_with('.'))
+        })))
     }
 }
 

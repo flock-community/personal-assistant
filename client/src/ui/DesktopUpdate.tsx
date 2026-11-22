@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 /** The desktop app's control endpoint (ADR 0035), which `vite preview` proxies at /desktop. */
 export type DesktopState = { updateAvailable: boolean; relaunchPending: boolean; busy: string | null };
 export type CheckOutcome = "available" | "current" | "failed" | "busy";
-type Work = "checking" | "updating" | "relaunching";
+type Work = "checking" | "updating" | "restarting";
 
 const CONFIRM = { "x-desktop-control": "1" };
 const IDLE_POLL_MS = 60_000;
@@ -42,7 +42,7 @@ export function DesktopUpdate() {
   // The client restarts with the stack, so an update or relaunch is over once the app answered idle after going away.
   const interrupted = useRef(false);
 
-  const restarting = work === "updating" || work === "relaunching";
+  const restarting = work === "updating" || work === "restarting";
 
   const poll = useCallback(async () => {
     const next = await readState().catch(() => null);
@@ -131,22 +131,20 @@ export function DesktopUpdate() {
       <span id="desktop-update-outcome" role="status" className="sr-only">
         {outcome ? outcomeText[outcome] : ""}
       </span>
-      {(state.relaunchPending || running === "relaunching") && (
-        <button
-          type="button"
-          onClick={running ? undefined : () => start("relaunching", "/desktop/relaunch")}
-          aria-disabled={running !== null}
-          aria-busy={running === "relaunching"}
-          className="hud-button hud-button-quiet min-w-11 flex-none"
-          title={running === "relaunching" ? "Restarting the app" : "Quit and open the rebuilt app"}
-        >
-          {running === "relaunching" && <span aria-hidden="true" className="progress-edge" />}
-          <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-none">
-            <path d="M13 8a5 5 0 1 1-1.5-3.5M12 1.5V5H8.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-          </svg>
-          <span className="sr-only sm:not-sr-only">Restart</span>
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={running ? undefined : () => start("restarting", state.relaunchPending ? "/desktop/relaunch" : "/desktop/restart")}
+        aria-disabled={running !== null}
+        aria-busy={running === "restarting"}
+        className="hud-button hud-button-quiet min-w-11 flex-none"
+        title={running === "restarting" ? "Restarting" : state.relaunchPending ? "Quit and open the rebuilt app" : "Restart the backend, the model server and the client"}
+      >
+        {running === "restarting" && <span aria-hidden="true" className="progress-edge" />}
+        <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-none">
+          <path d="M13 8a5 5 0 1 1-1.5-3.5M12 1.5V5H8.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+        </svg>
+        <span className="sr-only sm:not-sr-only">Restart</span>
+      </button>
     </>
   );
 }

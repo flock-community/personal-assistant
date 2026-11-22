@@ -58,7 +58,7 @@ fn choice(text: &str, column: usize) -> rusqlite::Result<ApprovalChoice> {
     ApprovalChoice::parse(text).ok_or_else(|| invalid(column, "unknown choice"))
 }
 
-const APPROVAL_COLUMNS: &str = "id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments, arguments_hash, answers, reply_id, exchanges, requested_at, status, choice, reason, result, resumed, progress";
+const APPROVAL_COLUMNS: &str = "id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments, arguments_hash, answers, reply_id, exchanges, requested_at, status, choice, reason, result, resumed, progress, diff";
 
 fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
     let offered: String = row.get(5)?;
@@ -76,6 +76,7 @@ fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
             .collect::<Result<_, _>>()?,
         call: ToolCall { id: row.get(6)?, name: row.get(7)?, arguments: row.get(8)? },
         arguments_hash: row.get(9)?,
+        diff: row.get(20)?,
         answers: split_ids(&row.get::<_, String>(10)?).into_iter().map(MessageId).collect(),
         reply_id: message_id(row.get(11)?),
         exchanges: from_json(&row.get::<_, String>(12)?)?,
@@ -158,8 +159,8 @@ impl ApprovalStore for SqliteStore {
         self.with(|c| {
             c.execute(
                 "INSERT INTO approvals (id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments,
-                   arguments_hash, answers, reply_id, exchanges, requested_at, status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                   arguments_hash, answers, reply_id, exchanges, requested_at, status, diff)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                 params![
                     Id(a.id.0),
                     a.session_id.0,
@@ -176,6 +177,7 @@ impl ApprovalStore for SqliteStore {
                     to_json(&a.exchanges),
                     encode_instant(a.requested_at),
                     a.status.name(),
+                    a.diff,
                 ],
             )
         })
@@ -282,7 +284,8 @@ impl ApprovalStore for SqliteStore {
                 let clear_arguments = own && (resumed || status == "WITHDRAWN");
                 c.execute(
                     "UPDATE approvals SET result = ?1, exchanges = ?2, progress = ?3,
-                       arguments = CASE WHEN ?4 THEN '{}' ELSE arguments END WHERE id = ?5",
+                       arguments = CASE WHEN ?4 THEN '{}' ELSE arguments END,
+                       diff = CASE WHEN ?4 THEN NULL ELSE diff END WHERE id = ?5",
                     params![
                         if own { None } else { result },
                         blanked(Some(exchanges), &model_tool, arguments)?,
@@ -380,7 +383,7 @@ impl ApprovalStore for SqliteStore {
 }
 
 const DISCLOSURE_COLUMNS: &str =
-    "id, session_id, reply_id, connector, tool, arguments, approval_id, choice, disclosed_at";
+    "id, session_id, reply_id, connector, tool, arguments, approval_id, choice, disclosed_at, destination";
 
 fn to_disclosure(row: &Row<'_>) -> rusqlite::Result<Disclosure> {
     Ok(Disclosure {
@@ -393,6 +396,7 @@ fn to_disclosure(row: &Row<'_>) -> rusqlite::Result<Disclosure> {
         approval_id: ApprovalId(row.get::<_, Id>(6)?.0),
         choice: choice(&row.get::<_, String>(7)?, 7)?,
         disclosed_at: decode_instant(row.get(8)?),
+        destination: row.get(9)?,
     })
 }
 
@@ -400,7 +404,7 @@ impl DisclosureStore for SqliteStore {
     fn save(&self, d: &Disclosure) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(
-                &format!("INSERT INTO disclosures ({DISCLOSURE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
+                &format!("INSERT INTO disclosures ({DISCLOSURE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
                 params![
                     Id(d.id.0),
                     d.session_id.as_ref().map(|s| &s.0),
@@ -410,7 +414,8 @@ impl DisclosureStore for SqliteStore {
                     d.arguments,
                     Id(d.approval_id.0),
                     d.choice.name(),
-                    encode_instant(d.disclosed_at)
+                    encode_instant(d.disclosed_at),
+                    d.destination
                 ],
             )
         })
@@ -446,5 +451,12 @@ impl DisclosureStore for SqliteStore {
             })
         })
         .map(|count| count > 0)
+    }
+
+    fn set_destination(&self, id: DisclosureId, destination: &str) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute("UPDATE disclosures SET destination = ?1 WHERE id = ?2", params![destination, Id(id.0)])
+        })
+        .map(drop)
     }
 }

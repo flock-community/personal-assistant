@@ -134,3 +134,24 @@ content word with its expected Fact ("router", "vliegen", "savings").
 | Date | Commit | Search | Limit | Min score | Max distance | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Total |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-09-27 | 55c26a9-dirty | keyword | 50 | 0.0 | - | 13/16 (0.5, max 4) | 4/6 (0.8, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 45/56 (1.1, max 12) |
+
+Below (PER-79): an Inflection column, for eight cases whose question differs from the expected Statement only by
+inflection (four Dutch, four English, each on a Statement already in the corpus). The first row is today's unicode61
+keyword index, before stemming; the second is the stemmed index (Dutch and English Snowball stems in their own
+columns, ADR 0062). Both rows are keyword only: no embedding model served on the machine that ran them. The rows are
+the first ones the Rust evaluation wrote, over 64 cases, and do not compare with the rows above.
+
+| Date | Commit | Search | Limit | Min score | Max distance | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Inflection | Total |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-11-19 | ed45740 | keyword | 50 | 0 | - | 13/16 (0.5, max 4) | 4/6 (0.8, max 2) | 6/6 (1.7, max 4) | 6/6 (1.2, max 5) | 6/8 (2.6, max 12) | 6/6 (0.0, max 0) | 2/6 (1.5, max 4) | 2/2 (1.5, max 3) | 0/8 (0.1, max 1) | 45/64 (1.0, max 12) |
+| 2026-11-19 | 8a7ecda | keyword | 50 | 0 | - | 13/16 (0.9, max 6) | 4/6 (0.8, max 3) | 6/6 (1.5, max 4) | 6/6 (0.8, max 5) | 6/8 (3.1, max 12) | 6/6 (0.0, max 0) | 2/6 (1.3, max 3) | 2/2 (1.5, max 3) | 8/8 (0.1, max 1) | 53/64 (1.1, max 12) |
+
+The two rows above are unicode61 (ed45740) and the stemmed index (8a7ecda), on the shipped setting (limit 50,
+min-score 0.0, keyword). Inflection goes from 0/8 to 8/8, each at rank 1 or 2. No case goes from pass to fail, and the
+eleven that failed before fail the same way. The stems also lift expected Facts in cases that were not written for
+them: `cello teacher changed` (rank 3 to 1), `sabbatical next year` (`leave-policy` now reaches part 4, rank 2, through "year" and
+"years"; the case still fails on `start-date`), and four other ranks go up by one. The cost is
+recall of loosely related Facts through a shared stem: `saxophone brand` 0 to 2 unexpected (still under the Abstention
+bar of 3), `Mila's room colour` 8 to 10, `fence quote` 2 to 6, `eye test reminder` rank 1 to 3, and the mean over all
+cases 1.0 to 1.1. With min-score 0.0 there is no floor to sweep again (PER-73, PER-90). Hybrid rows were not run:
+no embedding model was served on the machine.

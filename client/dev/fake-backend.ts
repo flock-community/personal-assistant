@@ -119,6 +119,7 @@ export interface ApprovalTemplate {
   tool: string;
   kind: ApprovalRequest["kind"];
   arguments: string;
+  diff?: string;
   offered: ApprovalChoice[];
 }
 
@@ -884,6 +885,7 @@ function resumeTurn(
         connector: stored.request.connector,
         tool: stored.request.tool,
         arguments: stored.request.arguments,
+        destination: undefined,
         approvalId: stored.request.approvalId,
         choice,
         disclosedAt: new Date().toISOString(),
@@ -916,6 +918,7 @@ function requestApproval(
   const request: ApprovalRequest = {
     approvalId,
     sessionId,
+    diff: undefined,
     ...template,
     requestedAt: new Date().toISOString(),
   };

@@ -2,6 +2,5 @@
 import type {Wirespec} from '../Wirespec';
 
 export type AttachmentId = string;
-export const validateAttachmentId = (value: string): value is AttachmentId => {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/g.test(value);
-}
+export const validateAttachmentId = (value: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/g.test(value);

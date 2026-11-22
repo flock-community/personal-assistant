@@ -438,3 +438,91 @@ async fn with_no_token_or_while_not_connected_nothing_is_sent_to_todoist() {
 
     assert!(todoist.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_merge_of_a_conflict_copy_is_asked_with_its_diff_and_changes_and_trashes_the_notes_on_disk() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join("Journal")).unwrap();
+    let journal = "Slept badly.\n";
+    let copy = "Woke at six.\n";
+    std::fs::write(vault.join("Journal/2026-11-20.md"), journal).unwrap();
+    std::fs::write(vault.join("Journal/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md"), copy).unwrap();
+    let call_arguments = json!({
+        "path": "Journal/2026-11-20.md",
+        "version": pa_domain::vault::note_version(journal.as_bytes()),
+        "changes": [{ "old": "Slept badly.", "new": "Slept badly.\nWoke at six." }],
+        "trash": {
+            "path": "Journal/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md",
+            "version": pa_domain::vault::note_version(copy.as_bytes()),
+        },
+    })
+    .to_string();
+    let model = MockServer::start().await;
+    let extraction = r#"{"thread":"Journal","intent":"Merge","title":"Merge","language":"English","statements":[],"supersedes":[],"corrects":[],"constraints":[],"retracted":[],"decisions":[],"openQuestions":[]}"#;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if body.get("stream").is_none() {
+                return ResponseTemplate::new(200)
+                    .set_body_json(json!({ "choices": [{ "message": { "content": extraction } }] }));
+            }
+            let answered = body["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool");
+            let events = if answered {
+                vec![json!({ "choices": [{ "delta": { "content": "Merged." }, "finish_reason": "stop" }] })]
+            } else {
+                vec![
+                    json!({ "choices": [{ "index": 0, "delta": { "role": "assistant", "tool_calls": [{ "index": 0, "id": "call_1", "type": "function", "function": { "name": "vault_edit", "arguments": call_arguments } }] } }] }),
+                    json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }] }),
+                ]
+            };
+            let stream: String = events.iter().map(|e| format!("data: {e}\n\n")).collect::<String>() + "data: [DONE]\n\n";
+            ResponseTemplate::new(200).set_body_raw(stream, "text/event-stream")
+        })
+        .mount(&model)
+        .await;
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.inference.base_url = model.uri();
+    config.inference.embedding_base_url = model.uri();
+    config.notebook.path = String::new();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    call(&app.router, "PUT", "/vault", Some(json!({ "path": vault.to_string_lossy() }))).await;
+
+    let receipt = call(
+        &app.router,
+        "POST",
+        "/messages",
+        Some(json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": chrono::Utc::now().to_rfc3339(), "text": "Merge the conflict copy" }] })),
+    )
+    .await;
+    let session = SessionId(receipt["sessionId"].as_str().unwrap().into());
+    app.services.replies.idle(&session).await;
+
+    let pending = call(&app.router, "GET", "/approvals/pending", None).await;
+    assert_eq!(pending[0]["tool"], "edit");
+    assert_eq!(pending[0]["offered"], json!(["ONCE", "DENY"]));
+    assert_eq!(
+        pending[0]["diff"],
+        "Changes Journal/2026-11-20.md\n@@ line 1 @@\n-Slept badly.\n+Slept badly.\n+Woke at six.\nAnd moves Journal/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md to .trash"
+    );
+    assert_eq!(std::fs::read_to_string(vault.join("Journal/2026-11-20.md")).unwrap(), journal);
+
+    let id = pending[0]["approvalId"].as_str().unwrap();
+    call(&app.router, "POST", &format!("/approvals/{id}/answer"), Some(json!({ "choice": "ONCE" }))).await;
+    app.services.replies.idle(&session).await;
+
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Journal/2026-11-20.md")).unwrap(),
+        "Slept badly.\nWoke at six.\n"
+    );
+    assert!(!vault.join("Journal/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(vault.join(".trash/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md"))
+            .unwrap(),
+        copy
+    );
+    let disclosures = call(&app.router, "GET", "/disclosures", None).await;
+    assert_eq!(disclosures.as_array().unwrap().len(), 1);
+    assert_eq!(disclosures[0]["destination"], ".trash/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md");
+}

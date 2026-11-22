@@ -2,6 +2,5 @@
 import type {Wirespec} from '../Wirespec';
 
 export type ApprovalId = string;
-export const validateApprovalId = (value: string): value is ApprovalId => {
-  return true;
-}
+export const validateApprovalId = (value: string) =>
+  true;

@@ -291,7 +291,10 @@ impl Sent {
                 disclosure.tool,
                 disclosure.choice.name().to_lowercase()
             ),
-            arguments: disclosure.arguments.clone(),
+            arguments: match &disclosure.destination {
+                Some(destination) => format!("{}\n→ {destination}", disclosure.arguments),
+                None => disclosure.arguments.clone(),
+            },
             erase: format!("/disclosures/{}/erase?back={back}", disclosure.id),
         }
     }

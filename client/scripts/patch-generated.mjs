@@ -1,88 +1,54 @@
 // Runs after `wirespec compile`. Two problems in the emitter's output, fixed
 // here instead of by hand so a regenerate stays a single command:
 //
-// - Every type (Wirespec, Role, MessageId, ...) is an interface or a type
-//   alias with no runtime representation. The emitter imports most of them
-//   as plain `import { X }`; this project's bundler (rolldown, via Vite)
-//   does not elide those the way a single-file type-checker would, and
-//   fails the production build with MISSING_EXPORT. PostMessages and
-//   GetSession are the only imports that carry a real runtime value (the
-//   generated namespace with request/client/server/api on it) and are left
-//   as plain imports; everything else is rewritten to `import type`.
+// - Most types (Wirespec, Role, MessageId, ...) are interfaces, type aliases
+//   or type-only namespaces with no runtime representation. The emitter
+//   imports many of them as plain `import { X }`; this project's bundler
+//   (rolldown, via Vite) does not elide those the way a single-file
+//   type-checker would, and fails the production build with MISSING_EXPORT.
+//   Imports of a name that carries a runtime value (an endpoint namespace,
+//   a client factory, a generator, a validator) are left alone; every other
+//   plain import is rewritten to `import type`.
 // - The emitter's output does not satisfy this project's tsconfig
-//   (verbatimModuleSyntax was already handled above, but noUnusedLocals and
-//   noUnusedParameters still fire on imports the emitter over-generates and
-//   on unused validator parameters). The generated output is not hand-
-//   edited, so each file is marked unchecked rather than chasing that.
-//
-// - The emitter serializes an absent query parameter as the text
-//   "undefined" (/mail?after=undefined), and reads one back the same way.
-//   A parameter that is undefined is left out instead.
-// - The emitter writes a TypeScript channel as a TODO stub. The ReplyStream
-//   channel (reply-stream.ts) needs its Sender and Listener, so they are
-//   written here in the emitter's style.
+//   (noUnusedLocals and noUnusedParameters fire on imports the emitter
+//   over-generates and on unused parameters, and channels reference types
+//   they do not import). The generated output is not hand-edited, so each
+//   file is marked unchecked rather than chasing that.
 //
 // Throwaway: remove once the emitter emits `import type` and output that
 // passes a strict tsconfig.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = new URL("../src/generated", import.meta.url).pathname;
-// Every endpoint is a runtime value (a namespace with request/client/server on it), so the set follows the files.
-const RUNTIME_VALUES = new Set(
-  readdirSync(join(root, "endpoint"))
-    .filter((file) => file.endsWith(".ts") && file !== "index.ts")
-    .map((file) => file.replace(/\.ts$/, "")),
-);
+const files = readdirSync(root, { recursive: true })
+  .filter((entry) => entry.endsWith(".ts"))
+  .map((entry) => join(root, entry));
+
+function runtimeExports(source) {
+  const values = [...source.matchAll(/^export (?:const|function) (\w+)/gm)].map((match) => match[1]);
+  const namespaces = [...source.matchAll(/^export namespace (\w+)/gm)].map((match) => match[1]);
+  return /^\s+export (?:const|function) /m.test(source) ? [...values, ...namespaces] : values;
+}
+
+const RUNTIME_VALUES = new Set(files.flatMap((path) => runtimeExports(readFileSync(path, "utf8"))));
 
 function typifyImports(source) {
   return source.replace(
     /^(import|export)\s*\{\s*([^}]+?)\s*\}\s*from\s*(['"][^'"]+['"]);?$/gm,
     (line, keyword, names, specifier) => {
-      if (/^type\b/.test(names)) return line;
-      const isRuntimeValue = names.split(",").some((name) => RUNTIME_VALUES.has(name.trim()));
-      return isRuntimeValue ? line : `${keyword} type {${names}} from ${specifier};`;
+      const plain = names.split(",").map((name) => name.trim());
+      if (plain.every((name) => name.startsWith("type "))) return line;
+      if (plain.some((name) => RUNTIME_VALUES.has(name))) return line;
+      return `${keyword} type {${plain.map((name) => name.replace(/^type /, "")).join(", ")}} from ${specifier};`;
     },
   );
 }
 
-function omitAbsentQueries(source) {
-  return source
-    .replace(/^(\s*)queries: \{((?:"[^"]+": serialization\.serialize\(it\.queries\["[^"]+"\]\)(?:, )?)+)\},$/gm, (_, indent, list) => {
-      const names = [...list.matchAll(/"([^"]+)": serialization/g)].map((match) => match[1]);
-      const entries = names.map(
-        (name) => `${indent}  ...(it.queries["${name}"] === undefined ? {} : {"${name}": serialization.serialize(it.queries["${name}"])}),`,
-      );
-      return `${indent}queries: {\n${entries.join("\n")}\n${indent}},`;
-    })
-    .replace(
-      /"([^"]+)": serialization\.deserialize\(it\.queries\["\1"\]\)/g,
-      (_, name) => `"${name}": it.queries["${name}"] === undefined ? undefined : serialization.deserialize(it.queries["${name}"])`,
-    );
-}
-
-function patch(path) {
-  let source = omitAbsentQueries(typifyImports(readFileSync(path, "utf8")));
+for (const path of files) {
+  let source = typifyImports(readFileSync(path, "utf8"));
   if (!source.startsWith("// @ts-nocheck")) {
     source = `// @ts-nocheck -- generated by wirespec, see npm run generate\n${source}`;
   }
   writeFileSync(path, source);
-}
-
-const REPLY_STREAM = `import type {Wirespec} from '../Wirespec';
-export namespace ReplyStream {
-  export interface Sender {
-    replyStream(message: ReplyEvent): void;
-  }
-  export interface Listener {
-    replyStream(handler: (p0: ReplyEvent) => void): void;
-  }
-}
-`;
-
-const channel = join(root, "channel", "ReplyStream.ts");
-if (readFileSync(channel, "utf8").includes("TODO")) writeFileSync(channel, REPLY_STREAM);
-
-for (const entry of readdirSync(root, { recursive: true })) {
-  if (entry.endsWith(".ts")) patch(join(root, entry));
 }

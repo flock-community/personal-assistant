@@ -58,6 +58,7 @@ export function DisclosureEntry({ disclosure }: { disclosure: Disclosure }) {
       <pre className="code-block mt-1">
         {formatArguments(disclosure.arguments)}
       </pre>
+      {disclosure.destination && <span className="block">Put at {disclosure.destination}</span>}
     </>
   );
 }
