@@ -2579,31 +2579,31 @@ mod wirespec_wire {
     }
 
     #[tokio::test]
-    async fn a_generated_batch_is_refused_while_its_absent_attachments_go_out_as_null() {
+    async fn a_generated_batch_is_taken_with_its_absent_fields_sent_as_null() {
         let api = api();
         let sent = serde_json::to_value(batch(None)).unwrap();
         assert_eq!(sent["messages"][0]["attachments"], Value::Null);
         assert_eq!(sent["clientGroupRef"], Value::Null);
 
-        let (status, _) = api.call("POST", "/messages", Some(sent)).await;
-        assert_eq!(status, 400);
+        let (status, receipt) = api.call("POST", "/messages", Some(sent)).await;
 
-        let (status, receipt) =
-            api.call("POST", "/messages", Some(serde_json::to_value(batch(Some(vec![]))).unwrap())).await;
-        assert_eq!(status, 200);
+        assert_eq!(status, 200, "{receipt}");
         assert_eq!(serde_json::from_value::<SendMessagesReceipt>(receipt).unwrap().accepted.len(), 1);
     }
 
     #[tokio::test]
-    async fn a_generated_partial_harness_save_is_refused_for_the_nulls_of_the_fields_it_leaves_out() {
+    async fn a_generated_partial_harness_save_sets_only_the_field_it_carries() {
         let api = api();
         let save = HarnessSettings {
             context: Some(ContextSettings { part5_floor: Some(2000), ..Default::default() }),
             ..Default::default()
         };
-        let (status, problem) = api.call("PUT", "/harness", Some(serde_json::to_value(save).unwrap())).await;
-        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-setting")));
-        assert!(problem["description"].as_str().unwrap().ends_with(": must be a value"), "{problem}");
+
+        let (status, view) = api.call("PUT", "/harness", Some(serde_json::to_value(save).unwrap())).await;
+
+        assert_eq!(status, 200, "{view}");
+        assert_eq!(view["settings"]["context"]["part5Floor"], 2000);
+        assert_eq!(view["overridden"], json!(["context.part5_floor"]));
     }
 
     #[tokio::test]
