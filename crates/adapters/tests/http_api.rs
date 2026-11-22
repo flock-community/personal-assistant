@@ -38,18 +38,31 @@ fn api_with(fakes: Fakes, settings: Settings) -> Api {
     Api { fakes, router, services, streams }
 }
 
+/// With `PA_WIRE_CAPTURE` set to a file, every exchange is appended to it as a JSON line: the samples of
+/// `tests/fixtures/wire` come from `PA_WIRE_CAPTURE=... cargo test -p pa-adapters --test http_api`.
+fn capture(method: &str, path: &str, request: Option<&Value>, status: u16, response: &Value) {
+    use std::io::Write;
+    let Ok(file) = std::env::var("PA_WIRE_CAPTURE") else { return };
+    let line =
+        json!({ "method": method, "path": path, "request": request, "status": status, "response": response });
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(file).unwrap();
+    out.write_all(format!("{line}\n").as_bytes()).unwrap();
+}
+
 impl Api {
     async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
         let request = topcoat::router::request::Request::builder()
             .method(method)
             .uri(path)
             .header("content-type", "application/json")
-            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+            .body(body.as_ref().map_or(Body::empty(), |b| Body::from(b.to_string())))
             .unwrap();
         let response = self.router.handle(request).await;
         let status = response.status().as_u16();
         let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        let answer = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        capture(method, path, body.as_ref(), status, &answer);
+        (status, answer)
     }
 
     /// The view of the first task Extension in the list `GET /sync` answers.
@@ -1839,7 +1852,9 @@ impl Api {
         let response = self.router.handle(request).await;
         let status = response.status().as_u16();
         let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        let answer = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        capture("POST", uri, None, status, &answer);
+        (status, answer)
     }
 
     async fn voice_note_as(&self, media: &str, id: &str, authored_at: &str, body: Vec<u8>) -> (u16, Value) {
@@ -1854,7 +1869,9 @@ impl Api {
         let response = self.router.handle(request).await;
         let status = response.status().as_u16();
         let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        let answer = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        capture("POST", "/voice-notes", None, status, &answer);
+        (status, answer)
     }
 }
 
