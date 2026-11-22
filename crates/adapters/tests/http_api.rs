@@ -180,6 +180,28 @@ async fn a_body_posted_as_text_plain_is_read_as_json_like_the_react_client_sends
 }
 
 #[tokio::test]
+async fn a_body_that_is_not_the_json_a_route_reads_or_is_too_large_answers_a_problem() {
+    let api = api();
+
+    let (status, problem) = api.call("POST", "/sessions", Some(json!({ "onboarding": "yes" }))).await;
+    assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "onboarding" })));
+
+    let (status, problem) = api.call("POST", "/sessions", Some(json!([]))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{problem}");
+
+    let request = topcoat::router::request::Request::builder()
+        .method("POST")
+        .uri("/transcriptions")
+        .body(Body::from(vec![0_u8; 64 * 1024 * 1024 + 1]))
+        .unwrap();
+    let response = api.router.handle(request).await;
+    let status = response.status().as_u16();
+    let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let problem: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    assert_eq!((status, problem["code"].as_str()), (413, Some("too-large")), "{bytes:?}");
+}
+
+#[tokio::test]
 async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wire_types() {
     let api = api();
     let (_, receipt) = api.send(None, "hi").await;
