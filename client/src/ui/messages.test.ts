@@ -32,6 +32,22 @@ describe("mergeServerMessages", () => {
     expect(merged).toEqual([{ ...userMessage, status: "stored" }]);
   });
 
+  it("labels a user message answered once a later user message in the session is answered", () => {
+    const withdrawn: Message = { messageId: "u1", authoredAt: "2026-09-23T09:00:00Z", text: "find it", role: "user" };
+    const next: Message = { messageId: "u2", authoredAt: "2026-09-23T09:01:00Z", text: "never mind", role: "user" };
+    const reply: Message = {
+      messageId: "a1",
+      authoredAt: "2026-09-23T09:01:05Z",
+      text: "ok",
+      role: "assistant",
+      answers: ["u2"],
+    };
+
+    const merged = mergeServerMessages([], [withdrawn, next, reply]);
+
+    expect(merged.map((message) => message.status)).toEqual(["answered", "answered", "answered"]);
+  });
+
   it("keeps a local-only pending capture the server has not received yet", () => {
     const pendingMessage = toLocalMessage(
       { messageId: "u2", authoredAt: "2026-09-23T09:00:10Z", text: "still pending", role: "user" },
