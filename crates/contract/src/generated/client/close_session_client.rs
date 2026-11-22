@@ -9,10 +9,10 @@ pub struct CloseSessionClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> close_session::CloseSession::Call for CloseSessionClient<'a, S, T> {
-    async fn close_session(&self, id: SessionId) -> close_session::Response {
+    async fn close_session(&self, id: SessionId) -> Result<close_session::Response, WirespecError> {
         let request = close_session::Request::new(id);
         let raw_request = close_session::CloseSession::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         close_session::CloseSession::from_raw_response(self.serialization, raw_response)
     }
 }

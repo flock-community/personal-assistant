@@ -9,10 +9,10 @@ pub struct UploadAttachmentClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> upload_attachment::UploadAttachment::Call for UploadAttachmentClient<'a, S, T> {
-    async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, body: Vec<u8>) -> upload_attachment::Response {
+    async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, body: Vec<u8>) -> Result<upload_attachment::Response, WirespecError> {
         let request = upload_attachment::Request::new(id, attachment_name, body);
         let raw_request = upload_attachment::UploadAttachment::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         upload_attachment::UploadAttachment::from_raw_response(self.serialization, raw_response)
     }
 }

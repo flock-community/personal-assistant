@@ -2508,13 +2508,14 @@ mod sync {
     }
 }
 
-/// What the types Wirespec 0.23.11 generates for Rust make of this backend's wire (PER-178).
+/// What the types Wirespec 0.23.12 generates for Rust make of this backend's wire (PER-178).
 /// Each test pins today's answer; one that flips means the emitter changed.
 mod wirespec_wire {
     use pa_contract::model::context_settings::ContextSettings;
     use pa_contract::model::harness_settings::HarnessSettings;
     use pa_contract::model::harness_view::HarnessView;
     use pa_contract::model::instant::Instant;
+    use pa_contract::model::message::Message;
     use pa_contract::model::message_id::MessageId as WireMessageId;
     use pa_contract::model::model_health::ModelHealth;
     use pa_contract::model::model_list::ModelList;
@@ -2543,16 +2544,19 @@ mod wirespec_wire {
     }
 
     #[tokio::test]
-    async fn a_session_with_messages_does_not_read_as_the_generated_session_for_want_of_a_type_tag() {
+    async fn a_session_reads_as_the_generated_session_where_role_not_the_variant_marks_a_reply() {
         let api = api();
         let (_, receipt) = api.send(None, "hi").await;
         let id = receipt["sessionId"].as_str().unwrap().to_string();
         api.services.replies.idle(&SessionId(id.clone())).await;
         let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+        assert_eq!(session["messages"][1]["role"], "ASSISTANT", "{session}");
+        assert_eq!(session["messages"][1]["answers"][0], session["messages"][0]["messageId"]);
 
-        let error = serde_json::from_value::<Session>(session).unwrap_err().to_string();
+        let read = serde_json::from_value::<Session>(session).unwrap();
 
-        assert!(error.contains("missing field `type`"), "{error}");
+        let Message::UserMessage(reply) = &read.messages[1] else { panic!("{read:?}") };
+        assert_eq!(reply.role, Role::ASSISTANT);
         let (_, list) = api.call("GET", "/sessions", None).await;
         assert_eq!(serde_json::from_value::<Vec<SessionSummary>>(list).unwrap()[0].session_id.value, id);
     }

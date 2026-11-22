@@ -141,54 +141,47 @@ pub mod PostVoiceNote {
         async fn post_voice_note(&self, request: Request) -> Response;
     }
     pub trait Call {
-        async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, body: Vec<u8>) -> Response;
+        async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, body: Vec<u8>) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("voice-notes")], queries: std::collections::HashMap::new(), headers: std::collections::HashMap::from([(String::from("Voice-Note-Id"), serialization.serialize_param(&request.headers.voice_note_id, std::any::TypeId::of::<MessageId>())), (String::from("Voice-Note-Authored-At"), serialization.serialize_param(&request.headers.voice_note_authored_at, std::any::TypeId::of::<Instant>()))]), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("voice-notes")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::from([(String::from("Voice-Note-Id"), serialization.serialize_param(&request.headers.voice_note_id, std::any::TypeId::of::<MessageId>())), (String::from("Voice-Note-Authored-At"), serialization.serialize_param(&request.headers.voice_note_authored_at, std::any::TypeId::of::<Instant>()))]), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };
     }
-    pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> Request {
-        return Request::new(request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Voice-Note-Id")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<MessageId>())).expect("Param Voice-Note-Id cannot be null"), request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Voice-Note-Authored-At")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<Instant>())).expect("Param Voice-Note-Authored-At cannot be null"), request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).expect("body is null"));
+    pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
+        return Ok(Request::new(request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Voice-Note-Id")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<MessageId>())).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Voice-Note-Id")))?, request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Voice-Note-Authored-At")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<Instant>())).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Voice-Note-Authored-At")))?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
             Response::Response200(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<VoiceNoteReceipt>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<VoiceNoteReceipt>())) };
             }
             Response::Response400(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
             Response::Response422(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
             Response::Response503(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
         }
     }
-    pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> Response {
+    pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> std::result::Result<Response, WirespecError> {
         match response.status_code {
             200_i32 => {
-                return Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<VoiceNoteReceipt>())).expect("body is null")));
+                return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<VoiceNoteReceipt>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             400_i32 => {
-                return Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).expect("body is null")));
+                return Ok(Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             422_i32 => {
-                return Response::Response422(Response422::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).expect("body is null")));
+                return Ok(Response::Response422(Response422::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             503_i32 => {
-                return Response::Response503(Response503::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).expect("body is null")));
+                return Ok(Response::Response503(Response503::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                panic!("Cannot match response with status: {}", response.status_code);
+                return Err(WirespecError::UnexpectedStatus(response.status_code));
             }
-        }
-    }
-    impl<C: Client> Handler for C {
-        async fn post_voice_note(&self, request: Request) -> Response {
-            let raw = to_raw_request(self.serialization(), request);
-            let resp = self.transport().transport(&raw).await;
-            from_raw_response(self.serialization(), resp)
         }
     }
     pub struct Api;

@@ -464,12 +464,11 @@ test: ## Run the workspace's tests
 	cargo test --workspace
 
 # The Rust types of contract/session.ws (crates/contract). Checked in, as client/src/generated is, so a build needs no
-# Node. The emitter writes generator/ and channel/ too, which its mod.rs does not declare and which are not valid Rust.
-WIRESPEC_RUST := 0.23.11
+# Node.
+WIRESPEC_RUST := 0.23.12
 generate-rust: ## Regenerate crates/contract from contract/session.ws
 	rm -rf crates/contract/src/generated
 	npx -y @flock/wirespec@$(WIRESPEC_RUST) compile -i contract -o crates/contract/src -l Rust --shared -e RustSerde -p generated
-	rm -rf crates/contract/src/generated/generator crates/contract/src/generated/channel
 
 lint: ## Run clippy with warnings as errors
 	cargo clippy --workspace --all-targets --all-features -- -D warnings

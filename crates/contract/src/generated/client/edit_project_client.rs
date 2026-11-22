@@ -9,10 +9,10 @@ pub struct EditProjectClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> edit_project::EditProject::Call for EditProjectClient<'a, S, T> {
-    async fn edit_project(&self, id: String, body: ProjectDraft) -> edit_project::Response {
+    async fn edit_project(&self, id: String, body: ProjectDraft) -> Result<edit_project::Response, WirespecError> {
         let request = edit_project::Request::new(id, body);
         let raw_request = edit_project::EditProject::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         edit_project::EditProject::from_raw_response(self.serialization, raw_response)
     }
 }

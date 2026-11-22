@@ -7,10 +7,10 @@ pub struct GetSyncsClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> get_syncs::GetSyncs::Call for GetSyncsClient<'a, S, T> {
-    async fn get_syncs(&self) -> get_syncs::Response {
+    async fn get_syncs(&self) -> Result<get_syncs::Response, WirespecError> {
         let request = get_syncs::Request::new();
         let raw_request = get_syncs::GetSyncs::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         get_syncs::GetSyncs::from_raw_response(self.serialization, raw_response)
     }
 }

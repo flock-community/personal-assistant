@@ -9,10 +9,10 @@ pub struct ReviseMailDraftClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> revise_mail_draft::ReviseMailDraft::Call for ReviseMailDraftClient<'a, S, T> {
-    async fn revise_mail_draft(&self, id: String, body: DraftRevisionRequest) -> revise_mail_draft::Response {
+    async fn revise_mail_draft(&self, id: String, body: DraftRevisionRequest) -> Result<revise_mail_draft::Response, WirespecError> {
         let request = revise_mail_draft::Request::new(id, body);
         let raw_request = revise_mail_draft::ReviseMailDraft::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         revise_mail_draft::ReviseMailDraft::from_raw_response(self.serialization, raw_response)
     }
 }

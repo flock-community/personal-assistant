@@ -64,36 +64,29 @@ pub mod DeleteMailDraft {
         async fn delete_mail_draft(&self, request: Request) -> Response;
     }
     pub trait Call {
-        async fn delete_mail_draft(&self, id: String) -> Response;
+        async fn delete_mail_draft(&self, id: String) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("mail"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>()), String::from("draft")], queries: std::collections::HashMap::new(), headers: std::collections::HashMap::new(), body: None };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("mail"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>()), String::from("draft")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
     }
-    pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> Request {
-        return Request::new(serialization.deserialize_path(&request.path[1], std::any::TypeId::of::<String>()));
+    pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
+        return Ok(Request::new(serialization.deserialize_path(&request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?, std::any::TypeId::of::<String>())?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
             Response::Response204(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: None };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
             }
         }
     }
-    pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> Response {
+    pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> std::result::Result<Response, WirespecError> {
         match response.status_code {
             204_i32 => {
-                return Response::Response204(Response204::new());
+                return Ok(Response::Response204(Response204::new()));
             }
             _ => {
-                panic!("Cannot match response with status: {}", response.status_code);
+                return Err(WirespecError::UnexpectedStatus(response.status_code));
             }
-        }
-    }
-    impl<C: Client> Handler for C {
-        async fn delete_mail_draft(&self, request: Request) -> Response {
-            let raw = to_raw_request(self.serialization(), request);
-            let resp = self.transport().transport(&raw).await;
-            from_raw_response(self.serialization(), resp)
         }
     }
     pub struct Api;

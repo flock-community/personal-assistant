@@ -9,10 +9,10 @@ pub struct SetTaskDoneClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> set_task_done::SetTaskDone::Call for SetTaskDoneClient<'a, S, T> {
-    async fn set_task_done(&self, id: String, body: TaskDone) -> set_task_done::Response {
+    async fn set_task_done(&self, id: String, body: TaskDone) -> Result<set_task_done::Response, WirespecError> {
         let request = set_task_done::Request::new(id, body);
         let raw_request = set_task_done::SetTaskDone::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         set_task_done::SetTaskDone::from_raw_response(self.serialization, raw_response)
     }
 }

@@ -8,10 +8,10 @@ pub struct EraseDisclosureClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> erase_disclosure::EraseDisclosure::Call for EraseDisclosureClient<'a, S, T> {
-    async fn erase_disclosure(&self, id: String) -> erase_disclosure::Response {
+    async fn erase_disclosure(&self, id: String) -> Result<erase_disclosure::Response, WirespecError> {
         let request = erase_disclosure::Request::new(id);
         let raw_request = erase_disclosure::EraseDisclosure::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         erase_disclosure::EraseDisclosure::from_raw_response(self.serialization, raw_response)
     }
 }

@@ -9,10 +9,10 @@ pub struct EditTaskClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> edit_task::EditTask::Call for EditTaskClient<'a, S, T> {
-    async fn edit_task(&self, id: String, body: TaskChange) -> edit_task::Response {
+    async fn edit_task(&self, id: String, body: TaskChange) -> Result<edit_task::Response, WirespecError> {
         let request = edit_task::Request::new(id, body);
         let raw_request = edit_task::EditTask::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         edit_task::EditTask::from_raw_response(self.serialization, raw_response)
     }
 }

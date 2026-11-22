@@ -8,10 +8,10 @@ pub struct DiscussMailClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> discuss_mail::DiscussMail::Call for DiscussMailClient<'a, S, T> {
-    async fn discuss_mail(&self, id: String) -> discuss_mail::Response {
+    async fn discuss_mail(&self, id: String) -> Result<discuss_mail::Response, WirespecError> {
         let request = discuss_mail::Request::new(id);
         let raw_request = discuss_mail::DiscussMail::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         discuss_mail::DiscussMail::from_raw_response(self.serialization, raw_response)
     }
 }

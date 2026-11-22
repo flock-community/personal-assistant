@@ -7,10 +7,10 @@ pub struct GetVaultClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> get_vault::GetVault::Call for GetVaultClient<'a, S, T> {
-    async fn get_vault(&self) -> get_vault::Response {
+    async fn get_vault(&self) -> Result<get_vault::Response, WirespecError> {
         let request = get_vault::Request::new();
         let raw_request = get_vault::GetVault::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         get_vault::GetVault::from_raw_response(self.serialization, raw_response)
     }
 }

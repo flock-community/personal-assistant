@@ -8,10 +8,10 @@ pub struct ConnectSyncClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> connect_sync::ConnectSync::Call for ConnectSyncClient<'a, S, T> {
-    async fn connect_sync(&self, extension: String) -> connect_sync::Response {
+    async fn connect_sync(&self, extension: String) -> Result<connect_sync::Response, WirespecError> {
         let request = connect_sync::Request::new(extension);
         let raw_request = connect_sync::ConnectSync::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         connect_sync::ConnectSync::from_raw_response(self.serialization, raw_response)
     }
 }

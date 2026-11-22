@@ -7,10 +7,10 @@ pub struct RunRoundClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> run_round::RunRound::Call for RunRoundClient<'a, S, T> {
-    async fn run_round(&self) -> run_round::Response {
+    async fn run_round(&self) -> Result<run_round::Response, WirespecError> {
         let request = run_round::Request::new();
         let raw_request = run_round::RunRound::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         run_round::RunRound::from_raw_response(self.serialization, raw_response)
     }
 }

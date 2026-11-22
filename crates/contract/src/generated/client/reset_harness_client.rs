@@ -7,10 +7,10 @@ pub struct ResetHarnessClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> reset_harness::ResetHarness::Call for ResetHarnessClient<'a, S, T> {
-    async fn reset_harness(&self) -> reset_harness::Response {
+    async fn reset_harness(&self) -> Result<reset_harness::Response, WirespecError> {
         let request = reset_harness::Request::new();
         let raw_request = reset_harness::ResetHarness::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         reset_harness::ResetHarness::from_raw_response(self.serialization, raw_response)
     }
 }

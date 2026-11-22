@@ -4,7 +4,7 @@ use super::user_message::UserMessage;
 use super::assistant_message::AssistantMessage;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type")]
+#[serde(untagged)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     UserMessage(UserMessage),
