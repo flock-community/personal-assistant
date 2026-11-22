@@ -1,7 +1,7 @@
-//! The HTTP contract of `contract/session.ws`. The leaf types come from `pa-contract`, which Wirespec generates; the
-//! rest is written out by hand until the emitter can say what the wire says (PER-178): the generated `Message` union
-//! reads a reply as a `UserMessage`, which drops its answers and recalled Facts (`role` tells them apart), and an absent
-//! optional field is left out, not sent as null.
+//! The HTTP contract of `contract/session.ws`. The leaf types and the batch come from `pa-contract`, which Wirespec
+//! generates; `Session`, `Message` and `ReplyEvent` are written out by hand until the emitter can say what the wire says
+//! (PER-178): the generated `Message` union reads a reply as a `UserMessage`, which drops its answers and recalled
+//! Facts (`role` tells them apart).
 
 use std::time::Duration;
 
@@ -28,7 +28,10 @@ pub use pa_contract::model::model_health::ModelHealth;
 pub use pa_contract::model::model_list::ModelList;
 use pa_contract::model::notebook::Notebook;
 use pa_contract::model::problem::Problem;
+pub use pa_contract::model::role::Role as Sender;
+pub use pa_contract::model::send_messages::SendMessages;
 pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
+pub use pa_contract::model::user_message::UserMessage;
 #[cfg(test)]
 pub use pa_contract::model::{instant::Instant, message_id::MessageId, session_id::SessionId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,26 +87,6 @@ impl Session {
             None => format!("{} {}", self.thread.as_deref().unwrap_or("Session"), clock_of(&self.opened_at)),
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UserMessage {
-    pub role: Role,
-    pub message_id: String,
-    pub authored_at: String,
-    pub text: String,
-}
-
-/// At most one of `session_id` and `client_group_ref`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SendMessages {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub client_group_ref: Option<String>,
-    pub messages: Vec<UserMessage>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -367,21 +350,23 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_leaves_out_the_absent_group() {
+    fn a_batch_sends_the_absent_group_mode_and_attachments_as_null() {
         let batch = SendMessages {
-            session_id: Some("s-1".into()),
+            session_id: Some(SessionId { value: "s-1".into() }),
             client_group_ref: None,
             messages: vec![UserMessage {
-                role: Role::User,
-                message_id: "m".into(),
-                authored_at: "t".into(),
+                role: Sender::USER,
+                message_id: MessageId { value: "m".into() },
+                authored_at: Instant { value: "t".into() },
                 text: "hi".into(),
+                mode: None,
+                attachments: None,
             }],
         };
         assert_eq!(
             serde_json::to_value(&batch).unwrap(),
-            serde_json::json!({"sessionId": "s-1", "messages": [
-                {"role": "USER", "messageId": "m", "authoredAt": "t", "text": "hi"}
+            serde_json::json!({"sessionId": "s-1", "clientGroupRef": null, "messages": [
+                {"role": "USER", "messageId": "m", "authoredAt": "t", "text": "hi", "mode": null, "attachments": null}
             ]})
         );
     }

@@ -71,5 +71,6 @@ field. The backend now writes `Session`, `SessionSummary` and `Attachment` throu
 it leaves empty were null on the wire already. Serde picks the first variant that fits, and every reply fits
 `UserMessage`, whose extra fields are optional: a reply reads as a `UserMessage` with role `ASSISTANT` and loses its
 answers and recalled Facts. So `role`, not the variant, tells them apart, and the terminal client still reads
-`Session` and `Message` through its own types. An absent optional field still goes out as null, so the request batch
-stays hand-written too. The `wirespec_wire` tests pin both.
+`Session` and `Message` through its own types. An absent optional field still goes out as null; the backend reads
+null as left out in a batch and a harness save, so the terminal client sends the generated `SendMessages`. The
+`wirespec_wire` tests pin both, and `wirespec_roundtrip` pins every type against the captured wire.
