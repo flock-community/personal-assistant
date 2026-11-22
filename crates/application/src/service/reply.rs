@@ -405,8 +405,7 @@ impl Core {
         approvals.withdraw_pending(session_id)?;
         let withdrawn = approvals.withdrawn_not_told(session_id)?;
         let notes = withdrawn.iter().map(|a| ToolExchange::told(a.call.clone(), WITHDRAWN_NOTE)).collect();
-        let told: Vec<ApprovalId> = withdrawn.iter().map(|a| a.id).collect();
-        self.run_turn(session_id, batch, MessageId::mint(), notes, None, &told).await
+        self.run_turn(session_id, batch, MessageId::mint(), notes, None, &withdrawn).await
     }
 
     async fn resume(&self, approval: ApprovalId) -> Result<(), Failure> {
@@ -433,8 +432,9 @@ impl Core {
 
     /// One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs
     /// an Approval ends the turn (ADR 0020): the request is stored and no reply or Extraction follows. `resuming` is
-    /// the answered request the turn continues; the `carried` exchanges come before the model's own, and `told` are
-    /// the withdrawn requests the notes among them tell the model about.
+    /// the answered request the turn continues; the `carried` exchanges come before the model's own, and `withdrawn`
+    /// are the withdrawn requests the notes among them tell the model about. The reply also answers their Messages,
+    /// which are in the history already, as no reply of their own will.
     async fn run_turn(
         &self,
         session_id: &SessionId,
@@ -442,7 +442,7 @@ impl Core {
         reply_id: MessageId,
         carried: Vec<ToolExchange>,
         resuming: Option<&PendingApproval>,
-        told: &[ApprovalId],
+        withdrawn: &[PendingApproval],
     ) -> Result<(), Failure> {
         let ports = &self.ports;
         let Some(session) = ports.sessions.find(session_id)? else { return Ok(()) };
@@ -495,7 +495,13 @@ impl Core {
             "contacting model"
         );
 
-        let answers: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
+        let mut answers: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
+        for id in withdrawn.iter().flat_map(|a| &a.answers) {
+            if !answers.contains(id) {
+                answers.push(*id);
+            }
+        }
+        let told: Vec<ApprovalId> = withdrawn.iter().map(|a| a.id).collect();
         let estimated_prompt = self.tokens.count(&context.system)
             + context.messages.iter().map(|m| self.tokens.count(m.text())).sum::<usize>();
         let meter = Mutex::new(ReplyMeter::new(estimated_prompt, self.settings().budget.window));
@@ -531,7 +537,7 @@ impl Core {
                 if let Some(approval) = resuming {
                     ports.approvals.mark_resumed(approval.id)?;
                 }
-                ports.approvals.mark_told(told)
+                ports.approvals.mark_told(&told)
             };
             match conversation {
                 Conversation::NeedsApproval(approval) => {

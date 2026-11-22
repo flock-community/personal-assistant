@@ -6,7 +6,7 @@ mod support;
 use std::sync::Arc;
 
 use pa_application::port::inbound::{AnswerOutcome, Approvals, Erase, SendMessages, Sessions};
-use pa_application::port::outbound::{ApprovalStore, FactStore, SessionRepository};
+use pa_application::port::outbound::{ApprovalStore, FactStore, ModelError, SessionRepository};
 use pa_application::service::OutboundPort;
 use pa_application::service::outbound::MAY_HAVE_BEEN_MADE;
 use pa_application::testing::{Answer, Fakes, StreamEvent, StubConnector};
@@ -505,6 +505,39 @@ async fn a_new_message_withdraws_a_pending_request_and_the_model_is_told_the_use
     };
     assert_eq!(late.status, ApprovalStatus::Withdrawn);
     assert!(app.calls().is_empty());
+}
+
+#[tokio::test]
+async fn the_reply_after_a_withdrawal_also_answers_the_message_of_the_withdrawn_request() {
+    let app = app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+    let first = app.message("find my visa mail");
+    app.send_messages(Some(&id), vec![first.clone()]).await;
+    app.fakes.model.reply(Ok("Sure, something else then."));
+    let second = app.message("never mind, what is the capital of Greece");
+
+    app.send_messages(Some(&id), vec![second.clone()]).await;
+
+    let Some(Message::Assistant(reply)) = app.messages(&id).await.pop() else { panic!("a reply") };
+    assert_eq!(reply.answers, vec![second.id, first.id]);
+}
+
+#[tokio::test]
+async fn a_failed_turn_after_a_withdrawal_tells_the_stream_about_the_message_of_the_withdrawn_request() {
+    let app = app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+    let first = app.message("find my visa mail");
+    app.send_messages(Some(&id), vec![first.clone()]).await;
+    app.fakes.model.reply(Err(ModelError::Failed("cut off".into())));
+    let second = app.message("never mind, what is the capital of Greece");
+
+    app.send_messages(Some(&id), vec![second.clone()]).await;
+
+    let events = app.fakes.streams.events.lock().unwrap().clone();
+    let Some(StreamEvent::Failed { answers, .. }) = events.last() else { panic!("a failure") };
+    assert_eq!(answers, &vec![second.id, first.id]);
 }
 
 #[tokio::test]
