@@ -166,8 +166,7 @@ fn every_captured_response_reads_and_writes_back_as_the_backend_sent_it_but_for_
         ("ModelHealth", clean),
         ("ModelList", clean),
         ("Notebook", clean),
-        // Ours: a body serde refuses answers 400 with plain text, which the capture holds as null.
-        ("Problem", &["Refused invalid type: null, expected struct Problem"]),
+        ("Problem", clean),
         ("Project", clean),
         ("Project[]", clean),
         ("RelationSummary[]", clean),
