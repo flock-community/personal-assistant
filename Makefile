@@ -40,7 +40,7 @@ MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
 # Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and fits only partly (NGL_<name>).
-MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M
+MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
 FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
@@ -51,6 +51,11 @@ REPO_Qwen3.8-27B-Q4_K_M := unsloth/Qwen3.8-27B-GGUF
 FILE_Qwen3.8-27B-Q4_K_M := Qwen3.8-27B-UD-Q4_K_M.gguf
 MMPROJ_Qwen3.8-27B-Q4_K_M := mmproj-F16.gguf
 SIZE_Qwen3.8-27B-Q4_K_M := 16.5 GB
+
+REPO_Inkling-2-Mini-Q4_K_M := unsloth/Inkling-2-Mini-GGUF
+FILE_Inkling-2-Mini-Q4_K_M := Inkling-2-Mini-UD-Q4_K_M.gguf
+MMPROJ_Inkling-2-Mini-Q4_K_M := mmproj-F16.gguf
+SIZE_Inkling-2-Mini-Q4_K_M := 16.6 GB
 
 # A catalog model already fetched with a plain `hf download` sits in the HF cache; use it from there.
 HF_HUB ?= $(or $(HF_HUB_CACHE),$(HF_HOME:%=%/hub),$(HOME)/.cache/huggingface/hub)
@@ -66,7 +71,7 @@ BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA
               PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
 
-LLAMA_CPP_TAG := b12600
+LLAMA_CPP_TAG := b12651
 LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
 LLAMA_SERVER  := $(LLAMA_CPP_DIR)/build/bin/llama-server
 # 89 is Ada, the RTX 4070.
@@ -86,6 +91,18 @@ EMBED_PORT    ?= 8001
 # Alone on the GPU, 28 filled 10.4 GB and wrote 62 tok/s instead of 48.
 CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 32
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
+# Inkling 2 Mini has 24 blocks and runs blocks 6-17 three times, so CPU_MOE above 24 changes nothing; each block's
+# experts take ~790 MB.
+# Measured 2026-11-23 next to the embedding server, 32k context, q8_0 KV, vision projector on the GPU, a 1440x900
+# screenshot and a 30.8k-token prompt: with op offload the compute buffer alone needs 7-10 GB and nothing loads, so it
+# is off. Without it the compute buffer grows with the ubatch (3.4 GB at 512, 420 MB at 64), and a small ubatch also
+# prefills faster on the CPU. 99/512 peaks at 8.2 GB: prefill 45 tok/s, decode 18 tok/s, image 21 s. 19/512 peaks at
+# 11.9 GB: 48, 21, 17 s. 16/256 peaks at 11.8 GB: 57, 23, 14 s. 14/64 peaks at 11.7 GB: 62, 24-27, 12.6 s; on b12651
+# (2026-11-24, the first build that answers coherently) still 11.7 GB: 61, 25-29, 14 s.
+CPU_MOE_Inkling-2-Mini-Q4_K_M ?= 14
+# Unsloth's sampling. The model always thinks and its template ignores enable_thinking; at the template's default effort
+# (0.9) a small coding request spent all 2000 tokens, at low 163 in all with the same answer.
+PRESET_Inkling-2-Mini-Q4_K_M ?= ubatch-size=64 no-op-offload=true temp=1.0 top-p=1.0 top-k=0 min-p=0 reasoning-effort=low
 # Qwen3.8 27B is dense: each layer off the GPU costs decode speed. Measured 2026-11-11 next to the embedding server
 # (2.6 GB), 32k context, q8_0 KV, ubatch 512: with MTP 24 layers fill 11.8 GB and decode 7-9 tok/s (26 does not load);
 # without MTP 32 layers fill 11.7 GB and decode 4.6 tok/s. A ubatch of 1024 decodes no faster and costs ~375 MB.
