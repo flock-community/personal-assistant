@@ -1,6 +1,6 @@
-# Wirespec 0.23.12 Rust emitter: draft report of all issues (2026-11)
+# Wirespec 0.23.12 Rust emitter: report of all issues (2026-11)
 
-Draft, not filed. Each numbered section is written to be pasted upstream as one issue body. The "Our references" line
+Filed upstream as https://github.com/flock-community/wirespec/issues/803 (one issue holding sections 1 to 13). Each numbered section is written to stand alone as an issue body. The "Our references" line
 at the end of each section points into this repository and is not part of the issue body.
 
 ## Summary
@@ -14,7 +14,8 @@ by a separate live test). We kept the distinct JSON shapes per endpoint and stat
 bodies), read each into the type the Rust emitter generates, wrote it back with serde, and compared the two JSON values
 (numbers compared as numbers). We compared the generated Rust and TypeScript models statically (120 models: field
 names, optionality, enum values, refined patterns, union variants; they agree), and read the generated endpoint,
-client and channel code against the backend's routes. Each issue below has a minimal reproducing test.
+client and channel code against the backend's routes. Each issue below has a minimal reproducing test. In this
+repository, `make wire-samples` captures the wire again and rewrites the samples.
 
 | # | Issue | Severity | Blocks |
 |---|-------|----------|--------|
@@ -481,5 +482,6 @@ Fixed in PR #252:
   hand-written; moving them is a separate refactor.
 - Adopting the generated endpoints and clients waits on issues 6, 7, 8, 9, 11, 12 and 13.
 
-Refreshing the captured samples: `PA_WIRE_CAPTURE=<file> cargo test -p pa-adapters --test http_api`, then keep the
-distinct shapes per endpoint and status in `crates/adapters/tests/fixtures/wire/samples.json`.
+Refreshing the captured samples: `make wire-samples` runs the `http_api` suite with `PA_WIRE_CAPTURE` set and
+rewrites `crates/adapters/tests/fixtures/wire/samples.json` with `scripts/wire-samples.py`. A run changes only the
+generated ids and times in the samples.
