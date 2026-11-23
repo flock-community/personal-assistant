@@ -8,10 +8,10 @@ pub struct ListModelsClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> list_models::ListModels::Call for ListModelsClient<'a, S, T> {
-    async fn list_models(&self) -> list_models::Response {
+    async fn list_models(&self) -> Result<list_models::Response, WirespecError> {
         let request = list_models::Request::new();
         let raw_request = list_models::ListModels::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         list_models::ListModels::from_raw_response(self.serialization, raw_response)
     }
 }

@@ -8,10 +8,10 @@ pub struct DisconnectSyncClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> disconnect_sync::DisconnectSync::Call for DisconnectSyncClient<'a, S, T> {
-    async fn disconnect_sync(&self, extension: String) -> disconnect_sync::Response {
+    async fn disconnect_sync(&self, extension: String) -> Result<disconnect_sync::Response, WirespecError> {
         let request = disconnect_sync::Request::new(extension);
         let raw_request = disconnect_sync::DisconnectSync::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         disconnect_sync::DisconnectSync::from_raw_response(self.serialization, raw_response)
     }
 }

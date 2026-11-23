@@ -138,54 +138,47 @@ pub mod UploadAttachment {
         async fn upload_attachment(&self, request: Request) -> Response;
     }
     pub trait Call {
-        async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, body: Vec<u8>) -> Response;
+        async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, body: Vec<u8>) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("attachments"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<AttachmentId>())], queries: std::collections::HashMap::new(), headers: std::collections::HashMap::from([(String::from("Attachment-Name"), serialization.serialize_param(&request.headers.attachment_name, std::any::TypeId::of::<String>()))]), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("attachments"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<AttachmentId>())], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::from([(String::from("Attachment-Name"), serialization.serialize_param(&request.headers.attachment_name, std::any::TypeId::of::<String>()))]), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };
     }
-    pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> Request {
-        return Request::new(serialization.deserialize_path(&request.path[1], std::any::TypeId::of::<AttachmentId>()), request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Attachment-Name")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<String>())).expect("Param Attachment-Name cannot be null"), request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).expect("body is null"));
+    pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
+        return Ok(Request::new(serialization.deserialize_path(&request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?, std::any::TypeId::of::<AttachmentId>())?, request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Attachment-Name")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<String>())).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Attachment-Name")))?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
             Response::Response200(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Attachment>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Attachment>())) };
             }
             Response::Response400(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
             Response::Response413(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
             Response::Response415(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
         }
     }
-    pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> Response {
+    pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> std::result::Result<Response, WirespecError> {
         match response.status_code {
             200_i32 => {
-                return Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Attachment>())).expect("body is null")));
+                return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Attachment>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             400_i32 => {
-                return Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).expect("body is null")));
+                return Ok(Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             413_i32 => {
-                return Response::Response413(Response413::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).expect("body is null")));
+                return Ok(Response::Response413(Response413::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             415_i32 => {
-                return Response::Response415(Response415::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).expect("body is null")));
+                return Ok(Response::Response415(Response415::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                panic!("Cannot match response with status: {}", response.status_code);
+                return Err(WirespecError::UnexpectedStatus(response.status_code));
             }
-        }
-    }
-    impl<C: Client> Handler for C {
-        async fn upload_attachment(&self, request: Request) -> Response {
-            let raw = to_raw_request(self.serialization(), request);
-            let resp = self.transport().transport(&raw).await;
-            from_raw_response(self.serialization(), resp)
         }
     }
     pub struct Api;

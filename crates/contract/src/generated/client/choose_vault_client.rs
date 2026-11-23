@@ -9,10 +9,10 @@ pub struct ChooseVaultClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> choose_vault::ChooseVault::Call for ChooseVaultClient<'a, S, T> {
-    async fn choose_vault(&self, body: VaultChoice) -> choose_vault::Response {
+    async fn choose_vault(&self, body: VaultChoice) -> Result<choose_vault::Response, WirespecError> {
         let request = choose_vault::Request::new(body);
         let raw_request = choose_vault::ChooseVault::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         choose_vault::ChooseVault::from_raw_response(self.serialization, raw_response)
     }
 }

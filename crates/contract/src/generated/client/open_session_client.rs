@@ -8,10 +8,10 @@ pub struct OpenSessionClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> open_session::OpenSession::Call for OpenSessionClient<'a, S, T> {
-    async fn open_session(&self, body: OpenSessionRequest) -> open_session::Response {
+    async fn open_session(&self, body: OpenSessionRequest) -> Result<open_session::Response, WirespecError> {
         let request = open_session::Request::new(body);
         let raw_request = open_session::OpenSession::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         open_session::OpenSession::from_raw_response(self.serialization, raw_response)
     }
 }

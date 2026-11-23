@@ -8,10 +8,10 @@ pub struct DeleteTaskClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> delete_task::DeleteTask::Call for DeleteTaskClient<'a, S, T> {
-    async fn delete_task(&self, id: String) -> delete_task::Response {
+    async fn delete_task(&self, id: String) -> Result<delete_task::Response, WirespecError> {
         let request = delete_task::Request::new(id);
         let raw_request = delete_task::DeleteTask::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         delete_task::DeleteTask::from_raw_response(self.serialization, raw_response)
     }
 }

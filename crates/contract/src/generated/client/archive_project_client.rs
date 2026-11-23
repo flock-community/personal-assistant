@@ -9,10 +9,10 @@ pub struct ArchiveProjectClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> archive_project::ArchiveProject::Call for ArchiveProjectClient<'a, S, T> {
-    async fn archive_project(&self, id: String, body: ProjectArchived) -> archive_project::Response {
+    async fn archive_project(&self, id: String, body: ProjectArchived) -> Result<archive_project::Response, WirespecError> {
         let request = archive_project::Request::new(id, body);
         let raw_request = archive_project::ArchiveProject::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         archive_project::ArchiveProject::from_raw_response(self.serialization, raw_response)
     }
 }

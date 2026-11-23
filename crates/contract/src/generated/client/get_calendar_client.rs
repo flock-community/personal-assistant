@@ -8,10 +8,10 @@ pub struct GetCalendarClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> get_calendar::GetCalendar::Call for GetCalendarClient<'a, S, T> {
-    async fn get_calendar(&self, from: Option<String>, to: Option<String>) -> get_calendar::Response {
+    async fn get_calendar(&self, from: Option<String>, to: Option<String>) -> Result<get_calendar::Response, WirespecError> {
         let request = get_calendar::Request::new(from, to);
         let raw_request = get_calendar::GetCalendar::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         get_calendar::GetCalendar::from_raw_response(self.serialization, raw_response)
     }
 }

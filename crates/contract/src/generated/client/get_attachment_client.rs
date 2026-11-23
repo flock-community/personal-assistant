@@ -8,10 +8,10 @@ pub struct GetAttachmentClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> get_attachment::GetAttachment::Call for GetAttachmentClient<'a, S, T> {
-    async fn get_attachment(&self, id: AttachmentId) -> get_attachment::Response {
+    async fn get_attachment(&self, id: AttachmentId) -> Result<get_attachment::Response, WirespecError> {
         let request = get_attachment::Request::new(id);
         let raw_request = get_attachment::GetAttachment::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         get_attachment::GetAttachment::from_raw_response(self.serialization, raw_response)
     }
 }

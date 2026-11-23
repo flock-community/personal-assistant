@@ -12,6 +12,7 @@ use pa_application::port::inbound::{
 };
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
+use pa_contract::model as wire;
 use pa_contract::model::retry_request::RetryRequest;
 use pa_domain::attachment::Attachment;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
@@ -356,61 +357,93 @@ pub(crate) fn instant(at: DateTime<Utc>) -> String {
 
 pub(super) fn session(view: &SessionView) -> Value {
     let session = &view.session;
-    json!({
-        "sessionId": session.id.0,
-        "openedAt": instant(session.opened_at),
-        "closedAt": session.closed_at.map(instant),
-        "thread": view.thread,
-        "title": session.title,
-        "messages": session.messages.iter().filter_map(|m| message(m, view)).collect::<Vec<_>>(),
-        "mail": view.mail.as_ref().map(|mail| json!({ "mailId": mail.mail_id })),
+    to_wire(wire::session::Session {
+        session_id: wire::session_id::SessionId { value: session.id.0.clone() },
+        opened_at: wire_instant(session.opened_at),
+        closed_at: session.closed_at.map(wire_instant),
+        thread: view.thread.clone(),
+        title: session.title.clone(),
+        messages: session.messages.iter().filter_map(|m| message(m, view)).collect(),
+        mail: view
+            .mail
+            .as_ref()
+            .map(|mail| wire::session_mail::SessionMail { mail_id: mail.mail_id.clone() }),
     })
 }
 
+fn to_wire(value: impl serde::Serialize) -> Value {
+    serde_json::to_value(value).expect("a wire type has string keys")
+}
+
+fn wire_instant(at: DateTime<Utc>) -> wire::instant::Instant {
+    wire::instant::Instant { value: instant(at) }
+}
+
+fn wire_message_id(id: &MessageId) -> wire::message_id::MessageId {
+    wire::message_id::MessageId { value: id.to_string() }
+}
+
 // A Session does not list its Connector exchanges: they are not part of the client contract.
-fn message(message: &Message, view: &SessionView) -> Option<Value> {
+fn message(message: &Message, view: &SessionView) -> Option<wire::message::Message> {
     Some(match message {
-        Message::User(m) => json!({
-            "role": "USER",
-            "messageId": m.id.to_string(),
-            "authoredAt": instant(m.authored_at),
-            "text": m.text,
-            "mode": m.mode.0,
-            "attachments": m.attachments.iter().map(attachment).collect::<Vec<_>>(),
+        Message::User(m) => wire::message::Message::UserMessage(wire::user_message::UserMessage {
+            role: wire::role::Role::USER,
+            message_id: wire_message_id(&m.id),
+            authored_at: wire_instant(m.authored_at),
+            text: m.text.clone(),
+            mode: Some(m.mode.0.clone()),
+            attachments: Some(m.attachments.iter().map(wire_attachment).collect()),
         }),
         Message::Exchange(_) => return None,
-        Message::Assistant(m) => json!({
-            "role": "ASSISTANT",
-            "messageId": m.id.to_string(),
-            "authoredAt": instant(m.authored_at),
-            "text": m.text,
-            "answers": m.answers.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "recalled": m.recalled.iter().filter_map(|id| view.recalled.get(id)).map(|f| json!({
-                "validFrom": instant(f.valid_from),
-                "statement": f.statement,
-            })).collect::<Vec<_>>(),
-        }),
+        Message::Assistant(m) => {
+            wire::message::Message::AssistantMessage(wire::assistant_message::AssistantMessage {
+                role: wire::role::Role::ASSISTANT,
+                message_id: wire_message_id(&m.id),
+                authored_at: wire_instant(m.authored_at),
+                text: m.text.clone(),
+                answers: m.answers.iter().map(wire_message_id).collect(),
+                recalled: m
+                    .recalled
+                    .iter()
+                    .filter_map(|id| view.recalled.get(id))
+                    .map(|f| wire::recalled_fact::RecalledFact {
+                        valid_from: wire_instant(f.valid_from),
+                        statement: f.statement.clone(),
+                    })
+                    .collect(),
+            })
+        }
     })
 }
 
 /// An Attachment as the client lists it (ADR 0059); its bytes are at `GET /attachments/{id}`.
 pub(super) fn attachment(a: &Attachment) -> Value {
-    json!({
-        "attachmentId": a.id.to_string(),
-        "name": a.name,
-        "mediaType": a.media_type,
-        "size": a.size,
-        "kind": a.kind.code(),
-    })
+    to_wire(wire_attachment(a))
+}
+
+fn wire_attachment(a: &Attachment) -> wire::attachment::Attachment {
+    use wire::attachment_kind::AttachmentKind as Kind;
+    wire::attachment::Attachment {
+        attachment_id: wire::attachment_id::AttachmentId { value: a.id.to_string() },
+        name: a.name.clone(),
+        media_type: a.media_type.clone(),
+        size: a.size as i64,
+        kind: match a.kind {
+            pa_domain::attachment::AttachmentKind::Image => Kind::IMAGE,
+            pa_domain::attachment::AttachmentKind::Video => Kind::VIDEO,
+            pa_domain::attachment::AttachmentKind::Document => Kind::DOCUMENT,
+            pa_domain::attachment::AttachmentKind::File => Kind::FILE,
+        },
+    }
 }
 
 pub(super) fn session_summary(listed: &SessionListItem) -> Value {
-    json!({
-        "sessionId": listed.id.0,
-        "openedAt": instant(listed.opened_at),
-        "closedAt": listed.closed_at.map(instant),
-        "thread": listed.thread,
-        "title": listed.title,
+    to_wire(wire::session_summary::SessionSummary {
+        session_id: wire::session_id::SessionId { value: listed.id.0.clone() },
+        opened_at: wire_instant(listed.opened_at),
+        closed_at: listed.closed_at.map(wire_instant),
+        thread: listed.thread.clone(),
+        title: listed.title.clone(),
     })
 }
 

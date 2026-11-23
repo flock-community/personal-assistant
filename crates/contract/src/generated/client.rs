@@ -332,517 +332,517 @@ pub struct Client<S: Serialization, T: Transportation> {
     pub transportation: T,
 }
 impl<S: Serialization, T: Transportation> post_messages::PostMessages::Call for Client<S, T> {
-    async fn post_messages(&self, body: SendMessages) -> post_messages::Response {
+    async fn post_messages(&self, body: SendMessages) -> Result<post_messages::Response, WirespecError> {
         PostMessagesClient { serialization: &self.serialization, transportation: &self.transportation }
             .post_messages(body).await
     }
 }
 impl<S: Serialization, T: Transportation> upload_attachment::UploadAttachment::Call for Client<S, T> {
-    async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, body: Vec<u8>) -> upload_attachment::Response {
+    async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, body: Vec<u8>) -> Result<upload_attachment::Response, WirespecError> {
         UploadAttachmentClient { serialization: &self.serialization, transportation: &self.transportation }
             .upload_attachment(id, attachment_name, body).await
     }
 }
 impl<S: Serialization, T: Transportation> get_attachment::GetAttachment::Call for Client<S, T> {
-    async fn get_attachment(&self, id: AttachmentId) -> get_attachment::Response {
+    async fn get_attachment(&self, id: AttachmentId) -> Result<get_attachment::Response, WirespecError> {
         GetAttachmentClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_attachment(id).await
     }
 }
 impl<S: Serialization, T: Transportation> post_voice_note::PostVoiceNote::Call for Client<S, T> {
-    async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, body: Vec<u8>) -> post_voice_note::Response {
+    async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, body: Vec<u8>) -> Result<post_voice_note::Response, WirespecError> {
         PostVoiceNoteClient { serialization: &self.serialization, transportation: &self.transportation }
             .post_voice_note(voice_note_id, voice_note_authored_at, body).await
     }
 }
 impl<S: Serialization, T: Transportation> post_transcription::PostTranscription::Call for Client<S, T> {
-    async fn post_transcription(&self, body: Vec<u8>) -> post_transcription::Response {
+    async fn post_transcription(&self, body: Vec<u8>) -> Result<post_transcription::Response, WirespecError> {
         PostTranscriptionClient { serialization: &self.serialization, transportation: &self.transportation }
             .post_transcription(body).await
     }
 }
 impl<S: Serialization, T: Transportation> open_session::OpenSession::Call for Client<S, T> {
-    async fn open_session(&self, body: OpenSessionRequest) -> open_session::Response {
+    async fn open_session(&self, body: OpenSessionRequest) -> Result<open_session::Response, WirespecError> {
         OpenSessionClient { serialization: &self.serialization, transportation: &self.transportation }
             .open_session(body).await
     }
 }
 impl<S: Serialization, T: Transportation> list_sessions::ListSessions::Call for Client<S, T> {
-    async fn list_sessions(&self) -> list_sessions::Response {
+    async fn list_sessions(&self) -> Result<list_sessions::Response, WirespecError> {
         ListSessionsClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_sessions().await
     }
 }
 impl<S: Serialization, T: Transportation> get_session::GetSession::Call for Client<S, T> {
-    async fn get_session(&self, id: SessionId) -> get_session::Response {
+    async fn get_session(&self, id: SessionId) -> Result<get_session::Response, WirespecError> {
         GetSessionClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_session(id).await
     }
 }
 impl<S: Serialization, T: Transportation> close_session::CloseSession::Call for Client<S, T> {
-    async fn close_session(&self, id: SessionId) -> close_session::Response {
+    async fn close_session(&self, id: SessionId) -> Result<close_session::Response, WirespecError> {
         CloseSessionClient { serialization: &self.serialization, transportation: &self.transportation }
             .close_session(id).await
     }
 }
 impl<S: Serialization, T: Transportation> remove_session_mail::RemoveSessionMail::Call for Client<S, T> {
-    async fn remove_session_mail(&self, id: SessionId) -> remove_session_mail::Response {
+    async fn remove_session_mail(&self, id: SessionId) -> Result<remove_session_mail::Response, WirespecError> {
         RemoveSessionMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .remove_session_mail(id).await
     }
 }
 impl<S: Serialization, T: Transportation> retry_reply::RetryReply::Call for Client<S, T> {
-    async fn retry_reply(&self, id: SessionId, body: RetryRequest) -> retry_reply::Response {
+    async fn retry_reply(&self, id: SessionId, body: RetryRequest) -> Result<retry_reply::Response, WirespecError> {
         RetryReplyClient { serialization: &self.serialization, transportation: &self.transportation }
             .retry_reply(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> get_notebook::GetNotebook::Call for Client<S, T> {
-    async fn get_notebook(&self) -> get_notebook::Response {
+    async fn get_notebook(&self) -> Result<get_notebook::Response, WirespecError> {
         GetNotebookClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_notebook().await
     }
 }
 impl<S: Serialization, T: Transportation> get_audit::GetAudit::Call for Client<S, T> {
-    async fn get_audit(&self) -> get_audit::Response {
+    async fn get_audit(&self) -> Result<get_audit::Response, WirespecError> {
         GetAuditClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_audit().await
     }
 }
 impl<S: Serialization, T: Transportation> get_assistant::GetAssistant::Call for Client<S, T> {
-    async fn get_assistant(&self) -> get_assistant::Response {
+    async fn get_assistant(&self) -> Result<get_assistant::Response, WirespecError> {
         GetAssistantClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_assistant().await
     }
 }
 impl<S: Serialization, T: Transportation> rename_assistant::RenameAssistant::Call for Client<S, T> {
-    async fn rename_assistant(&self, body: AssistantName) -> rename_assistant::Response {
+    async fn rename_assistant(&self, body: AssistantName) -> Result<rename_assistant::Response, WirespecError> {
         RenameAssistantClient { serialization: &self.serialization, transportation: &self.transportation }
             .rename_assistant(body).await
     }
 }
 impl<S: Serialization, T: Transportation> get_modes::GetModes::Call for Client<S, T> {
-    async fn get_modes(&self) -> get_modes::Response {
+    async fn get_modes(&self) -> Result<get_modes::Response, WirespecError> {
         GetModesClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_modes().await
     }
 }
 impl<S: Serialization, T: Transportation> save_modes::SaveModes::Call for Client<S, T> {
-    async fn save_modes(&self, body: ModeCatalog) -> save_modes::Response {
+    async fn save_modes(&self, body: ModeCatalog) -> Result<save_modes::Response, WirespecError> {
         SaveModesClient { serialization: &self.serialization, transportation: &self.transportation }
             .save_modes(body).await
     }
 }
 impl<S: Serialization, T: Transportation> get_model_health::GetModelHealth::Call for Client<S, T> {
-    async fn get_model_health(&self) -> get_model_health::Response {
+    async fn get_model_health(&self) -> Result<get_model_health::Response, WirespecError> {
         GetModelHealthClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_model_health().await
     }
 }
 impl<S: Serialization, T: Transportation> list_models::ListModels::Call for Client<S, T> {
-    async fn list_models(&self) -> list_models::Response {
+    async fn list_models(&self) -> Result<list_models::Response, WirespecError> {
         ListModelsClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_models().await
     }
 }
 impl<S: Serialization, T: Transportation> switch_model::SwitchModel::Call for Client<S, T> {
-    async fn switch_model(&self, body: ModelChoice) -> switch_model::Response {
+    async fn switch_model(&self, body: ModelChoice) -> Result<switch_model::Response, WirespecError> {
         SwitchModelClient { serialization: &self.serialization, transportation: &self.transportation }
             .switch_model(body).await
     }
 }
 impl<S: Serialization, T: Transportation> get_harness::GetHarness::Call for Client<S, T> {
-    async fn get_harness(&self) -> get_harness::Response {
+    async fn get_harness(&self) -> Result<get_harness::Response, WirespecError> {
         GetHarnessClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_harness().await
     }
 }
 impl<S: Serialization, T: Transportation> save_harness::SaveHarness::Call for Client<S, T> {
-    async fn save_harness(&self, body: HarnessSettings) -> save_harness::Response {
+    async fn save_harness(&self, body: HarnessSettings) -> Result<save_harness::Response, WirespecError> {
         SaveHarnessClient { serialization: &self.serialization, transportation: &self.transportation }
             .save_harness(body).await
     }
 }
 impl<S: Serialization, T: Transportation> reset_harness::ResetHarness::Call for Client<S, T> {
-    async fn reset_harness(&self) -> reset_harness::Response {
+    async fn reset_harness(&self) -> Result<reset_harness::Response, WirespecError> {
         ResetHarnessClient { serialization: &self.serialization, transportation: &self.transportation }
             .reset_harness().await
     }
 }
 impl<S: Serialization, T: Transportation> get_transcription::GetTranscription::Call for Client<S, T> {
-    async fn get_transcription(&self) -> get_transcription::Response {
+    async fn get_transcription(&self) -> Result<get_transcription::Response, WirespecError> {
         GetTranscriptionClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_transcription().await
     }
 }
 impl<S: Serialization, T: Transportation> install_transcription::InstallTranscription::Call for Client<S, T> {
-    async fn install_transcription(&self) -> install_transcription::Response {
+    async fn install_transcription(&self) -> Result<install_transcription::Response, WirespecError> {
         InstallTranscriptionClient { serialization: &self.serialization, transportation: &self.transportation }
             .install_transcription().await
     }
 }
 impl<S: Serialization, T: Transportation> remove_speech_model::RemoveSpeechModel::Call for Client<S, T> {
-    async fn remove_speech_model(&self, name: String) -> remove_speech_model::Response {
+    async fn remove_speech_model(&self, name: String) -> Result<remove_speech_model::Response, WirespecError> {
         RemoveSpeechModelClient { serialization: &self.serialization, transportation: &self.transportation }
             .remove_speech_model(name).await
     }
 }
 impl<S: Serialization, T: Transportation> get_calendar::GetCalendar::Call for Client<S, T> {
-    async fn get_calendar(&self, from: Option<String>, to: Option<String>) -> get_calendar::Response {
+    async fn get_calendar(&self, from: Option<String>, to: Option<String>) -> Result<get_calendar::Response, WirespecError> {
         GetCalendarClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_calendar(from, to).await
     }
 }
 impl<S: Serialization, T: Transportation> list_mail_labels::ListMailLabels::Call for Client<S, T> {
-    async fn list_mail_labels(&self) -> list_mail_labels::Response {
+    async fn list_mail_labels(&self) -> Result<list_mail_labels::Response, WirespecError> {
         ListMailLabelsClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_mail_labels().await
     }
 }
 impl<S: Serialization, T: Transportation> list_mail::ListMail::Call for Client<S, T> {
-    async fn list_mail(&self, q: Option<String>, after: Option<String>) -> list_mail::Response {
+    async fn list_mail(&self, q: Option<String>, after: Option<String>) -> Result<list_mail::Response, WirespecError> {
         ListMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_mail(q, after).await
     }
 }
 impl<S: Serialization, T: Transportation> get_mail::GetMail::Call for Client<S, T> {
-    async fn get_mail(&self, id: String) -> get_mail::Response {
+    async fn get_mail(&self, id: String) -> Result<get_mail::Response, WirespecError> {
         GetMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_mail(id).await
     }
 }
 impl<S: Serialization, T: Transportation> get_mail_assist::GetMailAssist::Call for Client<S, T> {
-    async fn get_mail_assist(&self, id: String) -> get_mail_assist::Response {
+    async fn get_mail_assist(&self, id: String) -> Result<get_mail_assist::Response, WirespecError> {
         GetMailAssistClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_mail_assist(id).await
     }
 }
 impl<S: Serialization, T: Transportation> summarize_mail::SummarizeMail::Call for Client<S, T> {
-    async fn summarize_mail(&self, id: String) -> summarize_mail::Response {
+    async fn summarize_mail(&self, id: String) -> Result<summarize_mail::Response, WirespecError> {
         SummarizeMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .summarize_mail(id).await
     }
 }
 impl<S: Serialization, T: Transportation> check_mail::CheckMail::Call for Client<S, T> {
-    async fn check_mail(&self, id: String) -> check_mail::Response {
+    async fn check_mail(&self, id: String) -> Result<check_mail::Response, WirespecError> {
         CheckMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .check_mail(id).await
     }
 }
 impl<S: Serialization, T: Transportation> revise_mail_draft::ReviseMailDraft::Call for Client<S, T> {
-    async fn revise_mail_draft(&self, id: String, body: DraftRevisionRequest) -> revise_mail_draft::Response {
+    async fn revise_mail_draft(&self, id: String, body: DraftRevisionRequest) -> Result<revise_mail_draft::Response, WirespecError> {
         ReviseMailDraftClient { serialization: &self.serialization, transportation: &self.transportation }
             .revise_mail_draft(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> save_mail_draft::SaveMailDraft::Call for Client<S, T> {
-    async fn save_mail_draft(&self, id: String, body: MailDraftBody) -> save_mail_draft::Response {
+    async fn save_mail_draft(&self, id: String, body: MailDraftBody) -> Result<save_mail_draft::Response, WirespecError> {
         SaveMailDraftClient { serialization: &self.serialization, transportation: &self.transportation }
             .save_mail_draft(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> delete_mail_draft::DeleteMailDraft::Call for Client<S, T> {
-    async fn delete_mail_draft(&self, id: String) -> delete_mail_draft::Response {
+    async fn delete_mail_draft(&self, id: String) -> Result<delete_mail_draft::Response, WirespecError> {
         DeleteMailDraftClient { serialization: &self.serialization, transportation: &self.transportation }
             .delete_mail_draft(id).await
     }
 }
 impl<S: Serialization, T: Transportation> discuss_mail::DiscussMail::Call for Client<S, T> {
-    async fn discuss_mail(&self, id: String) -> discuss_mail::Response {
+    async fn discuss_mail(&self, id: String) -> Result<discuss_mail::Response, WirespecError> {
         DiscussMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .discuss_mail(id).await
     }
 }
 impl<S: Serialization, T: Transportation> get_vault::GetVault::Call for Client<S, T> {
-    async fn get_vault(&self) -> get_vault::Response {
+    async fn get_vault(&self) -> Result<get_vault::Response, WirespecError> {
         GetVaultClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_vault().await
     }
 }
 impl<S: Serialization, T: Transportation> choose_vault::ChooseVault::Call for Client<S, T> {
-    async fn choose_vault(&self, body: VaultChoice) -> choose_vault::Response {
+    async fn choose_vault(&self, body: VaultChoice) -> Result<choose_vault::Response, WirespecError> {
         ChooseVaultClient { serialization: &self.serialization, transportation: &self.transportation }
             .choose_vault(body).await
     }
 }
 impl<S: Serialization, T: Transportation> forget_vault::ForgetVault::Call for Client<S, T> {
-    async fn forget_vault(&self) -> forget_vault::Response {
+    async fn forget_vault(&self) -> Result<forget_vault::Response, WirespecError> {
         ForgetVaultClient { serialization: &self.serialization, transportation: &self.transportation }
             .forget_vault().await
     }
 }
 impl<S: Serialization, T: Transportation> get_syncs::GetSyncs::Call for Client<S, T> {
-    async fn get_syncs(&self) -> get_syncs::Response {
+    async fn get_syncs(&self) -> Result<get_syncs::Response, WirespecError> {
         GetSyncsClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_syncs().await
     }
 }
 impl<S: Serialization, T: Transportation> connect_sync::ConnectSync::Call for Client<S, T> {
-    async fn connect_sync(&self, extension: String) -> connect_sync::Response {
+    async fn connect_sync(&self, extension: String) -> Result<connect_sync::Response, WirespecError> {
         ConnectSyncClient { serialization: &self.serialization, transportation: &self.transportation }
             .connect_sync(extension).await
     }
 }
 impl<S: Serialization, T: Transportation> disconnect_sync::DisconnectSync::Call for Client<S, T> {
-    async fn disconnect_sync(&self, extension: String) -> disconnect_sync::Response {
+    async fn disconnect_sync(&self, extension: String) -> Result<disconnect_sync::Response, WirespecError> {
         DisconnectSyncClient { serialization: &self.serialization, transportation: &self.transportation }
             .disconnect_sync(extension).await
     }
 }
 impl<S: Serialization, T: Transportation> save_sync_settings::SaveSyncSettings::Call for Client<S, T> {
-    async fn save_sync_settings(&self, extension: String, body: SyncSettings) -> save_sync_settings::Response {
+    async fn save_sync_settings(&self, extension: String, body: SyncSettings) -> Result<save_sync_settings::Response, WirespecError> {
         SaveSyncSettingsClient { serialization: &self.serialization, transportation: &self.transportation }
             .save_sync_settings(extension, body).await
     }
 }
 impl<S: Serialization, T: Transportation> set_sync_token::SetSyncToken::Call for Client<S, T> {
-    async fn set_sync_token(&self, extension: String, body: SyncToken) -> set_sync_token::Response {
+    async fn set_sync_token(&self, extension: String, body: SyncToken) -> Result<set_sync_token::Response, WirespecError> {
         SetSyncTokenClient { serialization: &self.serialization, transportation: &self.transportation }
             .set_sync_token(extension, body).await
     }
 }
 impl<S: Serialization, T: Transportation> remove_sync_token::RemoveSyncToken::Call for Client<S, T> {
-    async fn remove_sync_token(&self, extension: String) -> remove_sync_token::Response {
+    async fn remove_sync_token(&self, extension: String) -> Result<remove_sync_token::Response, WirespecError> {
         RemoveSyncTokenClient { serialization: &self.serialization, transportation: &self.transportation }
             .remove_sync_token(extension).await
     }
 }
 impl<S: Serialization, T: Transportation> run_sync::RunSync::Call for Client<S, T> {
-    async fn run_sync(&self, extension: String) -> run_sync::Response {
+    async fn run_sync(&self, extension: String) -> Result<run_sync::Response, WirespecError> {
         RunSyncClient { serialization: &self.serialization, transportation: &self.transportation }
             .run_sync(extension).await
     }
 }
 impl<S: Serialization, T: Transportation> get_rounds::GetRounds::Call for Client<S, T> {
-    async fn get_rounds(&self) -> get_rounds::Response {
+    async fn get_rounds(&self) -> Result<get_rounds::Response, WirespecError> {
         GetRoundsClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_rounds().await
     }
 }
 impl<S: Serialization, T: Transportation> run_round::RunRound::Call for Client<S, T> {
-    async fn run_round(&self) -> run_round::Response {
+    async fn run_round(&self) -> Result<run_round::Response, WirespecError> {
         RunRoundClient { serialization: &self.serialization, transportation: &self.transportation }
             .run_round().await
     }
 }
 impl<S: Serialization, T: Transportation> answer_approval::AnswerApproval::Call for Client<S, T> {
-    async fn answer_approval(&self, id: ApprovalId, body: ApprovalAnswer) -> answer_approval::Response {
+    async fn answer_approval(&self, id: ApprovalId, body: ApprovalAnswer) -> Result<answer_approval::Response, WirespecError> {
         AnswerApprovalClient { serialization: &self.serialization, transportation: &self.transportation }
             .answer_approval(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> list_pending_approvals::ListPendingApprovals::Call for Client<S, T> {
-    async fn list_pending_approvals(&self) -> list_pending_approvals::Response {
+    async fn list_pending_approvals(&self) -> Result<list_pending_approvals::Response, WirespecError> {
         ListPendingApprovalsClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_pending_approvals().await
     }
 }
 impl<S: Serialization, T: Transportation> list_standing_approvals::ListStandingApprovals::Call for Client<S, T> {
-    async fn list_standing_approvals(&self) -> list_standing_approvals::Response {
+    async fn list_standing_approvals(&self) -> Result<list_standing_approvals::Response, WirespecError> {
         ListStandingApprovalsClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_standing_approvals().await
     }
 }
 impl<S: Serialization, T: Transportation> revoke_standing_approval::RevokeStandingApproval::Call for Client<S, T> {
-    async fn revoke_standing_approval(&self, id: ApprovalId) -> revoke_standing_approval::Response {
+    async fn revoke_standing_approval(&self, id: ApprovalId) -> Result<revoke_standing_approval::Response, WirespecError> {
         RevokeStandingApprovalClient { serialization: &self.serialization, transportation: &self.transportation }
             .revoke_standing_approval(id).await
     }
 }
 impl<S: Serialization, T: Transportation> list_disclosures::ListDisclosures::Call for Client<S, T> {
-    async fn list_disclosures(&self) -> list_disclosures::Response {
+    async fn list_disclosures(&self) -> Result<list_disclosures::Response, WirespecError> {
         ListDisclosuresClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_disclosures().await
     }
 }
 impl<S: Serialization, T: Transportation> erase_disclosure::EraseDisclosure::Call for Client<S, T> {
-    async fn erase_disclosure(&self, id: String) -> erase_disclosure::Response {
+    async fn erase_disclosure(&self, id: String) -> Result<erase_disclosure::Response, WirespecError> {
         EraseDisclosureClient { serialization: &self.serialization, transportation: &self.transportation }
             .erase_disclosure(id).await
     }
 }
 impl<S: Serialization, T: Transportation> find_facts::FindFacts::Call for Client<S, T> {
-    async fn find_facts(&self, body: FindFactsRequest) -> find_facts::Response {
+    async fn find_facts(&self, body: FindFactsRequest) -> Result<find_facts::Response, WirespecError> {
         FindFactsClient { serialization: &self.serialization, transportation: &self.transportation }
             .find_facts(body).await
     }
 }
 impl<S: Serialization, T: Transportation> erase_facts::EraseFacts::Call for Client<S, T> {
-    async fn erase_facts(&self, body: EraseFactsRequest) -> erase_facts::Response {
+    async fn erase_facts(&self, body: EraseFactsRequest) -> Result<erase_facts::Response, WirespecError> {
         EraseFactsClient { serialization: &self.serialization, transportation: &self.transportation }
             .erase_facts(body).await
     }
 }
 impl<S: Serialization, T: Transportation> erase_everything::EraseEverything::Call for Client<S, T> {
-    async fn erase_everything(&self, body: EraseEverythingRequest) -> erase_everything::Response {
+    async fn erase_everything(&self, body: EraseEverythingRequest) -> Result<erase_everything::Response, WirespecError> {
         EraseEverythingClient { serialization: &self.serialization, transportation: &self.transportation }
             .erase_everything(body).await
     }
 }
 impl<S: Serialization, T: Transportation> list_blocked_calls::ListBlockedCalls::Call for Client<S, T> {
-    async fn list_blocked_calls(&self) -> list_blocked_calls::Response {
+    async fn list_blocked_calls(&self) -> Result<list_blocked_calls::Response, WirespecError> {
         ListBlockedCallsClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_blocked_calls().await
     }
 }
 impl<S: Serialization, T: Transportation> erase_blocked_calls::EraseBlockedCalls::Call for Client<S, T> {
-    async fn erase_blocked_calls(&self) -> erase_blocked_calls::Response {
+    async fn erase_blocked_calls(&self) -> Result<erase_blocked_calls::Response, WirespecError> {
         EraseBlockedCallsClient { serialization: &self.serialization, transportation: &self.transportation }
             .erase_blocked_calls().await
     }
 }
 impl<S: Serialization, T: Transportation> list_relations::ListRelations::Call for Client<S, T> {
-    async fn list_relations(&self) -> list_relations::Response {
+    async fn list_relations(&self) -> Result<list_relations::Response, WirespecError> {
         ListRelationsClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_relations().await
     }
 }
 impl<S: Serialization, T: Transportation> relation_facts::RelationFacts::Call for Client<S, T> {
-    async fn relation_facts(&self, id: String) -> relation_facts::Response {
+    async fn relation_facts(&self, id: String) -> Result<relation_facts::Response, WirespecError> {
         RelationFactsClient { serialization: &self.serialization, transportation: &self.transportation }
             .relation_facts(id).await
     }
 }
 impl<S: Serialization, T: Transportation> erase_relation::EraseRelation::Call for Client<S, T> {
-    async fn erase_relation(&self, id: String, body: EraseFactsRequest) -> erase_relation::Response {
+    async fn erase_relation(&self, id: String, body: EraseFactsRequest) -> Result<erase_relation::Response, WirespecError> {
         EraseRelationClient { serialization: &self.serialization, transportation: &self.transportation }
             .erase_relation(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> rename_relation::RenameRelation::Call for Client<S, T> {
-    async fn rename_relation(&self, id: String, body: RelationName) -> rename_relation::Response {
+    async fn rename_relation(&self, id: String, body: RelationName) -> Result<rename_relation::Response, WirespecError> {
         RenameRelationClient { serialization: &self.serialization, transportation: &self.transportation }
             .rename_relation(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> list_projects::ListProjects::Call for Client<S, T> {
-    async fn list_projects(&self) -> list_projects::Response {
+    async fn list_projects(&self) -> Result<list_projects::Response, WirespecError> {
         ListProjectsClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_projects().await
     }
 }
 impl<S: Serialization, T: Transportation> create_project::CreateProject::Call for Client<S, T> {
-    async fn create_project(&self, body: ProjectDraft) -> create_project::Response {
+    async fn create_project(&self, body: ProjectDraft) -> Result<create_project::Response, WirespecError> {
         CreateProjectClient { serialization: &self.serialization, transportation: &self.transportation }
             .create_project(body).await
     }
 }
 impl<S: Serialization, T: Transportation> edit_project::EditProject::Call for Client<S, T> {
-    async fn edit_project(&self, id: String, body: ProjectDraft) -> edit_project::Response {
+    async fn edit_project(&self, id: String, body: ProjectDraft) -> Result<edit_project::Response, WirespecError> {
         EditProjectClient { serialization: &self.serialization, transportation: &self.transportation }
             .edit_project(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> delete_project::DeleteProject::Call for Client<S, T> {
-    async fn delete_project(&self, id: String) -> delete_project::Response {
+    async fn delete_project(&self, id: String) -> Result<delete_project::Response, WirespecError> {
         DeleteProjectClient { serialization: &self.serialization, transportation: &self.transportation }
             .delete_project(id).await
     }
 }
 impl<S: Serialization, T: Transportation> archive_project::ArchiveProject::Call for Client<S, T> {
-    async fn archive_project(&self, id: String, body: ProjectArchived) -> archive_project::Response {
+    async fn archive_project(&self, id: String, body: ProjectArchived) -> Result<archive_project::Response, WirespecError> {
         ArchiveProjectClient { serialization: &self.serialization, transportation: &self.transportation }
             .archive_project(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> move_project::MoveProject::Call for Client<S, T> {
-    async fn move_project(&self, id: String, body: Position) -> move_project::Response {
+    async fn move_project(&self, id: String, body: Position) -> Result<move_project::Response, WirespecError> {
         MoveProjectClient { serialization: &self.serialization, transportation: &self.transportation }
             .move_project(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> list_tasks::ListTasks::Call for Client<S, T> {
-    async fn list_tasks(&self) -> list_tasks::Response {
+    async fn list_tasks(&self) -> Result<list_tasks::Response, WirespecError> {
         ListTasksClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_tasks().await
     }
 }
 impl<S: Serialization, T: Transportation> list_archived_tasks::ListArchivedTasks::Call for Client<S, T> {
-    async fn list_archived_tasks(&self) -> list_archived_tasks::Response {
+    async fn list_archived_tasks(&self) -> Result<list_archived_tasks::Response, WirespecError> {
         ListArchivedTasksClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_archived_tasks().await
     }
 }
 impl<S: Serialization, T: Transportation> create_task::CreateTask::Call for Client<S, T> {
-    async fn create_task(&self, body: TaskDraft) -> create_task::Response {
+    async fn create_task(&self, body: TaskDraft) -> Result<create_task::Response, WirespecError> {
         CreateTaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .create_task(body).await
     }
 }
 impl<S: Serialization, T: Transportation> edit_task::EditTask::Call for Client<S, T> {
-    async fn edit_task(&self, id: String, body: TaskChange) -> edit_task::Response {
+    async fn edit_task(&self, id: String, body: TaskChange) -> Result<edit_task::Response, WirespecError> {
         EditTaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .edit_task(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> dismiss_replaced::DismissReplaced::Call for Client<S, T> {
-    async fn dismiss_replaced(&self, id: String) -> dismiss_replaced::Response {
+    async fn dismiss_replaced(&self, id: String) -> Result<dismiss_replaced::Response, WirespecError> {
         DismissReplacedClient { serialization: &self.serialization, transportation: &self.transportation }
             .dismiss_replaced(id).await
     }
 }
 impl<S: Serialization, T: Transportation> delete_task::DeleteTask::Call for Client<S, T> {
-    async fn delete_task(&self, id: String) -> delete_task::Response {
+    async fn delete_task(&self, id: String) -> Result<delete_task::Response, WirespecError> {
         DeleteTaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .delete_task(id).await
     }
 }
 impl<S: Serialization, T: Transportation> set_task_done::SetTaskDone::Call for Client<S, T> {
-    async fn set_task_done(&self, id: String, body: TaskDone) -> set_task_done::Response {
+    async fn set_task_done(&self, id: String, body: TaskDone) -> Result<set_task_done::Response, WirespecError> {
         SetTaskDoneClient { serialization: &self.serialization, transportation: &self.transportation }
             .set_task_done(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> move_task::MoveTask::Call for Client<S, T> {
-    async fn move_task(&self, id: String, body: Position) -> move_task::Response {
+    async fn move_task(&self, id: String, body: Position) -> Result<move_task::Response, WirespecError> {
         MoveTaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .move_task(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> assign_task::AssignTask::Call for Client<S, T> {
-    async fn assign_task(&self, id: String, body: TaskProject) -> assign_task::Response {
+    async fn assign_task(&self, id: String, body: TaskProject) -> Result<assign_task::Response, WirespecError> {
         AssignTaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .assign_task(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> list_subtasks::ListSubtasks::Call for Client<S, T> {
-    async fn list_subtasks(&self) -> list_subtasks::Response {
+    async fn list_subtasks(&self) -> Result<list_subtasks::Response, WirespecError> {
         ListSubtasksClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_subtasks().await
     }
 }
 impl<S: Serialization, T: Transportation> create_subtask::CreateSubtask::Call for Client<S, T> {
-    async fn create_subtask(&self, id: String, body: TaskChange) -> create_subtask::Response {
+    async fn create_subtask(&self, id: String, body: TaskChange) -> Result<create_subtask::Response, WirespecError> {
         CreateSubtaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .create_subtask(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> edit_subtask::EditSubtask::Call for Client<S, T> {
-    async fn edit_subtask(&self, id: String, body: TaskChange) -> edit_subtask::Response {
+    async fn edit_subtask(&self, id: String, body: TaskChange) -> Result<edit_subtask::Response, WirespecError> {
         EditSubtaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .edit_subtask(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> dismiss_replaced_subtask::DismissReplacedSubtask::Call for Client<S, T> {
-    async fn dismiss_replaced_subtask(&self, id: String) -> dismiss_replaced_subtask::Response {
+    async fn dismiss_replaced_subtask(&self, id: String) -> Result<dismiss_replaced_subtask::Response, WirespecError> {
         DismissReplacedSubtaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .dismiss_replaced_subtask(id).await
     }
 }
 impl<S: Serialization, T: Transportation> delete_subtask::DeleteSubtask::Call for Client<S, T> {
-    async fn delete_subtask(&self, id: String) -> delete_subtask::Response {
+    async fn delete_subtask(&self, id: String) -> Result<delete_subtask::Response, WirespecError> {
         DeleteSubtaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .delete_subtask(id).await
     }
 }
 impl<S: Serialization, T: Transportation> set_subtask_done::SetSubtaskDone::Call for Client<S, T> {
-    async fn set_subtask_done(&self, id: String, body: TaskDone) -> set_subtask_done::Response {
+    async fn set_subtask_done(&self, id: String, body: TaskDone) -> Result<set_subtask_done::Response, WirespecError> {
         SetSubtaskDoneClient { serialization: &self.serialization, transportation: &self.transportation }
             .set_subtask_done(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> move_subtask::MoveSubtask::Call for Client<S, T> {
-    async fn move_subtask(&self, id: String, body: Position) -> move_subtask::Response {
+    async fn move_subtask(&self, id: String, body: Position) -> Result<move_subtask::Response, WirespecError> {
         MoveSubtaskClient { serialization: &self.serialization, transportation: &self.transportation }
             .move_subtask(id, body).await
     }

@@ -9,10 +9,10 @@ pub struct SaveHarnessClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> save_harness::SaveHarness::Call for SaveHarnessClient<'a, S, T> {
-    async fn save_harness(&self, body: HarnessSettings) -> save_harness::Response {
+    async fn save_harness(&self, body: HarnessSettings) -> Result<save_harness::Response, WirespecError> {
         let request = save_harness::Request::new(body);
         let raw_request = save_harness::SaveHarness::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         save_harness::SaveHarness::from_raw_response(self.serialization, raw_response)
     }
 }

@@ -137,54 +137,47 @@ pub mod RetryReply {
         async fn retry_reply(&self, request: Request) -> Response;
     }
     pub trait Call {
-        async fn retry_reply(&self, id: SessionId, body: RetryRequest) -> Response;
+        async fn retry_reply(&self, id: SessionId, body: RetryRequest) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("sessions"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<SessionId>()), String::from("retry")], queries: std::collections::HashMap::new(), headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<RetryRequest>())) };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("sessions"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<SessionId>()), String::from("retry")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<RetryRequest>())) };
     }
-    pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> Request {
-        return Request::new(serialization.deserialize_path(&request.path[1], std::any::TypeId::of::<SessionId>()), request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<RetryRequest>())).expect("body is null"));
+    pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
+        return Ok(Request::new(serialization.deserialize_path(&request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?, std::any::TypeId::of::<SessionId>())?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<RetryRequest>())).transpose()?.ok_or(WirespecError::MissingBody)?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
             Response::Response200(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<SendMessagesReceipt>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<SendMessagesReceipt>())) };
             }
             Response::Response400(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
             Response::Response404(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
             Response::Response409(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
         }
     }
-    pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> Response {
+    pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> std::result::Result<Response, WirespecError> {
         match response.status_code {
             200_i32 => {
-                return Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<SendMessagesReceipt>())).expect("body is null")));
+                return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<SendMessagesReceipt>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             400_i32 => {
-                return Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).expect("body is null")));
+                return Ok(Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             404_i32 => {
-                return Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).expect("body is null")));
+                return Ok(Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             409_i32 => {
-                return Response::Response409(Response409::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).expect("body is null")));
+                return Ok(Response::Response409(Response409::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                panic!("Cannot match response with status: {}", response.status_code);
+                return Err(WirespecError::UnexpectedStatus(response.status_code));
             }
-        }
-    }
-    impl<C: Client> Handler for C {
-        async fn retry_reply(&self, request: Request) -> Response {
-            let raw = to_raw_request(self.serialization(), request);
-            let resp = self.transport().transport(&raw).await;
-            from_raw_response(self.serialization(), resp)
         }
     }
     pub struct Api;

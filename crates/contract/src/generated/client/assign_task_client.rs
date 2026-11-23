@@ -9,10 +9,10 @@ pub struct AssignTaskClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> assign_task::AssignTask::Call for AssignTaskClient<'a, S, T> {
-    async fn assign_task(&self, id: String, body: TaskProject) -> assign_task::Response {
+    async fn assign_task(&self, id: String, body: TaskProject) -> Result<assign_task::Response, WirespecError> {
         let request = assign_task::Request::new(id, body);
         let raw_request = assign_task::AssignTask::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         assign_task::AssignTask::from_raw_response(self.serialization, raw_response)
     }
 }

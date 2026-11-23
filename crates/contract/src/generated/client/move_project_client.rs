@@ -9,10 +9,10 @@ pub struct MoveProjectClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> move_project::MoveProject::Call for MoveProjectClient<'a, S, T> {
-    async fn move_project(&self, id: String, body: Position) -> move_project::Response {
+    async fn move_project(&self, id: String, body: Position) -> Result<move_project::Response, WirespecError> {
         let request = move_project::Request::new(id, body);
         let raw_request = move_project::MoveProject::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         move_project::MoveProject::from_raw_response(self.serialization, raw_response)
     }
 }

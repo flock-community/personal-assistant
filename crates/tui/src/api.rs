@@ -1,6 +1,7 @@
 //! The HTTP contract of `contract/session.ws`. The leaf types come from `pa-contract`, which Wirespec generates; the
-//! rest is written out by hand until the emitter can say what the wire says (PER-178):
-//! `Message` is told apart by `role`, not a `type` tag, and an absent optional field is left out, not sent as null.
+//! rest is written out by hand until the emitter can say what the wire says (PER-178): the generated `Message` union
+//! reads a reply as a `UserMessage`, which drops its answers and recalled Facts (`role` tells them apart), and an absent
+//! optional field is left out, not sent as null.
 
 use std::time::Duration;
 

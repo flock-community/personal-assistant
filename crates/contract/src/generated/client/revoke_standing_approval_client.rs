@@ -9,10 +9,10 @@ pub struct RevokeStandingApprovalClient<'a, S: Serialization, T: Transportation>
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> revoke_standing_approval::RevokeStandingApproval::Call for RevokeStandingApprovalClient<'a, S, T> {
-    async fn revoke_standing_approval(&self, id: ApprovalId) -> revoke_standing_approval::Response {
+    async fn revoke_standing_approval(&self, id: ApprovalId) -> Result<revoke_standing_approval::Response, WirespecError> {
         let request = revoke_standing_approval::Request::new(id);
         let raw_request = revoke_standing_approval::RevokeStandingApproval::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         revoke_standing_approval::RevokeStandingApproval::from_raw_response(self.serialization, raw_response)
     }
 }

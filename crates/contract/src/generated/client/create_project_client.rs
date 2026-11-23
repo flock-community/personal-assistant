@@ -9,10 +9,10 @@ pub struct CreateProjectClient<'a, S: Serialization, T: Transportation> {
     pub transportation: &'a T,
 }
 impl<'a, S: Serialization, T: Transportation> create_project::CreateProject::Call for CreateProjectClient<'a, S, T> {
-    async fn create_project(&self, body: ProjectDraft) -> create_project::Response {
+    async fn create_project(&self, body: ProjectDraft) -> Result<create_project::Response, WirespecError> {
         let request = create_project::Request::new(body);
         let raw_request = create_project::CreateProject::to_raw_request(self.serialization, request);
-        let raw_response = self.transportation.transport(&raw_request).await;
+        let raw_response = self.transportation.transport(&raw_request).await?;
         create_project::CreateProject::from_raw_response(self.serialization, raw_response)
     }
 }
