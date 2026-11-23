@@ -1,4 +1,4 @@
-import { BackendRejected, type MailAssist, type MailLabel, type MailVerdict } from "../capture/port";
+import { BackendRejected, type MailAssist, type MailLabel, type MailListing, type MailSummary, type MailVerdict } from "../capture/port";
 
 export interface Sender {
   name: string;
@@ -174,4 +174,12 @@ export function assistFailure(error: unknown): { text: string; retry: boolean } 
 /** Why a draft was not saved: the drafts are at their cap, `mail_assist.draft.cap` when the client could read it. */
 export function draftsFullText(cap = 100): string {
   return `${cap} ${cap === 1 ? "draft is" : "drafts are"} saved, the most there can be. Discard one to save this.`;
+}
+
+/** A fresh first page that the shown list already starts with, so a refresh leaves the shown list as it is. */
+export function unchanged(shown: MailSummary[], fresh: MailListing): boolean {
+  return (
+    fresh.messages.every((hit, index) => shown[index]?.id === hit.id) &&
+    (fresh.next !== undefined || shown.length === fresh.messages.length)
+  );
 }

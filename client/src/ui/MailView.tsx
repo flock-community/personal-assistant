@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HarnessValues, MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
 import { MailAssistPane, type MailAssistActions } from "./MailAssist";
-import { fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection } from "./mail";
+import { fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, unchanged } from "./mail";
 
 export interface MailViewProps {
   onLabels: () => Promise<MailLabelListing>;
@@ -12,6 +12,22 @@ export interface MailViewProps {
 
 const INBOX = "in:inbox";
 
+interface Shown {
+  messages: MailSummary[];
+  next?: string;
+  capped: boolean;
+}
+
+// In memory only, keyed by the backend call, so the tab opens on the last list and refreshes it; a reload forgets it.
+const shownLists = new WeakMap<MailViewProps["onList"], Map<string, Shown>>();
+const shownLabels = new WeakMap<MailViewProps["onLabels"], MailLabel[]>();
+
+function listsOf(onList: MailViewProps["onList"]): Map<string, Shown> {
+  let lists = shownLists.get(onList);
+  if (!lists) shownLists.set(onList, (lists = new Map()));
+  return lists;
+}
+
 function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
@@ -21,7 +37,7 @@ function typing(target: EventTarget | null): boolean {
  * a reading pane. The mailbox is read-only; the reading pane asks the local model about the open mail (ADR 0038).
  */
 export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
-  const [labels, setLabels] = useState<MailLabel[]>([]);
+  const [labels, setLabels] = useState<MailLabel[]>(() => shownLabels.get(onLabels) ?? []);
   const [configured, setConfigured] = useState<boolean | undefined>(undefined);
   const [query, setQuery] = useState(INBOX);
   const [draft, setDraft] = useState("");
@@ -38,9 +54,13 @@ export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const requests = useRef(0);
+  const shownRef = useRef<MailSummary[]>([]);
+  const selectedRef = useRef(-1);
   const reads = useRef(0);
   const now = useMemo(() => new Date(), [messages]);
   const folderList = useMemo(() => folders(labels), [labels]);
+  shownRef.current = messages;
+  selectedRef.current = selected;
   const settings = useMemo(() => assist.onSettings().catch((): HarnessValues => ({})), [assist]);
 
   useEffect(() => {
@@ -48,6 +68,7 @@ export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
     onLabels().then(
       (listing) => {
         if (!live) return;
+        shownLabels.set(onLabels, listing.labels);
         setLabels(listing.labels);
         if (!listing.configured) setConfigured(false);
       },
@@ -60,23 +81,40 @@ export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
 
   useEffect(() => {
     const request = ++requests.current;
-    setLoading(true);
+    const lists = listsOf(onList);
+    const cached = lists.get(query);
     setFailed(false);
+    setMore(false);
+    setSelected(-1);
+    setOpen(undefined);
+    setReading(false);
+    if (cached) {
+      setMessages(cached.messages);
+      setNext(cached.next);
+      setCapped(cached.capped);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     onList(query).then(
       (listing) => {
         if (request !== requests.current) return;
         setConfigured(listing.configured);
+        setLoading(false);
+        const shown = shownRef.current;
+        if (cached && unchanged(shown, listing)) return;
+        // shortcut: a changed first page replaces the pages loaded so far; merge them if users miss them.
+        requests.current++;
+        lists.set(query, { messages: listing.messages, next: listing.next, capped: listing.capped });
         setMessages(listing.messages);
         setNext(listing.next);
         setCapped(listing.capped);
-        setSelected(-1);
-        setOpen(undefined);
-        setReading(false);
         setMore(false);
-        setLoading(false);
+        const openId = shown[selectedRef.current]?.id;
+        setSelected(openId === undefined ? -1 : listing.messages.findIndex((hit) => hit.id === openId));
       },
       () => {
-        if (request !== requests.current) return;
+        if (request !== requests.current || cached) return;
         setMessages([]);
         setNext(undefined);
         setCapped(false);
@@ -94,7 +132,11 @@ export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
     onList(query, next).then(
       (listing) => {
         if (request !== requests.current) return;
-        setMessages((current) => [...current, ...listing.messages]);
+        setMessages((current) => {
+          const messages = [...current, ...listing.messages];
+          listsOf(onList).set(query, { messages, next: listing.next, capped: listing.capped });
+          return messages;
+        });
         setNext(listing.next);
         setCapped(listing.capped);
         setMore(false);
