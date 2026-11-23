@@ -45,6 +45,14 @@ pub mod save_sync_settings_client;
 pub mod set_sync_token_client;
 pub mod remove_sync_token_client;
 pub mod run_sync_client;
+pub mod get_features_client;
+pub mod get_feature_client;
+pub mod switch_feature_client;
+pub mod save_feature_settings_client;
+pub mod set_feature_secret_client;
+pub mod remove_feature_secret_client;
+pub mod run_feature_action_client;
+pub mod get_feature_media_client;
 pub mod get_rounds_client;
 pub mod run_round_client;
 pub mod answer_approval_client;
@@ -125,6 +133,12 @@ use super::model::vault_choice::VaultChoice;
 use super::model::sync_view::SyncView;
 use super::model::sync_settings::SyncSettings;
 use super::model::sync_token::SyncToken;
+use super::model::feature_view::FeatureView;
+use super::model::feature_switch::FeatureSwitch;
+use super::model::feature_problem::FeatureProblem;
+use super::model::feature_settings::FeatureSettings;
+use super::model::feature_secret::FeatureSecret;
+use super::model::feature_action_request::FeatureActionRequest;
 use super::model::round_status::RoundStatus;
 use super::model::round_run_result::RoundRunResult;
 use super::model::approval_id::ApprovalId;
@@ -248,6 +262,22 @@ use super::endpoint::remove_sync_token;
 use remove_sync_token_client::RemoveSyncTokenClient;
 use super::endpoint::run_sync;
 use run_sync_client::RunSyncClient;
+use super::endpoint::get_features;
+use get_features_client::GetFeaturesClient;
+use super::endpoint::get_feature;
+use get_feature_client::GetFeatureClient;
+use super::endpoint::switch_feature;
+use switch_feature_client::SwitchFeatureClient;
+use super::endpoint::save_feature_settings;
+use save_feature_settings_client::SaveFeatureSettingsClient;
+use super::endpoint::set_feature_secret;
+use set_feature_secret_client::SetFeatureSecretClient;
+use super::endpoint::remove_feature_secret;
+use remove_feature_secret_client::RemoveFeatureSecretClient;
+use super::endpoint::run_feature_action;
+use run_feature_action_client::RunFeatureActionClient;
+use super::endpoint::get_feature_media;
+use get_feature_media_client::GetFeatureMediaClient;
 use super::endpoint::get_rounds;
 use get_rounds_client::GetRoundsClient;
 use super::endpoint::run_round;
@@ -611,6 +641,54 @@ impl<S: Serialization, T: Transportation> run_sync::RunSync::Call for Client<S, 
     async fn run_sync(&self, extension: String) -> Result<run_sync::Response, WirespecError> {
         RunSyncClient { serialization: &self.serialization, transportation: &self.transportation }
             .run_sync(extension).await
+    }
+}
+impl<S: Serialization, T: Transportation> get_features::GetFeatures::Call for Client<S, T> {
+    async fn get_features(&self) -> Result<get_features::Response, WirespecError> {
+        GetFeaturesClient { serialization: &self.serialization, transportation: &self.transportation }
+            .get_features().await
+    }
+}
+impl<S: Serialization, T: Transportation> get_feature::GetFeature::Call for Client<S, T> {
+    async fn get_feature(&self, id: String) -> Result<get_feature::Response, WirespecError> {
+        GetFeatureClient { serialization: &self.serialization, transportation: &self.transportation }
+            .get_feature(id).await
+    }
+}
+impl<S: Serialization, T: Transportation> switch_feature::SwitchFeature::Call for Client<S, T> {
+    async fn switch_feature(&self, id: String, body: FeatureSwitch) -> Result<switch_feature::Response, WirespecError> {
+        SwitchFeatureClient { serialization: &self.serialization, transportation: &self.transportation }
+            .switch_feature(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> save_feature_settings::SaveFeatureSettings::Call for Client<S, T> {
+    async fn save_feature_settings(&self, id: String, body: FeatureSettings) -> Result<save_feature_settings::Response, WirespecError> {
+        SaveFeatureSettingsClient { serialization: &self.serialization, transportation: &self.transportation }
+            .save_feature_settings(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> set_feature_secret::SetFeatureSecret::Call for Client<S, T> {
+    async fn set_feature_secret(&self, id: String, key: String, body: FeatureSecret) -> Result<set_feature_secret::Response, WirespecError> {
+        SetFeatureSecretClient { serialization: &self.serialization, transportation: &self.transportation }
+            .set_feature_secret(id, key, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> remove_feature_secret::RemoveFeatureSecret::Call for Client<S, T> {
+    async fn remove_feature_secret(&self, id: String, key: String) -> Result<remove_feature_secret::Response, WirespecError> {
+        RemoveFeatureSecretClient { serialization: &self.serialization, transportation: &self.transportation }
+            .remove_feature_secret(id, key).await
+    }
+}
+impl<S: Serialization, T: Transportation> run_feature_action::RunFeatureAction::Call for Client<S, T> {
+    async fn run_feature_action(&self, id: String, action: String, body: FeatureActionRequest) -> Result<run_feature_action::Response, WirespecError> {
+        RunFeatureActionClient { serialization: &self.serialization, transportation: &self.transportation }
+            .run_feature_action(id, action, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> get_feature_media::GetFeatureMedia::Call for Client<S, T> {
+    async fn get_feature_media(&self, id: String, name: String) -> Result<get_feature_media::Response, WirespecError> {
+        GetFeatureMediaClient { serialization: &self.serialization, transportation: &self.transportation }
+            .get_feature_media(id, name).await
     }
 }
 impl<S: Serialization, T: Transportation> get_rounds::GetRounds::Call for Client<S, T> {
