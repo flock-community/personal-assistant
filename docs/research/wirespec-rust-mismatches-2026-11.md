@@ -1,0 +1,487 @@
+# Wirespec 0.23.12 Rust emitter: report of all issues (2026-11)
+
+Filed upstream as https://github.com/flock-community/wirespec/issues/803 (one issue holding sections 1 to 13). Each numbered section is written to stand alone as an issue body. The "Our references" line
+at the end of each section points into this repository and is not part of the issue body.
+
+## Summary
+
+Wirespec version: 0.23.12, Rust emitter with serde (`compile -l Rust -e RustSerde --shared`). The TypeScript emitter of
+the same version was used for comparison.
+
+How we tested: we captured the real HTTP traffic of a backend whose wire the contract describes, 441 request and
+response exchanges from its test suite, covering 84 of its 86 endpoints (the other two, a bytes upload and download,
+by a separate live test). We kept the distinct JSON shapes per endpoint and status (227 response bodies, 42 request
+bodies), read each into the type the Rust emitter generates, wrote it back with serde, and compared the two JSON values
+(numbers compared as numbers). We compared the generated Rust and TypeScript models statically (120 models: field
+names, optionality, enum values, refined patterns, union variants; they agree), and read the generated endpoint,
+client and channel code against the backend's routes. Each issue below has a minimal reproducing test. In this
+repository, `make wire-samples` captures the wire again and rewrites the samples.
+
+| # | Issue | Severity | Blocks |
+|---|-------|----------|--------|
+| 1 | An untagged union reads every value as its first variant that fits | High | Types |
+| 2 | An absent optional field is written as null, not left out | High | Types |
+| 3 | Integer is always a signed i64 | Low | Types |
+| 4 | A refined type does not check its pattern when it is read | Medium | Types |
+| 5 | An enum value the reader does not know fails the whole body | Low | Types |
+| 6 | A status the contract does not declare loses its body | Medium | Endpoints and clients |
+| 7 | Header and query parameters cannot be written or read for refined and enum types | High | Endpoints and clients |
+| 8 | The async traits return futures that are not Send | High | Endpoints and clients |
+| 9 | A channel has no path, and its listener is not Send | Medium | Channels |
+| 10 | The generated code does not compile clean without allows | Low | All generated code |
+| 11 | A bytes body has no Content-Type and shares the JSON body serializer | Medium | Endpoints and clients |
+| 12 | Path segments are not percent-encoded | Medium | Endpoints and clients |
+| 13 | An absent optional query parameter is sent as a key with an empty list | Low | Endpoints and clients |
+
+Severity: High means data is lost or a common use does not work; Medium means it works with a workaround in hand
+written code; Low means an inconvenience or a stricter behaviour than wanted.
+
+## 1. An untagged union reads every value as its first variant that fits
+
+Affected: every union whose first variant has only optional fields beyond those it shares with a later variant.
+
+Contract:
+
+```
+enum Role { USER, ASSISTANT }
+type UserMessage { role: Role, text: String, mode: String? }
+type AssistantMessage { role: Role, text: String, answers: String[] }
+type Message = UserMessage | AssistantMessage
+```
+
+Expected: `{"role":"ASSISTANT","text":"ok","answers":["m1"]}` reads as `Message::AssistantMessage` and writes back as
+it came.
+
+Generated Rust:
+
+```rust
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Message {
+    UserMessage(UserMessage),
+    AssistantMessage(AssistantMessage),
+}
+```
+
+Actual: serde tries `UserMessage` first. Its only extra field is optional and serde ignores unknown fields, so every
+`AssistantMessage` reads as `Message::UserMessage`. Writing it back drops `answers` and adds `"mode": null`.
+
+Suggested emitter fix: emit `#[serde(deny_unknown_fields)]` on a type when it is a variant of an untagged union, so a
+value with another variant's fields falls through to the next variant. Alternatives: try the variant with the most
+required fields first, or let the contract name a discriminator field and emit `#[serde(tag = "...")]`.
+
+Reproducing test: read the JSON above into `Message` and match on the variant; it is `UserMessage`.
+
+Our references: `issue_1_the_untagged_union_reads_an_assistant_message_as_the_user_message_variant` and the `Session`
+row of the response sweep, both in `crates/adapters/tests/wirespec_roundtrip.rs`.
+
+## 2. An absent optional field is written as null, not left out
+
+Affected: every optional field of every model, when written.
+
+Contract:
+
+```
+type DraftRequest { current: String?, instruction: String? }
+```
+
+Expected: `{"current":"draft me"}` reads and writes back as `{"current":"draft me"}`.
+
+Generated Rust:
+
+```rust
+pub struct DraftRequest {
+    #[serde(rename = "current")]
+    pub current: Option<String>,
+    #[serde(rename = "instruction")]
+    pub instruction: Option<String>,
+}
+```
+
+Actual: it writes `{"current":"draft me","instruction":null}`. Reading is fine: a missing field reads as `None`.
+
+The Rust and TypeScript emitters disagree here. TypeScript types the field as `string | undefined`, so
+`JSON.stringify` leaves it out, and a TypeScript reader's type does not allow the `null` the Rust side writes. A server
+that treats null as a value, as a partial update does, takes a Rust request as "clear this field" where the same
+request from TypeScript means "leave it".
+
+Suggested emitter fix: emit `#[serde(default, skip_serializing_if = "Option::is_none")]` on every `Option` field, so
+both emitters put the same JSON on the wire. If writing null must stay possible, make it an emitter option.
+
+Reproducing test: read `{"current":"draft me"}` into `DraftRequest` and write it back.
+
+Our references: `issue_2_an_absent_optional_field_is_written_as_null_not_left_out`, the request sweep and
+`a_reply_event_writes_back_null_for_the_approval_failure_and_shortfall_the_backend_leaves_out`, in
+`crates/adapters/tests/wirespec_roundtrip.rs`.
+
+## 3. Integer is always a signed i64
+
+Affected: every `Integer` field, including sizes and counts that cannot be negative.
+
+Contract:
+
+```
+type Upload { name: String, size: Integer }
+```
+
+Expected: a size can be written from the `u64` or `usize` a Rust program holds it in, and a negative size does not
+read.
+
+Generated Rust:
+
+```rust
+#[serde(rename = "size")]
+pub size: i64,
+```
+
+Actual: the writer casts (`size as i64`), `{"size": -1}` reads, and a size over `i64::MAX` does not read at all.
+
+Suggested emitter fix: honour a lower bound (`Integer(0, _)` or a refined Integer) and emit `u64` for it, or offer an
+emitter option for unsigned integers.
+
+Reproducing test: read `{"name":"a","size":-1}` into `Upload`; it reads with `size == -1`.
+
+Our references: `issue_3_integer_is_a_signed_i64_so_a_negative_size_reads` in
+`crates/adapters/tests/wirespec_roundtrip.rs`.
+
+## 4. A refined type does not check its pattern when it is read
+
+Affected: every refined `String` with a pattern.
+
+Contract:
+
+```
+type MessageId = String(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/g)
+```
+
+Expected: `"not-a-uuid"` does not read as a `MessageId`, or the reader is told it is invalid.
+
+Generated Rust:
+
+```rust
+#[serde(transparent)]
+pub struct MessageId { pub value: String }
+impl MessageId {
+    pub fn validate(&self) -> bool {
+        return regex::Regex::new(r"^[0-9a-f]{8}-...$").unwrap().is_match(&self.value);
+    }
+}
+```
+
+Actual: any string reads. The pattern is checked only when the caller remembers to call `validate()`, and each call
+compiles the expression again.
+
+Suggested emitter fix: emit `#[serde(try_from = "String")]` with a `TryFrom<String>` that checks the pattern, or keep
+`transparent` and document that `validate()` must be called. In both cases compile the expression once, for example
+in a `std::sync::LazyLock<Regex>`.
+
+Reproducing test: read `"not-a-uuid"` into `MessageId`; it reads, and `validate()` is false.
+
+Our references: `issue_4_a_refined_type_reads_a_value_its_pattern_refuses` in
+`crates/adapters/tests/wirespec_roundtrip.rs`.
+
+## 5. An enum value the reader does not know fails the whole body
+
+Affected: every enum.
+
+Contract:
+
+```
+enum Outcome { DONE, SKIPPED }
+type Run { id: String, outcome: Outcome }
+```
+
+Expected: a client built against an older contract can still read a `Run` whose `outcome` is a value added later, and
+can tell that this one field is unknown.
+
+Generated Rust: a hand-written `Deserialize` that calls `from_label` and fails with `Unknown Outcome: SNOOZED`.
+
+Actual: the whole body fails to read.
+
+Suggested emitter fix: an emitter option that adds a catch-all variant, such as `Unknown(String)`, to every enum.
+Strict reading can stay the default.
+
+Reproducing test: read `{"id":"r","outcome":"SNOOZED"}` into `Run`; it fails.
+
+Our references: `issue_5_an_enum_value_the_reader_does_not_know_refuses_the_whole_body` in
+`crates/adapters/tests/wirespec_roundtrip.rs`.
+
+## 6. A status the contract does not declare loses its body
+
+Affected: the `from_raw_response` of every endpoint, and so every generated client.
+
+Contract:
+
+```
+type Problem { code: String, description: String? }
+endpoint GetNote GET /notes/{id: String} -> {
+  200 -> Note
+  404 -> Problem
+}
+```
+
+Expected: a client that gets a status the contract does not list (a 403 from a proxy, a 500, a 413 from a body limit)
+can still read the status and the body.
+
+Generated Rust:
+
+```rust
+_ => { return Err(WirespecError::UnexpectedStatus(response.status_code)); }
+```
+
+Actual: the body is dropped. When the server answers every error with a `Problem`, the caller loses its code and
+description.
+
+Suggested emitter fix: emit a catch-all response variant, such as `ResponseDefault { status: i32, body:
+Option<Vec<u8>> }`, or keep the `RawResponse` inside the error.
+
+Reproducing test: pass a `RawResponse` with status 403 and a JSON body to `GetNote::from_raw_response`; the result is
+`Err(UnexpectedStatus(403))`.
+
+Our references: `issue_6_a_status_the_contract_does_not_declare_loses_its_body` in
+`crates/contract/tests/wirespec_endpoints.rs`.
+
+## 7. Header and query parameters cannot be written or read for refined and enum types
+
+Affected: every header or query parameter whose type is not `String`.
+
+Contract:
+
+```
+type MessageId = String(/^[0-9a-f-]{36}$/g)
+endpoint PostNote POST Bytes /notes # {`Note-Id`: MessageId} -> {
+  200 -> Note
+}
+```
+
+Expected: a `Serializer` can write and read a `MessageId` header the way it writes and reads a path parameter.
+
+Generated Rust:
+
+```rust
+pub trait ParamSerializer { fn serialize_param<T: 'static>(&self, value: &T, r#type: TypeId) -> Vec<String>; }
+pub trait ParamDeserializer { fn deserialize_param<T: 'static>(&self, values: &[String], r#type: TypeId) -> Result<T, WirespecError>; }
+```
+
+Actual: with only `T: 'static`, an implementation cannot format or parse `T`. It has to downcast through `Any` for each
+concrete type of the contract, by hand. `PathSerializer` and `PathDeserializer` take `T: Display` and `T: FromStr`, and
+every generated refined type and enum already implements both.
+
+Suggested emitter fix: bound `serialize_param` by `T: Display` and `deserialize_param` by `T: FromStr`, as for path
+parameters. For array parameters, emit the split and join in the endpoint code.
+
+Reproducing test: a serializer that can only downcast to `String` is the most a generic implementation can do; build
+the raw request for `PostNote` with it, and the `Note-Id` header has no value.
+
+Our references: `issue_7_a_header_of_a_refined_type_cannot_be_written_generically` in
+`crates/contract/tests/wirespec_endpoints.rs`.
+
+## 8. The async traits return futures that are not Send
+
+Affected: every generated `Handler` and `Call` trait, and `Transportation`.
+
+Contract: any endpoint, such as `GetNote` above.
+
+Expected: a server built on a multi-threaded runtime (tokio with axum, for example) can implement `Handler`, and a
+caller can `tokio::spawn` a `Call`.
+
+Generated Rust:
+
+```rust
+pub trait Handler { async fn get_note(&self, request: Request) -> Response; }
+pub trait Transportation { async fn transport(&self, request: &RawRequest) -> Result<RawResponse, WirespecError>; }
+```
+
+Actual: `async fn` in a public trait gives a future with no `Send` bound, so it cannot be spawned or served from a
+multi-threaded router. rustc warns about this (`async_fn_in_trait`).
+
+Suggested emitter fix: emit `fn get_note(&self, request: Request) -> impl Future<Output = Response> + Send;`, or
+annotate the traits with `#[trait_variant::make(Send)]`.
+
+Reproducing test: `tokio::spawn(async move { client.get_note(id).await })` does not compile.
+
+Our references: read from the generated `endpoint/` and `wirespec.rs`; no test, as it is a compile error.
+
+## 9. A channel has no path, and its listener is not Send
+
+Affected: every `channel`.
+
+Contract:
+
+```
+type Event { text: String }
+channel Stream -> Event
+```
+
+Expected: the contract can say where the channel is, such as a WebSocket at `/notes/{id}/stream`, and a listener's
+handler can run on another thread.
+
+Generated Rust:
+
+```rust
+pub mod Stream {
+    pub trait Sender { fn stream(&self, message: Event); }
+    pub trait Listener { fn stream(&self, handler: Box<dyn Fn(Event) -> ()>); }
+}
+```
+
+Actual: without a path, neither side of the socket can be generated from the contract, and the handler cannot be moved
+to another thread.
+
+Suggested emitter fix: let a channel declare a path with parameters, and emit
+`Box<dyn Fn(Event) + Send + Sync>` for the handler.
+
+Reproducing test: `std::thread::spawn` with a handler passed to `Listener::stream` does not compile.
+
+Our references: read from the generated `channel/`; no test.
+
+## 10. The generated code does not compile clean without allows
+
+Affected: every generated file.
+
+Contract: any.
+
+Expected: the generated module compiles under `#![deny(warnings)]` and `clippy -D warnings` without allows.
+
+Actual: every file has `use regex;` whether it uses it or not, endpoint modules are named in upper camel case
+(`pub mod GetNote`), and the generated `mod.rs` starts with `#![allow(warnings)]`. A crate that builds with
+`clippy -D warnings` has to wrap the module in `#[rustfmt::skip] #[allow(clippy::all, non_snake_case)]`.
+
+Suggested emitter fix: import `regex` only where a pattern is used, and name modules in snake case or emit
+`#[allow(non_snake_case)]` on them.
+
+Reproducing test: remove the allows and build.
+
+Our references: `crates/contract/src/lib.rs`.
+
+## 11. A bytes body has no Content-Type and shares the JSON body serializer
+
+Affected: every endpoint with a `Bytes` request or response body.
+
+Contract:
+
+```
+endpoint UploadFile PUT Bytes /files/{id: String} # {`File-Name`: String} -> {
+  200 -> FileInfo
+}
+```
+
+Expected: the raw request carries the bytes as they are, with a `Content-Type` the caller chooses (the media type of
+the file), and a `BodySerializer` written for JSON does not have to know about bytes.
+
+Generated Rust:
+
+```rust
+body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())),
+headers: std::collections::HashMap::from([(String::from("File-Name"), ...)]),
+```
+
+Actual: the bytes go through the same `serialize_body` as every JSON body, told apart only by their `TypeId`. A
+serializer that writes JSON with serde turns `\x89PNG` into `[137,80,78,71]`. The raw request has no `Content-Type`
+header, and the request type has no field for one, so the caller cannot say what the bytes are.
+
+Suggested emitter fix: pass a `Bytes` body through unchanged instead of calling `serialize_body`, and give a request
+with a `Bytes` body a content type (a field on the request, or a `Content-Type` header the endpoint sets). The same for
+`Bytes` responses on the server side.
+
+Reproducing test: build the raw request for `UploadFile` with a serde_json `BodySerializer`; its body is
+`[137,80,78,71]` and its only header is `File-Name`.
+
+Our references: `issue_11_a_bytes_body_is_serialized_as_json_and_goes_out_without_a_content_type` in
+`crates/contract/tests/wirespec_endpoints.rs`.
+
+## 12. Path segments are not percent-encoded
+
+Affected: every endpoint with a path parameter, in `to_raw_request`. The TypeScript client has the same gap.
+
+Contract:
+
+```
+endpoint GetMail GET /mail/{id: String} -> {
+  200 -> Mail
+}
+```
+
+Expected: a path parameter `a/b c?d` reaches the server as one segment, `a%2Fb%20c%3Fd`.
+
+Generated Rust:
+
+```rust
+path: vec![String::from("mail"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>())],
+```
+
+Actual: the segment is `a/b c?d` as the serializer wrote it. A transport that joins the segments with `/` sends
+`/mail/a/b c?d`: another path, a space, and a query. Each `Transportation` has to encode the segments itself, and the
+`RawRequest` does not say whether they are encoded.
+
+Suggested emitter fix: percent-encode each segment in `to_raw_request` and decode it in `from_raw_request`, or document
+that `RawRequest.path` holds decoded segments that the transport must encode.
+
+Reproducing test: build the raw request for `GetMail` with id `a/b c?d`; the second segment is `a/b c?d`.
+
+Our references: `issue_12_a_path_segment_is_not_percent_encoded` in `crates/contract/tests/wirespec_endpoints.rs`.
+
+## 13. An absent optional query parameter is sent as a key with an empty list
+
+Affected: every endpoint with an optional query parameter.
+
+Contract:
+
+```
+endpoint GetCalendar GET /calendar ?{from: String?, to: String?} -> {
+  200 -> Calendar
+}
+```
+
+Expected: with both parameters absent, `RawRequest.queries` is empty.
+
+Generated Rust:
+
+```rust
+queries: std::collections::HashMap::from([
+    (String::from("from"), request.queries.from.as_ref().map(|it| serialization.serialize_param(it, ...)).unwrap_or(Vec::<String>::new())),
+    (String::from("to"), ...),
+]),
+```
+
+Actual: `queries` holds `from` and `to`, each with an empty list. A transport that writes every key sends `?from=&to=`,
+which a server reads as two empty values, not as absent. Each transport has to drop the empty keys.
+
+Suggested emitter fix: insert a query key only when the parameter has a value.
+
+Reproducing test: build the raw request for `GetCalendar` with `None, None`; `queries` has two keys with empty lists.
+
+Our references: `issue_13_an_absent_query_parameter_is_a_key_with_an_empty_list` in
+`crates/contract/tests/wirespec_endpoints.rs`.
+
+---
+
+## Not for upstream: issues on our side
+
+Fixed in PR #252:
+
+- The backend refused `"attachments": null` in a message batch and every null in a harness save, which is what the
+  generated types send for an absent field (issue 2). Both now read null as left out. The `wirespec_wire` tests in
+  `crates/adapters/tests/http_api.rs` pin that it works.
+- A body a route could not read answered a plain-text 400, and one over the body limit a plain-text 413, where the
+  contract promises a Problem. A layer now answers both as a Problem (`invalid-fields`, `too-large`).
+- The contract left out statuses the backend answers: 424 on `ListMailLabels`, `ListMail` and `GetMail`; 413 on
+  `PostVoiceNote` and `PostTranscription`; 400 on the 11 endpoints that read a JSON body without declaring it; the
+  `Range` request header with 206 and 416 on `GetAttachment`. The TypeScript transport now reads those Problems.
+- The terminal client sends the generated `SendMessages`.
+
+## Not for upstream: left on purpose
+
+- `TaskDraft`, `TaskChange`, `ProjectDraft` and `ModeDefinition` require `description` in the contract; the backend
+  reads a missing one as empty. Every client sends it.
+- `TranscriptionView.install` and `ReplyEvent` leave an absent field out, where every other view sends null. Both are
+  valid against the contract and both clients read either.
+- The `GetAttachment` response headers (`Content-Type`, `Content-Disposition`, `Content-Range`) and the 403 that
+  `TrustedOrigins` answers on every route are not in the contract.
+- The backend's request DTOs that the emitter never blocked (names, tokens, positions, done and archived flags) stay
+  hand-written; moving them is a separate refactor.
+- Adopting the generated endpoints and clients waits on issues 6, 7, 8, 9, 11, 12 and 13.
+
+Refreshing the captured samples: `make wire-samples` runs the `http_api` suite with `PA_WIRE_CAPTURE` set and
+rewrites `crates/adapters/tests/fixtures/wire/samples.json` with `scripts/wire-samples.py`. A run changes only the
+generated ids and times in the samples.

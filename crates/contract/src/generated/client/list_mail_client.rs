@@ -1,6 +1,7 @@
 use super::super::wirespec::*;
 use super::super::endpoint::list_mail;
 use super::super::model::mail_list::MailList;
+use super::super::model::problem::Problem;
 
 pub struct ListMailClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,

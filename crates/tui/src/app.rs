@@ -10,12 +10,16 @@ use uuid::Uuid;
 use crate::api::{
     AuditPage, Calendar, CalendarEvent, FailureReason, MailAssist, MailListing, MailMessage, MailSummary,
     MailVerdict, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent, ReplyKind,
-    ReplyStats, Role as Author, SendMessages, Session, UserMessage, clock_of,
+    ReplyStats, Role as Author, SendMessages, Sender, Session, UserMessage, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
 use crate::palette::{CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
 use crate::reply::{self, Draft};
+use pa_contract::model::{
+    client_group_ref::ClientGroupRef, instant::Instant as WireInstant,
+    message_id::MessageId as WireMessageId, session_id::SessionId as WireSessionId,
+};
 
 pub const COMMANDS: [&str; 14] = [
     "/help",
@@ -962,13 +966,15 @@ impl App {
             None => (None, Some(self.group.clone())),
         };
         fx.push(Effect::Send(SendMessages {
-            session_id,
-            client_group_ref,
+            session_id: session_id.map(|value| WireSessionId { value }),
+            client_group_ref: client_group_ref.map(|value| ClientGroupRef { value }),
             messages: vec![UserMessage {
-                role: Author::User,
-                message_id,
-                authored_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                role: Sender::USER,
+                message_id: WireMessageId { value: message_id },
+                authored_at: WireInstant { value: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true) },
                 text,
+                mode: None,
+                attachments: None,
             }],
         }));
     }
@@ -1320,7 +1326,7 @@ mod tests {
 
     fn sent_id(fx: &[Effect]) -> String {
         match fx {
-            [Effect::Send(batch)] => batch.messages[0].message_id.clone(),
+            [Effect::Send(batch)] => batch.messages[0].message_id.value.clone(),
             other => panic!("{other:?}"),
         }
     }
@@ -1405,10 +1411,13 @@ mod tests {
         opened(&mut app, "s-1");
         let fx = type_line(&mut app, "hello");
         let [Effect::Send(batch)] = fx.as_slice() else { panic!("{fx:?}") };
-        assert_eq!((batch.session_id.as_deref(), batch.client_group_ref.as_deref()), (Some("s-1"), None));
+        assert_eq!(
+            (batch.session_id.as_ref().map(|s| s.value.as_str()), batch.client_group_ref.as_ref()),
+            (Some("s-1"), None)
+        );
         assert_eq!(batch.messages[0].text, "hello");
-        assert_eq!(batch.messages[0].message_id.len(), 36);
-        assert!(batch.messages[0].authored_at.ends_with('Z'));
+        assert_eq!(batch.messages[0].message_id.value.len(), 36);
+        assert!(batch.messages[0].authored_at.value.ends_with('Z'));
         assert_eq!(app.status(), (Status::Working, "waiting for the reply"));
         assert!(
             matches!(app.entries.last(), Some(Entry::Chat { role: Role::You, meta, .. }) if meta == "sending")
@@ -1527,7 +1536,7 @@ mod tests {
         let fx = type_line(&mut app, "again");
         let [Effect::Send(batch)] = fx.as_slice() else { panic!("{fx:?}") };
         assert!(batch.session_id.is_none() && batch.client_group_ref.is_some());
-        let id = batch.messages[0].message_id.clone();
+        let id = batch.messages[0].message_id.value.clone();
         let fx = app.handle(Event::Sent {
             message_id: id.clone(),
             result: Ok(Receipt {

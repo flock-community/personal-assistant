@@ -34,9 +34,11 @@ impl Request {
 pub enum Response {
     Response200(Response200),
     Response404(Response404),
+    Response424(Response424),
 }
 impl From<Response200> for Response { fn from(value: Response200) -> Self { Response::Response200(value) } }
 impl From<Response404> for Response { fn from(value: Response404) -> Self { Response::Response404(value) } }
+impl From<Response424> for Response { fn from(value: Response424) -> Self { Response::Response424(value) } }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response2XX {
     Response200(Response200),
@@ -44,6 +46,7 @@ pub enum Response2XX {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response4XX {
     Response404(Response404),
+    Response424(Response424),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResponseMailMessage {
@@ -52,6 +55,7 @@ pub enum ResponseMailMessage {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResponseProblem {
     Response404(Response404),
+    Response424(Response424),
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response200Headers;
@@ -87,6 +91,23 @@ impl Response404 {
         }
     }
 }
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response424Headers;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response424 {
+    pub status: i32,
+    pub headers: Response424Headers,
+    pub body: Problem,
+}
+impl Response424 {
+    pub fn new(body: Problem) -> Self {
+        Response424 {
+            status: 424_i32,
+            headers: Response424Headers {},
+            body: body
+        }
+    }
+}
 pub mod GetMail {
     use super::*;
     pub trait Handler {
@@ -109,6 +130,9 @@ pub mod GetMail {
             Response::Response404(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
+            Response::Response424(r) => {
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+            }
         }
     }
     pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> std::result::Result<Response, WirespecError> {
@@ -118,6 +142,9 @@ pub mod GetMail {
             }
             404_i32 => {
                 return Ok(Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+            }
+            424_i32 => {
+                return Ok(Response::Response424(Response424::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
                 return Err(WirespecError::UnexpectedStatus(response.status_code));

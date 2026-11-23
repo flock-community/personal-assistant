@@ -85,8 +85,7 @@ struct UserMessageDto {
     /// Absent, or a Mode the catalog does not know, means the default for a new Session; never refused (ADR 0042).
     mode: Option<String>,
     /// The uploads sent with the Message (ADR 0059). Only `attachmentId` is read: the rest is what the upload stored.
-    #[serde(default)]
-    attachments: Vec<AttachmentRefDto>,
+    attachments: Option<Vec<AttachmentRefDto>>,
 }
 
 #[derive(Deserialize)]
@@ -305,6 +304,7 @@ impl SendMessagesDto {
                 let attachments = m
                     .attachments
                     .iter()
+                    .flatten()
                     .enumerate()
                     .filter(|(_, a)| !MESSAGE_ID.is_match(&a.attachment_id))
                     .map(move |(j, _)| format!("messages[{i}].attachments[{j}].attachmentId"));
@@ -326,6 +326,7 @@ impl SendMessagesDto {
                 let ids: Vec<AttachmentId> = m
                     .attachments
                     .iter()
+                    .flatten()
                     .map(|a| a.attachment_id.parse().map(AttachmentId))
                     .collect::<Result<_, _>>()
                     .map_err(|_| ("invalid-fields", "attachmentId".to_string()))?;
@@ -668,7 +669,7 @@ pub(super) fn harness_view(view: &HarnessView) -> Value {
     })
 }
 
-/// The values of a HarnessSettings body, by their key in `config.toml`. Any part of it may be left out.
+/// The values of a HarnessSettings body, by their key in `config.toml`. Any part of it may be left out or null.
 pub(super) fn harness_values(body: &Value) -> Result<Vec<(String, String)>, InvalidSetting> {
     fn walk(prefix: &str, value: &Value, out: &mut Vec<(String, String)>) -> Result<(), InvalidSetting> {
         let refused = |reason: &str| InvalidSetting { key: prefix.to_string(), reason: reason.to_string() };
@@ -683,8 +684,8 @@ pub(super) fn harness_values(body: &Value) -> Result<Vec<(String, String)>, Inva
             Value::Bool(b) => out.push((prefix.to_string(), b.to_string())),
             Value::Number(n) => out.push((prefix.to_string(), n.to_string())),
             Value::String(text) => out.push((prefix.to_string(), text.clone())),
-            Value::Null | Value::Array(_) if prefix.is_empty() => return Err(refused("must be an object")),
-            Value::Null | Value::Array(_) => return Err(refused("must be a value")),
+            Value::Null => {}
+            Value::Array(_) => return Err(refused("must be a value")),
         }
         Ok(())
     }

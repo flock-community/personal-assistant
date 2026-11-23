@@ -3,6 +3,7 @@ import type {Wirespec} from '../Wirespec';
 import {FindFacts} from '../endpoint/FindFacts'
 import {type FindFactsRequest} from '../model'
 import {type ErasableFact} from '../model'
+import {type Problem} from '../model'
 
 export const findFactsClient = (serialization: Wirespec.Serialization, transportation: Wirespec.Transportation) => ({
   findFacts: async (params: FindFacts.RequestParams): Promise<FindFacts.Response<unknown>> => {

@@ -58,7 +58,7 @@ impl Driver {
             }
             Effect::Send(batch) => {
                 tokio::spawn(async move {
-                    let message_id = batch.messages[0].message_id.clone();
+                    let message_id = batch.messages[0].message_id.value.clone();
                     let _ = tx.send(Event::Sent { message_id, result: backend.send(&batch).await });
                 });
             }

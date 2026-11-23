@@ -1,6 +1,7 @@
 use super::super::wirespec::*;
 use super::super::endpoint::list_mail_labels;
 use super::super::model::mail_labels::MailLabels;
+use super::super::model::problem::Problem;
 
 pub struct ListMailLabelsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,

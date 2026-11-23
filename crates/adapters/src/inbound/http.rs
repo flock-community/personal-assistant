@@ -28,9 +28,12 @@ use topcoat::Result;
 use topcoat::context::{Cx, app_context};
 use topcoat::router::content::Json;
 use topcoat::router::content::websocket::{Message as Frame, WebSocketUpgrade};
+use topcoat::router::error::{BadRequestError, ContentTooLargeError};
 use topcoat::router::request::{Bytes, FromRequest, headers};
-use topcoat::router::response::Response;
-use topcoat::router::{Body, BodyLimit, RouterBuilder, StatusCode, path_param, route};
+use topcoat::router::response::{IntoResponse, Response};
+use topcoat::router::{
+    Body, BodyLimit, Layer, LayerFuture, Next, Path, RouterBuilder, StatusCode, path_param, route,
+};
 
 use super::Inbound;
 use dto::{
@@ -54,6 +57,7 @@ mod params {
 /// Registers the API's routes. The router's app context must hold an [`Inbound`].
 pub fn routes(builder: RouterBuilder) -> RouterBuilder {
     builder
+        .layer(Problems)
         .layer(BodyLimit::max(VOICE_NOTE_LIMIT).at("/voice-notes"))
         .layer(BodyLimit::max(VOICE_NOTE_LIMIT).at("/transcriptions"))
         .layer(BodyLimit::max(UPLOAD_LIMIT).at("/attachments"))
@@ -155,6 +159,33 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
 }
 
 type JsonResponse = (StatusCode, Json<Value>);
+
+/// A body the router refuses before a route answers, for not being the JSON the route reads or for its size, as the
+/// contract's Problem instead of the router's plain text.
+struct Problems;
+
+impl Layer for Problems {
+    fn path(&self) -> Option<&Path> {
+        None
+    }
+
+    fn handle<'a>(&'a self, cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
+        Box::pin(async move {
+            let error = match next.run(cx, body).await {
+                Err(error) => error,
+                answered => return answered,
+            };
+            if let Some(bad) = error.downcast_ref::<BadRequestError>() {
+                let field = bad.path().unwrap_or(bad.description()).to_string();
+                return problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field)).into_response(cx);
+            }
+            if error.is::<ContentTooLargeError>() {
+                return problem(StatusCode::PAYLOAD_TOO_LARGE, "too-large", None).into_response(cx);
+            }
+            Err(error)
+        })
+    }
+}
 
 /// A JSON request body whatever its `Content-Type`. The React client posts with fetch's default `text/plain`, which
 /// the Kotlin backend accepted; a page of another origin is refused by `TrustedOrigins`, not by the media type.

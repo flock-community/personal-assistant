@@ -3,6 +3,7 @@ import type {Wirespec} from '../Wirespec';
 import {OpenSession} from '../endpoint/OpenSession'
 import {type OpenSessionRequest} from '../model'
 import {type Session} from '../model'
+import {type Problem} from '../model'
 
 export const openSessionClient = (serialization: Wirespec.Serialization, transportation: Wirespec.Transportation) => ({
   openSession: async (params: OpenSession.RequestParams): Promise<OpenSession.Response<unknown>> => {

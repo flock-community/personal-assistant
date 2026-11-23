@@ -38,18 +38,31 @@ fn api_with(fakes: Fakes, settings: Settings) -> Api {
     Api { fakes, router, services, streams }
 }
 
+/// With `PA_WIRE_CAPTURE` set to a file, every exchange is appended to it as a JSON line: the samples of
+/// `tests/fixtures/wire` come from `PA_WIRE_CAPTURE=... cargo test -p pa-adapters --test http_api`.
+fn capture(method: &str, path: &str, request: Option<&Value>, status: u16, response: &Value) {
+    use std::io::Write;
+    let Ok(file) = std::env::var("PA_WIRE_CAPTURE") else { return };
+    let line =
+        json!({ "method": method, "path": path, "request": request, "status": status, "response": response });
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(file).unwrap();
+    out.write_all(format!("{line}\n").as_bytes()).unwrap();
+}
+
 impl Api {
     async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
         let request = topcoat::router::request::Request::builder()
             .method(method)
             .uri(path)
             .header("content-type", "application/json")
-            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+            .body(body.as_ref().map_or(Body::empty(), |b| Body::from(b.to_string())))
             .unwrap();
         let response = self.router.handle(request).await;
         let status = response.status().as_u16();
         let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        let answer = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        capture(method, path, body.as_ref(), status, &answer);
+        (status, answer)
     }
 
     /// The view of the first task Extension in the list `GET /sync` answers.
@@ -164,6 +177,28 @@ async fn a_body_posted_as_text_plain_is_read_as_json_like_the_react_client_sends
     let response = api.router.handle(request).await;
 
     assert_eq!(response.status().as_u16(), 200);
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_the_json_a_route_reads_or_is_too_large_answers_a_problem() {
+    let api = api();
+
+    let (status, problem) = api.call("POST", "/sessions", Some(json!({ "onboarding": "yes" }))).await;
+    assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "onboarding" })));
+
+    let (status, problem) = api.call("POST", "/sessions", Some(json!([]))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{problem}");
+
+    let request = topcoat::router::request::Request::builder()
+        .method("POST")
+        .uri("/transcriptions")
+        .body(Body::from(vec![0_u8; 64 * 1024 * 1024 + 1]))
+        .unwrap();
+    let response = api.router.handle(request).await;
+    let status = response.status().as_u16();
+    let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let problem: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    assert_eq!((status, problem["code"].as_str()), (413, Some("too-large")), "{bytes:?}");
 }
 
 #[tokio::test]
@@ -1856,7 +1891,9 @@ impl Api {
         let response = self.router.handle(request).await;
         let status = response.status().as_u16();
         let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        let answer = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        capture("POST", uri, None, status, &answer);
+        (status, answer)
     }
 
     async fn voice_note_as(&self, media: &str, id: &str, authored_at: &str, body: Vec<u8>) -> (u16, Value) {
@@ -1871,7 +1908,9 @@ impl Api {
         let response = self.router.handle(request).await;
         let status = response.status().as_u16();
         let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        let answer = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        capture("POST", "/voice-notes", None, status, &answer);
+        (status, answer)
     }
 }
 
@@ -2579,31 +2618,31 @@ mod wirespec_wire {
     }
 
     #[tokio::test]
-    async fn a_generated_batch_is_refused_while_its_absent_attachments_go_out_as_null() {
+    async fn a_generated_batch_is_taken_with_its_absent_fields_sent_as_null() {
         let api = api();
         let sent = serde_json::to_value(batch(None)).unwrap();
         assert_eq!(sent["messages"][0]["attachments"], Value::Null);
         assert_eq!(sent["clientGroupRef"], Value::Null);
 
-        let (status, _) = api.call("POST", "/messages", Some(sent)).await;
-        assert_eq!(status, 400);
+        let (status, receipt) = api.call("POST", "/messages", Some(sent)).await;
 
-        let (status, receipt) =
-            api.call("POST", "/messages", Some(serde_json::to_value(batch(Some(vec![]))).unwrap())).await;
-        assert_eq!(status, 200);
+        assert_eq!(status, 200, "{receipt}");
         assert_eq!(serde_json::from_value::<SendMessagesReceipt>(receipt).unwrap().accepted.len(), 1);
     }
 
     #[tokio::test]
-    async fn a_generated_partial_harness_save_is_refused_for_the_nulls_of_the_fields_it_leaves_out() {
+    async fn a_generated_partial_harness_save_sets_only_the_field_it_carries() {
         let api = api();
         let save = HarnessSettings {
             context: Some(ContextSettings { part5_floor: Some(2000), ..Default::default() }),
             ..Default::default()
         };
-        let (status, problem) = api.call("PUT", "/harness", Some(serde_json::to_value(save).unwrap())).await;
-        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-setting")));
-        assert!(problem["description"].as_str().unwrap().ends_with(": must be a value"), "{problem}");
+
+        let (status, view) = api.call("PUT", "/harness", Some(serde_json::to_value(save).unwrap())).await;
+
+        assert_eq!(status, 200, "{view}");
+        assert_eq!(view["settings"]["context"]["part5Floor"], 2000);
+        assert_eq!(view["overridden"], json!(["context.part5_floor"]));
     }
 
     #[tokio::test]

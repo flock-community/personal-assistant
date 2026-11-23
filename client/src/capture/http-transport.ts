@@ -427,7 +427,8 @@ export function httpTransport(): Transport {
 
     async openSession(onboarding: boolean): Promise<SessionView> {
       const response = await api.openSession({ body: { onboarding } });
-      return toSessionView(response.body);
+      if (response.status === 200) return toSessionView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async listSessions(): Promise<SessionSummary[]> {
@@ -487,8 +488,9 @@ export function httpTransport(): Transport {
     },
 
     async findFacts(request: string): Promise<ErasableFact[]> {
-      const { body } = await answered(() => api.findFacts({ body: { request } }));
-      return body.map((fact) => ({ ...fact, validTo: fact.validTo ?? undefined }));
+      const response = await answered(() => api.findFacts({ body: { request } }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+      return response.body.map((fact) => ({ ...fact, validTo: fact.validTo ?? undefined }));
     },
 
     async eraseFacts(factIds: string[]): Promise<string[]> {
@@ -689,18 +691,23 @@ export function httpTransport(): Transport {
     },
 
     async listMail(query: string, after?: string): Promise<MailListing> {
-      const { body } = await answered(() => api.listMail({ q: query.trim() === "" ? undefined : query, after }));
+      const response = await answered(() => api.listMail({ q: query.trim() === "" ? undefined : query, after }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+      const { body } = response;
       return { configured: body.configured, messages: body.messages, next: body.next ?? undefined, capped: body.capped };
     },
 
     async listMailLabels(): Promise<MailLabelListing> {
-      const { body } = await answered(() => api.listMailLabels());
-      return body;
+      const response = await answered(() => api.listMailLabels());
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+      return response.body;
     },
 
     async getMail(id: string): Promise<MailMessage | undefined> {
       const response = await answered(() => api.getMail({ id: encodeURIComponent(id) }));
-      return response.status === 200 ? response.body : undefined;
+      if (response.status === 200) return response.body;
+      if (response.status === 404) return undefined;
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getMailAssist(id: string): Promise<MailAssist> {

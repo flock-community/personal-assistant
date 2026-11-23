@@ -2,6 +2,7 @@ use super::super::wirespec::*;
 use super::super::endpoint::open_session;
 use super::super::model::open_session_request::OpenSessionRequest;
 use super::super::model::session::Session;
+use super::super::model::problem::Problem;
 
 pub struct OpenSessionClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,

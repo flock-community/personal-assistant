@@ -344,9 +344,9 @@ impl<S: Serialization, T: Transportation> upload_attachment::UploadAttachment::C
     }
 }
 impl<S: Serialization, T: Transportation> get_attachment::GetAttachment::Call for Client<S, T> {
-    async fn get_attachment(&self, id: AttachmentId) -> Result<get_attachment::Response, WirespecError> {
+    async fn get_attachment(&self, id: AttachmentId, range: Option<String>) -> Result<get_attachment::Response, WirespecError> {
         GetAttachmentClient { serialization: &self.serialization, transportation: &self.transportation }
-            .get_attachment(id).await
+            .get_attachment(id, range).await
     }
 }
 impl<S: Serialization, T: Transportation> post_voice_note::PostVoiceNote::Call for Client<S, T> {
