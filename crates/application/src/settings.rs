@@ -43,6 +43,9 @@ pub struct KindLimit {
 /// switches it on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MailAssistSettings {
+    /// The user's switch on the Features page (ADR 0062). Off, nothing new is summarised, checked or drafted; what is
+    /// stored stays until the sweeper deletes it.
+    pub enabled: bool,
     pub summary: KindLimit,
     pub verdict: KindLimit,
     pub draft: KindLimit,
@@ -111,6 +114,8 @@ pub struct Settings {
     pub place: Place,
     pub recall: RecallSettings,
     pub parts: ContextParts,
+    /// The user's switch of the calendar on the Features page (ADR 0062). Off, nothing reads the calendar.
+    pub calendar_enabled: bool,
     /// How many days ahead the calendar block reads (ADR 0023).
     pub calendar_days: u32,
     pub mail_assist: MailAssistSettings,
@@ -119,6 +124,8 @@ pub struct Settings {
     pub assistant_name: String,
     /// The Vault the configuration names (ADR 0037); one the user saves in the client takes its place.
     pub vault: Option<VaultChoice>,
+    /// The user's switch of the Vault on the Features page (ADR 0062). Off, no Vault is in use; the choice stays.
+    pub vault_enabled: bool,
     pub attachments: AttachmentSettings,
     /// Whether and how the backend transcribes a voice note (ADR 0060).
     pub transcription: TranscriptionSettings,
@@ -149,8 +156,10 @@ impl Default for Settings {
             place: Place::new("Mykonos", "Europe/Athens").expect("a known time zone"),
             recall: RecallSettings { limit: 50, min_score: 0.0, max_distance: 0.55, window_turns: 4 },
             parts: ContextParts::ALL,
+            calendar_enabled: true,
             calendar_days: 7,
             mail_assist: MailAssistSettings {
+                enabled: true,
                 summary: KindLimit { cap: 500, ttl_days: 14 },
                 verdict: KindLimit { cap: 2000, ttl_days: 30 },
                 draft: KindLimit { cap: 100, ttl_days: 60 },
@@ -173,6 +182,7 @@ impl Default for Settings {
             },
             assistant_name: pa_domain::context::DEFAULT_ASSISTANT_NAME.into(),
             vault: None,
+            vault_enabled: true,
             attachments: AttachmentSettings {
                 vision: true,
                 video: false,

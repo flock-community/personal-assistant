@@ -58,7 +58,9 @@ impl Transcriber for TranscriptionService {
     async fn transcribe(&self, audio: Vec<u8>) -> Result<String, TranscriptionError> {
         let settings = self.settings.get().transcription;
         if !settings.enabled {
-            return Err(TranscriptionError::Off("Transcription is switched off in Settings".into()));
+            return Err(TranscriptionError::Off(
+                "Transcription is switched off under Features, Voice notes".into(),
+            ));
         }
         let result = {
             let _transcribing = self.gate.read().await;

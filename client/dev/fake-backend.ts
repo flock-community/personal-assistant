@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import { answerFeatures, createFeatureState } from "./fake-features.ts";
 import { answerTasks, createTaskData } from "./fake-tasks.ts";
 import type {
   ApprovalAnswer,
@@ -93,7 +94,12 @@ export interface Store {
   links: { factId: string; statement: string; a: string; b: string }[];
   /** The Harness Settings the user saved over HARNESS_DEFAULTS (ADR 0036), nested as on the wire. */
   harness: HarnessSettings;
-  vault: { path: string | null; writableFolder: string; source: "SAVED" | "CONFIGURATION" | "NONE"; available: boolean };
+  vault: {
+    path: string | null;
+    writableFolder: string;
+    source: "SAVED" | "CONFIGURATION" | "NONE";
+    available: boolean;
+  };
   /** Whisper on the laptop (ADR 0060): the program found and the models on disk. The install lands at once. */
   speech: { program: string | null; installed: string[] };
   /** Uploads (ADR 0059), by id, with their bytes. The fake trusts the declared type. */
@@ -136,18 +142,42 @@ export function createStore(): Store {
     standing: [],
     disclosures: [],
     nextApprovalSeq: 1,
-    models: { current: "Qwen3.8-27B-4bit", available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"] },
+    models: {
+      current: "Qwen3.8-27B-4bit",
+      available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"],
+    },
     assistantName: "Milo",
     modes: builtInModes(),
     erasedFacts: new Set(),
     people: [
-      { relationId: "r-al", name: "Al", facts: [heldFact("rf-1", "Al plays chess.")] },
-      { relationId: "r-alice", name: "Alice", facts: [heldFact("rf-2", "Alice lives in Lisbon."), heldFact("rf-3", "Alice works at a bakery.")] },
+      {
+        relationId: "r-al",
+        name: "Al",
+        facts: [heldFact("rf-1", "Al plays chess.")],
+      },
+      {
+        relationId: "r-alice",
+        name: "Alice",
+        facts: [
+          heldFact("rf-2", "Alice lives in Lisbon."),
+          heldFact("rf-3", "Alice works at a bakery."),
+        ],
+      },
     ],
-    links: [{ factId: "rf-4", statement: "Al is Alice.", a: "r-al", b: "r-alice" }],
+    links: [
+      { factId: "rf-4", statement: "Al is Alice.", a: "r-al", b: "r-alice" },
+    ],
     harness: structuredClone(HARNESS_DEFAULTS),
-    vault: { path: null, writableFolder: "Assistant", source: "NONE", available: false },
-    speech: { program: "/opt/homebrew/bin/whisper-server", installed: ["large-v3-turbo"] },
+    vault: {
+      path: null,
+      writableFolder: "Assistant",
+      source: "NONE",
+      available: false,
+    },
+    speech: {
+      program: "/opt/homebrew/bin/whisper-server",
+      installed: ["large-v3-turbo"],
+    },
     mailAssist: new Map(),
   };
 }
@@ -174,10 +204,17 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     vault: 250,
     connectorResult: 1500,
     recall: { limit: 50, minScore: 0, maxDistance: 0.55, windowTurns: 4 },
-    parts: { backstory: true, recalled: true, sessionState: true, threadSummaries: true },
+    parts: {
+      backstory: true,
+      recalled: true,
+      sessionState: true,
+      threadSummaries: true,
+    },
   },
-  calendar: { days: 7 },
+  calendar: { enabled: true, days: 7 },
+  vault: { enabled: true },
   mailAssist: {
+    enabled: true,
     summary: { cap: 500, ttlDays: 14 },
     verdict: { cap: 2000, ttlDays: 30 },
     draft: { cap: 100, ttlDays: 60 },
@@ -198,17 +235,44 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     maxRoundSeconds: 120,
     sources: { vault: true, noteTasks: true, calendar: true, mail: false },
   },
-  attachments: { vision: true, video: false, maxPerMessage: 10, maxFileMb: 25, maxVideoMb: 200, documentTokens: 4000 },
+  attachments: {
+    vision: true,
+    video: false,
+    maxPerMessage: 10,
+    maxFileMb: 25,
+    maxVideoMb: 200,
+    documentTokens: 4000,
+  },
   transcription: { enabled: true, model: "large-v3-turbo", idleMinutes: 0 },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
 
 /** The Whisper models of pa_application::transcription, as the backend lists them. */
 const SPEECH_MODELS = [
-  { name: "small", label: "Small", bytes: 487_601_967, note: "Fast and light. Mishears more names and mixed Dutch and English." },
-  { name: "large-v3-turbo-q5_0", label: "Large v3 turbo, compressed", bytes: 574_041_195, note: "Close to the full model at a third of its memory." },
-  { name: "large-v3-turbo-q8_0", label: "Large v3 turbo, lightly compressed", bytes: 874_188_075, note: "Nearly the full model at half its memory." },
-  { name: "large-v3-turbo", label: "Large v3 turbo", bytes: 1_624_555_275, note: "The best transcripts of Dutch, English and the two mixed." },
+  {
+    name: "small",
+    label: "Small",
+    bytes: 487_601_967,
+    note: "Fast and light. Mishears more names and mixed Dutch and English.",
+  },
+  {
+    name: "large-v3-turbo-q5_0",
+    label: "Large v3 turbo, compressed",
+    bytes: 574_041_195,
+    note: "Close to the full model at a third of its memory.",
+  },
+  {
+    name: "large-v3-turbo-q8_0",
+    label: "Large v3 turbo, lightly compressed",
+    bytes: 874_188_075,
+    note: "Nearly the full model at half its memory.",
+  },
+  {
+    name: "large-v3-turbo",
+    label: "Large v3 turbo",
+    bytes: 1_624_555_275,
+    note: "The best transcripts of Dutch, English and the two mixed.",
+  },
 ];
 
 export function transcriptionView(store: Store): TranscriptionView {
@@ -219,31 +283,50 @@ export function transcriptionView(store: Store): TranscriptionView {
     idleMinutes: settings.idleMinutes!,
     program: store.speech.program ?? undefined,
     installer: "Homebrew",
-    models: SPEECH_MODELS.map((model) => ({ ...model, installed: store.speech.installed.includes(model.name) })),
+    models: SPEECH_MODELS.map((model) => ({
+      ...model,
+      installed: store.speech.installed.includes(model.name),
+    })),
     server: "stopped",
     serverModel: undefined,
-    install: { state: "idle", model: undefined, doneBytes: undefined, totalBytes: undefined, problem: undefined },
+    install: {
+      state: "idle",
+      model: undefined,
+      doneBytes: undefined,
+      totalBytes: undefined,
+      problem: undefined,
+    },
   };
 }
 
-const HARNESS_AT_RESTART = ["place.zone", "connectors.gmail.enabled", "connectors.web_search.enabled"];
+const HARNESS_AT_RESTART = [
+  "place.zone",
+  "connectors.gmail.enabled",
+  "connectors.web_search.enabled",
+];
 
 function harnessLeaves(settings: object, prefix = ""): [string, unknown][] {
   return Object.entries(settings).flatMap(([name, value]) => {
     const key = `${prefix}${name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)}`;
-    return value !== null && typeof value === "object" ? harnessLeaves(value, `${key}.`) : [[key, value] as [string, unknown]];
+    return value !== null && typeof value === "object"
+      ? harnessLeaves(value, `${key}.`)
+      : [[key, value] as [string, unknown]];
   });
 }
 
 export function harnessView(store: Store): HarnessView {
   const defaults = new Map(harnessLeaves(HARNESS_DEFAULTS));
-  const overridden = harnessLeaves(store.harness).filter(([key, value]) => defaults.get(key) !== value).map(([key]) => key);
+  const overridden = harnessLeaves(store.harness)
+    .filter(([key, value]) => defaults.get(key) !== value)
+    .map(([key]) => key);
   return {
     settings: store.harness,
     defaults: HARNESS_DEFAULTS,
     overridden,
     atRestart: HARNESS_AT_RESTART,
-    restartPending: overridden.filter((key) => HARNESS_AT_RESTART.includes(key)),
+    restartPending: overridden.filter((key) =>
+      HARNESS_AT_RESTART.includes(key),
+    ),
     fixed: [
       { key: "inference.engine", value: "omlx" },
       { key: "inference.base_url", value: "http://127.0.0.1:8000" },
@@ -257,31 +340,57 @@ export function harnessView(store: Store): HarnessView {
   };
 }
 
-function mergeHarness(target: Record<string, unknown>, patch: Record<string, unknown>) {
+function mergeHarness(
+  target: Record<string, unknown>,
+  patch: Record<string, unknown>,
+) {
   for (const [name, value] of Object.entries(patch)) {
-    if (value !== null && typeof value === "object") mergeHarness((target[name] ??= {}) as Record<string, unknown>, value as Record<string, unknown>);
+    if (value !== null && typeof value === "object")
+      mergeHarness(
+        (target[name] ??= {}) as Record<string, unknown>,
+        value as Record<string, unknown>,
+      );
     else target[name] = value;
   }
 }
 
 /** The fake checks one rule of the backend's, so the client's handling of a refusal can be seen. */
-export function saveHarness(store: Store, body: HarnessSettings): { status: 200; body: HarnessView } | { status: 400; body: Problem } {
+export function saveHarness(
+  store: Store,
+  body: HarnessSettings,
+): { status: 200; body: HarnessView } | { status: 400; body: Problem } {
   const next = structuredClone(store.harness);
-  mergeHarness(next as Record<string, unknown>, body as Record<string, unknown>);
+  mergeHarness(
+    next as Record<string, unknown>,
+    body as Record<string, unknown>,
+  );
   const distance = next.context?.recall?.maxDistance;
   if (distance !== undefined && (distance < 0 || distance > 2)) {
-    return { status: 400, body: { code: "invalid-setting", description: "context.recall.max_distance: must be from 0 to 2" } };
+    return {
+      status: 400,
+      body: {
+        code: "invalid-setting",
+        description: "context.recall.max_distance: must be from 0 to 2",
+      },
+    };
   }
   store.harness = next;
   return { status: 200, body: harnessView(store) };
 }
 
 function heldFact(factId: string, statement: string): ErasableFact {
-  return { factId, statement, provenance: "ASSERTED", validFrom: "2026-09-20T08:00:00Z", validTo: undefined };
+  return {
+    factId,
+    statement,
+    provenance: "ASSERTED",
+    validFrom: "2026-09-20T08:00:00Z",
+    validTo: undefined,
+  };
 }
 
 export function listRelations(store: Store): RelationSummary[] {
-  const name = (id: string) => store.people.find((person) => person.relationId === id)?.name ?? id;
+  const name = (id: string) =>
+    store.people.find((person) => person.relationId === id)?.name ?? id;
   return [...store.people]
     .sort((x, y) => x.name.localeCompare(y.name))
     .map((person) => ({
@@ -289,10 +398,18 @@ export function listRelations(store: Store): RelationSummary[] {
       name: person.name,
       facts: person.facts.length,
       links: store.links
-        .filter((link) => link.a === person.relationId || link.b === person.relationId)
+        .filter(
+          (link) =>
+            link.a === person.relationId || link.b === person.relationId,
+        )
         .map((link) => {
           const other = link.a === person.relationId ? link.b : link.a;
-          return { factId: link.factId, statement: link.statement, relationId: other, name: name(other) };
+          return {
+            factId: link.factId,
+            statement: link.statement,
+            relationId: other,
+            name: name(other),
+          };
         }),
     }));
 }
@@ -300,53 +417,120 @@ export function listRelations(store: Store): RelationSummary[] {
 function heldBy(store: Store, relationId: string): ErasableFact[] | undefined {
   const person = store.people.find((p) => p.relationId === relationId);
   if (!person) return undefined;
-  const links = store.links.filter((link) => link.a === relationId || link.b === relationId);
-  return [...person.facts, ...links.map((link) => heldFact(link.factId, link.statement))];
+  const links = store.links.filter(
+    (link) => link.a === relationId || link.b === relationId,
+  );
+  return [
+    ...person.facts,
+    ...links.map((link) => heldFact(link.factId, link.statement)),
+  ];
 }
 
-type RelationResult<T> = { status: 200; body: T } | { status: 400 | 404 | 409; body: Problem };
+type RelationResult<T> =
+  | { status: 200; body: T }
+  | { status: 400 | 404 | 409; body: Problem };
 
-export function relationFacts(store: Store, relationId: string): RelationResult<ErasableFact[]> {
+export function relationFacts(
+  store: Store,
+  relationId: string,
+): RelationResult<ErasableFact[]> {
   const held = heldBy(store, relationId);
-  return held ? { status: 200, body: held } : { status: 404, body: { code: "relation-not-found", description: undefined } };
+  return held
+    ? { status: 200, body: held }
+    : {
+        status: 404,
+        body: { code: "relation-not-found", description: undefined },
+      };
 }
 
-export function eraseRelation(store: Store, relationId: string, shown: string[]): RelationResult<ErasedFacts> {
+export function eraseRelation(
+  store: Store,
+  relationId: string,
+  shown: string[],
+): RelationResult<ErasedFacts> {
   const held = heldBy(store, relationId);
-  if (!held) return { status: 404, body: { code: "relation-not-found", description: undefined } };
-  if (held.some((fact) => !shown.includes(fact.factId))) return { status: 409, body: { code: "relation-changed", description: undefined } };
+  if (!held)
+    return {
+      status: 404,
+      body: { code: "relation-not-found", description: undefined },
+    };
+  if (held.some((fact) => !shown.includes(fact.factId)))
+    return {
+      status: 409,
+      body: { code: "relation-changed", description: undefined },
+    };
   store.people = store.people.filter((p) => p.relationId !== relationId);
-  store.links = store.links.filter((link) => link.a !== relationId && link.b !== relationId);
+  store.links = store.links.filter(
+    (link) => link.a !== relationId && link.b !== relationId,
+  );
   return { status: 200, body: { erased: held.map((fact) => fact.factId) } };
 }
 
-export function renameRelation(store: Store, relationId: string, name: string): RelationResult<{ relationId: string; name: string }> {
+export function renameRelation(
+  store: Store,
+  relationId: string,
+  name: string,
+): RelationResult<{ relationId: string; name: string }> {
   const wanted = name.trim();
   const person = store.people.find((p) => p.relationId === relationId);
-  if (!person) return { status: 404, body: { code: "relation-not-found", description: undefined } };
-  if (!wanted) return { status: 400, body: { code: "invalid-fields", description: "name" } };
-  const other = store.people.find((p) => p.relationId !== relationId && p.name.toLowerCase() === wanted.toLowerCase());
-  if (other) return { status: 409, body: { code: "name-taken", description: `${other.name} is another Relation. Say that the two names are one person, or erase one` } };
+  if (!person)
+    return {
+      status: 404,
+      body: { code: "relation-not-found", description: undefined },
+    };
+  if (!wanted)
+    return {
+      status: 400,
+      body: { code: "invalid-fields", description: "name" },
+    };
+  const other = store.people.find(
+    (p) =>
+      p.relationId !== relationId &&
+      p.name.toLowerCase() === wanted.toLowerCase(),
+  );
+  if (other)
+    return {
+      status: 409,
+      body: {
+        code: "name-taken",
+        description: `${other.name} is another Relation. Say that the two names are one person, or erase one`,
+      },
+    };
   person.name = wanted;
   return { status: 200, body: { relationId, name: wanted } };
 }
 
 function words(text: string): Set<string> {
-  return new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2));
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((word) => word.length > 2),
+  );
 }
 
 /** The find step: each user message that shares a word of three letters or more with the request. */
 export function findFacts(store: Store, request: string): ErasableFact[] {
   const wanted = words(request);
   return heldFacts(store)
-    .filter((message) => [...words(message.text)].some((word) => wanted.has(word)))
-    .map((message) => ({ factId: message.messageId, statement: message.text, provenance: "ASSERTED", validFrom: message.authoredAt, validTo: undefined }));
+    .filter((message) =>
+      [...words(message.text)].some((word) => wanted.has(word)),
+    )
+    .map((message) => ({
+      factId: message.messageId,
+      statement: message.text,
+      provenance: "ASSERTED",
+      validFrom: message.authoredAt,
+      validTo: undefined,
+    }));
 }
 
 export function eraseFacts(store: Store, factIds: string[]): ErasedFacts {
   const held = new Set(heldFacts(store).map((message) => message.messageId));
   const links = new Set(store.links.map((link) => link.factId));
-  const erased = [...new Set(factIds)].filter((id) => held.has(id) || links.has(id));
+  const erased = [...new Set(factIds)].filter(
+    (id) => held.has(id) || links.has(id),
+  );
   erased.forEach((id) => store.erasedFacts.add(id));
   store.links = store.links.filter((link) => !erased.includes(link.factId));
   return { erased };
@@ -358,12 +542,21 @@ export function eraseEverything(
   confirmation: string,
 ): { status: 200; body: ErasedEverything } | { status: 400; body: Problem } {
   if (confirmation !== "ERASE") {
-    return { status: 400, body: { code: "not-confirmed", description: "Type ERASE to confirm. Nothing was erased" } };
+    return {
+      status: 400,
+      body: {
+        code: "not-confirmed",
+        description: "Type ERASE to confirm. Nothing was erased",
+      },
+    };
   }
   const sessions = [...store.sessions.values()];
   const erased: ErasedEverything = {
     sessions: sessions.length,
-    messages: sessions.reduce((count, session) => count + session.messages.length, 0),
+    messages: sessions.reduce(
+      (count, session) => count + session.messages.length,
+      0,
+    ),
     facts: heldFacts(store).length + store.links.length,
     relations: store.people.length,
     disclosures: store.disclosures.length,
@@ -385,16 +578,23 @@ export function eraseEverything(
 function heldFacts(store: Store): Message[] {
   return [...store.sessions.values()]
     .flatMap((session) => session.messages)
-    .filter((message) => message.role === "USER" && !store.erasedFacts.has(message.messageId));
+    .filter(
+      (message) =>
+        message.role === "USER" && !store.erasedFacts.has(message.messageId),
+    );
 }
 
 type PostMessagesResult =
   | { status: 200; body: SendMessagesReceipt }
   | { status: 400; body: Problem };
 
-type SwitchModelResult = { status: 200; body: ModelList } | { status: 400; body: Problem };
+type SwitchModelResult =
+  | { status: 200; body: ModelList }
+  | { status: 400; body: Problem };
 
-type GetSessionResult = { status: 200; body: Session } | { status: 404; body: Problem };
+type GetSessionResult =
+  | { status: 200; body: Session }
+  | { status: 404; body: Problem };
 
 function problem(code: string): Problem {
   return { code, description: undefined };
@@ -411,21 +611,31 @@ function byAuthoredAt(a: Message, b: Message): number {
 function earliestAuthoredAt(messages: UserMessage[]): string {
   return messages
     .map((m) => m.authoredAt)
-    .reduce((earliest, at) => (new Date(at).getTime() < new Date(earliest).getTime() ? at : earliest));
+    .reduce((earliest, at) =>
+      new Date(at).getTime() < new Date(earliest).getTime() ? at : earliest,
+    );
 }
 
 function beforeBatch(messages: UserMessage[]): string {
-  return new Date(new Date(earliestAuthoredAt(messages)).getTime() - 1000).toISOString();
+  return new Date(
+    new Date(earliestAuthoredAt(messages)).getTime() - 1000,
+  ).toISOString();
 }
 
 // The fake backend extracts no Facts and has no Threads, so its Audit Export is the index and one page per Session.
 export function auditPages(store: Store): AuditPage[] {
   const sessions = [...store.sessions.values()];
-  const title = (session: StoredSession) => `Session ${session.openedAt.slice(0, 10)} ${session.sessionId}`;
+  const title = (session: StoredSession) =>
+    `Session ${session.openedAt.slice(0, 10)} ${session.sessionId}`;
   const index = [
     "# Index",
     `## Sessions (${sessions.length})`,
-    sessions.map((session) => `- [[${title(session)}]] · No thread · Messages: ${session.messages.length}`).join("\n"),
+    sessions
+      .map(
+        (session) =>
+          `- [[${title(session)}]] · No thread · Messages: ${session.messages.length}`,
+      )
+      .join("\n"),
   ];
   return [
     { path: "Index.md", title: "Index", markdown: index.join("\n\n") },
@@ -435,7 +645,8 @@ export function auditPages(store: Store): AuditPage[] {
       markdown: [
         `# ${title(session)}`,
         ...session.messages.map(
-          (message) => `## ${message.role === "USER" ? "User" : "Assistant"} · ${message.messageId.slice(0, 8)}\n\n> ${message.text}`,
+          (message) =>
+            `## ${message.role === "USER" ? "User" : "Assistant"} · ${message.messageId.slice(0, 8)}\n\n> ${message.text}`,
         ),
       ].join("\n\n"),
     })),
@@ -443,18 +654,26 @@ export function auditPages(store: Store): AuditPage[] {
 }
 
 function mintSession(store: Store, openedAt: string): StoredSession {
-  const session: StoredSession = { sessionId: `s-${store.nextSessionSeq++}`, openedAt, messages: [] };
+  const session: StoredSession = {
+    sessionId: `s-${store.nextSessionSeq++}`,
+    openedAt,
+    messages: [],
+  };
   store.sessions.set(session.sessionId, session);
   return session;
 }
 
-function resolveSession(store: Store, body: SendMessages): StoredSession | undefined {
+function resolveSession(
+  store: Store,
+  body: SendMessages,
+): StoredSession | undefined {
   if (body.sessionId !== undefined) {
     return store.sessions.get(body.sessionId);
   }
   if (body.clientGroupRef !== undefined) {
     const existingId = store.sessionIdByGroupRef.get(body.clientGroupRef);
-    const existing = existingId !== undefined ? store.sessions.get(existingId) : undefined;
+    const existing =
+      existingId !== undefined ? store.sessions.get(existingId) : undefined;
     if (existing) return existing;
     const session = mintSession(store, beforeBatch(body.messages));
     store.sessionIdByGroupRef.set(body.clientGroupRef, session.sessionId);
@@ -468,7 +687,10 @@ function resolveSession(store: Store, body: SendMessages): StoredSession | undef
  * repeats included: messageId is the idempotency key (ADR 0010). Schedules a
  * reply to the newly stored messages only, so a retry gets no second reply.
  */
-export function postMessages(store: Store, body: SendMessages): PostMessagesResult {
+export function postMessages(
+  store: Store,
+  body: SendMessages,
+): PostMessagesResult {
   if (body.sessionId !== undefined && body.clientGroupRef !== undefined) {
     return { status: 400, body: problem("conflicting-session-reference") };
   }
@@ -491,7 +713,9 @@ export function postMessages(store: Store, body: SendMessages): PostMessagesResu
       authoredAt: message.authoredAt,
       text: message.text,
       // As the backend: a Mode the catalog does not know, or none, is the default for a new Session (ADR 0043).
-      mode: store.modes.modes.some((mode) => mode.id === message.mode) ? message.mode : store.modes.sessionDefault,
+      mode: store.modes.modes.some((mode) => mode.id === message.mode)
+        ? message.mode
+        : store.modes.sessionDefault,
       attachments: message.attachments?.length
         ? message.attachments.flatMap((a) => {
             const stored = store.attachments.get(a.attachmentId);
@@ -503,7 +727,8 @@ export function postMessages(store: Store, body: SendMessages): PostMessagesResu
   }
   session.messages.sort(byAuthoredAt);
 
-  if (newlyStored.length > 0) scheduleReply(store, session.sessionId, newlyStored);
+  if (newlyStored.length > 0)
+    scheduleReply(store, session.sessionId, newlyStored);
 
   const accepted = body.messages.map((m) => m.messageId);
   return { status: 200, body: { sessionId: session.sessionId, accepted } };
@@ -516,7 +741,13 @@ function title(session: StoredSession): string | undefined {
 }
 
 function summary(session: StoredSession): SessionSummary {
-  return { sessionId: session.sessionId, openedAt: session.openedAt, closedAt: session.closedAt, thread: undefined, title: title(session) };
+  return {
+    sessionId: session.sessionId,
+    openedAt: session.openedAt,
+    closedAt: session.closedAt,
+    thread: undefined,
+    title: title(session),
+  };
 }
 
 export function getSession(store: Store, sessionId: string): GetSessionResult {
@@ -524,14 +755,25 @@ export function getSession(store: Store, sessionId: string): GetSessionResult {
   if (!session) {
     return { status: 404, body: problem("unknown-session") };
   }
-  return { status: 200, body: { ...summary(session), messages: session.messages, mail: session.mail } };
+  return {
+    status: 200,
+    body: {
+      ...summary(session),
+      messages: session.messages,
+      mail: session.mail,
+    },
+  };
 }
 
 /** Every Session with a message from the user, newest first. */
 export function listSessions(store: Store): SessionSummary[] {
   return [...store.sessions.values()]
-    .filter((session) => session.messages.some((message) => message.role === "USER"))
-    .sort((a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime())
+    .filter((session) =>
+      session.messages.some((message) => message.role === "USER"),
+    )
+    .sort(
+      (a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime(),
+    )
     .map(summary);
 }
 
@@ -554,17 +796,26 @@ export function openSession(store: Store, onboarding: boolean): Session {
       recalled: [],
     });
   }
-  return { ...summary(session), messages: session.messages, mail: session.mail };
+  return {
+    ...summary(session),
+    messages: session.messages,
+    mail: session.mail,
+  };
 }
 
-export function closeSession(store: Store, sessionId: string): GetSessionResult {
+export function closeSession(
+  store: Store,
+  sessionId: string,
+): GetSessionResult {
   const session = store.sessions.get(sessionId);
   if (session) session.closedAt ??= new Date().toISOString();
   return getSession(store, sessionId);
 }
 
 export function pendingApprovals(store: Store): ApprovalRequest[] {
-  return [...store.approvals.values()].filter((stored) => stored.decision.status === "PENDING").map((stored) => stored.request);
+  return [...store.approvals.values()]
+    .filter((stored) => stored.decision.status === "PENDING")
+    .map((stored) => stored.request);
 }
 
 type AnswerResult =
@@ -572,15 +823,26 @@ type AnswerResult =
   | { status: 400 | 404; body: Problem };
 
 /** Only the first answer counts. An allowed answer resumes the turn: the reply is written and the call disclosed. */
-export function answerApproval(store: Store, approvalId: string, answer: ApprovalAnswer): AnswerResult {
+export function answerApproval(
+  store: Store,
+  approvalId: string,
+  answer: ApprovalAnswer,
+): AnswerResult {
   const stored = store.approvals.get(approvalId);
   if (!stored) return { status: 404, body: problem("unknown-approval") };
-  if (stored.decision.status !== "PENDING") return { status: 409, body: stored.decision };
-  if (!stored.request.offered.includes(answer.choice)) return { status: 400, body: problem("approval-choice-not-offered") };
+  if (stored.decision.status !== "PENDING")
+    return { status: 409, body: stored.decision };
+  if (!stored.request.offered.includes(answer.choice))
+    return { status: 400, body: problem("approval-choice-not-offered") };
 
   const allowed = answer.choice !== "DENY";
   stored.decision = allowed
-    ? { approvalId, status: "ALLOWED", choice: answer.choice, reason: undefined }
+    ? {
+        approvalId,
+        status: "ALLOWED",
+        choice: answer.choice,
+        reason: undefined,
+      }
     : { approvalId, status: "DENIED", choice: "DENY", reason: answer.reason };
   if (answer.choice === "ALWAYS") {
     store.standing.push({
@@ -594,7 +856,11 @@ export function answerApproval(store: Store, approvalId: string, answer: Approva
   return { status: 200, body: stored.decision };
 }
 
-function resumeTurn(store: Store, stored: StoredApproval, choice: ApprovalChoice): void {
+function resumeTurn(
+  store: Store,
+  stored: StoredApproval,
+  choice: ApprovalChoice,
+): void {
   setTimeout(() => {
     const session = store.sessions.get(stored.request.sessionId);
     if (!session) return;
@@ -602,7 +868,10 @@ function resumeTurn(store: Store, stored: StoredApproval, choice: ApprovalChoice
       role: "ASSISTANT",
       messageId: crypto.randomUUID(),
       authoredAt: new Date().toISOString(),
-      text: choice === "DENY" ? "Understood, I did not look." : "Found two matching messages.",
+      text:
+        choice === "DENY"
+          ? "Understood, I did not look."
+          : "Found two matching messages.",
       answers: stored.answers,
       recalled: [],
     };
@@ -626,17 +895,43 @@ function resumeTurn(store: Store, stored: StoredApproval, choice: ApprovalChoice
   }, store.replyDelayMs);
 }
 
-export function revokeStanding(store: Store, standingId: string): { status: 200; body: StandingApproval } | { status: 404; body: Problem } {
-  const found = store.standing.find((approval) => approval.standingId === standingId);
-  if (!found) return { status: 404, body: problem("unknown-standing-approval") };
+export function revokeStanding(
+  store: Store,
+  standingId: string,
+): { status: 200; body: StandingApproval } | { status: 404; body: Problem } {
+  const found = store.standing.find(
+    (approval) => approval.standingId === standingId,
+  );
+  if (!found)
+    return { status: 404, body: problem("unknown-standing-approval") };
   store.standing = store.standing.filter((approval) => approval !== found);
   return { status: 200, body: found };
 }
 
-function requestApproval(store: Store, sessionId: string, answers: string[], template: ApprovalTemplate): void {
+function requestApproval(
+  store: Store,
+  sessionId: string,
+  answers: string[],
+  template: ApprovalTemplate,
+): void {
   const approvalId = `ap-${store.nextApprovalSeq++}`;
-  const request: ApprovalRequest = { approvalId, sessionId, diff: undefined, ...template, requestedAt: new Date().toISOString() };
-  store.approvals.set(approvalId, { request, decision: { approvalId, status: "PENDING", choice: undefined, reason: undefined }, answers });
+  const request: ApprovalRequest = {
+    approvalId,
+    sessionId,
+    diff: undefined,
+    ...template,
+    requestedAt: new Date().toISOString(),
+  };
+  store.approvals.set(approvalId, {
+    request,
+    decision: {
+      approvalId,
+      status: "PENDING",
+      choice: undefined,
+      reason: undefined,
+    },
+    answers,
+  });
   log({ event: "approval-requested", sessionId });
 }
 
@@ -697,16 +992,35 @@ const MAIL_LABELS: MailLabels = {
 /** The fake mailbox answers the folder queries the Mail tab sends and a plain-word search over subject and sender. */
 export function mailList(query: string, after?: string): MailList {
   if (query === "many") return manyMails(after);
-  const folder = /^in:inbox$|^is:starred$|^label:"([^"]*)"$|^in:sent$/.exec(query);
-  const wanted = query === "in:inbox" ? "INBOX" : query === "is:starred" ? "STARRED" : query === "in:sent" ? "SENT" : folder?.[1];
+  const folder = /^in:inbox$|^is:starred$|^label:"([^"]*)"$|^in:sent$/.exec(
+    query,
+  );
+  const wanted =
+    query === "in:inbox"
+      ? "INBOX"
+      : query === "is:starred"
+        ? "STARRED"
+        : query === "in:sent"
+          ? "SENT"
+          : folder?.[1];
   const found = MAILBOX.filter((mail) =>
-    wanted ? mail.labels.includes(wanted) : `${mail.subject} ${mail.from} ${mail.body}`.toLowerCase().includes(query.toLowerCase()),
+    wanted
+      ? mail.labels.includes(wanted)
+      : `${mail.subject} ${mail.from} ${mail.body}`
+          .toLowerCase()
+          .includes(query.toLowerCase()),
   );
   return {
     configured: true,
     next: undefined,
     capped: false,
-    messages: found.map(({ id, from, subject, date, body }) => ({ id, from, subject, date, snippet: body.replace(/\s+/g, " ").slice(0, 90) })),
+    messages: found.map(({ id, from, subject, date, body }) => ({
+      id,
+      from,
+      subject,
+      date,
+      snippet: body.replace(/\s+/g, " ").slice(0, 90),
+    })),
   };
 }
 
@@ -715,10 +1029,21 @@ function manyMails(after?: string): MailList {
   const start = Number(after ?? 0) || 0;
   const messages = Array.from({ length: 25 }, (_, i) => {
     const n = start + i + 1;
-    return { id: `big-${n}`, from: `Sender ${n} <s${n}@example.com>`, subject: `Mail number ${n}`, date: "Mon, 09 Nov 2026 16:40:00 +0100", snippet: "Filler" };
+    return {
+      id: `big-${n}`,
+      from: `Sender ${n} <s${n}@example.com>`,
+      subject: `Mail number ${n}`,
+      date: "Mon, 09 Nov 2026 16:40:00 +0100",
+      snippet: "Filler",
+    };
   });
   const end = start + 25;
-  return { configured: true, messages, next: end < 200 ? String(end) : undefined, capped: end >= 200 };
+  return {
+    configured: true,
+    messages,
+    next: end < 200 ? String(end) : undefined,
+    capped: end >= 200,
+  };
 }
 
 export function mailMessage(id: string): MailMessage | undefined {
@@ -733,28 +1058,48 @@ export const MAIL_ASSIST_DELAY_MS = 800;
 
 /** What is stored for the mail. No model call. */
 export function mailAssist(store: Store, id: string): MailAssist {
-  return store.mailAssist.get(id) ?? { summary: undefined, verdict: undefined, draft: undefined };
+  return (
+    store.mailAssist.get(id) ?? {
+      summary: undefined,
+      verdict: undefined,
+      draft: undefined,
+    }
+  );
 }
 
-type MailAssistResult<T> = { status: 200; body: T } | { status: 404; body: Problem };
+type MailAssistResult<T> =
+  | { status: 200; body: T }
+  | { status: 404; body: Problem };
 
-function assisted<T>(store: Store, id: string, write: (mail: MailMessage, stored: MailAssist) => T): MailAssistResult<T> {
+function assisted<T>(
+  store: Store,
+  id: string,
+  write: (mail: MailMessage, stored: MailAssist) => T,
+): MailAssistResult<T> {
   const mail = mailMessage(id);
   if (!mail) return { status: 404, body: problem("mail-not-found") };
   return { status: 200, body: write(mail, mailAssist(store, id)) };
 }
 
 /** A canned summary, stored on the first ask. */
-export function summarizeMail(store: Store, id: string): MailAssistResult<{ summary: string }> {
+export function summarizeMail(
+  store: Store,
+  id: string,
+): MailAssistResult<{ summary: string }> {
   return assisted(store, id, (mail, stored) => {
-    const summary = stored.summary ?? `${mail.from.replace(/ <.*>$/, "")} writes about "${mail.subject || "(no subject)"}". A canned summary from the fake backend.`;
+    const summary =
+      stored.summary ??
+      `${mail.from.replace(/ <.*>$/, "")} writes about "${mail.subject || "(no subject)"}". A canned summary from the fake backend.`;
     store.mailAssist.set(id, { ...stored, summary });
     return { summary };
   });
 }
 
 /** A canned verdict, stored on the first ask. The newsletter is flagged, so the warning shows. */
-export function checkMail(store: Store, id: string): MailAssistResult<MailVerdictView> {
+export function checkMail(
+  store: Store,
+  id: string,
+): MailAssistResult<MailVerdictView> {
   return assisted(store, id, (mail, stored) => {
     const flagged = mail.id === "m4";
     const verdict = stored.verdict ?? {
@@ -762,7 +1107,9 @@ export function checkMail(store: Store, id: string): MailAssistResult<MailVerdic
       assistantInstructions: false,
       auth: flagged ? "fail" : "pass",
       authDomain: mail.from.match(/@([^>]+)>/)?.[1],
-      reason: flagged ? "A bulk newsletter from a sender that failed the check." : "A personal mail from a known sender.",
+      reason: flagged
+        ? "A bulk newsletter from a sender that failed the check."
+        : "A personal mail from a known sender.",
     };
     store.mailAssist.set(id, { ...stored, verdict });
     return verdict;
@@ -770,29 +1117,50 @@ export function checkMail(store: Store, id: string): MailAssistResult<MailVerdic
 }
 
 /** A canned reply that names the instruction it was asked with. Nothing is stored. */
-export function reviseMailDraft(store: Store, id: string, request: DraftRevisionRequest): MailAssistResult<{ body: string }> {
+export function reviseMailDraft(
+  store: Store,
+  id: string,
+  request: DraftRevisionRequest,
+): MailAssistResult<{ body: string }> {
   return assisted(store, id, (mail) => {
-    const asked = request.instruction ? ` (as asked: ${request.instruction})` : "";
-    const base = request.current ? `${request.current.trim()}\n\nRevised by the fake backend${asked}.` : `Hi,\n\nThanks for your mail about "${mail.subject}".${asked}\n\nBest`;
+    const asked = request.instruction
+      ? ` (as asked: ${request.instruction})`
+      : "";
+    const base = request.current
+      ? `${request.current.trim()}\n\nRevised by the fake backend${asked}.`
+      : `Hi,\n\nThanks for your mail about "${mail.subject}".${asked}\n\nBest`;
     return { body: base };
   });
 }
 
 /** Saves the draft over the one stored. 409 drafts-full past the cap of the settings. */
-export function saveMailDraft(store: Store, id: string, body: string): MailAssistResult<MailDraft> | { status: 409; body: Problem } {
+export function saveMailDraft(
+  store: Store,
+  id: string,
+  body: string,
+): MailAssistResult<MailDraft> | { status: 409; body: Problem } {
   const cap = store.harness.mailAssist?.draft?.cap ?? 100;
-  const drafts = [...store.mailAssist.values()].filter((stored) => stored.draft).length;
-  if (!mailAssist(store, id).draft && drafts >= cap) return { status: 409, body: problem("drafts-full") };
+  const drafts = [...store.mailAssist.values()].filter(
+    (stored) => stored.draft,
+  ).length;
+  if (!mailAssist(store, id).draft && drafts >= cap)
+    return { status: 409, body: problem("drafts-full") };
   return assisted(store, id, (_, stored) => {
     const ttlDays = store.harness.mailAssist?.draft?.ttlDays ?? 60;
-    const draft = { body, keptUntil: new Date(Date.now() + ttlDays * 86_400_000).toISOString() };
+    const draft = {
+      body,
+      keptUntil: new Date(Date.now() + ttlDays * 86_400_000).toISOString(),
+    };
     store.mailAssist.set(id, { ...stored, draft });
     return draft;
   });
 }
 
 /** A new Session with the mail attached to its opening Message (ADR 0058). The fake keeps only the mail id. */
-export function discussMail(store: Store, id: string): MailAssistResult<Session> {
+export function discussMail(
+  store: Store,
+  id: string,
+): MailAssistResult<Session> {
   return assisted(store, id, () => {
     const session = mintSession(store, new Date().toISOString());
     session.messages.push({
@@ -804,11 +1172,18 @@ export function discussMail(store: Store, id: string): MailAssistResult<Session>
       recalled: [],
     });
     session.mail = { mailId: id };
-    return { ...summary(session), messages: session.messages, mail: session.mail };
+    return {
+      ...summary(session),
+      messages: session.messages,
+      mail: session.mail,
+    };
   });
 }
 
-export function removeSessionMail(store: Store, sessionId: string): GetSessionResult {
+export function removeSessionMail(
+  store: Store,
+  sessionId: string,
+): GetSessionResult {
   const session = store.sessions.get(sessionId);
   if (!session?.mail) return { status: 404, body: problem("mail-not-found") };
   session.mail = { mailId: undefined };
@@ -823,72 +1198,188 @@ export function deleteMailDraft(store: Store, id: string): void {
 /** A few events from today on, with a UTC offset like a backend whose place is on UTC. */
 export function calendar(now: Date): Calendar {
   const at = (days: number, hour: number, minute = 0) => {
-    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days, hour, minute));
+    const day = new Date(
+      Date.UTC(
+        now.getUTCFullYear(),
+        now.getUTCMonth(),
+        now.getUTCDate() + days,
+        hour,
+        minute,
+      ),
+    );
     return day.toISOString().replace(/\.\d{3}Z$/, "+00:00");
   };
   return {
     configured: true,
     events: [
-      { title: "Standup", start: at(0, 9, 30), end: at(0, 9, 45), allDay: false, location: "Zoom" },
-      { title: "Dentist", start: at(1, 14), end: at(1, 15), allDay: false, location: undefined },
-      { title: "Quarterly planning review with the whole team", start: at(2, 10), end: at(2, 11, 30), allDay: false, location: "Room 3" },
-      { title: "Day off", start: at(3, 0), end: at(4, 0), allDay: true, location: undefined },
-      { title: "Haircut", start: at(4, 17, 30), end: at(4, 18), allDay: false, location: undefined },
-      { title: "Lunch with Sam", start: at(5, 12), end: at(5, 13), allDay: false, location: "Cafe" },
-      { title: "Gym", start: at(6, 7), end: at(6, 8), allDay: false, location: undefined },
-      { title: "Book club", start: at(7, 19), end: at(7, 21), allDay: false, location: undefined },
+      {
+        title: "Standup",
+        start: at(0, 9, 30),
+        end: at(0, 9, 45),
+        allDay: false,
+        location: "Zoom",
+      },
+      {
+        title: "Dentist",
+        start: at(1, 14),
+        end: at(1, 15),
+        allDay: false,
+        location: undefined,
+      },
+      {
+        title: "Quarterly planning review with the whole team",
+        start: at(2, 10),
+        end: at(2, 11, 30),
+        allDay: false,
+        location: "Room 3",
+      },
+      {
+        title: "Day off",
+        start: at(3, 0),
+        end: at(4, 0),
+        allDay: true,
+        location: undefined,
+      },
+      {
+        title: "Haircut",
+        start: at(4, 17, 30),
+        end: at(4, 18),
+        allDay: false,
+        location: undefined,
+      },
+      {
+        title: "Lunch with Sam",
+        start: at(5, 12),
+        end: at(5, 13),
+        allDay: false,
+        location: "Cafe",
+      },
+      {
+        title: "Gym",
+        start: at(6, 7),
+        end: at(6, 8),
+        allDay: false,
+        location: undefined,
+      },
+      {
+        title: "Book club",
+        start: at(7, 19),
+        end: at(7, 21),
+        allDay: false,
+        location: undefined,
+      },
     ],
   };
 }
 
 const BUILT_IN_MODES: [string, string, string, string, string, string][] = [
-  ["SPARRING", "Sparring", "›", "Questions and pushes back", "spar", "You spar: you ask questions, push back, and keep hold of the thread while the user thinks."],
-  ["BRAINDUMP", "Braindump", "≡", "Lists your thoughts back, adds nothing", "dump", "You record: list the user's loose thoughts back, structured, and add nothing."],
-  ["ANSWER", "Answer", "?", "Answers directly, no pushback", "answer", "You answer directly and briefly."],
-  ["PLAN", "Plan", "→", "Turns a goal into steps", "plan", "You plan: turn the goal into short, ordered steps."],
-  ["DECIDE", "Decide", "⇆", "Weighs options, you pick one", "decide", "You help the user decide; do not choose for them."],
-  ["REFLECT", "Reflect", "~", "Listens and mirrors back", "reflect", "You reflect: mostly listen and mirror back."],
+  [
+    "SPARRING",
+    "Sparring",
+    "›",
+    "Questions and pushes back",
+    "spar",
+    "You spar: you ask questions, push back, and keep hold of the thread while the user thinks.",
+  ],
+  [
+    "BRAINDUMP",
+    "Braindump",
+    "≡",
+    "Lists your thoughts back, adds nothing",
+    "dump",
+    "You record: list the user's loose thoughts back, structured, and add nothing.",
+  ],
+  [
+    "ANSWER",
+    "Answer",
+    "?",
+    "Answers directly, no pushback",
+    "answer",
+    "You answer directly and briefly.",
+  ],
+  [
+    "PLAN",
+    "Plan",
+    "→",
+    "Turns a goal into steps",
+    "plan",
+    "You plan: turn the goal into short, ordered steps.",
+  ],
+  [
+    "DECIDE",
+    "Decide",
+    "⇆",
+    "Weighs options, you pick one",
+    "decide",
+    "You help the user decide; do not choose for them.",
+  ],
+  [
+    "REFLECT",
+    "Reflect",
+    "~",
+    "Listens and mirrors back",
+    "reflect",
+    "You reflect: mostly listen and mirror back.",
+  ],
 ];
 
 export function builtInModes(): ModeCatalog {
   return {
-    modes: BUILT_IN_MODES.map(([id, name, symbol, description, command, prompt]) => ({
-      id,
-      name,
-      symbol,
-      description,
-      command,
-      prompt,
-      retired: false,
-      builtIn: { name, symbol, description, command, prompt },
-    })),
+    modes: BUILT_IN_MODES.map(
+      ([id, name, symbol, description, command, prompt]) => ({
+        id,
+        name,
+        symbol,
+        description,
+        command,
+        prompt,
+        retired: false,
+        builtIn: { name, symbol, description, command, prompt },
+      }),
+    ),
     sessionDefault: "SPARRING",
     voiceNoteDefault: "BRAINDUMP",
   };
 }
 
 /** As the backend, in short: every Mode kept, each field in range, the defaults in the menu (ADR 0043). */
-export function saveModes(store: Store, change: ModeCatalog): RelationResult<ModeCatalog> {
-  const refuse = (description: string) => ({ status: 400, body: { code: "invalid-fields", description } }) as const;
+export function saveModes(
+  store: Store,
+  change: ModeCatalog,
+): RelationResult<ModeCatalog> {
+  const refuse = (description: string) =>
+    ({ status: 400, body: { code: "invalid-fields", description } }) as const;
   const commands = new Set<string>();
   const names = new Set<string>();
   for (const [index, mode] of change.modes.entries()) {
     const name = mode.name.trim();
-    if (!name || [...name].length > 24 || names.has(name.toLowerCase())) return refuse(`modes[${index}].name`);
+    if (!name || [...name].length > 24 || names.has(name.toLowerCase()))
+      return refuse(`modes[${index}].name`);
     names.add(name.toLowerCase());
-    if (!mode.symbol.trim() || [...mode.symbol.trim()].length > 2) return refuse(`modes[${index}].symbol`);
-    if (!/^[a-z]{1,20}$/.test(mode.command) || mode.command === "erase" || (!mode.retired && commands.has(mode.command))) {
+    if (!mode.symbol.trim() || [...mode.symbol.trim()].length > 2)
+      return refuse(`modes[${index}].symbol`);
+    if (
+      !/^[a-z]{1,20}$/.test(mode.command) ||
+      mode.command === "erase" ||
+      (!mode.retired && commands.has(mode.command))
+    ) {
       return refuse(`modes[${index}].command`);
     }
     if (!mode.retired) commands.add(mode.command);
-    if (!mode.prompt.trim() || mode.prompt.length > 2000) return refuse(`modes[${index}].prompt`);
+    if (!mode.prompt.trim() || mode.prompt.length > 2000)
+      return refuse(`modes[${index}].prompt`);
   }
-  const gone = store.modes.modes.findIndex((mode) => !change.modes.some((kept) => kept.id === mode.id));
+  const gone = store.modes.modes.findIndex(
+    (mode) => !change.modes.some((kept) => kept.id === mode.id),
+  );
   if (gone >= 0) return refuse(`modes[${gone}].id`);
-  const usable = (id: string) => change.modes.some((mode) => mode.id === id && !mode.retired);
+  const usable = (id: string) =>
+    change.modes.some((mode) => mode.id === id && !mode.retired);
   if (!usable(change.sessionDefault)) return refuse("sessionDefault");
   if (!usable(change.voiceNoteDefault)) return refuse("voiceNoteDefault");
-  const builtIn = new Map(builtInModes().modes.map((mode) => [mode.id, mode.builtIn]));
+  const builtIn = new Map(
+    builtInModes().modes.map((mode) => [mode.id, mode.builtIn]),
+  );
   store.modes = {
     ...change,
     modes: change.modes.map((mode) => ({
@@ -904,16 +1395,27 @@ export function saveModes(store: Store, change: ModeCatalog): RelationResult<Mod
 }
 
 /** As the backend: trimmed, 1 to 40 characters on one line (ADR 0055). */
-export function renameAssistant(store: Store, name: string): RelationResult<{ name: string }> {
+export function renameAssistant(
+  store: Store,
+  name: string,
+): RelationResult<{ name: string }> {
   const wanted = name.trim();
-  if (!wanted || [...wanted].length > 40 || /\p{Cc}/u.test(wanted)) return { status: 400, body: { code: "invalid-fields", description: "name" } };
+  if (!wanted || [...wanted].length > 40 || /\p{Cc}/u.test(wanted))
+    return {
+      status: 400,
+      body: { code: "invalid-fields", description: "name" },
+    };
   store.assistantName = wanted;
   return { status: 200, body: { name: wanted } };
 }
 
 /** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0024). */
-export function switchModel(store: Store, body: ModelChoice): SwitchModelResult {
-  if (!store.models.available.includes(body.name)) return { status: 400, body: problem("model-not-served") };
+export function switchModel(
+  store: Store,
+  body: ModelChoice,
+): SwitchModelResult {
+  if (!store.models.available.includes(body.name))
+    return { status: 400, body: problem("model-not-served") };
   store.models = { ...store.models, current: body.name };
   // Another model may fit where this one did not (ADR 0052).
   store.shortfall = undefined;
@@ -925,33 +1427,57 @@ export function modelHealth(store: Store): ModelHealth {
   return { shortfall: store.shortfall, waiting: 0 };
 }
 
-type RetryResult = { status: 200; body: SendMessagesReceipt } | { status: 400 | 404 | 409; body: Problem };
+type RetryResult =
+  | { status: 200; body: SendMessagesReceipt }
+  | { status: 400 | 404 | 409; body: Problem };
 
 /** The user asks for a failed reply again (ADR 0052): only the Messages still unanswered are answered. */
-export function retryReply(store: Store, sessionId: string, body: RetryRequest): RetryResult {
+export function retryReply(
+  store: Store,
+  sessionId: string,
+  body: RetryRequest,
+): RetryResult {
   const session = store.sessions.get(sessionId);
   if (!session) return { status: 404, body: problem("session-not-found") };
   if (session.closedAt) return { status: 400, body: problem("session-closed") };
-  const answered = new Set(session.messages.flatMap((message) => ("answers" in message ? message.answers : [])));
+  const answered = new Set(
+    session.messages.flatMap((message) =>
+      "answers" in message ? message.answers : [],
+    ),
+  );
   const pending = new Set(
-    [...store.approvals.values()].filter((stored) => stored.decision.status === "PENDING").flatMap((stored) => stored.answers),
+    [...store.approvals.values()]
+      .filter((stored) => stored.decision.status === "PENDING")
+      .flatMap((stored) => stored.answers),
   );
   const retried = session.messages
-    .filter((message) => message.role === "USER" && body.answers.includes(message.messageId))
+    .filter(
+      (message) =>
+        message.role === "USER" && body.answers.includes(message.messageId),
+    )
     .map((message) => message.messageId)
     .filter((id) => !answered.has(id) && !pending.has(id));
-  if (retried.length === 0) return { status: 409, body: problem("nothing-to-retry") };
+  if (retried.length === 0)
+    return { status: 409, body: problem("nothing-to-retry") };
   scheduleReply(store, sessionId, retried);
   return { status: 200, body: { sessionId, accepted: retried } };
 }
 
 /** One AssistantMessage per session per batch, answering every message just accepted. */
-function scheduleReply(store: Store, sessionId: string, answers: string[]): void {
+function scheduleReply(
+  store: Store,
+  sessionId: string,
+  answers: string[],
+): void {
   setTimeout(() => {
     const session = store.sessions.get(sessionId);
     if (!session) return;
     // A retry asked twice finds the Messages answered by the first.
-    const answered = new Set(session.messages.flatMap((message) => ("answers" in message ? message.answers : [])));
+    const answered = new Set(
+      session.messages.flatMap((message) =>
+        "answers" in message ? message.answers : [],
+      ),
+    );
     answers = answers.filter((id) => !answered.has(id));
     if (answers.length === 0) return;
     if (store.failNext) {
@@ -984,8 +1510,25 @@ function scheduleReply(store: Store, sessionId: string, answers: string[]): void
 // The fake's one task Extension. It keeps only whether a token is set, never the value (ADR 0051); it is never connected.
 let todoistTokenSet = false;
 
+/** The Features page (ADR 0062); POST /__dev/backend/features-reset starts it again. */
+let featureState = createFeatureState();
+
 function todoistView() {
-  return { id: "todoist", name: "Todoist", tokenSet: todoistTokenSet, connected: false, changesApproved: false, syncedAt: null, problem: null, deletesWaiting: 0, intervalMinutes: 5, keepAll: false, keptIds: [], running: false, projects: [] };
+  return {
+    id: "todoist",
+    name: "Todoist",
+    tokenSet: todoistTokenSet,
+    connected: false,
+    changesApproved: false,
+    syncedAt: null,
+    problem: null,
+    deletesWaiting: 0,
+    intervalMinutes: 5,
+    keepAll: false,
+    keptIds: [],
+    running: false,
+    projects: [],
+  };
 }
 
 function log(fields: Record<string, unknown>): void {
@@ -1006,7 +1549,8 @@ function readBytes(req: IncomingMessage): Promise<Buffer> {
 function attachmentKind(mediaType: string): Attachment["kind"] {
   if (/^image\/(png|jpeg|gif|webp)$/.test(mediaType)) return "IMAGE";
   if (/^video\/(mp4|webm|quicktime)$/.test(mediaType)) return "VIDEO";
-  if (mediaType.startsWith("text/") || mediaType === "application/pdf") return "DOCUMENT";
+  if (mediaType.startsWith("text/") || mediaType === "application/pdf")
+    return "DOCUMENT";
   return "FILE";
 }
 
@@ -1030,7 +1574,10 @@ export function fakeBackend(): Plugin {
   let tasks = createTaskData();
   let asleep = false;
 
-  async function handlePostMessages(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handlePostMessages(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
     const start = Date.now();
     const body = JSON.parse(await readBody(req)) as SendMessages;
     const messageIds = body.messages.map((m) => m.messageId);
@@ -1046,16 +1593,31 @@ export function fakeBackend(): Plugin {
     });
   }
 
-  async function handleOpenSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleOpenSession(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
     const start = Date.now();
     const body = JSON.parse(await readBody(req)) as OpenSessionRequest;
     const session = openSession(store, body.onboarding);
     sendJson(res, 200, session);
-    log({ method: "POST", path: "/sessions", status: 200, count: session.messages.length, durationMs: Date.now() - start });
+    log({
+      method: "POST",
+      path: "/sessions",
+      status: 200,
+      count: session.messages.length,
+      durationMs: Date.now() - start,
+    });
   }
 
-  async function handleSwitchModel(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const result = switchModel(store, JSON.parse(await readBody(req)) as ModelChoice);
+  async function handleSwitchModel(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const result = switchModel(
+      store,
+      JSON.parse(await readBody(req)) as ModelChoice,
+    );
     sendJson(res, result.status, result.body);
     log({ method: "PUT", path: "/models/current", status: result.status });
   }
@@ -1087,10 +1649,21 @@ export function fakeBackend(): Plugin {
             void readBytes(req).then((bytes) => {
               const known = store.attachments.get(id);
               if (known) return sendJson(res, 200, known.info);
-              if (bytes.length === 0) return sendJson(res, 400, problem("invalid-fields"));
-              const mediaType = String(req.headers["content-type"] ?? "application/octet-stream").split(";")[0]!;
-              const name = decodeURIComponent(String(req.headers["attachment-name"] ?? "attachment"));
-              const info: Attachment = { attachmentId: id, name, mediaType, size: bytes.length, kind: attachmentKind(mediaType) };
+              if (bytes.length === 0)
+                return sendJson(res, 400, problem("invalid-fields"));
+              const mediaType = String(
+                req.headers["content-type"] ?? "application/octet-stream",
+              ).split(";")[0]!;
+              const name = decodeURIComponent(
+                String(req.headers["attachment-name"] ?? "attachment"),
+              );
+              const info: Attachment = {
+                attachmentId: id,
+                name,
+                mediaType,
+                size: bytes.length,
+                kind: attachmentKind(mediaType),
+              };
               store.attachments.set(id, { info, bytes });
               sendJson(res, 200, info);
             });
@@ -1154,7 +1727,12 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
-        if (url.startsWith("/tasks") || url.startsWith("/subtasks") || url.startsWith("/projects") || url === "/archived-tasks") {
+        if (
+          url.startsWith("/tasks") ||
+          url.startsWith("/subtasks") ||
+          url.startsWith("/projects") ||
+          url === "/archived-tasks"
+        ) {
           void readBody(req).then((body) => {
             const answer = answerTasks(tasks, method ?? "GET", url, body);
             if (!answer) {
@@ -1168,6 +1746,15 @@ export function fakeBackend(): Plugin {
         }
         if (method === "POST" && url === "/__dev/backend/modes-reset") {
           store.modes = builtInModes();
+          log({ method, path: url });
+          sendJson(res, 200, {});
+          return;
+        }
+        if (method === "POST" && url === "/__dev/backend/features-reset") {
+          featureState = createFeatureState();
+          store.speech = createStore().speech;
+          store.harness = structuredClone(HARNESS_DEFAULTS);
+          store.vault = createStore().vault;
           log({ method, path: url });
           sendJson(res, 200, {});
           return;
@@ -1193,23 +1780,48 @@ export function fakeBackend(): Plugin {
         const answerMatch = /^\/approvals\/([^/]+)\/answer$/.exec(url);
         const disclosureMatch = /^\/disclosures\/([^/]+)$/.exec(url);
         const standingMatch = /^\/approvals\/standing\/([^/]+)$/.exec(url);
-        const isApprovalRoute = answerMatch || standingMatch || disclosureMatch || url === "/approvals/pending" || url === "/approvals/standing" || url === "/disclosures";
+        const isApprovalRoute =
+          answerMatch ||
+          standingMatch ||
+          disclosureMatch ||
+          url === "/approvals/pending" ||
+          url === "/approvals/standing" ||
+          url === "/disclosures";
         if (isApprovalRoute && !asleep) {
-          if (method === "GET" && url === "/approvals/pending") sendJson(res, 200, pendingApprovals(store));
-          else if (method === "GET" && url === "/approvals/standing") sendJson(res, 200, store.standing);
-          else if (method === "GET" && url === "/disclosures") sendJson(res, 200, store.disclosures);
+          if (method === "GET" && url === "/approvals/pending")
+            sendJson(res, 200, pendingApprovals(store));
+          else if (method === "GET" && url === "/approvals/standing")
+            sendJson(res, 200, store.standing);
+          else if (method === "GET" && url === "/disclosures")
+            sendJson(res, 200, store.disclosures);
           else if (method === "DELETE" && disclosureMatch?.[1] !== undefined) {
             const id = decodeURIComponent(disclosureMatch[1]);
-            const found = store.disclosures.find((disclosure) => disclosure.disclosureId === id);
-            if (found) store.disclosures = store.disclosures.filter((disclosure) => disclosure !== found);
-            sendJson(res, found ? 200 : 404, found ?? problem("unknown-disclosure"));
+            const found = store.disclosures.find(
+              (disclosure) => disclosure.disclosureId === id,
+            );
+            if (found)
+              store.disclosures = store.disclosures.filter(
+                (disclosure) => disclosure !== found,
+              );
+            sendJson(
+              res,
+              found ? 200 : 404,
+              found ?? problem("unknown-disclosure"),
+            );
           } else if (method === "DELETE" && standingMatch?.[1] !== undefined) {
-            const result = revokeStanding(store, decodeURIComponent(standingMatch[1]));
+            const result = revokeStanding(
+              store,
+              decodeURIComponent(standingMatch[1]),
+            );
             sendJson(res, result.status, result.body);
           } else if (method === "POST" && answerMatch?.[1] !== undefined) {
             const id = decodeURIComponent(answerMatch[1]);
             void readBody(req).then((body) => {
-              const result = answerApproval(store, id, JSON.parse(body) as ApprovalAnswer);
+              const result = answerApproval(
+                store,
+                id,
+                JSON.parse(body) as ApprovalAnswer,
+              );
               sendJson(res, result.status, result.body);
             });
           } else next();
@@ -1222,7 +1834,13 @@ export function fakeBackend(): Plugin {
 
         // Rounds (ADR 0040): the fake has no Vault to read, so no Round runs and it has no brief.
         if (url === "/rounds" && method === "GET" && !asleep) {
-          sendJson(res, 200, { enabled: Boolean(store.harness.rounds?.enabled), last: null, nextDueAt: null, quiet: false, brief: null });
+          sendJson(res, 200, {
+            enabled: Boolean(store.harness.rounds?.enabled),
+            last: null,
+            nextDueAt: null,
+            quiet: false,
+            brief: null,
+          });
           return;
         }
         if (url === "/rounds/run" && method === "POST" && !asleep) {
@@ -1237,7 +1855,10 @@ export function fakeBackend(): Plugin {
             sendJson(res, 200, harnessView(store));
           } else if (method === "PUT") {
             void readBody(req).then((body) => {
-              const result = saveHarness(store, JSON.parse(body) as HarnessSettings);
+              const result = saveHarness(
+                store,
+                JSON.parse(body) as HarnessSettings,
+              );
               sendJson(res, result.status, result.body);
               log({ method, path: url, status: result.status });
             });
@@ -1247,19 +1868,48 @@ export function fakeBackend(): Plugin {
         if (url === "/vault" && !asleep) {
           if (method === "GET") sendJson(res, 200, store.vault);
           else if (method === "DELETE") {
-            store.vault = { path: null, writableFolder: "Assistant", source: "NONE", available: false };
+            store.vault = {
+              path: null,
+              writableFolder: "Assistant",
+              source: "NONE",
+              available: false,
+            };
             sendJson(res, 200, store.vault);
           } else if (method === "PUT") {
             void readBody(req).then((body) => {
-              const choice = JSON.parse(body) as { path: string; writableFolder?: string };
+              const choice = JSON.parse(body) as {
+                path: string;
+                writableFolder?: string;
+              };
               const path = choice.path.trim();
-              const writableFolder = choice.writableFolder?.trim() || "Assistant";
-              if (path !== "" && !path.startsWith("/") && !path.startsWith("~")) {
-                sendJson(res, 400, { code: "vault-not-a-folder", description: "The Vault must be an existing folder." });
-              } else if (writableFolder.startsWith("/") || writableFolder.split("/").some((part) => part === ".." || part.startsWith("."))) {
-                sendJson(res, 400, { code: "vault-writable-folder", description: "The writable folder must be inside the Vault." });
+              const writableFolder =
+                choice.writableFolder?.trim() || "Assistant";
+              if (
+                path !== "" &&
+                !path.startsWith("/") &&
+                !path.startsWith("~")
+              ) {
+                sendJson(res, 400, {
+                  code: "vault-not-a-folder",
+                  description: "The Vault must be an existing folder.",
+                });
+              } else if (
+                writableFolder.startsWith("/") ||
+                writableFolder
+                  .split("/")
+                  .some((part) => part === ".." || part.startsWith("."))
+              ) {
+                sendJson(res, 400, {
+                  code: "vault-writable-folder",
+                  description: "The writable folder must be inside the Vault.",
+                });
               } else {
-                store.vault = { path: path || null, writableFolder, source: "SAVED", available: path !== "" };
+                store.vault = {
+                  path: path || null,
+                  writableFolder,
+                  source: "SAVED",
+                  available: path !== "",
+                };
                 sendJson(res, 200, store.vault);
               }
               log({ method, path: url, status: 200 });
@@ -1276,8 +1926,15 @@ export function fakeBackend(): Plugin {
           void readBody(req).then(() =>
             setTimeout(() => {
               if (!store.harness.transcription!.enabled) {
-                sendJson(res, 503, { code: "transcription-off", description: "Transcription is switched off in Settings" });
-              } else sendJson(res, 200, { text: "Remind me to call Anouk about the van tomorrow." });
+                sendJson(res, 503, {
+                  code: "transcription-off",
+                  description:
+                    "Transcription is switched off under Features, Voice notes",
+                });
+              } else
+                sendJson(res, 200, {
+                  text: "Remind me to call Anouk about the van tomorrow.",
+                });
               log({ method, path: url, status: 200 });
             }, 1000),
           );
@@ -1286,7 +1943,8 @@ export function fakeBackend(): Plugin {
         if (url === "/transcription/install" && method === "POST" && !asleep) {
           store.speech.program = "/opt/homebrew/bin/whisper-server";
           const model = store.harness.transcription!.model!;
-          if (!store.speech.installed.includes(model)) store.speech.installed.push(model);
+          if (!store.speech.installed.includes(model))
+            store.speech.installed.push(model);
           sendJson(res, 202, transcriptionView(store));
           log({ method, path: url, status: 202 });
           return;
@@ -1294,23 +1952,56 @@ export function fakeBackend(): Plugin {
         const speechModelMatch = /^\/transcription\/models\/([^/]+)$/.exec(url);
         if (speechModelMatch && method === "DELETE" && !asleep) {
           const name = decodeURIComponent(speechModelMatch[1] ?? "");
-          if (!SPEECH_MODELS.some((model) => model.name === name)) sendJson(res, 404, { code: "unknown-model", description: name });
+          if (!SPEECH_MODELS.some((model) => model.name === name))
+            sendJson(res, 404, { code: "unknown-model", description: name });
           else {
-            store.speech.installed = store.speech.installed.filter((installed) => installed !== name);
+            store.speech.installed = store.speech.installed.filter(
+              (installed) => installed !== name,
+            );
             sendJson(res, 200, transcriptionView(store));
           }
           return;
         }
-        if (url === "/sync/todoist/token" && (method === "PUT" || method === "DELETE") && !asleep) {
+        if (
+          url === "/sync/todoist/token" &&
+          (method === "PUT" || method === "DELETE") &&
+          !asleep
+        ) {
           // The fake keeps whether a token is set, never the value.
           void readBody(req).then((body) => {
-            const blank = method === "PUT" && (JSON.parse(body) as { token: string }).token.trim() === "";
-            if (blank) sendJson(res, 400, { code: "invalid-fields", description: "token" });
+            const blank =
+              method === "PUT" &&
+              (JSON.parse(body) as { token: string }).token.trim() === "";
+            if (blank)
+              sendJson(res, 400, {
+                code: "invalid-fields",
+                description: "token",
+              });
             else {
               todoistTokenSet = method === "PUT";
               sendJson(res, 200, todoistView());
             }
             log({ method, path: url, status: blank ? 400 : 200 });
+          });
+          return;
+        }
+        if (/^\/features(\/|$)/.test(url) && !asleep) {
+          void readBody(req).then((raw) => {
+            const answer = answerFeatures(
+              featureState,
+              store.speech,
+              store.harness,
+              store.vault,
+              method,
+              url,
+              raw ? JSON.parse(raw) : undefined,
+            );
+            if (!answer) {
+              next();
+              return;
+            }
+            sendJson(res, answer.status, answer.body);
+            log({ method, path: url, status: answer.status });
           });
           return;
         }
@@ -1328,16 +2019,39 @@ export function fakeBackend(): Plugin {
         const isNotebookRoute = url === "/notebook";
         const isAuditRoute = url === "/audit";
         const isSessionsRoute = url === "/sessions";
-        const isModelsRoute = url === "/models" || url === "/models/current" || url === "/models/health";
+        const isModelsRoute =
+          url === "/models" ||
+          url === "/models/current" ||
+          url === "/models/health";
         const isCalendarRoute = /^\/calendar(\?.*)?$/.test(url);
-        const isAssistantRoute = url === "/assistant" || url === "/assistant/name" || url === "/modes";
+        const isAssistantRoute =
+          url === "/assistant" || url === "/assistant/name" || url === "/modes";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
-        const mailAssistMatch = /^\/mail\/([^/?]+)\/(assist|summary|verdict|draft|draft\/revision|discuss)$/.exec(url);
+        const mailAssistMatch =
+          /^\/mail\/([^/?]+)\/(assist|summary|verdict|draft|draft\/revision|discuss)$/.exec(
+            url,
+          );
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const isEraseEverythingRoute = url === "/personal-data/erase";
-        const relationMatch = /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
-        if (!isMessagesRoute && !isSessionsRoute && !sessionMatch && !retryMatch && !isNotebookRoute && !isAuditRoute && !isModelsRoute && !isCalendarRoute && !mailMatch && !mailAssistMatch && !isFactsRoute && !relationMatch && !isAssistantRoute && !isEraseEverythingRoute) {
+        const relationMatch =
+          /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
+        if (
+          !isMessagesRoute &&
+          !isSessionsRoute &&
+          !sessionMatch &&
+          !retryMatch &&
+          !isNotebookRoute &&
+          !isAuditRoute &&
+          !isModelsRoute &&
+          !isCalendarRoute &&
+          !mailMatch &&
+          !mailAssistMatch &&
+          !isFactsRoute &&
+          !relationMatch &&
+          !isAssistantRoute &&
+          !isEraseEverythingRoute
+        ) {
           next();
           return;
         }
@@ -1352,8 +2066,24 @@ export function fakeBackend(): Plugin {
 
         if (method === "POST" && isFactsRoute) {
           void readBody(req).then((body) => {
-            if (url === "/facts/find") sendJson(res, 200, findFacts(store, (JSON.parse(body) as FindFactsRequest).request));
-            else sendJson(res, 200, eraseFacts(store, (JSON.parse(body) as EraseFactsRequest).factIds));
+            if (url === "/facts/find")
+              sendJson(
+                res,
+                200,
+                findFacts(
+                  store,
+                  (JSON.parse(body) as FindFactsRequest).request,
+                ),
+              );
+            else
+              sendJson(
+                res,
+                200,
+                eraseFacts(
+                  store,
+                  (JSON.parse(body) as EraseFactsRequest).factIds,
+                ),
+              );
             log({ method, path: url, status: 200 });
           });
           return;
@@ -1361,7 +2091,10 @@ export function fakeBackend(): Plugin {
 
         if (method === "POST" && isEraseEverythingRoute) {
           void readBody(req).then((body) => {
-            const result = eraseEverything(store, (JSON.parse(body) as EraseEverythingRequest).confirmation);
+            const result = eraseEverything(
+              store,
+              (JSON.parse(body) as EraseEverythingRequest).confirmation,
+            );
             sendJson(res, result.status, result.body);
             log({ method, path: url, status: result.status });
           });
@@ -1381,12 +2114,24 @@ export function fakeBackend(): Plugin {
             log({ method, path: url, status: result.status });
             return;
           }
-          if (relationId && ((part === "erase" && method === "POST") || (part === "name" && method === "PUT"))) {
+          if (
+            relationId &&
+            ((part === "erase" && method === "POST") ||
+              (part === "name" && method === "PUT"))
+          ) {
             void readBody(req).then((body) => {
               const result =
                 part === "erase"
-                  ? eraseRelation(store, relationId, (JSON.parse(body) as EraseFactsRequest).factIds)
-                  : renameRelation(store, relationId, (JSON.parse(body) as RelationName).name);
+                  ? eraseRelation(
+                      store,
+                      relationId,
+                      (JSON.parse(body) as EraseFactsRequest).factIds,
+                    )
+                  : renameRelation(
+                      store,
+                      relationId,
+                      (JSON.parse(body) as RelationName).name,
+                    );
               sendJson(res, result.status, result.body);
               log({ method, path: url, status: result.status });
             });
@@ -1412,7 +2157,10 @@ export function fakeBackend(): Plugin {
         }
         if (method === "GET" && isNotebookRoute) {
           // The fake backend extracts no Facts, so its Notebook has no pages.
-          sendJson(res, 200, { markdown: "# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n" });
+          sendJson(res, 200, {
+            markdown:
+              "# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n",
+          });
           log({ method, path: url, status: 200 });
           return;
         }
@@ -1423,7 +2171,12 @@ export function fakeBackend(): Plugin {
         }
         if (method === "GET" && url === "/modes") {
           sendJson(res, 200, store.modes);
-          log({ method, path: url, status: 200, count: store.modes.modes.length });
+          log({
+            method,
+            path: url,
+            status: 200,
+            count: store.modes.modes.length,
+          });
           return;
         }
         if (method === "PUT" && url === "/modes") {
@@ -1441,7 +2194,10 @@ export function fakeBackend(): Plugin {
         }
         if (method === "PUT" && url === "/assistant/name") {
           void readBody(req).then((body) => {
-            const result = renameAssistant(store, (JSON.parse(body) as { name: string }).name);
+            const result = renameAssistant(
+              store,
+              (JSON.parse(body) as { name: string }).name,
+            );
             sendJson(res, result.status, result.body);
             log({ method, path: url, status: result.status });
           });
@@ -1449,7 +2205,12 @@ export function fakeBackend(): Plugin {
         }
         if (method === "GET" && url === "/models") {
           sendJson(res, 200, store.models);
-          log({ method, path: url, status: 200, count: store.models.available.length });
+          log({
+            method,
+            path: url,
+            status: 200,
+            count: store.models.available.length,
+          });
           return;
         }
         if (method === "GET" && isCalendarRoute) {
@@ -1467,18 +2228,39 @@ export function fakeBackend(): Plugin {
             } else sendJson(res, result.status, result.body);
             log({ method, path: url, status: result.status });
           };
-          const later = (result: () => { status: number; body: unknown }) => setTimeout(() => answer(result()), MAIL_ASSIST_DELAY_MS);
-          if (method === "GET" && part === "assist") answer({ status: 200, body: mailAssist(store, id) });
-          else if (method === "POST" && part === "summary") later(() => summarizeMail(store, id));
-          else if (method === "POST" && part === "verdict") later(() => checkMail(store, id));
+          const later = (result: () => { status: number; body: unknown }) =>
+            setTimeout(() => answer(result()), MAIL_ASSIST_DELAY_MS);
+          if (method === "GET" && part === "assist")
+            answer({ status: 200, body: mailAssist(store, id) });
+          else if (method === "POST" && part === "summary")
+            later(() => summarizeMail(store, id));
+          else if (method === "POST" && part === "verdict")
+            later(() => checkMail(store, id));
           else if (method === "POST" && part === "draft/revision")
-            void readBody(req).then((body) => later(() => reviseMailDraft(store, id, JSON.parse(body || "{}") as DraftRevisionRequest)));
+            void readBody(req).then((body) =>
+              later(() =>
+                reviseMailDraft(
+                  store,
+                  id,
+                  JSON.parse(body || "{}") as DraftRevisionRequest,
+                ),
+              ),
+            );
           else if (method === "PUT" && part === "draft")
-            void readBody(req).then((body) => answer(saveMailDraft(store, id, (JSON.parse(body) as { body: string }).body)));
+            void readBody(req).then((body) =>
+              answer(
+                saveMailDraft(
+                  store,
+                  id,
+                  (JSON.parse(body) as { body: string }).body,
+                ),
+              ),
+            );
           else if (method === "DELETE" && part === "draft") {
             deleteMailDraft(store, id);
             answer({ status: 204 });
-          } else if (method === "POST" && part === "discuss") answer(discussMail(store, id));
+          } else if (method === "POST" && part === "discuss")
+            answer(discussMail(store, id));
           else next();
           return;
         }
@@ -1489,7 +2271,15 @@ export function fakeBackend(): Plugin {
             const found = mailMessage(decodeURIComponent(id));
             if (found) sendJson(res, 200, found);
             else sendJson(res, 404, problem("mail-not-found"));
-          } else sendJson(res, 200, mailList(new URLSearchParams(search ?? "").get("q") ?? "in:inbox", new URLSearchParams(search ?? "").get("after") ?? undefined));
+          } else
+            sendJson(
+              res,
+              200,
+              mailList(
+                new URLSearchParams(search ?? "").get("q") ?? "in:inbox",
+                new URLSearchParams(search ?? "").get("after") ?? undefined,
+              ),
+            );
           log({ method, path: url, status: 200 });
           return;
         }
@@ -1504,21 +2294,36 @@ export function fakeBackend(): Plugin {
         if (method === "POST" && retryMatch?.[1] !== undefined) {
           const id = decodeURIComponent(retryMatch[1]);
           void readBody(req).then((body) => {
-            const result = retryReply(store, id, JSON.parse(body) as RetryRequest);
+            const result = retryReply(
+              store,
+              id,
+              JSON.parse(body) as RetryRequest,
+            );
             sendJson(res, result.status, result.body);
             log({ method, path: url, status: result.status });
           });
           return;
         }
         const sessionId = sessionMatch?.[1];
-        if (method === "POST" && sessionId !== undefined && sessionMatch?.[2] === "/close") {
+        if (
+          method === "POST" &&
+          sessionId !== undefined &&
+          sessionMatch?.[2] === "/close"
+        ) {
           const result = closeSession(store, decodeURIComponent(sessionId));
           sendJson(res, result.status, result.body);
           log({ method, path: url, status: result.status });
           return;
         }
-        if (method === "DELETE" && sessionId !== undefined && sessionMatch?.[2] === "/mail") {
-          const result = removeSessionMail(store, decodeURIComponent(sessionId));
+        if (
+          method === "DELETE" &&
+          sessionId !== undefined &&
+          sessionMatch?.[2] === "/mail"
+        ) {
+          const result = removeSessionMail(
+            store,
+            decodeURIComponent(sessionId),
+          );
           sendJson(res, result.status, result.body);
           log({ method, path: url, status: result.status });
           return;

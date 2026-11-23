@@ -2,6 +2,7 @@
 
 Amends ADR 0056 and ADR 0036.
 Amended by ADR 0061: the composer of the desktop app and of a browser also records speech for Whisper.
+Amended by ADR 0062: Whisper is installed and set up on the Features page, as the Feature Voice notes.
 
 ## Context
 

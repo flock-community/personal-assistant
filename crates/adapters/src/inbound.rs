@@ -6,6 +6,7 @@ pub mod stream;
 
 use std::sync::Arc;
 
+use pa_application::feature::{FeatureRegistry, Features};
 use pa_application::port::inbound::{
     Approvals, Assistant, Attachments, CalendarEvents, Erase, HarnessSettings, Mail, MailAssist, Models,
     Modes, Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings, VoiceNotes,
@@ -34,6 +35,8 @@ pub struct Inbound {
     pub rounds: Arc<dyn Rounds>,
     pub attachments: Arc<dyn Attachments>,
     pub sync: Arc<dyn TaskSync>,
+    /// The Features page (ADR 0062). None are listed until the composition root gives them.
+    pub features: Arc<dyn Features>,
     pub streams: Arc<ReplyStreamHub>,
 }
 
@@ -60,7 +63,15 @@ impl Inbound {
             rounds: services.rounds.clone(),
             attachments: services.attachments.clone(),
             sync: services.sync.clone(),
+            features: Arc::new(FeatureRegistry::new(Vec::new())),
             streams,
         }
+    }
+
+    /// The Features the build ships, as the composition root lists them.
+    #[must_use]
+    pub fn with_features(mut self, features: Arc<dyn Features>) -> Self {
+        self.features = features;
+        self
     }
 }

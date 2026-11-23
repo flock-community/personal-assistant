@@ -2,6 +2,7 @@
 //! `/sessions/{id}/stream`.
 
 mod dto;
+mod features;
 
 use chrono::NaiveDate;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
@@ -45,6 +46,9 @@ use pa_contract::model::retry_request::RetryRequest;
 mod params {
     topcoat::router::path_param!(pub id);
     topcoat::router::path_param!(pub extension);
+    topcoat::router::path_param!(pub key);
+    topcoat::router::path_param!(pub action);
+    topcoat::router::path_param!(pub name);
 }
 
 /// Registers the API's routes. The router's app context must hold an [`Inbound`].
@@ -126,6 +130,14 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(set_sync_token)
         .route(remove_sync_token)
         .route(run_sync)
+        .route(features::get_features)
+        .route(features::get_feature)
+        .route(features::switch_feature)
+        .route(features::save_feature_settings)
+        .route(features::set_feature_secret)
+        .route(features::remove_feature_secret)
+        .route(features::run_feature_action)
+        .route(features::get_feature_media)
         .route(get_vault)
         .route(choose_vault)
         .route(forget_vault)
@@ -1114,6 +1126,11 @@ fn mail_assisted<T>(
             StatusCode::SERVICE_UNAVAILABLE,
             "model-unavailable",
             Some("The model did not answer with a usable result".into()),
+        ),
+        Err(MailAssistError::Unavailable(MailAssistUnavailable::Off)) => problem(
+            StatusCode::CONFLICT,
+            "mail-assist-off",
+            Some("Mail assist is switched off under Features".into()),
         ),
         Err(MailAssistError::Unavailable(MailAssistUnavailable::NoRoom)) => problem(
             StatusCode::UNPROCESSABLE_ENTITY,

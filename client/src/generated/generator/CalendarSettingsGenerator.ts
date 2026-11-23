@@ -4,6 +4,6 @@ import type {CalendarSettings} from '../model/CalendarSettings';
 
 export namespace CalendarSettingsGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): CalendarSettings {
-    return { days: generator.generate([...path, ...['days']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'integer64', min: undefined, max: undefined, annotations: [] as Record<string, any>[] }) }) };
+    return { enabled: generator.generate([...path, ...['enabled']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'boolean', annotations: [] as Record<string, any>[] }) }), days: generator.generate([...path, ...['days']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'integer64', min: undefined, max: undefined, annotations: [] as Record<string, any>[] }) }) };
   }
 }

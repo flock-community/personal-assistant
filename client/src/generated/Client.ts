@@ -47,6 +47,14 @@ import {saveSyncSettingsClient} from './client/SaveSyncSettingsClient'
 import {setSyncTokenClient} from './client/SetSyncTokenClient'
 import {removeSyncTokenClient} from './client/RemoveSyncTokenClient'
 import {runSyncClient} from './client/RunSyncClient'
+import {getFeaturesClient} from './client/GetFeaturesClient'
+import {getFeatureClient} from './client/GetFeatureClient'
+import {switchFeatureClient} from './client/SwitchFeatureClient'
+import {saveFeatureSettingsClient} from './client/SaveFeatureSettingsClient'
+import {setFeatureSecretClient} from './client/SetFeatureSecretClient'
+import {removeFeatureSecretClient} from './client/RemoveFeatureSecretClient'
+import {runFeatureActionClient} from './client/RunFeatureActionClient'
+import {getFeatureMediaClient} from './client/GetFeatureMediaClient'
 import {getRoundsClient} from './client/GetRoundsClient'
 import {runRoundClient} from './client/RunRoundClient'
 import {answerApprovalClient} from './client/AnswerApprovalClient'
@@ -135,6 +143,14 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...setSyncTokenClient(serialization, transportation),
   ...removeSyncTokenClient(serialization, transportation),
   ...runSyncClient(serialization, transportation),
+  ...getFeaturesClient(serialization, transportation),
+  ...getFeatureClient(serialization, transportation),
+  ...switchFeatureClient(serialization, transportation),
+  ...saveFeatureSettingsClient(serialization, transportation),
+  ...setFeatureSecretClient(serialization, transportation),
+  ...removeFeatureSecretClient(serialization, transportation),
+  ...runFeatureActionClient(serialization, transportation),
+  ...getFeatureMediaClient(serialization, transportation),
   ...getRoundsClient(serialization, transportation),
   ...runRoundClient(serialization, transportation),
   ...answerApprovalClient(serialization, transportation),

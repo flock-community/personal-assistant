@@ -1526,6 +1526,23 @@ async fn the_calendar_lists_its_events_in_the_place_zone_and_says_when_it_is_not
     );
 }
 
+/// The contract: "configured is false when no calendar address is set". Switched off on the Features page (ADR 0062) the
+/// address is still set: the Calendar tab must not tell the user to set CALENDAR_ICS_URL.
+#[tokio::test]
+async fn the_calendar_switched_off_on_the_features_page_still_says_its_address_is_configured_and_lists_nothing()
+ {
+    use pa_application::testing::FakeCalendar;
+
+    let calendar = FakeCalendar { events: vec![("Viewing".into(), None)] };
+    let off = Settings { calendar_enabled: false, ..Settings::default() };
+    let (status, listing) =
+        api_with(Fakes::new().with_calendar(calendar), off).call("GET", "/calendar", None).await;
+
+    assert_eq!(status, 200);
+    assert!(!listing.to_string().contains("Viewing"), "{listing}");
+    assert_eq!(listing["configured"], true, "{listing}");
+}
+
 #[tokio::test]
 async fn the_calendar_lists_the_days_from_up_to_to_in_the_place_zone_and_refuses_a_wrong_span() {
     use pa_application::testing::FakeCalendar;
@@ -1989,7 +2006,7 @@ async fn a_voice_note_while_transcription_is_off_or_not_installed_is_kept_on_the
     assert_eq!(api.call("PUT", "/harness", Some(off)).await.0, 200);
     let (status, problem) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
     assert_eq!((status, problem["code"].as_str()), (503, Some("transcription-off")));
-    assert_eq!(problem["description"], "Transcription is switched off in Settings");
+    assert_eq!(problem["description"], "Transcription is switched off under Features, Voice notes");
     assert!(api.fakes.transcriber.as_ref().unwrap().heard().is_empty());
 }
 

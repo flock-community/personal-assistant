@@ -1,11 +1,30 @@
-import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useMediaQuery } from "./motion";
-import { BufferFull, CaptureBuffer, persistenceKept, persistenceState, type PersistenceState } from "../capture/buffer";
+import {
+  BufferFull,
+  CaptureBuffer,
+  persistenceKept,
+  persistenceState,
+  type PersistenceState,
+} from "../capture/buffer";
 import { drain, settled } from "../capture/drain";
 import { httpTransport } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
 import {
   BackendRejected,
+  FeatureQuestionAsked,
+  type FeatureView,
   Unreachable,
   type ApprovalChoice,
   type ApprovalId,
@@ -29,28 +48,58 @@ import {
   type SessionView,
   type StandingApproval,
   type SyncView,
-  type VaultView,
   type TranscriptionView,
 } from "../capture/port";
 import { AttachedMail, UseAsDraft } from "./MailChat";
 import { ApprovalCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
-import type { SyncActions, SyncListOutcome, SyncOutcome } from "./ExtensionSection";
-import type { VaultActions, VaultOutcome } from "./VaultSection";
-import type { TranscriptionActions, TranscriptionOutcome } from "./TranscriptionSection";
+import type {
+  SyncActions,
+  SyncListOutcome,
+  SyncOutcome,
+} from "./ExtensionSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
 import { TasksView } from "./TasksView";
 import { taskProblem, type ExtensionNames } from "./tasks";
 import { eraseCommand } from "./erase";
-import { composerMode, heldMode, hold, loadCachedCatalog, loadHeldModes, menuModes, modeChanges, modeCommand, release, saveCachedCatalog, saveHeldModes, sessionMode, type HoldKeys } from "./modes";
+import {
+  composerMode,
+  heldMode,
+  hold,
+  loadCachedCatalog,
+  loadHeldModes,
+  menuModes,
+  modeChanges,
+  modeCommand,
+  release,
+  saveCachedCatalog,
+  saveHeldModes,
+  sessionMode,
+  type HoldKeys,
+} from "./modes";
 import type { ModeActions, ModesOutcome } from "./ModesSection";
-import { addRequest, disclosuresByReply, dropAfterReply, mergePending, waitingElsewhere, withdrawSession, withError, withOutcome, type ApprovalCardState } from "./approvals";
+import {
+  addRequest,
+  disclosuresByReply,
+  dropAfterReply,
+  mergePending,
+  waitingElsewhere,
+  withdrawSession,
+  withError,
+  withOutcome,
+  type ApprovalCardState,
+} from "./approvals";
 import { AuditView } from "./AuditView";
 import type { MailAssistActions } from "./MailAssist";
 import { MailView } from "./MailView";
 import { SettingsView } from "./SettingsView";
+import {
+  FeaturesView,
+  type FeatureActions,
+  type FeatureOutcome,
+} from "./FeaturesView";
 import { Composer } from "./Composer";
 import { BootSequence } from "./BootSequence";
 import { AssistantName } from "./assistantName";
@@ -59,9 +108,22 @@ import { Markdown } from "./Markdown";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
-import { forgetLastSession, loadLastSession, saveLastSession, sessionLabel, sessionList, type SessionListItem } from "./sessions";
+import {
+  forgetLastSession,
+  loadLastSession,
+  saveLastSession,
+  sessionLabel,
+  sessionList,
+  type SessionListItem,
+} from "./sessions";
 import { Telemetry } from "./Telemetry";
-import { loadTheme, saveTheme, THEME_LABELS, THEMES, type Theme } from "./theme";
+import {
+  loadTheme,
+  saveTheme,
+  THEME_LABELS,
+  THEMES,
+  type Theme,
+} from "./theme";
 import { CommandPalette } from "./CommandPalette";
 import {
   jumpTarget,
@@ -74,21 +136,52 @@ import {
   type MenuCommand,
   type SessionJump,
 } from "./shortcuts";
-import { androidApp, androidStore, pageLook, reactorPlace, storedVoiceNoteSession, voiceNotesNeedingUser } from "./android";
-import { clientUpdateReady, shouldLoadUpdate, subscribeClientUpdate } from "./update";
+import {
+  androidApp,
+  androidStore,
+  pageLook,
+  reactorPlace,
+  storedVoiceNoteSession,
+  voiceNotesNeedingUser,
+} from "./android";
+import {
+  clientUpdateReady,
+  shouldLoadUpdate,
+  subscribeClientUpdate,
+} from "./update";
 import { PhoneSettingsSection } from "./PhoneSettingsSection";
 import { ready as laptopReady } from "./transcription";
 import { canRecord } from "../capture/recorder";
 import { FailedReply } from "./FailedReply";
 import { modelProblem } from "./models";
-import { ColdOpen, DraftReply, formatClock, Reply, ReplyIndicator, Utterance } from "./Transcript";
+import {
+  ColdOpen,
+  DraftReply,
+  formatClock,
+  Reply,
+  ReplyIndicator,
+  Utterance,
+} from "./Transcript";
 import { Meters } from "./Meters";
-import { applyReplyUpdate, onReconnect, showsDraft, type Draft } from "./streaming";
+import {
+  applyReplyUpdate,
+  onReconnect,
+  showsDraft,
+  type Draft,
+} from "./streaming";
 import { localInfo } from "./attachments";
-import { awaitingReply, mergeServerMessages, replyInProgress, toLocalMessage, type LocalMessage } from "./messages";
+import {
+  awaitingReply,
+  mergeServerMessages,
+  replyInProgress,
+  toLocalMessage,
+  type LocalMessage,
+} from "./messages";
 
 // FullCalendar is most of a bundle; only the Calendar tab loads it.
-const CalendarView = lazy(() => import("./CalendarView").then((module) => ({ default: module.CalendarView })));
+const CalendarView = lazy(() =>
+  import("./CalendarView").then((module) => ({ default: module.CalendarView })),
+);
 
 const POLL_INTERVAL_MS = 3000;
 // A request waits for the user, not for the backend: the poll then runs every 18 s.
@@ -122,7 +215,9 @@ export function App() {
   const clientGroupRef = useRef(crypto.randomUUID());
   const sessionIdRef = useRef<SessionId | undefined>(undefined);
   // The same id as state: the reply stream follows it (docs/spec/streaming.md).
-  const [streamedSession, setStreamedSession] = useState<SessionId | undefined>(undefined);
+  const [streamedSession, setStreamedSession] = useState<SessionId | undefined>(
+    undefined,
+  );
   function setSessionId(id: SessionId | undefined) {
     sessionIdRef.current = id;
     setStreamedSession(id);
@@ -132,16 +227,22 @@ export function App() {
   const openCount = useRef(0);
   const pollTicks = useRef(0);
   const approvalWaiting = useRef(false);
-  const pollHandle = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const pollHandle = useRef<ReturnType<typeof setInterval> | undefined>(
+    undefined,
+  );
 
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [composerHasText, setComposerHasText] = useState(false);
   // Mode switches the user made before writing, per Session, until the next Message carries them (ADR 0042).
-  const [heldModes, setHeldModes] = useState<Record<string, Mode>>(loadHeldModes);
+  const [heldModes, setHeldModes] =
+    useState<Record<string, Mode>>(loadHeldModes);
   // The Modes the user set up (ADR 0043): the cached catalog until the backend answers.
-  const [modeCatalog, setModeCatalog] = useState<ModeCatalog>(loadCachedCatalog);
+  const [modeCatalog, setModeCatalog] =
+    useState<ModeCatalog>(loadCachedCatalog);
   const [backend, setBackend] = useState<BackendStatus>({ kind: "unknown" });
-  const [persistence, setPersistence] = useState<PersistenceState>(android ? "app" : "unavailable");
+  const [persistence, setPersistence] = useState<PersistenceState>(
+    android ? "app" : "unavailable",
+  );
   const [bufferFull, setBufferFull] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sessionsOpen, setSessionsOpen] = useState(false);
@@ -152,23 +253,35 @@ export function App() {
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string | undefined>(undefined);
   // The mail attached to the Session on screen, when it was opened with Discuss in chat (ADR 0058).
-  const [sessionMail, setSessionMail] = useState<SessionView["mail"]>(undefined);
+  const [sessionMail, setSessionMail] =
+    useState<SessionView["mail"]>(undefined);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
-  const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(undefined);
+  const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(
+    undefined,
+  );
   const [models, setModels] = useState<ModelList | undefined>(undefined);
   const [assistantName, setAssistantName] = useState("Milo");
-  const [calendar, setCalendar] = useState<CalendarListing | undefined>(undefined);
+  const [calendar, setCalendar] = useState<CalendarListing | undefined>(
+    undefined,
+  );
   const [mail, setMail] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   /** What the Tasks view calls each Connector its items come from: the names of the task Extensions, by id. */
   const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [settings, setSettings] = useState<{ view?: HarnessView; error?: string } | undefined>(undefined);
+  const [settings, setSettings] = useState<
+    { view?: HarnessView; error?: string } | undefined
+  >(undefined);
+  /** The Features page (ADR 0062). */
+  const [featuresOpen, setFeaturesOpen] = useState(false);
   /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0061). Never inside the Android app. */
   const [dictation, setDictation] = useState(false);
   const noteDictation = useCallback(
-    (view: TranscriptionView | undefined) => setDictation(!android && canRecord() && view !== undefined && laptopReady(view)),
+    (view: TranscriptionView | undefined) =>
+      setDictation(
+        !android && canRecord() && view !== undefined && laptopReady(view),
+      ),
     [android],
   );
   const [viewError, setViewError] = useState<string | undefined>(undefined);
@@ -180,12 +293,21 @@ export function App() {
   // Approval prompts of every Session the backend holds one for, and what left the machine (ADR 0020).
   const [approvals, setApprovals] = useState<ApprovalCardState[]>([]);
   const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
-  const [privacy, setPrivacy] = useState<{ disclosures: Disclosure[]; standing: StandingApproval[]; error?: string } | undefined>(undefined);
+  const [privacy, setPrivacy] = useState<
+    | {
+        disclosures: Disclosure[];
+        standing: StandingApproval[];
+        error?: string;
+      }
+    | undefined
+  >(undefined);
   /** Privacy Status as last rendered, for work that ends long after it started, such as Erase Everything. */
   const privacyRef = useRef(privacy);
   privacyRef.current = privacy;
   // key remounts the view, so each "/erase" line runs its own find step.
-  const [erase, setErase] = useState<{ key: number; request: string } | undefined>(undefined);
+  const [erase, setErase] = useState<
+    { key: number; request: string } | undefined
+  >(undefined);
   const eraseOpenings = useRef(0);
   /** True while Erase Everything runs: no capture is sent then. */
   const erasingRef = useRef(false);
@@ -201,49 +323,81 @@ export function App() {
   }, [theme]);
 
   // While a request waits for the user, the assistant is not replying: the turn is held on the answer.
-  const awaitingApproval = approvals.some((card) => !card.outcome && card.request.sessionId === streamedSession);
+  const awaitingApproval = approvals.some(
+    (card) => !card.outcome && card.request.sessionId === streamedSession,
+  );
   approvalWaiting.current = awaitingApproval;
   // A stored reply may carry Disclosures, and ends the cards answered before it.
-  const storedReplies = messages.filter((message) => message.role === "assistant").length;
+  const storedReplies = messages.filter(
+    (message) => message.role === "assistant",
+  ).length;
   useEffect(() => {
-    if (streamedSession) setApprovals((current) => dropAfterReply(current, streamedSession, storedReplies));
+    if (streamedSession)
+      setApprovals((current) =>
+        dropAfterReply(current, streamedSession, storedReplies),
+      );
     if (storedReplies > 0) void refreshDisclosures();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storedReplies, streamedSession]);
   // A failed reply is shown as failed, not as one still being written; only the Messages it answered are left out.
   const failedIds = new Set(failed?.answers ?? []);
-  const failedShown = failed !== undefined && messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
+  const failedShown =
+    failed !== undefined &&
+    messages.some((m) => failedIds.has(m.messageId) && m.status === "stored");
   const replyActive =
-    replyInProgress(failedShown ? messages.filter((m) => !failedIds.has(m.messageId)) : messages, backend) && !awaitingApproval;
+    replyInProgress(
+      failedShown
+        ? messages.filter((m) => !failedIds.has(m.messageId))
+        : messages,
+      backend,
+    ) && !awaitingApproval;
   // The names are read each time the Tasks view opens. Without them an item shows its Connector's id.
   useEffect(() => {
     if (!tasksOpen) return;
     let current = true;
     transportRef.current.listSyncs().then(
-      (views) => current && setExtensionNames(Object.fromEntries(views.map((view) => [view.id, view.name]))),
+      (views) =>
+        current &&
+        setExtensionNames(
+          Object.fromEntries(views.map((view) => [view.id, view.name])),
+        ),
       () => undefined,
     );
     return () => {
       current = false;
     };
   }, [tasksOpen]);
-  const pageOpen = notebook !== undefined || audit !== undefined || privacy !== undefined || erase !== undefined || mail || tasksOpen || calendarOpen || settings !== undefined;
+  const pageOpen =
+    notebook !== undefined ||
+    audit !== undefined ||
+    privacy !== undefined ||
+    erase !== undefined ||
+    mail ||
+    tasksOpen ||
+    calendarOpen ||
+    settings !== undefined ||
+    featuresOpen;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
-    if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
+    if (transcript && followTranscript.current)
+      transcript.scrollTop = transcript.scrollHeight;
   }, [messages, replyActive, theme, draft?.text, approvals]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;
     if (!transcript) return;
-    followTranscript.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
+    followTranscript.current =
+      transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <
+      80;
   }
 
   // Captures left by an earlier visit need the real state before the first new one asks persist() (ADR 0010).
   useEffect(() => {
-    void navigator.storage?.persisted?.().then((persisted) => persisted && setPersistence("granted"));
+    void navigator.storage
+      ?.persisted?.()
+      .then((persisted) => persisted && setPersistence("granted"));
   }, []);
 
   // ADR 0010: the queue drains while the app is open, and queued entries
@@ -258,7 +412,14 @@ export function App() {
       if (cancelled) return;
       setMessages(
         leftover.map((capture) =>
-          toLocalMessage({ ...capture, role: "user", attachments: capture.attachments?.map((a) => localInfo(a)) }, "pending"),
+          toLocalMessage(
+            {
+              ...capture,
+              role: "user",
+              attachments: capture.attachments?.map((a) => localInfo(a)),
+            },
+            "pending",
+          ),
         ),
       );
       if (!(await resumeSession())) await openSession(false);
@@ -304,10 +465,12 @@ export function App() {
     try {
       view = await transportRef.current.getSession(last);
     } catch (error) {
-      if (error instanceof Unreachable || error instanceof BackendRejected) return false;
+      if (error instanceof Unreachable || error instanceof BackendRejected)
+        return false;
       throw error;
     }
-    if (ordinal !== openCount.current || view.closedAt !== undefined) return false;
+    if (ordinal !== openCount.current || view.closedAt !== undefined)
+      return false;
     setBackend({ kind: "reachable", at: formatClock(new Date()) });
     setSessionId(view.sessionId);
     setThread(view.thread);
@@ -350,7 +513,9 @@ export function App() {
     const fetchedAt = Date.now();
     try {
       const pending = await transportRef.current.listPendingApprovals();
-      setApprovals((current) => mergePending(current, pending, fetchedAt, Date.now()));
+      setApprovals((current) =>
+        mergePending(current, pending, fetchedAt, Date.now()),
+      );
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (!(error instanceof BackendRejected)) throw error;
@@ -366,11 +531,23 @@ export function App() {
     }
   }
 
-  async function onAnswerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string) {
+  async function onAnswerApproval(
+    id: ApprovalId,
+    choice: ApprovalChoice,
+    reason?: string,
+  ) {
     try {
-      const result = await transportRef.current.answerApproval(id, choice, reason);
-      const replies = messages.filter((message) => message.role === "assistant").length;
-      setApprovals((current) => withOutcome(current, id, { kind: "decided", ...result }, replies));
+      const result = await transportRef.current.answerApproval(
+        id,
+        choice,
+        reason,
+      );
+      const replies = messages.filter(
+        (message) => message.role === "assistant",
+      ).length;
+      setApprovals((current) =>
+        withOutcome(current, id, { kind: "decided", ...result }, replies),
+      );
       void refreshDisclosures();
       // The reply streams over the socket and is stored; the poll is the durable path to it.
       startPolling();
@@ -396,6 +573,7 @@ export function App() {
     setTasksOpen(false);
     setCalendarOpen(false);
     setSettings(undefined);
+    setFeaturesOpen(false);
   }
 
   function clearSession() {
@@ -468,12 +646,17 @@ export function App() {
   async function removeSessionMail() {
     const sessionId = sessionIdRef.current;
     if (!sessionId) return;
-    const view = await mailCall(() => transportRef.current.removeSessionMail(sessionId));
+    const view = await mailCall(() =>
+      transportRef.current.removeSessionMail(sessionId),
+    );
     if (sessionIdRef.current === sessionId) setSessionMail(view.mail);
   }
 
   async function hasMailDraft(mailId: string): Promise<boolean> {
-    return (await mailCall(() => transportRef.current.getMailAssist(mailId))).draft !== undefined;
+    return (
+      (await mailCall(() => transportRef.current.getMailAssist(mailId)))
+        .draft !== undefined
+    );
   }
 
   async function saveReplyAsDraft(mailId: string, text: string) {
@@ -487,17 +670,23 @@ export function App() {
     const { receipts, unreachable } = await drain(buffer, transportRef.current);
     // Reachable only on evidence: a drain with nothing to send proves nothing.
     if (unreachable) setBackend({ kind: "unreachable" });
-    else if (receipts.length > 0) setBackend({ kind: "reachable", at: formatClock(new Date()) });
+    else if (receipts.length > 0)
+      setBackend({ kind: "reachable", at: formatClock(new Date()) });
     const lastReceipt = receipts.at(-1);
     if (lastReceipt) {
-      if (sessionIdRef.current !== lastReceipt.sessionId) setSessionId(lastReceipt.sessionId);
+      if (sessionIdRef.current !== lastReceipt.sessionId)
+        setSessionId(lastReceipt.sessionId);
       startPolling();
       void refreshSessions();
     }
-    const stillPending = new Set((await buffer.pending()).map((c) => c.messageId));
+    const stillPending = new Set(
+      (await buffer.pending()).map((c) => c.messageId),
+    );
     setMessages((current) =>
       current.map((message) =>
-        message.status === "pending" && message.role === "user" && !stillPending.has(message.messageId)
+        message.status === "pending" &&
+        message.role === "user" &&
+        !stillPending.has(message.messageId)
           ? { ...message, status: "stored" }
           : message,
       ),
@@ -511,7 +700,11 @@ export function App() {
     pollTicks.current = 0;
     pollHandle.current = setInterval(() => {
       // While a request waits for the user, nothing new can arrive: poll every APPROVAL_POLL_EVERY ticks.
-      if (approvalWaiting.current && ++pollTicks.current % APPROVAL_POLL_EVERY !== 0) return;
+      if (
+        approvalWaiting.current &&
+        ++pollTicks.current % APPROVAL_POLL_EVERY !== 0
+      )
+        return;
       void pollOnce();
     }, POLL_INTERVAL_MS);
   }
@@ -547,13 +740,21 @@ export function App() {
           return;
         }
         if (update.kind === "failed") {
-          setFailed({ answers: update.answers, failure: update.failure, shortfall: update.shortfall });
+          setFailed({
+            answers: update.answers,
+            failure: update.failure,
+            shortfall: update.shortfall,
+          });
           void refreshHealth();
           return;
         }
         setStats(update.stats);
         // A reply to the failed Messages is under way again, from this device or another.
-        setFailed((current) => (current && update.answers.some((id) => current.answers.includes(id)) ? undefined : current));
+        setFailed((current) =>
+          current && update.answers.some((id) => current.answers.includes(id))
+            ? undefined
+            : current,
+        );
         if (update.kind === "done") {
           // The reply may have renamed the assistant.
           void refreshAssistantName();
@@ -600,17 +801,23 @@ export function App() {
       if (document.visibilityState === "visible") void refreshApprovals();
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
   /** Where the composer's Mode switch is held for the Session on screen. */
   function currentHoldKeys(): HoldKeys {
-    return { sessionId: sessionIdRef.current, clientGroupRef: clientGroupRef.current };
+    return {
+      sessionId: sessionIdRef.current,
+      clientGroupRef: clientGroupRef.current,
+    };
   }
 
-  function updateHeldModes(update: (held: Record<string, Mode>) => Record<string, Mode>) {
+  function updateHeldModes(
+    update: (held: Record<string, Mode>) => Record<string, Mode>,
+  ) {
     setHeldModes((current) => {
       const next = update(current);
       if (next !== current) saveHeldModes(next);
@@ -621,17 +828,25 @@ export function App() {
   /** The user switched the Mode for the Session on screen. A switch back to the Session's own Mode holds nothing. */
   function onModeChange(mode: Mode) {
     const keys = currentHoldKeys();
-    updateHeldModes((held) => hold(held, keys, mode, sessionMode(messages, modeCatalog)));
+    updateHeldModes((held) =>
+      hold(held, keys, mode, sessionMode(messages, modeCatalog)),
+    );
   }
 
   /** Resolves true once the capture is in the buffer; false leaves the text with the user. */
-  async function onCapture(text: string, mode: Mode, attachments: PendingAttachment[] = []): Promise<boolean> {
-    const eraseRequest = attachments.length === 0 ? eraseCommand(text) : undefined;
+  async function onCapture(
+    text: string,
+    mode: Mode,
+    attachments: PendingAttachment[] = [],
+  ): Promise<boolean> {
+    const eraseRequest =
+      attachments.length === 0 ? eraseCommand(text) : undefined;
     if (eraseRequest !== undefined) {
       openErase(eraseRequest);
       return true;
     }
-    const switchTo = attachments.length === 0 ? modeCommand(text, modeCatalog) : undefined;
+    const switchTo =
+      attachments.length === 0 ? modeCommand(text, modeCatalog) : undefined;
     if (switchTo !== undefined) {
       onModeChange(switchTo);
       return true;
@@ -648,7 +863,9 @@ export function App() {
         now: () => new Date().toISOString(),
         mode,
         sessionId: sessionIdRef.current,
-        clientGroupRef: sessionIdRef.current ? undefined : clientGroupRef.current,
+        clientGroupRef: sessionIdRef.current
+          ? undefined
+          : clientGroupRef.current,
         attachments,
       });
     } catch (error) {
@@ -662,7 +879,9 @@ export function App() {
     // A new Message from the user withdraws what the Session was waiting on.
     const withdrawnIn = sessionIdRef.current;
     if (withdrawnIn) {
-      const replies = messages.filter((message) => message.role === "assistant").length;
+      const replies = messages.filter(
+        (message) => message.role === "assistant",
+      ).length;
       setApprovals((current) => withdrawSession(current, withdrawnIn, replies));
     }
 
@@ -683,7 +902,9 @@ export function App() {
           text,
           role: "user",
           mode,
-          ...(attachments.length ? { attachments: attachments.map((a) => localInfo(a)) } : {}),
+          ...(attachments.length
+            ? { attachments: attachments.map((a) => localInfo(a)) }
+            : {}),
         },
         "pending",
       ),
@@ -729,9 +950,13 @@ export function App() {
       setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
+      setFeaturesOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected) setViewError(`The backend did not return the Notebook: ${error.message}`);
+      else if (error instanceof BackendRejected)
+        setViewError(
+          `The backend did not return the Notebook: ${error.message}`,
+        );
       else throw error;
     }
   }
@@ -749,6 +974,7 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setSettings(undefined);
+    setFeaturesOpen(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTasksOpen(false);
@@ -766,16 +992,37 @@ export function App() {
     setPrivacy(undefined);
     setErase(undefined);
     setSettings(undefined);
+    setFeaturesOpen(false);
     setMail(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTasksOpen(true);
   }
 
+  function onToggleFeatures() {
+    setViewError(undefined);
+    if (featuresOpen) {
+      setFeaturesOpen(false);
+      return;
+    }
+    setNotebook(undefined);
+    setAudit(undefined);
+    setPrivacy(undefined);
+    setErase(undefined);
+    setMail(false);
+    setTasksOpen(false);
+    setCalendarOpen(false);
+    setSettings(undefined);
+    setSessionsOpen(false);
+    setTelemetryOpen(false);
+    setFeaturesOpen(true);
+  }
+
   async function onToggleSettings() {
     setViewError(undefined);
     if (settings !== undefined) {
       setSettings(undefined);
+      setFeaturesOpen(false);
       return;
     }
     setNotebook(undefined);
@@ -787,6 +1034,7 @@ export function App() {
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTelemetryOpen(false);
+    setFeaturesOpen(false);
     setSettings({});
     try {
       const view = await transportRef.current.getHarness();
@@ -794,80 +1042,191 @@ export function App() {
     } catch (error) {
       if (error instanceof Unreachable) {
         setBackend({ kind: "unreachable" });
-        setSettings((current) => current && { error: "Backend unreachable. The settings could not be read." });
+        setSettings(
+          (current) =>
+            current && {
+              error: "Backend unreachable. The settings could not be read.",
+            },
+        );
       } else if (error instanceof BackendRejected) {
-        setSettings((current) => current && { error: `The backend did not return the settings: ${error.message}` });
+        setSettings(
+          (current) =>
+            current && {
+              error: `The backend did not return the settings: ${error.message}`,
+            },
+        );
       } else throw error;
     }
   }
 
   /** A write of the settings page, its failure in words. Unreachable marks the backend so for the whole client. */
-  async function harnessCall(work: () => Promise<HarnessView>): Promise<Outcome<HarnessView>> {
+  async function harnessCall(
+    work: () => Promise<HarnessView>,
+  ): Promise<Outcome<HarnessView>> {
     try {
       return { ok: true, value: await work() };
     } catch (error) {
       if (error instanceof Unreachable) {
         setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+        return {
+          ok: false,
+          problem: "Backend unreachable. Nothing was saved.",
+        };
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: error.message };
+      if (error instanceof BackendRejected)
+        return { ok: false, problem: error.message };
       throw error;
     }
   }
 
-  /** A call of the settings page's Vault section, its failure in words and the Problem's code for the field it names. */
-  const vaultCall = useCallback(async (work: () => Promise<VaultView>): Promise<VaultOutcome> => {
-    try {
-      return { ok: true, value: await work() };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+  const syncCall = useCallback(
+    async (work: () => Promise<SyncView>): Promise<SyncOutcome> => {
+      try {
+        return { ok: true, value: await work() };
+      } catch (error) {
+        if (error instanceof Unreachable) {
+          setBackend({ kind: "unreachable" });
+          return {
+            ok: false,
+            problem: "Backend unreachable. Nothing was saved.",
+          };
+        }
+        if (error instanceof BackendRejected)
+          return { ok: false, problem: error.message, code: error.code };
+        throw error;
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: error.message, code: error.code };
-      throw error;
-    }
-  }, []);
-  const syncCall = useCallback(async (work: () => Promise<SyncView>): Promise<SyncOutcome> => {
-    try {
-      return { ok: true, value: await work() };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+    },
+    [],
+  );
+  /** A call of the Features page (ADR 0062), its failure in words; a question the user must answer comes back as one. */
+  const featureCall = useCallback(
+    async (work: () => Promise<FeatureView>): Promise<FeatureOutcome> => {
+      try {
+        const value = await work();
+        // A Feature can change what the composer offers, such as its microphone.
+        void transportRef.current
+          .getTranscription()
+          .then(noteDictation, () => undefined);
+        return { ok: true, value };
+      } catch (error) {
+        if (error instanceof Unreachable) {
+          setBackend({ kind: "unreachable" });
+          return {
+            ok: false,
+            problem: "Backend unreachable. Nothing was changed.",
+          };
+        }
+        if (error instanceof FeatureQuestionAsked)
+          return {
+            ok: false,
+            problem: error.message,
+            code: error.code,
+            question: error.question,
+          };
+        if (error instanceof BackendRejected)
+          return { ok: false, problem: error.message, code: error.code };
+        throw error;
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: error.message, code: error.code };
-      throw error;
-    }
-  }, []);
+    },
+    [noteDictation],
+  );
+  const featureActions = useMemo<FeatureActions>(
+    () => ({
+      onList: async () => {
+        try {
+          return { ok: true, value: await transportRef.current.listFeatures() };
+        } catch (error) {
+          if (error instanceof Unreachable) {
+            setBackend({ kind: "unreachable" });
+            return {
+              ok: false,
+              problem: "Backend unreachable. The Features could not be read.",
+            };
+          }
+          if (error instanceof BackendRejected)
+            return {
+              ok: false,
+              problem: `The backend did not return the Features: ${error.message}`,
+            };
+          throw error;
+        }
+      },
+      onSwitch: (id, on, confirmed) =>
+        featureCall(() =>
+          transportRef.current.switchFeature(id, on, confirmed),
+        ),
+      onSave: (id, values) =>
+        featureCall(() => transportRef.current.saveFeatureSettings(id, values)),
+      onSetSecret: (id, key, value) =>
+        featureCall(() =>
+          transportRef.current.setFeatureSecret(id, key, value),
+        ),
+      onRemoveSecret: (id, key) =>
+        featureCall(() => transportRef.current.removeFeatureSecret(id, key)),
+      onAction: (id, action, argument) =>
+        featureCall(() =>
+          transportRef.current.runFeatureAction(id, action, argument),
+        ),
+    }),
+    [featureCall],
+  );
   const listSyncs = useCallback(async (): Promise<SyncListOutcome> => {
     try {
       return { ok: true, value: await transportRef.current.listSyncs() };
     } catch (error) {
       if (error instanceof Unreachable) {
         setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+        return {
+          ok: false,
+          problem: "Backend unreachable. Nothing was saved.",
+        };
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: error.message };
+      if (error instanceof BackendRejected)
+        return { ok: false, problem: error.message };
       throw error;
     }
   }, []);
-  const modeCall = useCallback(async (work: () => Promise<ModeCatalog>): Promise<ModesOutcome> => {
-    try {
-      return { ok: true, value: await work() };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
+  /**
+   * The task Extensions the Settings page still shows: only those that are not a Feature, such as one the build no
+   * longer ships but that stored rows still name (ADR 0046). The others are on the Features page.
+   */
+  const listOrphanSyncs = useCallback(async (): Promise<SyncListOutcome> => {
+    const all = await listSyncs();
+    if (!all.ok) return all;
+    const features = await transportRef.current
+      .listFeatures()
+      .catch(() => [] as FeatureView[]);
+    return {
+      ok: true,
+      value: all.value.filter(
+        (view) => !features.some((feature) => feature.id === view.id),
+      ),
+    };
+  }, [listSyncs]);
+  const modeCall = useCallback(
+    async (work: () => Promise<ModeCatalog>): Promise<ModesOutcome> => {
+      try {
+        return { ok: true, value: await work() };
+      } catch (error) {
+        if (error instanceof Unreachable) {
+          setBackend({ kind: "unreachable" });
+          return {
+            ok: false,
+            problem: "Backend unreachable. Nothing was saved.",
+          };
+        }
+        if (error instanceof BackendRejected)
+          return { ok: false, problem: error.message, code: error.code };
+        throw error;
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: error.message, code: error.code };
-      throw error;
-    }
-  }, []);
+    },
+    [],
+  );
   const modeActions = useMemo<ModeActions>(
     () => ({
       onLoad: () => modeCall(() => transportRef.current.getModes()),
-      onSave: (catalog) => modeCall(() => transportRef.current.saveModes(catalog)),
+      onSave: (catalog) =>
+        modeCall(() => transportRef.current.saveModes(catalog)),
       onSaved: (catalog) => {
         setModeCatalog(catalog);
         saveCachedCatalog(catalog);
@@ -875,45 +1234,11 @@ export function App() {
     }),
     [modeCall],
   );
-  const vaultActions = useMemo<VaultActions>(
-    () => ({
-      onLoad: () => vaultCall(() => transportRef.current.getVault()),
-      onChoose: (path, writableFolder) => vaultCall(() => transportRef.current.chooseVault(path, writableFolder)),
-      onForget: () => vaultCall(() => transportRef.current.forgetVault()),
-    }),
-    [vaultCall],
-  );
 
-  /** A call of the settings page's Transcription section (ADR 0060), its failure in words. */
-  const transcriptionCall = useCallback(async (work: () => Promise<TranscriptionView>): Promise<TranscriptionOutcome> => {
-    try {
-      const value = await work();
-      noteDictation(value);
-      return { ok: true, value };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was saved." };
-      }
-      if (error instanceof BackendRejected) return { ok: false, problem: error.message };
-      throw error;
-    }
-  }, [noteDictation]);
-  const transcriptionActions = useMemo<TranscriptionActions>(
-    () => ({
-      onLoad: () => transcriptionCall(() => transportRef.current.getTranscription()),
-      onSave: (values) =>
-        transcriptionCall(async () => {
-          await transportRef.current.saveHarness(values);
-          return transportRef.current.getTranscription();
-        }),
-      onInstall: () => transcriptionCall(() => transportRef.current.installTranscription()),
-      onRemove: (name) => transcriptionCall(() => transportRef.current.removeSpeechModel(name)),
-    }),
-    [transcriptionCall],
-  );
   /** The laptop's Transcription for the phone's settings; undefined when it cannot be read. */
-  const laptopTranscription = useCallback(async (): Promise<TranscriptionView | undefined> => {
+  const laptopTranscription = useCallback(async (): Promise<
+    TranscriptionView | undefined
+  > => {
     try {
       return await transportRef.current.getTranscription();
     } catch {
@@ -926,7 +1251,8 @@ export function App() {
   useEffect(() => {
     if (android || !canRecord()) return;
     let current = true;
-    const read = () => void laptopTranscription().then((view) => current && noteDictation(view));
+    const read = () =>
+      void laptopTranscription().then((view) => current && noteDictation(view));
     const visible = () => document.visibilityState === "visible" && read();
     read();
     const timer = setInterval(visible, DICTATION_RECHECK_MS);
@@ -938,20 +1264,35 @@ export function App() {
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [android, laptopTranscription, noteDictation, settings === undefined]);
-  const transcribeSpeech = useCallback((wav: Blob) => transportRef.current.transcribe(wav), []);
+  }, [
+    android,
+    laptopTranscription,
+    noteDictation,
+    settings === undefined,
+    featuresOpen,
+  ]);
+  const transcribeSpeech = useCallback(
+    (wav: Blob) => transportRef.current.transcribe(wav),
+    [],
+  );
 
   const syncActions = useMemo<SyncActions>(
     () => ({
-      onList: listSyncs,
-      onConnect: (extension) => syncCall(() => transportRef.current.connectSync(extension)),
-      onDisconnect: (extension) => syncCall(() => transportRef.current.disconnectSync(extension)),
-      onSave: (extension, settings) => syncCall(() => transportRef.current.saveSync(extension, settings)),
-      onRunNow: (extension) => syncCall(() => transportRef.current.runSync(extension)),
-      onSetToken: (extension, token) => syncCall(() => transportRef.current.setSyncToken(extension, token)),
-      onRemoveToken: (extension) => syncCall(() => transportRef.current.removeSyncToken(extension)),
+      onList: listOrphanSyncs,
+      onConnect: (extension) =>
+        syncCall(() => transportRef.current.connectSync(extension)),
+      onDisconnect: (extension) =>
+        syncCall(() => transportRef.current.disconnectSync(extension)),
+      onSave: (extension, settings) =>
+        syncCall(() => transportRef.current.saveSync(extension, settings)),
+      onRunNow: (extension) =>
+        syncCall(() => transportRef.current.runSync(extension)),
+      onSetToken: (extension, token) =>
+        syncCall(() => transportRef.current.setSyncToken(extension, token)),
+      onRemoveToken: (extension) =>
+        syncCall(() => transportRef.current.removeSyncToken(extension)),
     }),
-    [syncCall],
+    [syncCall, listOrphanSyncs],
   );
 
   function onToggleCalendar() {
@@ -967,41 +1308,61 @@ export function App() {
     setMail(false);
     setTasksOpen(false);
     setSettings(undefined);
+    setFeaturesOpen(false);
     setSessionsOpen(false);
     setCalendarOpen(true);
   }
 
   /** A read of the Mail or Calendar tab. Unreachable marks the backend so for the whole client; the view words the failure. */
-  const mailCall = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
-    try {
-      return await work();
-    } catch (error) {
-      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      throw error;
-    }
-  }, []);
-  const onMailLabels = useCallback(() => mailCall(() => transportRef.current.listMailLabels()), [mailCall]);
-  const onMailList = useCallback((query: string, after?: string) => mailCall(() => transportRef.current.listMail(query, after)), [mailCall]);
-  const onMailGet = useCallback((id: string) => mailCall(() => transportRef.current.getMail(id)), [mailCall]);
+  const mailCall = useCallback(
+    async <T,>(work: () => Promise<T>): Promise<T> => {
+      try {
+        return await work();
+      } catch (error) {
+        if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+        throw error;
+      }
+    },
+    [],
+  );
+  const onMailLabels = useCallback(
+    () => mailCall(() => transportRef.current.listMailLabels()),
+    [mailCall],
+  );
+  const onMailList = useCallback(
+    (query: string, after?: string) =>
+      mailCall(() => transportRef.current.listMail(query, after)),
+    [mailCall],
+  );
+  const onMailGet = useCallback(
+    (id: string) => mailCall(() => transportRef.current.getMail(id)),
+    [mailCall],
+  );
   const mailAssist = useMemo<MailAssistActions>(
     () => ({
-      onSettings: () => mailCall(() => transportRef.current.getHarness()).then((view) => view.settings),
+      onSettings: () =>
+        mailCall(() => transportRef.current.getHarness()).then(
+          (view) => view.settings,
+        ),
       onAssist: (id) => mailCall(() => transportRef.current.getMailAssist(id)),
-      onSummarize: (id) => mailCall(() => transportRef.current.summarizeMail(id)),
+      onSummarize: (id) =>
+        mailCall(() => transportRef.current.summarizeMail(id)),
       onCheck: (id) => mailCall(() => transportRef.current.checkMail(id)),
-      onRevise: (id, current, instruction) => mailCall(() => transportRef.current.reviseMailDraft(id, current, instruction)),
-      onSave: (id, body) => mailCall(() => transportRef.current.saveMailDraft(id, body)),
-      onDiscard: (id) => mailCall(() => transportRef.current.deleteMailDraft(id)),
+      onRevise: (id, current, instruction) =>
+        mailCall(() =>
+          transportRef.current.reviseMailDraft(id, current, instruction),
+        ),
+      onSave: (id, body) =>
+        mailCall(() => transportRef.current.saveMailDraft(id, body)),
+      onDiscard: (id) =>
+        mailCall(() => transportRef.current.deleteMailDraft(id)),
       onDiscuss: (id) => discussRef.current(id),
     }),
     [mailCall],
   );
-  const onCalendarRange = useCallback((from: string, to: string) => mailCall(() => transportRef.current.getCalendar(from, to)), [mailCall]);
-  const roundActions = useMemo(
-    () => ({
-      onStatus: () => mailCall(() => transportRef.current.getRounds()),
-      onRun: () => mailCall(() => transportRef.current.runRound()),
-    }),
+  const onCalendarRange = useCallback(
+    (from: string, to: string) =>
+      mailCall(() => transportRef.current.getCalendar(from, to)),
     [mailCall],
   );
 
@@ -1020,9 +1381,11 @@ export function App() {
       setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
+      setFeaturesOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected) setViewError(`The backend did not return the Audit: ${error.message}`);
+      else if (error instanceof BackendRejected)
+        setViewError(`The backend did not return the Audit: ${error.message}`);
       else throw error;
     }
   }
@@ -1034,7 +1397,10 @@ export function App() {
       return;
     }
     try {
-      const [sent, standing] = await Promise.all([transportRef.current.listDisclosures(), transportRef.current.listStandingApprovals()]);
+      const [sent, standing] = await Promise.all([
+        transportRef.current.listDisclosures(),
+        transportRef.current.listStandingApprovals(),
+      ]);
       setPrivacy({ disclosures: sent, standing });
       setNotebook(undefined);
       setAudit(undefined);
@@ -1043,9 +1409,13 @@ export function App() {
       setTasksOpen(false);
       setCalendarOpen(false);
       setSettings(undefined);
+      setFeaturesOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected) setViewError(`The backend did not return Privacy Status: ${error.message}`);
+      else if (error instanceof BackendRejected)
+        setViewError(
+          `The backend did not return Privacy Status: ${error.message}`,
+        );
       else throw error;
     }
   }
@@ -1056,13 +1426,24 @@ export function App() {
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (!(error instanceof BackendRejected)) throw error;
-      const text = error instanceof Unreachable ? "Backend unreachable. Nothing was erased." : "The backend did not erase it. Reopen Privacy Status to see what is left.";
+      const text =
+        error instanceof Unreachable
+          ? "Backend unreachable. Nothing was erased."
+          : "The backend did not erase it. Reopen Privacy Status to see what is left.";
       setPrivacy((current) => current && { ...current, error: text });
       return;
     }
-    const gone = (list: Disclosure[]) => list.filter((disclosure) => disclosure.disclosureId !== disclosureId);
+    const gone = (list: Disclosure[]) =>
+      list.filter((disclosure) => disclosure.disclosureId !== disclosureId);
     setDisclosures(gone);
-    setPrivacy((current) => current && { ...current, disclosures: gone(current.disclosures), error: undefined });
+    setPrivacy(
+      (current) =>
+        current && {
+          ...current,
+          disclosures: gone(current.disclosures),
+          error: undefined,
+        },
+    );
   }
 
   /** Opens Erase with the user's words, from the Records panel or a "/erase" line in the composer (ADR 0013). */
@@ -1074,6 +1455,7 @@ export function App() {
     setTasksOpen(false);
     setCalendarOpen(false);
     setSettings(undefined);
+    setFeaturesOpen(false);
     setViewError(undefined);
     setSessionsOpen(false);
     eraseOpenings.current += 1;
@@ -1091,9 +1473,16 @@ export function App() {
     } catch (error) {
       if (error instanceof Unreachable) {
         setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was searched." };
+        return {
+          ok: false,
+          problem: "Backend unreachable. Nothing was searched.",
+        };
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: `The backend did not search: ${error.message}` };
+      if (error instanceof BackendRejected)
+        return {
+          ok: false,
+          problem: `The backend did not search: ${error.message}`,
+        };
       throw error;
     }
   }
@@ -1107,15 +1496,25 @@ export function App() {
     } catch (error) {
       if (error instanceof Unreachable) {
         setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Find again to see what is left." };
+        return {
+          ok: false,
+          problem: "Backend unreachable. Find again to see what is left.",
+        };
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: `The backend did not erase: ${error.message}` };
+      if (error instanceof BackendRejected)
+        return {
+          ok: false,
+          problem: `The backend did not erase: ${error.message}`,
+        };
       throw error;
     }
   }
 
   /** A call of the People view, its failure in words. Unreachable marks the backend so for the whole client. */
-  async function relationCall<T>(work: () => Promise<T>, refreshSession = false): Promise<Outcome<T>> {
+  async function relationCall<T>(
+    work: () => Promise<T>,
+    refreshSession = false,
+  ): Promise<Outcome<T>> {
     try {
       const value = await work();
       // An erased Fact may be among those the replies of the Session on screen recalled.
@@ -1124,9 +1523,17 @@ export function App() {
     } catch (error) {
       if (error instanceof Unreachable) {
         setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was changed that the list does not show." };
+        return {
+          ok: false,
+          problem:
+            "Backend unreachable. Nothing was changed that the list does not show.",
+        };
       }
-      if (error instanceof BackendRejected) return { ok: false, problem: relationProblem(error.code, error.message) };
+      if (error instanceof BackendRejected)
+        return {
+          ok: false,
+          problem: relationProblem(error.code, error.message),
+        };
       throw error;
     }
   }
@@ -1138,10 +1545,17 @@ export function App() {
     } catch (error) {
       if (error instanceof Unreachable) {
         setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was changed that the list does not show." };
+        return {
+          ok: false,
+          problem:
+            "Backend unreachable. Nothing was changed that the list does not show.",
+        };
       }
       if (error instanceof BackendRejected) {
-        return { ok: false, problem: taskProblem(error.code, error.message, extensionNames) };
+        return {
+          ok: false,
+          problem: taskProblem(error.code, error.message, extensionNames),
+        };
       }
       throw error;
     }
@@ -1151,7 +1565,10 @@ export function App() {
    * Erase Everything (ADR 0041). Once the backend erased it, nothing of it stays on this device either: the captures
    * not yet sent, the Session last on screen, and what the client shows. A new Session opens as at a cold start.
    */
-  async function eraseEverything(confirmation: string, vaultNotes: boolean): Promise<Outcome<ErasedEverything>> {
+  async function eraseEverything(
+    confirmation: string,
+    vaultNotes: boolean,
+  ): Promise<Outcome<ErasedEverything>> {
     erasingRef.current = true;
     let erasedAll = false;
     try {
@@ -1160,20 +1577,30 @@ export function App() {
       await settled(buffer);
       let erased: ErasedEverything;
       try {
-        erased = await transportRef.current.eraseEverything(confirmation, vaultNotes);
+        erased = await transportRef.current.eraseEverything(
+          confirmation,
+          vaultNotes,
+        );
       } catch (error) {
         if (error instanceof Unreachable) {
           // A server error or a dropped connection: the backend may have erased all of it, part of it or none.
           setBackend({ kind: "unreachable" });
           return {
             ok: false,
-            problem: "The backend did not answer, so some or all of it may already be erased. Erasing again is safe.",
+            problem:
+              "The backend did not answer, so some or all of it may already be erased. Erasing again is safe.",
           };
         }
-        if (error instanceof BackendRejected) return { ok: false, problem: `The backend did not erase: ${error.message}` };
+        if (error instanceof BackendRejected)
+          return {
+            ok: false,
+            problem: `The backend did not erase: ${error.message}`,
+          };
         throw error;
       }
-      await buffer.ack((await buffer.pending()).map((capture) => capture.messageId));
+      await buffer.ack(
+        (await buffer.pending()).map((capture) => capture.messageId),
+      );
       forgetLastSession();
       // As the page is now, not as it was when the erase started: the user may have left it or revoked an Approval.
       const privacyOpen = privacyRef.current;
@@ -1182,7 +1609,8 @@ export function App() {
       setApprovals([]);
       setDisclosures([]);
       // A page still open stays on its result: the lists it showed are empty now, the tools always allowed are not.
-      if (privacyOpen) setPrivacy({ ...privacyOpen, disclosures: [], error: undefined });
+      if (privacyOpen)
+        setPrivacy({ ...privacyOpen, disclosures: [], error: undefined });
       void openSession(false);
       erasedAll = true;
       return { ok: true, value: erased };
@@ -1196,11 +1624,23 @@ export function App() {
   async function onRevokeStanding(standingId: string) {
     try {
       await transportRef.current.revokeStandingApproval(standingId);
-      setPrivacy((current) => current && { ...current, standing: current.standing.filter((a) => a.standingId !== standingId), error: undefined });
+      setPrivacy(
+        (current) =>
+          current && {
+            ...current,
+            standing: current.standing.filter(
+              (a) => a.standingId !== standingId,
+            ),
+            error: undefined,
+          },
+      );
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (!(error instanceof BackendRejected)) throw error;
-      const text = error instanceof Unreachable ? "Backend unreachable. Nothing was revoked." : "The backend did not revoke it. Reopen Privacy Status to see what is still allowed.";
+      const text =
+        error instanceof Unreachable
+          ? "Backend unreachable. Nothing was revoked."
+          : "The backend did not revoke it. Reopen Privacy Status to see what is still allowed.";
       setPrivacy((current) => current && { ...current, error: text });
     }
   }
@@ -1215,7 +1655,8 @@ export function App() {
       setModeCatalog(catalog);
       saveCachedCatalog(catalog);
     } catch (error) {
-      if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
+      if (!(error instanceof Unreachable || error instanceof BackendRejected))
+        throw error;
     }
   }
 
@@ -1223,7 +1664,8 @@ export function App() {
     try {
       showAssistantName(await transportRef.current.getAssistantName());
     } catch (error) {
-      if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
+      if (!(error instanceof Unreachable || error instanceof BackendRejected))
+        throw error;
     }
   }
 
@@ -1250,7 +1692,8 @@ export function App() {
       setHealth(await transportRef.current.getModelHealth());
     } catch (error) {
       // A backend without the endpoint, or one that did not answer, says nothing about memory.
-      if (!(error instanceof Unreachable || error instanceof BackendRejected)) throw error;
+      if (!(error instanceof Unreachable || error instanceof BackendRejected))
+        throw error;
     }
   }
 
@@ -1276,12 +1719,21 @@ export function App() {
     } catch (error) {
       if (error instanceof Unreachable) {
         setBackend({ kind: "unreachable" });
-        setFailed({ ...turn, problem: "Backend unreachable. The reply was not asked for again." });
-      } else if (error instanceof BackendRejected && error.code === "nothing-to-retry") {
+        setFailed({
+          ...turn,
+          problem: "Backend unreachable. The reply was not asked for again.",
+        });
+      } else if (
+        error instanceof BackendRejected &&
+        error.code === "nothing-to-retry"
+      ) {
         setFailed(undefined);
         void pollOnce();
       } else if (error instanceof BackendRejected) {
-        setFailed({ ...turn, problem: `The backend did not retry: ${error.message}` });
+        setFailed({
+          ...turn,
+          problem: `The backend did not retry: ${error.message}`,
+        });
       } else throw error;
     }
   }
@@ -1328,7 +1780,8 @@ export function App() {
     });
     setMessages((current) => [...current, ...seeded]);
   }
-  if (import.meta.env.DEV) (window as DevWindow).__seedLongSession = seedLongSession;
+  if (import.meta.env.DEV)
+    (window as DevWindow).__seedLongSession = seedLongSession;
 
   // Scale and posture are both pure functions of layout booleans:
   // sessionHasUtterances drives scale (large only at the true cold open),
@@ -1340,21 +1793,36 @@ export function App() {
   // The composer sits at mid-height only on the cold open itself, not under the Notebook or Audit.
   const composerCentred = isColdOpen && !pageOpen;
   const posture = derivePosture(sessionHasUtterances, composerHasText);
-  const pendingCount = messages.filter((message) => message.role === "user" && message.status === "pending").length;
+  const pendingCount = messages.filter(
+    (message) => message.role === "user" && message.status === "pending",
+  ).length;
 
   // In the Android app: the voice notes on the phone, and the Session the backend stored the last one in (ADR 0044).
   const [subscribeAndroid, androidSnapshot] = androidStore(android);
-  const androidState = useSyncExternalStore(subscribeAndroid, androidSnapshot, androidSnapshot);
+  const androidState = useSyncExternalStore(
+    subscribeAndroid,
+    androidSnapshot,
+    androidSnapshot,
+  );
   const voiceNoteSession = storedVoiceNoteSession(androidState);
 
   // Text another app shared to the Android app: it goes into the composer of a new Session, for the user to send.
   // Not while a capture is pending, which belongs to the Session on screen, nor before the cold open's Session is.
   const shared = androidState?.shared;
-  const [offered, setOffered] = useState<{ key: number; text: string } | undefined>(undefined);
+  const [offered, setOffered] = useState<
+    { key: number; text: string } | undefined
+  >(undefined);
   const takenShared = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (shared === undefined) takenShared.current = undefined;
-    if (!android || !started || shared === undefined || takenShared.current === shared || pendingCount > 0) return;
+    if (
+      !android ||
+      !started ||
+      shared === undefined ||
+      takenShared.current === shared ||
+      pendingCount > 0
+    )
+      return;
     takenShared.current = shared;
     android.call("takeShared");
     const offer = () => setOffered({ key: Date.now(), text: shared });
@@ -1364,7 +1832,11 @@ export function App() {
   }, [shared, pendingCount, started]);
 
   // A new build of the client is cached behind this one (update.ts): load it at a moment that costs the user nothing.
-  const updateReady = useSyncExternalStore(subscribeClientUpdate, clientUpdateReady, () => false);
+  const updateReady = useSyncExternalStore(
+    subscribeClientUpdate,
+    clientUpdateReady,
+    () => false,
+  );
   const interacted = useRef(false);
   // Typing outside the composer (Settings, a rename, a reason): the composer tells its own text, which a send clears.
   const edited = useRef(false);
@@ -1373,7 +1845,13 @@ export function App() {
       interacted.current = true;
     };
     const typed = (event: Event) => {
-      if (!(event.target instanceof Element && event.target.closest("form.composer"))) edited.current = true;
+      if (
+        !(
+          event.target instanceof Element &&
+          event.target.closest("form.composer")
+        )
+      )
+        edited.current = true;
     };
     window.addEventListener("pointerdown", touched);
     window.addEventListener("keydown", touched);
@@ -1402,17 +1880,28 @@ export function App() {
   }, [updateReady, composerHasText, replyActive, pendingCount]);
   const firstMessage = messages[0];
   // The poll stops at the reply, before Extraction names the Session; the session list catches up.
-  const listed = sessions.find((session) => session.sessionId === sessionIdRef.current);
+  const listed = sessions.find(
+    (session) => session.sessionId === sessionIdRef.current,
+  );
   const sessionTitle = firstMessage
-    ? sessionLabel({ title: title ?? listed?.title, thread: thread ?? listed?.thread }, firstMessage.authoredAt)
+    ? sessionLabel(
+        { title: title ?? listed?.title, thread: thread ?? listed?.thread },
+        firstMessage.authoredAt,
+      )
     : "New session";
   const sentByReply = disclosuresByReply(disclosures);
   const askedElsewhere = waitingElsewhere(approvals, streamedSession);
   const byId = new Map(messages.map((message) => [message.messageId, message]));
   const attachedMailId = sessionMail?.mailId;
-  const mode =composerMode(heldMode(heldModes, currentHoldKeys()), messages, modeCatalog);
+  const mode = composerMode(
+    heldMode(heldModes, currentHoldKeys()),
+    messages,
+    modeCatalog,
+  );
   const modeSwitched = modeChanges(messages, modeCatalog);
-  const lastReply = [...messages].reverse().find((message) => message.role === "assistant");
+  const lastReply = [...messages]
+    .reverse()
+    .find((message) => message.role === "assistant");
   const streaming = showsDraft(draft, messages) && !draft.done;
   const reactor = deriveReactorState({
     unreachable: backend.kind === "unreachable",
@@ -1423,7 +1912,9 @@ export function App() {
     posture,
   });
   const flow = draft?.text.length ?? 0;
-  const sessionDisclosures = disclosures.filter((disclosure) => disclosure.sessionId === streamedSession).reverse();
+  const sessionDisclosures = disclosures
+    .filter((disclosure) => disclosure.sessionId === streamedSession)
+    .reverse();
 
   /*
    * The dock (notices and composer) moves between mid-height and the bottom
@@ -1433,7 +1924,9 @@ export function App() {
    * keyboard that opened after the last change.
    */
   const dockRef = useRef<HTMLDivElement>(null);
-  const dockLast = useRef<{ top: number; coldOpen: boolean } | undefined>(undefined);
+  const dockLast = useRef<{ top: number; coldOpen: boolean } | undefined>(
+    undefined,
+  );
   useLayoutEffect(() => {
     const dock = dockRef.current;
     if (!dock) return;
@@ -1442,10 +1935,13 @@ export function App() {
     dockLast.current = { top, coldOpen: composerCentred };
     if (!last || last.coldOpen === composerCentred || last.top === top) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    dock.animate([{ transform: `translateY(${last.top - top}px)` }, { transform: "none" }], {
-      duration: 300,
-      easing: "ease-out",
-    });
+    dock.animate(
+      [{ transform: `translateY(${last.top - top}px)` }, { transform: "none" }],
+      {
+        duration: 300,
+        easing: "ease-out",
+      },
+    );
   });
 
   const sessionsPanel = (className: string) => (
@@ -1453,11 +1949,27 @@ export function App() {
       <SessionsPanel
         sessions={sessionList(sessions, sessionIdRef.current)}
         replyingSession={replyActive ? streamedSession : undefined}
-        waitingSessions={new Set(approvals.filter((card) => !card.outcome).map((card) => card.request.sessionId))}
+        waitingSessions={
+          new Set(
+            approvals
+              .filter((card) => !card.outcome)
+              .map((card) => card.request.sessionId),
+          )
+        }
         onShowSession={onShowSession}
-        onSelectSession={pendingCount === 0 ? (sessionId) => void selectSession(sessionId) : undefined}
-        onNewSession={pendingCount === 0 ? () => void startSession(false) : undefined}
-        onRecordVoiceNote={android ? () => android.call("recordVoiceNote", reactorPlace()) : undefined}
+        onSelectSession={
+          pendingCount === 0
+            ? (sessionId) => void selectSession(sessionId)
+            : undefined
+        }
+        onNewSession={
+          pendingCount === 0 ? () => void startSession(false) : undefined
+        }
+        onRecordVoiceNote={
+          android
+            ? () => android.call("recordVoiceNote", reactorPlace())
+            : undefined
+        }
         voiceNotesNeedUser={voiceNotesNeedingUser(androidState)}
         onOpenPalette={() => {
           setSessionsOpen(false);
@@ -1466,7 +1978,11 @@ export function App() {
         models={models}
         onListModels={listModels}
         onSwitchModel={switchModel}
-        onCloseSession={sessionIdRef.current && pendingCount === 0 ? () => void onCloseSession() : undefined}
+        onCloseSession={
+          sessionIdRef.current && pendingCount === 0
+            ? () => void onCloseSession()
+            : undefined
+        }
         onToggleMail={onToggleMail}
         mailOpen={mail}
         onToggleTasks={onToggleTasks}
@@ -1495,7 +2011,11 @@ export function App() {
 
   function jumpToSession(jump: SessionJump) {
     const list = sessionList(sessions, sessionIdRef.current);
-    const target = jumpTarget(jump, list.findIndex((item) => item.current), list.length);
+    const target = jumpTarget(
+      jump,
+      list.findIndex((item) => item.current),
+      list.length,
+    );
     if (target !== undefined) showListedSession(list[target]!);
   }
 
@@ -1516,7 +2036,10 @@ export function App() {
   const shortcuts = useRef({ onMenuCommand, jumpToSession });
   shortcuts.current = { onMenuCommand, jumpToSession };
   useEffect(() => {
-    const onCommand = (event: Event) => shortcuts.current.onMenuCommand((event as CustomEvent<MenuCommand>).detail);
+    const onCommand = (event: Event) =>
+      shortcuts.current.onMenuCommand(
+        (event as CustomEvent<MenuCommand>).detail,
+      );
     const onKey = (event: KeyboardEvent) => {
       const jump = sessionJump(event);
       if (jump === undefined) return;
@@ -1544,9 +2067,27 @@ export function App() {
         disabled: !item.current && pendingCount > 0,
         run: () => showListedSession(item),
       })),
-      { id: "new-session", group: "Chat", label: "New session", shortcut: keysLabel("N"), disabled: pendingCount > 0, run: () => void startSession(false) },
-      { id: "close-session", group: "Chat", label: "Close session", disabled: !sessionIdRef.current || pendingCount > 0, run: () => void onCloseSession() },
-      { id: "onboarding", group: "Chat", label: "Start onboarding", run: () => void startSession(true) },
+      {
+        id: "new-session",
+        group: "Chat",
+        label: "New session",
+        shortcut: keysLabel("N"),
+        disabled: pendingCount > 0,
+        run: () => void startSession(false),
+      },
+      {
+        id: "close-session",
+        group: "Chat",
+        label: "Close session",
+        disabled: !sessionIdRef.current || pendingCount > 0,
+        run: () => void onCloseSession(),
+      },
+      {
+        id: "onboarding",
+        group: "Chat",
+        label: "Start onboarding",
+        run: () => void startSession(true),
+      },
       ...menuModes(modeCatalog).map((info) => ({
         id: `mode-${info.id}`,
         group: "Mode",
@@ -1555,14 +2096,54 @@ export function App() {
         disabled: info.id === mode,
         run: () => onModeChange(info.id),
       })),
-      { id: "mail", group: "Views", label: "Mail", shortcut: keysLabel("M", true), run: onToggleMail },
+      {
+        id: "mail",
+        group: "Views",
+        label: "Mail",
+        shortcut: keysLabel("M", true),
+        run: onToggleMail,
+      },
       { id: "tasks", group: "Views", label: "Tasks", run: onToggleTasks },
-      { id: "calendar", group: "Views", label: "Calendar", shortcut: keysLabel("C", true), run: onToggleCalendar },
-      { id: "notebook", group: "Views", label: "Notebook", shortcut: keysLabel("N", true), run: () => void onToggleNotebook() },
-      { id: "audit", group: "Views", label: "Audit", run: () => void onToggleAudit() },
-      { id: "privacy", group: "Views", label: "Privacy Status", run: () => void onTogglePrivacy() },
+      {
+        id: "calendar",
+        group: "Views",
+        label: "Calendar",
+        shortcut: keysLabel("C", true),
+        run: onToggleCalendar,
+      },
+      {
+        id: "notebook",
+        group: "Views",
+        label: "Notebook",
+        shortcut: keysLabel("N", true),
+        run: () => void onToggleNotebook(),
+      },
+      {
+        id: "audit",
+        group: "Views",
+        label: "Audit",
+        run: () => void onToggleAudit(),
+      },
+      {
+        id: "privacy",
+        group: "Views",
+        label: "Privacy Status",
+        run: () => void onTogglePrivacy(),
+      },
       { id: "erase", group: "Views", label: "Erase", run: onToggleErase },
-      { id: "settings", group: "Views", label: "Settings", shortcut: keysLabel(","), run: () => void onToggleSettings() },
+      {
+        id: "features",
+        group: "Views",
+        label: "Features",
+        run: onToggleFeatures,
+      },
+      {
+        id: "settings",
+        group: "Views",
+        label: "Settings",
+        shortcut: keysLabel(","),
+        run: () => void onToggleSettings(),
+      },
       ...THEMES.map((name) => ({
         id: `theme-${name}`,
         group: "Appearance & model",
@@ -1575,7 +2156,10 @@ export function App() {
         group: "Appearance & model",
         label: `Model: ${name}`,
         disabled: name === models?.current,
-        run: () => void switchModel(name).catch((error: unknown) => setViewError(modelProblem(error))),
+        run: () =>
+          void switchModel(name).catch((error: unknown) =>
+            setViewError(modelProblem(error)),
+          ),
       })),
     ];
   }
@@ -1641,6 +2225,8 @@ export function App() {
           }}
           settingsOpen={settings !== undefined}
           onToggleSettings={() => void onToggleSettings()}
+          featuresOpen={featuresOpen}
+          onToggleFeatures={onToggleFeatures}
         />
         <div className="relative flex min-h-0 flex-1">
           {sessionsPanel("hidden w-68 flex-none border-r md:flex")}
@@ -1650,79 +2236,245 @@ export function App() {
               onScroll={onTranscriptScroll}
               className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
             >
-              {settings !== undefined ? (
+              {featuresOpen ? (
+                <FeaturesView actions={featureActions} />
+              ) : settings !== undefined ? (
                 <SettingsView
                   view={settings.view}
                   loadError={settings.error}
-                  onSave={(values) => harnessCall(() => transportRef.current.saveHarness(values))}
-                  onReset={() => harnessCall(() => transportRef.current.resetHarness())}
+                  onSave={(values) =>
+                    harnessCall(() => transportRef.current.saveHarness(values))
+                  }
+                  onReset={() =>
+                    harnessCall(() => transportRef.current.resetHarness())
+                  }
                   onRenameAssistant={renameAssistant}
                   modes={modeActions}
-                  vault={vaultActions}
-                  phone={android && <PhoneSettingsSection app={android} laptop={laptopTranscription} />}
+                  phone={
+                    android && (
+                      <PhoneSettingsSection
+                        app={android}
+                        laptop={laptopTranscription}
+                      />
+                    )
+                  }
                   sync={syncActions}
-                  rounds={roundActions}
-                  transcription={transcriptionActions}
                 />
               ) : mail ? (
-                <MailView onLabels={onMailLabels} onList={onMailList} onGet={onMailGet} assist={mailAssist} />
+                <MailView
+                  onLabels={onMailLabels}
+                  onList={onMailList}
+                  onGet={onMailGet}
+                  assist={mailAssist}
+                />
               ) : tasksOpen ? (
                 <TasksView
                   names={extensionNames}
-                  onListProjects={() => taskCall(() => transportRef.current.listProjects())}
-                  onCreateProject={(title, description) => taskCall(() => transportRef.current.createProject(title, description))}
-                  onMoveProject={(projectId, position) => taskCall(() => transportRef.current.moveProject(projectId, position))}
-                  onListTasks={() => taskCall(() => transportRef.current.listTasks())}
-                  onCreateTask={(projectId, title, description, due) => taskCall(() => transportRef.current.createTask(projectId, title, description, due))}
-                  onMoveTask={(taskId, position) => taskCall(() => transportRef.current.moveTask(taskId, position))}
-                  onAssignTask={(taskId, projectId) => taskCall(() => transportRef.current.assignTask(taskId, projectId))}
-                  onEditProject={(projectId, title, description) => taskCall(() => transportRef.current.editProject(projectId, title, description))}
-                  onDeleteProject={(projectId) => taskCall(() => transportRef.current.deleteProject(projectId))}
-                  onEditTask={(taskId, title, description, due, base) => taskCall(() => transportRef.current.editTask(taskId, title, description, due, base))}
-                  onDeleteTask={(taskId) => taskCall(() => transportRef.current.deleteTask(taskId))}
-                  onSetTaskDone={(taskId, done) => taskCall(() => transportRef.current.setTaskDone(taskId, done))}
-                  onListArchivedTasks={() => taskCall(() => transportRef.current.listArchivedTasks())}
-                  onArchiveProject={(projectId, archived) => taskCall(() => transportRef.current.archiveProject(projectId, archived))}
-                  onListSubtasks={() => taskCall(() => transportRef.current.listSubtasks())}
-                  onCreateSubtask={(taskId, title, description, due) => taskCall(() => transportRef.current.createSubtask(taskId, title, description, due))}
-                  onEditSubtask={(subtaskId, title, description, due, base) => taskCall(() => transportRef.current.editSubtask(subtaskId, title, description, due, base))}
-                  onDismissReplaced={(taskId) => taskCall(() => transportRef.current.dismissReplacedTask(taskId))}
-                  onDismissReplacedSubtask={(subtaskId) => taskCall(() => transportRef.current.dismissReplacedSubtask(subtaskId))}
-                  onSetSubtaskDone={(subtaskId, done) => taskCall(() => transportRef.current.setSubtaskDone(subtaskId, done))}
-                  onMoveSubtask={(subtaskId, position) => taskCall(() => transportRef.current.moveSubtask(subtaskId, position))}
-                  onDeleteSubtask={(subtaskId) => taskCall(() => transportRef.current.deleteSubtask(subtaskId))}
+                  onListProjects={() =>
+                    taskCall(() => transportRef.current.listProjects())
+                  }
+                  onCreateProject={(title, description) =>
+                    taskCall(() =>
+                      transportRef.current.createProject(title, description),
+                    )
+                  }
+                  onMoveProject={(projectId, position) =>
+                    taskCall(() =>
+                      transportRef.current.moveProject(projectId, position),
+                    )
+                  }
+                  onListTasks={() =>
+                    taskCall(() => transportRef.current.listTasks())
+                  }
+                  onCreateTask={(projectId, title, description, due) =>
+                    taskCall(() =>
+                      transportRef.current.createTask(
+                        projectId,
+                        title,
+                        description,
+                        due,
+                      ),
+                    )
+                  }
+                  onMoveTask={(taskId, position) =>
+                    taskCall(() =>
+                      transportRef.current.moveTask(taskId, position),
+                    )
+                  }
+                  onAssignTask={(taskId, projectId) =>
+                    taskCall(() =>
+                      transportRef.current.assignTask(taskId, projectId),
+                    )
+                  }
+                  onEditProject={(projectId, title, description) =>
+                    taskCall(() =>
+                      transportRef.current.editProject(
+                        projectId,
+                        title,
+                        description,
+                      ),
+                    )
+                  }
+                  onDeleteProject={(projectId) =>
+                    taskCall(() =>
+                      transportRef.current.deleteProject(projectId),
+                    )
+                  }
+                  onEditTask={(taskId, title, description, due, base) =>
+                    taskCall(() =>
+                      transportRef.current.editTask(
+                        taskId,
+                        title,
+                        description,
+                        due,
+                        base,
+                      ),
+                    )
+                  }
+                  onDeleteTask={(taskId) =>
+                    taskCall(() => transportRef.current.deleteTask(taskId))
+                  }
+                  onSetTaskDone={(taskId, done) =>
+                    taskCall(() =>
+                      transportRef.current.setTaskDone(taskId, done),
+                    )
+                  }
+                  onListArchivedTasks={() =>
+                    taskCall(() => transportRef.current.listArchivedTasks())
+                  }
+                  onArchiveProject={(projectId, archived) =>
+                    taskCall(() =>
+                      transportRef.current.archiveProject(projectId, archived),
+                    )
+                  }
+                  onListSubtasks={() =>
+                    taskCall(() => transportRef.current.listSubtasks())
+                  }
+                  onCreateSubtask={(taskId, title, description, due) =>
+                    taskCall(() =>
+                      transportRef.current.createSubtask(
+                        taskId,
+                        title,
+                        description,
+                        due,
+                      ),
+                    )
+                  }
+                  onEditSubtask={(subtaskId, title, description, due, base) =>
+                    taskCall(() =>
+                      transportRef.current.editSubtask(
+                        subtaskId,
+                        title,
+                        description,
+                        due,
+                        base,
+                      ),
+                    )
+                  }
+                  onDismissReplaced={(taskId) =>
+                    taskCall(() =>
+                      transportRef.current.dismissReplacedTask(taskId),
+                    )
+                  }
+                  onDismissReplacedSubtask={(subtaskId) =>
+                    taskCall(() =>
+                      transportRef.current.dismissReplacedSubtask(subtaskId),
+                    )
+                  }
+                  onSetSubtaskDone={(subtaskId, done) =>
+                    taskCall(() =>
+                      transportRef.current.setSubtaskDone(subtaskId, done),
+                    )
+                  }
+                  onMoveSubtask={(subtaskId, position) =>
+                    taskCall(() =>
+                      transportRef.current.moveSubtask(subtaskId, position),
+                    )
+                  }
+                  onDeleteSubtask={(subtaskId) =>
+                    taskCall(() =>
+                      transportRef.current.deleteSubtask(subtaskId),
+                    )
+                  }
                 />
               ) : calendarOpen ? (
-                <Suspense fallback={<p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}>
+                <Suspense
+                  fallback={
+                    <p role="status" className="m-0 p-4 text-sm text-muted">
+                      Loading…
+                    </p>
+                  }
+                >
                   <CalendarView onRange={onCalendarRange} />
                 </Suspense>
               ) : erase !== undefined ? (
                 <>
-                  <EraseView key={erase.key} initialRequest={erase.request} onFind={findFacts} onErase={eraseFacts} />
+                  <EraseView
+                    key={erase.key}
+                    initialRequest={erase.request}
+                    onFind={findFacts}
+                    onErase={eraseFacts}
+                  />
                   <RelationsView
                     key={`people-${erase.key}`}
-                    onList={() => relationCall(() => transportRef.current.listRelations())}
-                    onHeld={(relationId) => relationCall(() => transportRef.current.relationFacts(relationId))}
-                    onEraseRelation={(relationId, factIds) => relationCall(() => transportRef.current.eraseRelation(relationId, factIds), true)}
-                    onUnlink={(factId) => relationCall(() => transportRef.current.eraseFacts([factId]), true)}
-                    onRename={(relationId, name) => relationCall(() => transportRef.current.renameRelation(relationId, name))}
+                    onList={() =>
+                      relationCall(() => transportRef.current.listRelations())
+                    }
+                    onHeld={(relationId) =>
+                      relationCall(() =>
+                        transportRef.current.relationFacts(relationId),
+                      )
+                    }
+                    onEraseRelation={(relationId, factIds) =>
+                      relationCall(
+                        () =>
+                          transportRef.current.eraseRelation(
+                            relationId,
+                            factIds,
+                          ),
+                        true,
+                      )
+                    }
+                    onUnlink={(factId) =>
+                      relationCall(
+                        () => transportRef.current.eraseFacts([factId]),
+                        true,
+                      )
+                    }
+                    onRename={(relationId, name) =>
+                      relationCall(() =>
+                        transportRef.current.renameRelation(relationId, name),
+                      )
+                    }
                   />
                 </>
               ) : privacy !== undefined ? (
-                <PrivacyView disclosures={privacy.disclosures} standing={privacy.standing} error={privacy.error} onRevoke={(id) => void onRevokeStanding(id)} onErase={(id) => void onEraseDisclosure(id)} onEraseEverything={eraseEverything} />
+                <PrivacyView
+                  disclosures={privacy.disclosures}
+                  standing={privacy.standing}
+                  error={privacy.error}
+                  onRevoke={(id) => void onRevokeStanding(id)}
+                  onErase={(id) => void onEraseDisclosure(id)}
+                  onEraseEverything={eraseEverything}
+                />
               ) : audit !== undefined ? (
                 <AuditView pages={audit} />
               ) : notebook !== undefined ? (
                 <article aria-label="Notebook" className="page hud-frame">
                   <p aria-hidden="true" className="hud-label page-kicker">
-                    Notebook <span className="text-accent">//</span> vault projection
+                    Notebook <span className="text-accent">//</span> vault
+                    projection
                   </p>
                   <div className="prose-hud leading-relaxed break-words text-ink">
                     <Markdown text={notebook} />
                   </div>
                 </article>
               ) : isColdOpen ? (
-                <ColdOpen reactor={reactor} backend={backend} pendingCount={pendingCount} />
+                <ColdOpen
+                  reactor={reactor}
+                  backend={backend}
+                  pendingCount={pendingCount}
+                />
               ) : (
                 <div className="transcript mx-auto flex w-full max-w-[76ch] flex-col gap-5 px-4 py-5">
                   {messages.map((message, index) =>
@@ -1730,25 +2482,50 @@ export function App() {
                       <Fragment key={message.messageId}>
                         <Reply
                           message={message}
-                          answered={(message.answers ?? []).flatMap((id) => byId.get(id) ?? [])}
+                          answered={(message.answers ?? []).flatMap(
+                            (id) => byId.get(id) ?? [],
+                          )}
                           disclosures={sentByReply.get(message.messageId)}
                         />
-                        {sessionMail && index === 0 && <AttachedMail mailId={sessionMail.mailId} onRemove={removeSessionMail} />}
+                        {sessionMail && index === 0 && (
+                          <AttachedMail
+                            mailId={sessionMail.mailId}
+                            onRemove={removeSessionMail}
+                          />
+                        )}
                         {attachedMailId !== undefined && index > 0 && (
-                          <UseAsDraft hasDraft={() => hasMailDraft(attachedMailId)} onSave={() => saveReplyAsDraft(attachedMailId, message.text)} />
+                          <UseAsDraft
+                            hasDraft={() => hasMailDraft(attachedMailId)}
+                            onSave={() =>
+                              saveReplyAsDraft(attachedMailId, message.text)
+                            }
+                          />
                         )}
                       </Fragment>
                     ) : (
-                      <Utterance key={message.messageId} message={message} showMode={modeSwitched.has(message.messageId)} catalog={modeCatalog} />
+                      <Utterance
+                        key={message.messageId}
+                        message={message}
+                        showMode={modeSwitched.has(message.messageId)}
+                        catalog={modeCatalog}
+                      />
                     ),
                   )}
                   {approvals
-                    .filter((card) => card.request.sessionId === streamedSession)
+                    .filter(
+                      (card) => card.request.sessionId === streamedSession,
+                    )
                     .map((card) => (
                       <ApprovalCard
                         key={card.request.approvalId}
                         card={card}
-                        onAnswer={(choice, reason) => onAnswerApproval(card.request.approvalId, choice, reason)}
+                        onAnswer={(choice, reason) =>
+                          onAnswerApproval(
+                            card.request.approvalId,
+                            choice,
+                            reason,
+                          )
+                        }
                       />
                     ))}
                   <ReplyIndicator active={replyActive} streaming={streaming} />
@@ -1767,61 +2544,93 @@ export function App() {
             </main>
             <div ref={dockRef} className="dock relative z-10 flex-none">
               <div className="notices space-y-1 px-4 pb-1 empty:hidden">
-                {stats && !pageOpen && <div className="lg:hidden"><Meters stats={stats} /></div>}
+                {stats && !pageOpen && (
+                  <div className="lg:hidden">
+                    <Meters stats={stats} />
+                  </div>
+                )}
                 {pendingCount > 0 && !persistenceKept(persistence) && (
-                  <p className="m-0">The browser may clear pending messages before they send.</p>
+                  <p className="m-0">
+                    The browser may clear pending messages before they send.
+                  </p>
                 )}
                 {bufferFull && (
                   <p role="alert" className="notice-danger m-0">
-                    Buffer full. Nothing new is captured until the backend takes the pending captures.
+                    Buffer full. Nothing new is captured until the backend takes
+                    the pending captures.
                   </p>
                 )}
                 {askedElsewhere[0] && (
                   <p className="notice-warn m-0">
-                    {askedElsewhere.length === 1 ? "A request is" : `${askedElsewhere.length} requests are`} waiting for your answer in another Session.{" "}
+                    {askedElsewhere.length === 1
+                      ? "A request is"
+                      : `${askedElsewhere.length} requests are`}{" "}
+                    waiting for your answer in another Session.{" "}
                     <button
                       type="button"
-                      onClick={() => void selectSession(askedElsewhere[0]!.request.sessionId)}
+                      onClick={() =>
+                        void selectSession(askedElsewhere[0]!.request.sessionId)
+                      }
                       className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-warn underline underline-offset-2"
                     >
                       Open that Session
                     </button>
                   </p>
                 )}
-                {android && voiceNoteSession && voiceNoteSession !== streamedSession && (
-                  <p className="m-0">
-                    Your voice note is in a new Session.{" "}
-                    <button
-                      type="button"
-                      disabled={pendingCount > 0}
-                      onClick={() => {
-                        android.call("dismissVoiceNotes");
-                        void selectSession(voiceNoteSession);
-                      }}
-                      className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-accent underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
-                    >
-                      Open that Session
-                    </button>{" "}
-                    <button
-                      type="button"
-                      onClick={() => android.call("dismissVoiceNotes")}
-                      className="cursor-pointer border-0 bg-transparent p-0 text-muted underline underline-offset-2"
-                    >
-                      Dismiss
-                    </button>
-                  </p>
-                )}
+                {android &&
+                  voiceNoteSession &&
+                  voiceNoteSession !== streamedSession && (
+                    <p className="m-0">
+                      Your voice note is in a new Session.{" "}
+                      <button
+                        type="button"
+                        disabled={pendingCount > 0}
+                        onClick={() => {
+                          android.call("dismissVoiceNotes");
+                          void selectSession(voiceNoteSession);
+                        }}
+                        className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-accent underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
+                      >
+                        Open that Session
+                      </button>{" "}
+                      <button
+                        type="button"
+                        onClick={() => android.call("dismissVoiceNotes")}
+                        className="cursor-pointer border-0 bg-transparent p-0 text-muted underline underline-offset-2"
+                      >
+                        Dismiss
+                      </button>
+                    </p>
+                  )}
                 {(backend.kind === "unreachable" || pendingCount > 0) && (
                   <p className="m-0">
-                    {backend.kind === "unreachable" && <span className="text-danger">Backend unreachable</span>}
-                    {backend.kind === "unreachable" && pendingCount > 0 && " · "}
-                    {pendingCount > 0 && <span className="text-pending">{pendingCount} pending</span>}
+                    {backend.kind === "unreachable" && (
+                      <span className="text-danger">Backend unreachable</span>
+                    )}
+                    {backend.kind === "unreachable" &&
+                      pendingCount > 0 &&
+                      " · "}
+                    {pendingCount > 0 && (
+                      <span className="text-pending">
+                        {pendingCount} pending
+                      </span>
+                    )}
                   </p>
                 )}
               </div>
               {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
               <div hidden={pageOpen}>
-                <Composer onCapture={onCapture} onUpload={(a) => transportRef.current.uploadAttachment(a)} mode={mode} catalog={modeCatalog} onModeChange={onModeChange} autoFocus={isColdOpen} onHasTextChange={setComposerHasText} offered={offered} transcribe={dictation ? transcribeSpeech : undefined} />
+                <Composer
+                  onCapture={onCapture}
+                  onUpload={(a) => transportRef.current.uploadAttachment(a)}
+                  mode={mode}
+                  catalog={modeCatalog}
+                  onModeChange={onModeChange}
+                  autoFocus={isColdOpen}
+                  onHasTextChange={setComposerHasText}
+                  offered={offered}
+                  transcribe={dictation ? transcribeSpeech : undefined}
+                />
               </div>
             </div>
             {/*
@@ -1833,16 +2642,28 @@ export function App() {
               edge. The Composer is not remounted, so the field keeps its focus
               and its text through the move.
             */}
-            <div aria-hidden="true" className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"}`} />
+            <div
+              aria-hidden="true"
+              className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"}`}
+            />
           </div>
           {isLg && telemetry("w-76 flex-none border-l flex")}
           {(sessionsOpen || telemetryOpen) && (
-            <div aria-hidden="true" className={`drawer-scrim ${sessionsOpen ? "md:hidden" : "lg:hidden"}`} onClick={closeDrawers} />
+            <div
+              aria-hidden="true"
+              className={`drawer-scrim ${sessionsOpen ? "md:hidden" : "lg:hidden"}`}
+              onClick={closeDrawers}
+            />
           )}
           {sessionsOpen && sessionsPanel("drawer drawer-left flex md:hidden")}
           {telemetryOpen && telemetry("drawer drawer-right flex lg:hidden")}
         </div>
-        {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
+        {paletteOpen && (
+          <CommandPalette
+            commands={paletteCommands()}
+            onClose={() => setPaletteOpen(false)}
+          />
+        )}
         <BootSequence />
       </div>
     </AssistantName.Provider>

@@ -91,3 +91,15 @@ async fn a_server_that_serves_only_its_start_model_refuses_a_switch_and_an_unrea
     assert!(app.models.list().await.is_err());
     assert!(app.models.switch("gemma").await.is_err());
 }
+
+#[tokio::test]
+async fn with_the_calendar_switched_off_on_the_features_page_there_is_no_block() {
+    let calendar = FakeCalendar { events: vec![(TITLE.into(), None)] };
+    let off = pa_application::settings::Settings { calendar_enabled: false, ..settings() };
+    let app = App::on(Fakes::new().with_calendar(calendar), off);
+
+    app.send(None, QUESTION).await;
+
+    assert!(!app.last_input().contains("Calendar"));
+    assert!(!app.last_input().contains(TITLE));
+}

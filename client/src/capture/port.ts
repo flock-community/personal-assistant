@@ -623,6 +623,101 @@ export interface RoundStatus {
   brief?: RoundBrief;
 }
 
+/** Where the Features page lists a Feature (ADR 0062). */
+export type FeatureGroup = "CONNECTORS" | "VOICE" | "LOCAL";
+
+/** Install, then Set up, then the switch: how far the user got with a Feature. */
+export type FeatureStage = "NOT_INSTALLED" | "INSTALLING" | "NOT_SET_UP" | "READY";
+
+export type FeatureFieldKind = "SWITCH" | "NUMBER" | "CHOICE" | "MULTI" | "TEXT" | "PATH" | "SECRET" | "FIXED";
+
+export interface FeatureFieldOption {
+  value: string;
+  label: string;
+  meta?: string;
+  note?: string;
+}
+
+/** One setting of a Feature. A secret's value never comes back: only whether one is set, and from where. */
+export interface FeatureField {
+  key: string;
+  label: string;
+  kind: FeatureFieldKind;
+  value?: string;
+  values: string[];
+  options: FeatureFieldOption[];
+  min?: number;
+  max?: number;
+  unit?: string;
+  secretSource?: "STORED" | "ENVIRONMENT";
+  note?: string;
+  /** Why it cannot be changed now. */
+  locked?: string;
+}
+
+export interface FeatureAction {
+  id: string;
+  argument?: string;
+  label: string;
+  note?: string;
+  place: "SETTINGS" | "REMOVE";
+  /** The next step the Feature needs: also offered in its header. */
+  primary: boolean;
+  enabled: boolean;
+  /** Asked before the action runs. */
+  confirm?: string;
+}
+
+/** A Feature as the Features page shows it (ADR 0062). */
+export interface FeatureView {
+  id: string;
+  name: string;
+  summary: string;
+  group: FeatureGroup;
+  /** Markdown. */
+  overview: string;
+  icon?: string;
+  screenshots: { name: string; caption: string }[];
+  surfaces: string[];
+  requires: string[];
+  /** The names of the Features it requires that are off: while any is, it does nothing. */
+  waitingFor: string[];
+  reach: { kind: string; text: string }[];
+  /** Something it does leaves the Custody Boundary: switching it on asks the user to confirm its reach. */
+  crosses: boolean;
+  appliesAtRestart: boolean;
+  stage: FeatureStage;
+  on: boolean;
+  confirmed: boolean;
+  waitsForRestart: boolean;
+  /** Its state changes on its own: read it again soon. */
+  busy: boolean;
+  status?: string;
+  statusAt?: string;
+  problem?: string;
+  fields: FeatureField[];
+  actions: FeatureAction[];
+}
+
+/** One value to save: `value` for every kind but MULTI, `values` for MULTI. */
+export interface FeatureFieldInput {
+  key: string;
+  value?: string;
+  values?: string[];
+}
+
+/** What the user must decide before a save goes on; the answer is saved again as the value under `key`. */
+export interface FeatureQuestion {
+  key: string;
+  text: string;
+  options: FeatureFieldOption[];
+}
+
+/** Where the client reads a Feature's icon or a screenshot. */
+export function featureMediaUrl(id: string, name: string): string {
+  return `/features/${encodeURIComponent(id)}/media/${encodeURIComponent(name)}`;
+}
+
 /** What came of "Run now": the Round, or why none ran (turn, memory, no-source, running). */
 export type RoundRunResult = { ran: true; round: RoundSummary } | { ran: false; skipped: string };
 
@@ -644,6 +739,13 @@ export class BackendRejected extends Error {
     description?: string,
   ) {
     super(description ?? code);
+  }
+}
+
+/** A save of a Feature's settings needs the user's answer first (ADR 0062). Nothing was saved. */
+export class FeatureQuestionAsked extends BackendRejected {
+  constructor(readonly question: FeatureQuestion) {
+    super("question", question.text);
   }
 }
 
@@ -816,4 +918,17 @@ export interface Transport {
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */
   runRound(): Promise<RoundRunResult>;
+  /** Every Feature of the build (ADR 0062). */
+  listFeatures(): Promise<FeatureView[]>;
+  /**
+   * Switches a Feature on or off. Rejects with "not-ready", "requires", "confirm-needed" (it crosses the Custody
+   * Boundary and `confirmed` is false), or a code of the Feature's own.
+   */
+  switchFeature(id: string, on: boolean, confirmed: boolean): Promise<FeatureView>;
+  /** All or none. Rejects with "invalid-fields", whose message starts with the key, or FeatureQuestionAsked. */
+  saveFeatureSettings(id: string, values: FeatureFieldInput[]): Promise<FeatureView>;
+  /** Stores a secret of the Feature. It is never sent back. */
+  setFeatureSecret(id: string, key: string, value: string): Promise<FeatureView>;
+  removeFeatureSecret(id: string, key: string): Promise<FeatureView>;
+  runFeatureAction(id: string, action: string, argument?: string): Promise<FeatureView>;
 }

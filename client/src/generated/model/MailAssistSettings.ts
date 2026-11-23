@@ -4,6 +4,7 @@ import type {MailAssistLimit} from './MailAssistLimit';
 import {validateMailAssistLimit} from './MailAssistLimit'
 
 export type MailAssistSettings = {
+  "enabled": boolean | undefined,
   "summary": MailAssistLimit | undefined,
   "verdict": MailAssistLimit | undefined,
   "draft": MailAssistLimit | undefined,

@@ -164,6 +164,8 @@ export function assistFailure(error: unknown): { text: string; retry: boolean } 
       return { text: "Gmail did not answer.", retry: true };
     case "mail-too-long":
       return { text: "This mail is too long for the model.", retry: false };
+    case "mail-assist-off":
+      return { text: "Mail assist is switched off under Features.", retry: false };
     default:
       return { text: error.message, retry: true };
   }

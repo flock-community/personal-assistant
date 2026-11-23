@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use pa_adapters::outbound::egress::{Egress, GuardedClient};
+use pa_application::feature::Media;
 use pa_application::port::outbound::{
     BlockedCallLog, ExtensionDescription, ExtensionError, ExtensionStorage, TOKEN_KEY, TaskExtension,
 };
@@ -18,6 +19,14 @@ use pa_domain::tasks::{Completion, NewTask, RemoteProject, RemoteTask, Removal, 
 use serde::Deserialize;
 
 const MAX_BODY_BYTES: usize = 20_000_000;
+
+/// The icon of the Feature on the Features page (ADR 0062): a list of ticked tasks, not Todoist's own mark.
+pub const ICON: Media = Media {
+    name: "icon.svg",
+    content_type: "image/svg+xml",
+    bytes: include_bytes!("../feature/icon.svg"),
+    caption: "",
+};
 
 /// How Todoist describes itself to the core. The id is what a link, a setting and a Sync point store.
 pub fn description() -> ExtensionDescription {

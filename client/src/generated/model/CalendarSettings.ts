@@ -2,6 +2,7 @@
 import type {Wirespec} from '../Wirespec';
 
 export type CalendarSettings = {
+  "enabled": boolean | undefined,
   "days": number | undefined,
 }
 export function validateCalendarSettings(obj: CalendarSettings): string[] {

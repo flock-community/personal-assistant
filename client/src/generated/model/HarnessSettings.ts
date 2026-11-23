@@ -5,6 +5,7 @@ import type {PlaceSettings} from './PlaceSettings';
 import type {OnboardingSettings} from './OnboardingSettings';
 import type {ContextSettings} from './ContextSettings';
 import type {CalendarSettings} from './CalendarSettings';
+import type {VaultSwitch} from './VaultSwitch';
 import type {MailAssistSettings} from './MailAssistSettings';
 import type {RoundSettings} from './RoundSettings';
 import type {AttachmentSettings} from './AttachmentSettings';
@@ -15,6 +16,7 @@ import {validatePlaceSettings} from './PlaceSettings'
 import {validateOnboardingSettings} from './OnboardingSettings'
 import {validateContextSettings} from './ContextSettings'
 import {validateCalendarSettings} from './CalendarSettings'
+import {validateVaultSwitch} from './VaultSwitch'
 import {validateMailAssistSettings} from './MailAssistSettings'
 import {validateRoundSettings} from './RoundSettings'
 import {validateAttachmentSettings} from './AttachmentSettings'
@@ -27,6 +29,7 @@ export type HarnessSettings = {
   "onboarding": OnboardingSettings | undefined,
   "context": ContextSettings | undefined,
   "calendar": CalendarSettings | undefined,
+  "vault": VaultSwitch | undefined,
   "mailAssist": MailAssistSettings | undefined,
   "rounds": RoundSettings | undefined,
   "attachments": AttachmentSettings | undefined,
@@ -34,5 +37,5 @@ export type HarnessSettings = {
   "connectors": ConnectorSettings | undefined,
 }
 export function validateHarnessSettings(obj: HarnessSettings): string[] {
-  return [...obj.inference != null ? validateInferenceSettings(obj.inference).map(e => `inference.${e}`) : [] as string[], ...obj.place != null ? validatePlaceSettings(obj.place).map(e => `place.${e}`) : [] as string[], ...obj.onboarding != null ? validateOnboardingSettings(obj.onboarding).map(e => `onboarding.${e}`) : [] as string[], ...obj.context != null ? validateContextSettings(obj.context).map(e => `context.${e}`) : [] as string[], ...obj.calendar != null ? validateCalendarSettings(obj.calendar).map(e => `calendar.${e}`) : [] as string[], ...obj.mailAssist != null ? validateMailAssistSettings(obj.mailAssist).map(e => `mailAssist.${e}`) : [] as string[], ...obj.rounds != null ? validateRoundSettings(obj.rounds).map(e => `rounds.${e}`) : [] as string[], ...obj.attachments != null ? validateAttachmentSettings(obj.attachments).map(e => `attachments.${e}`) : [] as string[], ...obj.transcription != null ? validateTranscriptionSettings(obj.transcription).map(e => `transcription.${e}`) : [] as string[], ...obj.connectors != null ? validateConnectorSettings(obj.connectors).map(e => `connectors.${e}`) : [] as string[]];
+  return [...obj.inference != null ? validateInferenceSettings(obj.inference).map(e => `inference.${e}`) : [] as string[], ...obj.place != null ? validatePlaceSettings(obj.place).map(e => `place.${e}`) : [] as string[], ...obj.onboarding != null ? validateOnboardingSettings(obj.onboarding).map(e => `onboarding.${e}`) : [] as string[], ...obj.context != null ? validateContextSettings(obj.context).map(e => `context.${e}`) : [] as string[], ...obj.calendar != null ? validateCalendarSettings(obj.calendar).map(e => `calendar.${e}`) : [] as string[], ...obj.vault != null ? validateVaultSwitch(obj.vault).map(e => `vault.${e}`) : [] as string[], ...obj.mailAssist != null ? validateMailAssistSettings(obj.mailAssist).map(e => `mailAssist.${e}`) : [] as string[], ...obj.rounds != null ? validateRoundSettings(obj.rounds).map(e => `rounds.${e}`) : [] as string[], ...obj.attachments != null ? validateAttachmentSettings(obj.attachments).map(e => `attachments.${e}`) : [] as string[], ...obj.transcription != null ? validateTranscriptionSettings(obj.transcription).map(e => `transcription.${e}`) : [] as string[], ...obj.connectors != null ? validateConnectorSettings(obj.connectors).map(e => `connectors.${e}`) : [] as string[]];
 }

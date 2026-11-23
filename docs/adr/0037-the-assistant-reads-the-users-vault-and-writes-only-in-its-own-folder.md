@@ -4,6 +4,7 @@ Amended by ADR 0064: the assistant creates, changes and trashes notes anywhere i
 folder, with an Approval for each change.
 
 Amends ADR 0020, ADR 0021 and ADR 0036.
+Amended by ADR 0062: the Vault is chosen and switched on the Features page; off, no Vault is in use and the choice stays.
 
 ## Context
 

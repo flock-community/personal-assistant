@@ -1628,6 +1628,13 @@ impl TaskSync for Syncs {
             None => Ok(None),
         }
     }
+
+    async fn remove_local(&self, extension: &str) -> Result<SyncChange, StoreError> {
+        match self.resolve(extension)? {
+            Some(service) => service.remove_local().await,
+            None => Ok(SyncChange::UnknownExtension),
+        }
+    }
 }
 
 impl SyncService {
@@ -1738,6 +1745,33 @@ impl SyncService {
             self.store.clear_sync_point(connector)
         })?;
         self.view().await
+    }
+
+    /// Erases the local copy of the Connector's items, with the store's own deletes: they queue no change, so nothing
+    /// reaches the Connector. Refused while connected.
+    pub async fn remove_local(&self) -> Result<SyncChange, StoreError> {
+        let connector = self.id();
+        let removed = in_transaction(self.transactions.as_ref(), || {
+            if self.connector_settings()?.connected_at.is_some() {
+                return Ok(false);
+            }
+            for project in self.store.linked_projects(connector)? {
+                self.store.remove_linked_project(connector, &project.external_id)?;
+            }
+            // A Linked Task the user moved into a Project of their own, and its Subtasks.
+            for item in self.store.linked(connector)? {
+                self.store.delete_linked(connector, &item.external_id)?;
+            }
+            for project in self.store.connector_projects(connector)? {
+                self.store.drop_connector_project(connector, &project.id)?;
+            }
+            self.store.clear_sync_point(connector)?;
+            Ok(true)
+        })?;
+        if !removed {
+            return Ok(SyncChange::Connected);
+        }
+        Ok(SyncChange::Saved(Box::new(self.view().await?)))
     }
 
     pub async fn save(

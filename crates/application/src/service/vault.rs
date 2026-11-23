@@ -15,6 +15,7 @@ use crate::port::outbound::{
     Acted, Connector, ConnectorError, ErasedVaultNotes, NOTE_CHANGED, NOTE_CUT, NoteTaskSource, StoreError,
     VaultError, VaultFolder, VaultSettingStore, WholeNote, WrittenNote,
 };
+use crate::settings::LiveSettings;
 
 const NAME: &str = "vault";
 const MAX_RESULTS: u64 = 20;
@@ -32,6 +33,8 @@ pub struct VaultService {
     store: Arc<dyn VaultSettingStore>,
     configured: Option<VaultChoice>,
     current: RwLock<Option<Vault>>,
+    /// The switch of the Features page (ADR 0062); None in tests that do not switch it.
+    switch: Option<LiveSettings>,
 }
 
 impl VaultService {
@@ -40,15 +43,32 @@ impl VaultService {
         store: Arc<dyn VaultSettingStore>,
         configured: Option<VaultChoice>,
     ) -> Self {
-        let service = Self { folder, store, configured, current: RwLock::new(None) };
+        let service = Self { folder, store, configured, current: RwLock::new(None), switch: None };
         if let Err(e) = service.refresh() {
             tracing::warn!(error = %e, "could not read the saved vault");
         }
         service
     }
 
-    /// The Vault in use, when its folder exists.
+    /// This service behind the user's switch: while it is off, no Vault is in use and the choice stays.
+    #[must_use]
+    pub fn switched(mut self, settings: LiveSettings) -> Self {
+        self.switch = Some(settings);
+        self
+    }
+
+    /// Whether the user's switch is on.
+    pub fn switched_on(&self) -> bool {
+        self.switch.as_ref().is_none_or(|settings| settings.get().vault_enabled)
+    }
+
+    /// The Vault in use, when the switch is on and its folder exists.
     pub fn in_use(&self) -> Option<Vault> {
+        self.switched_on().then(|| self.chosen()).flatten()
+    }
+
+    /// The chosen Vault, when its folder exists, whatever the switch says.
+    fn chosen(&self) -> Option<Vault> {
         let current = self.current.read().expect("vault lock").clone();
         current.filter(|vault| self.folder.resolve(&vault.root.to_string_lossy()).is_ok())
     }
@@ -76,7 +96,8 @@ impl VaultService {
     /// Runs before the Disclosures are erased: they are the only record of which notes the assistant wrote.
     pub fn erase_written(&self, disclosures: &[Disclosure]) -> ErasedVaultNotes {
         let mut erased = ErasedVaultNotes::default();
-        let Some(vault) = self.in_use() else { return erased };
+        // Also while the switch is off: Erase Everything removes what the assistant wrote.
+        let Some(vault) = self.chosen() else { return erased };
         for disclosure in disclosures.iter().filter(|d| d.connector == NAME && d.tool == "write") {
             let Ok(arguments) = serde_json::from_str::<Value>(&disclosure.arguments) else { continue };
             let (Some(path), Some(content)) = (arguments["path"].as_str(), arguments["content"].as_str())

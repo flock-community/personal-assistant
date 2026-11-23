@@ -2,6 +2,7 @@
 
 Amends ADR 0024.
 Amended by ADR 0060: the transcription of voice notes has Harness Settings, and the client starts its install.
+Amended by ADR 0062: the Harness Settings of a Feature are changed on the Features page.
 
 ## Context
 

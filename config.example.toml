@@ -46,7 +46,7 @@ enable_thinking = false
 # ADR 0060, ADR 0061): whisper.cpp's whisper-server on this machine. The backend starts it on base_url's port when there
 # is speech to transcribe and stops it after idle_minutes with nothing to transcribe (0: as soon as each transcription
 # is done), so its memory goes back to the chat model; a server that already answers there, such as `make whisper`, is used
-# and never stopped. Install whisper-server and a model in the client's Settings, under Transcription. While none can
+# and never stopped. Install whisper-server and a model on the client's Features page, under Voice notes. While none can
 # run, or with base_url = "", the backend refuses a voice note and the phone keeps it. language is a Whisper language
 # code such as "nl" or "en", or "auto" to detect it. model is one of small, large-v3-turbo-q5_0, large-v3-turbo-q8_0
 # and large-v3-turbo. enabled, model and idle_minutes can also be changed in the client. program = "" looks up
@@ -108,16 +108,20 @@ thread_summaries = true
 path = "~/vaults/assistant"
 
 # The calendar (ADR 0023): its secret ICS address comes from CALENDAR_ICS_URL; unset switches it off. days is how far
-# ahead the block in the current Message reads.
+# ahead the block in the current Message reads. enabled is its switch on the client's Features page (ADR 0062): false
+# reads nothing and keeps the address.
 [calendar]
+enabled = true
 days = 7
 
 # What the assistant stores about your mail (ADR 0038): summaries, verdicts and drafts. A cap is the most rows of a kind;
 # the sweeper deletes the oldest summaries and verdicts over it, and a new draft over its cap is refused. ttl_days is the
 # days after the last update that a row stays. The background task wakes every wake_minutes; the sweeper runs every
 # sweep_every_hours and, only when prefetch is true, the prefetch every prefetch_every_hours, for at most
-# prefetch_max_mails mails. It runs only when the Gmail Connector is on.
+# prefetch_max_mails mails. It runs only when the Gmail Connector is on. enabled is its switch on the client's Features
+# page (ADR 0062): false summarises, checks and drafts nothing new; the sweeper still runs.
 [mail_assist]
+enabled = true
 summary = { cap = 500, ttl_days = 14 }
 verdict = { cap = 2000, ttl_days = 30 }
 draft = { cap = 100, ttl_days = 60 }
@@ -182,8 +186,10 @@ url = "https://api.todoist.com"
 
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes
-# only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose in the
-# client's settings takes the place of this one. PA_VAULT_PATH overrides path.
+# only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose on the
+# client's Features page takes the place of this one. PA_VAULT_PATH overrides path. enabled is its switch there
+# (ADR 0062): false uses no Vault and keeps the choice.
 [vault]
+enabled = true
 path = ""
 writable_folder = "Assistant"

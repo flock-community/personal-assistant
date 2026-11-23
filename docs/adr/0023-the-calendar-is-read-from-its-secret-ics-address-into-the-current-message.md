@@ -1,5 +1,7 @@
 # The calendar is read from its secret ICS address into the current Message
 
+Amended by ADR 0062: the calendar has a switch on the Features page, `calendar.enabled`; off, nothing reads it.
+
 ## Context
 
 - The user wants the assistant to know what is planned: "what do I have tomorrow", or a Sparring turn about a busy

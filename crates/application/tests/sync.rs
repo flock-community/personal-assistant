@@ -396,6 +396,33 @@ async fn a_removal_for_an_unknown_reason_is_asked_for_before_anything_changes() 
     assert!(sync.task("Buy bread").done);
 }
 
+/// ADR 0062: "Remove its data" erases the copy kept here only. The Connector is asked for nothing.
+#[tokio::test]
+async fn removing_the_local_copy_erases_the_linked_items_here_sends_nothing_and_keeps_the_users_own_task_and_the_setup()
+ {
+    let sync = Sync::new();
+    first_read(&sync);
+    sync.services.sync.get("acme").unwrap().run().await;
+    let shopping = sync.fakes.store.projects().unwrap()[0].id;
+    sync.services.tasks.create_task(Some(shopping), "Mine", "", None).await.unwrap();
+    assert_eq!(
+        sync.services.sync.remove_local("acme").await.unwrap(),
+        SyncChange::Connected,
+        "while connected the next Sync would bring the copy back"
+    );
+    sync.services.sync.get("acme").unwrap().disconnect().await.unwrap();
+
+    let SyncChange::Saved(view) = sync.services.sync.remove_local("acme").await.unwrap() else { panic!() };
+
+    assert_eq!(sync.titles(), ["Mine"]);
+    assert_eq!(sync.task("Mine").project, None);
+    assert!(sync.fakes.store.projects().unwrap().is_empty());
+    assert!(sync.fakes.store.connector_projects("acme").unwrap().is_empty());
+    assert!(sync.fake.deleted().is_empty());
+    assert!(sync.fake.completed().is_empty());
+    assert!(view.token_set);
+}
+
 #[tokio::test]
 async fn a_project_deleted_at_the_connector_goes_after_its_tasks_and_a_task_that_is_not_linked_in_it_stays_in_none()
  {

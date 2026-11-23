@@ -70,7 +70,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 63] = [
+pub const SPECS: [Spec; 66] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -99,7 +99,10 @@ pub const SPECS: [Spec; 63] = [
     switch("context.parts.recalled", Applies::Live),
     switch("context.parts.session_state", Applies::Live),
     switch("context.parts.thread_summaries", Applies::Live),
+    switch("calendar.enabled", Applies::Live),
     spec("calendar.days", Kind::Count, 1.0, 60.0, Applies::Live),
+    switch("vault.enabled", Applies::Live),
+    switch("mail_assist.enabled", Applies::Live),
     spec("mail_assist.summary.cap", Kind::Count, 1.0, 10_000.0, Applies::Live),
     spec("mail_assist.summary.ttl_days", Kind::Count, 1.0, 365.0, Applies::Live),
     spec("mail_assist.verdict.cap", Kind::Count, 1.0, 10_000.0, Applies::Live),
@@ -210,7 +213,10 @@ impl Harness {
             "context.parts.recalled" => Slot::Switch(&mut s.parts.recalled),
             "context.parts.session_state" => Slot::Switch(&mut s.parts.session_state),
             "context.parts.thread_summaries" => Slot::Switch(&mut s.parts.thread_summaries),
+            "calendar.enabled" => Slot::Switch(&mut s.calendar_enabled),
             "calendar.days" => Slot::Small(&mut s.calendar_days),
+            "vault.enabled" => Slot::Switch(&mut s.vault_enabled),
+            "mail_assist.enabled" => Slot::Switch(&mut s.mail_assist.enabled),
             "mail_assist.summary.cap" => Slot::Small(&mut s.mail_assist.summary.cap),
             "mail_assist.summary.ttl_days" => Slot::Small(&mut s.mail_assist.summary.ttl_days),
             "mail_assist.verdict.cap" => Slot::Small(&mut s.mail_assist.verdict.cap),

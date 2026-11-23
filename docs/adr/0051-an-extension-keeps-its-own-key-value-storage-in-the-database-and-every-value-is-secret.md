@@ -1,6 +1,7 @@
 # An Extension keeps its own key-value storage in the database and every value is secret
 
 Amends ADR 0046.
+Amended by ADR 0062: the storage is for each Feature; a task Extension's token is entered on the Features page.
 
 ## Context
 
