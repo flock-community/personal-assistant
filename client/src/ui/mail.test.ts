@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackendRejected } from "../capture/port";
-import { assistFailure, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection } from "./mail";
+import { assistFailure, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, unchanged } from "./mail";
 
 describe("parseSender", () => {
   it("splits a name and an address, and drops the quotes around a name", () => {
@@ -96,5 +96,21 @@ describe("assistFailure", () => {
     expect(assistFailure(new BackendRejected("model-unavailable"))).toEqual({ text: "The model did not answer.", retry: true });
     expect(assistFailure(new BackendRejected("mail-unavailable"))).toEqual({ text: "Gmail did not answer.", retry: true });
     expect(assistFailure(new BackendRejected("mail-too-long"))).toEqual({ text: "This mail is too long for the model.", retry: false });
+  });
+});
+
+describe("unchanged", () => {
+  const hit = (id: string) => ({ id, from: "", subject: "", date: "", snippet: "" });
+  const shown = [hit("a"), hit("b"), hit("c")];
+
+  it("keeps the shown pages when the fresh first page starts them", () => {
+    expect(unchanged(shown, { configured: true, messages: [hit("a"), hit("b")], next: "2", capped: false })).toBe(true);
+    expect(unchanged(shown, { configured: true, messages: shown, capped: false })).toBe(true);
+  });
+
+  it("replaces them on a new mail, a gone mail or an emptied folder", () => {
+    expect(unchanged(shown, { configured: true, messages: [hit("z"), hit("a")], next: "2", capped: false })).toBe(false);
+    expect(unchanged(shown, { configured: true, messages: [hit("a"), hit("b")], capped: false })).toBe(false);
+    expect(unchanged(shown, { configured: true, messages: [], capped: false })).toBe(false);
   });
 });
