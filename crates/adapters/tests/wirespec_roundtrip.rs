@@ -154,7 +154,18 @@ fn every_captured_response_reads_and_writes_back_as_the_backend_sent_it_but_for_
         ("ErasedCount", clean),
         ("ErasedEverything", clean),
         ("ErasedFacts", clean),
-        ("HarnessView", clean),
+        // The backend leaves an unset optional switch out.
+        (
+            "HarnessView",
+            &[
+                "NullForAbsent .defaults.calendar.enabled",
+                "NullForAbsent .defaults.mailAssist.enabled",
+                "NullForAbsent .defaults.vault",
+                "NullForAbsent .settings.calendar.enabled",
+                "NullForAbsent .settings.mailAssist.enabled",
+                "NullForAbsent .settings.vault",
+            ],
+        ),
         ("MailAssist", clean),
         ("MailDraft", clean),
         ("MailLabels", clean),
@@ -248,6 +259,7 @@ fn every_captured_request_reads_into_the_generated_type_and_writes_back_with_nul
                 "NullForAbsent .transcription.enabled",
                 "NullForAbsent .transcription.idleMinutes",
                 "NullForAbsent .transcription.model",
+                "NullForAbsent .vault",
             ],
         ),
         ("MailDraftBody", clean),

@@ -5,6 +5,8 @@ use super::mail_assist_limit::MailAssistLimit;
 #[derive(Debug, Clone, Default, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct MailAssistSettings {
+    #[serde(rename = "enabled")]
+    pub enabled: Option<bool>,
     #[serde(rename = "summary")]
     pub summary: Option<MailAssistLimit>,
     #[serde(rename = "verdict")]
