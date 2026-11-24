@@ -2,6 +2,8 @@
 
 Amends ADR 0020.
 
+Amended by ADR 0065: the result of a Vault tool does not stop the task tools either.
+
 ## Context
 
 - The title and description of a Linked Task come from a Connector (ADR 0047). Someone other than the user can have

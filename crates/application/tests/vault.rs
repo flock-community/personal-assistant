@@ -6,7 +6,7 @@
 mod support;
 
 use pa_application::port::inbound::{
-    Approvals, VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView,
+    Approvals, Tasks as _, VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView,
 };
 use pa_application::port::outbound::VaultSettingStore;
 use pa_application::settings::Settings;
@@ -675,4 +675,32 @@ async fn an_ampersand_read_escaped_is_changed_and_written_as_the_raw_character()
     let request = asked(&app, "write it").await;
     approve(&app, &request).await;
     assert_eq!(app.fakes.vault.get("Pairs.md").as_deref(), Some("Salt & pepper"));
+}
+
+#[tokio::test]
+async fn after_reading_a_note_the_model_creates_tasks_in_that_turn_and_the_next_but_deletes_none() {
+    let app = app();
+    app.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
+    app.fakes.model.call("create_project", r#"{"title":"House"}"#);
+    app.fakes.model.call("create_task", r#"{"title":"Make an offer","project":"House"}"#);
+    app.fakes.model.call("delete_project", r#"{"project":"House"}"#);
+    app.fakes.model.reply(Ok("Added."));
+
+    let id = app.send(None, "make tasks from my house note").await;
+
+    let exchanges = app.fakes.model.last_turn().exchanges;
+    assert!(exchanges[0].connector_content);
+    for exchange in &exchanges[1..3] {
+        assert!(!exchange.result.starts_with("Not "), "{}", exchange.result);
+    }
+    assert!(exchanges[3].result.starts_with("Not deleted: a safety guard"), "{}", exchanges[3].result);
+    assert_eq!(app.tasks.projects().await.unwrap().len(), 1);
+
+    app.fakes.model.call("create_task", r#"{"title":"Call the agent","project":"House"}"#);
+    app.fakes.model.reply(Ok("Added."));
+    app.send(Some(&id), "and call the agent").await;
+
+    let result = &app.fakes.model.last_turn().exchanges[0].result;
+    assert!(!result.starts_with("Not "), "{result}");
+    assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 2);
 }

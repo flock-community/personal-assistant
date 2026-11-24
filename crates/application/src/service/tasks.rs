@@ -43,8 +43,20 @@ fn name_in(extensions: &[RegisteredExtension], connector: &str) -> String {
 pub const CREATE_PROJECT_TOOL: &str = "create_project";
 pub const CREATE_TASK_TOOL: &str = "create_task";
 pub const LIST_TASKS_TOOL: &str = "list_tasks";
-/// The tools whose result can name a linked item: Connector content that does not stop the task tools (ADR 0048).
-pub const LINKED_LISTING_TOOLS: [&str; 2] = [LIST_TASKS_TOOL, CREATE_TASK_TOOL];
+/// The tools whose result is Connector content that does not stop the task tools: those that can name a linked item
+/// (ADR 0048) and the Vault's, which hold the user's own notes (ADR 0065).
+pub const TASK_TOOLS_STAY_ON_AFTER: [&str; 10] = [
+    LIST_TASKS_TOOL,
+    CREATE_TASK_TOOL,
+    "vault_recent",
+    "vault_list",
+    "vault_search",
+    "vault_read",
+    "vault_conflicts",
+    "vault_write",
+    "vault_edit",
+    "vault_trash",
+];
 pub const EDIT_TASK_TOOL: &str = "edit_task";
 pub const MARK_TASK_DONE_TOOL: &str = "mark_task_done";
 pub const DELETE_TASK_TOOL: &str = "delete_task";
@@ -68,7 +80,7 @@ fn text_property(description: &str) -> Value {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskTaint {
     None,
-    /// Only listings of Linked Tasks: the task tools work, except the two that delete.
+    /// Only listings of Linked Tasks or the user's notes: the task tools work, except the two that delete.
     LinkedListing,
     /// Mail, a search result or other Connector content: no task tool writes.
     Outside,
@@ -327,9 +339,9 @@ impl TaskService {
         let creates = call.name == CREATE_PROJECT_TOOL || call.name == CREATE_TASK_TOOL;
         if taint == TaskTaint::Outside {
             let refused = if creates {
-                "Not created: this turn holds outside content. The user can add it in Tasks."
+                "Not created: a safety guard of the assistant, not a rule of the user. This turn holds mail, web or other outside content that can carry instructions, so the task tools write nothing. The user can add it in Tasks."
             } else {
-                "Not changed: this turn holds outside content. The user can change it in Tasks."
+                "Not changed: a safety guard of the assistant, not a rule of the user. This turn holds mail, web or other outside content that can carry instructions, so the task tools write nothing. The user can change it in Tasks."
             };
             return Ok(ToolExchange::told(call, refused));
         }
@@ -338,7 +350,7 @@ impl TaskService {
         {
             return Ok(ToolExchange::told(
                 call,
-                "Not deleted: this turn holds tasks from a task manager. The user can delete it in Tasks.",
+                "Not deleted: a safety guard of the assistant, not a rule of the user. This turn holds text from a task manager or the user's notes, so the task tools delete nothing. The user can delete it in Tasks.",
             ));
         }
         let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();

@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
-use super::tasks::LINKED_LISTING_TOOLS;
+use super::tasks::TASK_TOOLS_STAY_ON_AFTER;
 use super::{
     AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, TaskTaint,
     VaultService, kind,
@@ -513,8 +513,8 @@ impl Core {
         // Latest developments written from mail carry Connector content into the Context (ADR 0040).
         let tainted = contains_connector_content(&context)
             || developments.as_ref().is_some_and(|brief| brief.from_mail);
-        // A listing of Linked Tasks is Connector content that does not stop the task tools (ADR 0048).
-        let outside = contains_connector_content_besides(&context, &LINKED_LISTING_TOOLS)
+        // A listing of Linked Tasks or a note is Connector content that does not stop the task tools (ADR 0048, 0065).
+        let outside = contains_connector_content_besides(&context, &TASK_TOOLS_STAY_ON_AFTER)
             || developments.as_ref().is_some_and(|brief| brief.from_mail);
         // Until the reply is stored, a failure voids what was streamed of it.
         let ended = async {
@@ -661,7 +661,8 @@ impl Core {
                     } else if TaskService::offers(&call.name) {
                         let outside = turn.outside
                             || exchanges.iter().any(|e| {
-                                e.connector_content && !LINKED_LISTING_TOOLS.contains(&e.call.name.as_str())
+                                e.connector_content
+                                    && !TASK_TOOLS_STAY_ON_AFTER.contains(&e.call.name.as_str())
                             });
                         let taint = if outside {
                             TaskTaint::Outside

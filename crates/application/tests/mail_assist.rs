@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{
     HarnessSave, HarnessSettings as _, MailAssist as _, MailAssistError, MailAssistUnavailable, MailDraft,
-    SendMessages, SendOutcome, SessionMail, Sessions, StoredAssist,
+    SendMessages, SendOutcome, SessionMail, Sessions, StoredAssist, Tasks as _,
 };
 use pa_application::port::outbound::{Clock, MailAssistStore, ModelError};
 use pa_application::service::{Ports, Services};
@@ -15,6 +15,7 @@ use pa_domain::connector::ToolExchange;
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{AuthResult, MailAssistEntry, MailAssistKind, VerdictReply};
 use pa_domain::model::{MessageId, SessionId, UserMessage};
+use pa_domain::vault::VaultChoice;
 
 fn estimate(text: &str) -> usize {
     (text.encode_utf16().count() * 2).div_ceil(7)
@@ -792,6 +793,27 @@ async fn removing_the_mail_blanks_it_keeps_the_replies_and_lets_the_model_change
     fakes.model.answer(Answer::Text("Added.".into()));
     say(&services, &id, "Add it now").await;
     assert!(fakes.model.last_told().starts_with("Added"));
+}
+
+#[tokio::test]
+async fn a_mail_in_the_session_stops_the_task_tools_even_when_the_model_also_reads_a_note() {
+    let fakes = Fakes::new().with_gmail();
+    fakes.vault.folder("/home/me/vault");
+    fakes.vault.put("House.md", "Offer on the flat.", "2026-09-23T09:00:00Z");
+    let settings = Settings { vault: Some(VaultChoice::new("/home/me/vault", None)), ..Settings::default() };
+    let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
+    let services = Services::new(fakes.ports(), settings, tokens).expect("valid Connectors");
+    let id = services.mail_assist.discuss("m1").await.unwrap().unwrap();
+    fakes.model.call("vault_read", r#"{"path":"House.md"}"#);
+    fakes.model.answer(Answer::Call("create_task".into(), r#"{"title":"Call Anna"}"#.into()));
+    fakes.model.answer(Answer::Text("Not added.".into()));
+
+    say(&services, &id, "Add a task to call Anna").await;
+
+    let exchanges = fakes.model.last_turn().exchanges;
+    assert!(exchanges[0].result.contains("Offer on the flat."));
+    assert!(exchanges[1].result.starts_with("Not created: a safety guard"), "{}", exchanges[1].result);
+    assert!(services.tasks.all_tasks().await.unwrap().is_empty());
 }
 
 #[tokio::test]

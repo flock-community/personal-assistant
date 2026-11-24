@@ -1381,7 +1381,7 @@ mod linked {
             let exchange = told(&app, TaskTaint::LinkedListing, name, arguments).await;
             assert_eq!(
                 exchange.result,
-                "Not deleted: this turn holds tasks from a task manager. The user can delete it in Tasks."
+                "Not deleted: a safety guard of the assistant, not a rule of the user. This turn holds text from a task manager or the user's notes, so the task tools delete nothing. The user can delete it in Tasks."
             );
         }
 
