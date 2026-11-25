@@ -71,7 +71,7 @@ BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA
               PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
 
-LLAMA_CPP_TAG := b12651
+LLAMA_CPP_TAG := b12721
 LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
 LLAMA_SERVER  := $(LLAMA_CPP_DIR)/build/bin/llama-server
 # 89 is Ada, the RTX 4070.
@@ -93,12 +93,13 @@ CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 32
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # Inkling 2 Mini has 24 blocks and runs blocks 6-17 three times, so CPU_MOE above 24 changes nothing; each block's
 # experts take ~790 MB.
-# Measured 2026-11-23 next to the embedding server, 32k context, q8_0 KV, vision projector on the GPU, a 1440x900
-# screenshot and a 30.8k-token prompt: with op offload the compute buffer alone needs 7-10 GB and nothing loads, so it
-# is off. Without it the compute buffer grows with the ubatch (3.4 GB at 512, 420 MB at 64), and a small ubatch also
-# prefills faster on the CPU. 99/512 peaks at 8.2 GB: prefill 45 tok/s, decode 18 tok/s, image 21 s. 19/512 peaks at
-# 11.9 GB: 48, 21, 17 s. 16/256 peaks at 11.8 GB: 57, 23, 14 s. 14/64 peaks at 11.7 GB: 62, 24-27, 12.6 s; on b12651
-# (2026-11-24, the first build that answers coherently) still 11.7 GB: 61, 25-29, 14 s.
+# Every attention layer adds a relative-position bias to the scores, which llama.cpp's flash attention cannot take yet
+# (b12721 has the ggml op for it, #32740, but CUDA and the Inkling graph do not use it), so the score table is
+# materialised and the compute buffer grows with the ubatch. Measured 2026-11-25 on b12721 next to the embedding server,
+# 32k context, q8_0 KV, vision projector on the GPU, a 1440x900 screenshot and a 29.7k-token prompt: with op offload
+# no ubatch from 128 to 512 loads (8.1 GB compute buffer at 512), so it is off. 14/64 peaks at 11.7 GB: prefill 61 tok/s,
+# decode 25 (29 on short prompts), image 13 s. 14/128 runs out of memory on the prompt; 16/128 and 16/256 prefill 54-56,
+# 18/128 45; 12/64 does not load. A small ubatch with fewer experts on the CPU wins because prefill is CPU-bound.
 CPU_MOE_Inkling-2-Mini-Q4_K_M ?= 14
 # Unsloth's sampling. The model always thinks and its template ignores enable_thinking; at the template's default effort
 # (0.9) a small coding request spent all 2000 tokens, at low 163 in all with the same answer.
