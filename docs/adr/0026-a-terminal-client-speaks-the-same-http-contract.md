@@ -68,3 +68,11 @@ answers and recalled Facts. So `role`, not the variant, tells them apart, and th
 `Session` and `Message` through its own types. An absent optional field still goes out as null; the backend reads
 null as left out in a batch and a harness save, so the terminal client sends the generated `SendMessages`. The
 `wirespec_wire` tests pin both, and `wirespec_roundtrip` pins every type against the captured wire.
+
+## Amendment: a role of one value discriminates `Message` (2026-11-25)
+
+Wirespec leaves the untagged union as it is, so the contract discriminates `Message` itself: `UserMessage.role` is a
+`UserRole` and `AssistantMessage.role` an `AssistantRole`, each an enum of one value, in place of the shared `Role`.
+The wire is unchanged. A reply no longer reads as a `UserMessage`, because `ASSISTANT` is not a `UserRole`, so serde
+moves on to `AssistantMessage`: the generated `Message` reads every captured `Session` as it came, and the variant,
+not only `role`, tells them apart. TypeScript gets `role` as a literal type, and narrows a `Message` on it.

@@ -72,8 +72,12 @@ required fields first, or let the contract name a discriminator field and emit `
 
 Reproducing test: read the JSON above into `Message` and match on the variant; it is `UserMessage`.
 
-Our references: `issue_1_the_untagged_union_reads_an_assistant_message_as_the_user_message_variant` and the `Session`
-row of the response sweep, both in `crates/adapters/tests/wirespec_roundtrip.rs`.
+Our references: `issue_1_the_role_of_one_value_reads_each_message_as_its_own_variant` and the `Session` row of the
+response sweep, both in `crates/adapters/tests/wirespec_roundtrip.rs`.
+
+Our workaround (2026-11-25): the contract gives each variant a role enum of one value, `UserRole { USER }` and
+`AssistantRole { ASSISTANT }`, so a reply fails to read as a `UserMessage` and serde moves on to `AssistantMessage`.
+The wire is unchanged, and the `Session` row of the sweep is clean.
 
 ## 2. An absent optional field is written as null, not left out
 

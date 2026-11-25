@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::api::{
     AuditPage, Calendar, CalendarEvent, FailureReason, MailAssist, MailListing, MailMessage, MailSummary,
     MailVerdict, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent, ReplyKind,
-    ReplyStats, Role as Author, SendMessages, Sender, Session, UserMessage, clock_of,
+    ReplyStats, Role as Author, SendMessages, Session, UserMessage, UserRole, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
@@ -969,7 +969,7 @@ impl App {
             session_id: session_id.map(|value| WireSessionId { value }),
             client_group_ref: client_group_ref.map(|value| ClientGroupRef { value }),
             messages: vec![UserMessage {
-                role: Sender::USER,
+                role: UserRole::USER,
                 message_id: WireMessageId { value: message_id },
                 authored_at: WireInstant { value: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true) },
                 text,

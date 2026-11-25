@@ -28,10 +28,10 @@ pub use pa_contract::model::model_health::ModelHealth;
 pub use pa_contract::model::model_list::ModelList;
 use pa_contract::model::notebook::Notebook;
 use pa_contract::model::problem::Problem;
-pub use pa_contract::model::role::Role as Sender;
 pub use pa_contract::model::send_messages::SendMessages;
 pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
 pub use pa_contract::model::user_message::UserMessage;
+pub use pa_contract::model::user_role::UserRole;
 #[cfg(test)]
 pub use pa_contract::model::{instant::Instant, message_id::MessageId, session_id::SessionId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,7 +355,7 @@ mod tests {
             session_id: Some(SessionId { value: "s-1".into() }),
             client_group_ref: None,
             messages: vec![UserMessage {
-                role: Sender::USER,
+                role: UserRole::USER,
                 message_id: MessageId { value: "m".into() },
                 authored_at: Instant { value: "t".into() },
                 text: "hi".into(),

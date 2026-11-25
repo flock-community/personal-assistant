@@ -112,7 +112,8 @@ fn the_typescript_models_have_the_same_fields_optionality_values_and_patterns_as
     let declared = Regex::new(r"(?m)^(?:type|enum) ").unwrap().find_iter(&contract).count();
     assert_eq!(rust.len(), declared, "every model of session.ws is read");
     assert_eq!(rust.keys().collect::<Vec<_>>(), ts.keys().collect::<Vec<_>>());
-    assert_eq!(rust["Role"], Model::Enum(vec!["USER".into(), "ASSISTANT".into()]));
+    assert_eq!(rust["UserRole"], Model::Enum(vec!["USER".into()]));
+    assert_eq!(rust["AssistantRole"], Model::Enum(vec!["ASSISTANT".into()]));
     assert_eq!(rust["Message"], Model::Union(vec!["UserMessage".into(), "AssistantMessage".into()]));
     assert!(matches!(&rust["MessageId"], Model::Refined(p) if p.starts_with("^[0-9a-f]{8}")));
     assert!(

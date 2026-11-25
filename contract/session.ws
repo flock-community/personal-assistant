@@ -6,9 +6,15 @@ type MessageId = String(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 type SessionId = String
 type ClientGroupRef = String
 
-/* The Wirespec TypeScript emitter does not discriminate the Message union (no shared tag; TS narrows only on the presence of answers), so role carries the split per §2's stated fallback. Not the forbidden role-of-the-user field: this discriminates the message type, not the user's assertion. */
-enum Role {
-  USER,
+/* role discriminates the Message union, per §2's stated fallback: Wirespec emits a union without a tag (untagged in
+   serde, a plain union in TypeScript), so each member has a role enum of one value. A reader then takes a JSON message
+   as the member whose role it carries, and never as the first member its fields fit. Not the forbidden
+   role-of-the-user field: this discriminates the message type, not the user's assertion. */
+enum UserRole {
+  USER
+}
+
+enum AssistantRole {
   ASSISTANT
 }
 
@@ -36,7 +42,7 @@ type Attachment {
 
 /* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. */
 type UserMessage {
-  role: Role,
+  role: UserRole,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
@@ -52,7 +58,7 @@ type RecalledFact {
 
 /* One AssistantMessage per session per batch; answers lists the user messages it answers, in order. recalled lists the earlier Facts the reply was given, so the user can see what was used. */
 type AssistantMessage {
-  role: Role,
+  role: AssistantRole,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
